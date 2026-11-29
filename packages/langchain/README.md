@@ -16,6 +16,11 @@ const retriever = new KnoLoRetriever({
 const documents = await retriever.getRelevantDocuments('billing policy');
 ```
 
+`packPath` loads a V4 pack through `@knolo/core/node`. See the core
+[Node.js path and URL rules](../core/README.md#loading-v4-packs-in-nodejs) for
+relative paths, Windows paths, file URLs, and loading errors. For browser or React
+Native applications, pass an already mounted `pack` instead.
+
 This package is `6.2.0` and depends on `@knolo/core` `^6.0.0`. It does not
 implement composition or Cortex. The adapter preserves Knolo’s deterministic V4 retrieval
 API. V5 Knowledge Image inspection, verification, migration, and runtime
@@ -27,7 +32,7 @@ and [`@knolo/cli`](https://www.npmjs.com/package/@knolo/cli). Composition is
 For a mounted V5 image, pass `image` (or a Node `imagePath`) to the retriever.
 The adapter uses bounded V5 EQL search and includes the image state root, query
 plan root, query result root, object ID, and compatibility marker in document
-metadata. Legacy `pack`/`packPath` retrieval remains unchanged.
+metadata. Use `pack`/`packPath` for V4 retrieval.
 
 ## License
 

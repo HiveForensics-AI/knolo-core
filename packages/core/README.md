@@ -27,6 +27,33 @@ No vector database required.
 No cloud dependency required.
 Works fully offline.
 
+## Loading V4 packs in Node.js
+
+Use the Node-only entry point to load a pack from disk:
+
+```js
+import { mountPack } from '@knolo/core/node';
+
+const pack = await mountPack({ src: './dist/knowledge.knolo' });
+```
+
+String sources accept native filesystem paths (including Windows drive and UNC
+paths), `file://` URLs, and fetch-supported URLs such as HTTPS. Relative paths are
+resolved from `process.cwd()`, not from the importing module. `~` is not expanded;
+use `node:os`'s `homedir()` and `node:path`'s `join()` for home-relative paths.
+
+For a file next to an ES module, use
+`new URL('./knowledge.knolo', import.meta.url).href`. To convert a filesystem path
+to a file URL, use `node:url`'s `pathToFileURL()` rather than constructing the URL
+by hand; this preserves Windows paths and filenames containing spaces, Unicode,
+`#`, or `%`. File URLs are converted with `fileURLToPath()` before reading.
+
+Missing files reject with the filesystem error (including its code and path).
+Invalid packs reject with the parser or integrity error. The runtime-neutral
+`@knolo/core` entry accepts bytes and fetch-supported URLs; browser and React
+Native applications should load local bytes with their host filesystem API and
+pass them to `mountPack({ src: bytes })`.
+
 ## V5 Knowledge Image foundation
 
 The V5 foundation adds a read-only, verifiable Knowledge Image contract while
