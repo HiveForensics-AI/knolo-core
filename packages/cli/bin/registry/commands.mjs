@@ -11,6 +11,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   normalizeRegistryUrl,
   registryApiUrl,
@@ -332,6 +333,17 @@ export async function runHubPublish(
   } = {}
 ) {
   const { packPath, flags } = parsePublishArgs(args);
+  const packFile = path.resolve(cwd, packPath);
+  const bytes = await readFile(packFile);
+  if (bytes.length > MAX_ARTIFACT_BYTES)
+    throw new Error('Artifact exceeds Hub’s 250 MB limit.');
+  if (looksLikeKnowledgeImageV5(bytes)) {
+    const report = await preflightKnowledgeImage(bytes, flags, print);
+    if (!report.ok) {
+      throw new Error('Publish preflight failed before any network request.');
+    }
+  }
+
   const credentials = await loadCredentials({ env, homeDir });
   const registry = resolveCredentialRegistry(
     flags.registry,
@@ -339,8 +351,8 @@ export async function runHubPublish(
   );
   const authHeaders = authorizationHeaders(credentials.token);
 
-  // This request is deliberately first: it proves the stored dashboard token
-  // is a Hub Bearer credential before any upload or publish mutation starts.
+  // The V5 preflight above is local. This request is the first network call:
+  // it proves the stored dashboard token before any upload or publish mutation.
   const account = await getJson(registryApiUrl(registry, ['account']), {
     fetchImpl,
     headers: authHeaders,
@@ -357,10 +369,6 @@ export async function runHubPublish(
   }
   const publisher = flags.publisher || accountPublisher;
 
-  const packFile = path.resolve(cwd, packPath);
-  const bytes = await readFile(packFile);
-  if (bytes.length > MAX_ARTIFACT_BYTES)
-    throw new Error('Artifact exceeds Hub’s 250 MB limit.');
   const sha256 = createSha256(bytes);
   const pathname = `sha256/${sha256}.knolo`;
 
@@ -373,17 +381,20 @@ export async function runHubPublish(
     },
     { fetchImpl, headers: authHeaders }
   );
-  const upload = resolveUploadGrant(grant, sha256, { privatePack: Boolean(flags.private) });
+  const upload = resolveUploadGrant(grant, sha256, {
+    privatePack: Boolean(flags.private),
+  });
   let blobUrl;
   if (upload.reused && !upload.url && flags.private) {
     blobUrl = undefined;
   } else if (upload.reused) {
-    blobUrl = (flags.private ? assertPrivatePackBlobUrl : assertPublicPackBlobUrl)(
-      upload.url,
-      'reused artifact'
-    ).toString();
+    blobUrl = (
+      flags.private ? assertPrivatePackBlobUrl : assertPublicPackBlobUrl
+    )(upload.url, 'reused artifact').toString();
   } else {
-    assertGrantPutUrl(upload.putUrl, 'upload grant', { allowPrivate: Boolean(flags.private) });
+    assertGrantPutUrl(upload.putUrl, 'upload grant', {
+      allowPrivate: Boolean(flags.private),
+    });
     const uploaded = await putBytes(upload.putUrl, bytes, {
       fetchImpl,
       headers: {
@@ -397,10 +408,9 @@ export async function runHubPublish(
         `${flags.private ? 'Private' : 'Public'} Blob upload pathname is not locked to ${pathname}.`
       );
     }
-    blobUrl = (flags.private ? assertPrivatePackBlobUrl : assertPublicPackBlobUrl)(
-      uploaded.url,
-      'uploaded artifact'
-    ).toString();
+    blobUrl = (
+      flags.private ? assertPrivatePackBlobUrl : assertPublicPackBlobUrl
+    )(uploaded.url, 'uploaded artifact').toString();
   }
 
   await postHubJson(
@@ -563,6 +573,14 @@ export function parsePublishArgs(args) {
       flags.private = true;
       continue;
     }
+    if (arg === '--allow-private') {
+      flags.allowPrivate = true;
+      continue;
+    }
+    if (arg === '--allow-findings') {
+      flags.allowFindings = true;
+      continue;
+    }
     if (arg === '--category') {
       const value = args[++i];
       if (value === undefined || value.startsWith('--')) {
@@ -590,7 +608,7 @@ export function parsePublishArgs(args) {
     !flags.license
   ) {
     throw new Error(
-      'Usage: knolo publish <pack.knolo> --slug <slug> --version <version> --license <SPDX> [--publisher <handle>] [--readme <text>] [--sources <text>] [--intended-use <text>] [--category <id>] [--private] [--json] [--registry <url>]'
+      'Usage: knolo publish <pack.knolo> --slug <slug> --version <version> --license <SPDX> [--publisher <handle>] [--readme <text>] [--sources <text>] [--intended-use <text>] [--category <id>] [--private] [--allow-private] [--allow-findings] [--json] [--registry <url>]'
     );
   }
   if (!/^[a-z0-9-]+$/.test(flags.slug))
@@ -605,7 +623,10 @@ export function parsePublishArgs(args) {
       'Publish publisher must contain lowercase letters, numbers, and hyphens.'
     );
   if (flags.categories) {
-    flags.categories = normalizeCategories(flags.categories, { min: 1, max: 3 });
+    flags.categories = normalizeCategories(flags.categories, {
+      min: 1,
+      max: 3,
+    });
   }
   return { packPath: positional[0], flags };
 }
@@ -744,6 +765,58 @@ function hubApiUrl(registry, segments) {
   return url;
 }
 
+function looksLikeKnowledgeImageV5(bytes) {
+  return (
+    bytes.length >= 8 &&
+    bytes.subarray(0, 8).toString('latin1') === 'KNLOV5\0\0'
+  );
+}
+
+async function loadPublishCore() {
+  const dist = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../../core/dist/index.js'
+  );
+  let last = 'missing';
+  for (const candidate of [dist, '@knolo/core']) {
+    try {
+      const loaded = await import(
+        candidate.startsWith('@') ? candidate : pathToFileURL(candidate).href
+      );
+      if (loaded.isKnowledgeImageV5 && loaded.checkKnowledgePublishV5)
+        return loaded;
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error);
+    }
+  }
+  throw new Error(
+    `Could not load @knolo/core. Build packages/core first. (${last})`
+  );
+}
+
+async function preflightKnowledgeImage(bytes, flags, print) {
+  const core = await loadPublishCore();
+  if (!core.isKnowledgeImageV5(bytes)) {
+    return { ok: true };
+  }
+  const report = core.checkKnowledgePublishV5(bytes, {
+    license: flags.license,
+    allowPrivate: Boolean(flags.allowPrivate),
+    allowFindings: Boolean(flags.allowFindings),
+  });
+  print(
+    `preflight ${report.ok ? 'ok' : 'failed'} chunks ${report.chunks} bytes ${report.bytes} sha256 ${report.sha256} stateRoot ${report.stateRoot}`
+  );
+  if (report.overrides.length > 0) {
+    print(`preflight override ${report.overrides.join(' ')}`);
+  }
+  for (const line of report.confirmations) print(line);
+  for (const finding of report.findings) {
+    print(`preflight finding ${finding.code} ${finding.detail}`);
+  }
+  return report;
+}
+
 function createSha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
 }
@@ -752,12 +825,13 @@ function resolveUploadGrant(body, sha256, { privatePack = false } = {}) {
   const pathname = body?.pathname || body?.upload?.pathname;
   const expectedPathname = `sha256/${sha256}.knolo`;
   if (typeof pathname !== 'string' || pathname !== expectedPathname) {
-    throw new Error(`Hub upload pathname is not locked to ${expectedPathname}.`);
+    throw new Error(
+      `Hub upload pathname is not locked to ${expectedPathname}.`
+    );
   }
 
   const reusedUrl =
-    (body?.reused && (body?.artifact?.url || body?.url)) ||
-    body?.artifact?.url;
+    (body?.reused && (body?.artifact?.url || body?.url)) || body?.artifact?.url;
   if (typeof reusedUrl === 'string' && reusedUrl) {
     return { reused: true, pathname, url: reusedUrl };
   }
@@ -765,7 +839,8 @@ function resolveUploadGrant(body, sha256, { privatePack = false } = {}) {
     return { reused: true, pathname };
   }
 
-  const upload = body?.upload && typeof body.upload === 'object' ? body.upload : body;
+  const upload =
+    body?.upload && typeof body.upload === 'object' ? body.upload : body;
   if (!upload || typeof upload.url !== 'string' || !upload.url) {
     if (body?.clientToken || upload?.clientToken) {
       throw new Error(
@@ -779,7 +854,9 @@ function resolveUploadGrant(body, sha256, { privatePack = false } = {}) {
     pathname,
     putUrl: upload.url,
     putHeaders:
-      upload.headers && typeof upload.headers === 'object' ? upload.headers : {},
+      upload.headers && typeof upload.headers === 'object'
+        ? upload.headers
+        : {},
   };
 }
 
@@ -1168,7 +1245,12 @@ export function parseSearchArgs(args) {
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--json' || arg === '--official' || arg === '--agents' || arg === '--research') {
+    if (
+      arg === '--json' ||
+      arg === '--official' ||
+      arg === '--agents' ||
+      arg === '--research'
+    ) {
       flags[arg.slice(2)] = true;
       continue;
     }
