@@ -103,7 +103,18 @@ function resolvePackInput(value, bundle) {
   return cachedPath;
 }
 
+const RECEIPT_USAGE = `Usage: knolo receipt <export|verify> [options]
+
+  knolo receipt export <receipt-id> [--config <knolo-mcp.json>] [--out <bundle.json>] [--reference <publisher/slug@version>] [--redact-caller]
+  knolo receipt verify <bundle.json> --pack <image|reference>
+
+Verification is offline and uses the pinned image bytes. A caller-redacted bundle cannot verify the original recordDigest.`;
+
 export async function runReceiptCli(args) {
+  if (args.length === 0 || args[0] === '--help' || args[0] === '-h') {
+    console.log(RECEIPT_USAGE);
+    return;
+  }
   const command = args[0];
   if (command !== 'export' && command !== 'verify') {
     throw new Error(
