@@ -89,6 +89,26 @@ test('portable query receipt verifies from bundle and image bytes alone', () => 
   assert.equal(result.allowedHits, 1);
 });
 
+function sortJsonKeys(value) {
+  if (Array.isArray(value)) return value.map(sortJsonKeys);
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, sortJsonKeys(value[key])]),
+    );
+  }
+  return value;
+}
+
+test('portable receipt verification is independent of JSON object key order', () => {
+  const { image, bundle } = fixture();
+  const reordered = sortJsonKeys(bundle);
+  const result = verifyKnowledgeQueryReceiptBundleV1(reordered, image.bytes);
+  assert.equal(result.verified, true);
+  assert.equal(result.recordDigestVerified, true);
+});
+
 test('portable query receipt rejects changed image bytes', () => {
   const { image, bundle } = fixture();
   const changedImage = new Uint8Array(image.bytes);
