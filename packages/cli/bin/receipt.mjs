@@ -77,7 +77,13 @@ function resolvePackInput(value, bundle) {
       path.resolve(process.cwd(), 'knolo.lock.json'),
       'Knolo lockfile',
     );
-    const entry = lock.packs?.[name];
+    if (!lock || typeof lock !== 'object' || Array.isArray(lock)) {
+      throw new Error('Knolo lockfile contents are invalid.');
+    }
+    const entry =
+      lock.packs && typeof lock.packs === 'object' && !Array.isArray(lock.packs)
+        ? lock.packs[name]
+        : undefined;
     if (!entry || String(entry.version) !== packReference[3]) {
       throw new Error(`Pack reference ${value} is not pinned in knolo.lock.json.`);
     }
