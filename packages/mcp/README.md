@@ -491,6 +491,13 @@ at `/app/server/storage`. Mount the Knowledge Image and `knolo-mcp.json`
 into the container, and use those in-container absolute paths. A missing or
 relative path fails closed. The server does not listen on a port.
 
+LobeHub can install this server from
+[`lhm.plugin.json`](../../lhm.plugin.json). The command is
+`npx -y @knolo/mcp@0.2.4 --config ${KNOLO_MCP_CONFIG}`.
+`KNOLO_MCP_CONFIG` is required. A missing config fails closed. The server
+does not listen on a port. Publishing the listing is a separate maintainer
+step.
+
 The package requires Node 20 or newer, `@knolo/core` `^6.2.1`, and
 `@knolo/tools` `^0.2.2`. Coverage, composition, and authoring stay outside
 this server. Verification checks integrity. It does not decide that a claim
