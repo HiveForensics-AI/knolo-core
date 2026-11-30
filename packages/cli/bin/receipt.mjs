@@ -115,7 +115,7 @@ export async function runReceiptCli(args) {
     throw new Error(
       command === 'export'
         ? 'Usage: knolo receipt export <receipt-id> [--config <knolo-mcp.json>] [--out <bundle.json>] [--reference <publisher/slug@version>] [--redact-caller]'
-        : 'Usage: knolo receipt verify <bundle.json> --pack <image.v5>',
+        : 'Usage: knolo receipt verify <bundle.json> --pack <image|reference>',
     );
   }
   if (command === 'export' && flags.pack) throw new Error('--pack is only valid with receipt verify.');
@@ -216,7 +216,7 @@ export async function runReceiptCli(args) {
   const bundlePath = positional[0];
   if (!bundlePath || !flags.pack) {
     throw new Error(
-      'Usage: knolo receipt verify <bundle.json> --pack <image.v5>',
+      'Usage: knolo receipt verify <bundle.json> --pack <image|reference>',
     );
   }
   const bundle = readJson(
