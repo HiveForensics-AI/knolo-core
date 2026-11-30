@@ -166,6 +166,42 @@ test('redaction marker cannot conceal a caller that remains in the record', () =
   );
 });
 
+test('caller omission requires an explicit redaction declaration', () => {
+  const { image, bundle } = fixture();
+  const changed = structuredClone(bundle);
+  delete changed.receipt.caller;
+  assert.throws(
+    () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
+    /caller is required/i,
+  );
+});
+
+test('portable query receipt rejects an out-of-bounds returned evidence range', () => {
+  const { image, bundle } = fixture();
+  const changed = structuredClone(bundle);
+  changed.receipt.returned[0].end = image.objects[0].bytes.length + 1;
+  const changedBody = { ...changed.receipt };
+  delete changedBody.recordDigest;
+  changed.receipt.recordDigest = digestDomain(
+    'openclaw-query-receipt',
+    canonicalCbor(changedBody),
+  );
+  assert.throws(
+    () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
+    /invalid or unauthorized range/i,
+  );
+});
+
+test('portable query receipt rejects a modified record digest', () => {
+  const { image, bundle } = fixture();
+  const changed = structuredClone(bundle);
+  changed.receipt.query = 'payroll';
+  assert.throws(
+    () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
+    /record digest mismatch/i,
+  );
+});
+
 test('portable query receipt rejects a changed policy', () => {
   const { image, bundle } = fixture();
   const changed = structuredClone(bundle);
