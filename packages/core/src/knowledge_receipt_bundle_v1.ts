@@ -144,7 +144,7 @@ export function verifyKnowledgeQueryReceiptBundleV1(
   }
   if (
     receipt.durationMs !== undefined &&
-    (!Number.isSafeInteger(receipt.durationMs) || receipt.durationMs < 0)
+    (typeof receipt.durationMs !== 'number' || !Number.isSafeInteger(receipt.durationMs) || receipt.durationMs < 0)
   ) {
     throw new Error('Receipt duration is invalid.');
   }
@@ -273,7 +273,7 @@ function assertBundleShape(
     typeof receipt.recordDigest !== 'string' ||
     !/^sha256-[a-f0-9]{64}$/u.test(receipt.recordDigest) ||
     typeof receipt.createdAt !== 'string' ||
-    !Number.isFinite(Date.parse(receipt.createdAt)) ||
+    !Number.isFinite(Date.parse(String(receipt.createdAt))) ||
     typeof receipt.imageId !== 'string' ||
     !receipt.imageId ||
     typeof receipt.byteSha256 !== 'string' ||
@@ -311,7 +311,7 @@ function assertBundleShape(
   }
   if (
     receipt.hitCount !== undefined &&
-    (!Number.isSafeInteger(receipt.hitCount) || receipt.hitCount < 0)
+    (typeof receipt.hitCount !== 'number' || !Number.isSafeInteger(receipt.hitCount) || receipt.hitCount < 0)
   ) {
     throw new Error('Query receipt hit count is invalid.');
   }
@@ -350,6 +350,7 @@ function assertBundleShape(
     (plan.kind !== null && typeof plan.kind !== 'string') ||
     !Array.isArray(plan.filters) ||
     (plan.search !== null && typeof plan.search !== 'string') ||
+    typeof plan.limit !== 'number' ||
     !Number.isSafeInteger(plan.limit) ||
     plan.limit < 1
   ) {
@@ -433,7 +434,7 @@ function assertBundleShape(
   for (const entry of receipt.returned) {
     if (!isRecord(entry)) throw new Error('Returned evidence range is invalid.');
     assertOnlyKeys(entry, ['objectId', 'start', 'end'], 'Returned evidence range');
-    if (typeof entry.objectId !== 'string' || !/^sha256-[a-f0-9]{64}$/u.test(entry.objectId) || !Number.isSafeInteger(entry.start) || !Number.isSafeInteger(entry.end) || entry.start < 0 || entry.end < entry.start) {
+    if (typeof entry.objectId !== 'string' || !/^sha256-[a-f0-9]{64}$/u.test(entry.objectId) || typeof entry.start !== 'number' || typeof entry.end !== 'number' || !Number.isSafeInteger(entry.start) || !Number.isSafeInteger(entry.end) || entry.start < 0 || entry.end < entry.start) {
       throw new Error('Returned evidence range is invalid.');
     }
   }
