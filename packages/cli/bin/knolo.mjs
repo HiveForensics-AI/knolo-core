@@ -88,6 +88,7 @@ const SUBCOMMANDS = new Set([
   'setup',
   'exchange',
   'research',
+  'receipt',
 ]);
 const ICP_SUBCOMMANDS = new Set([
   'init',
@@ -224,6 +225,7 @@ Commands:
   init                    Initialize knolo.config.json and starter docs
   add <name> <path>       Add or update a local source entry, or install a Hub pack
   mount                   Pin a shared image into knolo-mcp.json
+  receipt                 Export and independently verify portable query receipts
   search <query>          Search the Knolo Hub registry
   ask "<question>"        Answer from Hub excerpts with your model
   info <publisher>/<slug> Show a Hub registry pack
@@ -291,6 +293,7 @@ function printCommandHelp(command) {
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
+    receipt: 'Usage: knolo receipt <export|verify> [options]\n\n  knolo receipt export <receipt-id> [--config <knolo-mcp.json>] [--out <bundle.json>] [--reference <publisher/slug@version>] [--redact-caller]\n  knolo receipt verify <bundle.json> --pack <image.v5>\n\nThe bundle includes the pinned policy so verification can be repeated offline. Caller redaction preserves query and authorization verification but necessarily makes the original recordDigest unverifiable. The query text cannot be redacted because it is part of the query plan proof.',
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',
     v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',
@@ -2074,6 +2077,10 @@ async function main() {
         const core = await loadCore();
         const { runMountCli } = await import('./mount.mjs');
         return await runMountCli(commandArgs, { core });
+      }
+      if (command === 'receipt') {
+        const { runReceiptCli } = await import('./receipt.mjs');
+        return await runReceiptCli(commandArgs);
       }
       if (command === 'search') return await runHubSearch(commandArgs);
       if (command === 'ask') {

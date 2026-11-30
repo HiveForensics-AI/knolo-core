@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-mcp-evidence-receipt-v1.schema.json",
+  "title": "Knolo MCP evidence receipt",
+  "description": "The immutable audit record emitted by KAR, Cortex, and KITE MCP evidence tools. Portable evidence bundles are a later phase.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "receiptId",
+    "recordDigest",
+    "createdAt",
+    "imageId",
+    "byteSha256",
+    "stateRoot",
+    "caller",
+    "tool",
+    "graphSha256",
+    "outcome"
+  ],
+  "properties": {
+    "version": {
+      "const": "knolo-mcp-evidence-receipt-v1"
+    },
+    "receiptId": {
+      "type": "string",
+      "pattern": "^er_[a-f0-9]{24}$"
+    },
+    "recordDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "imageId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "byteSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "stateRoot": {
+      "type": "string",
+      "pattern": "^sha256-[a-f0-9]{64}$"
+    },
+    "caller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agentId"
+      ],
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "tool": {
+      "enum": [
+        "knolo_kar_evaluate",
+        "knolo_kar_verify",
+        "knolo_cortex_verify",
+        "knolo_kite_evaluate",
+        "knolo_kite_verify"
+      ]
+    },
+    "graphSha256": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "code": {
+          "type": "string"
+        },
+        "roots": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

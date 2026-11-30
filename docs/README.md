@@ -26,6 +26,7 @@ operational guides for Knolo.
   stale recovery, authorization gates, and production sync application.
 - [V5 interoperability boundary](V5_INTEROPERABILITY.md) — frozen vectors,
   receipt/root rules, runtime compatibility, and trust limits.
+- [Portable receipt formats](RECEIPTS.md) — versioned V5 query receipts, offline bundles, caller redaction, browser verification, and stability rules.
 - [V5 specification index](../spec/README.md) — KIP byte, root, runtime, and
   management contracts.
 - [V5 conformance fixtures](../conformance/v5/README.md) — shared binary

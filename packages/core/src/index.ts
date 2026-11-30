@@ -32,6 +32,16 @@ export {
   knowledgeCommitStateV1,
 } from './knowledge_image_v5.js';
 export { checkKnowledgePublishV5 } from './knowledge_publish_check_v5.js';
+export {
+  KNOLO_QUERY_RECEIPT_BUNDLE_TYPE,
+  KNOLO_RECEIPT_BUNDLE_VERSION,
+  verifyKnowledgeQueryReceiptBundleV1,
+} from './knowledge_receipt_bundle_v1.js';
+export type {
+  KnowledgeQueryReceiptBundleV1,
+  KnowledgeQueryReceiptBundleVerificationV1,
+  KnowledgeQueryReceiptRecordV1,
+} from './knowledge_receipt_bundle_v1.js';
 export type {
   KnowledgePublishCheckOptionsV5,
   KnowledgePublishFindingV5,

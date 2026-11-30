@@ -1,0 +1,454 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/openclaw-knolo-query-v1.schema.json",
+  "title": "Knolo V5 query receipt",
+  "description": "The immutable openclaw-knolo-query-v1 audit record. caller may be omitted only by a portable bundle whose redaction declaration says caller=omitted; recordDigest cannot be recomputed after that redaction.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "receiptId",
+    "recordDigest",
+    "createdAt",
+    "imageId",
+    "byteSha256",
+    "stateRoot",
+    "query",
+    "queryResult",
+    "authorization",
+    "returned"
+  ],
+  "properties": {
+    "version": {
+      "const": "openclaw-knolo-query-v1"
+    },
+    "receiptId": {
+      "type": "string",
+      "pattern": "^qr_[a-f0-9]{24}$"
+    },
+    "recordDigest": {
+      "type": "string",
+      "pattern": "^sha256-[a-f0-9]{64}$"
+    },
+    "createdAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "imageId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "byteSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "stateRoot": {
+      "type": "string",
+      "pattern": "^sha256-[a-f0-9]{64}$"
+    },
+    "caller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agentId"
+      ],
+      "properties": {
+        "agentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "runId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "query": {
+      "type": "string"
+    },
+    "match": {
+      "enum": [
+        "all",
+        "any",
+        "partial",
+        "none"
+      ]
+    },
+    "hitCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "durationMs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "queryResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "stateRoot",
+        "plan",
+        "planRoot",
+        "hits",
+        "resultRoot"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "stateRoot": {
+          "type": "string",
+          "pattern": "^sha256-[a-f0-9]{64}$"
+        },
+        "plan": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version",
+            "source",
+            "kind",
+            "filters",
+            "search",
+            "limit"
+          ],
+          "properties": {
+            "version": {
+              "const": 1
+            },
+            "source": {
+              "const": "knowledge-image-v5"
+            },
+            "kind": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "filters": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "field",
+                  "op",
+                  "value"
+                ],
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "op": {
+                    "const": "="
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "integer",
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                }
+              }
+            },
+            "search": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            },
+            "orderBy": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "field",
+                "direction"
+              ],
+              "properties": {
+                "field": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "direction": {
+                  "enum": [
+                    "asc",
+                    "desc"
+                  ]
+                }
+              }
+            },
+            "joins": {
+              "type": "array",
+              "maxItems": 4,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "leftField",
+                  "rightField"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "leftField": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "rightField": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            },
+            "textQuery": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "mode",
+                "terms",
+                "rank"
+              ],
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "all",
+                    "any",
+                    "partial"
+                  ]
+                },
+                "terms": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "text",
+                      "phrase"
+                    ],
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "phrase": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                },
+                "rank": {
+                  "enum": [
+                    "id",
+                    "relevance"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "planRoot": {
+          "type": "string",
+          "pattern": "^sha256-[a-f0-9]{64}$"
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "objectId",
+              "kind"
+            ],
+            "properties": {
+              "objectId": {
+                "type": "string",
+                "pattern": "^sha256-[a-f0-9]{64}$"
+              },
+              "kind": {
+                "enum": [
+                  "source",
+                  "chunk",
+                  "claims",
+                  "agents",
+                  "metadata"
+                ]
+              },
+              "joinedObjectIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^sha256-[a-f0-9]{64}$"
+                }
+              }
+            }
+          }
+        },
+        "resultRoot": {
+          "type": "string",
+          "pattern": "^sha256-[a-f0-9]{64}$"
+        }
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "stateRoot",
+        "policyRoot",
+        "planRoot",
+        "principal",
+        "action",
+        "decision",
+        "allowedHits",
+        "deniedHits",
+        "authorizationRoot"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "stateRoot": {
+          "type": "string",
+          "pattern": "^sha256-[a-f0-9]{64}$"
+        },
+        "policyRoot": {
+          "type": "string",
+          "pattern": "^sha256-[a-f0-9]{64}$"
+        },
+        "planRoot": {
+          "type": "string",
+          "pattern": "^sha256-[a-f0-9]{64}$"
+        },
+        "principal": {
+          "type": "string",
+          "minLength": 1
+        },
+        "action": {
+          "const": "query"
+        },
+        "decision": {
+          "enum": [
+            "allow",
+            "partial",
+            "deny"
+          ]
+        },
+        "allowedHits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "objectId",
+              "kind"
+            ],
+            "properties": {
+              "objectId": {
+                "type": "string",
+                "pattern": "^sha256-[a-f0-9]{64}$"
+              },
+              "kind": {
+                "enum": [
+                  "source",
+                  "chunk",
+                  "claims",
+                  "agents",
+                  "metadata"
+                ]
+              },
+              "joinedObjectIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^sha256-[a-f0-9]{64}$"
+                }
+              }
+            }
+          }
+        },
+        "deniedHits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "objectId",
+              "kind"
+            ],
+            "properties": {
+              "objectId": {
+                "type": "string",
+                "pattern": "^sha256-[a-f0-9]{64}$"
+              },
+              "kind": {
+                "enum": [
+                  "source",
+                  "chunk",
+                  "claims",
+                  "agents",
+                  "metadata"
+                ]
+              },
+              "joinedObjectIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^sha256-[a-f0-9]{64}$"
+                }
+              }
+            }
+          }
+        },
+        "authorizationRoot": {
+          "type": "string",
+          "pattern": "^sha256-[a-f0-9]{64}$"
+        }
+      }
+    },
+    "returned": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "objectId",
+          "start",
+          "end"
+        ],
+        "properties": {
+          "objectId": {
+            "type": "string",
+            "pattern": "^sha256-[a-f0-9]{64}$"
+          },
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}
