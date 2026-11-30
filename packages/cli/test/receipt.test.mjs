@@ -211,6 +211,35 @@ test('standalone receipt verify resolves a pinned publisher reference from the l
   }
 });
 
+test('standalone receipt verify resolves a SHA-256 pin from the local cache', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'knolo-receipt-digest-'));
+  try {
+    const { imagePath, configPath, receiptId } = fixture(root);
+    const bundlePath = path.join(root, 'portable.json');
+    const exported = run(
+      ['receipt', 'export', receiptId, '--config', configPath, '--out', bundlePath],
+      root,
+    );
+    assert.equal(exported.status, 0, exported.stderr);
+    const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
+    const cacheDir = path.join(root, '.knolo', 'cache', 'sha256');
+    mkdirSync(cacheDir, { recursive: true });
+    writeFileSync(
+      path.join(cacheDir, `${bundle.pack.byteSha256}.knolo`),
+      readFileSync(imagePath),
+    );
+    rmSync(path.join(root, 'audit'), { recursive: true, force: true });
+    const verified = run(
+      ['receipt', 'verify', bundlePath, '--pack', `sha256:${bundle.pack.byteSha256}`],
+      root,
+    );
+    assert.equal(verified.status, 0, verified.stderr);
+    assert.equal(JSON.parse(verified.stdout).verified, true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('caller-redacted receipt export still verifies query and authorization', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'knolo-receipt-redacted-'));
   try {
