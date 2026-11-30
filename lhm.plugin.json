@@ -1,0 +1,24 @@
+{
+  "identifier": "io-github-hiveforensics-ai-knolo",
+  "name": "Knolo",
+  "version": "0.2.4",
+  "author": "Hive Forensics AI",
+  "authorUrl": "https://github.com/HiveForensicsAI",
+  "homepage": "https://github.com/HiveForensics-AI/knolo-core",
+  "license": "Apache-2.0",
+  "category": "developer",
+  "description": "Read-only Knolo search over a pinned local Knowledge Image. Install with npx -y @knolo/mcp@0.2.4 --config ${KNOLO_MCP_CONFIG}. Registry id io.github.HiveForensics-AI/knolo. A missing config fails closed. The server does not listen on a port.",
+  "icon": "https://raw.githubusercontent.com/HiveForensics-AI/knolo-core/main/packages/mcp/listings/cline/logo.png",
+  "tags": ["knolo", "knowledge"],
+  "connection": {
+    "type": "stdio",
+    "command": "npx",
+    "args": ["-y", "@knolo/mcp@0.2.4", "--config", "${KNOLO_MCP_CONFIG}"],
+    "env": {
+      "KNOLO_MCP_CONFIG": {
+        "required": true,
+        "description": "Absolute path of knolo-mcp.json. A missing file fails closed."
+      }
+    }
+  }
+}
