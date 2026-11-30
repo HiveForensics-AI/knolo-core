@@ -115,6 +115,18 @@ function fixture(root) {
   return { imagePath, configPath, receiptId };
 }
 
+test('receipt help is available without loading a config or image', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'knolo-receipt-help-'));
+  try {
+    const result = run(['receipt', '--help'], root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /knolo receipt export/);
+    assert.match(result.stdout, /knolo receipt verify/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('receipt export and standalone verify work without the original audit directory', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'knolo-receipt-cli-'));
   try {
