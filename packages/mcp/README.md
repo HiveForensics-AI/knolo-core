@@ -482,6 +482,15 @@ is required. Replace `/absolute/knolo-mcp.json` with the absolute path of
 `knolo-mcp.json`. A missing or invalid config fails closed. The server does
 not listen on a port.
 
+AnythingLLM loads this server from `mcpServers.knolo` in
+`plugins/anythingllm_mcp_servers.json`. The sample is
+[`examples/anythingllm/anythingllm_mcp_servers.json`](../../examples/anythingllm/anythingllm_mcp_servers.json).
+Desktop storage is under `anythingllm-desktop/storage` on macOS, Linux, and
+Windows. Docker reads the same file from `STORAGE_LOCATION` and reaches it
+at `/app/server/storage`. Mount the Knowledge Image and `knolo-mcp.json`
+into the container, and use those in-container absolute paths. A missing or
+relative path fails closed. The server does not listen on a port.
+
 The package requires Node 20 or newer, `@knolo/core` `^6.2.1`, and
 `@knolo/tools` `^0.2.2`. Coverage, composition, and authoring stay outside
 this server. Verification checks integrity. It does not decide that a claim
