@@ -1,0 +1,26 @@
+{
+  "name": "knolo",
+  "displayName": "Knolo",
+  "version": "0.1.0",
+  "description": "Read-only Knolo search over a pinned local Knowledge Image",
+  "author": {
+    "name": "Hive Forensics AI"
+  },
+  "homepage": "https://github.com/HiveForensics-AI/knolo-core",
+  "repository": "https://github.com/HiveForensics-AI/knolo-core",
+  "license": "Apache-2.0",
+  "logo": "https://raw.githubusercontent.com/HiveForensics-AI/knolo-core/main/packages/mcp/listings/cline/logo.png",
+  "keywords": ["knolo", "mcp", "knowledge"],
+  "skills": "./skills/",
+  "variables": {
+    "type": "object",
+    "properties": {
+      "KNOLO_MCP_CONFIG": {
+        "type": "string",
+        "title": "Knolo config path",
+        "description": "Absolute path of knolo-mcp.json. A missing file fails closed."
+      }
+    },
+    "required": ["KNOLO_MCP_CONFIG"]
+  }
+}
