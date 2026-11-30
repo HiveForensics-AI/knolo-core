@@ -140,13 +140,12 @@ does not copy the image and it does not write `knolo.lock.json`.
 ## Mount the copied image
 
 Copy `skills.v5` and `policy.json`. Check the copy with `knolo verify`.
-Write a new `knolo-mcp.json` with absolute paths, the pin from `pins.json`,
-and principal `box:reader`. The receiver agent id has to be listed in
-`agents`. Issue
-[#276](https://github.com/HiveForensics-AI/knolo-core/issues/276) is the
-missing mount command. This guide writes the file by hand. The publisher's
-`knolo-mcp.json` stays on the publisher machine because its paths are
-absolute there.
+`knolo mount add` writes `knolo-mcp.json` with the absolute path, the pin,
+and the principal the policy allows. For this image that principal is
+`box:reader`. The receiver agent id is `--agent`. Issue
+[#276](https://github.com/HiveForensics-AI/knolo-core/issues/276) is this
+command. It does not rebuild the image. The publisher's `knolo-mcp.json`
+stays on the publisher machine because its paths are absolute there.
 
 ```bash
 export HOME="$KNOLO_PACK_RECEIVER"
@@ -154,40 +153,14 @@ mkdir -p "$HOME/image" "$HOME/audit"
 cp "$KNOLO_PACK_PUBLISHER/.knolo/box/skills.v5" "$HOME/image/skills.v5"
 cp "$KNOLO_PACK_PUBLISHER/.knolo/box/policy.json" "$HOME/image/policy.json"
 node packages/cli/bin/knolo.mjs verify "$HOME/image/skills.v5"
-node --input-type=module <<'JS'
-import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-
-const publisher = process.env.KNOLO_PACK_PUBLISHER;
-const home = process.env.HOME;
-const pins = JSON.parse(
-  readFileSync(path.join(publisher, '.knolo/box/pins.json'), 'utf8')
-);
-const pin = pins.scopes.skills;
-const image = path.join(home, 'image/skills.v5');
-const sha256 = createHash('sha256').update(readFileSync(image)).digest('hex');
-if (sha256 !== pin.sha256) throw new Error('skills.v5 does not match the pin');
-const config = {
-  agentId: 'receiver',
-  auditDir: path.join(home, 'audit'),
-  mounts: [
-    {
-      id: 'skills',
-      path: image,
-      sha256: pin.sha256,
-      stateRoot: pin.stateRoot,
-      policyPath: path.join(home, 'image/policy.json'),
-      agents: ['receiver'],
-      principal: 'box:reader',
-    },
-  ],
-};
-writeFileSync(
-  path.join(home, 'knolo-mcp.json'),
-  `${JSON.stringify(config, null, 2)}\n`
-);
-JS
+pin=$(node --input-type=module -e 'import { readFileSync } from "node:fs"; import path from "node:path"; const pins = JSON.parse(readFileSync(path.join(process.env.KNOLO_PACK_PUBLISHER, ".knolo/box/pins.json"), "utf8")); process.stdout.write(pins.scopes.skills.sha256);')
+node packages/cli/bin/knolo.mjs mount add "sha256:${pin}" \
+  --path "$HOME/image/skills.v5" \
+  --policy "$HOME/image/policy.json" \
+  --config "$HOME/knolo-mcp.json" \
+  --id skills \
+  --agent receiver \
+  --audit-dir "$HOME/audit"
 ```
 
 ## Ask the server
