@@ -1,11 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { buildPack, createKnowledgeImageV5, mountPack } from '@knolo/core';
 import { KnoLoRetriever } from '../src/index.js';
 
 test('KnoLoRetriever returns LangChain-style document metadata', async () => {
   const bytes = await buildPack([
-    { id: 'doc-1', namespace: 'docs', text: 'KnoLo adapters integrate with LangChain retrievers.' },
+    {
+      id: 'doc-1',
+      namespace: 'docs',
+      text: 'KnoLo adapters integrate with LangChain retrievers.',
+    },
   ]);
   const pack = await mountPack({ src: bytes });
   const retriever = new KnoLoRetriever({ pack, topK: 2 });
@@ -19,6 +27,60 @@ test('KnoLoRetriever returns LangChain-style document metadata', async () => {
   assert.equal(docs[0].metadata.source, 'doc-1');
   assert.equal(docs[0].metadata.namespace, 'docs');
   assert.equal(typeof docs[0].metadata.id, 'number');
+});
+
+test('KnoLoRetriever loads V4 packs from local paths and URLs', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'knolo-langchain-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const filePath = path.join(directory, '知识 policy #1%.knolo');
+  const text = 'The refund window is 30 days.';
+  const bytes = await buildPack(
+    [{ id: 'refund-policy', namespace: 'support', text }],
+    { format: 4, graph: { enabled: false } }
+  );
+  await writeFile(filePath, bytes);
+
+  const sources = [
+    ['absolute path', filePath],
+    ['relative path', path.relative(process.cwd(), filePath)],
+    ['file URL', pathToFileURL(filePath).href],
+    [
+      'data URL',
+      `data:application/octet-stream;base64,${Buffer.from(bytes).toString('base64')}`,
+    ],
+  ];
+  for (const [name, packPath] of sources) {
+    await t.test(name, async () => {
+      const retriever = new KnoLoRetriever({ packPath, topK: 1 });
+      const docs = await retriever.getRelevantDocuments('refund');
+
+      assert.equal(docs.length, 1);
+      assert.equal(docs[0].pageContent, text);
+      assert.equal(docs[0].metadata.source, 'refund-policy');
+      assert.equal(docs[0].metadata.namespace, 'support');
+      assert.equal(typeof docs[0].metadata.score, 'number');
+      assert.equal(typeof docs[0].metadata.id, 'number');
+    });
+  }
+});
+
+test('KnoLoRetriever propagates missing and invalid pack file errors', async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), 'knolo-langchain-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const missingPath = path.join(directory, 'missing.knolo');
+  const missing = new KnoLoRetriever({ packPath: missingPath });
+  await assert.rejects(missing.getRelevantDocuments('refund'), {
+    code: 'ENOENT',
+    path: missingPath,
+  });
+
+  const invalidPath = path.join(directory, 'invalid.knolo');
+  await writeFile(invalidPath, new Uint8Array(0));
+  const invalid = new KnoLoRetriever({ packPath: invalidPath });
+  await assert.rejects(
+    invalid.getRelevantDocuments('refund'),
+    /Invalid or truncated pack/
+  );
 });
 
 test('KnoLoRetriever exposes V5 query roots in adapted document metadata', async () => {

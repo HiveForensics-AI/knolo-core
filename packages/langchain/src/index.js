@@ -1,6 +1,5 @@
 import {
   mountKnowledgeImageV5,
-  mountPack,
   query,
   queryKnowledgeImageV5,
 } from '@knolo/core';
@@ -29,7 +28,9 @@ export class KnoLoRetriever {
       if (!this.packPath) {
         throw new Error('KnoLoRetriever requires either pack or packPath.');
       }
-      this._packPromise = mountPack({ src: this.packPath });
+      this._packPromise = import('@knolo/core/node').then(({ mountPack }) =>
+        mountPack({ src: this.packPath })
+      );
     }
     this.pack = await this._packPromise;
     return this.pack;
@@ -72,7 +73,7 @@ export class KnoLoRetriever {
     const image = await this._getImage();
     const result = queryKnowledgeImageV5(
       image,
-      `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(Math.max(this.topK, 1), 1000)}`,
+      `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(Math.max(this.topK, 1), 1000)}`
     );
     const objects = new Map(image.objects.map((object) => [object.id, object]));
     return result.hits.map((hit) => {
