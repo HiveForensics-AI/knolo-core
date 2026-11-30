@@ -66,7 +66,7 @@ function resolvePackInput(value, bundle) {
   if (digestReference) {
     sha256 = digestReference[1];
   } else {
-    const packReference = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\\s]+)$/u.exec(value);
+    const packReference = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/u.exec(value);
     if (!packReference) {
       throw new Error(
         '--pack must be a local image path, sha256:<64-hex>, or publisher/slug@version reference.',
