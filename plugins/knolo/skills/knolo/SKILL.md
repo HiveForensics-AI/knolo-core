@@ -19,4 +19,6 @@ Answer with `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. Tho
 
 Do not answer by reading the image with `knolo v5 query`. That command does not apply the mount policy and does not write the audit receipt.
 
+When someone asks to mount a pack, run `knolo mount add` with the `publisher/slug@version` or `sha256:` reference, `--config`, and `--policy`. A digest comes from `--path` or the local cache. Do not hand-edit the pin. Do not rebuild the image. The command writes the principal the policy allows. A box image uses `box:reader`.
+
 `SATISFIED` means evidence requirements were met. It does not mean a claim is proven.

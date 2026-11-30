@@ -55,6 +55,7 @@ const SKIP_DIRS = new Set([
 const SUBCOMMANDS = new Set([
   'init',
   'add',
+  'mount',
   'build',
   'query',
   'inspect',
@@ -222,6 +223,7 @@ Usage:
 Commands:
   init                    Initialize knolo.config.json and starter docs
   add <name> <path>       Add or update a local source entry, or install a Hub pack
+  mount                   Pin a shared image into knolo-mcp.json
   search <query>          Search the Knolo Hub registry
   ask "<question>"        Answer from Hub excerpts with your model
   info <publisher>/<slug> Show a Hub registry pack
@@ -268,6 +270,8 @@ function printCommandHelp(command) {
   const help = {
     init: 'Usage: knolo init',
     add: 'Usage: knolo add <name> <path> | <publisher>/<slug>[@<version>] [--out <path>] [--force] [--json] [--registry <url>]',
+    mount:
+      'Usage: knolo mount add <publisher/slug@version | sha256:hex> --config <knolo-mcp.json> --policy <policy.json> [--path <image>] [--id <id>] [--agent <id>] [--audit-dir <dir>]\n       knolo mount list --config <knolo-mcp.json>\n       knolo mount remove <id> --config <knolo-mcp.json>\n\nAdds one mount beside the mounts already in the config. A digest is read from --path or the local cache and does not contact a registry. A missing publisher/slug@version runs knolo add. Bytes that do not match the pin are not written. The principal is one the policy allows for query and read. A box image uses box:reader. The image is not rebuilt.',
     search:
       'Usage: knolo search <query> [--format V4|V5] [--license <id>] [--official] [--agents] [--research] [--json] [--registry <url>]',
     ask: 'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
@@ -2066,6 +2070,11 @@ async function main() {
       }
       if (command === 'init') return await cmdInit();
       if (command === 'add') return await cmdAdd(commandArgs);
+      if (command === 'mount') {
+        const core = await loadCore();
+        const { runMountCli } = await import('./mount.mjs');
+        return await runMountCli(commandArgs, { core });
+      }
       if (command === 'search') return await runHubSearch(commandArgs);
       if (command === 'ask') {
         const result = await runHubAsk(commandArgs);
