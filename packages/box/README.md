@@ -66,6 +66,6 @@ Grok Build can install the skill and the MCP server with `--trust`:
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-The plugin command is `npx -y @knolo/box@0.1.1 mcp`. npm `latest` is `0.1.1`. See [the box doc](../../docs/box/README.md) and [the plugin README](../../plugins/knolo-box/README.md).
+The plugin command is `npx -y @knolo/box@0.1.1 mcp`. npm `latest` is `0.1.1`. See [the box doc](../../docs/box/README.md), [the plugin README](../../plugins/knolo-box/README.md), and [Share a box image and mount it](../../docs/guides/pack-share-mount.md).
 
 Repository code stays on [@knolo/code](../code/README.md). This package does not index `.ts`, `.js`, or `.py` trees.
