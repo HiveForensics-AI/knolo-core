@@ -305,7 +305,8 @@ function assertBundleShape(
   }
   if (
     receipt.match !== undefined &&
-    !['all', 'any', 'partial', 'none'].includes(receipt.match)
+    (typeof receipt.match !== 'string' ||
+      !['all', 'any', 'partial', 'none'].includes(receipt.match))
   ) {
     throw new Error('Query receipt match value is invalid.');
   }
@@ -317,7 +318,9 @@ function assertBundleShape(
   }
   if (
     receipt.durationMs !== undefined &&
-    (!Number.isSafeInteger(receipt.durationMs) || receipt.durationMs < 0)
+    (typeof receipt.durationMs !== 'number' ||
+      !Number.isSafeInteger(receipt.durationMs) ||
+      receipt.durationMs < 0)
   ) {
     throw new Error('Query receipt duration is invalid.');
   }
