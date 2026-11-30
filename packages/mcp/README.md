@@ -343,6 +343,11 @@ Add `knolo` under the existing `mcpServers` key if the file already has one.
 Quit Claude Desktop fully and start it again. The server list is read only at
 startup.
 
+The Cursor plugin in
+[`plugins/cursor-knolo`](../../plugins/cursor-knolo) starts
+`npx -y @knolo/mcp@0.2.4 --config ${KNOLO_MCP_CONFIG}`.
+A missing config fails closed. The server does not listen on a port.
+
 Claude Code CLI:
 
 ```sh
