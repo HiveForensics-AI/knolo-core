@@ -22,10 +22,19 @@ function fixture() {
     ],
     policy,
   });
-  const queryResult = queryKnowledgeImageV5(
-    image,
-    { version: 1, source: 'knowledge-image-v5', kind: 'chunk', filters: [], search: null, limit: 5, textQuery: { mode: 'all', terms: [{ text: 'invoice', phrase: false }], rank: 'relevance' } }
-  );
+  const queryResult = queryKnowledgeImageV5(image, {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 5,
+    textQuery: {
+      mode: 'all',
+      terms: [{ text: 'invoice', phrase: false }],
+      rank: 'relevance',
+    },
+  });
   const authorization = evaluateKnowledgeQueryPolicyV5(
     image,
     queryResult,
@@ -57,10 +66,7 @@ function fixture() {
   };
   const receipt = {
     ...body,
-    recordDigest: digestDomain(
-      'openclaw-query-receipt',
-      canonicalCbor(body),
-    ),
+    recordDigest: digestDomain('openclaw-query-receipt', canonicalCbor(body)),
   };
   return {
     image,
@@ -95,7 +101,7 @@ function sortJsonKeys(value) {
     return Object.fromEntries(
       Object.keys(value)
         .sort()
-        .map((key) => [key, sortJsonKeys(value[key])]),
+        .map((key) => [key, sortJsonKeys(value[key])])
     );
   }
   return value;
@@ -115,7 +121,7 @@ test('portable query receipt rejects changed image bytes', () => {
   changedImage[changedImage.length - 1] ^= 0xff;
   assert.throws(
     () => verifyKnowledgeQueryReceiptBundleV1(bundle, changedImage),
-    /byte digest mismatch/i,
+    /byte digest mismatch/i
   );
 });
 
@@ -127,11 +133,11 @@ test('portable query receipt rejects a changed query plan', () => {
   delete changedBody.recordDigest;
   changed.receipt.recordDigest = digestDomain(
     'openclaw-query-receipt',
-    canonicalCbor(changedBody),
+    canonicalCbor(changedBody)
   );
   assert.throws(
     () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
-    /query result root mismatch/i,
+    /query result root mismatch/i
   );
 });
 
@@ -141,7 +147,7 @@ test('portable query receipt rejects a wrong image state root', () => {
   changed.pack.stateRoot = `sha256-${'0'.repeat(64)}`;
   assert.throws(
     () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
-    /state root mismatch/i,
+    /state root mismatch/i
   );
 });
 
@@ -162,7 +168,7 @@ test('redaction marker cannot conceal a caller that remains in the record', () =
   changed.redaction = { caller: 'omitted' };
   assert.throws(
     () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
-    /must omit caller/i,
+    /must omit caller/i
   );
 });
 
@@ -172,7 +178,7 @@ test('caller omission requires an explicit redaction declaration', () => {
   delete changed.receipt.caller;
   assert.throws(
     () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
-    /caller is required/i,
+    /caller is required/i
   );
 });
 
@@ -184,11 +190,11 @@ test('portable query receipt rejects an out-of-bounds returned evidence range', 
   delete changedBody.recordDigest;
   changed.receipt.recordDigest = digestDomain(
     'openclaw-query-receipt',
-    canonicalCbor(changedBody),
+    canonicalCbor(changedBody)
   );
   assert.throws(
     () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
-    /invalid or unauthorized range/i,
+    /invalid or unauthorized range/i
   );
 });
 
@@ -198,7 +204,7 @@ test('portable query receipt rejects a modified record digest', () => {
   changed.receipt.query = 'payroll';
   assert.throws(
     () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
-    /record digest mismatch/i,
+    /record digest mismatch/i
   );
 });
 
@@ -208,6 +214,6 @@ test('portable query receipt rejects a changed policy', () => {
   changed.policy.default = 'deny';
   assert.throws(
     () => verifyKnowledgeQueryReceiptBundleV1(changed, image.bytes),
-    /policy root does not match/i,
+    /policy root does not match/i
   );
 });
