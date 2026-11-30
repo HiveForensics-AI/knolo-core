@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  checkKnowledgePublishV5,
+  createKnowledgeImageV5,
+} from '../dist/index.js';
+
+const encoder = new TextEncoder();
+
+function image({
+  text = 'The packguide refund note says annual enterprise refunds stay within 30 days.',
+  path = 'skills/refund-notes/SKILL.md',
+  scope = 'skills',
+  actor = 'knolo-box',
+  meta = {},
+  header = true,
+} = {}) {
+  const body = header ? `source: ${path}\nlocator: lines 1-1\n\n${text}` : text;
+  return createKnowledgeImageV5({
+    actor,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(body),
+        meta: {
+          scope,
+          ...(path ? { path } : {}),
+          locator: 'lines 1-1',
+          ...meta,
+        },
+      },
+    ],
+  });
+}
+
+function check(built, options = {}) {
+  return checkKnowledgePublishV5(built.bytes, {
+    license: 'Apache-2.0',
+    ...options,
+  });
+}
+
+test('a clean box image passes and names the shareable scope', () => {
+  const report = check(image());
+  assert.equal(report.ok, true);
+  assert.equal(report.verified, true);
+  assert.equal(report.chunks, 1);
+  assert.deepEqual(report.scopes, ['skills']);
+  assert.equal(report.findings.length, 0);
+  assert.equal(report.sha256.length, 64);
+  assert.match(report.stateRoot, /^sha256-[0-9a-f]{64}$/);
+});
+
+test('each widened secret pattern is a finding and the matched text is not copied', () => {
+  const secrets = [
+    [
+      'private-key',
+      '-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----',
+    ],
+    ['github-token', 'ghp_1234567890abcdefghij'],
+    ['github-fine-grained-pat', 'github_pat_11AAAAA0123456789'],
+    ['aws-access-key', 'AKIAIOSFODNN7EXAMPLE'],
+    ['google-api-key', `AIza${'A'.repeat(35)}`],
+    ['slack-token', 'xoxb-1234567890-abcdef'],
+    ['stripe-live-key', `sk_live_${'a'.repeat(16)}`],
+    ['bearer-token', `Bearer ${'a'.repeat(24)}`],
+    ['hub-token', 'kno_PublishToken012345678901234567890'],
+    ['env-secret', 'API_KEY=abcd1234'],
+  ];
+  for (const [id, text] of secrets) {
+    const report = check(image({ text }));
+    assert.equal(report.ok, false, id);
+    const finding = report.findings.find(
+      (item) => item.detail === `matched ${id}`
+    );
+    assert.ok(finding, id);
+    assert.equal(finding.code, 'secret');
+    assert.equal(JSON.stringify(report).includes(text), false, id);
+  }
+});
+
+test('ordinary key lines and secret words in prose are not findings', () => {
+  const report = check(
+    image({
+      text: 'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.',
+    })
+  );
+  assert.equal(report.ok, true);
+  assert.equal(report.findings.length, 0);
+});
+
+test('an email or home path in the chunk body is allowed', () => {
+  const report = check(
+    image({
+      text: 'Write to ada@example.com about /home/ada/notes later.',
+    })
+  );
+  assert.equal(report.ok, true);
+});
+
+test('an email or home path in a chunk header is refused', () => {
+  const emailed = check(
+    image({
+      path: 'skills/ada@example.com/SKILL.md',
+    })
+  );
+  assert.equal(emailed.ok, false);
+  assert.equal(
+    emailed.findings.some((finding) => finding.code === 'email'),
+    true
+  );
+  const homed = check(image({ path: '/home/ada/skills/SKILL.md' }));
+  assert.equal(homed.ok, false);
+  assert.equal(
+    homed.findings.some((finding) => finding.code === 'home-path'),
+    true
+  );
+  assert.equal(
+    homed.findings.some((finding) => finding.code === 'path'),
+    true
+  );
+});
+
+test('chunk paths must be relative for a box image', () => {
+  const parent = check(image({ path: 'skills/../SKILL.md' }));
+  assert.equal(parent.ok, false);
+  assert.equal(
+    parent.findings.some((finding) => finding.code === 'path'),
+    true
+  );
+  const missing = checkKnowledgePublishV5(
+    createKnowledgeImageV5({
+      actor: 'knolo-box',
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: encoder.encode(
+            'source: skills/notes/SKILL.md\nlocator: lines 1-1\n\nnote'
+          ),
+          meta: { scope: 'skills', locator: 'lines 1-1' },
+        },
+      ],
+    }).bytes,
+    { license: 'MIT' }
+  );
+  assert.equal(missing.ok, false);
+  assert.equal(
+    missing.findings.some(
+      (finding) => finding.detail === 'chunk path is missing'
+    ),
+    true
+  );
+});
+
+test('a non-box image without a path can still pass', () => {
+  const built = createKnowledgeImageV5({
+    actor: 'knolo-migration',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('plain note'),
+        meta: {},
+      },
+    ],
+  });
+  const report = check(built);
+  assert.equal(report.ok, true);
+});
+
+test('memory and transcripts need an explicit allow', () => {
+  const built = image({ scope: 'memory', path: 'topics/note.md' });
+  const refused = check(built);
+  assert.equal(refused.ok, false);
+  assert.equal(refused.findings[0].code, 'private-scope');
+  const allowed = check(built, { allowPrivate: true });
+  assert.equal(allowed.ok, true);
+  assert.deepEqual(allowed.overrides, ['allow-private']);
+  assert.match(allowed.confirmations[0], /Private scopes included: memory/);
+  assert.equal(
+    allowed.findings.some((finding) => finding.code === 'private-scope'),
+    true
+  );
+});
+
+test('a secret override is recorded and a bad license is not overridden', () => {
+  const built = image({ text: 'API_KEY=abcd1234' });
+  const overridden = check(built, { allowFindings: true });
+  assert.equal(overridden.ok, true);
+  assert.deepEqual(overridden.overrides, ['allow-findings']);
+  assert.equal(overridden.findings[0].code, 'secret');
+  const license = check(image(), {
+    license: 'see license',
+    allowFindings: true,
+  });
+  assert.equal(license.ok, false);
+  assert.equal(
+    license.findings.some((finding) => finding.code === 'license'),
+    true
+  );
+  const expression = check(image(), { license: 'MIT OR Apache-2.0' });
+  assert.equal(expression.ok, true);
+});
+
+test('a damaged image is rejected before a report', () => {
+  const built = image();
+  const damaged = Uint8Array.from(built.bytes);
+  damaged[damaged.length - 1] ^= 0xff;
+  assert.throws(() => checkKnowledgePublishV5(damaged, { license: 'MIT' }));
+});

@@ -61,6 +61,26 @@ and transcripts. Both files use absolute paths on the publisher machine.
 
 `knolo verify` checks the image bytes and the V5 roots on this machine.
 
+## Export the shareable scopes
+
+`knolo-box export` copies the pinned image bytes for `skills` and `files`.
+It does not rebuild the image, so the copy keeps the `sha256` and
+`stateRoot` in `pins.json`. Memory and transcripts stay out unless
+`--allow-private` is set, and that choice is named in the report. The
+command checks the copy with `verifyKnowledgeImageV5`, requires relative
+chunk paths, and refuses a wider set of secret patterns. It prints the
+report and writes the copy only when the check passes.
+
+```bash
+export HOME="$KNOLO_PACK_PUBLISHER"
+mkdir -p "$HOME/export"
+node packages/box/bin/knolo-box.mjs export \
+  --config "$HOME/box.config.json" \
+  --out "$HOME/export" \
+  --license Apache-2.0
+cmp "$HOME/.knolo/box/skills.v5" "$HOME/export/skills.v5"
+```
+
 The publisher can start the server from that config:
 
 ```bash
@@ -73,13 +93,13 @@ node packages/box/bin/knolo-box.mjs mcp --config "$HOME/box.config.json"
 
 ## Publish one scope
 
-Publish the skills image, or `files.v5` when that scope was built. Publish
-those bytes as they were built. Memory and transcripts stay on the publisher
-machine.
+Publish the exported skills image, or `files.v5` when that scope was built.
+Publish those bytes as they were built. Memory and transcripts stay on the
+publisher machine.
 
 ```bash
 # Network. The smoke does not run this.
-node packages/cli/bin/knolo.mjs publish "$KNOLO_PACK_PUBLISHER/.knolo/box/skills.v5" \
+node packages/cli/bin/knolo.mjs publish "$KNOLO_PACK_PUBLISHER/export/skills.v5" \
   --slug refund-notes \
   --version 1.0.0 \
   --license Apache-2.0 \
@@ -87,10 +107,10 @@ node packages/cli/bin/knolo.mjs publish "$KNOLO_PACK_PUBLISHER/.knolo/box/skills
   --category general
 ```
 
-`knolo publish` sends the file to `https://hub.knolo.dev`. It needs a stored
-`kno_…` token. It does not verify the image locally before the upload. The
-local check in this guide is `knolo verify`. Issue
-[#275](https://github.com/HiveForensics-AI/knolo-core/issues/275) is the
+`knolo publish` sends the file to `https://hub.knolo.dev`. A V5 image is
+checked locally before the account request. A finding stops the publish.
+The upload still needs a stored `kno_…` token. Issue
+[#275](https://github.com/HiveForensics-AI/knolo-core/issues/275) is this
 export and the pre-publish check.
 
 Share `hiveforensicsai/refund-notes@1.0.0` plus the skills `sha256` and

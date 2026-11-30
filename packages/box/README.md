@@ -34,6 +34,8 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 
 ## Files
 
+`knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope.
+
 `knolo-box build` writes:
 
 - `skills.v5`, `files.v5`, `memory.v5`, `transcripts.v5` for scopes that had text

@@ -399,6 +399,27 @@ test('the pack guide smoke covers every command', async () => {
         await assert.rejects(readFile(path.join(output, 'transcripts.v5')));
         assert.match(ran.stdout, /"verified": true/);
       }
+      if (body.includes('knolo-box.mjs export')) {
+        const report = JSON.parse(ran.stdout);
+        const pins = JSON.parse(
+          await readFile(path.join(publisher, '.knolo/box/pins.json'), 'utf8')
+        );
+        assert.equal(report.ok, true);
+        assert.deepEqual(
+          report.images.map((item) => item.scope),
+          ['skills']
+        );
+        assert.equal(report.images[0].sha256, pins.scopes.skills.sha256);
+        assert.equal(report.images[0].stateRoot, pins.scopes.skills.stateRoot);
+        const source = await readFile(
+          path.join(publisher, '.knolo/box/skills.v5')
+        );
+        const copy = await readFile(path.join(publisher, 'export/skills.v5'));
+        assert.deepEqual(copy, source);
+        await assert.rejects(
+          readFile(path.join(publisher, 'export/memory.v5'))
+        );
+      }
       if (body.includes('image/skills.v5')) {
         sawMount = true;
         const pins = JSON.parse(
