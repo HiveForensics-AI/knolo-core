@@ -12,6 +12,9 @@ operational guides for Knolo.
 - [Share a box image and mount it](guides/pack-share-mount.md) — build a
   skills image with `knolo-box`, copy the pin, and mount it for a second
   agent. Memory and transcripts stay private.
+- [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
+  evidence receipt and verify it with the pinned image. A receipt is an
+  integrity check.
 - [Persona packs](guides/persona-packs.md) — `knolo persona` builds a signed
   voice pack on the current image and KITE. Knolo core does not call a model.
   The host owns the model. npm `latest` for the CLI is `6.2.9`. `knolo persona`

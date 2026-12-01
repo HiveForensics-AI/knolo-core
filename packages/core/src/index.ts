@@ -244,6 +244,16 @@ export {
 } from './query.js';
 export { createRetrievalPlan } from './retrieval_plan.js';
 export { queryWithReceipt, verifyReceipt, packDigest } from './receipt.js';
+export {
+  KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
+  KNOLO_RECEIPT_BUNDLE_VERSION,
+  OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
+  verifyKnoloReceiptBundleV1,
+} from './receipt_bundle.js';
+export type {
+  KnoloReceiptBundleReportV1,
+  KnoloReceiptBundleV1,
+} from './receipt_bundle.js';
 export { makeContextPatch } from './patch.js';
 export { buildPack } from './builder.js';
 export { LivePack, createLivePack } from './live.js';
