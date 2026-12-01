@@ -1,0 +1,521 @@
+import { canonicalCbor, digestDomain, type CborValue } from './cbor.js';
+import {
+  knowledgePolicyRootV5,
+  mountKnowledgeImageV5,
+  verifyKnowledgeImageV5,
+  type KnowledgeImageV5,
+  type KnowledgePolicyV1,
+} from './knowledge_image_v5.js';
+import {
+  verifyKnowledgeQueryResultV5,
+  type KnowledgeQueryResultV1,
+} from './knowledge_query_v5.js';
+import {
+  evaluateKnowledgeQueryPolicyV5,
+  type KnowledgeAuthorizationResultV1,
+} from './knowledge_policy_v5.js';
+import { sha256Hex } from './utils/sha256.js';
+import { getTextEncoder } from './utils/utf8.js';
+
+export const KNOLO_RECEIPT_BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
+export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
+export const KNOLO_MCP_EVIDENCE_RECEIPT_VERSION =
+  'knolo-mcp-evidence-receipt-v1';
+
+const QUERY_DIGEST_DOMAIN = 'openclaw-query-receipt';
+const HEX_64 = /^[a-f0-9]{64}$/;
+const STATE_ROOT = /^sha256-[a-f0-9]{64}$/;
+const QUERY_ID = /^qr_[a-f0-9]{24}$/;
+const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
+const PACK_REF = /^[a-z0-9-]+\/[a-z0-9-]+@[^@\s]+$/;
+const MATCHES = new Set(['all', 'any', 'partial', 'none']);
+const EVIDENCE_TOOLS = new Set([
+  'knolo_kar_evaluate',
+  'knolo_kar_verify',
+  'knolo_cortex_verify',
+  'knolo_kite_evaluate',
+  'knolo_kite_verify',
+]);
+const QUERY_FIELDS = [
+  'version',
+  'receiptId',
+  'recordDigest',
+  'createdAt',
+  'imageId',
+  'byteSha256',
+  'stateRoot',
+  'caller',
+  'query',
+  'match',
+  'hitCount',
+  'durationMs',
+  'queryResult',
+  'authorization',
+  'returned',
+] as const;
+const EVIDENCE_FIELDS = [
+  'version',
+  'receiptId',
+  'recordDigest',
+  'createdAt',
+  'imageId',
+  'byteSha256',
+  'stateRoot',
+  'caller',
+  'tool',
+  'graphSha256',
+  'outcome',
+] as const;
+
+export type KnoloReceiptBundleV1 = {
+  version: typeof KNOLO_RECEIPT_BUNDLE_VERSION;
+  type:
+    | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+    | typeof KNOLO_MCP_EVIDENCE_RECEIPT_VERSION;
+  pack: {
+    byteSha256: string;
+    stateRoot: string;
+    reference?: string;
+  };
+  principal: string;
+  policy: KnowledgePolicyV1;
+  redacted: { caller: true } | null;
+  receipt: Record<string, unknown>;
+};
+
+export type KnoloReceiptBundleReportV1 = {
+  ok: true;
+  version: typeof KNOLO_RECEIPT_BUNDLE_VERSION;
+  type: KnoloReceiptBundleV1['type'];
+  receiptId: string;
+  byteSha256: string;
+  stateRoot: string;
+  principal: string;
+  redactedCaller: boolean;
+  integrity: 'record-and-replay' | 'record-and-pins';
+  decision?: KnowledgeAuthorizationResultV1['decision'];
+  tool?: string;
+  toolReplayed?: false;
+};
+
+/**
+ * Verify a portable receipt bundle against image bytes.
+ * The image hash and stateRoot are the keys. A local receipt id is not.
+ * Evidence checks the record digest and the pins. It does not replay the tool.
+ */
+export function verifyKnoloReceiptBundleV1(
+  bundle: unknown,
+  image: ArrayBufferLike | Uint8Array
+): KnoloReceiptBundleReportV1 {
+  const parsed = parseBundle(bundle);
+  const bytes = asBytes(image);
+  const byteSha256 = sha256Hex(bytes);
+  if (
+    byteSha256 !== parsed.pack.byteSha256 ||
+    byteSha256 !== parsed.receiptByteSha256
+  ) {
+    throw new Error('Receipt bundle pack byte digest mismatch.');
+  }
+  verifyKnowledgeImageV5(bytes);
+  const mounted = mountKnowledgeImageV5(bytes);
+  if (
+    mounted.stateRoot !== parsed.pack.stateRoot ||
+    mounted.stateRoot !== parsed.receiptStateRoot
+  ) {
+    throw new Error('Receipt bundle state root mismatch.');
+  }
+  if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
+    throw new Error('Receipt bundle policy root mismatch.');
+  }
+  if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
+    return verifyQuery(parsed, mounted);
+  }
+  return verifyEvidence(parsed, mounted);
+}
+
+type ParsedBundle = {
+  type: KnoloReceiptBundleV1['type'];
+  pack: KnoloReceiptBundleV1['pack'];
+  principal: string;
+  policy: KnowledgePolicyV1;
+  redactedCaller: boolean;
+  receipt: Record<string, unknown>;
+  receiptByteSha256: string;
+  receiptStateRoot: string;
+};
+
+function verifyQuery(
+  bundle: ParsedBundle,
+  image: KnowledgeImageV5
+): KnoloReceiptBundleReportV1 {
+  const receipt = bundle.receipt;
+  requireFields(
+    receipt,
+    ['query', 'queryResult', 'authorization', 'returned'],
+    'Query receipt'
+  );
+  if (bundle.redactedCaller) {
+    rejectFields(receipt, ['caller', 'recordDigest'], 'Redacted query receipt');
+    rejectUnknown(receipt, QUERY_FIELDS, 'Redacted query receipt');
+  } else {
+    requireFields(receipt, ['caller', 'recordDigest'], 'Query receipt');
+    const digest = stringField(receipt, 'recordDigest', 'Query receipt');
+    if (!STATE_ROOT.test(digest) || digest !== queryRecordDigest(receipt)) {
+      throw new Error('Receipt bundle record digest mismatch.');
+    }
+    parseCaller(receipt.caller);
+  }
+  const query = stringField(receipt, 'query', 'Query receipt');
+  if (!query) throw new Error('Query receipt is missing the query text.');
+  const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
+  const authorization = receipt.authorization as KnowledgeAuthorizationResultV1;
+  try {
+    verifyKnowledgeQueryResultV5(image, queryResult);
+  } catch (error) {
+    throw new Error(
+      `Receipt bundle query result mismatch: ${messageOf(error)}`
+    );
+  }
+  let expected: KnowledgeAuthorizationResultV1;
+  try {
+    expected = evaluateKnowledgeQueryPolicyV5(
+      image,
+      queryResult,
+      bundle.policy,
+      bundle.principal,
+      'query'
+    );
+  } catch (error) {
+    throw new Error(
+      `Receipt bundle authorization mismatch: ${messageOf(error)}`
+    );
+  }
+  if (JSON.stringify(expected) !== JSON.stringify(authorization)) {
+    throw new Error('Receipt bundle authorization mismatch.');
+  }
+  checkQueryExtras(receipt, image, expected);
+  return {
+    ok: true,
+    version: KNOLO_RECEIPT_BUNDLE_VERSION,
+    type: OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
+    receiptId: stringField(receipt, 'receiptId', 'Query receipt'),
+    byteSha256: bundle.pack.byteSha256,
+    stateRoot: image.stateRoot,
+    principal: bundle.principal,
+    redactedCaller: bundle.redactedCaller,
+    integrity: 'record-and-replay',
+    decision: expected.decision,
+  };
+}
+
+function verifyEvidence(
+  bundle: ParsedBundle,
+  image: KnowledgeImageV5
+): KnoloReceiptBundleReportV1 {
+  const receipt = bundle.receipt;
+  requireFields(
+    receipt,
+    ['tool', 'graphSha256', 'outcome'],
+    'Evidence receipt'
+  );
+  if (bundle.redactedCaller) {
+    rejectFields(
+      receipt,
+      ['caller', 'recordDigest'],
+      'Redacted evidence receipt'
+    );
+    rejectUnknown(receipt, EVIDENCE_FIELDS, 'Redacted evidence receipt');
+    rejectUnknown(
+      record(receipt.outcome, 'Evidence outcome'),
+      ['status', 'ok', 'code', 'roots'],
+      'Redacted evidence outcome'
+    );
+  } else {
+    requireFields(receipt, ['caller', 'recordDigest'], 'Evidence receipt');
+    const digest = stringField(receipt, 'recordDigest', 'Evidence receipt');
+    if (!HEX_64.test(digest) || digest !== evidenceRecordDigest(receipt)) {
+      throw new Error('Receipt bundle record digest mismatch.');
+    }
+    parseCaller(receipt.caller);
+  }
+  const tool = stringField(receipt, 'tool', 'Evidence receipt');
+  if (!EVIDENCE_TOOLS.has(tool)) {
+    throw new Error('Evidence receipt tool is not a Knolo evidence tool.');
+  }
+  if (!(
+    receipt.graphSha256 === null || HEX_64.test(String(receipt.graphSha256))
+  )) {
+    throw new Error('Evidence receipt graph digest is invalid.');
+  }
+  parseOutcome(receipt.outcome);
+  return {
+    ok: true,
+    version: KNOLO_RECEIPT_BUNDLE_VERSION,
+    type: KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
+    receiptId: stringField(receipt, 'receiptId', 'Evidence receipt'),
+    byteSha256: bundle.pack.byteSha256,
+    stateRoot: image.stateRoot,
+    principal: bundle.principal,
+    redactedCaller: bundle.redactedCaller,
+    integrity: 'record-and-pins',
+    tool,
+    toolReplayed: false,
+  };
+}
+
+function parseBundle(value: unknown): ParsedBundle {
+  const bundle = record(value, 'Receipt bundle');
+  rejectUnknown(
+    bundle,
+    ['version', 'type', 'pack', 'principal', 'policy', 'redacted', 'receipt'],
+    'Receipt bundle'
+  );
+  if (bundle.version !== KNOLO_RECEIPT_BUNDLE_VERSION) {
+    throw new Error('Unsupported receipt bundle.');
+  }
+  if (
+    bundle.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION &&
+    bundle.type !== KNOLO_MCP_EVIDENCE_RECEIPT_VERSION
+  ) {
+    throw new Error('Unsupported receipt bundle type.');
+  }
+  const pack = record(bundle.pack, 'Receipt bundle pack');
+  rejectUnknown(
+    pack,
+    ['byteSha256', 'stateRoot', 'reference'],
+    'Receipt bundle pack'
+  );
+  const byteSha256 = stringField(pack, 'byteSha256', 'Receipt bundle pack');
+  const stateRoot = stringField(pack, 'stateRoot', 'Receipt bundle pack');
+  if (!HEX_64.test(byteSha256) || !STATE_ROOT.test(stateRoot)) {
+    throw new Error('Receipt bundle pack pin is invalid.');
+  }
+  if (pack.reference !== undefined) {
+    const reference = stringField(pack, 'reference', 'Receipt bundle pack');
+    if (!PACK_REF.test(reference)) {
+      throw new Error('Receipt bundle pack reference is invalid.');
+    }
+  }
+  const principal = stringField(bundle, 'principal', 'Receipt bundle');
+  if (!principal) throw new Error('Receipt bundle principal is empty.');
+  const policy = bundle.policy as KnowledgePolicyV1;
+  try {
+    knowledgePolicyRootV5(policy);
+  } catch (error) {
+    throw new Error(`Receipt bundle policy is invalid: ${messageOf(error)}`);
+  }
+  const redactedCaller = parseRedacted(bundle.redacted);
+  const receipt = record(bundle.receipt, 'Receipt');
+  const version = stringField(receipt, 'version', 'Receipt');
+  if (version !== bundle.type) {
+    throw new Error('Receipt version does not match the bundle type.');
+  }
+  const receiptId = stringField(receipt, 'receiptId', 'Receipt');
+  const idPattern =
+    bundle.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+      ? QUERY_ID
+      : EVIDENCE_ID;
+  if (!idPattern.test(receiptId)) throw new Error('Receipt id is invalid.');
+  const createdAt = stringField(receipt, 'createdAt', 'Receipt');
+  if (!createdAt) throw new Error('Receipt createdAt is empty.');
+  const imageId = stringField(receipt, 'imageId', 'Receipt');
+  if (!imageId) throw new Error('Receipt imageId is empty.');
+  const receiptByteSha256 = stringField(receipt, 'byteSha256', 'Receipt');
+  const receiptStateRoot = stringField(receipt, 'stateRoot', 'Receipt');
+  if (!HEX_64.test(receiptByteSha256) || !STATE_ROOT.test(receiptStateRoot)) {
+    throw new Error('Receipt image pin is invalid.');
+  }
+  if (receipt.match !== undefined && !MATCHES.has(String(receipt.match))) {
+    throw new Error('Query receipt match is invalid.');
+  }
+  return {
+    type: bundle.type,
+    pack: pack as ParsedBundle['pack'],
+    principal,
+    policy,
+    redactedCaller,
+    receipt,
+    receiptByteSha256,
+    receiptStateRoot,
+  };
+}
+
+function parseRedacted(value: unknown): boolean {
+  if (value === null) return false;
+  const redacted = record(value, 'Receipt bundle redaction');
+  rejectUnknown(redacted, ['caller'], 'Receipt bundle redaction');
+  if (redacted.caller !== true) {
+    throw new Error('Receipt bundle redaction must name the caller.');
+  }
+  return true;
+}
+
+function checkQueryExtras(
+  receipt: Record<string, unknown>,
+  image: KnowledgeImageV5,
+  authorization: KnowledgeAuthorizationResultV1
+): void {
+  if (receipt.hitCount !== undefined) {
+    if (
+      !Number.isSafeInteger(receipt.hitCount) ||
+      (receipt.hitCount as number) < 0 ||
+      receipt.hitCount !== authorization.allowedHits.length
+    ) {
+      throw new Error('Receipt bundle hit count mismatch.');
+    }
+  }
+  if (
+    receipt.durationMs !== undefined &&
+    (!Number.isSafeInteger(receipt.durationMs) ||
+      (receipt.durationMs as number) < 0)
+  ) {
+    throw new Error('Receipt bundle duration is invalid.');
+  }
+  if (!Array.isArray(receipt.returned)) {
+    throw new Error('Query receipt returned entries are invalid.');
+  }
+  for (const entry of receipt.returned) {
+    const span = record(entry, 'Query receipt span');
+    const objectId = stringField(span, 'objectId', 'Query receipt span');
+    const start = span.start;
+    const end = span.end;
+    if (
+      !authorization.allowedHits.some((hit) => hit.objectId === objectId) ||
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end)
+    ) {
+      throw new Error('Receipt bundle returned an unauthorized object.');
+    }
+    const object = image.objects.find((candidate) => candidate.id === objectId);
+    if (
+      !object ||
+      (start as number) < 0 ||
+      (end as number) < (start as number) ||
+      (end as number) > object.bytes.length
+    ) {
+      throw new Error('Receipt bundle evidence range is invalid.');
+    }
+  }
+}
+
+function queryRecordDigest(receipt: Record<string, unknown>): string {
+  const body = { ...receipt };
+  delete body.recordDigest;
+  return digestDomain(
+    QUERY_DIGEST_DOMAIN,
+    canonicalCbor(body as never as CborValue)
+  );
+}
+
+function evidenceRecordDigest(receipt: Record<string, unknown>): string {
+  const body = { ...receipt };
+  delete body.recordDigest;
+  // Same bytes as the evidence writer: SHA-256 of sorted-key JSON, raw hex.
+  return sha256Hex(
+    getTextEncoder().encode(JSON.stringify(canonicalizeJson(body)))
+  );
+}
+
+function canonicalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  if (value && typeof value === 'object') {
+    const source = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(source).sort()) {
+      if (source[key] !== undefined)
+        sorted[key] = canonicalizeJson(source[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+function parseCaller(value: unknown): void {
+  const caller = record(value, 'Receipt caller');
+  const agentId = stringField(caller, 'agentId', 'Receipt caller');
+  if (!agentId) throw new Error('Receipt caller agentId is empty.');
+  for (const key of ['runId', 'sessionId']) {
+    if (caller[key] !== undefined && typeof caller[key] !== 'string') {
+      throw new Error(`Receipt caller ${key} is invalid.`);
+    }
+  }
+}
+
+function parseOutcome(value: unknown): void {
+  const outcome = record(value, 'Evidence outcome');
+  if (outcome.status !== undefined && typeof outcome.status !== 'string') {
+    throw new Error('Evidence outcome status is invalid.');
+  }
+  if (outcome.ok !== undefined && typeof outcome.ok !== 'boolean') {
+    throw new Error('Evidence outcome ok is invalid.');
+  }
+  if (outcome.code !== undefined && typeof outcome.code !== 'string') {
+    throw new Error('Evidence outcome code is invalid.');
+  }
+  if (outcome.roots !== undefined) {
+    const roots = record(outcome.roots, 'Evidence outcome roots');
+    for (const root of Object.values(roots)) {
+      if (typeof root !== 'string') {
+        throw new Error('Evidence outcome roots are invalid.');
+      }
+    }
+  }
+}
+
+function requireFields(
+  value: Record<string, unknown>,
+  fields: string[],
+  label: string
+): void {
+  for (const field of fields) {
+    if (value[field] === undefined)
+      throw new Error(`${label} is missing ${field}.`);
+  }
+}
+
+function rejectFields(
+  value: Record<string, unknown>,
+  fields: string[],
+  label: string
+): void {
+  for (const field of fields) {
+    if (field in value) throw new Error(`${label} still contains ${field}.`);
+  }
+}
+
+function rejectUnknown(
+  value: Record<string, unknown>,
+  allowed: readonly string[],
+  label: string
+): void {
+  for (const key of Object.keys(value)) {
+    if (!allowed.includes(key))
+      throw new Error(`${label} has unknown field ${key}.`);
+  }
+}
+
+function record(value: unknown, label: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${label} must be an object.`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function stringField(
+  value: Record<string, unknown>,
+  key: string,
+  label: string
+): string {
+  if (typeof value[key] !== 'string')
+    throw new Error(`${label} ${key} must be a string.`);
+  return value[key] as string;
+}
+
+function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
+  if (input instanceof Uint8Array) return input;
+  return new Uint8Array(input);
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

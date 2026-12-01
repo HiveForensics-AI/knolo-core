@@ -62,6 +62,7 @@ const SUBCOMMANDS = new Set([
   'migrate',
   'verify',
   'explain',
+  'receipt',
   'diff',
   'dev',
   'v5',
@@ -238,6 +239,7 @@ Commands:
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
+  receipt                 Export or verify a portable receipt bundle
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
   dev                     Watch config/sources and rebuild on change
   semantic:index          Build an embedding sidecar for a V4 pack via an Ollama endpoint
@@ -291,6 +293,18 @@ function printCommandHelp(command) {
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
+    receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+
+Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
+The bundle carries the pack pin, the principal, and the policy JSON. The image stores only the policy root.
+Verify checks the bundle against a local image file or a knolo.lock.json cache entry.
+A publisher/slug@version argument is not downloaded. Receipt verify does not contact a registry.
+The image is not rebuilt.
+A receipt is an integrity check. It does not mean a claim is proven.
+--redact omits the caller and the record digest. The query text stays, because the plan is part of the proof. If the question is private, do not share the receipt.
+Evidence verify checks the record digest and the image pins. It does not replay the tool, and it does not mean the outcome is true.
+V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',
     v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',
@@ -2074,6 +2088,11 @@ async function main() {
         const core = await loadCore();
         const { runMountCli } = await import('./mount.mjs');
         return await runMountCli(commandArgs, { core });
+      }
+      if (command === 'receipt') {
+        const core = await loadCore();
+        const { runReceiptCli } = await import('./receipt.mjs');
+        return await runReceiptCli(commandArgs, { core });
       }
       if (command === 'search') return await runHubSearch(commandArgs);
       if (command === 'ask') {
