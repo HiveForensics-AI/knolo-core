@@ -81,6 +81,9 @@ node packages/box/bin/knolo-box.mjs export \
 cmp "$HOME/.knolo/box/skills.v5" "$HOME/export/skills.v5"
 ```
 
+A host schedule that rebuilds and then exports is in
+[Schedule a rebuild and republish](scheduled-rebuild.md).
+
 The publisher can start the server from that config:
 
 ```bash
