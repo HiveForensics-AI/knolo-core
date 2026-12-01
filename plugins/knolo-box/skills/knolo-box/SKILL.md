@@ -1,6 +1,6 @@
 ---
 name: knolo-box
-description: Retrieve pinned notes, skills, memory, and session text from the local Knolo box images before answering from model memory. Use when the question is about this computer's Grok notes, skills, memory topics, or past sessions.
+description: Retrieve pinned notes, skills, memory, and session text from the local Knolo box images before answering from model memory. Use when the question is about this computer's Grok notes, skills, memory topics, or past sessions. Use when someone asks to pack this computer or to mount a pack by reference.
 user-invocable: true
 ---
 
@@ -19,8 +19,12 @@ Use the box mounts for notes, skills, memory, and sessions. Use `@knolo/code` fo
 7. Call `knolo_cortex_verify` on a host-produced trace. A failed check is the answer.
 8. `SATISFIED` means the evidence requirements were met. It does not mean the claim is true.
 
-When someone asks to pack or publish skills, run `knolo-box export` for the pinned `skills` and `files` images. Show the report, including the scopes, chunk count, size, sha256, and stateRoot, before any `knolo publish`. Export copies those bytes and does not upload them. Memory and transcripts stay on this machine unless that person passes `--allow-private`, and the report names that choice. Do not publish when the report is not ok.
+## Pack this
 
-When someone asks to mount a shared pack beside this box, run `knolo mount add` against this box's `knolo-mcp.json`. The command adds one mount and leaves the box mounts in place. It does not rebuild the image. A box image keeps principal `box:reader`.
+When someone says "pack this", run one command: `knolo-box export` for the pinned `skills` and `files` images. Show the report, including the scopes, chunk count, size, sha256, and stateRoot, before any `knolo publish`. Export copies those bytes and does not upload them. Memory and transcripts stay on this machine unless that person passes `--allow-private`, and the report names that choice. Publish only when the report is ok and that person asks.
+
+## Mount pack <reference>
+
+When someone says "mount pack <reference>", run one command: `knolo mount add <reference>`. `<reference>` is `publisher/slug@version` or `sha256:` plus the digest, with `--config` and `--policy`. A digest comes from `--path` or the local cache. Do not hand-edit the pin. Do not rebuild the image. The command writes the principal the policy allows, adds one mount, and leaves mounts already in the config in place. A box image keeps principal `box:reader`. On a box computer, `--config` is that box's `knolo-mcp.json`.
 
 Search only scopes that have roots in `box.config.json` and a built image. Empty memory, transcripts, or files are not indexed. The shared config never mounts memory or transcripts. After `knolo-box build`, the next tool call loads the new image when the file matches the pin in `knolo-mcp.json`. `knolo_verify` is then valid. A matching pin can still be `stale`. The `knolo_status` `stateRoot` matches `knolo-box status`. A scope removed from `knolo-mcp.json` is no longer served, even when its old image file is still on disk. A pin mismatch returns `IMAGE_INVALID` and no hits. Reconnecting the host without a new process is not required after a successful rebuild, and it does not replace a failed pin check.

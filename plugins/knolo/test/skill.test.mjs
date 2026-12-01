@@ -62,6 +62,36 @@ test('the skill keeps the OpenClaw grounding paragraphs', () => {
   assert.equal(/without (a )?pin/i.test(skill), false);
 });
 
+test('host skills run pack this and mount pack as one command', () => {
+  const pack =
+    'When someone says "pack this", run one command: `knolo-box export`';
+  const mount =
+    'When someone says "mount pack <reference>", run one command: `knolo mount add <reference>`';
+  const files = [
+    path.join(repoRoot, 'plugins/knolo/skills/knolo/SKILL.md'),
+    path.join(repoRoot, 'plugins/knolo-box/skills/knolo-box/SKILL.md'),
+    path.join(repoRoot, 'plugins/codex-knolo/skills/knolo/SKILL.md'),
+  ];
+  for (const file of files) {
+    const text = readFileSync(file, 'utf8');
+    assert.equal(text.includes(pack), true, file);
+    assert.equal(text.includes(mount), true, file);
+    assert.equal(text.includes('Do not hand-edit the pin.'), true, file);
+    assert.equal(text.includes('Do not rebuild the image.'), true, file);
+    assert.equal(text.includes('box:reader'), true, file);
+    assert.equal(text.includes('--allow-private'), true, file);
+    assert.equal(
+      text.includes(
+        'Use when someone asks to pack this computer or to mount a pack by reference.'
+      ),
+      true,
+      file
+    );
+  }
+  assert.equal(openclaw.includes('knolo-box export'), false);
+  assert.equal(openclaw.includes('knolo mount add'), false);
+});
+
 test('the plugin registers stdio MCP and the fixture query runs', () => {
   const manifest = JSON.parse(
     readFileSync(
