@@ -494,7 +494,14 @@ fn read_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, KnoloError> {
 }
 
 fn read_u32_array(bytes: &[u8], cursor: &mut usize, len: usize) -> Result<Vec<u32>, KnoloError> {
-    let mut out = Vec::with_capacity(len);
+    let remaining = bytes.len().saturating_sub(*cursor);
+    if len > remaining / 4 {
+        return Err(KnoloError::InvalidPack("unexpected end-of-buffer".into()));
+    }
+
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| KnoloError::InvalidPack("postings allocation failed".into()))?;
     for _ in 0..len {
         out.push(read_u32(bytes, cursor)?);
     }
