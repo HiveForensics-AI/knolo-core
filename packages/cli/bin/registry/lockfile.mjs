@@ -56,12 +56,15 @@ export async function stageLockfileUpdate({ cwd = process.cwd(), registry, manif
   return { path: targetPath, tempPath, entry };
 }
 
-async function readLockfile(filePath) {
+export async function readLockfile(filePath, { required = false } = {}) {
   let text;
   try {
     text = await readFile(filePath, 'utf8');
   } catch (error) {
-    if (error?.code === 'ENOENT') return { packs: {} };
+    if (error?.code === 'ENOENT') {
+      if (required) throw new Error(`${LOCKFILE_NAME} is missing.`);
+      return { packs: {} };
+    }
     throw error;
   }
   let value;

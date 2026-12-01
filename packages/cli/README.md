@@ -189,6 +189,15 @@ Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
+`knolo outdated` compares those pins with the registry and reports a newer
+version. It uses the registry recorded in the lockfile. It does not download
+bytes or change the lockfile.
+
+```bash
+knolo outdated
+knolo outdated --json
+```
+
 ## Skill packs
 
 `knolo skill` is separate from the Hub commands above. `knolo publish` still

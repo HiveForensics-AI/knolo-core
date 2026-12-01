@@ -706,6 +706,10 @@ async function optionalPublishHeaders(registry, { env, homeDir } = {}) {
   return credentials ? authorizationHeaders(credentials.token) : {};
 }
 
+export async function optionalHubHeaders(registry, options) {
+  return optionalPublishHeaders(registry, options);
+}
+
 async function readMatchingCredentials(registry, { env, homeDir } = {}) {
   try {
     const credentials = await loadCredentials({ env, homeDir });
