@@ -82,7 +82,9 @@ cmp "$HOME/.knolo/box/skills.v5" "$HOME/export/skills.v5"
 ```
 
 A host schedule that rebuilds and then exports is in
-[Schedule a rebuild and republish](scheduled-rebuild.md).
+[Schedule a rebuild and republish](scheduled-rebuild.md). A second pack can
+cite this image and leave its state root in place. See
+[Cite a derived pack](compose-packs.md).
 
 The publisher can start the server from that config:
 

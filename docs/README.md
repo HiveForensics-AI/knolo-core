@@ -15,6 +15,8 @@ operational guides for Knolo.
 - [Schedule a rebuild and republish](guides/scheduled-rebuild.md) — a host
   routine runs `knolo-box ensure-fresh`, then export. Publish stays a
   separate network step.
+- [Cite a derived pack](guides/compose-packs.md) — compose an upstream image
+  with a pack you built. The citation is a sidecar. Both state roots stay put.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.
