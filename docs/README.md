@@ -12,6 +12,9 @@ operational guides for Knolo.
 - [Share a box image and mount it](guides/pack-share-mount.md) — build a
   skills image with `knolo-box`, copy the pin, and mount it for a second
   agent. Memory and transcripts stay private.
+- [Schedule a rebuild and republish](guides/scheduled-rebuild.md) — a host
+  routine runs `knolo-box ensure-fresh`, then export. Publish stays a
+  separate network step.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.
