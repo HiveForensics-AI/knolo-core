@@ -295,10 +295,15 @@ export function verifyKnowledgeQueryResultV5(
   if (!result || result.version !== 1 || result.stateRoot !== image.stateRoot)
     throw new Error('V5 query result state root mismatch.');
   const expected = queryKnowledgeImageV5(image, result.plan);
+  const expectedHits = canonicalCbor(expected.hits as unknown as CborValue);
+  const actualHits = canonicalCbor(result.hits as unknown as CborValue);
+  const hitsMatch =
+    expectedHits.length === actualHits.length &&
+    expectedHits.every((byte, index) => byte === actualHits[index]);
   if (
     expected.planRoot !== result.planRoot ||
     expected.resultRoot !== result.resultRoot ||
-    JSON.stringify(expected.hits) !== JSON.stringify(result.hits)
+    !hitsMatch
   ) {
     throw new Error('V5 query result root mismatch.');
   }
