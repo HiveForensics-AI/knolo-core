@@ -43,6 +43,23 @@ test('V5 EQL query roots are deterministic and verifiable', () => {
   verifyKnowledgeQueryResultV5(image, first);
 });
 
+test('V5 query verification is independent of hit object property order', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM metadata SEARCH "hello" LIMIT 10'
+  );
+  const reordered = {
+    ...result,
+    hits: result.hits.map((hit) =>
+      Object.fromEntries(Object.entries(hit).reverse())
+    ),
+  };
+
+  assert.notEqual(JSON.stringify(reordered.hits), JSON.stringify(result.hits));
+  assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, reordered));
+});
+
 test('V5 EQL filters scalar metadata and normalize AND order', () => {
   const image = createKnowledgeImageV5({
     objects: [
