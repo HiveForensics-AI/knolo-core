@@ -295,8 +295,20 @@ export function verifyKnowledgeQueryResultV5(
   if (!result || result.version !== 1 || result.stateRoot !== image.stateRoot)
     throw new Error('V5 query result state root mismatch.');
   const expected = queryKnowledgeImageV5(image, result.plan);
-  const expectedHits = canonicalCbor(expected.hits as unknown as CborValue);
-  const actualHits = canonicalCbor(result.hits as unknown as CborValue);
+  // Optional fields explicitly set to undefined are equivalent to omitted
+  // fields in JavaScript objects, but cannot be represented in canonical CBOR.
+  const normalizeHits = (hits: KnowledgeQueryHitV1[]): KnowledgeQueryHitV1[] =>
+    hits.map(({ objectId, kind, joinedObjectIds }) => ({
+      objectId,
+      kind,
+      ...(joinedObjectIds === undefined ? {} : { joinedObjectIds }),
+    }));
+  const expectedHits = canonicalCbor(
+    normalizeHits(expected.hits) as unknown as CborValue
+  );
+  const actualHits = canonicalCbor(
+    normalizeHits(result.hits) as unknown as CborValue
+  );
   const hitsMatch =
     expectedHits.length === actualHits.length &&
     expectedHits.every((byte, index) => byte === actualHits[index]);
