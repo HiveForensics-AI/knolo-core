@@ -17,6 +17,9 @@ operational guides for Knolo.
   separate network step.
 - [Cite a derived pack](guides/compose-packs.md) — compose an upstream image
   with a pack you built. The citation is a sidecar. Both state roots stay put.
+- [Verified answer](guides/verified-answer.md) — paste a
+  `knolo-verified-answer-v1` object after `knolo receipt cite`. It points at
+  a receipt bundle.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.

@@ -7,7 +7,8 @@ written. This bundle does not decide a claim.
 `knolo receipt` exports a record written by `knolo_search` or by an evidence
 tool, then checks that bundle on another machine. The check uses the bundle
 and the pinned image. It does not use a local receipt id. It does not contact
-a registry, rebuild the image, or add an MCP tool.
+a registry, rebuild the image, or add an MCP tool. A pasteable pointer to
+that bundle is in [Verified answer](verified-answer.md).
 
 ## What travels in the bundle
 

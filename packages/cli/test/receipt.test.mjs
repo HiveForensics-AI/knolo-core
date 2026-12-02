@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -425,4 +425,106 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.match(result.stdout, /A receipt is an integrity check/);
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
+  assert.match(result.stdout, /knolo-verified-answer-v1/);
+  assert.match(result.stdout, /does not cover an answer sentence/);
+});
+
+async function exportQuery(cwd, home, { packRef = true } = {}) {
+  const image = imageWith();
+  const receipt = queryReceipt(image);
+  await mkdir(path.join(cwd, 'audit'));
+  await writeFile(
+    path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+    `${JSON.stringify(receipt)}\n`
+  );
+  await writeFile(path.join(cwd, 'policy.json'), `${JSON.stringify(policy)}\n`);
+  await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+  const args = [
+    'export',
+    receipt.receiptId,
+    '--audit-dir',
+    'audit',
+    '--policy',
+    'policy.json',
+    '--out',
+    'refund.receipt.json',
+  ];
+  if (packRef) args.push('--pack-ref', 'hiveforensicsai/refund-notes@1.0.0');
+  await runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
+  return image;
+}
+
+test('cite prints a verified answer and leaves the bundle unchanged', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    const bundlePath = path.join(cwd, 'refund.receipt.json');
+    const before = await readFile(bundlePath);
+    const lines = [];
+    const answer = await runReceiptCli(
+      ['cite', 'refund.receipt.json', '--pack', 'skills.v5', '--out', 'answer.json'],
+      { core, cwd, homeDir: home, print: (line) => lines.push(line) }
+    );
+    assert.equal(answer.version, 'knolo-verified-answer-v1');
+    assert.equal(answer.bundleSha256, `sha256-${sha256(before)}`);
+    assert.equal(answer.pack.byteSha256, sha256(await readFile(path.join(cwd, 'skills.v5'))));
+    assert.match(answer.pack.stateRoot, /^sha256-[a-f0-9]{64}$/);
+    assert.equal(answer.pack.reference, 'hiveforensicsai/refund-notes@1.0.0');
+    assert.equal(answer.receipt, undefined);
+    assert.notEqual(answer.version, 'knolo-receipt-bundle-v1');
+    assert.equal((await readFile(bundlePath)).equals(before), true);
+    const written = JSON.parse(await readFile(path.join(cwd, 'answer.json'), 'utf8'));
+    assert.deepEqual(written, answer);
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]).version, 'knolo-verified-answer-v1');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite omits reference when the bundle has none', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home, { packRef: false });
+    const answer = await runReceiptCli(
+      ['cite', 'refund.receipt.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(Object.hasOwn(answer.pack, 'reference'), false);
+    assert.equal(answer.version, 'knolo-verified-answer-v1');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite exits non-zero and writes nothing when the bundle is tampered', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    const bundlePath = path.join(cwd, 'refund.receipt.json');
+    const original = await readFile(bundlePath, 'utf8');
+    await writeFile(bundlePath, original.replace('billing', 'billinx'));
+    const result = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'receipt',
+        'cite',
+        'refund.receipt.json',
+        '--pack',
+        'skills.v5',
+        '--out',
+        'answer.json',
+      ],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.equal(result.stdout, '');
+    await assert.rejects(access(path.join(cwd, 'answer.json')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
 });
