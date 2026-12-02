@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-verified-answer-v1.schema.json",
+  "title": "Verified Knolo answer pointer",
+  "description": "A pointer to a knolo-receipt-bundle-v1 file and its pack pin. It does not cover an answer sentence, and it does not decide a claim.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "bundleSha256", "pack"],
+  "properties": {
+    "version": { "const": "knolo-verified-answer-v1" },
+    "bundleSha256": {
+      "type": "string",
+      "pattern": "^sha256-[a-f0-9]{64}$"
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["byteSha256", "stateRoot"],
+      "properties": {
+        "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "stateRoot": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+        "reference": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+/[a-z0-9-]+@[^@\\s]+$"
+        }
+      }
+    }
+  }
+}

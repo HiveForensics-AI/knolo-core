@@ -8,6 +8,7 @@ const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
 const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
+const ANSWER_VERSION = 'knolo-verified-answer-v1';
 const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
 const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
@@ -17,15 +18,18 @@ export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
+  if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
 }
 
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
@@ -151,6 +155,73 @@ async function verifyBundle(args, options) {
   const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
+}
+
+async function citeBundle(args, options) {
+  const { positional, flags } = parseFlags(args);
+  const bundlePath = positional[0];
+  if (!bundlePath || positional.length !== 1 || !flags.pack) {
+    throw new Error(usage());
+  }
+  if (/^https?:\/\//i.test(flags.pack)) {
+    throw new Error('Receipt cite does not contact a registry.');
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const homeDir = options.homeDir ?? homedir();
+  const core = requiredCore(options.core);
+  const absolute = path.resolve(cwd, bundlePath);
+  const raw = await readFile(absolute);
+  let bundle;
+  try {
+    bundle = JSON.parse(raw.toString('utf8'));
+  } catch {
+    throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
+  }
+  const resolved = await resolvePack(flags.pack, cwd, homeDir);
+  if (
+    bundle?.pack?.reference &&
+    resolved.reference &&
+    bundle.pack.reference !== resolved.reference
+  ) {
+    throw new Error('Receipt bundle pack reference does not match --pack.');
+  }
+  const bytes = await readImage(resolved.filePath);
+  const sha256 = digest(bytes);
+  if (resolved.sha256 && resolved.sha256 !== sha256) {
+    throw new Error('Image bytes do not match the lockfile pin.');
+  }
+  if (resolved.stateRoot) {
+    let image;
+    try {
+      image = core.mountKnowledgeImageV5(bytes);
+    } catch (error) {
+      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
+    }
+    if (image.stateRoot !== resolved.stateRoot) {
+      throw new Error('Image stateRoot does not match the lockfile pin.');
+    }
+  }
+  try {
+    core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  } catch (error) {
+    throw new Error(`${messageOf(error)} Nothing was written.`);
+  }
+  const reference = bundle?.pack?.reference;
+  const answer = {
+    version: ANSWER_VERSION,
+    bundleSha256: `sha256-${digest(raw)}`,
+    pack: {
+      byteSha256: bundle.pack.byteSha256,
+      stateRoot: bundle.pack.stateRoot,
+      ...(typeof reference === 'string' && reference.length > 0
+        ? { reference }
+        : {}),
+    },
+  };
+  const serialized = `${JSON.stringify(answer, null, 2)}\n`;
+  if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), serialized);
+  (options.print ?? console.log)(serialized.trimEnd());
+  return answer;
 }
 
 async function resolvePack(spec, cwd, homeDir) {

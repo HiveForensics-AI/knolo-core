@@ -402,6 +402,31 @@ test('receipt schemas accept the bundles and reject a tampered version', async (
   );
 });
 
+test('the verified answer schema accepts a pointer and rejects an extra field', () => {
+  const schema = loadSchema('knolo-verified-answer-v1.schema.json');
+  const file = path.join(schemaDir, 'knolo-verified-answer-v1.schema.json');
+  const pointer = {
+    version: 'knolo-verified-answer-v1',
+    bundleSha256: `sha256-${'ab'.repeat(32)}`,
+    pack: {
+      byteSha256: 'cd'.repeat(32),
+      stateRoot: `sha256-${'ef'.repeat(32)}`,
+      reference: 'hiveforensicsai/refund-notes@1.0.0',
+    },
+  };
+  assert.equal(matches(schema, pointer, schema, file), true);
+  const bare = {
+    version: pointer.version,
+    bundleSha256: pointer.bundleSha256,
+    pack: {
+      byteSha256: pointer.pack.byteSha256,
+      stateRoot: pointer.pack.stateRoot,
+    },
+  };
+  assert.equal(matches(schema, bare, schema, file), true);
+  assert.equal(matches(schema, { ...pointer, sentence: 'paid' }, schema, file), false);
+});
+
 test('the runtime entry exports bundle verify without node file APIs', async () => {
   const source = await readFile(path.resolve(here, '../dist/index.js'), 'utf8');
   assert.equal(source.includes('verifyKnoloReceiptBundleV1'), true);
