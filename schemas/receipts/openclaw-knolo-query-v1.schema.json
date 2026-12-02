@@ -49,9 +49,7 @@
     "caller": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "agentId"
-      ],
+      "required": ["agentId"],
       "properties": {
         "agentId": {
           "type": "string",
@@ -71,12 +69,7 @@
       "type": "string"
     },
     "match": {
-      "enum": [
-        "all",
-        "any",
-        "partial",
-        "none"
-      ]
+      "enum": ["all", "any", "partial", "none"]
     },
     "hitCount": {
       "type": "integer",
@@ -124,21 +117,14 @@
               "const": "knowledge-image-v5"
             },
             "kind": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "filters": {
               "type": "array",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "field",
-                  "op",
-                  "value"
-                ],
+                "required": ["field", "op", "value"],
                 "properties": {
                   "field": {
                     "type": "string",
@@ -148,21 +134,13 @@
                     "const": "="
                   },
                   "value": {
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "null"
-                    ]
+                    "type": ["string", "number", "boolean", "null"]
                   }
                 }
               }
             },
             "search": {
-              "type": [
-                "string",
-                "null"
-              ]
+              "type": ["string", "null"]
             },
             "limit": {
               "type": "integer",
@@ -172,20 +150,14 @@
             "orderBy": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "field",
-                "direction"
-              ],
+              "required": ["field", "direction"],
               "properties": {
                 "field": {
                   "type": "string",
                   "minLength": 1
                 },
                 "direction": {
-                  "enum": [
-                    "asc",
-                    "desc"
-                  ]
+                  "enum": ["asc", "desc"]
                 }
               }
             },
@@ -195,17 +167,10 @@
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": [
-                  "kind",
-                  "leftField",
-                  "rightField"
-                ],
+                "required": ["kind", "leftField", "rightField"],
                 "properties": {
                   "kind": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "type": ["string", "null"]
                   },
                   "leftField": {
                     "type": "string",
@@ -221,28 +186,17 @@
             "textQuery": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "mode",
-                "terms",
-                "rank"
-              ],
+              "required": ["mode", "terms", "rank"],
               "properties": {
                 "mode": {
-                  "enum": [
-                    "all",
-                    "any",
-                    "partial"
-                  ]
+                  "enum": ["all", "any", "partial"]
                 },
                 "terms": {
                   "type": "array",
                   "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": [
-                      "text",
-                      "phrase"
-                    ],
+                    "required": ["text", "phrase"],
                     "properties": {
                       "text": {
                         "type": "string",
@@ -255,10 +209,7 @@
                   }
                 },
                 "rank": {
-                  "enum": [
-                    "id",
-                    "relevance"
-                  ]
+                  "enum": ["id", "relevance"]
                 }
               }
             }
@@ -273,23 +224,14 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "objectId",
-              "kind"
-            ],
+            "required": ["objectId", "kind"],
             "properties": {
               "objectId": {
                 "type": "string",
                 "pattern": "^sha256-[a-f0-9]{64}$"
               },
               "kind": {
-                "enum": [
-                  "source",
-                  "chunk",
-                  "claims",
-                  "agents",
-                  "metadata"
-                ]
+                "enum": ["source", "chunk", "claims", "agents", "metadata"]
               },
               "joinedObjectIds": {
                 "type": "array",
@@ -346,34 +288,21 @@
           "const": "query"
         },
         "decision": {
-          "enum": [
-            "allow",
-            "partial",
-            "deny"
-          ]
+          "enum": ["allow", "partial", "deny"]
         },
         "allowedHits": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "objectId",
-              "kind"
-            ],
+            "required": ["objectId", "kind"],
             "properties": {
               "objectId": {
                 "type": "string",
                 "pattern": "^sha256-[a-f0-9]{64}$"
               },
               "kind": {
-                "enum": [
-                  "source",
-                  "chunk",
-                  "claims",
-                  "agents",
-                  "metadata"
-                ]
+                "enum": ["source", "chunk", "claims", "agents", "metadata"]
               },
               "joinedObjectIds": {
                 "type": "array",
@@ -390,23 +319,14 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "objectId",
-              "kind"
-            ],
+            "required": ["objectId", "kind"],
             "properties": {
               "objectId": {
                 "type": "string",
                 "pattern": "^sha256-[a-f0-9]{64}$"
               },
               "kind": {
-                "enum": [
-                  "source",
-                  "chunk",
-                  "claims",
-                  "agents",
-                  "metadata"
-                ]
+                "enum": ["source", "chunk", "claims", "agents", "metadata"]
               },
               "joinedObjectIds": {
                 "type": "array",
@@ -429,11 +349,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "objectId",
-          "start",
-          "end"
-        ],
+        "required": ["objectId", "start", "end"],
         "properties": {
           "objectId": {
             "type": "string",

@@ -293,7 +293,8 @@ function printCommandHelp(command) {
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
-    receipt: 'Usage: knolo receipt <export|verify> [options]\n\n  knolo receipt export <receipt-id> [--config <knolo-mcp.json>] [--out <bundle.json>] [--reference <publisher/slug@version>] [--redact-caller]\n  knolo receipt verify <bundle.json> --pack <image|reference>\n\nThe bundle includes the pinned policy so verification can be repeated offline. Caller redaction preserves query and authorization verification but necessarily makes the original recordDigest unverifiable. The query text cannot be redacted because it is part of the query plan proof.',
+    receipt:
+      'Usage: knolo receipt <export|verify> [options]\n\n  knolo receipt export <receipt-id> [--config <knolo-mcp.json>] [--out <bundle.json>] [--reference <publisher/slug@version>] [--redact-caller]\n  knolo receipt verify <bundle.json> --pack <image|reference>\n\nThe bundle includes the pinned policy so verification can be repeated offline. Caller redaction preserves query and authorization verification but necessarily makes the original recordDigest unverifiable. The query text cannot be redacted because it is part of the query plan proof.',
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',
     v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',

@@ -1,28 +1,61 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Knolo portable receipt verifier</title>
     <style>
-      body { max-width: 760px; margin: 3rem auto; padding: 0 1.25rem; font: 16px/1.5 system-ui, sans-serif; color: #18202a; }
-      h1 { line-height: 1.15; }
-      label { display: block; margin: 1.25rem 0 .35rem; font-weight: 600; }
-      input { display: block; max-width: 100%; }
-      button { margin-top: 1.5rem; padding: .7rem 1rem; font: inherit; }
-      pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f3f5f7; padding: 1rem; border-radius: .5rem; }
-      .note { color: #4d5967; }
+      body {
+        max-width: 760px;
+        margin: 3rem auto;
+        padding: 0 1.25rem;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        color: #18202a;
+      }
+      h1 {
+        line-height: 1.15;
+      }
+      label {
+        display: block;
+        margin: 1.25rem 0 0.35rem;
+        font-weight: 600;
+      }
+      input {
+        display: block;
+        max-width: 100%;
+      }
+      button {
+        margin-top: 1.5rem;
+        padding: 0.7rem 1rem;
+        font: inherit;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        background: #f3f5f7;
+        padding: 1rem;
+        border-radius: 0.5rem;
+      }
+      .note {
+        color: #4d5967;
+      }
     </style>
   </head>
   <body>
     <h1>Portable receipt verification</h1>
-    <p class="note">Verification runs locally in this browser. Files are not uploaded or sent to a service.</p>
+    <p class="note">
+      Verification runs locally in this browser. Files are not uploaded or sent
+      to a service.
+    </p>
     <label for="bundle">Receipt bundle JSON</label>
-    <input id="bundle" type="file" accept="application/json,.json">
+    <input id="bundle" type="file" accept="application/json,.json" />
     <label for="image">Pinned V5 Knowledge Image</label>
-    <input id="image" type="file">
+    <input id="image" type="file" />
     <button id="verify" type="button">Verify bundle</button>
-    <pre id="result" aria-live="polite">Select a bundle and its pinned image.</pre>
+    <pre id="result" aria-live="polite">
+Select a bundle and its pinned image.</pre>
     <script type="module">
       import { verifyKnowledgeQueryReceiptBundleV1 } from '../../packages/core/dist/index.js';
 
@@ -35,8 +68,13 @@
             throw new Error('Select both the receipt bundle and pinned image.');
           }
           const bundle = JSON.parse(await bundleInput.files[0].text());
-          const imageBytes = new Uint8Array(await imageInput.files[0].arrayBuffer());
-          const verification = verifyKnowledgeQueryReceiptBundleV1(bundle, imageBytes);
+          const imageBytes = new Uint8Array(
+            await imageInput.files[0].arrayBuffer()
+          );
+          const verification = verifyKnowledgeQueryReceiptBundleV1(
+            bundle,
+            imageBytes
+          );
           result.textContent = JSON.stringify(verification, null, 2);
         } catch (error) {
           result.textContent = `Verification failed: ${error instanceof Error ? error.message : String(error)}`;

@@ -5,22 +5,13 @@
   "description": "Shared portable receipt envelope for V5 query and MCP evidence receipt records. Query bundles include the policy document because the V5 image commits the policy root, not the policy document.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "version",
-    "type",
-    "receipt",
-    "pack",
-    "principal"
-  ],
+  "required": ["version", "type", "receipt", "pack", "principal"],
   "properties": {
     "version": {
       "const": 1
     },
     "type": {
-      "enum": [
-        "openclaw-knolo-query-v1",
-        "knolo-mcp-evidence-receipt-v1"
-      ]
+      "enum": ["openclaw-knolo-query-v1", "knolo-mcp-evidence-receipt-v1"]
     },
     "receipt": {
       "oneOf": [
@@ -35,10 +26,7 @@
     "pack": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "byteSha256",
-        "stateRoot"
-      ],
+      "required": ["byteSha256", "stateRoot"],
       "properties": {
         "byteSha256": {
           "type": "string",
@@ -61,41 +49,26 @@
     "policy": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "version",
-        "default"
-      ],
+      "required": ["version", "default"],
       "properties": {
         "version": {
           "const": 1
         },
         "default": {
-          "enum": [
-            "allow",
-            "deny"
-          ]
+          "enum": ["allow", "deny"]
         },
         "rules": {
           "type": "array",
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "effect",
-              "action"
-            ],
+            "required": ["effect", "action"],
             "properties": {
               "effect": {
-                "enum": [
-                  "allow",
-                  "deny"
-                ]
+                "enum": ["allow", "deny"]
               },
               "action": {
-                "enum": [
-                  "query",
-                  "read"
-                ]
+                "enum": ["query", "read"]
               },
               "principal": {
                 "type": "string",
@@ -113,9 +86,7 @@
     "redaction": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "caller"
-      ],
+      "required": ["caller"],
       "properties": {
         "caller": {
           "const": "omitted"
@@ -131,14 +102,10 @@
             "const": "openclaw-knolo-query-v1"
           }
         },
-        "required": [
-          "type"
-        ]
+        "required": ["type"]
       },
       "then": {
-        "required": [
-          "policy"
-        ],
+        "required": ["policy"],
         "properties": {
           "receipt": {
             "$ref": "./openclaw-knolo-query-v1.schema.json"
@@ -153,9 +120,7 @@
             "const": "knolo-mcp-evidence-receipt-v1"
           }
         },
-        "required": [
-          "type"
-        ]
+        "required": ["type"]
       },
       "then": {
         "properties": {
@@ -167,9 +132,7 @@
     },
     {
       "if": {
-        "required": [
-          "redaction"
-        ]
+        "required": ["redaction"]
       },
       "then": {
         "properties": {
@@ -178,9 +141,7 @@
           },
           "receipt": {
             "not": {
-              "required": [
-                "caller"
-              ]
+              "required": ["caller"]
             }
           }
         }
@@ -192,16 +153,12 @@
               "const": "openclaw-knolo-query-v1"
             }
           },
-          "required": [
-            "type"
-          ]
+          "required": ["type"]
         },
         "then": {
           "properties": {
             "receipt": {
-              "required": [
-                "caller"
-              ]
+              "required": ["caller"]
             }
           }
         }

@@ -4,11 +4,11 @@ Knolo has two distinct query-receipt generations and one portable envelope.
 
 ## Receipt formats
 
-| Format | Scope | Status |
-| --- | --- | --- |
-| `receipt-v1` | Legacy V4 pack retrieval | Retained for V4 compatibility |
-| `openclaw-knolo-query-v1` | V5 query receipts emitted by `knolo_search` | First portable receipt type |
-| `knolo-mcp-evidence-receipt-v1` | KAR, Cortex, and KITE MCP evidence tools | Schema published; portable export/verification is a later implementation step |
+| Format                          | Scope                                       | Status                                                                        |
+| ------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `receipt-v1`                    | Legacy V4 pack retrieval                    | Retained for V4 compatibility                                                 |
+| `openclaw-knolo-query-v1`       | V5 query receipts emitted by `knolo_search` | First portable receipt type                                                   |
+| `knolo-mcp-evidence-receipt-v1` | KAR, Cortex, and KITE MCP evidence tools    | Schema published; portable export/verification is a later implementation step |
 
 The V4 `receipt-v1` contract is not reinterpreted as a V5 receipt. Existing `knolo explain` behavior for V4 receipts remains unchanged.
 
@@ -80,7 +80,7 @@ The CLI does not fetch an image from a registry during verification. `--pack pub
 The same verifier is exported from the browser-safe root entry of `@knolo/core`:
 
 ```ts
-verifyKnowledgeQueryReceiptBundleV1(bundle, imageBytes)
+verifyKnowledgeQueryReceiptBundleV1(bundle, imageBytes);
 ```
 
 It uses the existing runtime-neutral SHA-256 and V5 verification code. It does not import Node APIs, read files, or make network requests. See [the local browser example](../examples/receipt-verify/README.md).

@@ -49,9 +49,7 @@
     "caller": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "agentId"
-      ],
+      "required": ["agentId"],
       "properties": {
         "agentId": {
           "type": "string",
@@ -77,10 +75,7 @@
       ]
     },
     "graphSha256": {
-      "type": [
-        "string",
-        "null"
-      ],
+      "type": ["string", "null"],
       "pattern": "^[a-f0-9]{64}$"
     },
     "outcome": {

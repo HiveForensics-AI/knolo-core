@@ -48,16 +48,25 @@ function fixture(root) {
   const policyPath = path.join(root, 'policy.json');
   writeFileSync(imagePath, image.bytes);
   writeFileSync(policyPath, JSON.stringify(policy));
-  const queryResult = queryKnowledgeImageV5(
-    image,
-    { version: 1, source: 'knowledge-image-v5', kind: 'chunk', filters: [], search: null, limit: 5, textQuery: { mode: 'all', terms: [{ text: 'invoice', phrase: false }], rank: 'relevance' } },
-  );
+  const queryResult = queryKnowledgeImageV5(image, {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 5,
+    textQuery: {
+      mode: 'all',
+      terms: [{ text: 'invoice', phrase: false }],
+      rank: 'relevance',
+    },
+  });
   const authorization = evaluateKnowledgeQueryPolicyV5(
     image,
     queryResult,
     policy,
     'support:reader',
-    'query',
+    'query'
   );
   const receiptId = 'qr_0123456789abcdef01234567';
   const body = {
@@ -84,14 +93,11 @@ function fixture(root) {
   };
   const receipt = {
     ...body,
-    recordDigest: digestDomain(
-      'openclaw-query-receipt',
-      canonicalCbor(body),
-    ),
+    recordDigest: digestDomain('openclaw-query-receipt', canonicalCbor(body)),
   };
   writeFileSync(
     path.join(auditDir, `${receiptId}.json`),
-    JSON.stringify(receipt),
+    JSON.stringify(receipt)
   );
   const configPath = path.join(root, 'knolo-mcp.json');
   writeFileSync(
@@ -110,7 +116,7 @@ function fixture(root) {
           principal: 'support:reader',
         },
       ],
-    }),
+    })
   );
   return { imagePath, configPath, receiptId };
 }
@@ -142,7 +148,7 @@ test('receipt export and standalone verify work without the original audit direc
         '--reference',
         'acme/policies@1.0.0',
       ],
-      root,
+      root
     );
     assert.equal(exported.status, 0, exported.stderr);
     const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
@@ -152,7 +158,7 @@ test('receipt export and standalone verify work without the original audit direc
     rmSync(path.join(root, 'audit'), { recursive: true, force: true });
     const verified = run(
       ['receipt', 'verify', bundlePath, '--pack', imagePath],
-      root,
+      root
     );
     assert.equal(verified.status, 0, verified.stderr);
     assert.equal(JSON.parse(verified.stdout).recordDigestVerified, true);
@@ -160,7 +166,6 @@ test('receipt export and standalone verify work without the original audit direc
     rmSync(root, { recursive: true, force: true });
   }
 });
-
 
 test('standalone receipt verify resolves a pinned publisher reference from the local cache', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'knolo-receipt-reference-'));
@@ -177,7 +182,7 @@ test('standalone receipt verify resolves a pinned publisher reference from the l
         '--out',
         bundlePath,
       ],
-      root,
+      root
     );
     assert.equal(exported.status, 0, exported.stderr);
     const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
@@ -185,7 +190,7 @@ test('standalone receipt verify resolves a pinned publisher reference from the l
     mkdirSync(cacheDir, { recursive: true });
     writeFileSync(
       path.join(cacheDir, `${bundle.pack.byteSha256}.knolo`),
-      readFileSync(imagePath),
+      readFileSync(imagePath)
     );
     writeFileSync(
       path.join(root, 'knolo.lock.json'),
@@ -197,12 +202,12 @@ test('standalone receipt verify resolves a pinned publisher reference from the l
             stateRoot: bundle.pack.stateRoot,
           },
         },
-      }),
+      })
     );
     rmSync(path.join(root, 'audit'), { recursive: true, force: true });
     const verified = run(
       ['receipt', 'verify', bundlePath, '--pack', 'acme/policies@1.0.0'],
-      root,
+      root
     );
     assert.equal(verified.status, 0, verified.stderr);
     assert.equal(JSON.parse(verified.stdout).verified, true);
@@ -217,8 +222,16 @@ test('standalone receipt verify resolves a SHA-256 pin from the local cache', ()
     const { imagePath, configPath, receiptId } = fixture(root);
     const bundlePath = path.join(root, 'portable.json');
     const exported = run(
-      ['receipt', 'export', receiptId, '--config', configPath, '--out', bundlePath],
-      root,
+      [
+        'receipt',
+        'export',
+        receiptId,
+        '--config',
+        configPath,
+        '--out',
+        bundlePath,
+      ],
+      root
     );
     assert.equal(exported.status, 0, exported.stderr);
     const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
@@ -226,12 +239,18 @@ test('standalone receipt verify resolves a SHA-256 pin from the local cache', ()
     mkdirSync(cacheDir, { recursive: true });
     writeFileSync(
       path.join(cacheDir, `${bundle.pack.byteSha256}.knolo`),
-      readFileSync(imagePath),
+      readFileSync(imagePath)
     );
     rmSync(path.join(root, 'audit'), { recursive: true, force: true });
     const verified = run(
-      ['receipt', 'verify', bundlePath, '--pack', `sha256:${bundle.pack.byteSha256}`],
-      root,
+      [
+        'receipt',
+        'verify',
+        bundlePath,
+        '--pack',
+        `sha256:${bundle.pack.byteSha256}`,
+      ],
+      root
     );
     assert.equal(verified.status, 0, verified.stderr);
     assert.equal(JSON.parse(verified.stdout).verified, true);
@@ -256,7 +275,7 @@ test('caller-redacted receipt export still verifies query and authorization', ()
         bundlePath,
         '--redact-caller',
       ],
-      root,
+      root
     );
     assert.equal(exported.status, 0, exported.stderr);
     const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
@@ -264,7 +283,7 @@ test('caller-redacted receipt export still verifies query and authorization', ()
     assert.deepEqual(bundle.redaction, { caller: 'omitted' });
     const verified = run(
       ['receipt', 'verify', bundlePath, '--pack', imagePath],
-      root,
+      root
     );
     assert.equal(verified.status, 0, verified.stderr);
     const result = JSON.parse(verified.stdout);
@@ -290,7 +309,7 @@ test('standalone receipt verify rejects a tampered query plan', () => {
         '--out',
         bundlePath,
       ],
-      root,
+      root
     );
     assert.equal(exported.status, 0, exported.stderr);
     const bundle = JSON.parse(readFileSync(bundlePath, 'utf8'));
@@ -299,12 +318,12 @@ test('standalone receipt verify rejects a tampered query plan', () => {
     delete changedBody.recordDigest;
     bundle.receipt.recordDigest = digestDomain(
       'openclaw-query-receipt',
-      canonicalCbor(changedBody),
+      canonicalCbor(changedBody)
     );
     writeFileSync(bundlePath, JSON.stringify(bundle));
     const verified = run(
       ['receipt', 'verify', bundlePath, '--pack', imagePath],
-      root,
+      root
     );
     assert.notEqual(verified.status, 0);
     assert.match(verified.stderr, /query result root mismatch/i);
