@@ -60,6 +60,30 @@ test('V5 query verification is independent of hit object property order', () => 
   assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, reordered));
 });
 
+test('V5 query verification treats undefined optional hit fields as omitted', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM metadata SEARCH "hello" LIMIT 10'
+  );
+  const withUndefinedOptional = {
+    ...result,
+    hits: result.hits.map((hit) => ({
+      ...hit,
+      joinedObjectIds: undefined,
+    })),
+  };
+
+  assert.ok(
+    withUndefinedOptional.hits.every((hit) =>
+      Object.hasOwn(hit, 'joinedObjectIds')
+    )
+  );
+  assert.doesNotThrow(() =>
+    verifyKnowledgeQueryResultV5(image, withUndefinedOptional)
+  );
+});
+
 test('V5 EQL filters scalar metadata and normalize AND order', () => {
   const image = createKnowledgeImageV5({
     objects: [
