@@ -5,7 +5,7 @@ Image and starts the existing read-only `knolo-mcp` server as one process.
 It is a builder and a launcher. It does not proxy JSON-RPC, and it does not
 call a model.
 
-npm `latest` is `@knolo/box@0.1.1`. From this repository, after the workspace build:
+npm `latest` is `@knolo/box@0.1.2` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. From this repository, after the workspace build:
 
 ```bash
 node packages/box/bin/knolo-box.mjs build
@@ -68,6 +68,6 @@ Grok Build can install the skill and the MCP server with `--trust`:
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-The plugin command is `npx -y @knolo/box@0.1.1 mcp`. npm `latest` is `0.1.1`. See [the box doc](../../docs/box/README.md), [the plugin README](../../plugins/knolo-box/README.md), and [Share a box image and mount it](../../docs/guides/pack-share-mount.md).
+The plugin command is `npx -y @knolo/box@0.1.2 mcp`. npm `latest` is `0.1.2`. See [the box doc](../../docs/box/README.md), [the plugin README](../../plugins/knolo-box/README.md), and [Share a box image and mount it](../../docs/guides/pack-share-mount.md).
 
 Repository code stays on [@knolo/code](../code/README.md). This package does not index `.ts`, `.js`, or `.py` trees.

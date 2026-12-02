@@ -85,11 +85,8 @@ test('the scheduled rebuild smoke stays offline', async () => {
     guide,
     new RegExp(`@knolo/core@${versionOf('packages/core/package.json')}`)
   );
-  assert.match(
-    guide,
-    /published `@knolo\/box@0\.1\.1` tarball does not include `export`/
-  );
-  assert.match(guide, /not in `@knolo\/cli@6\.2\.10`/);
+  assert.match(guide, /`@knolo\/box@0\.1\.2` includes `export`/);
+  assert.match(guide, /`knolo outdated` is in\s+`@knolo\/cli@6\.2\.11`/);
   assert.match(guide, /does not call the public registry/);
   assert.match(guide, /lastAutoRebuild\.ok/);
   assert.match(guide, /box:reader/);

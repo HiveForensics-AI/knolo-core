@@ -44,5 +44,6 @@ node packages/cli/bin/knolo.mjs receipt cite refund.receipt.json \
 ```
 
 These commands need a bundle and an image that already exist. The receipt
-tests build that fixture. This page does not call the public registry, and
+tests build that fixture. `knolo receipt cite` is in the published
+`@knolo/cli@6.2.11` tarball. This page does not call the public registry, and
 it does not add an MCP tool.
