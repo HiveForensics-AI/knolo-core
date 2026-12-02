@@ -9,10 +9,11 @@ command the server writes into `knolo-mcp.json`.
 These steps run from this checkout with
 `node packages/box/bin/knolo-box.mjs ensure-fresh --config box.config.json`.
 
-The published packages named here are `@knolo/cli@6.2.10`,
-`@knolo/box@0.1.1`, `@knolo/mcp@0.2.4`, and `@knolo/core@6.2.3`. The
-published `@knolo/box@0.1.1` tarball does not include `export`. `knolo
-outdated` is in this tree and is not in `@knolo/cli@6.2.10`. The server
+The published packages named here are `@knolo/cli@6.2.11`,
+`@knolo/box@0.1.2`, `@knolo/mcp@0.2.4`, and `@knolo/core@6.2.3`.
+`@knolo/box@0.1.2` includes `export`. `@knolo/box@0.1.1` includes
+`ensure-fresh` and has no `export` command. `knolo outdated` is in
+`@knolo/cli@6.2.11`. The server
 speaks stdio and does not open a port. A receipt is an integrity check.
 `SATISFIED` is not a result of this routine.
 

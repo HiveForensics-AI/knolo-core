@@ -21,10 +21,10 @@ console.log(createHash("sha256").update(readFileSync(file)).digest("hex"));
 ' /absolute/image.v5
 ```
 
-Read the state root with the published CLI `@knolo/cli@6.2.9`:
+Read the state root with the published CLI `@knolo/cli@6.2.11`:
 
 ```sh
-npx -y @knolo/cli@6.2.9 verify /absolute/image.v5
+npx -y @knolo/cli@6.2.11 verify /absolute/image.v5
 ```
 
 Copy `stateRoot` from that JSON. It starts with `sha256-`. `verified` must be
@@ -74,7 +74,7 @@ Check that the graph is bound to the image. `ok` must be true. Stop when it
 exits non-zero:
 
 ```sh
-npx -y @knolo/cli@6.2.9 kar graph validate --image /absolute/image.v5 --graph /absolute/image.kar.json --json
+npx -y @knolo/cli@6.2.11 kar graph validate --image /absolute/image.v5 --graph /absolute/image.kar.json --json
 ```
 
 Hash the graph file with the same command used for the image, passing

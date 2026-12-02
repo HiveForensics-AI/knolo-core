@@ -112,7 +112,7 @@ test('the compose packs smoke stays offline', async () => {
     guide,
     new RegExp(`@knolo/core@${versionOf('packages/core/package.json')}`)
   );
-  assert.match(guide, /in the published `@knolo\/cli@6\.2\.10` tarball/);
+  assert.match(guide, /in the published `@knolo\/cli@6\.2\.11` tarball/);
   assert.match(guide, /does not call the public registry/);
   assert.match(guide, /composition-members-1/);
   assert.match(guide, /COMPOSITION_DIGEST_MISMATCH/);

@@ -8,7 +8,7 @@ grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 
 `--trust` is required so the skill and the MCP server load. Node.js 20 or newer must already be on `PATH`.
 
-npm `latest` is `@knolo/box@0.1.1`. The plugin command is `npx -y @knolo/box@0.1.1 mcp`. To run this checkout, use the workspace binary:
+npm `latest` is `@knolo/box@0.1.2`. The plugin command is `npx -y @knolo/box@0.1.2 mcp`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. To run this checkout, use the workspace binary:
 
 ```bash
 node packages/box/bin/knolo-box.mjs build
