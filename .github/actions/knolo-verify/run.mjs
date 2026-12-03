@@ -91,6 +91,21 @@ collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
   if (graph) args.push('--graph', graph);
   rows.push(check('cortex verify', label([image, answer]), args, acceptCortex));
 });
+collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
+  if (!versionAtLeast(input['cli-version'], '6.2.11')) {
+    throw new Error('receipt-bundles requires @knolo/cli 6.2.11 or later.');
+  }
+  const [bundle, image] = pair(entry, 2, 'receipt-bundles');
+  rows.push(
+    check(
+      'receipt bundle verify',
+      label([bundle, image]),
+      ['receipt', 'verify', bundle, '--pack', image],
+      acceptReceiptBundle
+    )
+  );
+});
+
 collectLiteral('flight-logs', input['flight-logs'], (entry) => {
   const [image, log] = pair(entry, 2, 'flight-logs');
   rows.push(
@@ -409,6 +424,43 @@ function acceptExact(markers) {
       return { ok: false, detail: text || 'unexpected verify output' };
     return { ok: true };
   };
+}
+
+function acceptReceiptBundle({ code, stdout }) {
+  if (code !== 0) return { ok: false };
+  const json = parseJson(stdout, 'receipt verify output was not JSON');
+  if (json.ok !== true) {
+    return {
+      ok: false,
+      detail:
+        typeof json.message === 'string'
+          ? json.message
+          : 'receipt verification did not report ok',
+      root: rootOf(json),
+    };
+  }
+  return { ok: true, root: rootOf(json) };
+}
+
+function versionAtLeast(actual, minimum) {
+  const parse = (value) => {
+    const match =
+      /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+        String(value ?? '')
+      );
+    return match
+      ? { parts: match.slice(1, 4).map(Number), prerelease: Boolean(match[4]) }
+      : null;
+  };
+  const current = parse(actual);
+  const required = parse(minimum);
+  if (!current || !required) return false;
+  for (let index = 0; index < 3; index += 1) {
+    if (current.parts[index] !== required.parts[index]) {
+      return current.parts[index] > required.parts[index];
+    }
+  }
+  return !current.prerelease || Boolean(required.prerelease);
 }
 
 function acceptCortex({ code, stdout }) {
