@@ -432,9 +432,10 @@ function acceptReceiptBundle({ code, stdout }) {
   if (json.ok !== true) {
     return {
       ok: false,
-      detail: typeof json.message === 'string'
-        ? json.message
-        : 'receipt verification did not report ok',
+      detail:
+        typeof json.message === 'string'
+          ? json.message
+          : 'receipt verification did not report ok',
       root: rootOf(json),
     };
   }
@@ -443,7 +444,10 @@ function acceptReceiptBundle({ code, stdout }) {
 
 function versionAtLeast(actual, minimum) {
   const parse = (value) => {
-    const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(value ?? ''));
+    const match =
+      /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+        String(value ?? '')
+      );
     return match
       ? { parts: match.slice(1, 4).map(Number), prerelease: Boolean(match[4]) }
       : null;
