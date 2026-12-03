@@ -419,8 +419,14 @@ test('clean artifacts pass and tampered artifacts fail', async () => {
       0,
       `${good.stderr}\n${JSON.stringify(good.results, null, 2)}`
     );
-    assert.equal(good.results.every((row) => row.status === 'pass'), true);
-    assert.equal(good.results.some((row) => row.root.length > 0), true);
+    assert.equal(
+      good.results.every((row) => row.status === 'pass'),
+      true
+    );
+    assert.equal(
+      good.results.some((row) => row.root.length > 0),
+      true
+    );
     assert.match(good.summary, /pack verify/);
 
     const bad = runRunner(dir, {
@@ -794,11 +800,7 @@ test('receipt-bundles verifies real bundles, rejects tampering, and requires CLI
       'cli-version': '6.2.11',
       'receipt-bundles': 'bundle.json=image.v5',
     });
-    assert.equal(
-      good.status,
-      0,
-      good.stderr || JSON.stringify(good.results)
-    );
+    assert.equal(good.status, 0, good.stderr || JSON.stringify(good.results));
     assert.equal(good.results.length, 1);
     assert.equal(good.results[0].check, 'receipt bundle verify');
     assert.equal(good.results[0].status, 'pass');
