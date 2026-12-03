@@ -1,5 +1,5 @@
 name: Knolo Verify
-description: Verify Knolo packs, V5 images, KAR artifacts, attestations, and Cortex traces with a pinned CLI.
+description: Verify Knolo packs, V5 images, portable receipt bundles, KAR artifacts, attestations, and Cortex traces with a pinned CLI.
 inputs:
   cli-version:
     description: Exact @knolo/cli version. Ranges and latest are rejected.
@@ -50,6 +50,10 @@ inputs:
     default: ''
   flight-logs:
     description: Newline-separated image=log pairs for knolo flight verify-log. Published CLI 6.2.5 includes that command.
+    required: false
+    default: ''
+  receipt-bundles:
+    description: Newline-separated bundle=image pairs for knolo receipt verify. Requires CLI 6.2.11 or later.
     required: false
     default: ''
   diff-pairs:
