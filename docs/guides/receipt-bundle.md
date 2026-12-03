@@ -108,6 +108,14 @@ field. Old bundles stay valid because they do not carry the new field.
 Unredacted record bytes that the digest covers do not gain or lose fields in
 a minor release.
 
+## Host packages
+
+`@knolo/tools` exports `verifyKnoloReceiptBundle` and `citeKnoloReceiptBundle`
+for the same check. `@knolo/ai-sdk`, `@knolo/mastra`, and `@knolo/openai-agents`
+re-export them. Pass bytes. They do not shell out, and they do not contact a
+registry. Cite returns a `knolo-verified-answer-v1` object. See
+[Verified answer](verified-answer.md).
+
 ## Browser
 
 `verifyKnoloReceiptBundleV1` lives in the `@knolo/core` runtime entry, so a

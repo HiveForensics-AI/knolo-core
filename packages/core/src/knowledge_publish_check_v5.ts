@@ -69,6 +69,14 @@ export type KnowledgePublishReportV5 = {
   findings: KnowledgePublishFindingV5[];
 };
 
+export function matchKnowledgePublishSecrets(text: string): string[] {
+  const ids: string[] = [];
+  for (const rule of SECRET_RULES) {
+    if (rule.pattern.test(text)) ids.push(rule.id);
+  }
+  return ids;
+}
+
 export function checkKnowledgePublishV5(
   input: ArrayBufferLike | Uint8Array,
   options: KnowledgePublishCheckOptionsV5 = {}
@@ -130,13 +138,12 @@ export function checkKnowledgePublishV5(
     const secretText = [getTextDecoder().decode(chunk.bytes), ...headers].join(
       '\n'
     );
-    for (const rule of SECRET_RULES) {
-      if (!rule.pattern.test(secretText)) continue;
+    for (const id of matchKnowledgePublishSecrets(secretText)) {
       findings.push({
         code: 'secret',
         ...(scope ? { scope } : {}),
         ...(located ? { path: located } : {}),
-        detail: `matched ${rule.id}`,
+        detail: `matched ${id}`,
       });
     }
   }

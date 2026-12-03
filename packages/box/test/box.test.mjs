@@ -631,6 +631,13 @@ test('a private-key or token match writes no new image', async () => {
     '-----BEGIN ENCRYPTED PRIVATE KEY-----',
     `ghp_${'a'.repeat(20)}`,
     'github_pat_example_token_value',
+    'AKIAIOSFODNN7EXAMPLE',
+    `AIza${'A'.repeat(35)}`,
+    'xoxb-1234567890-abcdef',
+    `sk_live_${'a'.repeat(16)}`,
+    `Bearer ${'a'.repeat(24)}`,
+    'kno_PublishToken012345678901234567890',
+    'API_KEY=abcd1234',
   ];
   for (const secretLine of secrets) {
     const home = await tempHome();
@@ -683,6 +690,34 @@ test('a private-key or token match writes no new image', async () => {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  }
+});
+
+test('prose about a password does not refuse the build', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const topicDir = path.join(grok, 'memory-v2', 'topics');
+    await mkdir(topicDir, { recursive: true });
+    await writeFile(
+      path.join(topicDir, 'note.md'),
+      'The password stays in the vault.\nAPI_KEY is unset.\n'
+    );
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [] },
+        memory: { roots: [path.join(grok, 'memory-v2')] },
+        transcripts: { roots: [] },
+      },
+    };
+    const pins = await buildBox(config, new Date('2026-11-04T00:00:00.000Z'));
+    assert.equal(typeof pins.scopes.memory.stateRoot, 'string');
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
 });
 

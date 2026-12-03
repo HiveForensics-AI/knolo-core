@@ -35,9 +35,19 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
-The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
+The package requires Node 20 or newer and `@knolo/core` `^6.2.4`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
+
+`verifyKnoloReceiptBundle(bundle, imageBytes)` calls `verifyKnoloReceiptBundleV1`.
+`citeKnoloReceiptBundle(bundleBytes, imageBytes)` runs that check and returns
+a `knolo-verified-answer-v1` object. `bundleSha256` is `sha256-` plus the
+SHA-256 of the bundle bytes passed in. The object names the pack pin already
+stored on the bundle. It does not cover an answer sentence, and it does not
+mean a claim is proven. Neither function reads a path, contacts a registry,
+or shells out. A failed check throws and returns no object.
+`@knolo/ai-sdk`, `@knolo/mastra`, and `@knolo/openai-agents` re-export both
+functions. Published `@knolo/tools@0.2.2` does not include them. This tree does.
 
 `evaluateKite` and `verifyKite` re-read the pinned image and load
 `@knolo/core/kite` for that call. The host sets `kite: true` on a mount when

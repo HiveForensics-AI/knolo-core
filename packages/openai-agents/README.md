@@ -5,6 +5,11 @@ search, verify, KAR, and Cortex. `@knolo/openai-agents@0.1.1` is on npm.
 It depends on `@knolo/core` `^6.2.3` and `@knolo/tools` `^0.2.2`. `@knolo/openai-agents@0.1.0` does not include the KITE host tools. The
 license is Apache-2.0.
 
+`verifyKnoloReceiptBundle` and `citeKnoloReceiptBundle` are re-exported from
+`@knolo/tools`. Pass the bundle bytes and the image bytes. Cite does not
+shell out to `knolo receipt cite`. A failed check throws. The returned
+object does not cover an answer sentence.
+
 The peer dependency is `@openai/agents` `^0.21.0`. Engines ask for Node.js 22
 or newer. Knolo does not call a model. The host owns the model and passes the
 tools to it.

@@ -47,3 +47,18 @@ These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published
 `@knolo/cli@6.2.11` tarball. This page does not call the public registry, and
 it does not add an MCP tool.
+
+## From a host package
+
+`@knolo/tools` exports `verifyKnoloReceiptBundle` and `citeKnoloReceiptBundle`.
+`@knolo/ai-sdk`, `@knolo/mastra`, and `@knolo/openai-agents` re-export them.
+Pass the bundle file bytes and the image bytes. `bundleSha256` is the hash of
+those bundle bytes, same as `knolo receipt cite`. The helpers do not read a
+path, contact a registry, or shell out. A failed check throws and returns no
+object.
+
+```js
+import { citeKnoloReceiptBundle } from '@knolo/ai-sdk';
+
+const answer = citeKnoloReceiptBundle(bundleBytes, imageBytes);
+```

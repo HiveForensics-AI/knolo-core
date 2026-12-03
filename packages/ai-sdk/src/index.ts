@@ -292,3 +292,6 @@ export async function knoloTools(input: unknown): Promise<ToolSet> {
     throw toolFailure(error);
   }
 }
+
+export { citeKnoloReceiptBundle, verifyKnoloReceiptBundle } from '@knolo/tools';
+export type { KnoloVerifiedAnswerV1 } from '@knolo/tools';

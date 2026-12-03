@@ -27,6 +27,13 @@ import {
   type KnowledgeTextQueryTermV1,
 } from '@knolo/core';
 
+export {
+  citeKnoloReceiptBundle,
+  KNOLO_VERIFIED_ANSWER_VERSION,
+  verifyKnoloReceiptBundle,
+} from './receipt_bundle.js';
+export type { KnoloVerifiedAnswerV1 } from './receipt_bundle.js';
+
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 export const KNOLO_SEARCH_DESCRIPTION =
   'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id.';
