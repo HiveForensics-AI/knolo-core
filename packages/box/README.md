@@ -52,6 +52,12 @@ The same source digest keeps the same image bytes, `stateRoot`, and `builtAt`. `
 
 `autoRebuild` is off when the field is absent. `KNOLO_BOX_AUTO_REBUILD` is read only when the field is absent: `true` or `1` turns it on, and `false` or `0` leaves it off. While it is off, a source change leaves `stale: true` and does not write a new image or pin. While it is on, the next `knolo-box status`, `knolo_status`, or `knolo_search` that sees a changed source fingerprint rebuilds that scope. A second call inside 2 seconds does not rebuild again. Success writes a new image and a new pin, status reports `stale: false`, and `lastAutoRebuild` records the time and `ok: true`. Failure leaves the previous image and pin, leaves `stale: true`, and records `ok: false` with a short reason. The new image, pin, and MCP config replace those files only after every new file has been written. An unchanged empty scope keeps its fingerprint and is not rebuilt again. `knolo_status` then shows that new pin, or the previous pin when the rebuild failed. There is no file-watcher daemon. The MCP hook is written when `knolo-box` was started with `--config`, because the hook keeps that config path.
 
+`knolo-box verify` checks every pinned image against `pins.json` and writes nothing. It never rebuilds, even when `autoRebuild` is on, so a failed check leaves the files as they were. It prints `ok`, `strict`, and each scope's `stateRoot`, `builtAt`, `pinMatches`, and `stale`, plus a `reason` when the check fails. It exits 1 when no image is pinned or when any image does not match its pin. Stale sources still exit 0, because the pinned image is intact. `--strict` also exits 1 when any scope is stale. A host schedule or CI step can run it after a copy or a mount:
+
+```bash
+knolo-box verify --strict || echo "box image changed or out of date"
+```
+
 A user crontab can still refresh the images:
 
 ```cron
