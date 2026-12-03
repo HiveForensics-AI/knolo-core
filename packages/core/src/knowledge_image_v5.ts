@@ -4,6 +4,7 @@ import {
   compareUtf8,
   decodeCanonicalCbor,
   decodeCbor,
+  V5_MAX_CBOR_DEPTH,
   digestBytes,
   digestDomain,
   type CborValue,
@@ -31,7 +32,14 @@ import {
   type KnowledgeQueryIndexV1,
 } from './knowledge_query_index_logic.js';
 
-export { canonicalCbor, decodeCanonicalCbor, digestBytes, digestDomain };
+export {
+  canonicalCbor,
+  decodeCbor,
+  decodeCanonicalCbor,
+  digestBytes,
+  digestDomain,
+  V5_MAX_CBOR_DEPTH,
+};
 export type { CborValue, Digest };
 
 export const KNOWLEDGE_IMAGE_V5_MAGIC = 'KNLOV5\0\0';

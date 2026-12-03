@@ -2,6 +2,7 @@ import { sha256Hex } from './utils/sha256.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 
 const SHA256_PREFIX = 'sha256-';
+export const V5_MAX_CBOR_DEPTH = 32;
 
 export type Digest = string;
 
@@ -36,7 +37,19 @@ export function digestBytes(digest: Digest): Uint8Array {
   return out;
 }
 
-function encodeCbor(value: CborValue, out: number[]): void {
+function isCborContainer(value: CborValue): boolean {
+  return (
+    Array.isArray(value) ||
+    (value !== null &&
+      typeof value === 'object' &&
+      !(value instanceof Uint8Array))
+  );
+}
+
+function encodeCbor(value: CborValue, out: number[], depth = 1): void {
+  if (isCborContainer(value) && depth > V5_MAX_CBOR_DEPTH) {
+    throw new Error('V5 CBOR nesting exceeds the limit.');
+  }
   if (value === null) {
     out.push(0xf6);
     return;
@@ -66,14 +79,14 @@ function encodeCbor(value: CborValue, out: number[]): void {
   }
   if (Array.isArray(value)) {
     encodeLength(4, value.length, out);
-    for (const item of value) encodeCbor(item, out);
+    for (const item of value) encodeCbor(item, out, depth + 1);
     return;
   }
   const entries = Object.entries(value).sort(([a], [b]) => compareUtf8(a, b));
   encodeLength(5, entries.length, out);
   for (const [key, item] of entries) {
-    encodeCbor(key, out);
-    encodeCbor(item, out);
+    encodeCbor(key, out, depth + 1);
+    encodeCbor(item, out, depth + 1);
   }
 }
 
@@ -134,10 +147,13 @@ class CborReader {
   get done(): boolean {
     return this.offset === this.bytes.length;
   }
-  read(): CborValue {
+  read(depth = 1): CborValue {
     const initial = this.readByte();
     const major = initial >> 5;
     const ai = initial & 31;
+    if ((major === 4 || major === 5) && depth > V5_MAX_CBOR_DEPTH) {
+      throw new Error('V5 CBOR nesting exceeds the limit.');
+    }
     if (major === 0) return this.readLength(ai);
     if (major === 1) return -1n - this.readLength(ai);
     if (major === 2) return this.readBytes(this.readLength(ai));
@@ -146,20 +162,20 @@ class CborReader {
     if (major === 4) {
       const length = this.readCollectionLength(ai, 1);
       const out: CborValue[] = [];
-      for (let i = 0; i < length; i++) out.push(this.read());
+      for (let i = 0; i < length; i++) out.push(this.read(depth + 1));
       return out;
     }
     if (major === 5) {
       const length = this.readCollectionLength(ai, 2);
       const out: Record<string, CborValue> = {};
       for (let i = 0; i < length; i++) {
-        const key = this.read();
+        const key = this.read(depth + 1);
         if (typeof key !== 'string')
           throw new Error('V5 CBOR map key must be text.');
         if (Object.prototype.hasOwnProperty.call(out, key))
           throw new Error('Duplicate V5 CBOR map key.');
         Object.defineProperty(out, key, {
-          value: this.read(),
+          value: this.read(depth + 1),
           enumerable: true,
           writable: true,
           configurable: true,

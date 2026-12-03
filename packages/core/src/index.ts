@@ -11,7 +11,9 @@ export {
 export {
   canonicalCbor,
   compressKnowledgeImageV5,
+  decodeCbor,
   decodeCanonicalCbor,
+  V5_MAX_CBOR_DEPTH,
   createKnowledgeImageV5,
   digestBytes,
   digestDomain,
