@@ -731,15 +731,15 @@ if (args[2].endsWith('tampered.json')) {
 console.log(JSON.stringify({ ok: true, stateRoot: 'sha256-${'a'.repeat(64)}' }));
 `
     );
-    writeFileSync(path.join(dir, 'bundle.json'), '{}\\n');
-    writeFileSync(path.join(dir, 'tampered.json'), '{}\\n');
+    writeFileSync(path.join(dir, 'bundle.json'), '{}\n');
+    writeFileSync(path.join(dir, 'tampered.json'), '{}\n');
     writeFileSync(path.join(dir, 'image.v5'), 'image');
 
     const result = runRunner(
       dir,
       {
         'cli-version': '6.2.11',
-        'receipt-bundles': 'bundle.json=image.v5\\ntampered.json=image.v5',
+        'receipt-bundles': 'bundle.json=image.v5\ntampered.json=image.v5',
       },
       fake,
       { KNOLO_VERIFY_MARKER: marker }
