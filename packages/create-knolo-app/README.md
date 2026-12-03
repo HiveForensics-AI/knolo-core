@@ -2,10 +2,10 @@
 
 This package is `6.2.0`. Generated applications depend on `@knolo/core`
 `^6.0.0` and `@knolo/cli` `^6.0.0`. Those ranges can resolve published
-`@knolo/core` `6.2.4` and `@knolo/cli` `6.2.11`. This tree's CLI package file
+`@knolo/core` `6.2.5` and `@knolo/cli` `6.2.11`. This tree's CLI package file
 is `6.2.11` and requires `@knolo/core` `^6.2.3` and `@knolo/exchange` `^0.1.1`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `@knolo/cli@6.2.7` does not include `knolo research verify` or `knolo exchange relay`.
 npm `latest` for the CLI includes `knolo kite`. `@knolo/cli@6.2.5` does not.
-This tree's core package file is `6.2.4`, which is npm `latest`.
+This tree's core package file is `6.2.5`, which is npm `latest`.
 Generated applications target the Knolo V4 TypeScript retrieval path, with the
 V5 foundation available beside it. Packs are V4 by default and can be checked
 with `knolo verify`. Rust and ICP stay `5.5.1`. Rust evaluates public KAR V5

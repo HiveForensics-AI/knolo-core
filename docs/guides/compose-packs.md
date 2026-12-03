@@ -8,7 +8,7 @@ sidecar. The derived image keeps its `stateRoot`. The upstream image keeps its
 These steps run from this checkout with `node packages/cli/bin/knolo.mjs` and
 `node packages/box/bin/knolo-box.mjs`. `knolo compose` and `knolo attest` are
 in the published `@knolo/cli@6.2.11` tarball. They have been there since
-`6.2.10`. This tree also names `@knolo/box@0.1.2` and `@knolo/core@6.2.4`. Compose does not open a port. A
+`6.2.10`. This tree also names `@knolo/box@0.1.2` and `@knolo/core@6.2.5`. Compose does not open a port. A
 receipt is an integrity check. `SATISFIED` is not a result of this page.
 
 The statement in this walkthrough is `cited`. That means the record names its
