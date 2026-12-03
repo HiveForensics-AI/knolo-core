@@ -15,7 +15,11 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   buildPack,
+  canonicalCbor,
   createKnowledgeImageV5,
+  digestDomain,
+  evaluateKnowledgeQueryPolicyV5,
+  queryKnowledgeImageV5,
 } from '../../../../packages/core/dist/index.js';
 import {
   compileCegSource,
@@ -712,52 +716,117 @@ test('flight-logs accepts the sample and fails a flipped log', () => {
   }
 });
 
-test('receipt-bundles verifies bundle=image pairs and requires CLI 6.2.11', () => {
+test('receipt-bundles verifies real bundles, rejects tampering, and requires CLI 6.2.11', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-receipts-'));
-  const marker = path.join(dir, 'invocation.json');
-  const fake = path.join(dir, 'fake-knolo.mjs');
   try {
+    const policy = {
+      version: 1,
+      default: 'deny',
+      rules: [
+        {
+          effect: 'allow',
+          action: 'query',
+          principal: 'box:reader',
+          kind: 'chunk',
+        },
+        {
+          effect: 'allow',
+          action: 'read',
+          principal: 'box:reader',
+          kind: 'chunk',
+        },
+      ],
+    };
+    const image = createKnowledgeImageV5({
+      actor: 'knolo-verify-receipt-test',
+      sequence: 1,
+      policy,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: encoder.encode('billing appears in the verified image'),
+          meta: { source: 'receipt-test.txt' },
+        },
+      ],
+    });
+    const query = 'FROM chunk SEARCH "billing" LIMIT 5';
+    const queryResult = queryKnowledgeImageV5(image, query);
+    const authorization = evaluateKnowledgeQueryPolicyV5(
+      image,
+      queryResult,
+      policy,
+      'box:reader',
+      'query'
+    );
+    const hit = authorization.allowedHits[0];
+    assert.ok(hit);
+    const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');
+    const receiptBody = {
+      version: 'openclaw-knolo-query-v1',
+      receiptId: 'qr_0123456789abcdef01234567',
+      createdAt: '2026-12-03T00:00:00.000Z',
+      imageId: 'receipt-test',
+      byteSha256,
+      stateRoot: image.stateRoot,
+      caller: { agentId: 'action-test' },
+      query,
+      match: 'all',
+      hitCount: authorization.allowedHits.length,
+      durationMs: 1,
+      queryResult,
+      authorization,
+      returned: [{ objectId: hit.objectId, start: 0, end: 7 }],
+    };
+    const receipt = {
+      ...receiptBody,
+      recordDigest: digestDomain(
+        'openclaw-query-receipt',
+        canonicalCbor(receiptBody)
+      ),
+    };
+    const bundle = {
+      version: 'knolo-receipt-bundle-v1',
+      type: receipt.version,
+      pack: { byteSha256, stateRoot: image.stateRoot },
+      principal: 'box:reader',
+      policy,
+      redacted: null,
+      receipt,
+    };
+    writeFileSync(path.join(dir, 'image.v5'), image.bytes);
+    writeJson(path.join(dir, 'bundle.json'), bundle);
+
+    const good = runRunner(dir, {
+      'cli-version': '6.2.11',
+      'receipt-bundles': 'bundle.json=image.v5',
+    });
+    assert.equal(good.status, 0, good.stderr || JSON.stringify(good.results));
+    assert.equal(good.results.length, 1);
+    assert.equal(good.results[0].check, 'receipt bundle verify');
+    assert.equal(good.results[0].status, 'pass');
+    assert.equal(good.results[0].root, image.stateRoot);
+
+    const tampered = {
+      ...bundle,
+      pack: { ...bundle.pack, byteSha256: '0'.repeat(64) },
+    };
+    writeJson(path.join(dir, 'tampered.json'), tampered);
+    const bad = runRunner(dir, {
+      'cli-version': '6.2.11',
+      'receipt-bundles': 'tampered.json=image.v5',
+    });
+    assert.equal(bad.status, 1);
+    assert.equal(bad.results[0].status, 'fail');
+
+    const marker = path.join(dir, 'invocation.json');
+    const fake = path.join(dir, 'fake-knolo.mjs');
     writeFileSync(
       fake,
       `import { writeFileSync } from 'node:fs';
-const args = process.argv.slice(2);
-writeFileSync(process.env.KNOLO_VERIFY_MARKER, JSON.stringify(args));
-if (
-  args[0] !== 'receipt' ||
-  args[1] !== 'verify' ||
-  args[3] !== '--pack'
-) process.exit(2);
-if (args[2].endsWith('tampered.json')) {
-  console.error('RECEIPT_MISMATCH');
-  process.exit(1);
-}
-console.log(JSON.stringify({ ok: true, stateRoot: 'sha256-${'a'.repeat(64)}' }));
+writeFileSync(process.env.KNOLO_VERIFY_MARKER, 'called');
+process.exit(0);
 `
     );
-    writeFileSync(path.join(dir, 'bundle.json'), '{}\n');
-    writeFileSync(path.join(dir, 'tampered.json'), '{}\n');
-    writeFileSync(path.join(dir, 'image.v5'), 'image');
-
-    const result = runRunner(
-      dir,
-      {
-        'cli-version': '6.2.11',
-        'receipt-bundles': 'bundle.json=image.v5\ntampered.json=image.v5',
-      },
-      fake,
-      { KNOLO_VERIFY_MARKER: marker }
-    );
-    assert.equal(result.status, 1);
-    assert.equal(result.results.length, 2);
-    assert.equal(result.results[0].check, 'receipt bundle verify');
-    assert.equal(result.results[0].status, 'pass');
-    assert.equal(result.results[1].status, 'fail');
-    assert.match(result.results[1].detail, /RECEIPT_MISMATCH/);
-    const invoked = JSON.parse(readFileSync(marker, 'utf8'));
-    assert.deepEqual(invoked.slice(0, 2), ['receipt', 'verify']);
-    assert.equal(invoked[3], '--pack');
-
-    rmSync(marker, { force: true });
     const oldCli = runRunner(
       dir,
       {
