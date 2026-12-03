@@ -419,14 +419,8 @@ test('clean artifacts pass and tampered artifacts fail', async () => {
       0,
       `${good.stderr}\n${JSON.stringify(good.results, null, 2)}`
     );
-    assert.equal(
-      good.results.every((row) => row.status === 'pass'),
-      true
-    );
-    assert.equal(
-      good.results.some((row) => row.root.length > 0),
-      true
-    );
+    assert.equal(good.results.every((row) => row.status === 'pass'), true);
+    assert.equal(good.results.some((row) => row.root.length > 0), true);
     assert.match(good.summary, /pack verify/);
 
     const bad = runRunner(dir, {
@@ -760,9 +754,7 @@ test('receipt-bundles verifies real bundles, rejects tampering, and requires CLI
     );
     const hit = authorization.allowedHits[0];
     assert.ok(hit);
-    const byteSha256 = createHash('sha256')
-      .update(image.bytes)
-      .digest('hex');
+    const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');
     const receiptBody = {
       version: 'openclaw-knolo-query-v1',
       receiptId: 'qr_0123456789abcdef01234567',
