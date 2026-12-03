@@ -1,14 +1,16 @@
 import { createHash, type Hash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { openKnowledgeImageV5 } from '@knolo/core';
+import {
+  matchKnowledgePublishSecrets,
+  openKnowledgeImageV5,
+} from '@knolo/core';
 import { citationHeader, sliceText } from './chunk.js';
 import type { BoxConfig, BoxScopeName } from './config.js';
 import { isDeniedPath, isInsideRoot } from './deny.js';
 import {
   chatFileTooLarge,
   FILE_BYTE_CAP,
-  SECRET_PATTERN,
   SESSION_BYTE_CAP,
   SESSION_COUNT_CAP,
   turnTooLarge,
@@ -557,10 +559,10 @@ function displayPath(
 
 function assertNoSecrets(chunks: readonly IndexedChunk[]): void {
   for (const chunk of chunks) {
-    if (SECRET_PATTERN.test(chunk.text)) {
+    if (matchKnowledgePublishSecrets(chunk.text).length > 0) {
       throw new BoxError(
         'BOX_SECRET',
-        'A private-key or token pattern matched indexed text. No new image was written.'
+        'A secret pattern matched indexed text. No new image was written.'
       );
     }
   }

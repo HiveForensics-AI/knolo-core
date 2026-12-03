@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   checkKnowledgePublishV5,
   createKnowledgeImageV5,
+  matchKnowledgePublishSecrets,
 } from '../dist/index.js';
 
 const encoder = new TextEncoder();
@@ -199,6 +200,18 @@ test('a secret override is recorded and a bad license is not overridden', () => 
   );
   const expression = check(image(), { license: 'MIT OR Apache-2.0' });
   assert.equal(expression.ok, true);
+});
+
+test('matchKnowledgePublishSecrets names each rule and ignores prose', () => {
+  assert.deepEqual(matchKnowledgePublishSecrets('API_KEY=abcd1234'), [
+    'env-secret',
+  ]);
+  assert.deepEqual(
+    matchKnowledgePublishSecrets(
+      'The password stays in the vault.\nAPI_KEY is unset.'
+    ),
+    []
+  );
 });
 
 test('a damaged image is rejected before a report', () => {

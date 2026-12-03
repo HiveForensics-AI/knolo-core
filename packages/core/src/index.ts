@@ -31,7 +31,10 @@ export {
   knowledgeObjectRootV1,
   knowledgeCommitStateV1,
 } from './knowledge_image_v5.js';
-export { checkKnowledgePublishV5 } from './knowledge_publish_check_v5.js';
+export {
+  checkKnowledgePublishV5,
+  matchKnowledgePublishSecrets,
+} from './knowledge_publish_check_v5.js';
 export type {
   KnowledgePublishCheckOptionsV5,
   KnowledgePublishFindingV5,

@@ -12,7 +12,9 @@ without `textQuery` still requires every term as a substring, in object id
 order. `6.2.2` adds the direct exchange and capsule helpers used by
 `@knolo/exchange`. `6.2.3` adds the optional `@knolo/core/kite` entry. The
 root entry does not load it. `6.2.4` publishes `checkKnowledgePublishV5` and
-`verifyKnoloReceiptBundleV1`. npm `latest` is `6.2.4`.
+`verifyKnoloReceiptBundleV1`. This tree also exports `matchKnowledgePublishSecrets`,
+the rule ids that check uses. npm `latest` is `6.2.4`, which does not export
+that helper yet.
 
 `@knolo/core` is the **deterministic retrieval engine and pack runtime** behind Knolo.
 
