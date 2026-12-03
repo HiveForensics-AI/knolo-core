@@ -1,0 +1,402 @@
+import assert from 'node:assert/strict';
+import { fork, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
+import { once } from 'node:events';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { buildBox } from '../dist/build.js';
+import { mountKnowledgeImageV5 } from '@knolo/core';
+import { KnoloOpenClawService } from '@knolo/tools';
+
+const worker = new URL('./fixtures/build-worker.mjs', import.meta.url);
+
+async function fixture(t) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-concurrency-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = {
+    output: path.join(home, 'out'),
+    grokHome: home,
+    agents: ['box'],
+    autoRebuild: true,
+    scopes: {
+      files: { roots: [path.join(home, 'notes')] },
+      skills: { roots: [] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  await mkdir(config.scopes.files.roots[0]);
+  const note = path.join(config.scopes.files.roots[0], 'note.md');
+  await writeFile(note, 'Original synthetic knowledge.\n');
+  await buildBox(config, new Date('2026-11-04T04:00:00.000Z'));
+  return { home, config, note };
+}
+
+function start(t, spec) {
+  const child = fork(worker, [JSON.stringify(spec)], {
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    windowsHide: true,
+  });
+  const messages = [];
+  const waiters = new Set();
+  let stderr = '';
+  child.stderr.on('data', (data) => {
+    stderr += data;
+  });
+  child.on('message', (message) => {
+    messages.push(message);
+    for (const check of waiters) check();
+  });
+  t.after(() => {
+    if (child.exitCode === null) child.kill();
+  });
+  function until(events) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        waiters.delete(check);
+        reject(new Error(`worker did not reach ${events}: ${stderr}`));
+      }, 15000);
+      function check() {
+        const message = messages.find((item) => events.includes(item.event));
+        if (!message) return;
+        clearTimeout(timer);
+        waiters.delete(check);
+        resolve(message);
+      }
+      waiters.add(check);
+      check();
+    });
+  }
+  return { child, until, result: () => until(['result']) };
+}
+
+async function consistent(output) {
+  const pins = JSON.parse(
+    await readFile(path.join(output, 'pins.json'), 'utf8')
+  );
+  for (const [scope, pin] of Object.entries(pins.scopes)) {
+    const bytes = await readFile(path.join(output, `${scope}.v5`));
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), pin.sha256);
+    assert.equal(mountKnowledgeImageV5(bytes).stateRoot, pin.stateRoot);
+  }
+  for (const name of ['knolo-mcp.json', 'knolo-mcp-shared.json']) {
+    const mcp = JSON.parse(await readFile(path.join(output, name), 'utf8'));
+    assert.deepEqual(
+      mcp.mounts.map((mount) => mount.id),
+      Object.keys(pins.scopes)
+    );
+    for (const mount of mcp.mounts) {
+      const pin = pins.scopes[mount.id];
+      assert.equal(mount.sha256, pin.sha256);
+      assert.equal(mount.stateRoot, pin.stateRoot);
+      assert.equal(mount.sourceDigest, pin.sourceDigest);
+      assert.equal(mount.builtAt, pin.builtAt);
+    }
+  }
+  assert.deepEqual(
+    (await readdir(output)).filter((name) =>
+      /\.(next|prev)$|^\.build.lock$/.test(name)
+    ),
+    []
+  );
+  return pins;
+}
+
+for (const [name, first, second] of [
+  ['simultaneous manual builds', 'build', 'build'],
+  ['concurrent ensure-fresh operations', 'fresh', 'fresh'],
+  ['manual build overlapping automatic rebuild', 'build', 'fresh'],
+  ['automatic rebuild overlapping manual build', 'fresh', 'build'],
+]) {
+  test(name, { timeout: 20000 }, async (t) => {
+    const { config, note } = await fixture(t);
+    await writeFile(note, 'Changed synthetic knowledge.\n');
+    const a = start(t, { config, operation: first, pause: true });
+    await a.until(['paused']);
+    const b = start(t, { config, operation: second });
+    // On upstream B finishes while A is paused. With exclusion B observes
+    // contention, then waits until A is explicitly released.
+    await b.until(['contended', 'result']);
+    a.child.send('release');
+    const results = await Promise.all([a.result(), b.result()]);
+    for (const result of results) {
+      assert.equal(result.error, undefined, JSON.stringify(result));
+      if (result.result && 'ok' in result.result)
+        assert.equal(result.result.ok, true);
+    }
+    const pins = await consistent(config.output);
+    if (first === 'fresh' || second === 'fresh') {
+      const record = JSON.parse(
+        await readFile(
+          path.join(config.output, 'auto-rebuild.json'),
+          'utf8'
+        ).catch(() => 'null')
+      );
+      // A manual winner can make the automatic operation a no-op.
+      if (record) assert.equal(record.ok, true);
+    }
+    assert.deepEqual(await buildBox(config), pins);
+    await consistent(config.output);
+  });
+}
+
+test(
+  'different output directories build independently',
+  { timeout: 20000 },
+  async (t) => {
+    const { config, note, home } = await fixture(t);
+    await writeFile(note, 'Independent synthetic knowledge.\n');
+    const a = start(t, { config, pause: true });
+    await a.until(['paused']);
+    const other = { ...config, output: path.join(home, 'other') };
+    const b = start(t, { config: other });
+    assert.equal((await b.result()).error, undefined);
+    await consistent(other.output);
+    a.child.send('release');
+    assert.equal((await a.result()).error, undefined);
+    await consistent(config.output);
+  }
+);
+
+test('publication failure restores the previous generation and releases exclusion', async (t) => {
+  const { config, note } = await fixture(t);
+  const names = [
+    'policy.json',
+    'files.v5',
+    'pins.json',
+    'knolo-mcp.json',
+    'knolo-mcp-shared.json',
+  ];
+  const before = await Promise.all(
+    names.map((name) => readFile(path.join(config.output, name)))
+  );
+  await writeFile(note, 'Failure synthetic knowledge.\n');
+  const failing = start(t, { config, fail: true, operation: 'fresh' });
+  assert.equal((await failing.result()).result.ok, false);
+  assert.deepEqual(
+    await Promise.all(
+      names.map((name) => readFile(path.join(config.output, name)))
+    ),
+    before
+  );
+  await consistent(config.output);
+  const retry = start(t, { config });
+  assert.equal((await retry.result()).error, undefined);
+  await consistent(config.output);
+});
+
+test('queued freshness checks observe changed sources and retain the cooldown', async (t) => {
+  const { config, note } = await fixture(t);
+  const a = start(t, { config, pause: true });
+  await a.until(['paused']);
+  const b = start(t, { config, operation: 'fresh' });
+  await b.until(['contended']);
+  // B must collect the changed source after obtaining exclusion, even though
+  // it was unchanged when B started waiting.
+  await writeFile(note, 'Changed while waiting for the writer.\n');
+  a.child.send('release');
+  assert.equal((await a.result()).error, undefined);
+  assert.equal((await b.result()).result.ok, true);
+  const first = await consistent(config.output);
+  await writeFile(note, 'Changed again during the cooldown.\n');
+  const held = start(t, {
+    config,
+    operation: 'fresh',
+    now: '2026-11-04T04:00:06.000Z',
+  });
+  assert.equal((await held.result()).result.ok, true);
+  assert.deepEqual(await consistent(config.output), first);
+  const later = start(t, {
+    config,
+    operation: 'fresh',
+    now: '2026-11-04T04:00:07.000Z',
+  });
+  assert.equal((await later.result()).result.ok, true);
+  assert.notEqual(
+    (await consistent(config.output)).scopes.files.sha256,
+    first.scopes.files.sha256
+  );
+});
+
+test('output aliases share the same exclusion', async (t) => {
+  const { config, home } = await fixture(t);
+  const alias = path.join(home, 'alias');
+  await symlink(
+    config.output,
+    alias,
+    process.platform === 'win32' ? 'junction' : 'dir'
+  );
+  const a = start(t, { config, pause: true });
+  await a.until(['paused']);
+  const b = start(t, { config: { ...config, output: alias } });
+  await b.until(['contended']);
+  a.child.send('release');
+  for (const result of await Promise.all([a.result(), b.result()]))
+    assert.equal(result.error, undefined);
+  await consistent(config.output);
+});
+
+test(
+  'aged active and abandoned locks fail closed with bounded waiting',
+  { timeout: 30000 },
+  async (t) => {
+    const { config, note } = await fixture(t);
+    const a = start(t, { config, pause: true });
+    await a.until(['paused']);
+    const lock = path.join(config.output, '.build.lock');
+    const old = new Date('2000-01-01T00:00:00Z');
+    await utimes(lock, old, old);
+    const pins = await readFile(path.join(config.output, 'pins.json'));
+    const live = start(t, { config });
+    await live.until(['contended']);
+    assert.equal((await live.result()).error.code, 'BOX_BUSY');
+    // Even an ancient lock cannot be stolen from a paused, active process.
+    a.child.send('release');
+    assert.equal((await a.result()).error, undefined);
+    await consistent(config.output);
+
+    await writeFile(note, 'Abandoned writer source.\n');
+    const abandoned = start(t, { config, pause: true, pauseAt: 'pins.json' });
+    await abandoned.until(['paused']);
+    const closed = once(abandoned.child, 'close');
+    abandoned.child.kill('SIGKILL');
+    await closed;
+    const names = await readdir(config.output);
+    const next = start(t, { config, operation: 'fresh' });
+    assert.equal((await next.result()).error.code, 'BOX_BUSY');
+    assert.deepEqual(await readdir(config.output), names);
+    assert.deepEqual(
+      await readFile(path.join(config.output, 'pins.json')),
+      pins
+    );
+    const { agentId: _agentId, ...plugin } = JSON.parse(
+      await readFile(path.join(config.output, 'knolo-mcp.json'), 'utf8')
+    );
+    await assert.rejects(
+      () => KnoloOpenClawService.create(plugin),
+      (error) => error.code === 'IMAGE_INVALID'
+    );
+    // Operator recovery is explicit and happens only after all writers stop.
+    for (const name of names.filter((name) => name.endsWith('.prev'))) {
+      const live = path.join(config.output, name.slice(0, -5));
+      await rm(live, { force: true });
+      await rename(path.join(config.output, name), live);
+    }
+    for (const name of names.filter((name) => name.endsWith('.next')))
+      await rm(path.join(config.output, name));
+    await rm(lock, { recursive: true });
+    await consistent(config.output);
+    const recovered = start(t, { config });
+    assert.equal((await recovered.result()).error, undefined);
+    await consistent(config.output);
+  }
+);
+
+test(
+  'repeated child-process writers publish consistent pins with different corpora',
+  { timeout: 30000 },
+  async (t) => {
+    const { config, home } = await fixture(t);
+    const roots = await Promise.all(
+      ['one', 'two', 'three'].map(async (name) => {
+        const root = path.join(home, name);
+        await mkdir(root);
+        await writeFile(
+          path.join(root, 'note.md'),
+          `Synthetic corpus ${name}.\n`
+        );
+        return root;
+      })
+    );
+    for (let round = 0; round < 5; round += 1) {
+      const writers = roots.map((root) =>
+        start(t, {
+          config: {
+            ...config,
+            scopes: { ...config.scopes, files: { roots: [root] } },
+          },
+        })
+      );
+      for (const result of await Promise.all(
+        writers.map((writer) => writer.result())
+      ))
+        assert.equal(result.error, undefined);
+      await consistent(config.output);
+    }
+  }
+);
+
+test('interleaved staging cannot publish one corpus with another corpus pin', async (t) => {
+  const { config, note, home } = await fixture(t);
+  await writeFile(note, 'Synthetic corpus A.\n');
+  const otherRoot = path.join(home, 'other-notes');
+  await mkdir(otherRoot);
+  await writeFile(path.join(otherRoot, 'note.md'), 'Synthetic corpus B.\n');
+  const other = {
+    ...config,
+    scopes: { ...config.scopes, files: { roots: [otherRoot] } },
+  };
+  const a = start(t, { config, pauseStage: 'pins.json.next' });
+  await a.until(['paused']);
+  const b = start(t, { config: other, pause: true });
+  const overlap = await b.until(['contended', 'paused']);
+  a.child.send('release');
+  const aResult = await a.result();
+  if (overlap.event === 'contended') await b.until(['paused']);
+  b.child.send('release');
+  const bResult = await b.result();
+  // On upstream A installs B's image with A's pins and B then fails. Check
+  // integrity first, so the regression demonstrates actual final corruption.
+  await consistent(config.output);
+  assert.equal(aResult.error, undefined);
+  assert.equal(bResult.error, undefined);
+});
+
+test('CLI builds and ensure-fresh processes share writer exclusion', async (t) => {
+  const { config, note, home } = await fixture(t);
+  const configPath = path.join(home, 'box.json');
+  await writeFile(configPath, JSON.stringify(config));
+  const bin = new URL('../bin/knolo-box.mjs', import.meta.url);
+  for (let round = 0; round < 3; round += 1) {
+    await writeFile(note, `Synthetic CLI corpus ${round}.\n`);
+    const runs = ['build', 'ensure-fresh', 'build'].map(
+      (command) =>
+        new Promise((resolve, reject) => {
+          const child = spawn(
+            process.execPath,
+            [fileURLToPath(bin), command, '--config', configPath],
+            { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
+          );
+          let stderr = '';
+          child.stdout.resume();
+          child.stderr.on('data', (data) => {
+            stderr += data;
+          });
+          child.once('error', reject);
+          child.once('close', (code) =>
+            code === 0
+              ? resolve()
+              : reject(new Error(`CLI exited ${code}: ${stderr}`))
+          );
+          t.after(() => {
+            if (child.exitCode === null) child.kill();
+          });
+        })
+    );
+    await Promise.all(runs);
+    await consistent(config.output);
+  }
+});

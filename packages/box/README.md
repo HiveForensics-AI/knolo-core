@@ -52,6 +52,34 @@ The same source digest keeps the same image bytes, `stateRoot`, and `builtAt`. `
 
 `autoRebuild` is off when the field is absent. `KNOLO_BOX_AUTO_REBUILD` is read only when the field is absent: `true` or `1` turns it on, and `false` or `0` leaves it off. While it is off, a source change leaves `stale: true` and does not write a new image or pin. While it is on, the next `knolo-box status`, `knolo_status`, or `knolo_search` that sees a changed source fingerprint rebuilds that scope. A second call inside 2 seconds does not rebuild again. Success writes a new image and a new pin, status reports `stale: false`, and `lastAutoRebuild` records the time and `ok: true`. Failure leaves the previous image and pin, leaves `stale: true`, and records `ok: false` with a short reason. The new image, pin, and MCP config replace those files only after every new file has been written. An unchanged empty scope keeps its fingerprint and is not rebuilt again. `knolo_status` then shows that new pin, or the previous pin when the rebuild failed. There is no file-watcher daemon. The MCP hook is written when `knolo-box` was started with `--config`, because the hook keeps that config path.
 
+Manual builds and automatic rebuilds targeting the same output directory share
+an exclusive `.build.lock` directory. The lock covers reading pins, checking
+freshness and the 2 second cooldown, collecting sources, publishing artifacts,
+and recording the rebuild result. A waiting process rechecks freshness after
+acquiring the lock. Different output directories can build independently.
+Contention waits up to 10 seconds, then fails with `BOX_BUSY` without changing
+artifacts or the rebuild record. The MCP hook still checks the installed pins
+after a failed command. All writers must use a version with this lock.
+
+The lock is removed on normal completion, including a handled build failure.
+A killed process or machine interruption leaves it in place. Locks never expire
+automatically: a paused writer must not lose exclusion because a timer elapsed
+or a PID was reused. For recovery, stop every writer and scheduled rebuild for
+that output, and preserve a copy of the output directory. If publication was
+interrupted, restore the `.prev` files over their corresponding live files;
+they are the backups from the interrupted build. Remove leftover `.next` files
+and the empty `.build.lock` directory only while all writers remain stopped.
+Verify image hashes against `pins.json` and the MCP mount pins before serving
+the recovered files. If they cannot be verified, build into a new empty output
+directory and use its generated MCP config. Restart writers after recovery.
+
+Publication replaces several files separately. Readers can encounter a missing
+file or a pin mismatch during publication and must keep failing closed. This
+writer lock does not provide an atomic multi-file reader snapshot or a source
+filesystem snapshot; source edits during a build can require another rebuild.
+The lock assumes a local filesystem with exclusive directory creation. Sharing
+one output between machines or using a network filesystem is unsupported.
+
 A user crontab can still refresh the images:
 
 ```cron
