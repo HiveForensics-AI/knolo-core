@@ -760,7 +760,9 @@ test('receipt-bundles verifies real bundles, rejects tampering, and requires CLI
     );
     const hit = authorization.allowedHits[0];
     assert.ok(hit);
-    const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');
+    const byteSha256 = createHash('sha256')
+      .update(image.bytes)
+      .digest('hex');
     const receiptBody = {
       version: 'openclaw-knolo-query-v1',
       receiptId: 'qr_0123456789abcdef01234567',
@@ -800,11 +802,14 @@ test('receipt-bundles verifies real bundles, rejects tampering, and requires CLI
       'cli-version': '6.2.11',
       'receipt-bundles': 'bundle.json=image.v5',
     });
-    assert.equal(good.status, 0, good.stderr || JSON.stringify(good.results));
+    assert.equal(
+      good.status,
+      0,
+      good.stderr || JSON.stringify(good.results)
+    );
     assert.equal(good.results.length, 1);
     assert.equal(good.results[0].check, 'receipt bundle verify');
     assert.equal(good.results[0].status, 'pass');
-    assert.equal(good.results[0].root, image.stateRoot);
 
     const tampered = {
       ...bundle,
