@@ -8,9 +8,18 @@ const spec = JSON.parse(process.argv[2]);
 const rename = fs.rename;
 const mkdir = fs.mkdir;
 const writeFile = fs.writeFile;
+const rmdir = fs.rmdir;
 let paused = false;
 let contended = false;
 let failed = false;
+fs.rmdir = async (...args) => {
+  if (spec.cleanupFail && path.basename(String(args[0])) === '.build.lock') {
+    throw Object.assign(new Error('injected lock cleanup failure'), {
+      code: 'EBUSY',
+    });
+  }
+  return rmdir(...args);
+};
 async function pause() {
   paused = true;
   await new Promise((resolve) => {
@@ -74,7 +83,12 @@ try {
 } catch (error) {
   process.send({
     event: 'result',
-    error: { message: error.message, code: error.code },
+    error: {
+      message: error.message,
+      code: error.code,
+      cause: error.cause?.code,
+      errors: error.errors?.map((item) => item.code),
+    },
   });
 } finally {
   process.disconnect();

@@ -33,9 +33,21 @@ export async function withBuildLock<T>(
       await delay(Math.min(RETRY_MS, remaining));
     }
   }
+  let result: T;
   try {
-    return await action();
-  } finally {
-    await rmdir(lock);
+    result = await action();
+  } catch (error) {
+    try {
+      await rmdir(lock);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        'Build failed and .build.lock cleanup also failed.',
+        { cause: error }
+      );
+    }
+    throw error;
   }
+  await rmdir(lock);
+  return result;
 }

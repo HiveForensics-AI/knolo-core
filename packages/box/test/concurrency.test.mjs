@@ -22,10 +22,50 @@ import { mountKnowledgeImageV5 } from '@knolo/core';
 import { KnoloOpenClawService } from '@knolo/tools';
 
 const worker = new URL('./fixtures/build-worker.mjs', import.meta.url);
+const fixtures = new WeakMap();
+
+function trackChild(t, child) {
+  child.stdout?.resume();
+  const closed = new Promise((resolve) => child.once('close', resolve));
+  fixtures.get(t).children.add({ child, closed });
+  return closed;
+}
+
+async function cleanupFixture(t) {
+  const { home, children } = fixtures.get(t);
+  await Promise.all(
+    [...children].map(async ({ child, closed }) => {
+      if (child.exitCode === null && child.signalCode === null)
+        child.kill('SIGKILL');
+      let timer;
+      try {
+        await Promise.race([
+          closed,
+          new Promise((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error('worker did not exit during cleanup')),
+              5000
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+  // Never delete output while a failed test still has a writer running.
+  await rm(home, {
+    recursive: true,
+    force: true,
+    maxRetries: 3,
+    retryDelay: 50,
+  });
+}
 
 async function fixture(t) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-concurrency-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  fixtures.set(t, { home, children: new Set() });
+  t.after(() => cleanupFixture(t));
   const config = {
     output: path.join(home, 'out'),
     grokHome: home,
@@ -50,9 +90,12 @@ function start(t, spec) {
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   });
+  const closed = trackChild(t, child);
   const messages = [];
   const waiters = new Set();
   let stderr = '';
+  let ended = false;
+  let spawnError;
   child.stderr.on('data', (data) => {
     stderr += data;
   });
@@ -60,8 +103,13 @@ function start(t, spec) {
     messages.push(message);
     for (const check of waiters) check();
   });
-  t.after(() => {
-    if (child.exitCode === null) child.kill();
+  child.on('error', (error) => {
+    spawnError = error;
+    for (const check of waiters) check();
+  });
+  child.on('close', () => {
+    ended = true;
+    for (const check of waiters) check();
   });
   function until(events) {
     return new Promise((resolve, reject) => {
@@ -71,16 +119,28 @@ function start(t, spec) {
       }, 15000);
       function check() {
         const message = messages.find((item) => events.includes(item.event));
-        if (!message) return;
+        if (!message && !spawnError && !ended) return;
         clearTimeout(timer);
         waiters.delete(check);
-        resolve(message);
+        if (message) resolve(message);
+        else
+          reject(
+            spawnError ?? new Error(`worker exited before ${events}: ${stderr}`)
+          );
       }
       waiters.add(check);
       check();
     });
   }
-  return { child, until, result: () => until(['result']) };
+  return {
+    child,
+    until,
+    result: async () => {
+      const message = await until(['result']);
+      await closed;
+      return message;
+    },
+  };
 }
 
 async function consistent(output) {
@@ -196,6 +256,37 @@ test('publication failure restores the previous generation and releases exclusio
   const retry = start(t, { config });
   assert.equal((await retry.result()).error, undefined);
   await consistent(config.output);
+});
+
+test('lock cleanup preserves the build exception when both operations fail', async (t) => {
+  const { config, note } = await fixture(t);
+  await writeFile(note, 'Synthetic cleanup failure.\n');
+  const failing = start(t, { config, fail: true, cleanupFail: true });
+  const { error } = await failing.result();
+  assert.equal(error.cause, 'EIO');
+  assert.deepEqual(error.errors, ['EIO', 'EBUSY']);
+  assert.ok((await readdir(config.output)).includes('.build.lock'));
+});
+
+test('lock cleanup errors after successful publication are reported', async (t) => {
+  const { config, note } = await fixture(t);
+  await writeFile(note, 'Synthetic successful publication.\n');
+  const failing = start(t, { config, cleanupFail: true });
+  assert.equal((await failing.result()).error.code, 'EBUSY');
+  await rm(path.join(config.output, '.build.lock'), { recursive: true });
+  await consistent(config.output);
+});
+
+test('fixture cleanup stops paused children before removing their output', async (t) => {
+  const { config, home } = await fixture(t);
+  const writer = start(t, { config, pause: true });
+  await writer.until(['paused']);
+  await cleanupFixture(t);
+  assert.notEqual(writer.child.signalCode, null);
+  await assert.rejects(
+    () => readdir(home),
+    (error) => error.code === 'ENOENT'
+  );
 });
 
 test('queued freshness checks observe changed sources and retain the cooldown', async (t) => {
@@ -380,6 +471,7 @@ test('CLI builds and ensure-fresh processes share writer exclusion', async (t) =
             [fileURLToPath(bin), command, '--config', configPath],
             { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }
           );
+          trackChild(t, child);
           let stderr = '';
           child.stdout.resume();
           child.stderr.on('data', (data) => {
@@ -391,9 +483,6 @@ test('CLI builds and ensure-fresh processes share writer exclusion', async (t) =
               ? resolve()
               : reject(new Error(`CLI exited ${code}: ${stderr}`))
           );
-          t.after(() => {
-            if (child.exitCode === null) child.kill();
-          });
         })
     );
     await Promise.all(runs);

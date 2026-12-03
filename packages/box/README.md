@@ -62,6 +62,9 @@ artifacts or the rebuild record. The MCP hook still checks the installed pins
 after a failed command. All writers must use a version with this lock.
 
 The lock is removed on normal completion, including a handled build failure.
+Release errors are reported and can leave a lock requiring recovery. If both
+the locked operation throws and release fails, both exceptions and the original
+cause are retained. Published artifacts remain installed if release later fails.
 A killed process or machine interruption leaves it in place. Locks never expire
 automatically: a paused writer must not lose exclusion because a timer elapsed
 or a PID was reused. For recovery, stop every writer and scheduled rebuild for
@@ -72,6 +75,15 @@ and the empty `.build.lock` directory only while all writers remain stopped.
 Verify image hashes against `pins.json` and the MCP mount pins before serving
 the recovered files. If they cannot be verified, build into a new empty output
 directory and use its generated MCP config. Restart writers after recovery.
+
+The MCP rebuild hook defaults to a 60 second timeout for the whole command,
+including the lock wait and build. If that timeout kills a writer holding the
+lock, subsequent rebuilds report `BOX_BUSY` until recovery. Installed images
+that still match their pins can be served; interrupted publication can instead
+leave a missing file or pin mismatch that readers reject. Allow enough hook
+time for legitimate builds. Before recovering a timed-out writer, stop the MCP
+hosts and scheduled rebuilds and confirm their writer process trees have exited;
+the timeout returning does not itself confirm termination has finished.
 
 Publication replaces several files separately. Readers can encounter a missing
 file or a pin mismatch during publication and must keep failing closed. This
