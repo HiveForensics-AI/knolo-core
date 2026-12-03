@@ -22,7 +22,7 @@ jobs:
           fetch-depth: 0
       - uses: HiveForensics-AI/knolo-core/.github/actions/knolo-verify@<commit>
         with:
-          cli-version: 6.2.0
+          cli-version: 6.2.11
           packs: dist/*.knolo
           images: dist/knowledge.v5
           kar-graphs: dist/knowledge.v5=dist/knowledge.kar.json
