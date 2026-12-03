@@ -84,6 +84,23 @@ test('V5 query verification treats undefined optional hit fields as omitted', ()
   );
 });
 
+test('V5 query verification rejects an extra hit field', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM metadata SEARCH "hello" LIMIT 10'
+  );
+  const extra = {
+    ...result,
+    hits: result.hits.map((hit) => ({ ...hit, note: 'tampered' })),
+  };
+
+  assert.throws(
+    () => verifyKnowledgeQueryResultV5(image, extra),
+    /V5 query result root mismatch/
+  );
+});
+
 test('V5 EQL filters scalar metadata and normalize AND order', () => {
   const image = createKnowledgeImageV5({
     objects: [
