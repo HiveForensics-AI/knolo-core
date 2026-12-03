@@ -712,7 +712,6 @@ test('flight-logs accepts the sample and fails a flipped log', () => {
   }
 });
 
-
 test('receipt-bundles verifies bundle=image pairs and requires CLI 6.2.11', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-receipts-'));
   const marker = path.join(dir, 'invocation.json');
@@ -723,7 +722,11 @@ test('receipt-bundles verifies bundle=image pairs and requires CLI 6.2.11', () =
       `import { writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 writeFileSync(process.env.KNOLO_VERIFY_MARKER, JSON.stringify(args));
-if (args[0] !== 'receipt' || args[1] !== 'verify' || args[3] !== '--pack') process.exit(2);
+if (
+  args[0] !== 'receipt' ||
+  args[1] !== 'verify' ||
+  args[3] !== '--pack'
+) process.exit(2);
 if (args[2].endsWith('tampered.json')) {
   console.error('RECEIPT_MISMATCH');
   process.exit(1);
