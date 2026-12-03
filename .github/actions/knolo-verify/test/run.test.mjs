@@ -67,7 +67,7 @@ requirements:
 
 const otherSourceText = sourceText.replaceAll('close-valve', 'open-valve');
 
-function runRunner(workspace, inputs) {
+function runRunner(workspace, inputs, bin = cli, extraEnv = {}) {
   const scratch = mkdtempSync(path.join(tmpdir(), 'knolo-verify-out-'));
   const summary = path.join(scratch, 'summary.md');
   const output = path.join(scratch, 'github-output.txt');
@@ -82,8 +82,9 @@ function runRunner(workspace, inputs) {
       GITHUB_WORKSPACE: workspace,
       GITHUB_STEP_SUMMARY: summary,
       GITHUB_OUTPUT: output,
-      KNOLO_BIN: cli,
+      KNOLO_BIN: bin,
       KNOLO_VERIFY_TEST_BIN: '1',
+      ...extraEnv,
       RUNNER_TEMP: scratch,
     },
   });
@@ -706,6 +707,67 @@ test('flight-logs accepts the sample and fails a flipped log', () => {
     assert.equal(bad.status, 1);
     assert.equal(bad.results[0].status, 'fail');
     assert.match(bad.results[0].detail, /FLIGHT_LOG_MISMATCH/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('receipt-bundles verifies bundle=image pairs and requires CLI 6.2.11', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-receipts-'));
+  const marker = path.join(dir, 'invocation.json');
+  const fake = path.join(dir, 'fake-knolo.mjs');
+  try {
+    writeFileSync(
+      fake,
+      `import { writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+writeFileSync(process.env.KNOLO_VERIFY_MARKER, JSON.stringify(args));
+if (args[0] !== 'receipt' || args[1] !== 'verify' || args[3] !== '--pack') process.exit(2);
+if (args[2].endsWith('tampered.json')) {
+  console.error('RECEIPT_MISMATCH');
+  process.exit(1);
+}
+console.log(JSON.stringify({ ok: true, stateRoot: 'sha256-${'a'.repeat(64)}' }));
+`
+    );
+    writeFileSync(path.join(dir, 'bundle.json'), '{}\\n');
+    writeFileSync(path.join(dir, 'tampered.json'), '{}\\n');
+    writeFileSync(path.join(dir, 'image.v5'), 'image');
+
+    const result = runRunner(
+      dir,
+      {
+        'cli-version': '6.2.11',
+        'receipt-bundles': 'bundle.json=image.v5\\ntampered.json=image.v5',
+      },
+      fake,
+      { KNOLO_VERIFY_MARKER: marker }
+    );
+    assert.equal(result.status, 1);
+    assert.equal(result.results.length, 2);
+    assert.equal(result.results[0].check, 'receipt bundle verify');
+    assert.equal(result.results[0].status, 'pass');
+    assert.equal(result.results[1].status, 'fail');
+    assert.match(result.results[1].detail, /RECEIPT_MISMATCH/);
+    const invoked = JSON.parse(readFileSync(marker, 'utf8'));
+    assert.deepEqual(invoked.slice(0, 2), ['receipt', 'verify']);
+    assert.equal(invoked[3], '--pack');
+
+    rmSync(marker, { force: true });
+    const oldCli = runRunner(
+      dir,
+      {
+        'cli-version': '6.2.10',
+        'receipt-bundles': 'bundle.json=image.v5',
+      },
+      fake,
+      { KNOLO_VERIFY_MARKER: marker }
+    );
+    assert.equal(oldCli.status, 1);
+    assert.equal(oldCli.results[0].status, 'fail');
+    assert.match(oldCli.results[0].detail, /6.2.11 or later/);
+    assert.equal(readOptional(marker), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
