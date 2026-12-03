@@ -5,7 +5,9 @@ import {
   buildPack,
   canonicalCbor,
   createKnowledgeImageV5,
+  decodeCbor,
   decodeCanonicalCbor,
+  V5_MAX_CBOR_DEPTH,
   digestDomain,
   inspectKnowledgeImageV5,
   migrateV4ToV5,
@@ -158,4 +160,22 @@ test('V4 migration is deterministic and preserves block evidence mappings', asyn
   const corrupted = v4.slice();
   corrupted[corrupted.length - 1] ^= 0x01;
   await assert.rejects(migrateV4ToV5(corrupted), /digest|corrupt|mismatch/i);
+});
+
+function nestedArrays(depth) {
+  return Uint8Array.from([...Array(depth).fill(0x81), 0xf6]);
+}
+
+function nestedMaps(depth) {
+  const bytes = [];
+  for (let i = 0; i < depth; i += 1) bytes.push(0xa1, 0x61, 0x61);
+  bytes.push(0xf6);
+  return Uint8Array.from(bytes);
+}
+
+test('V5 CBOR accepts nesting at the limit and rejects one level past it', () => {
+  decodeCbor(nestedArrays(V5_MAX_CBOR_DEPTH));
+  decodeCbor(nestedMaps(V5_MAX_CBOR_DEPTH));
+  assert.throws(() => decodeCbor(nestedArrays(V5_MAX_CBOR_DEPTH + 1)), /V5 CBOR nesting exceeds the limit/);
+  assert.throws(() => decodeCbor(nestedMaps(V5_MAX_CBOR_DEPTH + 1)), /V5 CBOR nesting exceeds the limit/);
 });
