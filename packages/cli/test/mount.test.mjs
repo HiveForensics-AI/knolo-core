@@ -197,7 +197,7 @@ test('a pin mismatch writes nothing', async () => {
         ],
         { core, cwd, homeDir: home, addPack: forbiddenAdd }
       ),
-      /Nothing was written/
+      /Image bytes do not match the pin\. Check that the file is the pinned image/
     );
     await assert.rejects(access(path.join(cwd, 'knolo-mcp.json')));
   } finally {
@@ -244,7 +244,7 @@ test('a policy that does not match the image writes nothing', async () => {
         ],
         { core, cwd, homeDir: home, addPack: forbiddenAdd }
       ),
-      /Policy root does not match/
+      /Policy root does not match the image\. Check that --policy is the policy this image was built with/
     );
     await assert.rejects(access(path.join(cwd, 'knolo-mcp.json')));
   } finally {
@@ -286,7 +286,7 @@ test('a stateRoot pin mismatch writes nothing', async () => {
         ],
         { core, cwd, homeDir: home, addPack: forbiddenAdd }
       ),
-      /stateRoot does not match the pin/
+      /stateRoot does not match the pin\. Check that the pin came from this image/
     );
     await assert.rejects(access(path.join(cwd, 'knolo-mcp.json')));
   } finally {
@@ -567,3 +567,45 @@ test('list prints mounts and remove refuses the last one', async () => {
 function forbiddenAdd() {
   throw new Error('add should not run');
 }
+
+test('a policy with no query-and-read principal writes nothing and says what to check', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const queryOnlyPolicy = {
+      version: 1,
+      default: 'deny',
+      rules: [
+        {
+          effect: 'allow',
+          action: 'query',
+          principal: 'box:reader',
+          kind: 'chunk',
+        },
+      ],
+    };
+    const image = imageWith(queryOnlyPolicy);
+    const files = await writeImage(cwd, image, queryOnlyPolicy);
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          'knolo-mcp.json',
+          '--audit-dir',
+          path.join(home, 'audit'),
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd }
+      ),
+      /Policy allows no principal for query and read\. Check that one principal is allowed both query and read/
+    );
+    await assert.rejects(access(path.join(cwd, 'knolo-mcp.json')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
