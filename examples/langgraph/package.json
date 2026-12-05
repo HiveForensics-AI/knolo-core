@@ -1,0 +1,15 @@
+{
+  "name": "langgraph-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs",
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "@knolo/core": "file:../../packages/core",
+    "@knolo/langchain": "file:../../packages/langchain",
+    "@langchain/core": "0.3.80",
+    "@langchain/langgraph": "0.4.10"
+  }
+}
