@@ -228,3 +228,55 @@ test('a pin mismatch writes nothing', async () => {
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('export next steps name the fix for pin and license findings', async () => {
+  const { exportNextSteps } = await import('../dist/export.js');
+  const base = {
+    ok: false,
+    license: 'Apache-2.0',
+    overrides: [],
+    confirmations: [],
+    images: [],
+    findings: [],
+  };
+  assert.deepEqual(exportNextSteps({ ...base, ok: true }, {}), []);
+  const pinSteps = exportNextSteps(
+    {
+      ...base,
+      findings: [
+        { code: 'pin', scope: 'skills', detail: 'file sha256 does not match pins.json' },
+      ],
+    },
+    {}
+  );
+  assert.equal(pinSteps.length, 1);
+  assert.match(pinSteps[0], /knolo-box build/);
+  const licenseSteps = exportNextSteps(
+    {
+      ...base,
+      findings: [{ code: 'license', detail: 'no license recorded' }],
+    },
+    {}
+  );
+  assert.equal(licenseSteps.length, 1);
+  assert.match(licenseSteps[0], /--license/);
+  const privateSteps = exportNextSteps(
+    {
+      ...base,
+      findings: [{ code: 'private-scope', detail: 'memory is private' }],
+    },
+    {}
+  );
+  assert.equal(privateSteps.length, 1);
+  assert.match(privateSteps[0], /--allow-private/);
+  assert.deepEqual(
+    exportNextSteps(
+      {
+        ...base,
+        findings: [{ code: 'private-scope', detail: 'memory is private' }],
+      },
+      { allowPrivate: true }
+    ),
+    ['See the findings in the export report above.']
+  );
+});
