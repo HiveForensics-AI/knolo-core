@@ -1,0 +1,23 @@
+name: Receipt bundle
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify the pinned image
+        uses: ./.github/actions/knolo-verify
+        with:
+          cli-version: 6.2.11
+          images: examples/receipt-bundle/sample.v5
+      - name: Verify the portable receipt bundle
+        run: |
+          knolo receipt verify examples/receipt-bundle/sample.receipt.json \
+            --pack examples/receipt-bundle/sample.v5
