@@ -49,7 +49,10 @@ export async function exportBox(input: {
     throw new BoxError('BOX_EXPORT', '--out needs a directory.');
   }
   if (!input.license?.trim()) {
-    throw new BoxError('BOX_EXPORT', '--license needs an SPDX id.');
+    throw new BoxError(
+      'BOX_EXPORT',
+      '--license needs an SPDX id, for example Apache-2.0.'
+    );
   }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
@@ -138,6 +141,39 @@ export async function exportBox(input: {
     { mode: 0o600 }
   );
   return report;
+}
+
+export function exportNextSteps(
+  report: BoxExportReport,
+  input: { allowPrivate?: boolean; allowFindings?: boolean }
+): string[] {
+  if (report.ok) return [];
+  const steps = new Set<string>();
+  for (const finding of report.findings) {
+    if (finding.code === 'license') {
+      steps.add(
+        'Check that --license names the license recorded for the image.'
+      );
+    } else if (finding.code === 'pin') {
+      steps.add(
+        'Run knolo-box build again so pins.json matches the images on disk.'
+      );
+    } else if (finding.code === 'private-scope') {
+      if (input.allowPrivate !== true) {
+        steps.add(
+          'Pass --allow-private to record the override, or leave the private scope out of the export.'
+        );
+      }
+    } else if (input.allowFindings !== true) {
+      steps.add(
+        'Pass --allow-findings to record the findings, or fix them in the sources and rebuild.'
+      );
+    }
+  }
+  if (steps.size === 0) {
+    steps.add('See the findings in the export report above.');
+  }
+  return [...steps];
 }
 
 function selectScopes(
