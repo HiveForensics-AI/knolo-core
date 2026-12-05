@@ -92,6 +92,29 @@ test('host skills run pack this and mount pack as one command', () => {
   assert.equal(openclaw.includes('knolo mount add'), false);
 });
 
+test('host skills share the cite in the answer section', () => {
+  const cite = [
+    '## Cite in the answer',
+    'run `knolo receipt cite <bundle> --pack <image>` and paste the printed `knolo-verified-answer-v1` object under the answer',
+    'Cite runs the same check as `knolo receipt verify` first.',
+    'When the check fails, skip the citation.',
+    'Do not paste a partial object, and do not write one by hand.',
+    'The object covers the bundle file and the pack pin. It does not cover the sentence it sits under.',
+  ];
+  const files = [
+    path.join(repoRoot, 'plugins/knolo/skills/knolo/SKILL.md'),
+    path.join(repoRoot, 'plugins/knolo-box/skills/knolo-box/SKILL.md'),
+    path.join(repoRoot, 'plugins/codex-knolo/skills/knolo/SKILL.md'),
+  ];
+  for (const file of files) {
+    const text = readFileSync(file, 'utf8');
+    for (const line of cite) {
+      assert.equal(text.includes(line), true, `${file}: ${line}`);
+    }
+  }
+  assert.equal(openclaw.includes('knolo receipt cite'), false);
+});
+
 test('the plugin registers stdio MCP and the fixture query runs', () => {
   const manifest = JSON.parse(
     readFileSync(
