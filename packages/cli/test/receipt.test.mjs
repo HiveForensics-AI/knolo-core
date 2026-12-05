@@ -178,6 +178,49 @@ test('export writes a bundle that verifies against the image file', async () => 
   }
 });
 
+test('CI fixture verifies and rejects a modified receipt or mismatched image', async () => {
+  const fixture = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../../../examples/receipt-bundle'
+  );
+  const bundlePath = path.join(fixture, 'sample.receipt.json');
+  const imagePath = path.join(fixture, 'sample.v5');
+  const verified = spawnSync(
+    process.execPath,
+    [cliPath, 'receipt', 'verify', bundlePath, '--pack', imagePath],
+    { encoding: 'utf8' }
+  );
+  assert.equal(verified.status, 0, verified.stderr || verified.stdout);
+  assert.equal(JSON.parse(verified.stdout).integrity, 'record-and-replay');
+
+  const cwd = await mkdtemp(path.join(tmpdir(), 'knolo-receipt-ci-'));
+  try {
+    const bundle = JSON.parse(await readFile(bundlePath, 'utf8'));
+    bundle.receipt.query = 'FROM chunk SEARCH "monthly" LIMIT 5';
+    const modifiedPath = path.join(cwd, 'modified.receipt.json');
+    await writeFile(modifiedPath, `${JSON.stringify(bundle)}\n`);
+    const modified = spawnSync(
+      process.execPath,
+      [cliPath, 'receipt', 'verify', modifiedPath, '--pack', imagePath],
+      { encoding: 'utf8' }
+    );
+    assert.equal(modified.status, 1, modified.stderr || modified.stdout);
+    assert.match(modified.stderr, /record digest mismatch/);
+
+    const otherImagePath = path.join(cwd, 'other.v5');
+    await writeFile(otherImagePath, imageWith('unrelated note').bytes);
+    const mismatched = spawnSync(
+      process.execPath,
+      [cliPath, 'receipt', 'verify', bundlePath, '--pack', otherImagePath],
+      { encoding: 'utf8' }
+    );
+    assert.equal(mismatched.status, 1, mismatched.stderr || mismatched.stdout);
+    assert.match(mismatched.stderr, /pack byte digest mismatch/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test('redacted export drops the caller and still verifies', async () => {
   const { cwd, home } = await layout();
   try {
