@@ -27,6 +27,7 @@ export {
 } from './init.js';
 export {
   exportBox,
+  exportNextSteps,
   type BoxExportFinding,
   type BoxExportImage,
   type BoxExportReport,

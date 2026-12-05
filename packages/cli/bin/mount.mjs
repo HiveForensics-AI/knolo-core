@@ -57,7 +57,9 @@ async function addMount(args, options) {
   const bytes = await readImage(resolved.filePath);
   const sha256 = digest(bytes);
   if (sha256 !== resolved.sha256) {
-    throw new Error('Image bytes do not match the pin. Nothing was written.');
+    throw new Error(
+      'Image bytes do not match the pin. Check that the file is the pinned image, or refresh the pin. Nothing was written.'
+    );
   }
   let image;
   try {
@@ -73,7 +75,7 @@ async function addMount(args, options) {
   }
   if (resolved.stateRoot && resolved.stateRoot !== image.stateRoot) {
     throw new Error(
-      'Image stateRoot does not match the pin. Nothing was written.'
+      'Image stateRoot does not match the pin. Check that the pin came from this image, or refresh the pin. Nothing was written.'
     );
   }
   const policy = await readPolicy(policyPath);
@@ -87,7 +89,7 @@ async function addMount(args, options) {
   }
   if (policyRoot !== image.commit.policyRoot) {
     throw new Error(
-      'Policy root does not match the image. Nothing was written.'
+      'Policy root does not match the image. Check that --policy is the policy this image was built with. Nothing was written.'
     );
   }
   const principal = readerPrincipal(policy);
@@ -289,7 +291,7 @@ function readerPrincipal(policy) {
     .sort();
   if (matches.length === 0) {
     throw new Error(
-      'Policy allows no principal for query and read. Nothing was written.'
+      'Policy allows no principal for query and read. Check that one principal is allowed both query and read on chunk objects. Nothing was written.'
     );
   }
   return matches[0];

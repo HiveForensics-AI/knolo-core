@@ -4,7 +4,7 @@ import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
 import { boxStatus, buildBox, ensureFresh } from './build.js';
-import { exportBox } from './export.js';
+import { exportBox, exportNextSteps } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 
@@ -82,15 +82,25 @@ export async function main(
       return 0;
     }
     if (command === 'export') {
+      const allowPrivate = argv.includes('--allow-private');
+      const allowFindings = argv.includes('--allow-findings');
       const report = await exportBox({
         config,
         out: flag(argv, '--out'),
         license: flag(argv, '--license'),
         scopes: flags(argv, '--scope'),
-        allowPrivate: argv.includes('--allow-private'),
-        allowFindings: argv.includes('--allow-findings'),
+        allowPrivate,
+        allowFindings,
       });
       console.log(JSON.stringify(report, null, 2));
+      if (!report.ok) {
+        for (const step of exportNextSteps(report, {
+          allowPrivate,
+          allowFindings,
+        })) {
+          console.error(`knolo-box: ${step}`);
+        }
+      }
       return report.ok ? 0 : 1;
     }
     if (command === 'mcp') {
