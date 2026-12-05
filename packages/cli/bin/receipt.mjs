@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { cachePath } from './registry/lockfile.mjs';
@@ -8,6 +8,7 @@ const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
 const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
+const MANIFEST_VERSION = 'knolo-receipt-bundle-manifest-v1';
 const ANSWER_VERSION = 'knolo-verified-answer-v1';
 const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
@@ -17,6 +18,7 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
+  if (action === 'export-batch') return exportBatch(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
@@ -24,10 +26,12 @@ export async function runReceiptCli(args, options = {}) {
 
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt export-batch --out-dir <dir> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
+export-batch walks an audit dir, exports every receipt record it finds, and writes a manifest.json next to the bundles. Non-receipt files are listed as skipped in the manifest. If any receipt fails to export, nothing is written.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
@@ -46,9 +50,131 @@ async function exportReceipt(args, options) {
   }
   const cwd = options.cwd ?? process.cwd();
   const core = requiredCore(options.core);
-  const config = flags.config
+  const config = await loadConfig(flags, cwd);
+  const bundle = await buildBundle(receiptId, { flags, config, cwd, core });
+  const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+  if (!flags.out) {
+    (options.print ?? console.log)(serialized.trimEnd());
+    return bundle;
+  }
+  const outPath = path.resolve(cwd, flags.out);
+  await writeNewFile(outPath, serialized);
+  (options.print ?? console.log)(
+    JSON.stringify({
+      ok: true,
+      action: 'export',
+      out: outPath,
+      redactedCaller: flags.redact,
+    })
+  );
+  return bundle;
+}
+
+async function exportBatch(args, options) {
+  const { positional, flags } = parseFlags(args);
+  if (positional.length !== 0 || !flags.outDir || flags.out) {
+    throw new Error(usage());
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const core = requiredCore(options.core);
+  const config = await loadConfig(flags, cwd);
+  const auditDir = resolveAuditDir(flags, config, cwd);
+  let names;
+  try {
+    names = await readdir(auditDir);
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new Error(
+        `Audit dir was not found: ${auditDir}. Nothing was written.`
+      );
+    }
+    throw error;
+  }
+  const skipped = [];
+  const receiptIds = [];
+  for (const name of names.filter((entry) => entry.endsWith('.json')).sort()) {
+    const stem = name.slice(0, -'.json'.length);
+    const namedLikeReceipt = QUERY_ID.test(stem) || EVIDENCE_ID.test(stem);
+    let record;
+    try {
+      record = JSON.parse(await readFile(path.join(auditDir, name), 'utf8'));
+    } catch {
+      if (namedLikeReceipt) {
+        throw new Error(
+          `Receipt is invalid JSON: ${path.join(auditDir, name)}. Nothing was written.`
+        );
+      }
+      skipped.push({ file: name, reason: 'invalid JSON' });
+      continue;
+    }
+    if (
+      !record ||
+      typeof record !== 'object' ||
+      Array.isArray(record) ||
+      (record.version !== QUERY_VERSION && record.version !== EVIDENCE_VERSION)
+    ) {
+      skipped.push({ file: name, reason: 'not a receipt record' });
+      continue;
+    }
+    if (record.receiptId !== stem) {
+      throw new Error(
+        'Receipt id does not match the file. Nothing was written.'
+      );
+    }
+    receiptIds.push(record.receiptId);
+  }
+  // Build every bundle before writing anything, so a failed export
+  // leaves the out dir untouched.
+  const built = [];
+  for (const receiptId of receiptIds) {
+    const bundle = await buildBundle(receiptId, { flags, config, cwd, core });
+    built.push({ receiptId, bundle });
+  }
+  const outDir = path.resolve(cwd, flags.outDir);
+  const exported = [];
+  for (const { receiptId, bundle } of built) {
+    const file = `${receiptId}.bundle.json`;
+    await writeNewFile(
+      path.join(outDir, file),
+      `${JSON.stringify(bundle, null, 2)}\n`
+    );
+    exported.push({
+      receiptId,
+      type: bundle.type,
+      file,
+      byteSha256: bundle.pack.byteSha256,
+      stateRoot: bundle.pack.stateRoot,
+    });
+  }
+  const manifest = {
+    version: MANIFEST_VERSION,
+    auditDir,
+    redactedCaller: flags.redact,
+    exported,
+    skipped,
+  };
+  const manifestPath = path.join(outDir, 'manifest.json');
+  await writeNewFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
+  (options.print ?? console.log)(
+    JSON.stringify({
+      ok: true,
+      action: 'export-batch',
+      outDir,
+      manifest: manifestPath,
+      exported: exported.length,
+      skipped: skipped.length,
+    })
+  );
+  return manifest;
+}
+
+async function loadConfig(flags, cwd) {
+  return flags.config
     ? await readJson(path.resolve(cwd, flags.config), 'knolo-mcp.json')
     : null;
+}
+
+async function buildBundle(receiptId, { flags, config, cwd, core }) {
   const auditDir = resolveAuditDir(flags, config, cwd);
   const receiptPath = path.join(auditDir, `${receiptId}.json`);
   const receipt = await readJson(receiptPath, 'Receipt');
@@ -95,21 +221,6 @@ async function exportReceipt(args, options) {
       throw new Error(`${messageOf(error)} Nothing was written.`);
     }
   }
-  const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
-  if (!flags.out) {
-    (options.print ?? console.log)(serialized.trimEnd());
-    return bundle;
-  }
-  const outPath = path.resolve(cwd, flags.out);
-  await writeNewFile(outPath, serialized);
-  (options.print ?? console.log)(
-    JSON.stringify({
-      ok: true,
-      action: 'export',
-      out: outPath,
-      redactedCaller: flags.redact,
-    })
-  );
   return bundle;
 }
 
@@ -425,6 +536,7 @@ function parseFlags(args) {
       arg === '--config' ||
       arg === '--policy' ||
       arg === '--out' ||
+      arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
       arg === '--pack'
@@ -434,6 +546,7 @@ function parseFlags(args) {
         throw new Error(`${arg} requires a value.`);
       index += 1;
       if (arg === '--audit-dir') flags.auditDir = value;
+      else if (arg === '--out-dir') flags.outDir = value;
       else if (arg === '--pack-ref') flags.packRef = value;
       else flags[arg.slice(2)] = value;
       continue;

@@ -37,6 +37,25 @@ A query receipt uses `authorization.principal`. An evidence receipt has no
 authorization principal, so export requires `--principal`. A failed export
 writes nothing.
 
+## Batch export
+
+```bash
+knolo receipt export-batch \
+  --config knolo-mcp.json \
+  --out-dir ./bundles
+```
+
+`export-batch` walks the audit dir and exports every
+`openclaw-knolo-query-v1` and `knolo-mcp-evidence-receipt-v1` record it
+finds, one `<receipt-id>.bundle.json` per record. It accepts the same
+`--audit-dir`, `--policy`, `--pack-ref`, `--principal`, and `--redact`
+options as `export`. Files that are not receipt records are not exported;
+the run writes a `manifest.json` (version
+`knolo-receipt-bundle-manifest-v1`) in the out dir listing each exported
+bundle with its pack pin, and each skipped file with the reason. Every
+bundle is built before anything is written, so if any receipt fails to
+export, the run writes nothing.
+
 ## Verify
 
 ```bash

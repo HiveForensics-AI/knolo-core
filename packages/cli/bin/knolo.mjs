@@ -299,10 +299,12 @@ function printCommandHelp(command) {
     verify: 'Usage: knolo verify <pack.knolo>',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt export-batch --out-dir <dir> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
+export-batch walks an audit dir, exports every receipt record it finds, and writes a manifest.json next to the bundles. Non-receipt files are listed as skipped in the manifest. If any receipt fails to export, nothing is written.
 The bundle carries the pack pin, the principal, and the policy JSON. The image stores only the policy root.
 Verify checks the bundle against a local image file or a knolo.lock.json cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds. The object names the bundle file hash and the pack pin. It does not cover an answer sentence.
