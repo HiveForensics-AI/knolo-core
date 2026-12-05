@@ -17,6 +17,9 @@ operational guides for Knolo.
   separate network step.
 - [Cite a derived pack](guides/compose-packs.md) — compose an upstream image
   with a pack you built. The citation is a sidecar. Both state roots stay put.
+- [Compose two open packs](guides/compose-two-packs.md) — a newcomer demo
+  that builds two small packs and cites both from one derived pack, with
+  compose and attest output.
 - [Verified answer](guides/verified-answer.md) — paste a
   `knolo-verified-answer-v1` object after `knolo receipt cite`. It points at
   a receipt bundle.
