@@ -170,6 +170,10 @@ operational guides for Knolo.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. The config and the pinned image must be readable inside the sandbox.
+- [VS Code and Copilot](integrations/vscode.md) — a local stdio server for
+  VS Code and Copilot agent mode. The server does not listen on a port.
+  `@knolo/mcp@0.2.4` is the published command. A missing config fails
+  closed.
 - [Gemini CLI and Antigravity CLI](integrations/gemini-cli.md) — a local stdio
   server for Gemini CLI and Antigravity CLI. The server does not listen on a
   port. `@knolo/mcp@0.2.4` is the published command. A missing config fails
