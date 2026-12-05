@@ -135,6 +135,10 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.4` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
   evidence requirements were met.
+- [AutoGen](integrations/autogen.md) — a Python smoke that calls published
+  `@knolo/mcp@0.2.4` over stdio through AutoGen `McpWorkbench`. Knolo does
+  not call a model. A search returns a query receipt. `SATISFIED` means
+  evidence requirements were met.
 - [Haystack](integrations/haystack.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.4` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
