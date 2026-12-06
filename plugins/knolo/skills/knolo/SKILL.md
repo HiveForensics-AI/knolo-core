@@ -19,6 +19,12 @@ Answer with `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. Tho
 
 Do not answer by reading the image with `knolo v5 query`. That command does not apply the mount policy and does not write the audit receipt.
 
+## Cite a verified receipt bundle
+
+When the user requests a portable receipt citation and you have both a local receipt bundle and its matching pinned Knowledge Image, run `knolo receipt verify <bundle.json> --pack <pack.v5>` first. Only after it exits successfully, run `knolo receipt cite <bundle.json> --pack <pack.v5>` and paste the complete `knolo-verified-answer-v1` JSON object beneath the answer. Use the same bundle and pinned pack for both commands. See `docs/guides/verified-answer.md`.
+
+If verification or citation fails, do not paste or invent a verified-answer object; instead state that verification was unsuccessful. Do not publish private receipt bundles or image content. The object verifies the bundle bytes and pack pin, **not** the truth of the sentence beside it.
+
 ## Pack this
 
 When someone says "pack this", run one command: `knolo-box export` for the pinned `skills` and `files` images. Show the report, including the scopes, chunk count, size, sha256, and stateRoot, before any `knolo publish`. Export copies those bytes and does not upload them. Memory and transcripts stay on this machine unless that person passes `--allow-private`, and the report names that choice. Publish only when the report is ok and that person asks.
