@@ -144,13 +144,25 @@ test('Claude, Codex, and Box host skills cite only after receipt verification', 
   ];
   for (const relative of files) {
     const content = readFileSync(path.join(repoRoot, relative), 'utf8');
-    const section = content.match(/## Cite a verified receipt bundle\r?\n([\s\S]*?)(?:\r?\n## |$)/)?.[1];
+    const section = content.match(
+      /## Cite a verified receipt bundle\r?\n([\s\S]*?)(?:\r?\n## |$)/
+    )?.[1];
     assert.ok(section, relative + ': missing citation instructions');
-    const verify = section.indexOf('knolo receipt verify <bundle.json> --pack <pack.v5>');
-    const cite = section.indexOf('knolo receipt cite <bundle.json> --pack <pack.v5>');
-    assert.ok(verify >= 0 && cite > verify, relative + ': verification must precede citation');
+    const verify = section.indexOf(
+      'knolo receipt verify <bundle.json> --pack <pack.v5>'
+    );
+    const cite = section.indexOf(
+      'knolo receipt cite <bundle.json> --pack <pack.v5>'
+    );
+    assert.ok(
+      verify >= 0 && cite > verify,
+      relative + ': verification must precede citation'
+    );
     assert.match(section, /Only after it exits successfully/);
-    assert.match(section, /If verification or citation fails, do not paste or invent/);
+    assert.match(
+      section,
+      /If verification or citation fails, do not paste or invent/
+    );
     assert.match(section, /knolo-verified-answer-v1/);
     assert.match(section, /same bundle and pinned pack/);
     assert.match(section, /not\*\* the truth of the sentence/);
