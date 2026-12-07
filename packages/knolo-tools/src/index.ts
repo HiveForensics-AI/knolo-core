@@ -1559,7 +1559,6 @@ async function sourceFreshness(
     builtAt: mount.builtAt,
     stale:
       digest.sourceDigest === null ||
-      digest.missingRoot ||
       digest.sourceDigest !== mount.sourceDigest,
   };
 }
