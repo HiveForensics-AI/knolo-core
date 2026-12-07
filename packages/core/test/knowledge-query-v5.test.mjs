@@ -43,6 +43,64 @@ test('V5 EQL query roots are deterministic and verifiable', () => {
   verifyKnowledgeQueryResultV5(image, first);
 });
 
+test('V5 query verification is independent of hit object property order', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM metadata SEARCH "hello" LIMIT 10'
+  );
+  const reordered = {
+    ...result,
+    hits: result.hits.map((hit) =>
+      Object.fromEntries(Object.entries(hit).reverse())
+    ),
+  };
+
+  assert.notEqual(JSON.stringify(reordered.hits), JSON.stringify(result.hits));
+  assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, reordered));
+});
+
+test('V5 query verification treats undefined optional hit fields as omitted', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM metadata SEARCH "hello" LIMIT 10'
+  );
+  const withUndefinedOptional = {
+    ...result,
+    hits: result.hits.map((hit) => ({
+      ...hit,
+      joinedObjectIds: undefined,
+    })),
+  };
+
+  assert.ok(
+    withUndefinedOptional.hits.every((hit) =>
+      Object.hasOwn(hit, 'joinedObjectIds')
+    )
+  );
+  assert.doesNotThrow(() =>
+    verifyKnowledgeQueryResultV5(image, withUndefinedOptional)
+  );
+});
+
+test('V5 query verification rejects an extra hit field', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM metadata SEARCH "hello" LIMIT 10'
+  );
+  const extra = {
+    ...result,
+    hits: result.hits.map((hit) => ({ ...hit, note: 'tampered' })),
+  };
+
+  assert.throws(
+    () => verifyKnowledgeQueryResultV5(image, extra),
+    /V5 query result root mismatch/
+  );
+});
+
 test('V5 EQL filters scalar metadata and normalize AND order', () => {
   const image = createKnowledgeImageV5({
     objects: [

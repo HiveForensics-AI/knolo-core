@@ -295,10 +295,25 @@ export function verifyKnowledgeQueryResultV5(
   if (!result || result.version !== 1 || result.stateRoot !== image.stateRoot)
     throw new Error('V5 query result state root mismatch.');
   const expected = queryKnowledgeImageV5(image, result.plan);
+  // Undefined values are omitted, matching a missing field. Every other
+  // enumerable field stays in the canonical bytes, so an extra field fails.
+  const normalizeHits = (hits: readonly object[]): CborValue[] =>
+    hits.map((hit) => {
+      const normalized: { [key: string]: CborValue } = {};
+      for (const [key, value] of Object.entries(hit)) {
+        if (value !== undefined) normalized[key] = value as CborValue;
+      }
+      return normalized;
+    });
+  const expectedHits = canonicalCbor(normalizeHits(expected.hits));
+  const actualHits = canonicalCbor(normalizeHits(result.hits));
+  const hitsMatch =
+    expectedHits.length === actualHits.length &&
+    expectedHits.every((byte, index) => byte === actualHits[index]);
   if (
     expected.planRoot !== result.planRoot ||
     expected.resultRoot !== result.resultRoot ||
-    JSON.stringify(expected.hits) !== JSON.stringify(result.hits)
+    !hitsMatch
   ) {
     throw new Error('V5 query result root mismatch.');
   }

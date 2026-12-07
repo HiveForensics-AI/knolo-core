@@ -4,14 +4,16 @@ Agents use `@knolo/core` to pack, mount, and verify knowledge they share.
 The image is a portable file. The pin is its digest. A receipt is an
 integrity check. It does not mean a claim is proven.
 
-**Package `6.2.3`.** The Version 4 contract remains the pack surface: v4
+**Package `6.2.5`.** The Version 4 contract remains the pack surface: v4
 packs, analyzer profiles, deterministic retrieval plans, verifiable receipts,
 evidence spans, and TrustBench conformance. `6.2.1` adds optional `textQuery`
 plans. A plan with `textQuery` matches whole words. An EQL `SEARCH` plan
 without `textQuery` still requires every term as a substring, in object id
 order. `6.2.2` adds the direct exchange and capsule helpers used by
 `@knolo/exchange`. `6.2.3` adds the optional `@knolo/core/kite` entry. The
-root entry does not load it. npm `latest` is `6.2.3`.
+root entry does not load it. `6.2.4` publishes `checkKnowledgePublishV5` and
+`verifyKnoloReceiptBundleV1`. `6.2.5` caps V5 CBOR array and map nesting at
+32 in the TypeScript reader. npm `latest` is `6.2.5`.
 
 `@knolo/core` is the **deterministic retrieval engine and pack runtime** behind Knolo.
 
@@ -26,6 +28,33 @@ It lets you:
 No vector database required.
 No cloud dependency required.
 Works fully offline.
+
+## Loading V4 packs in Node.js
+
+Use the Node-only entry point to load a pack from disk:
+
+```js
+import { mountPack } from '@knolo/core/node';
+
+const pack = await mountPack({ src: './dist/knowledge.knolo' });
+```
+
+String sources accept native filesystem paths (including Windows drive and UNC
+paths), `file://` URLs, and fetch-supported URLs such as HTTPS. Relative paths are
+resolved from `process.cwd()`, not from the importing module. `~` is not expanded;
+use `node:os`'s `homedir()` and `node:path`'s `join()` for home-relative paths.
+
+For a file next to an ES module, use
+`new URL('./knowledge.knolo', import.meta.url).href`. To convert a filesystem path
+to a file URL, use `node:url`'s `pathToFileURL()` rather than constructing the URL
+by hand; this preserves Windows paths and filenames containing spaces, Unicode,
+`#`, or `%`. File URLs are converted with `fileURLToPath()` before reading.
+
+Missing files reject with the filesystem error (including its code and path).
+Invalid packs reject with the parser or integrity error. The runtime-neutral
+`@knolo/core` entry accepts bytes and fetch-supported URLs; browser and React
+Native applications should load local bytes with their host filesystem API and
+pass them to `mountPack({ src: bytes })`.
 
 ## V5 Knowledge Image foundation
 

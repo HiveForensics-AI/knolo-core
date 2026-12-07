@@ -1,0 +1,40 @@
+name: adapter paths
+
+on:
+  push:
+    paths:
+      - '.github/workflows/adapter-paths.yml'
+      - 'packages/core/**'
+      - 'packages/langchain/**'
+      - 'packages/llamaindex/**'
+      - 'package.json'
+      - 'package-lock.json'
+  pull_request:
+    paths:
+      - '.github/workflows/adapter-paths.yml'
+      - 'packages/core/**'
+      - 'packages/langchain/**'
+      - 'packages/llamaindex/**'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --workspace @knolo/core --workspace @knolo/langchain --workspace @knolo/llamaindex
+      - run: npm run build --workspace @knolo/core
+      - run: node --test packages/core/test/pack-node.test.mjs
+      - run: npm test --workspace @knolo/langchain --workspace @knolo/llamaindex

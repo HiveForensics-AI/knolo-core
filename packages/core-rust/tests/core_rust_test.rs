@@ -358,3 +358,18 @@ fn decode_base64(value: &str) -> Vec<u8> {
     }
     output
 }
+
+#[test]
+fn rejects_oversized_legacy_postings_count_before_allocation() {
+    let meta = b"{\"version\":3,\"stats\":{\"docs\":0,\"blocks\":0,\"terms\":0,\"avgBlockLen\":0.0}}";
+    let lexicon = b"[]";
+
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, meta);
+    push_section(&mut bytes, lexicon);
+    bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+
+    let result = std::panic::catch_unwind(|| mount_pack_from_bytes(&bytes));
+    assert!(result.is_ok(), "malformed postings count must not panic or abort");
+    assert!(result.unwrap().is_err(), "truncated postings must be rejected");
+}

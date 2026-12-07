@@ -11,7 +11,9 @@ export {
 export {
   canonicalCbor,
   compressKnowledgeImageV5,
+  decodeCbor,
   decodeCanonicalCbor,
+  V5_MAX_CBOR_DEPTH,
   createKnowledgeImageV5,
   digestBytes,
   digestDomain,
@@ -31,6 +33,12 @@ export {
   knowledgeObjectRootV1,
   knowledgeCommitStateV1,
 } from './knowledge_image_v5.js';
+export { checkKnowledgePublishV5 } from './knowledge_publish_check_v5.js';
+export type {
+  KnowledgePublishCheckOptionsV5,
+  KnowledgePublishFindingV5,
+  KnowledgePublishReportV5,
+} from './knowledge_publish_check_v5.js';
 export type {
   CompressKnowledgeImageV5Options,
   KnowledgeImageReaderV5,
@@ -238,6 +246,16 @@ export {
 } from './query.js';
 export { createRetrievalPlan } from './retrieval_plan.js';
 export { queryWithReceipt, verifyReceipt, packDigest } from './receipt.js';
+export {
+  KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
+  KNOLO_RECEIPT_BUNDLE_VERSION,
+  OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
+  verifyKnoloReceiptBundleV1,
+} from './receipt_bundle.js';
+export type {
+  KnoloReceiptBundleReportV1,
+  KnoloReceiptBundleV1,
+} from './receipt_bundle.js';
 export { makeContextPatch } from './patch.js';
 export { buildPack } from './builder.js';
 export { LivePack, createLivePack } from './live.js';

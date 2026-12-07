@@ -4,6 +4,7 @@ import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
 import { boxStatus, buildBox, ensureFresh } from './build.js';
+import { exportBox } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 
@@ -15,7 +16,7 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh [--config <file>] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export [--config <file>] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge]'
     );
     return command ? 0 : 1;
   }
@@ -79,6 +80,18 @@ export async function main(
     if (command === 'ensure-fresh') {
       await ensureFresh(config);
       return 0;
+    }
+    if (command === 'export') {
+      const report = await exportBox({
+        config,
+        out: flag(argv, '--out'),
+        license: flag(argv, '--license'),
+        scopes: flags(argv, '--scope'),
+        allowPrivate: argv.includes('--allow-private'),
+        allowFindings: argv.includes('--allow-findings'),
+      });
+      console.log(JSON.stringify(report, null, 2));
+      return report.ok ? 0 : 1;
     }
     if (command === 'mcp') {
       const configPath = path.join(config.output, 'knolo-mcp.json');

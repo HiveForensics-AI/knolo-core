@@ -1,0 +1,262 @@
+import {
+  mountKnowledgeImageV5,
+  verifyKnowledgeImageV5,
+  type KnowledgeObjectV1,
+} from './knowledge_image_v5.js';
+import { sha256Hex } from './utils/sha256.js';
+import { getTextDecoder } from './utils/utf8.js';
+
+const SPDX_LICENSE =
+  /^(?:[A-Za-z0-9][A-Za-z0-9.+-]{0,63})(?: (?:AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$/u;
+
+const EMAIL_ADDRESS = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/u;
+
+const HOME_PATH =
+  /(?:^|[\s"'`=(])(?:~\/|\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/u;
+
+const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
+
+const SECRET_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
+  {
+    id: 'private-key',
+    pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
+  },
+  { id: 'github-token', pattern: /\bghp_[A-Za-z0-9]{20,}\b/u },
+  { id: 'github-fine-grained-pat', pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u },
+  { id: 'aws-access-key', pattern: /\bAKIA[0-9A-Z]{16}\b/u },
+  { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
+  { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
+  { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
+  {
+    id: 'bearer-token',
+    pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
+  },
+  { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
+  {
+    id: 'env-secret',
+    pattern:
+      /^(?:export[ \t]+)?(?:AWS_SECRET_ACCESS_KEY|AWS_SECRET_KEY|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|DATABASE_URL|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+/mu,
+  },
+];
+
+export type KnowledgePublishFindingCodeV5 =
+  'secret' | 'email' | 'home-path' | 'path' | 'private-scope' | 'license';
+
+export type KnowledgePublishFindingV5 = {
+  code: KnowledgePublishFindingCodeV5;
+  scope?: string;
+  path?: string;
+  detail: string;
+};
+
+export type KnowledgePublishCheckOptionsV5 = {
+  license?: string;
+  allowPrivate?: boolean;
+  allowFindings?: boolean;
+};
+
+export type KnowledgePublishReportV5 = {
+  ok: boolean;
+  verified: true;
+  stateRoot: string;
+  sha256: string;
+  bytes: number;
+  chunks: number;
+  scopes: string[];
+  license: string | null;
+  overrides: string[];
+  confirmations: string[];
+  findings: KnowledgePublishFindingV5[];
+};
+
+export function checkKnowledgePublishV5(
+  input: ArrayBufferLike | Uint8Array,
+  options: KnowledgePublishCheckOptionsV5 = {}
+): KnowledgePublishReportV5 {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const verified = verifyKnowledgeImageV5(bytes);
+  const image = mountKnowledgeImageV5(bytes);
+  const findings: KnowledgePublishFindingV5[] = [];
+  const license = options.license?.trim() ?? '';
+  if (!SPDX_LICENSE.test(license)) {
+    findings.push({
+      code: 'license',
+      detail: 'license must be an SPDX expression',
+    });
+  }
+
+  const boxImage = image.commit.actor === 'knolo-box';
+  const chunks = image.objects.filter((object) => object.kind === 'chunk');
+  const scopes = new Set<string>();
+  const privateScopes = new Set<string>();
+  for (const chunk of chunks) {
+    const scope = stringField(chunk.meta, 'scope');
+    const chunkPath = stringField(chunk.meta, 'path');
+    if (scope) scopes.add(scope);
+    if (scope && PRIVATE_SCOPES.has(scope)) privateScopes.add(scope);
+    const located = chunkPath ?? citationSource(chunk);
+    if (boxImage && !chunkPath) {
+      findings.push(pathFinding(scope, undefined, 'chunk path is missing'));
+    }
+    if (chunkPath) {
+      const problem = relativePathProblem(chunkPath);
+      if (problem) {
+        findings.push(
+          pathFinding(scope, chunkPath, 'chunk path is not relative')
+        );
+      }
+    }
+    const source = citationSource(chunk);
+    if (source && source !== chunkPath && relativePathProblem(source)) {
+      findings.push(pathFinding(scope, source, 'chunk path is not relative'));
+    }
+    const headers = headerStrings(chunk);
+    if (headers.some((value) => EMAIL_ADDRESS.test(value))) {
+      findings.push({
+        code: 'email',
+        ...(scope ? { scope } : {}),
+        ...(located ? { path: located } : {}),
+        detail: 'email address in a chunk header',
+      });
+    }
+    if (headers.some((value) => HOME_PATH.test(value))) {
+      findings.push({
+        code: 'home-path',
+        ...(scope ? { scope } : {}),
+        ...(located ? { path: located } : {}),
+        detail: 'absolute home path in a chunk header',
+      });
+    }
+    const secretText = [getTextDecoder().decode(chunk.bytes), ...headers].join(
+      '\n'
+    );
+    for (const rule of SECRET_RULES) {
+      if (!rule.pattern.test(secretText)) continue;
+      findings.push({
+        code: 'secret',
+        ...(scope ? { scope } : {}),
+        ...(located ? { path: located } : {}),
+        detail: `matched ${rule.id}`,
+      });
+    }
+  }
+
+  for (const scope of privateScopes) {
+    findings.push({
+      code: 'private-scope',
+      scope,
+      detail: `private scope ${scope}`,
+    });
+  }
+
+  const overrides: string[] = [];
+  if (options.allowPrivate) overrides.push('allow-private');
+  if (options.allowFindings) overrides.push('allow-findings');
+  const confirmations: string[] = [];
+  if (options.allowPrivate && privateScopes.size > 0) {
+    confirmations.push(
+      `Private scopes included: ${[...privateScopes].sort().join(', ')}.`
+    );
+  }
+  const blocking = findings.filter((finding) => {
+    if (finding.code === 'license') return true;
+    if (finding.code === 'private-scope') return options.allowPrivate !== true;
+    return options.allowFindings !== true;
+  });
+
+  return {
+    ok: blocking.length === 0,
+    verified: true,
+    stateRoot: verified.stateRoot,
+    sha256: sha256Hex(bytes),
+    bytes: bytes.byteLength,
+    chunks: chunks.length,
+    scopes: [...scopes].sort(),
+    license: license || null,
+    overrides,
+    confirmations,
+    findings,
+  };
+}
+
+function pathFinding(
+  scope: string | undefined,
+  chunkPath: string | undefined,
+  detail: string
+): KnowledgePublishFindingV5 {
+  return {
+    code: 'path',
+    ...(scope ? { scope } : {}),
+    ...(chunkPath ? { path: chunkPath } : {}),
+    detail,
+  };
+}
+
+function stringField(
+  meta: Record<string, unknown>,
+  key: string
+): string | undefined {
+  const value = meta[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function relativePathProblem(value: string): string | undefined {
+  if (value.length === 0) return 'empty';
+  if (
+    value.startsWith('/') ||
+    value.startsWith('~') ||
+    value.startsWith('\\') ||
+    /^[A-Za-z]:[\\/]/u.test(value)
+  ) {
+    return 'absolute';
+  }
+  if (value.split(/[\\/]/u).some((part) => part === '' || part === '..')) {
+    return 'parent';
+  }
+  return undefined;
+}
+
+function headerStrings(chunk: KnowledgeObjectV1): string[] {
+  const values: string[] = [];
+  collectStrings(chunk.meta, values);
+  const header = citationHeader(getTextDecoder().decode(chunk.bytes));
+  if (header) values.push(header);
+  return values;
+}
+
+function citationHeader(text: string): string | undefined {
+  const splitAt = text.indexOf('\n\n');
+  if (splitAt <= 0) return undefined;
+  const header = text.slice(0, splitAt);
+  const lines = header.split('\n');
+  if (
+    lines.length === 0 ||
+    lines.some((line) => !/^(?:source|locator|when|agent): \S/u.test(line))
+  ) {
+    return undefined;
+  }
+  return header;
+}
+
+function citationSource(chunk: KnowledgeObjectV1): string | undefined {
+  const header = citationHeader(getTextDecoder().decode(chunk.bytes));
+  if (!header) return undefined;
+  const line = header
+    .split('\n')
+    .find((candidate) => candidate.startsWith('source: '));
+  return line?.slice('source: '.length);
+}
+
+function collectStrings(value: unknown, out: string[]): void {
+  if (typeof value === 'string') {
+    out.push(value);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectStrings(item, out);
+    return;
+  }
+  if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) collectStrings(item, out);
+  }
+}
