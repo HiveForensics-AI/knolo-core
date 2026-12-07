@@ -2363,3 +2363,102 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('an intra-root file symlink and overlapping roots index a file once', async () => {
+  const home = await tempHome();
+  try {
+    const notes = path.join(home, 'notes');
+    const sub = path.join(notes, 'sub');
+    await mkdir(sub, { recursive: true });
+    await writeFile(path.join(sub, 'note.md'), 'DEDUPE_FILE_PHRASE\n');
+
+    const cleanOutput = path.join(home, 'out-clean');
+    const cleanPins = await buildBox(
+      {
+        output: cleanOutput,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [notes] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    await symlink(path.join('sub', 'note.md'), path.join(notes, 'alias.md'));
+    const dupOutput = path.join(home, 'out-dup');
+    const dupPins = await buildBox(
+      {
+        output: dupOutput,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [notes, sub] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    assert.equal(
+      dupPins.scopes.files.sourceDigest,
+      cleanPins.scopes.files.sourceDigest
+    );
+    const image = core.mountKnowledgeImageV5(
+      await readFile(path.join(dupOutput, 'files.v5'))
+    );
+    assert.equal(image.objects.length, 1);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('overlapping transcript roots and a symlinked summary index a session once', async () => {
+  const home = await tempHome();
+  try {
+    const sessions = path.join(home, 'sessions');
+    const sessionDir = path.join(sessions, 's1');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(
+      path.join(sessionDir, 'summary.json'),
+      `${JSON.stringify({
+        agent_name: 'box',
+        generated_title: 'DEDUPE_SESSION_TITLE',
+        updated_at: '2026-11-12T00:00:00.000Z',
+      })}\n`
+    );
+    await writeFile(
+      path.join(sessionDir, 'chat_history.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'DEDUPE_SESSION_TURN' })}\n`
+    );
+    await symlink('summary.json', path.join(sessionDir, 'summary-link.json'));
+
+    const output = path.join(home, 'out');
+    await buildBox(
+      {
+        output,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [sessions, sessionDir] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    const image = core.mountKnowledgeImageV5(
+      await readFile(path.join(output, 'transcripts.v5'))
+    );
+    assert.equal(image.objects.length, 2);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
