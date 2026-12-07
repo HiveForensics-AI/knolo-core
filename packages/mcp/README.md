@@ -330,7 +330,8 @@ A server started from a config file can run a local command before each
 {
   "autoRebuild": {
     "command": "/usr/bin/node",
-    "args": ["/opt/knolo/rebuild.mjs", "--config", "/opt/knolo/build.json"]
+    "args": ["/opt/knolo/rebuild.mjs", "--config", "/opt/knolo/build.json"],
+    "timeoutMs": 60000
   }
 }
 ```
@@ -338,18 +339,20 @@ A server started from a config file can run a local command before each
 This is a config fragment. Replace the executable, script, and config paths
 with your local rebuild command. `command` is a nonempty executable name or
 path, and `args` is a nonempty array of strings. Arguments are passed
-directly to the executable, without a shell. The hook is omitted by default.
+directly to the executable, without a shell. `timeoutMs` is optional. The
+default is 60000 and the maximum is 600000. The hook is omitted by default.
 `knolo_get` and `knolo_verify` refresh installed files without running it.
 The in-memory `createKnoloMcp()` API does not run this hook.
 
-The server waits for the command to exit, then refreshes the installed image
-and config using the same pin checks described above. The command must
-update the image and its matching pins in the MCP config. Its stdout and
-stderr are discarded. A spawn error or nonzero exit does not itself fail
-the tool call: if the files are unchanged, the previous valid image remains
-available. Changed files still have to pass pin validation. The MCP hook
-has no timeout or source-change check, so the command must finish promptly
-and decide whether rebuilding is needed.
+The server runs the command, then refreshes the installed image and config
+using the same pin checks described above. The command must update the image
+and its matching pins in the MCP config. Its stdout and stderr are discarded.
+A run is killed after `timeoutMs`, together with the processes it started.
+Calls that arrive while a rebuild is running wait for that run instead of
+starting another one. A spawn error, a nonzero exit, or a timeout does not
+fail the tool call. Changed files still have to pass pin validation. The
+hook does not inspect sources. The command decides whether a rebuild is
+needed.
 
 For [knolo-box](../../docs/box/README.md), set `autoRebuild: true` in
 `box.config.json` and run `knolo-box build --config /absolute/box.config.json`.
