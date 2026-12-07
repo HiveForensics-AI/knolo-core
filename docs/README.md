@@ -9,10 +9,24 @@ operational guides for Knolo.
   Knowledge Image, pin it, mount it from a second agent, and verify the
   mounted image. A receipt is an integrity check. `SATISFIED` is not a
   search result.
+- [Share a box image and mount it](guides/pack-share-mount.md) — build a
+  skills image with `knolo-box`, copy the pin, and mount it for a second
+  agent. Memory and transcripts stay private.
+- [Schedule a rebuild and republish](guides/scheduled-rebuild.md) — a host
+  routine runs `knolo-box ensure-fresh`, then export. Publish stays a
+  separate network step.
+- [Cite a derived pack](guides/compose-packs.md) — compose an upstream image
+  with a pack you built. The citation is a sidecar. Both state roots stay put.
+- [Verified answer](guides/verified-answer.md) — paste a
+  `knolo-verified-answer-v1` object after `knolo receipt cite`. It points at
+  a receipt bundle.
+- [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
+  evidence receipt and verify it with the pinned image. A receipt is an
+  integrity check.
 - [Persona packs](guides/persona-packs.md) — `knolo persona` builds a signed
   voice pack on the current image and KITE. Knolo core does not call a model.
-  The host owns the model. npm `latest` for the CLI is `6.2.9`. `knolo persona`
-  is in this tree and is not in that published release.
+  The host owns the model. npm `latest` for the CLI is `6.2.11` and includes
+  `knolo persona`.
 - [V5 roadmap](ROADMAP.md) — delivered foundation, release hardening, and the
   next implementation waves.
 - [Release guide](RELEASE.md) — preflight checks and publication commands for
@@ -113,6 +127,11 @@ operational guides for Knolo.
   published `@knolo/mcp@0.2.4` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
   were met.
+- [AgentScope](integrations/agentscope.md) — a Python smoke that calls
+  published `@knolo/mcp@0.2.4` over stdio through AgentScope `MCPClient`.
+  Knolo does not call a model. A search returns a query receipt.
+  `SATISFIED` means evidence requirements were met. The client is closed
+  at the end.
 - [Agno](integrations/agno.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.4` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
@@ -153,6 +172,14 @@ operational guides for Knolo.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
+- [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
+  The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
+  command. One process is shared by every chat. A missing config fails closed.
+- [Open WebUI](integrations/open-webui.md) — mcpo in front of the stdio
+  server. Open WebUI adds the bridge as an OpenAPI tool server. The Knolo
+  process does not listen on a port. `@knolo/mcp@0.2.4` is the published
+  command. Bind mcpo to localhost and set an API key. A missing config fails
+  closed.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. The config and the pinned image must be readable inside the sandbox.
@@ -177,8 +204,9 @@ operational guides for Knolo.
   is not a search result. `n8n-nodes-knolo@0.1.1` is on npm. `n8n-nodes-knolo@0.1.0` is search, get, and verify.
 - [Box](box/README.md) — pinned V5 images of skills, opted-in notes, private
   memory, and capped session text on a Grok Bot computer. `@knolo/box` starts
-  the existing read-only MCP server in one process. npm `latest` is `0.1.1`.
-  This tree is `0.1.1`.
+  the existing read-only MCP server in one process. npm `latest` is `0.1.2`
+  and includes `export`. `0.1.1` includes `ensure-fresh` and has no `export`
+  command. This tree is `0.1.2`.
 
 Architecture sources, future-version specifications, and internal planning
 records are kept local and are not part of the public repository. The
@@ -190,12 +218,12 @@ The current product line in this repository is Knolo 6.2.0. V6 adds KAR on
 the V5 Knowledge Image: deterministic images, verification, migration,
 bounded runtime features, diagnostics, and a read-only Studio management
 snapshot remain. 6.1.0 adds offline composition and attestation. 6.2.0 adds
-Knolo Cortex. Published `@knolo/core` is `6.2.3`. This tree's core package
-file is `6.2.3`. `@knolo/tools` `0.2.2`
+Knolo Cortex. Published `@knolo/core` is `6.2.5`. This tree's core package
+file is `6.2.5`. `@knolo/tools` `0.2.2`
 depends on `@knolo/core` `^6.2.3`. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools. This tree's `@knolo/mcp` is `0.2.4`.
 npm `latest` for MCP is `0.2.4`. `@knolo/mcp@0.2.3` has no KITE tools. This tree's
-`@knolo/cli` package file is `6.2.10` and depends on `@knolo/core` `^6.2.3` and `@knolo/exchange` `^0.1.1`.
-npm `latest` for the CLI is `6.2.9` and includes `knolo ask` and `--category`. `knolo persona` is in this tree and is not in that published release. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. It includes `knolo kite`, `knolo research verify`, and `knolo exchange relay`. `@knolo/cli@6.2.7` does not include research verify or the relay. `@knolo/cli@6.2.5` does not include `knolo kite`. npm `latest` for `@knolo/exchange` is `0.1.1`. `@knolo/exchange@0.1.0` has no relay. `@knolo/langchain`, `@knolo/llamaindex`,
+`@knolo/cli` package file is `6.2.11` and depends on `@knolo/core` `^6.2.3` and `@knolo/exchange` `^0.1.1`.
+npm `latest` for the CLI is `6.2.11`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. It includes `knolo kite`, `knolo research verify`, and `knolo exchange relay`. `@knolo/cli@6.2.7` does not include research verify or the relay. `@knolo/cli@6.2.5` does not include `knolo kite`. npm `latest` for `@knolo/exchange` is `0.1.1`. `@knolo/exchange@0.1.0` has no relay. `@knolo/langchain`, `@knolo/llamaindex`,
 `@knolo/semantic-ollama`, `create-knolo-app`, and `@knolo/reflex` stay on
 `@knolo/core` `^6.0.0`. `@knolo/ai-sdk@0.1.1` depends on `@knolo/core` `^6.2.3`
 and `@knolo/tools` `^0.2.2`. `@knolo/mastra` `0.1.1` is published and

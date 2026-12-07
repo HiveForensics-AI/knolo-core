@@ -404,8 +404,8 @@ test('kar benchmark annotation stays blind and rejects model humans', () => {
 test('version, demo, and conformance', () => {
   const version = run(['--version']);
   assert.equal(version.status, 0, version.stderr);
-  assert.match(version.stdout, /@knolo\/cli 6\.2\.10(?!-)/);
-  assert.match(version.stdout, /@knolo\/core 6\.2\.3(?!-)/);
+  assert.match(version.stdout, /@knolo\/cli 6\.2\.11(?!-)/);
+  assert.match(version.stdout, /@knolo\/core 6\.2\.5(?!-)/);
   const conformance = run(['kar', 'conformance']);
   assert.equal(conformance.status, 0, conformance.stderr || conformance.stdout);
   assert.match(conformance.stdout, /support SATISFIED/);

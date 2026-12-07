@@ -19,8 +19,8 @@ reader.
 
 `knolo compose`, `knolo attest`, and `knolo verify-attestation` cite local
 Knowledge Images and write an attestation sidecar. This tree's `@knolo/cli`
-package file is `6.2.10` and depends on `@knolo/core` `^6.2.3` and
-`@knolo/exchange` `^0.1.1`. npm `latest` is `6.2.9` and includes `knolo ask` and `--category`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `knolo kite`, `knolo research verify`, and `knolo exchange relay` are in this
+package file is `6.2.11` and depends on `@knolo/core` `^6.2.3` and
+`@knolo/exchange` `^0.1.1`. npm `latest` is `6.2.11`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `6.2.9` includes `knolo ask` and `--category`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `knolo kite`, `knolo research verify`, and `knolo exchange relay` are in this
 package and in `@knolo/cli@6.2.8`. `knolo kite` is not in published `@knolo/cli@6.2.5`. `knolo exchange` hands
 a verified V5 image to another agent. Shipped configs keep `adopt: deny`.
 Discover reads a public advertisement and does not download a pack. They do
@@ -51,8 +51,8 @@ a model. A receipt is an integrity check. It does not mean a claim is proven.
 
 `knolo persona` builds a signed persona pack from style exemplars, a profile,
 a disclosure line, and KITE boundary obligations. The creator signs the consent
-manifest. The private key stays out of the image. `npm latest` `6.2.9` does
-not include `knolo persona`. A receipt is an integrity check. A KITE verdict
+manifest. The private key stays out of the image. `knolo persona` is in npm
+`latest` `6.2.11`, and it has been since `6.2.10`. A receipt is an integrity check. A KITE verdict
 describes the contract. It does not mean the claim is true. The host owns the
 model. See [Persona packs](../../docs/guides/persona-packs.md).
 
@@ -188,6 +188,15 @@ knolo add acme/refund-policy@1.2.0
 Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
+
+`knolo outdated` compares those pins with the registry and reports a newer
+version. It uses the registry recorded in the lockfile. It does not download
+bytes or change the lockfile.
+
+```bash
+knolo outdated
+knolo outdated --json
+```
 
 ## Skill packs
 
@@ -417,7 +426,7 @@ This ensures:
 ## 🗺 Roadmap
 
 The active roadmap is maintained in [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
-The published npm release is `6.2.9`. This tree's package file is `6.2.10` and adds `knolo persona`. `knolo persona` is not in the published release. The published release includes `knolo ask` and `--category`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `@knolo/cli@6.2.7` does not include `knolo research verify` or `knolo exchange relay`. `@knolo/cli@6.2.5` does not include `knolo kite`. The published release preserves the V4 CLI, keeps V5 verification,
+The published npm release is `6.2.11`. This tree's package file is `6.2.11`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `@knolo/cli@6.2.7` does not include `knolo research verify` or `knolo exchange relay`. `@knolo/cli@6.2.5` does not include `knolo kite`. The published release preserves the V4 CLI, keeps V5 verification,
 migration, diagnostics, and read-only Studio management, and adds offline
 composition, attestation, and `knolo cortex`. Cortex verification does not
 mean an answer is true.

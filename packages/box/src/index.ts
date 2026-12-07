@@ -25,5 +25,11 @@ export {
   TRANSCRIPT_CANDIDATES,
   WORKFLOW_CANDIDATES,
 } from './init.js';
+export {
+  exportBox,
+  type BoxExportFinding,
+  type BoxExportImage,
+  type BoxExportReport,
+} from './export.js';
 export { mcpBinPath } from './launch.js';
 export { digestScopeSources, selectNewestSessions } from './sources.js';

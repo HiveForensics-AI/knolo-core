@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { loadCoreModule } from './load-core.mjs';
 import { createRequire } from 'node:module';
 import {
   isHubAddInvocation,
@@ -32,6 +33,7 @@ import {
   runHubYank,
 } from './registry/commands.mjs';
 import { runHubAsk } from './registry/ask.mjs';
+import { runHubOutdated } from './registry/outdated.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -54,18 +56,21 @@ const SKIP_DIRS = new Set([
 const SUBCOMMANDS = new Set([
   'init',
   'add',
+  'mount',
   'build',
   'query',
   'inspect',
   'migrate',
   'verify',
   'explain',
+  'receipt',
   'diff',
   'dev',
   'v5',
   'search',
   'ask',
   'info',
+  'outdated',
   'login',
   'whoami',
   'logout',
@@ -105,6 +110,55 @@ function createError(message) {
   return new Error(message);
 }
 
+const USAGE_EXIT_CODE = 2;
+const TOP_LEVEL_COMMANDS = ['help', 'version', 'icp', ...SUBCOMMANDS];
+
+function editDistance(a, b) {
+  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      current[j] = Math.min(
+        previous[j] + 1,
+        current[j - 1] + 1,
+        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+function suggestCommand(word) {
+  const maxDistance = word.length <= 4 ? 1 : 2;
+  let best = null;
+  let bestDistance = Infinity;
+  for (const candidate of TOP_LEVEL_COMMANDS) {
+    const distance = editDistance(word.toLowerCase(), candidate);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return bestDistance <= maxDistance ? best : null;
+}
+
+// Direct mode treats the first argument as an input file. A bare word that is
+// not a file is almost always a mistyped command, so report it as one instead
+// of surfacing ENOENT. Arguments that look like paths keep the file error.
+function unknownCommandError(word) {
+  if (/[\\/.]/.test(word)) return null;
+  if (existsSync(path.resolve(process.cwd(), word))) return null;
+  const suggestion = suggestCommand(word);
+  const error = createError(
+    suggestion
+      ? `Unknown command "${word}". Did you mean "${suggestion}"?`
+      : `Unknown command "${word}". Run "knolo help" to list commands.`
+  );
+  error.exitCode = USAGE_EXIT_CODE;
+  return error;
+}
+
 async function tryImport(filePath) {
   try {
     if (
@@ -122,31 +176,39 @@ async function tryImport(filePath) {
   return null;
 }
 
-async function loadCore() {
-  const candidates = [
-    path.resolve(__dirname, '../../core/dist/index.js'),
-    '@knolo/core',
-  ];
-  for (const candidate of candidates) {
-    const mod = await tryImport(candidate);
-    if (mod?.buildPack && mod?.mountPack && mod?.query) return mod;
-    if (
-      mod?.default?.buildPack &&
-      mod?.default?.mountPack &&
-      mod?.default?.query
-    )
-      return mod.default;
-  }
-  throw createError(
-    'Could not load @knolo/core. Build packages/core first (npm run build --workspace @knolo/core).'
+function coreNamespaceReady(mod) {
+  return Boolean(
+    (mod?.buildPack && mod?.mountPack && mod?.query) ||
+    (mod?.default?.buildPack && mod?.default?.mountPack && mod?.default?.query)
   );
 }
 
+async function loadCore() {
+  let mod;
+  try {
+    mod = await loadCoreModule(
+      [path.resolve(__dirname, '../../core/dist/index.js'), '@knolo/core'],
+      coreNamespaceReady
+    );
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw createError(
+      `Could not load @knolo/core. Build packages/core first (npm run build --workspace @knolo/core). (${detail})`
+    );
+  }
+  if (mod?.buildPack && mod?.mountPack && mod?.query) return mod;
+  return mod.default;
+}
+
 function printVersion() {
-  const cli = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
+  const cli = JSON.parse(
+    readFileSync(path.join(__dirname, '../package.json'), 'utf8')
+  );
   let coreVersion = 'unavailable';
   try {
-    coreVersion = JSON.parse(readFileSync(require.resolve('@knolo/core/package.json'), 'utf8')).version;
+    coreVersion = JSON.parse(
+      readFileSync(require.resolve('@knolo/core/package.json'), 'utf8')
+    ).version;
   } catch {
     coreVersion = 'unavailable';
   }
@@ -164,9 +226,11 @@ Usage:
 Commands:
   init                    Initialize knolo.config.json and starter docs
   add <name> <path>       Add or update a local source entry, or install a Hub pack
+  mount                   Pin a shared image into knolo-mcp.json
   search <query>          Search the Knolo Hub registry
   ask "<question>"        Answer from Hub excerpts with your model
   info <publisher>/<slug> Show a Hub registry pack
+  outdated                Compare lockfile pins with the registry
   login                   Store a Hub token locally
   whoami                  Show the stored Hub token prefix
   logout                  Remove the stored Hub token
@@ -178,12 +242,17 @@ Commands:
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
+  receipt                 Export, verify, or cite a portable receipt bundle
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
   dev                     Watch config/sources and rebuild on change
+  semantic:index          Build an embedding sidecar for a V4 pack via an Ollama endpoint
+  semantic:inspect        Print a semantic sidecar summary
+  semantic:validate       Check a semantic sidecar against its V4 pack and model
   v5                      Inspect, compress, decompress, and health-check a V5 Knowledge Image
   kar                     KAR evidence-set retrieval over a Committed Evidence Graph
   compose                 Compose Knowledge Images, packs, and attestations offline
   attest                  Create or verify a composition attestation
+  verify-attestation      Same check as "knolo attest verify"
   cortex                  Bounded evidence retrieval with a verifiable trace
   kite                    Check a typed contract and replay its certificate
   flight                  Pack a flight-events-1 document into a V5 Knowledge Image
@@ -206,17 +275,20 @@ function printCommandHelp(command) {
   const help = {
     init: 'Usage: knolo init',
     add: 'Usage: knolo add <name> <path> | <publisher>/<slug>[@<version>] [--out <path>] [--force] [--json] [--registry <url>]',
+    mount:
+      'Usage: knolo mount add <publisher/slug@version | sha256:hex> --config <knolo-mcp.json> --policy <policy.json> [--path <image>] [--id <id>] [--agent <id>] [--audit-dir <dir>]\n       knolo mount list --config <knolo-mcp.json>\n       knolo mount remove <id> --config <knolo-mcp.json>\n\nAdds one mount beside the mounts already in the config. A digest is read from --path or the local cache and does not contact a registry. A missing publisher/slug@version runs knolo add. Bytes that do not match the pin are not written. The principal is one the policy allows for query and read. A box image uses box:reader. The image is not rebuilt.',
     search:
       'Usage: knolo search <query> [--format V4|V5] [--license <id>] [--official] [--agents] [--research] [--json] [--registry <url>]',
-    ask:
-      'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
+    ask: 'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
     info: 'Usage: knolo info <publisher>/<slug> [--json] [--registry <url>]',
+    outdated:
+      'Usage: knolo outdated [--json] [--registry <url>]\n\nCompares knolo.lock.json pins with the registry and reports newer versions. This contacts the registry. It does not download bytes, change knolo.lock.json, or install an update.',
     login:
       'Usage: knolo login [--token kno_…] [--stdin] [--registry <url>]\n\nStores the raw token locally. Hub write calls send Authorization: Bearer kno_….\nMint tokens at https://hub.knolo.dev/dashboard/tokens; login does not call POST /api/v1/tokens.',
     whoami: 'Usage: knolo whoami',
     logout: 'Usage: knolo logout',
     publish:
-      'Usage: knolo publish <pack.knolo> --slug <slug> --version <version> --license <SPDX> [--publisher <handle>] [--readme <text>] [--sources <text>] [--intended-use <text>] [--category <id>] [--private] [--json] [--registry <url>]\n\nUses the stored dashboard token as Authorization: Bearer kno_…. Hub issues a public Blob PUT grant; the CLI never needs PACKS_READ_WRITE_TOKEN.\nUploads go to the grant URL without the kno_ token. Complete sends the public Blob URL, then Hub verifies before release.\n--category is repeatable, from 1 to 3 of coding, math, science, news, business, security, writing, general. A new pack needs at least one. --private releases an owner-only pack on a Business or Enterprise plan. The success text omits the Blob URL.',
+      'Usage: knolo publish <pack.knolo> --slug <slug> --version <version> --license <SPDX> [--publisher <handle>] [--readme <text>] [--sources <text>] [--intended-use <text>] [--category <id>] [--private] [--allow-private] [--allow-findings] [--json] [--registry <url>]\n\nA V5 image is checked locally before the account request. A finding stops the publish unless --allow-findings is set. Memory and transcripts need --allow-private. The override is printed. Uses the stored dashboard token as Authorization: Bearer kno_…. Hub issues a public Blob PUT grant; the CLI never needs PACKS_READ_WRITE_TOKEN.\nUploads go to the grant URL without the kno_ token. Complete sends the public Blob URL, then Hub verifies before release.\n--category is repeatable, from 1 to 3 of coding, math, science, news, business, security, writing, general. A new pack needs at least one. --private releases an owner-only pack on a Business or Enterprise plan. The success text omits the Blob URL.',
     yank: 'Usage: knolo yank <publisher>/<slug>@<version> [--json] [--registry <url>]\n\nUses the stored token as Authorization: Bearer kno_…. Yank is owner-only and leaves the public Blob in place.',
     build: 'Usage: knolo build',
     query:
@@ -226,17 +298,36 @@ function printCommandHelp(command) {
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
     verify: 'Usage: knolo verify <pack.knolo>',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
+    receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+
+Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
+The bundle carries the pack pin, the principal, and the policy JSON. The image stores only the policy root.
+Verify checks the bundle against a local image file or a knolo.lock.json cache entry.
+cite prints a knolo-verified-answer-v1 object after that check succeeds. The object names the bundle file hash and the pack pin. It does not cover an answer sentence.
+A publisher/slug@version argument is not downloaded. Receipt verify does not contact a registry.
+The image is not rebuilt.
+A receipt is an integrity check. It does not mean a claim is proven. SATISFIED means evidence requirements were met. This object does not decide a claim.
+--redact omits the caller and the record digest. The query text stays, because the plan is part of the proof. If the question is private, do not share the receipt.
+Evidence verify checks the record digest and the image pins. It does not replay the tool, and it does not mean the outcome is true.
+A failed cite prints nothing and writes nothing.
+V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',
     v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',
     kar: 'Usage: knolo kar <evaluate|verify|explain|inspect|graph|package|produce|domain|dossier|coverage|benchmark|demo|conformance> [options]\n\nKnolo Adversarial Retrieval. Semantics are frozen at kar-1-research-1.\n\n  knolo kar evaluate --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..."\n  knolo kar verify   --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --result result.json\n  knolo kar explain  --result result.json\n  knolo kar inspect  --image knowledge.knolo --graph knowledge.kar.json [--plan plan.json]\n  knolo kar graph build --image knowledge.knolo --source knowledge.ceg.yaml --out knowledge.kar.json\n  knolo kar package --image knowledge.knolo --graph knowledge.kar.json --out dist/my-knowledge-kar/\n  knolo kar produce rules --image knowledge.knolo --domain domains/contracts-v4 --out proposals.json\n  knolo kar domain validate domains/contracts-v4\n  knolo kar dossier build --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --out dossier/\n  knolo kar dossier verify dossier/\n  knolo kar coverage build --image knowledge.knolo --graph knowledge.kar.json --plan plan.json --query "..." --out coverage/\n  knolo kar coverage verify coverage/\n  knolo kar benchmark annotate --packet packet.json --decisions decisions.json --out labels.json --role human --reviewer-id <id>\n  knolo kar demo\n  knolo kar conformance\n\n--json prints the machine-readable result. verify exits non-zero when the certificate does not match. Abstention is a result and exits 0. graph and package author a Committed Evidence Graph without changing retrieval. produce proposes CEG Source and does not write committed bytes. dossier packages one evaluation and fails closed when committed fields change. coverage reports met requirements, gaps, and plans that did not decide. A gap is not a false claim. benchmark labels gold without showing producer output. demo and conformance run from a knolo-core checkout.',
-    compose: 'Usage: knolo compose <create|verify|excerpt|query> [options]\n\nOffline composition of Knowledge Images, packs, KAR sidecars, Domain Packs, and bounded excerpts.\n\n  knolo compose create --members members.json --out composition/ [--host knowledge.knolo] [--availability material|digest] [--policy policy.json]\n  knolo compose verify composition/ [--require-material] [--member alias=path]\n  knolo compose excerpt --image knowledge.knolo --object <id> --out excerpt.json\n  knolo compose query --composition composition/ --eql "FROM chunk SEARCH \\"valve\\"" [--question "..."] [--json]\n\ncompositionRoot does not change a V5 state root or a KAR root. statement used means a query or evaluation ran. It does not mean SATISFIED, and it does not mean a claim is true or false. Hub attested: true is a listing flag and is not an attestation root. The CLI does not fetch Hub.',
-    attest: 'Usage: knolo attest <create|verify> [options]\n\n  knolo attest create --composition composition/composition.json --subject composition --statement mount|used|cited --out attestation.json [--sign-key key.json --principal <id> --key-id <id> --issued-at <ms> --expires-at <ms>]\n  knolo attest verify attestation.json [--composition composition.json] [--public-key key.json] [--now <ms>] [--content-only]\n\nstatement used means a query or KAR evaluation ran. It does not mean the claim is true or false. Hub attested: true is unrelated. Signing uses the supplied times. The CLI does not read the clock.',
-    cortex: 'Usage: knolo cortex <find|ask|explain|verify> [options]\n\nBounded evidence retrieval. The CLI does not call a model.\n\n  knolo cortex find <image> --question "..." [--top-k 100] --out candidates.json\n  knolo cortex ask <image> --question "..." [--graph file] [--plan plan.json] [--mode find_relevant] --out answer.cortex.json\n  knolo cortex explain answer.cortex.json\n  knolo cortex verify --image <image> --answer answer.cortex.json [--graph file]\n\nVerification recomputes the trace roots. It does not mean the answer is true. A KAR status of SATISFIED means evidence requirements were met. It does not mean a claim is proven.',
+    compose:
+      'Usage: knolo compose <create|verify|excerpt|query> [options]\n\nOffline composition of Knowledge Images, packs, KAR sidecars, Domain Packs, and bounded excerpts.\n\n  knolo compose create --members members.json --out composition/ [--host knowledge.knolo] [--availability material|digest] [--policy policy.json]\n  knolo compose verify composition/ [--require-material] [--member alias=path]\n  knolo compose excerpt --image knowledge.knolo --object <id> --out excerpt.json\n  knolo compose query --composition composition/ --eql "FROM chunk SEARCH \\"valve\\"" [--question "..."] [--json]\n\ncompositionRoot does not change a V5 state root or a KAR root. statement used means a query or evaluation ran. It does not mean SATISFIED, and it does not mean a claim is true or false. Hub attested: true is a listing flag and is not an attestation root. The CLI does not fetch Hub.',
+    attest:
+      'Usage: knolo attest <create|verify> [options]\n\n  knolo attest create --composition composition/composition.json --subject composition --statement mount|used|cited --out attestation.json [--sign-key key.json --principal <id> --key-id <id> --issued-at <ms> --expires-at <ms>]\n  knolo attest verify attestation.json [--composition composition.json] [--public-key key.json] [--now <ms>] [--content-only]\n\nstatement used means a query or KAR evaluation ran. It does not mean the claim is true or false. Hub attested: true is unrelated. Signing uses the supplied times. The CLI does not read the clock.',
+    cortex:
+      'Usage: knolo cortex <find|ask|explain|verify> [options]\n\nBounded evidence retrieval. The CLI does not call a model.\n\n  knolo cortex find <image> --question "..." [--top-k 100] --out candidates.json\n  knolo cortex ask <image> --question "..." [--graph file] [--plan plan.json] [--mode find_relevant] --out answer.cortex.json\n  knolo cortex explain answer.cortex.json\n  knolo cortex verify --image <image> --answer answer.cortex.json [--graph file]\n\nVerification recomputes the trace roots. It does not mean the answer is true. A KAR status of SATISFIED means evidence requirements were met. It does not mean a claim is proven.',
     kite: 'Usage: knolo kite <evaluate|verify> [options]\n\n  knolo kite evaluate --image <image.knolo> --contract <contract.json> --rules <rules.json> [--completeness <file>] [--changes <file>] [--bounds <file>] [--graph <file>] [--as-of YYYY-MM-DD] [--out <result.json>] [--json]\n  knolo kite verify --image <image.knolo> --contract <contract.json> --rules <rules.json> --certificate <certificate.json> [--completeness <file>] [--changes <file>] [--bounds <file>] [--graph <file>] [--as-of YYYY-MM-DD]\n\nEvaluation names unmet obligations and derives a verdict inside the declared changes. Verification recomputes that derivation. A certificate is an integrity check. It does not mean the claim is true. BOUND_EXCEEDED means the search did not finish and is not a certificate. This command ships in this package. It loads @knolo/core/kite.',
     research:
       'Usage: knolo research package --question <text> --agent <id> --out <image.knolo> --source <file> [--source <file>] [--cite <image.knolo> --trace <answer.cortex.json> [--graph <file>]] [--json]\n\nPacks local files into one V5 Knowledge Image. --agent is the host-supplied caller. --cite and --trace are both required or both omitted. --graph is required when the trace contains KAR evaluations, and it is the same file knolo cortex verify would use. A trace is verified against --cite before any write. A failed check writes nothing. When --cite is set, the image stores a digest-bound composition record for that image and does not copy its bytes. When --graph is set, the checked graph is stored. The command does not call a model and does not download an image. A packed trace is an integrity check. It does not mean a claim is proven. SATISFIED means the trace evidence requirements were met.\n\nUsage: knolo research verify <image.knolo> [--cited <file>]... [--require-material] [--json]\n\nVerifies the image roots, then re-checks a stored composition record, Cortex trace, and KAR graph with the existing verifiers. --cited supplies member bytes in member order. Without those bytes, digest mode succeeds and says the cited bytes were not supplied. --require-material fails when a member has no bytes. The command does not call a model and does not download an image. A verified trace is an integrity check. It does not mean a claim is proven. SATISFIED means evidence requirements were met.',
-    flight: 'Usage: knolo flight <ingest|verify-log> [options]\n\n  knolo flight ingest --events <events.json> --log <file> --out <image.knolo> [--json]\n  knolo flight verify-log --image <image.knolo> --log <file> [--json]\n\ningest packs a flight-events-1 document into a V5 Knowledge Image. It hashes --log and writes nothing when the hash or byte length differs. verify-log hashes --log again and compares it with the flight-log object. It writes nothing. A missing flight-log object fails closed. Neither command decodes the log. log.format is ulog, dataflash, or rosbag2. A later KAR status of SATISFIED means evidence requirements were met. It does not mean a flight was safe, legal, or compliant.',
+    flight:
+      'Usage: knolo flight <ingest|verify-log> [options]\n\n  knolo flight ingest --events <events.json> --log <file> --out <image.knolo> [--json]\n  knolo flight verify-log --image <image.knolo> --log <file> [--json]\n\ningest packs a flight-events-1 document into a V5 Knowledge Image. It hashes --log and writes nothing when the hash or byte length differs. verify-log hashes --log again and compares it with the flight-log object. It writes nothing. A missing flight-log object fails closed. Neither command decodes the log. log.format is ulog, dataflash, or rosbag2. A later KAR status of SATISFIED means evidence requirements were met. It does not mean a flight was safe, legal, or compliant.',
     setup: `Usage: knolo setup [--registry <url>] [--root <dir>] [--agent <id>] [--auto-rebuild] [--reset] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>]
 
 Resolves the hub the same way as the other hub commands.
@@ -308,7 +399,8 @@ A KITE verdict describes the contract. It does not mean the claim is true.
 verify fails when a withdrawn source id is still in the image.
 An opt-out rebuild drops that file and produces a new pin.
 The example adapter is examples/persona-chat.`,
-    'verify-attestation': 'Usage: knolo verify-attestation <attestation.json> [--composition composition.json] [--public-key key.json] [--keyring keyring.json] [--now <ms>] [--content-only]\n\nSame check as knolo attest verify. A bad signature exits 1 even when the content root matches. --content-only checks the content root and ignores the envelope. statement used is not a truth verdict. Hub attested: true is unrelated.',
+    'verify-attestation':
+      'Usage: knolo verify-attestation <attestation.json> [--composition composition.json] [--public-key key.json] [--keyring keyring.json] [--now <ms>] [--content-only]\n\nSame check as knolo attest verify. A bad signature exits 1 even when the content root matches. --content-only checks the content root and ignores the envelope. statement used is not a truth verdict. Hub attested: true is unrelated.',
     icp: 'Usage: knolo icp <command> [options]',
     'semantic:index':
       'Usage: knolo semantic:index --pack <path> [--out <path>] [--model <id>] [--endpoint <url>]',
@@ -1958,7 +2050,11 @@ async function main() {
         const { runKarCli } = await import('./kar.mjs');
         return await runKarCli(commandArgs);
       }
-      if (command === 'compose' || command === 'attest' || command === 'verify-attestation') {
+      if (
+        command === 'compose' ||
+        command === 'attest' ||
+        command === 'verify-attestation'
+      ) {
         const { runComposeCli } = await import('./compose.mjs');
         return await runComposeCli(command, commandArgs);
       }
@@ -1996,6 +2092,16 @@ async function main() {
       }
       if (command === 'init') return await cmdInit();
       if (command === 'add') return await cmdAdd(commandArgs);
+      if (command === 'mount') {
+        const core = await loadCore();
+        const { runMountCli } = await import('./mount.mjs');
+        return await runMountCli(commandArgs, { core });
+      }
+      if (command === 'receipt') {
+        const core = await loadCore();
+        const { runReceiptCli } = await import('./receipt.mjs');
+        return await runReceiptCli(commandArgs, { core });
+      }
       if (command === 'search') return await runHubSearch(commandArgs);
       if (command === 'ask') {
         const result = await runHubAsk(commandArgs);
@@ -2003,6 +2109,11 @@ async function main() {
         return;
       }
       if (command === 'info') return await runHubInfo(commandArgs);
+      if (command === 'outdated') {
+        const result = await runHubOutdated(commandArgs);
+        if (result.exitCode) process.exit(result.exitCode);
+        return;
+      }
       if (command === 'login') return await runHubLogin(commandArgs);
       if (command === 'whoami') return await runHubWhoami(commandArgs);
       if (command === 'logout') return await runHubLogout(commandArgs);
@@ -2029,6 +2140,8 @@ async function main() {
 
     if (command.startsWith('-'))
       throw createError(`Unknown option: ${command}`);
+    const unknownCommand = unknownCommandError(command);
+    if (unknownCommand) throw unknownCommand;
     const core = await loadCore();
     return await runDirectMode(core, command, commandArgs);
   } catch (error) {
@@ -2037,7 +2150,7 @@ async function main() {
     );
     if (global.debug && error instanceof Error && error.stack)
       console.error(error.stack);
-    process.exit(1);
+    process.exit(error?.exitCode ?? 1);
   }
 }
 
