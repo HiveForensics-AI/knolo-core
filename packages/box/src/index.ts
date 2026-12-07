@@ -12,8 +12,10 @@ export {
   buildBox,
   ensureFresh,
   mcpConfig,
+  rebuildChanged,
   verifyBox,
   type BoxAutoRebuild,
+  type BoxRebuild,
   type BoxPin,
   type BoxPins,
   type BoxScopeStatus,
@@ -36,3 +38,10 @@ export {
 } from './export.js';
 export { mcpBinPath } from './launch.js';
 export { digestScopeSources, selectNewestSessions } from './sources.js';
+export {
+  DEFAULT_WATCH_DEBOUNCE_MS,
+  DEFAULT_WATCH_INTERVAL_MS,
+  watchBox,
+  watchRoots,
+  type BoxWatchOptions,
+} from './watch.js';
