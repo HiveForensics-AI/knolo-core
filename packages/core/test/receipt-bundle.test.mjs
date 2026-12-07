@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  buildPack,
+  canonicalCbor,
+  createKnowledgeImageV5,
+  digestDomain,
+  evaluateKnowledgeQueryPolicyV5,
+  mountPackFromBuffer,
+  queryKnowledgeImageV5,
+  queryWithReceipt,
+  verifyKnoloReceiptBundleV1,
+} from '../dist/index.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const schemaDir = path.resolve(here, '../../../schemas/receipts');
+const policy = {
+  version: 1,
+  default: 'deny',
+  rules: [
+    {
+      effect: 'allow',
+      action: 'query',
+      principal: 'box:reader',
+      kind: 'chunk',
+    },
+    { effect: 'allow', action: 'read', principal: 'box:reader', kind: 'chunk' },
+  ],
+};
+
+function sha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function stable(value) {
+  if (Array.isArray(value)) return value.map(stable);
+  if (value && typeof value === 'object') {
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) sorted[key] = stable(value[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+function evidenceDigest(body) {
+  return createHash('sha256')
+    .update(JSON.stringify(stable(body)))
+    .digest('hex');
+}
+
+function imageWith(text) {
+  return createKnowledgeImageV5({
+    actor: 'receipt-test',
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(text),
+        meta: { path: 'skills/SKILL.md' },
+      },
+    ],
+  });
+}
+
+function queryBundle(image, text = 'billing note') {
+  const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
+  const queryResult = queryKnowledgeImageV5(image, expression);
+  const authorization = evaluateKnowledgeQueryPolicyV5(
+    image,
+    queryResult,
+    policy,
+    'box:reader',
+    'query'
+  );
+  const hit = authorization.allowedHits[0];
+  const body = {
+    version: 'openclaw-knolo-query-v1',
+    receiptId: 'qr_0123456789abcdef01234567',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    imageId: 'skills',
+    byteSha256: sha256(image.bytes),
+    stateRoot: image.stateRoot,
+    caller: { agentId: 'mcp', runId: 'run-1' },
+    query: expression,
+    match: 'all',
+    hitCount: authorization.allowedHits.length,
+    durationMs: 4,
+    queryResult,
+    authorization,
+    returned: hit
+      ? [{ objectId: hit.objectId, start: 0, end: Math.min(7, text.length) }]
+      : [],
+  };
+  const receipt = {
+    ...body,
+    recordDigest: digestDomain('openclaw-query-receipt', canonicalCbor(body)),
+  };
+  return {
+    version: 'knolo-receipt-bundle-v1',
+    type: 'openclaw-knolo-query-v1',
+    pack: {
+      byteSha256: receipt.byteSha256,
+      stateRoot: receipt.stateRoot,
+      reference: 'hiveforensicsai/refund-notes@1.0.0',
+    },
+    principal: 'box:reader',
+    policy,
+    redacted: null,
+    receipt,
+  };
+}
+
+function redact(bundle) {
+  const receipt = { ...bundle.receipt };
+  delete receipt.caller;
+  delete receipt.recordDigest;
+  return { ...bundle, redacted: { caller: true }, receipt };
+}
+
+function withDigest(receipt) {
+  const body = { ...receipt };
+  delete body.recordDigest;
+  return {
+    ...receipt,
+    recordDigest: digestDomain('openclaw-query-receipt', canonicalCbor(body)),
+  };
+}
+
+function evidenceBundle(image) {
+  const body = {
+    version: 'knolo-mcp-evidence-receipt-v1',
+    receiptId: 'er_0123456789abcdef01234567',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    imageId: 'skills',
+    byteSha256: sha256(image.bytes),
+    stateRoot: image.stateRoot,
+    caller: { agentId: 'mcp' },
+    tool: 'knolo_kite_verify',
+    graphSha256: null,
+    outcome: { ok: true, status: 'SATISFIED', code: 'ok' },
+  };
+  return {
+    version: 'knolo-receipt-bundle-v1',
+    type: 'knolo-mcp-evidence-receipt-v1',
+    pack: {
+      byteSha256: body.byteSha256,
+      stateRoot: body.stateRoot,
+    },
+    principal: 'box:reader',
+    policy,
+    redacted: null,
+    receipt: { ...body, recordDigest: evidenceDigest(body) },
+  };
+}
+
+function loadSchema(name) {
+  return JSON.parse(readFileSync(path.join(schemaDir, name), 'utf8'));
+}
+
+function pointer(root, fragment) {
+  const parts = fragment.split('/').filter(Boolean).map(decodeURIComponent);
+  let cursor = root;
+  for (const part of parts) cursor = cursor?.[part];
+  if (!cursor || typeof cursor !== 'object') {
+    throw new Error(`Missing schema pointer ${fragment}`);
+  }
+  return cursor;
+}
+
+function deref(schema, root, file) {
+  if (!schema?.$ref) return { schema, root, file };
+  const ref = schema.$ref;
+  if (ref.startsWith('#/')) {
+    return { schema: pointer(root, ref.slice(1)), root, file };
+  }
+  const hash = ref.indexOf('#');
+  const rel = hash === -1 ? ref : ref.slice(0, hash);
+  const fragment = hash === -1 ? '' : ref.slice(hash + 1);
+  const nextFile = path.resolve(path.dirname(file), rel);
+  const nextRoot = JSON.parse(readFileSync(nextFile, 'utf8'));
+  return {
+    schema: fragment ? pointer(nextRoot, fragment) : nextRoot,
+    root: nextRoot,
+    file: nextFile,
+  };
+}
+
+function same(left, right) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+function isType(value, type) {
+  if (type === 'integer')
+    return typeof value === 'number' && Number.isInteger(value);
+  if (type === 'number')
+    return typeof value === 'number' && !Number.isNaN(value);
+  if (type === 'null') return value === null;
+  if (type === 'array') return Array.isArray(value);
+  if (type === 'object') {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+  return typeof value === type;
+}
+
+function matches(
+  schema,
+  value,
+  root = schema,
+  file = path.join(schemaDir, 'inline.json')
+) {
+  const resolved = deref(schema, root, file);
+  if (resolved.schema !== schema || resolved.root !== root) {
+    return matches(resolved.schema, value, resolved.root, resolved.file);
+  }
+  if (schema.oneOf) {
+    const hits = schema.oneOf.filter((branch) =>
+      matches(branch, value, root, file)
+    );
+    if (hits.length !== 1) return false;
+  }
+  if (schema.const !== undefined && !same(schema.const, value)) return false;
+  if (schema.enum && !schema.enum.some((item) => same(item, value)))
+    return false;
+  if (schema.type) {
+    const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+    if (!types.some((type) => isType(value, type))) return false;
+  }
+  if (typeof value === 'string') {
+    if (schema.minLength !== undefined && value.length < schema.minLength)
+      return false;
+    if (schema.pattern && !new RegExp(schema.pattern, 'u').test(value))
+      return false;
+  }
+  if (typeof value === 'number') {
+    if (schema.minimum !== undefined && value < schema.minimum) return false;
+    if (schema.maximum !== undefined && value > schema.maximum) return false;
+  }
+  if (Array.isArray(value) && schema.items) {
+    if (value.some((item) => !matches(schema.items, item, root, file)))
+      return false;
+  }
+  if (
+    isType(value, 'object') &&
+    (schema.required ||
+      schema.properties ||
+      schema.additionalProperties !== undefined)
+  ) {
+    if (schema.required?.some((key) => value[key] === undefined)) return false;
+    const properties = schema.properties ?? {};
+    for (const key of Object.keys(value)) {
+      if (value[key] === undefined) continue;
+      if (properties[key]) {
+        if (!matches(properties[key], value[key], root, file)) return false;
+      } else if (schema.additionalProperties === false) {
+        return false;
+      } else if (
+        schema.additionalProperties &&
+        typeof schema.additionalProperties === 'object'
+      ) {
+        if (!matches(schema.additionalProperties, value[key], root, file))
+          return false;
+      }
+    }
+  }
+  return true;
+}
+
+test('a query bundle verifies on image bytes alone', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  assert.ok(bundle.receipt.queryResult.hits.length > 0);
+  const report = verifyKnoloReceiptBundleV1(bundle, image.bytes);
+  assert.equal(report.ok, true);
+  assert.equal(report.integrity, 'record-and-replay');
+  assert.equal(report.decision, 'allow');
+  assert.equal(report.redactedCaller, false);
+  assert.equal(report.principal, 'box:reader');
+});
+
+test('a caller-redacted query bundle still replays the result', () => {
+  const image = imageWith('billing note');
+  const bundle = redact(queryBundle(image));
+  assert.equal(bundle.receipt.caller, undefined);
+  assert.equal(bundle.receipt.recordDigest, undefined);
+  assert.match(bundle.receipt.query, /billing/);
+  const report = verifyKnoloReceiptBundleV1(bundle, image.bytes);
+  assert.equal(report.redactedCaller, true);
+  assert.equal(report.decision, 'allow');
+});
+
+test('a changed chunk, plan, or stateRoot fails', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const other = imageWith('shipping note');
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(bundle, other.bytes),
+    /byte digest mismatch/
+  );
+
+  const replanned = structuredClone(bundle);
+  replanned.receipt.queryResult.plan = {
+    ...replanned.receipt.queryResult.plan,
+    search: 'shipping',
+  };
+  replanned.receipt = withDigest(replanned.receipt);
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(replanned, image.bytes),
+    /query result mismatch/
+  );
+
+  const moved = structuredClone(bundle);
+  const flipped = 'sha256-' + 'ab'.repeat(32);
+  moved.pack.stateRoot = flipped;
+  moved.receipt.stateRoot = flipped;
+  moved.receipt = withDigest(moved.receipt);
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(moved, image.bytes),
+    /state root mismatch/
+  );
+});
+
+test('evidence verify checks the digest and pins and does not replay the tool', () => {
+  const image = imageWith('billing note');
+  const bundle = evidenceBundle(image);
+  const report = verifyKnoloReceiptBundleV1(bundle, image.bytes);
+  assert.equal(report.integrity, 'record-and-pins');
+  assert.equal(report.toolReplayed, false);
+  assert.equal(report.tool, 'knolo_kite_verify');
+
+  const changed = structuredClone(bundle);
+  changed.receipt.outcome = { ...changed.receipt.outcome, ok: false };
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(changed, image.bytes),
+    /record digest mismatch/
+  );
+
+  const redacted = redact(bundle);
+  const redactedReport = verifyKnoloReceiptBundleV1(redacted, image.bytes);
+  assert.equal(redactedReport.redactedCaller, true);
+  assert.equal(redactedReport.toolReplayed, false);
+});
+
+test('receipt schemas accept the bundles and reject a tampered version', async () => {
+  const image = imageWith('billing note');
+  const query = queryBundle(image);
+  const evidence = evidenceBundle(image);
+  const bundleSchema = loadSchema('knolo-receipt-bundle-v1.schema.json');
+  const bundleFile = path.join(
+    schemaDir,
+    'knolo-receipt-bundle-v1.schema.json'
+  );
+  assert.equal(
+    matches(bundleSchema, query, bundleSchema, bundleFile),
+    true,
+    'query bundle'
+  );
+  assert.equal(
+    matches(bundleSchema, redact(query), bundleSchema, bundleFile),
+    true,
+    'redacted query bundle'
+  );
+  assert.equal(
+    matches(bundleSchema, evidence, bundleSchema, bundleFile),
+    true,
+    'evidence bundle'
+  );
+  const extra = { ...query, badge: true };
+  assert.equal(matches(bundleSchema, extra, bundleSchema, bundleFile), false);
+
+  const bytes = await buildPack([{ id: 'a', text: 'hello knolo billing' }]);
+  const copy = bytes.slice();
+  const pack = mountPackFromBuffer(copy.buffer);
+  const v4 = JSON.parse(
+    JSON.stringify(queryWithReceipt(pack, 'billing').receipt)
+  );
+  const v4Schema = loadSchema('receipt-v1.schema.json');
+  assert.equal(v4.version, 'receipt-v1');
+  assert.equal(
+    matches(
+      v4Schema,
+      v4,
+      v4Schema,
+      path.join(schemaDir, 'receipt-v1.schema.json')
+    ),
+    true
+  );
+  assert.equal(
+    matches(
+      v4Schema,
+      { ...v4, version: 'receipt-v2' },
+      v4Schema,
+      path.join(schemaDir, 'receipt-v1.schema.json')
+    ),
+    false
+  );
+});
+
+test('the verified answer schema accepts a pointer and rejects an extra field', () => {
+  const schema = loadSchema('knolo-verified-answer-v1.schema.json');
+  const file = path.join(schemaDir, 'knolo-verified-answer-v1.schema.json');
+  const pointer = {
+    version: 'knolo-verified-answer-v1',
+    bundleSha256: `sha256-${'ab'.repeat(32)}`,
+    pack: {
+      byteSha256: 'cd'.repeat(32),
+      stateRoot: `sha256-${'ef'.repeat(32)}`,
+      reference: 'hiveforensicsai/refund-notes@1.0.0',
+    },
+  };
+  assert.equal(matches(schema, pointer, schema, file), true);
+  const bare = {
+    version: pointer.version,
+    bundleSha256: pointer.bundleSha256,
+    pack: {
+      byteSha256: pointer.pack.byteSha256,
+      stateRoot: pointer.pack.stateRoot,
+    },
+  };
+  assert.equal(matches(schema, bare, schema, file), true);
+  assert.equal(matches(schema, { ...pointer, sentence: 'paid' }, schema, file), false);
+});
+
+test('the runtime entry exports bundle verify without node file APIs', async () => {
+  const source = await readFile(path.resolve(here, '../dist/index.js'), 'utf8');
+  assert.equal(source.includes('verifyKnoloReceiptBundleV1'), true);
+  assert.equal(source.includes('node:fs'), false);
+  assert.equal(source.includes('fs/promises'), false);
+  assert.equal(source.includes('node:path'), false);
+  assert.equal(source.includes('node:crypto'), false);
+  const page = await readFile(
+    path.resolve(here, '../../../examples/receipt-bundle/verify.html'),
+    'utf8'
+  );
+  assert.match(page, /verifyKnoloReceiptBundleV1/);
+  assert.match(page, /\.\.\/\.\.\/packages\/core\/dist\/index\.js/);
+  assert.doesNotMatch(page, /https?:\/\//);
+});

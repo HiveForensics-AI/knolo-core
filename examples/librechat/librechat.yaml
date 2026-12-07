@@ -1,0 +1,9 @@
+mcpServers:
+  knolo:
+    type: stdio
+    command: npx
+    args:
+      - -y
+      - "@knolo/mcp@0.2.4"
+    env:
+      KNOLO_MCP_CONFIG: /absolute/knolo-mcp.json

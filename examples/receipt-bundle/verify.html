@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Knolo receipt check</title>
+  </head>
+  <body>
+    <h1>Knolo receipt check</h1>
+    <p>
+      A receipt is an integrity check. It does not mean a claim is proven.
+      This page reads the files you pick and does not send them anywhere.
+    </p>
+    <p>
+      <label>Bundle <input id="bundle" type="file" accept="application/json,.json" /></label>
+    </p>
+    <p>
+      <label>Image <input id="image" type="file" /></label>
+    </p>
+    <p><button id="check" type="button">Check</button></p>
+    <pre id="out"></pre>
+    <script type="module">
+      import { verifyKnoloReceiptBundleV1 } from '../../packages/core/dist/index.js';
+
+      const out = document.querySelector('#out');
+      document.querySelector('#check').addEventListener('click', async () => {
+        const bundleFile = document.querySelector('#bundle').files[0];
+        const imageFile = document.querySelector('#image').files[0];
+        if (!bundleFile || !imageFile) {
+          out.textContent = 'Choose a bundle and an image.';
+          return;
+        }
+        try {
+          const bundle = JSON.parse(await bundleFile.text());
+          const image = new Uint8Array(await imageFile.arrayBuffer());
+          out.textContent = JSON.stringify(
+            verifyKnoloReceiptBundleV1(bundle, image),
+            null,
+            2
+          );
+        } catch (error) {
+          out.textContent = error instanceof Error ? error.message : String(error);
+        }
+      });
+    </script>
+  </body>
+</html>

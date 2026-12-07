@@ -43,8 +43,8 @@ The Rust crate and the Python package replay the same derivation from a
 `knolo-kite-world-1` snapshot. They do not search the image. The ICP canister
 methods stay the pack, search, and health calls. The CLI template copies the
 Rust sources so that crate still builds. Rust and the ICP canister stay
-5.5.1. Python is 5.6.0. This tree's `@knolo/core` package file is 6.2.3. npm
-`latest` is 6.2.3.
+5.5.1. Python is 5.6.0. This tree's `@knolo/core` package file is 6.2.5. npm
+`latest` is 6.2.5.
 
 From a checkout, after building core:
 
@@ -54,7 +54,7 @@ node conformance/kite/v1/run.mjs
 ```
 
 `knolo kite evaluate` and `knolo kite verify` are in npm `latest`
-`@knolo/cli@6.2.9`. Published `@knolo/cli@6.2.5` does not include them.
+`@knolo/cli@6.2.11`. Published `@knolo/cli@6.2.5` does not include them.
 
 A mount opts in with an empty `kite` object. `@knolo/mcp`, `@knolo/ai-sdk`,
 `@knolo/mastra`, and `@knolo/openai-agents` then expose `knolo_kite_evaluate`

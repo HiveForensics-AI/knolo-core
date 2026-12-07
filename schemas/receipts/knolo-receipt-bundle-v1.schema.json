@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-receipt-bundle-v1.schema.json",
+  "title": "Portable Knolo receipt bundle",
+  "description": "One envelope for a query receipt or an evidence receipt. redacted.caller true means the caller and the record digest were omitted. The query text stays in the receipt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "type",
+    "pack",
+    "principal",
+    "policy",
+    "redacted",
+    "receipt"
+  ],
+  "properties": {
+    "version": { "const": "knolo-receipt-bundle-v1" },
+    "type": {
+      "enum": ["openclaw-knolo-query-v1", "knolo-mcp-evidence-receipt-v1"]
+    },
+    "pack": { "$ref": "#/$defs/pack" },
+    "principal": { "type": "string", "minLength": 1 },
+    "policy": { "$ref": "#/$defs/policy" },
+    "redacted": {
+      "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/callerRedaction" }]
+    },
+    "receipt": { "type": "object" }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "type": { "const": "openclaw-knolo-query-v1" },
+        "redacted": { "type": "null" },
+        "receipt": { "$ref": "openclaw-knolo-query-v1.schema.json" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "openclaw-knolo-query-v1" },
+        "redacted": { "$ref": "#/$defs/callerRedaction" },
+        "receipt": { "$ref": "#/$defs/redactedQuery" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "knolo-mcp-evidence-receipt-v1" },
+        "redacted": { "type": "null" },
+        "receipt": { "$ref": "knolo-mcp-evidence-receipt-v1.schema.json" }
+      }
+    },
+    {
+      "properties": {
+        "type": { "const": "knolo-mcp-evidence-receipt-v1" },
+        "redacted": { "$ref": "#/$defs/callerRedaction" },
+        "receipt": { "$ref": "#/$defs/redactedEvidence" }
+      }
+    }
+  ],
+  "$defs": {
+    "callerRedaction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["caller"],
+      "properties": { "caller": { "const": true } }
+    },
+    "pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["byteSha256", "stateRoot"],
+      "properties": {
+        "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "stateRoot": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+        "reference": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]+/[a-z0-9-]+@[^@\\s]+$"
+        }
+      }
+    },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "default"],
+      "properties": {
+        "version": { "const": 1 },
+        "default": { "enum": ["allow", "deny"] },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["effect", "action"],
+            "properties": {
+              "effect": { "enum": ["allow", "deny"] },
+              "action": { "enum": ["query", "read"] },
+              "principal": { "type": "string", "minLength": 1 },
+              "kind": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "redactedQuery": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "receiptId",
+        "createdAt",
+        "imageId",
+        "byteSha256",
+        "stateRoot",
+        "query",
+        "queryResult",
+        "authorization",
+        "returned"
+      ],
+      "properties": {
+        "version": { "const": "openclaw-knolo-query-v1" },
+        "receiptId": { "type": "string", "pattern": "^qr_[a-f0-9]{24}$" },
+        "createdAt": { "type": "string", "minLength": 1 },
+        "imageId": { "type": "string", "minLength": 1 },
+        "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "stateRoot": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+        "query": { "type": "string", "minLength": 1 },
+        "match": { "enum": ["all", "any", "partial", "none"] },
+        "hitCount": { "type": "integer", "minimum": 0 },
+        "durationMs": { "type": "integer", "minimum": 0 },
+        "queryResult": { "type": "object" },
+        "authorization": { "type": "object" },
+        "returned": { "type": "array" }
+      }
+    },
+    "redactedEvidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "receiptId",
+        "createdAt",
+        "imageId",
+        "byteSha256",
+        "stateRoot",
+        "tool",
+        "graphSha256",
+        "outcome"
+      ],
+      "properties": {
+        "version": { "const": "knolo-mcp-evidence-receipt-v1" },
+        "receiptId": { "type": "string", "pattern": "^er_[a-f0-9]{24}$" },
+        "createdAt": { "type": "string", "minLength": 1 },
+        "imageId": { "type": "string", "minLength": 1 },
+        "byteSha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+        "stateRoot": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+        "tool": { "type": "string" },
+        "graphSha256": {
+          "oneOf": [
+            { "type": "null" },
+            { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          ]
+        },
+        "outcome": { "type": "object" }
+      }
+    }
+  }
+}

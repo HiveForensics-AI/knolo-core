@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { mountPackFromBuffer, toArrayBuffer } from './pack.runtime.js';
 import type { MountOptions, Pack } from './pack.runtime.js';
 export { hasSemantic } from './pack.runtime.js';
@@ -12,9 +13,7 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
     if (isLikelyLocalPath(src)) {
       const { readFile } = await import('node:fs/promises');
-      const filePath = src.startsWith('file://')
-        ? decodeURIComponent(new URL(src).pathname)
-        : src;
+      const filePath = src.startsWith('file://') ? fileURLToPath(src) : src;
       const data = await readFile(filePath);
       return data.buffer.slice(
         data.byteOffset,

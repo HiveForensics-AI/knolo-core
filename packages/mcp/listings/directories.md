@@ -59,17 +59,18 @@ npx smithery mcp publish ./knolo-mcp.mcpb -n <smithery-namespace>/knolo
 
 ## Glama
 
-Glama lets a maintainer claim a listing from a `glama.json` file at the root
-of the repository. This repository belongs to an organization, so the file
-must exist before the claim. `maintainers` holds GitHub usernames. A
-maintainer fills in the names. The draft is:
+The repository root already has [`glama.json`](../../../glama.json):
 
 ```json
 {
   "$schema": "https://glama.ai/mcp/schemas/server.json",
-  "maintainers": ["<github-username>"]
+  "maintainers": ["HiveForensicsAI"]
 }
 ```
+
+Glama uses that file so a maintainer can claim the organization listing.
+`maintainers` is already set. Do not add a second file or a username
+placeholder.
 
 The repository root already has an Apache-2.0 `LICENSE`. The server lives in
 `packages/mcp`, not at the root. After the claim, set the Docker build in the

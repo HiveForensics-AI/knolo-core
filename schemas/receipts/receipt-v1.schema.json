@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/receipt-v1.schema.json",
+  "title": "V4 query receipt",
+  "description": "Documents receipt-v1, the V4 pack receipt checked by verifyReceipt. The replay hash is sha256- plus the SHA-256 of JSON.stringify of the receipt without replayHash and verified. This schema does not change that algorithm.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "packDigest",
+    "engine",
+    "normalizedQuery",
+    "plan",
+    "hits",
+    "answerability",
+    "decision",
+    "reasons",
+    "replayHash",
+    "verified"
+  ],
+  "properties": {
+    "version": { "const": "receipt-v1" },
+    "packDigest": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+    "manifestDigest": { "type": "string" },
+    "engine": { "const": "knolo-core" },
+    "analyzer": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["id", "digest"],
+      "properties": {
+        "id": { "type": "string" },
+        "digest": { "type": "string" }
+      }
+    },
+    "normalizedQuery": { "type": "string" },
+    "plan": { "type": "object", "additionalProperties": true },
+    "hits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["blockId", "score", "spans"],
+        "properties": {
+          "blockId": { "type": "integer", "minimum": 0 },
+          "score": { "type": "number" },
+          "source": { "type": "string" },
+          "namespace": { "type": "string" },
+          "lexicalScore": { "type": "number" },
+          "semanticScore": { "type": "number" },
+          "blendedScore": { "type": "number" },
+          "sourceDigest": { "type": "string" },
+          "spans": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["blockId", "start", "end", "text"],
+              "properties": {
+                "blockId": { "type": "integer", "minimum": 0 },
+                "source": { "type": "string" },
+                "start": { "type": "integer", "minimum": 0 },
+                "end": { "type": "integer", "minimum": 0 },
+                "text": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "answerability": { "type": "number" },
+    "decision": { "enum": ["answer", "clarify", "abstain"] },
+    "reasons": { "type": "array", "items": { "type": "string" } },
+    "replayHash": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+    "verified": { "type": "boolean" }
+  }
+}

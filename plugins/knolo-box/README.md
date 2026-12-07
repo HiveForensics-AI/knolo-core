@@ -8,7 +8,7 @@ grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 
 `--trust` is required so the skill and the MCP server load. Node.js 20 or newer must already be on `PATH`.
 
-npm `latest` is `@knolo/box@0.1.1`. The plugin command is `npx -y @knolo/box@0.1.1 mcp`. To run this checkout, use the workspace binary:
+npm `latest` is `@knolo/box@0.1.2`. The plugin command is `npx -y @knolo/box@0.1.2 mcp`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. To run this checkout, use the workspace binary:
 
 ```bash
 node packages/box/bin/knolo-box.mjs build
@@ -21,6 +21,6 @@ When the computer is not `~/.grok`, run `node packages/box/bin/knolo-box.mjs ini
 
 From the Plugins UI, add the marketplace `HiveForensics-AI/knolo-core`, install `knolo-box`, and trust it when asked.
 
-The tool behavior is in [the skill](skills/knolo-box/SKILL.md). The layout is in [the box doc](../../docs/box/README.md). Package details are in the [@knolo/box README](../../packages/box/README.md).
+The tool behavior is in [the skill](skills/knolo-box/SKILL.md). The layout is in [the box doc](../../docs/box/README.md). Package details are in the [@knolo/box README](../../packages/box/README.md). Sharing a skills image is in [Share a box image and mount it](../../docs/guides/pack-share-mount.md).
 
 Repository code stays on the [knolo-code plugin](../knolo-code/README.md).

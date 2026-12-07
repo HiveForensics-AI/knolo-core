@@ -494,7 +494,14 @@ fn read_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, KnoloError> {
 }
 
 fn read_u32_array(bytes: &[u8], cursor: &mut usize, len: usize) -> Result<Vec<u32>, KnoloError> {
-    let mut out = Vec::with_capacity(len);
+    let remaining = bytes.len().saturating_sub(*cursor);
+    if len > remaining / 4 {
+        return Err(KnoloError::InvalidPack("unexpected end-of-buffer".into()));
+    }
+
+    let mut out = Vec::new();
+    out.try_reserve_exact(len)
+        .map_err(|_| KnoloError::InvalidPack("postings allocation failed".into()))?;
     for _ in 0..len {
         out.push(read_u32(bytes, cursor)?);
     }
@@ -626,7 +633,7 @@ fn decode_vqf_cbor_field(reader: &mut VqfReader<'_>, max_bytes: usize) -> Result
     if length > max_bytes { return Err(KnoloError::InvalidPack("VQF CBOR field exceeds byte limit".into())); }
     let raw = reader.bytes(length)?;
     let value = decode_cbor_exact(raw)?;
-    if encode_cbor(&value) != raw { return Err(KnoloError::InvalidPack("noncanonical VQF CBOR field".into())); }
+    if encode_cbor_checked(&value)? != raw { return Err(KnoloError::InvalidPack("noncanonical VQF CBOR field".into())); }
     Ok(value)
 }
 
@@ -780,6 +787,7 @@ const V5_SUPERBLOCK_SIZE: usize = 128;
 const V5_SEGMENT_HEADER_SIZE: usize = 48;
 const V5_DATA_START: usize = V5_HEADER_SIZE + V5_SUPERBLOCK_SIZE * 2;
 const V5_MAX_SEGMENT: u64 = 512 * 1024 * 1024;
+const V5_MAX_CBOR_DEPTH: u32 = 32;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnowledgeObjectV1 {
@@ -1896,7 +1904,7 @@ fn parse_v5_image(bytes: &[u8]) -> Result<KnowledgeImage, KnoloError> {
     let event_segment = segments.iter().find(|segment| segment.kind == 2).ok_or_else(|| KnoloError::InvalidPack("missing V5 event segment".into()))?;
     let commit_payload = &bytes[commit_segment.offset + V5_SEGMENT_HEADER_SIZE..commit_segment.offset + commit_segment.length];
     let commit_value = decode_cbor_exact(commit_payload)?;
-    if encode_cbor(&commit_value) != commit_payload { return Err(KnoloError::InvalidPack("non-canonical V5 commit CBOR".into())); }
+    if encode_cbor_checked(&commit_value)? != commit_payload { return Err(KnoloError::InvalidPack("non-canonical V5 commit CBOR".into())); }
     let mut commit = parse_commit(&commit_value)?;
     let commit_digest = digest_domain("commit", commit_payload);
     let state = digest_domain("state", &digest_raw(&commit_digest));
@@ -1963,7 +1971,7 @@ fn read_v5_segment(bytes: &[u8], offset: usize) -> Result<KnowledgeImageSegment,
 
 fn parse_objects(payload: &[u8]) -> Result<Vec<KnowledgeObjectV1>, KnoloError> {
     let value = decode_cbor_exact(payload)?;
-    if encode_cbor(&value) != payload { return Err(KnoloError::InvalidPack("non-canonical V5 object CBOR".into())); }
+    if encode_cbor_checked(&value)? != payload { return Err(KnoloError::InvalidPack("non-canonical V5 object CBOR".into())); }
     let entries = match value { CborValue::Array(items) => items, _ => return Err(KnoloError::InvalidPack("invalid V5 object segment".into())) };
     entries.into_iter().map(|entry| {
         let map = as_map(&entry)?;
@@ -1976,7 +1984,7 @@ fn parse_objects(payload: &[u8]) -> Result<Vec<KnowledgeObjectV1>, KnoloError> {
 
 fn parse_events(payload: &[u8]) -> Result<Vec<KnowledgeEventV1>, KnoloError> {
     let value = decode_cbor_exact(payload)?;
-    if encode_cbor(&value) != payload { return Err(KnoloError::InvalidPack("non-canonical V5 event CBOR".into())); }
+    if encode_cbor_checked(&value)? != payload { return Err(KnoloError::InvalidPack("non-canonical V5 event CBOR".into())); }
     let entries = match value { CborValue::Array(items) => items, _ => return Err(KnoloError::InvalidPack("invalid V5 event segment".into())) };
     entries.into_iter().map(|entry| {
         let map = as_map(&entry)?; let id = map_text(map, "id")?; let version = map_uint(map, "version")?; if version != 1 { return Err(KnoloError::InvalidPack("unsupported V5 event version".into())); }
@@ -2001,16 +2009,151 @@ fn map_uint(map: &[(String, CborValue)], key: &str) -> Result<u64, KnoloError> {
 fn map_bytes(map: &[(String, CborValue)], key: &str) -> Result<Vec<u8>, KnoloError> { match map_value(map, key)? { CborValue::Bytes(value) => Ok(value.clone()), _ => Err(KnoloError::InvalidPack(format!("V5 field is not bytes: {key}"))) } }
 fn map_strings(map: &[(String, CborValue)], key: &str) -> Result<Vec<String>, KnoloError> { match map_value(map, key)? { CborValue::Array(values) => values.iter().map(|value| match value { CborValue::Text(text) => Ok(text.clone()), _ => Err(KnoloError::InvalidPack("V5 array value is not text".into())) }).collect(), _ => Err(KnoloError::InvalidPack(format!("V5 field is not an array: {key}"))) } }
 
-fn decode_cbor_exact(bytes: &[u8]) -> Result<CborValue, KnoloError> { let mut cursor = 0; let value = decode_cbor(bytes, &mut cursor)?; if cursor != bytes.len() { return Err(KnoloError::InvalidPack("trailing V5 CBOR bytes".into())); } Ok(value) }
-fn decode_cbor(bytes: &[u8], cursor: &mut usize) -> Result<CborValue, KnoloError> {
-    let initial = *bytes.get(*cursor).ok_or_else(|| KnoloError::InvalidPack("truncated V5 CBOR".into()))?; *cursor += 1; let major = initial >> 5; let ai = initial & 31;
+fn decode_cbor_exact(bytes: &[u8]) -> Result<CborValue, KnoloError> { let mut cursor = 0; let value = decode_cbor(bytes, &mut cursor, 1)?; if cursor != bytes.len() { return Err(KnoloError::InvalidPack("trailing V5 CBOR bytes".into())); } Ok(value) }
+fn decode_cbor(bytes: &[u8], cursor: &mut usize, depth: u32) -> Result<CborValue, KnoloError> {
+    let initial = *bytes.get(*cursor)
+        .ok_or_else(|| KnoloError::InvalidPack("truncated V5 CBOR".into()))?;
+    *cursor += 1;
+
+    let major = initial >> 5;
+    let ai = initial & 31;
     let length = |cursor: &mut usize| read_cbor_length(bytes, cursor, ai);
-    match major { 0 => Ok(CborValue::UInt(length(cursor)?)), 1 => { let value = length(cursor)?; if value > i64::MAX as u64 { return Err(KnoloError::InvalidPack("V5 negative integer overflow".into())); } Ok(CborValue::NInt(-1 - value as i64)) }, 2 => { let len = usize::try_from(length(cursor)?).map_err(|_| KnoloError::InvalidPack("V5 bytes length overflow".into()))?; Ok(CborValue::Bytes(read_slice(bytes, cursor, len)?.to_vec())) }, 3 => { let len = usize::try_from(length(cursor)?).map_err(|_| KnoloError::InvalidPack("V5 text length overflow".into()))?; let value = std::str::from_utf8(read_slice(bytes, cursor, len)?).map_err(|_| KnoloError::InvalidPack("V5 text is not UTF-8".into()))?; Ok(CborValue::Text(value.to_string())) }, 4 => { let len = usize::try_from(length(cursor)?).map_err(|_| KnoloError::InvalidPack("V5 array length overflow".into()))?; let mut values = Vec::with_capacity(len); for _ in 0..len { values.push(decode_cbor(bytes, cursor)?); } Ok(CborValue::Array(values)) }, 5 => { let len = usize::try_from(length(cursor)?).map_err(|_| KnoloError::InvalidPack("V5 map length overflow".into()))?; let mut values = Vec::with_capacity(len); for _ in 0..len { let key = match decode_cbor(bytes, cursor)? { CborValue::Text(value) => value, _ => return Err(KnoloError::InvalidPack("V5 map key is not text".into())) }; if values.iter().any(|(name, _): &(String, CborValue)| name == &key) { return Err(KnoloError::InvalidPack("duplicate V5 map key".into())); } values.push((key, decode_cbor(bytes, cursor)?)); } Ok(CborValue::Map(values)) }, 7 if ai == 20 => Ok(CborValue::Bool(false)), 7 if ai == 21 => Ok(CborValue::Bool(true)), 7 if ai == 22 => Ok(CborValue::Null), _ => Err(KnoloError::InvalidPack("unsupported V5 CBOR type".into())) }
+
+    match major {
+        0 => Ok(CborValue::UInt(length(cursor)?)),
+        1 => {
+            let value = length(cursor)?;
+            if value > i64::MAX as u64 {
+                return Err(KnoloError::InvalidPack("V5 negative integer overflow".into()));
+            }
+            Ok(CborValue::NInt(-1 - value as i64))
+        }
+        2 => {
+            let len = usize::try_from(length(cursor)?)
+                .map_err(|_| KnoloError::InvalidPack("V5 bytes length overflow".into()))?;
+            Ok(CborValue::Bytes(read_slice(bytes, cursor, len)?.to_vec()))
+        }
+        3 => {
+            let len = usize::try_from(length(cursor)?)
+                .map_err(|_| KnoloError::InvalidPack("V5 text length overflow".into()))?;
+            let value = std::str::from_utf8(read_slice(bytes, cursor, len)?)
+                .map_err(|_| KnoloError::InvalidPack("V5 text is not UTF-8".into()))?;
+            Ok(CborValue::Text(value.to_string()))
+        }
+        4 => {
+            if depth > V5_MAX_CBOR_DEPTH {
+                return Err(KnoloError::InvalidPack(
+                    "V5 CBOR nesting exceeds the limit".into(),
+                ));
+            }
+            let len = usize::try_from(length(cursor)?)
+                .map_err(|_| KnoloError::InvalidPack("V5 array length overflow".into()))?;
+
+            let remaining = bytes.len().saturating_sub(*cursor);
+            if len > remaining {
+                return Err(KnoloError::InvalidPack(
+                    "V5 array count exceeds remaining input".into(),
+                ));
+            }
+
+            let mut values = Vec::new();
+            for _ in 0..len {
+                values.try_reserve(1).map_err(|_| {
+                    KnoloError::InvalidPack("V5 array allocation failed".into())
+                })?;
+                values.push(decode_cbor(bytes, cursor, depth + 1)?);
+            }
+            Ok(CborValue::Array(values))
+        }
+        5 => {
+            if depth > V5_MAX_CBOR_DEPTH {
+                return Err(KnoloError::InvalidPack(
+                    "V5 CBOR nesting exceeds the limit".into(),
+                ));
+            }
+            let len = usize::try_from(length(cursor)?)
+                .map_err(|_| KnoloError::InvalidPack("V5 map length overflow".into()))?;
+
+            let remaining = bytes.len().saturating_sub(*cursor);
+            if len > remaining / 2 {
+                return Err(KnoloError::InvalidPack(
+                    "V5 map count exceeds remaining input".into(),
+                ));
+            }
+
+            let mut values: Vec<(String, CborValue)> = Vec::new();
+            for _ in 0..len {
+                let key = match decode_cbor(bytes, cursor, depth + 1)? {
+                    CborValue::Text(value) => value,
+                    _ => return Err(KnoloError::InvalidPack("V5 map key is not text".into())),
+                };
+
+                if values.iter().any(|(name, _)| name == &key) {
+                    return Err(KnoloError::InvalidPack("duplicate V5 map key".into()));
+                }
+
+                let value = decode_cbor(bytes, cursor, depth + 1)?;
+
+                values.try_reserve(1).map_err(|_| {
+                    KnoloError::InvalidPack("V5 map allocation failed".into())
+                })?;
+
+                values.push((key, value));
+            }
+            Ok(CborValue::Map(values))
+        }
+        7 if ai == 20 => Ok(CborValue::Bool(false)),
+        7 if ai == 21 => Ok(CborValue::Bool(true)),
+        7 if ai == 22 => Ok(CborValue::Null),
+        _ => Err(KnoloError::InvalidPack("unsupported V5 CBOR type".into())),
+    }
 }
 fn read_cbor_length(bytes: &[u8], cursor: &mut usize, ai: u8) -> Result<u64, KnoloError> { match ai { 0..=23 => Ok(ai as u64), 24 => Ok(read_slice(bytes, cursor, 1)?[0] as u64), 25 => Ok(u16::from_be_bytes(read_slice(bytes, cursor, 2)?.try_into().unwrap()) as u64), 26 => Ok(u32::from_be_bytes(read_slice(bytes, cursor, 4)?.try_into().unwrap()) as u64), 27 => Ok(u64::from_be_bytes(read_slice(bytes, cursor, 8)?.try_into().unwrap())), _ => Err(KnoloError::InvalidPack("indefinite V5 CBOR is not allowed".into())) } }
 
-fn encode_cbor(value: &CborValue) -> Vec<u8> { let mut out = Vec::new(); encode_cbor_into(value, &mut out); out }
-fn encode_cbor_into(value: &CborValue, out: &mut Vec<u8>) { match value { CborValue::Null => out.push(0xf6), CborValue::Bool(false) => out.push(0xf4), CborValue::Bool(true) => out.push(0xf5), CborValue::UInt(value) => encode_cbor_length(0, *value, out), CborValue::NInt(value) => encode_cbor_length(1, (-1 - *value) as u64, out), CborValue::Bytes(value) => { encode_cbor_length(2, value.len() as u64, out); out.extend_from_slice(value); }, CborValue::Text(value) => { encode_cbor_length(3, value.len() as u64, out); out.extend_from_slice(value.as_bytes()); }, CborValue::Array(values) => { encode_cbor_length(4, values.len() as u64, out); for value in values { encode_cbor_into(value, out); } }, CborValue::Map(values) => { let mut sorted = values.iter().collect::<Vec<_>>(); sorted.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes())); encode_cbor_length(5, sorted.len() as u64, out); for (key, value) in sorted { encode_cbor_into(&CborValue::Text(key.clone()), out); encode_cbor_into(value, out); } } } }
+fn encode_cbor(value: &CborValue) -> Vec<u8> {
+    encode_cbor_checked(value).expect("V5 CBOR nesting exceeds the limit")
+}
+fn encode_cbor_checked(value: &CborValue) -> Result<Vec<u8>, KnoloError> {
+    let mut out = Vec::new();
+    encode_cbor_into(value, &mut out, 1)?;
+    Ok(out)
+}
+fn encode_cbor_into(value: &CborValue, out: &mut Vec<u8>, depth: u32) -> Result<(), KnoloError> {
+    if matches!(value, CborValue::Array(_) | CborValue::Map(_)) && depth > V5_MAX_CBOR_DEPTH {
+        return Err(KnoloError::InvalidPack("V5 CBOR nesting exceeds the limit".into()));
+    }
+    match value {
+        CborValue::Null => out.push(0xf6),
+        CborValue::Bool(false) => out.push(0xf4),
+        CborValue::Bool(true) => out.push(0xf5),
+        CborValue::UInt(value) => encode_cbor_length(0, *value, out),
+        CborValue::NInt(value) => encode_cbor_length(1, (-1 - *value) as u64, out),
+        CborValue::Bytes(value) => {
+            encode_cbor_length(2, value.len() as u64, out);
+            out.extend_from_slice(value);
+        }
+        CborValue::Text(value) => {
+            encode_cbor_length(3, value.len() as u64, out);
+            out.extend_from_slice(value.as_bytes());
+        }
+        CborValue::Array(values) => {
+            encode_cbor_length(4, values.len() as u64, out);
+            for value in values {
+                encode_cbor_into(value, out, depth + 1)?;
+            }
+        }
+        CborValue::Map(values) => {
+            let mut sorted = values.iter().collect::<Vec<_>>();
+            sorted.sort_by(|left, right| left.0.as_bytes().cmp(right.0.as_bytes()));
+            encode_cbor_length(5, sorted.len() as u64, out);
+            for (key, value) in sorted {
+                encode_cbor_into(&CborValue::Text(key.clone()), out, depth + 1)?;
+                encode_cbor_into(value, out, depth + 1)?;
+            }
+        }
+    }
+    Ok(())
+}
 fn encode_cbor_length(major: u8, value: u64, out: &mut Vec<u8>) { if value < 24 { out.push((major << 5) | value as u8); } else if value <= u8::MAX as u64 { out.extend_from_slice(&[(major << 5) | 24, value as u8]); } else if value <= u16::MAX as u64 { out.push((major << 5) | 25); out.extend_from_slice(&(value as u16).to_be_bytes()); } else if value <= u32::MAX as u64 { out.push((major << 5) | 26); out.extend_from_slice(&(value as u32).to_be_bytes()); } else { out.push((major << 5) | 27); out.extend_from_slice(&value.to_be_bytes()); } }
 
 fn digest_domain(domain: &str, payload: &[u8]) -> String { let mut input = format!("knolo:{domain}:v1\0").into_bytes(); input.extend_from_slice(payload); digest_from_raw(&sha256(&input)) }
@@ -2035,4 +2178,120 @@ pub(crate) fn sha256(input: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
     for chunk in data.chunks_exact(64) { let mut w = [0u32; 64]; for i in 0..16 { w[i] = u32::from_be_bytes(chunk[i*4..i*4+4].try_into().unwrap()); } for i in 16..64 { let s0 = w[i-15].rotate_right(7) ^ w[i-15].rotate_right(18) ^ (w[i-15] >> 3); let s1 = w[i-2].rotate_right(17) ^ w[i-2].rotate_right(19) ^ (w[i-2] >> 10); w[i] = w[i-16].wrapping_add(s0).wrapping_add(w[i-7]).wrapping_add(s1); } let mut a=h[0]; let mut b=h[1]; let mut c=h[2]; let mut d=h[3]; let mut e=h[4]; let mut f=h[5]; let mut g=h[6]; let mut hh=h[7]; for i in 0..64 { let s1=e.rotate_right(6)^e.rotate_right(11)^e.rotate_right(25); let ch=(e&f)^((!e)&g); let t1=hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]); let s0=a.rotate_right(2)^a.rotate_right(13)^a.rotate_right(22); let maj=(a&b)^(a&c)^(b&c); let t2=s0.wrapping_add(maj); hh=g; g=f; f=e; e=d.wrapping_add(t1); d=c; c=b; b=a; a=t1.wrapping_add(t2); } h[0]=h[0].wrapping_add(a); h[1]=h[1].wrapping_add(b); h[2]=h[2].wrapping_add(c); h[3]=h[3].wrapping_add(d); h[4]=h[4].wrapping_add(e); h[5]=h[5].wrapping_add(f); h[6]=h[6].wrapping_add(g); h[7]=h[7].wrapping_add(hh); }
     let mut out = [0u8; 32]; for (i, value) in h.iter().enumerate() { out[i*4..i*4+4].copy_from_slice(&value.to_be_bytes()); } out
+}
+
+#[cfg(test)]
+mod cbor_decoder_security_tests {
+    use super::*;
+
+    fn image_with_commit_payload(commit_payload: &[u8]) -> Vec<u8> {
+        let empty_payload = encode_cbor(&CborValue::Array(vec![]));
+
+        let object_segment = encode_v5_segment(1, &empty_payload);
+        let event_segment = encode_v5_segment(2, &empty_payload);
+        let commit_segment = encode_v5_segment(3, commit_payload);
+
+        let commit_offset =
+            V5_DATA_START + object_segment.len() + event_segment.len();
+
+        let mut image = vec![0u8; commit_offset + commit_segment.len()];
+
+        image[0..8].copy_from_slice(KNOWLEDGE_IMAGE_V5_MAGIC);
+        image[8..10].copy_from_slice(&5u16.to_le_bytes());
+        image[12..14].copy_from_slice(&(V5_SUPERBLOCK_SIZE as u16).to_le_bytes());
+
+        let object_start = V5_DATA_START;
+        let event_start = object_start + object_segment.len();
+
+        image[object_start..event_start].copy_from_slice(&object_segment);
+        image[event_start..commit_offset].copy_from_slice(&event_segment);
+        image[commit_offset..].copy_from_slice(&commit_segment);
+
+        let commit_digest = digest_domain("commit", commit_payload);
+        let state = digest_domain("state", &digest_raw(&commit_digest));
+
+        let superblock = encode_v5_superblock(
+            1,
+            commit_offset,
+            commit_segment.len(),
+            &commit_digest,
+            &state,
+        );
+
+        image[V5_HEADER_SIZE..V5_HEADER_SIZE + V5_SUPERBLOCK_SIZE]
+            .copy_from_slice(&superblock);
+
+        image
+    }
+
+    fn assert_rejected_without_panic(payload: &[u8], label: &str) {
+        let image = image_with_commit_payload(payload);
+
+        let outcome = std::panic::catch_unwind(|| {
+            mount_knowledge_image(&image)
+        });
+
+        assert!(
+            outcome.is_ok(),
+            "{label}: mount_knowledge_image panicked"
+        );
+
+        assert!(
+            outcome.unwrap().is_err(),
+            "{label}: malformed CBOR was unexpectedly accepted"
+        );
+    }
+
+    #[test]
+    fn rejects_array_with_untrusted_maximum_length_without_panicking() {
+        let mut payload = vec![0x9b];
+        payload.extend_from_slice(&u64::MAX.to_be_bytes());
+        assert_rejected_without_panic(&payload, "CBOR array");
+    }
+
+    #[test]
+    fn rejects_map_with_untrusted_maximum_length_without_panicking() {
+        let mut payload = vec![0xbb];
+        payload.extend_from_slice(&u64::MAX.to_be_bytes());
+        assert_rejected_without_panic(&payload, "CBOR map");
+    }
+
+    fn nested_arrays(depth: usize) -> Vec<u8> {
+        let mut payload = vec![0x81; depth];
+        payload.push(0xf6);
+        payload
+    }
+
+    fn nested_maps(depth: usize) -> Vec<u8> {
+        let mut payload = Vec::new();
+        for _ in 0..depth {
+            payload.extend_from_slice(&[0xa1, 0x61, b'a']);
+        }
+        payload.push(0xf6);
+        payload
+    }
+
+    fn assert_nesting_limit(result: Result<CborValue, KnoloError>) {
+        match result {
+            Err(KnoloError::InvalidPack(message))
+                if message == "V5 CBOR nesting exceeds the limit" => {}
+            other => panic!("expected the nesting limit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn accepts_cbor_nesting_at_the_limit() {
+        let depth = V5_MAX_CBOR_DEPTH as usize;
+        let arrays = decode_cbor_exact(&nested_arrays(depth)).expect("arrays at the limit");
+        encode_cbor_checked(&arrays).expect("encode arrays at the limit");
+        let maps = decode_cbor_exact(&nested_maps(depth)).expect("maps at the limit");
+        encode_cbor_checked(&maps).expect("encode maps at the limit");
+    }
+
+    #[test]
+    fn rejects_cbor_nesting_past_the_limit() {
+        let depth = V5_MAX_CBOR_DEPTH as usize + 1;
+        assert_nesting_limit(decode_cbor_exact(&nested_arrays(depth)));
+        assert_nesting_limit(decode_cbor_exact(&nested_maps(depth)));
+    }
 }

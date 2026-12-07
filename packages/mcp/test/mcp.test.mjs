@@ -8,7 +8,9 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
+  unlink,
   utimes,
   writeFile,
 } from 'node:fs/promises';
@@ -276,6 +278,45 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
   }
 });
 
+test('search excerpts and subsequent pages preserve leading U+FEFF', async () => {
+  const firstPage = '\uFEFFAnnual refunds: ';
+  const secondPage = '\uFEFF30 days.';
+  const bytes = encoder.encode(firstPage + secondPage);
+  const pageBytes = encoder.encode(firstPage).length;
+  const { config, root } = await fixture({
+    maxExcerptBytes: pageBytes,
+    objects: [{ kind: 'chunk', bytes, meta: { namespace: 'support' } }],
+  });
+  const { client } = await connected(config);
+  try {
+    const search = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.notEqual(search.isError, true);
+    assert.equal(search.structuredContent.hits.length, 1);
+    const [hit] = search.structuredContent.hits;
+    const next = await call(client, 'knolo_get', {
+      imageId: hit.imageId,
+      objectId: hit.objectId,
+      stateRoot: hit.stateRoot,
+      start: hit.end,
+    });
+    assert.notEqual(next.isError, true);
+    const page = next.structuredContent;
+    assert.deepEqual(
+      [
+        [hit.start, hit.end, hit.excerpt],
+        [page.start, page.end, page.content],
+      ],
+      [
+        [0, pageBytes, firstPage],
+        [pageBytes, bytes.length, secondPage],
+      ]
+    );
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('startup fails closed on pin and policy mismatches', async () => {
   const wrongHash = await fixture({
     sha256: 'a'.repeat(64),
@@ -425,6 +466,54 @@ test('an unwritable audit directory returns no hits', async () => {
   }
 });
 
+test('audit retention removes the oldest receipt and it no longer verifies', async () => {
+  const { root, config } = await fixture({ maxAuditRecords: 2 });
+  const { client, service } = await connected(config);
+  const auditDir = path.join(root, 'audit');
+  const receiptIds = [];
+  try {
+    for (let index = 0; index < 3; index += 1) {
+      const search = await call(client, 'knolo_search', { query: 'refunds' });
+      assert.notEqual(search.isError, true);
+      const receiptId = search.structuredContent.receipts[0].receiptId;
+      receiptIds.push(receiptId);
+      await stampFile(
+        path.join(auditDir, `${receiptId}.json`),
+        (index - 3) * 60_000
+      );
+    }
+    const kept = (await readdir(auditDir)).filter((name) =>
+      name.endsWith('.json')
+    );
+    assert.deepEqual(
+      kept.sort(),
+      receiptIds
+        .slice(1)
+        .map((id) => `${id}.json`)
+        .sort()
+    );
+    await assert.rejects(
+      () => service.verifyReceipt(receiptIds[0]),
+      (error) => error instanceof KnoloPluginError && error.code === 'NOT_FOUND'
+    );
+    await service.verifyReceipt(receiptIds[2]);
+  } finally {
+    await client.close();
+  }
+
+  const tiny = await fixture({ maxAuditBytes: 16 });
+  const tinyClient = await connected(tiny.config);
+  try {
+    const failed = await call(tinyClient.client, 'knolo_search', {
+      query: 'refunds',
+    });
+    assert.match(textOf(failed), /^AUDIT_UNAVAILABLE: /);
+    assert.equal(failed.structuredContent, undefined);
+  } finally {
+    await tinyClient.client.close();
+  }
+});
+
 test('stdio stdout is only JSON-RPC and bad config exits first', async () => {
   const { config } = await fixture();
   const configPath = path.join(path.dirname(config.auditDir), 'mcp.json');
@@ -508,6 +597,20 @@ test('stdio stdout is only JSON-RPC and bad config exits first', async () => {
   assert.notEqual(karFailed.code, 0);
   assert.match(karFailed.stderr, /IMAGE_INVALID/);
   assert.match(karFailed.stderr, /SHA-256/);
+});
+
+test('an unlisted agentId exits before stdio starts', async () => {
+  const { root, config } = await fixture({ agents: ['other'] });
+  const configPath = path.join(root, 'unlisted-agent.json');
+  await writeFile(configPath, `${JSON.stringify(config)}\n`);
+  const failed = await runUntilExit([binPath, '--config', configPath]);
+  assert.equal(failed.stdout, '');
+  assert.notEqual(failed.code, 0);
+  assert.match(failed.stderr, /IMAGE_INVALID/);
+  assert.match(
+    failed.stderr,
+    /agentId mcp is not listed in any mount's agents array/
+  );
 });
 
 test('pinned graphs add read-only KAR and Cortex tools', async () => {
@@ -715,6 +818,50 @@ test('pinned graphs add read-only KAR and Cortex tools', async () => {
     });
     assert.equal(cortexTamper.structuredContent.ok, false);
     assert.ok(cortexTamper.structuredContent.receiptId);
+
+    // A bound graph puts knowledgeRoot in the trace image identity, even
+    // when the mode runs no KAR evaluation. The pinned graph must be used.
+    const boundSession = await createCortexSession({
+      image: support.image.bytes,
+      graph: support.graph,
+    });
+    const bound = await askCortex(boundSession, {
+      question: support.proposition,
+      mode: 'find_relevant',
+    });
+    assert.equal(bound.karEvaluations, undefined);
+    assert.equal(typeof bound.image.knowledgeRoot, 'string');
+    const boundVerdict = await call(client, 'knolo_cortex_verify', {
+      mountId: 'support',
+      answer: bound,
+    });
+    assert.equal(
+      boundVerdict.structuredContent.ok,
+      true,
+      JSON.stringify(boundVerdict.structuredContent)
+    );
+    assert.equal(
+      boundVerdict.structuredContent.traceRoot,
+      bound.receipt.traceRoot
+    );
+
+    // A trace without a graph still verifies on a mount that pins one.
+    const unboundSession = await createCortexSession({
+      image: support.image.bytes,
+    });
+    const unbound = await askCortex(unboundSession, {
+      question: support.proposition,
+      mode: 'find_relevant',
+    });
+    const unboundVerdict = await call(client, 'knolo_cortex_verify', {
+      mountId: 'support',
+      answer: unbound,
+    });
+    assert.equal(
+      unboundVerdict.structuredContent.ok,
+      true,
+      JSON.stringify(unboundVerdict.structuredContent)
+    );
 
     const before = (await readdir(path.join(root, 'audit'))).filter((name) =>
       name.startsWith('er_')
@@ -1040,6 +1187,32 @@ test('an invalid config fails that call and the next matching call is served', a
   }
 });
 
+test('a config file saved with a UTF-8 byte order mark is served', async () => {
+  const { config, root } = await fixture();
+  const configPath = path.join(root, 'knolo-mcp-bom.json');
+  await writeFile(configPath, `﻿${JSON.stringify(config, null, 2)}\r\n`);
+  const opened = await openKnoloMcp(configPath);
+  const client = new Client({ name: 'knolo-mcp-test', version: '0.0.0' });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await Promise.all([
+    client.connect(clientTransport),
+    opened.server.connect(serverTransport),
+  ]);
+  try {
+    const search = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(search.isError, true);
+    assert.match(
+      search.structuredContent.hits[0].excerpt,
+      /Annual enterprise refunds/
+    );
+  } finally {
+    await client.close();
+  }
+});
+
 test('a service created without a config path keeps the startup image', async () => {
   const { config, imagePath } = await fixture();
   const { client } = await connected(config);
@@ -1202,6 +1375,192 @@ test('a refreshed graph keeps the startup agent id', async () => {
     assert.notEqual(search.isError, true, textOf(search));
   } finally {
     await client.close();
+  }
+});
+
+test('a changed or deleted policy file fails closed until restored', async () => {
+  const { config, root, policyPath, image } = await fixture();
+  const { client } = await serveFile(config, root);
+  try {
+    const first = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(first.isError, true, textOf(first));
+    assert.match(
+      first.structuredContent.hits[0].excerpt,
+      /Annual enterprise refunds/
+    );
+    const objectId = first.structuredContent.hits[0].objectId;
+
+    await writeFile(
+      policyPath,
+      JSON.stringify({
+        version: 1,
+        default: 'deny',
+        rules: [
+          {
+            effect: 'allow',
+            action: 'query',
+            principal: 'mcp:other',
+            kind: 'chunk',
+          },
+        ],
+      })
+    );
+    await stampFile(policyPath, 5_000);
+
+    const mismatched = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.equal(mismatched.isError, true);
+    assert.match(
+      textOf(mismatched),
+      /^IMAGE_INVALID: Policy for image support-policy is invalid:/
+    );
+    assert.equal(mismatched.structuredContent, undefined);
+    assert.doesNotMatch(textOf(mismatched), /Annual enterprise refunds/);
+
+    const got = await call(client, 'knolo_get', {
+      imageId: 'support-policy',
+      objectId,
+      stateRoot: image.stateRoot,
+    });
+    assert.equal(got.isError, true);
+    assert.match(textOf(got), /^IMAGE_INVALID: /);
+
+    await unlink(policyPath);
+    const missing = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.equal(missing.isError, true);
+    assert.match(
+      textOf(missing),
+      /^IMAGE_INVALID: Policy for image support-policy is invalid:/
+    );
+    assert.equal(missing.structuredContent, undefined);
+
+    await writeFile(policyPath, JSON.stringify(allowPolicy(), null, 2));
+    await stampFile(policyPath, 10_000);
+    const restored = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(restored.isError, true, textOf(restored));
+    assert.match(
+      restored.structuredContent.hits[0].excerpt,
+      /Annual enterprise refunds/
+    );
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed KAR graph reload leaves the previous mounts intact', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-kar-rollback-'));
+  const workspace = await buildKarWorkspace(root, ['support']);
+  const support = workspace.cases[0];
+  const config = {
+    agentId: 'mcp',
+    auditDir: path.join(root, 'audit'),
+    mounts: workspace.mounts,
+  };
+  const { client, configPath } = await serveFile(config, root);
+  try {
+    const first = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.notEqual(first.isError, true, textOf(first));
+    assert.match(
+      first.structuredContent.hits[0].excerpt,
+      /The customer may cancel\./
+    );
+    assert.equal(
+      first.structuredContent.hits[0].stateRoot,
+      support.image.stateRoot
+    );
+    const karBefore = await call(client, 'knolo_kar_evaluate', {
+      mountId: 'support',
+      proposition: support.proposition,
+      plan: support.plan,
+    });
+    assert.notEqual(karBefore.isError, true, textOf(karBefore));
+    assert.equal(karBefore.structuredContent.status, 'SATISFIED');
+
+    const v2 = imageWith(['Quarterly hardware rebates are posted on Fridays.']);
+    const v2Path = path.join(root, 'v2.v5');
+    const v2GraphPath = path.join(root, 'v2.kar.json');
+    await writeFile(v2Path, v2.bytes);
+    await writeFile(v2GraphPath, '{}\n');
+
+    const backupPath = path.join(root, 'knolo-mcp.backup.json');
+    await rename(configPath, backupPath);
+    const v2Config = {
+      ...config,
+      mounts: [
+        {
+          ...workspace.mounts[0],
+          path: v2Path,
+          sha256: hash(v2.bytes),
+          stateRoot: v2.stateRoot,
+          kar: {
+            graphPath: v2GraphPath,
+            graphSha256: 'f'.repeat(64),
+          },
+        },
+      ],
+    };
+    await writeFile(configPath, `${JSON.stringify(v2Config)}\n`);
+    await stampFile(configPath, 5_000);
+
+    const failed = await call(client, 'knolo_search', {
+      query: 'hardware rebates',
+    });
+    assert.equal(failed.isError, true);
+    assert.match(
+      textOf(failed),
+      /^IMAGE_INVALID: KAR graph for support does not match its SHA-256 pin\./
+    );
+    assert.equal(failed.structuredContent, undefined);
+
+    await rename(backupPath, configPath);
+
+    const rolledBack = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.notEqual(rolledBack.isError, true, textOf(rolledBack));
+    assert.equal(rolledBack.structuredContent.hits.length, 1);
+    assert.match(
+      rolledBack.structuredContent.hits[0].excerpt,
+      /The customer may cancel\./
+    );
+    assert.equal(
+      rolledBack.structuredContent.hits[0].stateRoot,
+      support.image.stateRoot
+    );
+
+    const absent = await call(client, 'knolo_search', {
+      query: 'hardware rebates',
+    });
+    assert.notEqual(absent.isError, true, textOf(absent));
+    assert.equal(absent.structuredContent.hits.length, 0);
+
+    const verified = await call(client, 'knolo_verify', {});
+    assert.notEqual(verified.isError, true, textOf(verified));
+    assert.equal(
+      verified.structuredContent.results[0].stateRoot,
+      support.image.stateRoot
+    );
+
+    const karAfter = await call(client, 'knolo_kar_evaluate', {
+      mountId: 'support',
+      proposition: support.proposition,
+      plan: support.plan,
+    });
+    assert.notEqual(karAfter.isError, true, textOf(karAfter));
+    assert.equal(karAfter.structuredContent.status, 'SATISFIED');
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
   }
 });
 
@@ -2056,6 +2415,107 @@ test('a reloaded config uses the new grokHome for freshness', async () => {
   }
 });
 
+test('an absent sibling root stays fresh until a real source changes', async () => {
+  const box = await import('../../box/dist/index.js');
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-home-'));
+  try {
+    const grok = path.join(home, 'grok');
+    const topicDir = path.join(grok, 'memory-v2', 'topics');
+    await mkdir(topicDir, { recursive: true });
+    const note = path.join(topicDir, 'note.md');
+    await writeFile(note, 'BOX_SIBLING_PHRASE\n');
+    const output = path.join(home, 'out');
+    const boxConfig = {
+      output,
+      grokHome: grok,
+      agents: ['box'],
+      autoRebuild: false,
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [] },
+        memory: {
+          roots: [
+            path.join(grok, 'memory-v2'),
+            path.join(grok, 'missing-memory'),
+          ],
+        },
+        transcripts: { roots: [] },
+      },
+    };
+    await box.buildBox(boxConfig, new Date('2026-11-04T00:00:00.000Z'));
+    const raw = JSON.parse(
+      await readFile(path.join(output, 'knolo-mcp.json'), 'utf8')
+    );
+    const { client } = await serveFile(raw, output);
+    try {
+      const status = await call(client, 'knolo_status', {});
+      assert.notEqual(status.isError, true, textOf(status));
+      const mount = status.structuredContent.mounts.find(
+        (item) => item.imageId === 'memory'
+      );
+      assert.equal(mount.builtAt, '2026-11-04T00:00:00.000Z');
+      assert.equal(mount.stale, false);
+      const verified = await call(client, 'knolo_verify', {});
+      assert.notEqual(verified.isError, true, textOf(verified));
+      const result = verified.structuredContent.results.find(
+        (item) => item.imageId === 'memory'
+      );
+      assert.equal(result.valid, true);
+      assert.equal(result.builtAt, '2026-11-04T00:00:00.000Z');
+      assert.equal(result.stale, false);
+
+      await writeFile(note, 'BOX_SIBLING_PHRASE changed.\n');
+      const changed = await call(client, 'knolo_status', {});
+      assert.notEqual(changed.isError, true, textOf(changed));
+      const drifted = changed.structuredContent.mounts.find(
+        (item) => item.imageId === 'memory'
+      );
+      assert.equal(drifted.stale, true);
+      assert.equal(drifted.builtAt, '2026-11-04T00:00:00.000Z');
+      const rechecked = await call(client, 'knolo_verify', {});
+      assert.notEqual(rechecked.isError, true, textOf(rechecked));
+      const recheckedResult = rechecked.structuredContent.results.find(
+        (item) => item.imageId === 'memory'
+      );
+      assert.equal(recheckedResult.stale, true);
+      assert.equal(recheckedResult.builtAt, '2026-11-04T00:00:00.000Z');
+    } finally {
+      await client.close();
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('concurrent calls share one running rebuild hook', async () => {
+  const { config, root } = await fixture();
+  const marker = path.join(root, 'ran.txt');
+  const script = path.join(root, 'slow.mjs');
+  await writeFile(
+    script,
+    `import { appendFile } from 'node:fs/promises';\nawait appendFile(${JSON.stringify(marker)}, 'ran\\n');\nawait new Promise((resolve) => setTimeout(resolve, 400));\n`
+  );
+  config.autoRebuild = { command: process.execPath, args: [script] };
+  const { client } = await serveFile(config, root);
+  try {
+    const results = await Promise.all([
+      call(client, 'knolo_search', { query: 'enterprise refunds', limit: 1 }),
+      call(client, 'knolo_search', { query: 'monthly plans', limit: 1 }),
+      call(client, 'knolo_status', {}),
+    ]);
+    for (const result of results) {
+      assert.notEqual(result.isError, true, textOf(result));
+    }
+    assert.equal(await readFile(marker, 'utf8'), 'ran\n');
+    const later = await call(client, 'knolo_status', {});
+    assert.notEqual(later.isError, true, textOf(later));
+    assert.equal(await readFile(marker, 'utf8'), 'ran\nran\n');
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('search and status run a configured rebuild hook', async () => {
   const { config, root } = await fixture();
   const marker = path.join(root, 'ran.txt');
@@ -2096,6 +2556,91 @@ test('search and status run a configured rebuild hook', async () => {
     assert.equal(await readFile(marker, 'utf8'), 'ran\nran\n');
   } finally {
     await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The hook spawns a copy of itself and both hang, the way npm run or npx
+// leave a child behind. A timeout has to kill the whole tree.
+test(
+  'a hung rebuild hook and the processes it started are killed at its timeout',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const { config, root } = await fixture();
+    const script = path.join(root, 'hang.mjs');
+    const pidFile = (role) => path.join(root, `${role}.pid`);
+    await writeFile(
+      script,
+      `import { spawn } from 'node:child_process';\nimport { writeFileSync } from 'node:fs';\nconst role = process.argv[2] ?? 'hook';\nwriteFileSync(${JSON.stringify(root)} + '/' + role + '.pid', String(process.pid));\nif (role === 'hook') spawn(process.execPath, [process.argv[1], 'grandchild'], { stdio: 'ignore' });\nsetInterval(() => {}, 1000);\n`
+    );
+    config.autoRebuild = {
+      command: process.execPath,
+      args: [script],
+      timeoutMs: 1000,
+    };
+    const { client } = await serveFile(config, root);
+    const pids = [];
+    try {
+      const started = Date.now();
+      const search = await call(client, 'knolo_search', {
+        query: 'enterprise refunds',
+        limit: 1,
+      });
+      assert.notEqual(search.isError, true, textOf(search));
+      assert.match(
+        search.structuredContent.hits[0].excerpt,
+        /Annual enterprise refunds/
+      );
+      assert.ok(Date.now() - started < 8000, 'search waited past the timeout');
+      for (const role of ['hook', 'grandchild']) {
+        pids.push(Number(await readFile(pidFile(role), 'utf8')));
+      }
+      const deadline = Date.now() + 5000;
+      while (pids.some(processAlive) && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      assert.equal(processAlive(pids[0]), false, 'the hook is still running');
+      assert.equal(processAlive(pids[1]), false, 'its child is still running');
+    } finally {
+      for (const pid of pids)
+        if (processAlive(pid)) process.kill(pid, 'SIGKILL');
+      await client.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+);
+
+test('rebuild hook timeoutMs is a bounded positive integer', async () => {
+  const { config, root } = await fixture();
+  try {
+    for (const timeoutMs of [0, 1.5, 600_001]) {
+      assert.throws(
+        () =>
+          mcp.parseKnoloMcpConfig({
+            ...config,
+            autoRebuild: { command: 'node', args: ['x.mjs'], timeoutMs },
+          }),
+        (error) =>
+          error instanceof KnoloPluginError &&
+          error.code === 'IMAGE_INVALID' &&
+          /autoRebuild\.timeoutMs/.test(error.message)
+      );
+    }
+    const parsed = mcp.parseKnoloMcpConfig({
+      ...config,
+      autoRebuild: { command: 'node', args: ['x.mjs'], timeoutMs: 600_000 },
+    });
+    assert.equal(parsed.autoRebuild.timeoutMs, 600_000);
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

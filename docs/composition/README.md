@@ -59,6 +59,8 @@ knolo attest verify composition/attestation.json --content-only
 
 Hub `attested: true` is a listing flag. It is not an attestation root. See [Hub](hub.md).
 
+A host walkthrough that cites one open pack from another is in [Cite a derived pack](../guides/compose-packs.md).
+
 ## Limits
 
 Slice A is local and offline. There is no merged evidence graph, no composed `SATISFIED`, no Merkle inclusion proof, and no zero-knowledge disclosure. A bounded excerpt commits object id and kind for at most 64 objects. Nesting stops at 8 composition records. Cycles fail closed.
