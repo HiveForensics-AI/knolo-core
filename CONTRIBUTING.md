@@ -6,13 +6,17 @@ request.
 
 ## Prerequisites
 
-- **Node.js 20 or newer** and npm. Most packages need `>=20`. A few need
-  newer versions: `@knolo/ai-sdk` needs `>=22` and `@knolo/mastra` needs
-  `>=22.13.0`. Using Node 22 covers every workspace.
+- **Node.js 20 or newer** and npm. Most packages need `>=20`.
+  `@knolo/ai-sdk` and `@knolo/openai-agents` need `>=22`,
+  `@knolo/n8n-nodes-knolo` needs `>=22.12`, and `@knolo/mastra` needs
+  `>=22.13.0`. `@knolo/openclaw` needs `>=24.16.0`, so Node 22 does not
+  cover that workspace.
 - **Rust (stable)**, only if you change `packages/core-rust`,
   `packages/icp-canister` or `packages/zed-extension`. CI uses the stable
   toolchain.
-- **Python 3.12**, only if you change `packages/core-python`.
+- **Python 3.10 through 3.13**, only if you change `packages/core-python`.
+  `.github/workflows/python-ci.yml` runs that matrix. The Python jobs in
+  `.github/workflows/ci.yml` use 3.12.
 
 ## Getting started
 
