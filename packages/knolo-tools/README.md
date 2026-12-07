@@ -45,4 +45,4 @@ its config has an empty `kite` object. The caller argument is the same
 host-supplied identity. A verdict describes the contract, not real-world
 truth. `BOUND_EXCEEDED` returns no certificate.
 A clean install resolves that range to the published 0.1.0 package, because
-`0.2.2` does not satisfy it. `@knolo/tools@0.2.2` is published. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools.
+`0.2.3` does not satisfy it. This tree stamps `@knolo/tools@0.2.3`. `@knolo/tools@0.2.2` stays published. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools.
