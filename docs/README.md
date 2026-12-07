@@ -127,6 +127,11 @@ operational guides for Knolo.
   published `@knolo/mcp@0.2.4` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
   were met.
+- [AgentScope](integrations/agentscope.md) — a Python smoke that calls
+  published `@knolo/mcp@0.2.4` over stdio through AgentScope `MCPClient`.
+  Knolo does not call a model. A search returns a query receipt.
+  `SATISFIED` means evidence requirements were met. The client is closed
+  at the end.
 - [Agno](integrations/agno.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.4` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
@@ -167,6 +172,14 @@ operational guides for Knolo.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
+- [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
+  The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
+  command. One process is shared by every chat. A missing config fails closed.
+- [Open WebUI](integrations/open-webui.md) — mcpo in front of the stdio
+  server. Open WebUI adds the bridge as an OpenAPI tool server. The Knolo
+  process does not listen on a port. `@knolo/mcp@0.2.4` is the published
+  command. Bind mcpo to localhost and set an API key. A missing config fails
+  closed.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. The config and the pinned image must be readable inside the sandbox.

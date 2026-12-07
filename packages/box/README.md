@@ -64,6 +64,12 @@ It watches every scope root recursively. After file events stop for `--debounce`
 
 Each attempt prints one JSON line on stdout: `at`, `ok`, `scopes`, and `reason` when it failed. Logs go to stderr. The attempt is also written to `auto-rebuild.json`, so `knolo-box status` shows it as `lastAutoRebuild` when `autoRebuild` is on, and a hook inside the 2 second interval does not rebuild the same change again. A failed rebuild, such as a private-key header in kept text, leaves the previous images and pins in place and the watch keeps running. The next clean edit rebuilds. `SIGINT` or `SIGTERM` stops the watch with exit code 0.
 
+`knolo-box verify` checks every pinned image against `pins.json` and writes nothing. It never rebuilds, even when `autoRebuild` is on, so a failed check leaves the files as they were. It prints `ok`, `strict`, and each scope's `stateRoot`, `builtAt`, `pinMatches`, and `stale`, plus a `reason` when the check fails. It exits 1 when no image is pinned or when any image does not match its pin. Stale sources still exit 0, because the pinned image is intact. `--strict` also exits 1 when any scope is stale. A host schedule or CI step can run it after a copy or a mount:
+
+```bash
+knolo-box verify --strict || echo "box image changed or out of date"
+```
+
 A user crontab can still refresh the images:
 
 ```cron

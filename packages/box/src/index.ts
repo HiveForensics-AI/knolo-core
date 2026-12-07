@@ -13,11 +13,14 @@ export {
   ensureFresh,
   mcpConfig,
   rebuildChanged,
+  verifyBox,
   type BoxAutoRebuild,
   type BoxRebuild,
   type BoxPin,
   type BoxPins,
   type BoxScopeStatus,
+  type BoxVerifyReport,
+  type BoxVerifyScope,
 } from './build.js';
 export { chatFileTooLarge, SESSION_COUNT_CAP, turnTooLarge } from './limits.js';
 export {

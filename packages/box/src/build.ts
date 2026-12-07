@@ -190,6 +190,83 @@ export async function boxStatus(
   return scopes;
 }
 
+export type BoxVerifyScope = {
+  id: BoxScopeName;
+  stateRoot: string;
+  builtAt: string;
+  pinMatches: boolean;
+  stale: boolean;
+};
+
+export type BoxVerifyReport = {
+  ok: boolean;
+  strict: boolean;
+  scopes: BoxVerifyScope[];
+  reason?: string;
+};
+
+/**
+ * Checks every pinned image against `pins.json` without writing anything.
+ * Unlike `boxStatus`, it never triggers an auto-rebuild, so a failed check
+ * leaves the files exactly as they were for inspection.
+ */
+export async function verifyBox(
+  config: BoxConfig,
+  options: { strict?: boolean } = {}
+): Promise<BoxVerifyReport> {
+  const strict = options.strict === true;
+  const pins = await readPins(config.output);
+  const scopes: BoxVerifyScope[] = [];
+  for (const name of SCOPE_NAMES) {
+    const pin = pins.scopes[name];
+    if (!pin) continue;
+    const digest = await readScopeDigest(
+      config,
+      name,
+      pin,
+      pins.emptyDigests?.[name]
+    );
+    scopes.push({
+      id: name,
+      stateRoot: pin.stateRoot,
+      builtAt: pin.builtAt,
+      pinMatches: await pinMatches(config.output, name, pin),
+      stale: digest.stale,
+    });
+  }
+  if (scopes.length === 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: 'No pinned images. Run knolo-box build first.',
+    };
+  }
+  const mismatched = scopes.filter((scope) => !scope.pinMatches);
+  if (mismatched.length > 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: `Image does not match its pin: ${mismatched
+        .map((scope) => scope.id)
+        .join(', ')}.`,
+    };
+  }
+  const stale = scopes.filter((scope) => scope.stale);
+  if (strict && stale.length > 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: `Sources changed since the last build: ${stale
+        .map((scope) => scope.id)
+        .join(', ')}.`,
+    };
+  }
+  return { ok: true, strict, scopes };
+}
+
 export async function ensureFresh(
   config: BoxConfig,
   now = new Date()
