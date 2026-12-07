@@ -175,6 +175,11 @@ operational guides for Knolo.
 - [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. One process is shared by every chat. A missing config fails closed.
+- [Open WebUI](integrations/open-webui.md) — mcpo in front of the stdio
+  server. Open WebUI adds the bridge as an OpenAPI tool server. The Knolo
+  process does not listen on a port. `@knolo/mcp@0.2.4` is the published
+  command. Bind mcpo to localhost and set an API key. A missing config fails
+  closed.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. The config and the pinned image must be readable inside the sandbox.

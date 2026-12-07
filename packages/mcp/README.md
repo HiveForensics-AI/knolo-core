@@ -503,6 +503,14 @@ Docker needs `npx` in the API container and in-container absolute paths for
 the image and the config. A missing or relative path fails closed. The
 server does not listen on a port.
 
+Open WebUI does not start this stdio server. [mcpo](https://github.com/open-webui/mcpo)
+0.0.22 does, and Open WebUI adds that bridge as an OpenAPI tool server.
+The sample is [`examples/open-webui`](../../examples/open-webui/README.md).
+It runs `npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json` behind
+`mcpo --host 127.0.0.1` with an API key. `@knolo/mcp` does not listen on a
+port. Docker needs in-container absolute paths for the image and the config.
+A missing or relative path fails closed.
+
 LobeHub can install this server from
 [`lhm.plugin.json`](../../lhm.plugin.json). The command is
 `npx -y @knolo/mcp@0.2.4 --config ${KNOLO_MCP_CONFIG}`.
