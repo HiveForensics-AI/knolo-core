@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+const { buildBox, verifyBox } = await import('../dist/index.js');
+const { main } = await import('../dist/cli.js');
+
+async function setup({ autoRebuild } = {}) {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-verify-'));
+  const grok = path.join(home, 'grok');
+  const topicDir = path.join(grok, 'memory-v2', 'topics');
+  await mkdir(topicDir, { recursive: true });
+  const notePath = path.join(topicDir, 'note.md');
+  await writeFile(notePath, 'BOX_VERIFY_PHRASE stays pinned.\n');
+  const config = {
+    output: path.join(home, 'out'),
+    grokHome: grok,
+    agents: ['box'],
+    ...(autoRebuild ? { autoRebuild: true } : {}),
+    scopes: {
+      files: { roots: [] },
+      skills: { roots: [] },
+      memory: { roots: [path.join(grok, 'memory-v2')] },
+      transcripts: { roots: [] },
+    },
+  };
+  const configPath = path.join(home, 'box.config.json');
+  await writeFile(configPath, JSON.stringify(config));
+  return { home, config, configPath, notePath };
+}
+
+async function quietMain(argv) {
+  const log = console.log;
+  const error = console.error;
+  const out = [];
+  console.log = (line) => out.push(String(line));
+  console.error = () => {};
+  try {
+    const code = await main(argv, {});
+    return { code, report: out.length ? JSON.parse(out.join('\n')) : null };
+  } finally {
+    console.log = log;
+    console.error = error;
+  }
+}
+
+test('verify passes when every image matches its pin', async () => {
+  const { home, config, configPath } = await setup();
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const report = await verifyBox(config);
+    assert.equal(report.ok, true);
+    assert.equal(report.strict, false);
+    assert.equal(report.scopes.length, 1);
+    assert.equal(report.scopes[0].id, 'memory');
+    assert.equal(report.scopes[0].pinMatches, true);
+    assert.equal(report.scopes[0].stale, false);
+    assert.equal(report.scopes[0].builtAt, '2026-12-03T00:00:00.000Z');
+
+    const cli = await quietMain(['verify', '--config', configPath]);
+    assert.equal(cli.code, 0);
+    assert.equal(cli.report.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify fails and names the scope when an image is changed', async () => {
+  const { home, config, configPath } = await setup();
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const imagePath = path.join(config.output, 'memory.v5');
+    const bytes = await readFile(imagePath);
+    bytes[Math.min(32, bytes.length - 1)] ^= 0xff;
+    await writeFile(imagePath, bytes);
+
+    const report = await verifyBox(config);
+    assert.equal(report.ok, false);
+    assert.equal(report.scopes[0].pinMatches, false);
+    assert.match(report.reason, /memory/);
+
+    const cli = await quietMain(['verify', '--config', configPath]);
+    assert.equal(cli.code, 1);
+    assert.equal(cli.report.ok, false);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify fails when nothing has been built', async () => {
+  const { home, config, configPath } = await setup();
+  try {
+    const report = await verifyBox(config);
+    assert.equal(report.ok, false);
+    assert.deepEqual(report.scopes, []);
+    assert.match(report.reason, /knolo-box build/);
+
+    const cli = await quietMain(['verify', '--config', configPath]);
+    assert.equal(cli.code, 1);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('stale sources pass by default and fail with --strict', async () => {
+  const { home, config, configPath, notePath } = await setup();
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    await writeFile(notePath, 'BOX_VERIFY_PHRASE changed after build.\n');
+
+    const relaxed = await verifyBox(config);
+    assert.equal(relaxed.ok, true);
+    assert.equal(relaxed.scopes[0].pinMatches, true);
+    assert.equal(relaxed.scopes[0].stale, true);
+
+    const strict = await verifyBox(config, { strict: true });
+    assert.equal(strict.ok, false);
+    assert.equal(strict.strict, true);
+    assert.match(strict.reason, /memory/);
+
+    assert.equal((await quietMain(['verify', '--config', configPath])).code, 0);
+    assert.equal(
+      (await quietMain(['verify', '--strict', '--config', configPath])).code,
+      1
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify never triggers an auto-rebuild', async () => {
+  const { home, config, notePath } = await setup({ autoRebuild: true });
+  try {
+    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const pinsPath = path.join(config.output, 'pins.json');
+    const pinsBefore = await readFile(pinsPath, 'utf8');
+    await writeFile(notePath, 'BOX_VERIFY_PHRASE changed after build.\n');
+
+    const report = await verifyBox(config);
+    assert.equal(report.scopes[0].stale, true);
+    assert.equal(await readFile(pinsPath, 'utf8'), pinsBefore);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
