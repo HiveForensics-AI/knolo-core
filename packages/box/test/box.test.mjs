@@ -2363,3 +2363,79 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('a secret added to an unpinned scope is detected as blocked on rebuild', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const topicDir = path.join(grok, 'memory-v2', 'topics');
+    const filesDir = path.join(home, 'notes');
+    await mkdir(topicDir, { recursive: true });
+    await mkdir(filesDir, { recursive: true });
+    await writeFile(path.join(topicDir, 'keep.md'), 'UNPINNED_SECRET_KEEP\n');
+
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      autoRebuild: true,
+      scopes: {
+        files: { roots: [filesDir] },
+        skills: { roots: [] },
+        memory: { roots: [path.join(grok, 'memory-v2')] },
+        transcripts: { roots: [] },
+      },
+    };
+
+    const initialPins = await buildBox(
+      config,
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+    assert.equal(initialPins.scopes.files, undefined);
+    assert.ok(initialPins.scopes.memory);
+    const beforeMemory = await readFile(path.join(config.output, 'memory.v5'));
+
+    await writeFile(
+      path.join(filesDir, 'leak.md'),
+      '-----BEGIN PRIVATE KEY-----\nnot-a-real-key\n'
+    );
+
+    const digest = await box.digestScopeSources({
+      scope: 'files',
+      roots: [filesDir],
+      grokHome: grok,
+    });
+    assert.deepEqual(digest, {
+      sourceDigest: null,
+      missingRoot: false,
+      blocked: true,
+    });
+
+    const rebuild = await box.rebuildChanged(
+      config,
+      new Date('2026-11-12T00:01:00.000Z')
+    );
+    assert.ok(rebuild);
+    assert.equal(rebuild.ok, false);
+    assert.deepEqual(rebuild.scopes, ['files']);
+    assert.match(rebuild.reason, /No new image was written/);
+    assert.deepEqual(
+      await readFile(path.join(config.output, 'memory.v5')),
+      beforeMemory
+    );
+
+    const status = await boxStatus(
+      config,
+      new Date('2026-11-12T00:01:05.000Z')
+    );
+    assert.equal(status.length, 1);
+    assert.equal(status[0].id, 'memory');
+    assert.equal(status[0].lastAutoRebuild?.ok, false);
+    assert.match(
+      status[0].lastAutoRebuild?.reason ?? '',
+      /No new image was written/
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
