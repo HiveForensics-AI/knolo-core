@@ -199,7 +199,28 @@ export async function ensureFresh(
   if (previous && withinAutoRebuildInterval(previous, now)) {
     return previous;
   }
-  if (!(await sourcesChanged(config))) return previous;
+  const result = await rebuildChanged(config, now);
+  if (!result) return previous;
+  return result.reason
+    ? { at: result.at, ok: result.ok, reason: result.reason }
+    : { at: result.at, ok: result.ok };
+}
+
+export type BoxRebuild = BoxAutoRebuild & { scopes: BoxScopeName[] };
+
+/**
+ * Rebuild when at least one scope's source fingerprint differs from its pin.
+ * Returns null and writes nothing when every scope is fresh. Otherwise it
+ * records the attempt in `auto-rebuild.json`, so `knolo-box status` reports
+ * it as `lastAutoRebuild`, and returns the scopes that had changed. A failed
+ * build leaves the previous images and pins in place.
+ */
+export async function rebuildChanged(
+  config: BoxConfig,
+  now = new Date()
+): Promise<BoxRebuild | null> {
+  const scopes = await changedScopes(config);
+  if (scopes.length === 0) return null;
   const at = now.toISOString();
   await writeAutoRebuild(config.output, {
     version: 1,
@@ -210,7 +231,7 @@ export async function ensureFresh(
   try {
     await buildBox(config, now);
     await writeAutoRebuild(config.output, { version: 1, at, ok: true });
-    return { at, ok: true };
+    return { at, ok: true, scopes };
   } catch (error) {
     const reason = rebuildReason(error);
     await writeAutoRebuild(config.output, {
@@ -219,7 +240,7 @@ export async function ensureFresh(
       ok: false,
       reason,
     });
-    return { at, ok: false, reason };
+    return { at, ok: false, reason, scopes };
   }
 }
 
@@ -451,8 +472,9 @@ async function readScopeDigest(
   }
 }
 
-async function sourcesChanged(config: BoxConfig): Promise<boolean> {
+async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
   const pins = await readPins(config.output);
+  const changed: BoxScopeName[] = [];
   for (const name of SCOPE_NAMES) {
     const digest = await readScopeDigest(
       config,
@@ -460,9 +482,9 @@ async function sourcesChanged(config: BoxConfig): Promise<boolean> {
       pins.scopes[name],
       pins.emptyDigests?.[name]
     );
-    if (digest.blocked || digest.stale) return true;
+    if (digest.blocked || digest.stale) changed.push(name);
   }
-  return false;
+  return changed;
 }
 
 type StoredAutoRebuild = {
