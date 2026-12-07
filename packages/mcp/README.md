@@ -93,6 +93,9 @@ same server. The
 [Dify example](../../docs/integrations/dify.md), and the
 [CrewAI example](../../docs/integrations/crewai.md) use the same
 server. The
+[AgentScope example](../../docs/integrations/agentscope.md) starts a
+stateful stdio client, registers it on a Toolkit, and runs one search
+and one verify. The client is closed at the end. The
 [Vercel AI SDK example](../../docs/integrations/ai-sdk.md) calls the same
 service through `@knolo/ai-sdk`. `@knolo/ai-sdk@0.1.1` is published. The
 [Mastra example](../../docs/integrations/mastra.md) calls the same service
