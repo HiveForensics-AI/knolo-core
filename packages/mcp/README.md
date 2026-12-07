@@ -491,6 +491,15 @@ at `/app/server/storage`. Mount the Knowledge Image and `knolo-mcp.json`
 into the container, and use those in-container absolute paths. A missing or
 relative path fails closed. The server does not listen on a port.
 
+LibreChat loads this server from `mcpServers.knolo` in `librechat.yaml`.
+The sample is
+[`examples/librechat/librechat.yaml`](../../examples/librechat/librechat.yaml).
+It runs `npx -y @knolo/mcp@0.2.4` with `KNOLO_MCP_CONFIG` set to an absolute
+path. A LibreChat stdio server starts once and is shared by every user.
+Docker needs `npx` in the API container and in-container absolute paths for
+the image and the config. A missing or relative path fails closed. The
+server does not listen on a port.
+
 LobeHub can install this server from
 [`lhm.plugin.json`](../../lhm.plugin.json). The command is
 `npx -y @knolo/mcp@0.2.4 --config ${KNOLO_MCP_CONFIG}`.
