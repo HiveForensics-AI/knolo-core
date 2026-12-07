@@ -219,7 +219,7 @@ the V5 Knowledge Image: deterministic images, verification, migration,
 bounded runtime features, diagnostics, and a read-only Studio management
 snapshot remain. 6.1.0 adds offline composition and attestation. 6.2.0 adds
 Knolo Cortex. Published `@knolo/core` is `6.2.5`. This tree's core package
-file is `6.2.5`. `@knolo/tools` `0.2.2`
+file is `6.2.5`. `@knolo/tools` `0.2.3`
 depends on `@knolo/core` `^6.2.3`. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools. This tree's `@knolo/mcp` is `0.2.4`.
 npm `latest` for MCP is `0.2.4`. `@knolo/mcp@0.2.3` has no KITE tools. This tree's
 `@knolo/cli` package file is `6.2.11` and depends on `@knolo/core` `^6.2.3` and `@knolo/exchange` `^0.1.1`.
