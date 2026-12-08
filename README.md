@@ -462,6 +462,7 @@ Knolo is open source under Apache-2.0, built under Hive Forensics AI Inc. Corp R
 Sponsor through GitHub Sponsors: https://github.com/sponsors/HiveForensics-AI
 
 Tiers:
+
 - Supporter, $5 a month
 - Backer, $25 a month: your name in this README
 - Company, $250 a month: your logo on knolo.dev and in this README
