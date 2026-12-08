@@ -209,6 +209,28 @@ knolo add acme/refund-policy@1.2.0
 knolo ask "what is the refund window?" --model llama3.2
 ```
 
+`knolo search` reads the pack list with this rule. `knolo skill list` and
+`knolo skill search` use the same rule for skills. Skill search filters the
+combined catalog on this machine and does not send the query.
+
+Reads GET /api/v1/packs one page at a time. Each request sends limit=100
+and the same filters. When the response includes nextCursor, the next
+request sends that value as cursor. The command stops when nextCursor is
+absent, null, or empty. A registry that omits nextCursor returns that
+single response. At most 100 pages are read. A longer catalog exits with
+an error and does not print a partial list. A 400 invalid_cursor does the
+same. Retry the command. A cursor is only valid with the same filters and
+sort as the request that produced it.
+
+Reads GET /api/v1/skills one page at a time. Each request sends limit=100
+and the same filters. When the response includes nextCursor, the next
+request sends that value as cursor. The command stops when nextCursor is
+absent, null, or empty. A registry that omits nextCursor returns that
+single response. At most 100 pages are read. A longer catalog exits with
+an error and does not print a partial list. A 400 invalid_cursor does the
+same. Retry the command. A cursor is only valid with the same filters and
+sort as the request that produced it.
+
 `knolo ask` grounds that model in Hub excerpts. The model is the engine you
 already run: Ollama by default at `http://127.0.0.1:11434/v1`, or any
 OpenAI-compatible endpoint in `KNOLO_MODEL_BASE_URL` (a cloud gateway such as

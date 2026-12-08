@@ -103,6 +103,18 @@ knolo ask "how does rust ownership work" --category coding --category math --evi
 knolo ask "what changed overnight" --all --model llama3.2
 ```
 
+`knolo search` reads the pack list with this rule. `knolo search --json`
+prints the combined `packs` and omits `nextCursor`.
+
+Reads GET /api/v1/packs one page at a time. Each request sends limit=100
+and the same filters. When the response includes nextCursor, the next
+request sends that value as cursor. The command stops when nextCursor is
+absent, null, or empty. A registry that omits nextCursor returns that
+single response. At most 100 pages are read. A longer catalog exits with
+an error and does not print a partial list. A 400 invalid_cursor does the
+same. Retry the command. A cursor is only valid with the same filters and
+sort as the request that produced it.
+
 `knolo ask` posts the question to `POST /api/v1/knowledge/query`, checks each
 excerpt sha256, and sends the verified excerpts and skill instructions to an
 OpenAI-compatible chat endpoint. The default is Ollama at
@@ -245,9 +257,22 @@ install runs one `knolo-box build`. A root written as `~/...` or
 default `~/.grok` skill folders. A folder outside those roots is still
 written, and install prints that it was not indexed. A failed build leaves
 the installed files in place and prints that the install was not indexed.
-`search`, `list`, and `info` read the public skill catalog. `list` prints
-every `publisher/name`. `check` reads a source directory that contains
+`search`, `list`, and `info` read the public skill catalog. `info` reads
+one row. `check` reads a source directory that contains
 `knowledge/`. An installed pack contains `knowledge.v5` instead.
+
+`knolo skill list` and `knolo skill search` read the skill list with this
+rule. Search filters the combined catalog on this machine and does not send
+the query. List prints every `publisher/name` from the pages that were read.
+
+Reads GET /api/v1/skills one page at a time. Each request sends limit=100
+and the same filters. When the response includes nextCursor, the next
+request sends that value as cursor. The command stops when nextCursor is
+absent, null, or empty. A registry that omits nextCursor returns that
+single response. At most 100 pages are read. A longer catalog exits with
+an error and does not print a partial list. A 400 invalid_cursor does the
+same. Retry the command. A cursor is only valid with the same filters and
+sort as the request that produced it.
 
 `knolo setup` runs `knolo-box init --tolerant` and then `knolo-box build`
 when `knolo-box` is on `PATH`. It scans `~/.grok` when that directory
