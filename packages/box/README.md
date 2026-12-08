@@ -70,6 +70,49 @@ Each attempt prints one JSON line on stdout: `at`, `ok`, `scopes`, and `reason` 
 knolo-box verify --strict || echo "box image changed or out of date"
 ```
 
+Manual builds, watcher checks, and automatic rebuilds targeting the same output directory share
+an exclusive `.build.lock` directory. The lock covers reading pins, checking
+freshness and the 2 second cooldown, collecting sources, publishing artifacts,
+and recording the rebuild result. A waiting process rechecks freshness after
+acquiring the lock. Different output directories can build independently.
+Contention waits up to 10 seconds, then fails with `BOX_BUSY` without changing
+artifacts or the rebuild record. The MCP hook still checks the installed pins
+after a failed command. All writers must use a version with this lock.
+Watcher checks retry contention after the configured debounce even with
+`--interval 0`. Shutdown closes watchers and waits for the in-flight check;
+a contended check can take up to the 10 second lock wait to finish.
+
+The lock is removed on normal completion, including a handled build failure.
+Release errors are reported and can leave a lock requiring recovery. If both
+the locked operation throws and release fails, both exceptions and the original
+cause are retained. Published artifacts remain installed if release later fails.
+A killed process or machine interruption leaves it in place. Locks never expire
+automatically: a paused writer must not lose exclusion because a timer elapsed
+or a PID was reused. For recovery, stop every writer and scheduled rebuild for
+that output, and preserve a copy of the output directory. If publication was
+interrupted, restore the `.prev` files over their corresponding live files;
+they are the backups from the interrupted build. Remove leftover `.next` files
+and the empty `.build.lock` directory only while all writers remain stopped.
+Verify image hashes against `pins.json` and the MCP mount pins before serving
+the recovered files. If they cannot be verified, build into a new empty output
+directory and use its generated MCP config. Restart writers after recovery.
+
+The MCP rebuild hook defaults to a 60 second timeout for the whole command,
+including the lock wait and build. If that timeout kills a writer holding the
+lock, subsequent rebuilds report `BOX_BUSY` until recovery. Installed images
+that still match their pins can be served; interrupted publication can instead
+leave a missing file or pin mismatch that readers reject. Allow enough hook
+time for legitimate builds. Before recovering a timed-out writer, stop the MCP
+hosts and scheduled rebuilds and confirm their writer process trees have exited;
+the timeout returning does not itself confirm termination has finished.
+
+Publication replaces several files separately. Readers can encounter a missing
+file or a pin mismatch during publication and must keep failing closed. This
+writer lock does not provide an atomic multi-file reader snapshot or a source
+filesystem snapshot; source edits during a build can require another rebuild.
+The lock assumes a local filesystem with exclusive directory creation. Sharing
+one output between machines or using a network filesystem is unsupported.
+
 A user crontab can still refresh the images:
 
 ```cron

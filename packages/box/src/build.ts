@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
+import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
   digestScopeSources,
@@ -88,7 +89,18 @@ export function boxPolicy(): KnowledgePolicyV1 {
 
 export async function buildBox(
   config: BoxConfig,
-  now = new Date()
+  now?: Date
+): Promise<BoxPins> {
+  return withBuildLock(config.output, () =>
+    buildBoxUnlocked(config, now ?? new Date())
+  );
+}
+
+// Only called while the output lock is held. ensureFresh must keep its checks
+// and rebuild in the same transaction without acquiring the lock twice.
+async function buildBoxUnlocked(
+  config: BoxConfig,
+  now: Date
 ): Promise<BoxPins> {
   const corpora = await collectCorpora(config);
   const previous = await readPins(config.output);
@@ -163,7 +175,7 @@ export async function buildBox(
 
 export async function boxStatus(
   config: BoxConfig,
-  now = new Date()
+  now?: Date
 ): Promise<BoxScopeStatus[]> {
   const lastAutoRebuild = await ensureFresh(config, now);
   const pins = await readPins(config.output);
@@ -268,14 +280,23 @@ export async function verifyBox(
 
 export async function ensureFresh(
   config: BoxConfig,
-  now = new Date()
+  now?: Date
 ): Promise<BoxAutoRebuild | null> {
   if (config.autoRebuild !== true) return null;
+  return withBuildLock(config.output, () =>
+    ensureFreshUnlocked(config, now ?? new Date())
+  );
+}
+
+async function ensureFreshUnlocked(
+  config: BoxConfig,
+  now: Date
+): Promise<BoxAutoRebuild | null> {
   const previous = await readAutoRebuild(config.output);
   if (previous && withinAutoRebuildInterval(previous, now)) {
     return previous;
   }
-  const result = await rebuildChanged(config, now);
+  const result = await rebuildChangedUnlocked(config, now);
   if (!result) return previous;
   return result.reason
     ? { at: result.at, ok: result.ok, reason: result.reason }
@@ -293,7 +314,17 @@ export type BoxRebuild = BoxAutoRebuild & { scopes: BoxScopeName[] };
  */
 export async function rebuildChanged(
   config: BoxConfig,
-  now = new Date()
+  now?: Date
+): Promise<BoxRebuild | null> {
+  return withBuildLock(config.output, () =>
+    rebuildChangedUnlocked(config, now ?? new Date())
+  );
+}
+
+// Called only by entry points that already hold the output lock.
+async function rebuildChangedUnlocked(
+  config: BoxConfig,
+  now: Date
 ): Promise<BoxRebuild | null> {
   const scopes = await changedScopes(config);
   if (scopes.length === 0) return null;
@@ -305,7 +336,7 @@ export async function rebuildChanged(
     reason: 'rebuild did not finish',
   });
   try {
-    await buildBox(config, now);
+    await buildBoxUnlocked(config, now);
     await writeAutoRebuild(config.output, { version: 1, at, ok: true });
     return { at, ok: true, scopes };
   } catch (error) {

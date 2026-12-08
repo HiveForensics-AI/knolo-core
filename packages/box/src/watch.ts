@@ -86,6 +86,10 @@ export async function watchBox(
           log(
             `check failed: ${error instanceof Error ? error.message : 'unknown error'}`
           );
+          // Keep a contended check pending even when interval polling is off.
+          // schedule() also respects shutdown and the configured debounce.
+          if (error instanceof BoxError && error.code === 'BOX_BUSY')
+            schedule();
         }
       } while (pending && !closed);
     })().finally(() => {
