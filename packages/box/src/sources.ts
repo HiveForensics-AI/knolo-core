@@ -149,6 +149,7 @@ async function collectFiles(
 ): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
   const files: Array<{ abs: string; source: string; root: string }> = [];
+  const seenFiles = new Set<string>();
   for (const root of config.scopes[scope].roots) {
     let realRoot: string;
     try {
@@ -164,6 +165,8 @@ async function collectFiles(
     }
     await walk(realRoot, async (abs) => {
       if (!wantedFile(scope, realRoot, abs)) return;
+      if (seenFiles.has(abs)) return;
+      seenFiles.add(abs);
       const info = await stat(abs);
       if (info.size > FILE_BYTE_CAP) {
         skipped.push({
@@ -285,6 +288,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     root: string;
     updatedAt: string;
   }> = [];
+  const seenSessions = new Set<string>();
   for (const root of config.scopes.transcripts.roots) {
     let realRoot: string;
     try {
@@ -300,9 +304,12 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     }
     await walk(realRoot, async (abs) => {
       if (path.basename(abs) !== 'summary.json') return;
+      const dir = path.dirname(abs);
+      if (seenSessions.has(dir)) return;
+      seenSessions.add(dir);
       const summary = await readSummary(abs);
       found.push({
-        dir: path.dirname(abs),
+        dir,
         root: realRoot,
         updatedAt: summary.updated_at ?? summary.created_at ?? '',
       });
