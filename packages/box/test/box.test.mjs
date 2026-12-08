@@ -2363,3 +2363,40 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('loadBoxConfig derives omitted scope defaults from configured grokHome', async () => {
+  const home = await tempHome();
+  try {
+    const customGrok = path.join(home, 'custom-grok');
+    const customNotes = path.join(home, 'notes');
+    const configPath = path.join(home, 'box.json');
+    await writeFile(
+      configPath,
+      `${JSON.stringify(
+        {
+          grokHome: '~/custom-grok',
+          scopes: {
+            files: { roots: ['~/notes'] },
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    const config = await loadBoxConfig(configPath, {}, home);
+    assert.equal(config.grokHome, path.resolve(customGrok));
+    assert.deepEqual(config.scopes.files.roots, [path.resolve(customNotes)]);
+    assert.deepEqual(config.scopes.skills.roots, [
+      path.join(path.resolve(customGrok), 'skills'),
+      path.join(path.resolve(customGrok), 'bundled', 'skills'),
+    ]);
+    assert.deepEqual(config.scopes.memory.roots, [
+      path.join(path.resolve(customGrok), 'memory-v2'),
+    ]);
+    assert.deepEqual(config.scopes.transcripts.roots, [
+      path.join(path.resolve(customGrok), 'sessions'),
+    ]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
