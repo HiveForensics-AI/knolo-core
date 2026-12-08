@@ -34,6 +34,7 @@ import {
 } from './registry/commands.mjs';
 import { runHubAsk } from './registry/ask.mjs';
 import { runHubOutdated } from './registry/outdated.mjs';
+import { describeRegistryListPages } from './registry/pages.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -277,8 +278,10 @@ function printCommandHelp(command) {
     add: 'Usage: knolo add <name> <path> | <publisher>/<slug>[@<version>] [--out <path>] [--force] [--json] [--registry <url>]',
     mount:
       'Usage: knolo mount add <publisher/slug@version | sha256:hex> --config <knolo-mcp.json> --policy <policy.json> [--path <image>] [--id <id>] [--agent <id>] [--audit-dir <dir>]\n       knolo mount list --config <knolo-mcp.json>\n       knolo mount remove <id> --config <knolo-mcp.json>\n\nAdds one mount beside the mounts already in the config. A digest is read from --path or the local cache and does not contact a registry. A missing publisher/slug@version runs knolo add. Bytes that do not match the pin are not written. The principal is one the policy allows for query and read. A box image uses box:reader. The image is not rebuilt.',
-    search:
-      'Usage: knolo search <query> [--format V4|V5] [--license <id>] [--official] [--agents] [--research] [--json] [--registry <url>]',
+    search: `Usage: knolo search <query> [--format V4|V5] [--license <id>] [--official] [--agents] [--research] [--json] [--registry <url>]
+
+${describeRegistryListPages('packs')}
+--json prints the combined packs and omits nextCursor.`,
     ask: 'Usage: knolo ask "<question>" [--category <id>] [--all] [--model <name>] [--base-url <url>] [--limit <n>] [--evidence] [--hub <url>]\n\nPosts the question to Hub and sends the verified excerpts and skill instructions to an OpenAI-compatible chat endpoint. The default base URL is http://127.0.0.1:11434/v1 (Ollama). Set KNOLO_MODEL_BASE_URL and KNOLO_MODEL for another engine, including a cloud gateway such as https://api.x.ai/v1. KNOLO_MODEL_API_KEY is sent only to that endpoint.\nPass --category one or more times, or pass --all to search the entire hub. With neither, ask exits before the network call. --evidence prints skills first, then excerpts, and does not call a model. A plan limit does not call a model. --hub is the same registry override as --registry.',
     info: 'Usage: knolo info <publisher>/<slug> [--json] [--registry <url>]',
     outdated:
@@ -382,7 +385,9 @@ SATISFIED means the evidence requirements were met.
 publish sends the pack to https://hub.knolo.dev unless --hub names a
 local directory. install checks the pin before it writes. It writes into
 --dir, or into ~/.knolo/skills when --dir is omitted. A pin mismatch
-writes nothing. list prints every publisher/name from the public catalog.
+writes nothing. ${describeRegistryListPages('skills')}
+Search filters the combined catalog on this machine and does not send the query.
+List prints every publisher/name from the pages that were read.
 The hub stores packs and does not answer questions.`,
     persona: `Usage: knolo persona <init|build|verify|eval>
 

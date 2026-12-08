@@ -26,6 +26,7 @@ import {
 import { normalizeCategories } from './categories.mjs';
 import { RegistryError } from './errors.mjs';
 import { getJson, postJson, putBytes } from './http.mjs';
+import { collectRegistryList } from './pages.mjs';
 import {
   cachePath,
   stageLockfileUpdate,
@@ -58,21 +59,28 @@ export async function runHubSearch(
 ) {
   const { query, flags } = parseSearchArgs(args);
   const registry = resolveRegistryUrl({ value: flags.registry, env });
-  const url = registryApiUrl(registry, ['packs'], {
-    q: query,
-    format: flags.format,
-    license: flags.license,
-    official: flags.official ? 'true' : undefined,
-    agents: flags.agents ? 'true' : undefined,
-    research: flags.research ? 'true' : undefined,
+  const collected = await collectRegistryList({
+    registry,
+    segments: ['packs'],
+    itemKey: 'packs',
+    fetchImpl,
+    searchParams: {
+      q: query,
+      format: flags.format,
+      license: flags.license,
+      official: flags.official ? 'true' : undefined,
+      agents: flags.agents ? 'true' : undefined,
+      research: flags.research ? 'true' : undefined,
+    },
   });
-  const body = await getJson(url, { fetchImpl });
+  const body = { ...collected.firstBody, packs: collected.items };
+  delete body.nextCursor;
   validatePacksResponse(body);
 
   if (flags.json) print(JSON.stringify(body, null, 2));
   else print(renderSearchTable(body.packs));
 
-  return { registry, url: String(url), body };
+  return { registry, url: collected.url, body };
 }
 
 export async function runHubInfo(

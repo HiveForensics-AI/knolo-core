@@ -799,7 +799,8 @@ test('skill search and info read the public catalog without a token', async () =
       : undefined;
     calls.push({ url: String(url), auth: auth?.[1] });
     const href = String(url);
-    if (href.endsWith('/api/v1/skills')) {
+    const parsed = new URL(href);
+    if (parsed.pathname === '/api/v1/skills') {
       return json(200, {
         skills: [
           {
@@ -859,7 +860,12 @@ test('skill search and info read the public catalog without a token', async () =
   assert.equal(found.skills[0].archiveSha256, undefined);
   assert.match(lines.join('\n'), /acme\/refund-policy/);
   assert.equal(calls[0].auth, undefined);
-  assert.match(calls[0].url, /^https:\/\/hub\.example\.test\/api\/v1\/skills$/);
+  const firstCatalog = new URL(calls[0].url);
+  assert.equal(firstCatalog.origin, 'https://hub.example.test');
+  assert.equal(firstCatalog.pathname, '/api/v1/skills');
+  assert.equal(firstCatalog.searchParams.get('limit'), '100');
+  assert.equal(firstCatalog.searchParams.get('cursor'), null);
+  assert.equal(firstCatalog.searchParams.get('q'), null);
 
   const none = [];
   const empty = await searchSkills('not-in-catalog', {

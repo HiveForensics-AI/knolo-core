@@ -56,7 +56,9 @@ GitHub sign-in is for the hub dashboard. The dashboard mints a `kno_…` token. 
 
 ## Sharing
 
-Browse knowledge packs at `/explore` and with `knolo search` / `knolo info`. Browse skill packs at `/skills`, or with `knolo skill search`, `knolo skill list`, and `knolo skill info`. Skill search and skill list read `GET /api/v1/skills`. Search filters on this machine. List prints every `publisher/name`. The list has no `q` parameter. Skill info reads one detail row. None of these commands send a token.
+Browse knowledge packs at `/explore` and with `knolo search` / `knolo info`. Browse skill packs at `/skills`, or with `knolo skill search`, `knolo skill list`, and `knolo skill info`. Skill search and skill list follow this rule. Search filters the combined catalog on this machine and does not send the query. The list has no `q` parameter. List prints every `publisher/name` from the pages that were read. Skill info reads one detail row. None of these commands send a token.
+
+Reads GET /api/v1/skills one page at a time. Each request sends limit=100 and the same filters. When the response includes nextCursor, the next request sends that value as cursor. The command stops when nextCursor is absent, null, or empty. A registry that omits nextCursor returns that single response. At most 100 pages are read. A longer catalog exits with an error and does not print a partial list. A 400 invalid_cursor does the same. Retry the command. A cursor is only valid with the same filters and sort as the request that produced it.
 
 A skill catalog row carries the name (`publisher/name`), description, publisher, skill SHA-256, and policy SHA-256. When the pack includes an image, it also carries the image SHA-256 and state root. The detail response adds the archive SHA-256, the Blob URL, and the size. The list omits the archive URL. The hub does not search the image.
 
@@ -103,7 +105,7 @@ File these only when asked. The acceptance notes are the scope. Do not start a b
 
 1. **`knolo setup`.** Implemented. The contract is in [Install](#install).
 2. **Public skill install.** Implemented. `knolo skill install <publisher>/<name>` resolves the registry with `resolveRegistryUrl` and does not call `loadCredentials()`.
-3. **`knolo skill search` and `knolo skill info`.** Implemented. Search reads `GET /api/v1/skills` and filters on this machine. Info reads one detail row.
+3. **`knolo skill search` and `knolo skill info`.** Implemented. Search reads `GET /api/v1/skills`, follows `nextCursor`, and filters on this machine. Info reads one detail row.
 4. **Skill install `@version` and `knolo-skills.lock.json`.** Wait for hub item 6. `--force` replaces a directory only when the downloaded pin matches. A mismatch writes nothing.
 5. **Box npm release.** This tree stamps `@knolo/box@0.1.2`. The plugin command is `npx -y @knolo/box@0.1.2 mcp`. `@knolo/box@0.1.1` remains the previous published release.
 
