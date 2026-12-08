@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const box = await import('../dist/index.js');
+const { main } = await import('../dist/cli.js');
+const { mountKnowledgeImageV5 } = await import('@knolo/core');
+const { boxStatus, buildBox, loadBoxConfig, watchBox, watchRoots } = box;
+
+const binPath = fileURLToPath(new URL('../bin/knolo-box.mjs', import.meta.url));
+
+async function tempHome() {
+  return mkdtemp(path.join(os.tmpdir(), 'knolo-box-watch-'));
+}
+
+async function memoryBox(home, extra = {}) {
+  const grok = path.join(home, 'grok');
+  const memory = path.join(grok, 'memory-v2');
+  const topic = path.join(memory, 'topics', 'note.md');
+  await mkdir(path.dirname(topic), { recursive: true });
+  await writeFile(topic, 'WATCH_PHRASE original line.\n');
+  const configPath = path.join(home, 'box.json');
+  await writeFile(
+    configPath,
+    `${JSON.stringify({
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [] },
+        memory: { roots: [memory] },
+        transcripts: { roots: [] },
+      },
+      ...extra,
+    })}\n`
+  );
+  const config = await loadBoxConfig(configPath, {}, home);
+  return { grok, memory, topic, configPath, config };
+}
+
+async function imageText(output, scope) {
+  const image = mountKnowledgeImageV5(
+    await readFile(path.join(output, `${scope}.v5`))
+  );
+  return image.objects
+    .map((object) => Buffer.from(object.bytes).toString('utf8'))
+    .join('\n');
+}
+
+async function waitFor(predicate, label, timeoutMs = 8_000) {
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    if (await predicate()) return;
+    await delay(25);
+  }
+  assert.fail(`timed out waiting for ${label}`);
+}
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function startWatch(config, options = {}) {
+  const controller = new AbortController();
+  const events = [];
+  const logs = [];
+  const done = watchBox(config, {
+    debounceMs: 100,
+    intervalMs: 0,
+    ...options,
+    signal: controller.signal,
+    onRebuild: (event) => events.push(event),
+    onLog: (line) => logs.push(line),
+  });
+  return {
+    events,
+    logs,
+    async stop() {
+      controller.abort();
+      await done;
+    },
+  };
+}
+
+test('watch rebuilds a changed scope once after a burst of writes', async () => {
+  const home = await tempHome();
+  const { topic, config } = await memoryBox(home);
+  await buildBox(config, new Date('2026-12-01T00:00:00.000Z'));
+  const before = JSON.parse(
+    await readFile(path.join(config.output, 'pins.json'), 'utf8')
+  );
+  const watcher = startWatch(config, { debounceMs: 300 });
+  try {
+    await waitFor(
+      () => watcher.logs.some((line) => line.startsWith('watching 1 of 1')),
+      'watch start'
+    );
+    // Unchanged sources at start: the first check does not rebuild.
+    await delay(150);
+    assert.equal(watcher.events.length, 0);
+
+    for (let index = 0; index < 5; index += 1) {
+      await writeFile(topic, `WATCH_PHRASE edit number ${index}.\n`);
+      await delay(20);
+    }
+    await waitFor(() => watcher.events.length >= 1, 'rebuild');
+    await delay(600);
+    assert.equal(watcher.events.length, 1, 'one rebuild for the burst');
+    const [event] = watcher.events;
+    assert.equal(event.ok, true);
+    assert.deepEqual(event.scopes, ['memory']);
+
+    assert.match(await imageText(config.output, 'memory'), /edit number 4/);
+    const after = JSON.parse(
+      await readFile(path.join(config.output, 'pins.json'), 'utf8')
+    );
+    assert.notEqual(after.scopes.memory.sha256, before.scopes.memory.sha256);
+    const status = await boxStatus(config);
+    assert.equal(status[0].stale, false);
+    assert.equal(status[0].pinMatches, true);
+    const record = JSON.parse(
+      await readFile(path.join(config.output, 'auto-rebuild.json'), 'utf8')
+    );
+    assert.equal(record.ok, true);
+    assert.equal(record.at, event.at);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('watch builds a stale scope at start', async () => {
+  const home = await tempHome();
+  const { topic, config } = await memoryBox(home);
+  await buildBox(config);
+  await writeFile(topic, 'WATCH_PHRASE changed while nothing watched.\n');
+  const watcher = startWatch(config);
+  try {
+    await waitFor(() => watcher.events.length >= 1, 'start rebuild');
+    assert.equal(watcher.events[0].ok, true);
+    assert.match(
+      await imageText(config.output, 'memory'),
+      /changed while nothing watched/
+    );
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a secret keeps the previous image, and the next clean edit recovers', async () => {
+  const home = await tempHome();
+  const { topic, config } = await memoryBox(home);
+  await buildBox(config);
+  const watcher = startWatch(config);
+  try {
+    await waitFor(() => watcher.logs.length >= 1, 'watch start');
+    const beforeImage = await readFile(path.join(config.output, 'memory.v5'));
+    const beforePins = await readFile(
+      path.join(config.output, 'pins.json'),
+      'utf8'
+    );
+    await writeFile(
+      topic,
+      '-----BEGIN PRIVATE KEY-----\nWATCH_PHRASE secret\n'
+    );
+    await waitFor(() => watcher.events.length >= 1, 'failed rebuild');
+    const failed = watcher.events[0];
+    assert.equal(failed.ok, false);
+    assert.deepEqual(failed.scopes, ['memory']);
+    assert.equal(failed.reason.includes('PRIVATE KEY'), false);
+    assert.deepEqual(
+      await readFile(path.join(config.output, 'memory.v5')),
+      beforeImage
+    );
+    assert.equal(
+      await readFile(path.join(config.output, 'pins.json'), 'utf8'),
+      beforePins
+    );
+    assert.ok(
+      watcher.logs.some((line) => line.startsWith('rebuild of memory failed'))
+    );
+
+    await writeFile(topic, 'WATCH_PHRASE recovered line.\n');
+    await waitFor(() => watcher.events.length >= 2, 'recovery');
+    assert.equal(watcher.events[1].ok, true);
+    assert.match(await imageText(config.output, 'memory'), /recovered line/);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('the interval picks up a root created after the watch started', async () => {
+  const home = await tempHome();
+  const { config } = await memoryBox(home);
+  const notes = path.join(home, 'notes');
+  config.scopes.files.roots = [notes];
+  await buildBox(config);
+  const watcher = startWatch(config, { intervalMs: 200 });
+  try {
+    await waitFor(
+      () => watcher.logs.some((line) => line.startsWith('watching 1 of 2')),
+      'watch start'
+    );
+    await mkdir(notes, { recursive: true });
+    await writeFile(path.join(notes, 'plan.md'), 'LATE_ROOT first note.\n');
+    await waitFor(
+      () => watcher.events.some((event) => event.scopes.includes('files')),
+      'files rebuild'
+    );
+    assert.match(await imageText(config.output, 'files'), /LATE_ROOT first/);
+
+    // The root now has a watcher, so an edit rebuilds without the interval.
+    const count = watcher.events.length;
+    await writeFile(path.join(notes, 'plan.md'), 'LATE_ROOT second note.\n');
+    await waitFor(() => watcher.events.length > count, 'second rebuild');
+    assert.match(await imageText(config.output, 'files'), /LATE_ROOT second/);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('writes to an output inside a watched root do not loop', async () => {
+  const home = await tempHome();
+  const { memory, topic, config } = await memoryBox(home);
+  config.output = path.join(memory, '.box-out');
+  await buildBox(config);
+  const watcher = startWatch(config);
+  try {
+    await waitFor(() => watcher.logs.length >= 1, 'watch start');
+    await writeFile(topic, 'WATCH_PHRASE inside output test.\n');
+    await waitFor(() => watcher.events.length >= 1, 'rebuild');
+    await delay(800);
+    assert.equal(watcher.events.length, 1);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('watch roots are resolved, sorted, and listed once', () => {
+  const config = {
+    output: '/tmp/out',
+    grokHome: '/tmp/grok',
+    agents: ['box'],
+    scopes: {
+      files: { roots: ['/tmp/b', '/tmp/a'] },
+      skills: { roots: ['/tmp/a/'] },
+      memory: { roots: [] },
+      transcripts: { roots: ['/tmp/c/../b'] },
+    },
+  };
+  assert.deepEqual(watchRoots(config), ['/tmp/a', '/tmp/b']);
+});
+
+test('watch rejects a bad debounce or interval', async () => {
+  const home = await tempHome();
+  const { configPath, config } = await memoryBox(home);
+  const errors = [];
+  const original = console.error;
+  console.error = (line) => errors.push(String(line));
+  try {
+    assert.equal(
+      await main(
+        ['watch', '--config', configPath, '--debounce', 'soon'],
+        {},
+        home
+      ),
+      1
+    );
+    assert.equal(
+      await main(['watch', '--config', configPath, '--interval'], {}, home),
+      1
+    );
+    assert.equal(
+      await main(
+        ['watch', '--config', configPath, '--interval', '1', '--interval', '2'],
+        {},
+        home
+      ),
+      1
+    );
+  } finally {
+    console.error = original;
+  }
+  assert.match(errors[0], /BOX_CONFIG: --debounce needs a whole number/);
+  assert.match(errors[1], /BOX_CONFIG: --interval needs a whole number/);
+  assert.match(errors[2], /BOX_CONFIG: --interval accepts one value/);
+  await assert.rejects(
+    watchBox(config, { debounceMs: -1 }),
+    /--debounce must be a whole number/
+  );
+  await rm(home, { recursive: true, force: true });
+});
+
+test('the CLI prints one JSON line per rebuild and exits 0 on SIGTERM', async () => {
+  const home = await tempHome();
+  const { topic, configPath, config } = await memoryBox(home);
+  await buildBox(config);
+  const child = spawn(
+    process.execPath,
+    [binPath, 'watch', '--config', configPath, '--debounce', '100'],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  let stdout = '';
+  let stderr = '';
+  child.stdout.on('data', (chunk) => (stdout += chunk));
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  try {
+    await waitFor(() => stderr.includes('knolo-box watch: watching'), 'start');
+    assert.equal(stdout, '');
+    await writeFile(topic, 'WATCH_PHRASE edited from the CLI test.\n');
+    await waitFor(() => stdout.includes('\n'), 'rebuild line');
+    const event = JSON.parse(stdout.trim().split('\n')[0]);
+    assert.equal(event.ok, true);
+    assert.deepEqual(event.scopes, ['memory']);
+    assert.match(stderr, /knolo-box watch: rebuilt memory/);
+    child.kill('SIGTERM');
+    assert.equal(await exited, 0);
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    await rm(home, { recursive: true, force: true });
+  }
+});

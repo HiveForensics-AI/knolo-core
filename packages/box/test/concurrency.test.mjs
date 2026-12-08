@@ -111,14 +111,16 @@ function start(t, spec) {
     ended = true;
     for (const check of waiters) check();
   });
-  function until(events) {
+  function until(events, after = 0) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         waiters.delete(check);
         reject(new Error(`worker did not reach ${events}: ${stderr}`));
       }, 15000);
       function check() {
-        const message = messages.find((item) => events.includes(item.event));
+        const message = messages
+          .slice(after)
+          .find((item) => events.includes(item.event));
         if (!message && !spawnError && !ended) return;
         clearTimeout(timer);
         waiters.delete(check);
@@ -135,6 +137,11 @@ function start(t, spec) {
   return {
     child,
     until,
+    checkpoint: () => messages.length,
+    rebuilds: () =>
+      messages
+        .filter((item) => item.event === 'rebuilt')
+        .map((item) => item.result),
     result: async () => {
       const message = await until(['result']);
       await closed;
@@ -255,6 +262,186 @@ test('publication failure restores the previous generation and releases exclusio
   await consistent(config.output);
   const retry = start(t, { config });
   assert.equal((await retry.result()).error, undefined);
+  await consistent(config.output);
+});
+
+for (const [first, second] of [
+  ['build', 'watch'],
+  ['fresh', 'watch'],
+  ['watch', 'build'],
+  ['watch', 'fresh'],
+  ['watch', 'watch'],
+]) {
+  test(
+    `watcher transaction overlap: ${first} versus ${second}`,
+    { timeout: 25000 },
+    async (t) => {
+      const { config, note } = await fixture(t);
+      await writeFile(note, 'Synthetic watcher overlap.\n');
+      const a = start(t, {
+        config,
+        operation: first,
+        pause: true,
+        traceLock: true,
+      });
+      await a.until(['paused']);
+      const b = start(t, { config, operation: second, traceLock: true });
+      await b.until(['contended', 'rebuilt', 'result']);
+      a.child.send('release');
+      if (first === 'watch') {
+        await a.until(['rebuilt']);
+        a.child.send('stop');
+      }
+      const aResult = await a.result();
+      if (second === 'watch') {
+        await b.until(['released', 'rebuilt']);
+        b.child.send('stop');
+      }
+      const bResult = await b.result();
+      for (const result of [aResult, bResult]) {
+        assert.equal(result.error, undefined);
+        if (result.result && 'ok' in result.result)
+          assert.equal(result.result.ok, true);
+      }
+      for (const result of [...a.rebuilds(), ...b.rebuilds()])
+        assert.equal(result.ok, true);
+      await consistent(config.output);
+      const record = JSON.parse(
+        await readFile(
+          path.join(config.output, 'auto-rebuild.json'),
+          'utf8'
+        ).catch(() => 'null')
+      );
+      if (record) assert.equal(record.ok, true);
+    }
+  );
+}
+
+test(
+  'public rebuildChanged waits and rechecks freshness after another build',
+  { timeout: 20000 },
+  async (t) => {
+    const { config, note } = await fixture(t);
+    await writeFile(note, 'Synthetic direct rebuild.\n');
+    const a = start(t, { config, pause: true });
+    await a.until(['paused']);
+    const b = start(t, { config, operation: 'changed' });
+    await b.until(['contended', 'result']);
+    a.child.send('release');
+    const [ar, br] = await Promise.all([a.result(), b.result()]);
+    await consistent(config.output);
+    assert.equal(ar.error, undefined);
+    assert.equal(br.error, undefined);
+    assert.equal(br.result, null);
+    await assert.rejects(
+      () => readFile(path.join(config.output, 'auto-rebuild.json')),
+      (error) => error.code === 'ENOENT'
+    );
+  }
+);
+
+test('queued rebuildChanged sees source edits after it starts waiting', async (t) => {
+  const { config, note } = await fixture(t);
+  const a = start(t, { config, pause: true });
+  await a.until(['paused']);
+  const b = start(t, { config, operation: 'changed' });
+  await b.until(['contended']);
+  await writeFile(note, 'Edited during the direct rebuild wait.\n');
+  a.child.send('release');
+  assert.equal((await a.result()).error, undefined);
+  const result = (await b.result()).result;
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.scopes, ['files']);
+  const pins = await consistent(config.output);
+  assert.deepEqual(await buildBox(config), pins);
+});
+
+test(
+  'watcher retries BOX_BUSY with its interval disabled',
+  { timeout: 30000 },
+  async (t) => {
+    const { config, note, home } = await fixture(t);
+    await writeFile(note, 'Synthetic lock holder corpus.\n');
+    const otherRoot = path.join(home, 'watch-notes');
+    await mkdir(otherRoot);
+    await writeFile(
+      path.join(otherRoot, 'note.md'),
+      'Synthetic pending watcher corpus.\n'
+    );
+    const other = {
+      ...config,
+      scopes: { ...config.scopes, files: { roots: [otherRoot] } },
+    };
+    const a = start(t, { config, pause: true });
+    await a.until(['paused']);
+    const watcher = start(t, {
+      config: other,
+      operation: 'watch',
+      traceLock: true,
+    });
+    await watcher.until(['contended']);
+    await watcher.until(['busy']);
+    a.child.send('release');
+    assert.equal((await a.result()).error, undefined);
+    assert.equal((await watcher.until(['rebuilt'])).result.ok, true);
+    watcher.child.send('stop');
+    assert.equal((await watcher.result()).error, undefined);
+    await consistent(config.output);
+  }
+);
+
+test(
+  'watcher shutdown during contention reaps the child and leaves its owner alone',
+  { timeout: 25000 },
+  async (t) => {
+    const { config, note } = await fixture(t);
+    await writeFile(note, 'Synthetic shutdown corpus.\n');
+    const a = start(t, { config, pause: true });
+    await a.until(['paused']);
+    const watcher = start(t, { config, operation: 'watch', traceLock: true });
+    await watcher.until(['contended']);
+    watcher.child.send('stop');
+    assert.equal((await watcher.result()).error, undefined);
+    assert.equal(watcher.child.exitCode, 0);
+    assert.deepEqual(watcher.rebuilds(), []);
+    assert.ok((await readdir(config.output)).includes('.build.lock'));
+    a.child.send('release');
+    assert.equal((await a.result()).error, undefined);
+    await consistent(config.output);
+  }
+);
+
+test('failed watcher publication preserves the generation and recovers on a later edit', async (t) => {
+  const { config, note } = await fixture(t);
+  const names = [
+    'policy.json',
+    'files.v5',
+    'pins.json',
+    'knolo-mcp.json',
+    'knolo-mcp-shared.json',
+  ];
+  const before = await Promise.all(
+    names.map((name) => readFile(path.join(config.output, name)))
+  );
+  await writeFile(note, 'Synthetic failing watcher publication.\n');
+  const watcher = start(t, {
+    config,
+    operation: 'watch',
+    fail: true,
+  });
+  assert.equal((await watcher.until(['rebuilt'])).result.ok, false);
+  assert.deepEqual(
+    await Promise.all(
+      names.map((name) => readFile(path.join(config.output, name)))
+    ),
+    before
+  );
+  await consistent(config.output);
+  const cursor = watcher.checkpoint();
+  await writeFile(note, 'Synthetic clean watcher recovery.\n');
+  assert.equal((await watcher.until(['rebuilt'], cursor)).result.ok, true);
+  watcher.child.send('stop');
+  assert.equal((await watcher.result()).error, undefined);
   await consistent(config.output);
 });
 

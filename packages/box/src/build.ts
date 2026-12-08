@@ -11,7 +11,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
-import { BoxError } from './errors.js';
 import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
@@ -202,6 +201,83 @@ export async function boxStatus(
   return scopes;
 }
 
+export type BoxVerifyScope = {
+  id: BoxScopeName;
+  stateRoot: string;
+  builtAt: string;
+  pinMatches: boolean;
+  stale: boolean;
+};
+
+export type BoxVerifyReport = {
+  ok: boolean;
+  strict: boolean;
+  scopes: BoxVerifyScope[];
+  reason?: string;
+};
+
+/**
+ * Checks every pinned image against `pins.json` without writing anything.
+ * Unlike `boxStatus`, it never triggers an auto-rebuild, so a failed check
+ * leaves the files exactly as they were for inspection.
+ */
+export async function verifyBox(
+  config: BoxConfig,
+  options: { strict?: boolean } = {}
+): Promise<BoxVerifyReport> {
+  const strict = options.strict === true;
+  const pins = await readPins(config.output);
+  const scopes: BoxVerifyScope[] = [];
+  for (const name of SCOPE_NAMES) {
+    const pin = pins.scopes[name];
+    if (!pin) continue;
+    const digest = await readScopeDigest(
+      config,
+      name,
+      pin,
+      pins.emptyDigests?.[name]
+    );
+    scopes.push({
+      id: name,
+      stateRoot: pin.stateRoot,
+      builtAt: pin.builtAt,
+      pinMatches: await pinMatches(config.output, name, pin),
+      stale: digest.stale,
+    });
+  }
+  if (scopes.length === 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: 'No pinned images. Run knolo-box build first.',
+    };
+  }
+  const mismatched = scopes.filter((scope) => !scope.pinMatches);
+  if (mismatched.length > 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: `Image does not match its pin: ${mismatched
+        .map((scope) => scope.id)
+        .join(', ')}.`,
+    };
+  }
+  const stale = scopes.filter((scope) => scope.stale);
+  if (strict && stale.length > 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: `Sources changed since the last build: ${stale
+        .map((scope) => scope.id)
+        .join(', ')}.`,
+    };
+  }
+  return { ok: true, strict, scopes };
+}
+
 export async function ensureFresh(
   config: BoxConfig,
   now?: Date
@@ -220,7 +296,38 @@ async function ensureFreshUnlocked(
   if (previous && withinAutoRebuildInterval(previous, now)) {
     return previous;
   }
-  if (!(await sourcesChanged(config))) return previous;
+  const result = await rebuildChangedUnlocked(config, now);
+  if (!result) return previous;
+  return result.reason
+    ? { at: result.at, ok: result.ok, reason: result.reason }
+    : { at: result.at, ok: result.ok };
+}
+
+export type BoxRebuild = BoxAutoRebuild & { scopes: BoxScopeName[] };
+
+/**
+ * Rebuild when at least one scope's source fingerprint differs from its pin.
+ * Returns null and writes nothing when every scope is fresh. Otherwise it
+ * records the attempt in `auto-rebuild.json`, so `knolo-box status` reports
+ * it as `lastAutoRebuild`, and returns the scopes that had changed. A failed
+ * build leaves the previous images and pins in place.
+ */
+export async function rebuildChanged(
+  config: BoxConfig,
+  now?: Date
+): Promise<BoxRebuild | null> {
+  return withBuildLock(config.output, () =>
+    rebuildChangedUnlocked(config, now ?? new Date())
+  );
+}
+
+// Called only by entry points that already hold the output lock.
+async function rebuildChangedUnlocked(
+  config: BoxConfig,
+  now: Date
+): Promise<BoxRebuild | null> {
+  const scopes = await changedScopes(config);
+  if (scopes.length === 0) return null;
   const at = now.toISOString();
   await writeAutoRebuild(config.output, {
     version: 1,
@@ -231,7 +338,7 @@ async function ensureFreshUnlocked(
   try {
     await buildBoxUnlocked(config, now);
     await writeAutoRebuild(config.output, { version: 1, at, ok: true });
-    return { at, ok: true };
+    return { at, ok: true, scopes };
   } catch (error) {
     const reason = rebuildReason(error);
     await writeAutoRebuild(config.output, {
@@ -240,7 +347,7 @@ async function ensureFreshUnlocked(
       ok: false,
       reason,
     });
-    return { at, ok: false, reason };
+    return { at, ok: false, reason, scopes };
   }
 }
 
@@ -445,35 +552,32 @@ async function readScopeDigest(
   pin: BoxPin | undefined,
   emptyDigest: string | undefined
 ): Promise<{ stale: boolean; sourceDigest: string | null; blocked: boolean }> {
-  try {
-    const digest = await digestScopeSources({
-      scope: name,
-      roots: config.scopes[name].roots,
-      grokHome: config.grokHome,
-    });
-    const unchangedEmpty =
-      !pin &&
-      emptyDigest !== undefined &&
-      digest.sourceDigest === emptyDigest &&
-      !digest.missingRoot;
-    const stale = pin
-      ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
-      : !unchangedEmpty && digest.sourceDigest !== null && !digest.missingRoot;
-    return {
-      stale,
-      sourceDigest: digest.sourceDigest,
-      blocked: false,
-    };
-  } catch (error) {
-    if (error instanceof BoxError && error.code === 'BOX_SECRET') {
-      return { stale: true, sourceDigest: null, blocked: true };
-    }
-    throw error;
+  const digest = await digestScopeSources({
+    scope: name,
+    roots: config.scopes[name].roots,
+    grokHome: config.grokHome,
+  });
+  if (digest.blocked) {
+    return { stale: true, sourceDigest: null, blocked: true };
   }
+  const unchangedEmpty =
+    !pin &&
+    emptyDigest !== undefined &&
+    digest.sourceDigest === emptyDigest &&
+    !digest.missingRoot;
+  const stale = pin
+    ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
+    : !unchangedEmpty && digest.sourceDigest !== null && !digest.missingRoot;
+  return {
+    stale,
+    sourceDigest: digest.sourceDigest,
+    blocked: false,
+  };
 }
 
-async function sourcesChanged(config: BoxConfig): Promise<boolean> {
+async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
   const pins = await readPins(config.output);
+  const changed: BoxScopeName[] = [];
   for (const name of SCOPE_NAMES) {
     const digest = await readScopeDigest(
       config,
@@ -481,9 +585,9 @@ async function sourcesChanged(config: BoxConfig): Promise<boolean> {
       pins.scopes[name],
       pins.emptyDigests?.[name]
     );
-    if (digest.blocked || digest.stale) return true;
+    if (digest.blocked || digest.stale) changed.push(name);
   }
-  return false;
+  return changed;
 }
 
 type StoredAutoRebuild = {

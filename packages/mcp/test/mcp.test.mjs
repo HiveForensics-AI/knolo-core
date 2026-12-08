@@ -2415,6 +2415,78 @@ test('a reloaded config uses the new grokHome for freshness', async () => {
   }
 });
 
+test('an absent sibling root stays fresh until a real source changes', async () => {
+  const box = await import('../../box/dist/index.js');
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-home-'));
+  try {
+    const grok = path.join(home, 'grok');
+    const topicDir = path.join(grok, 'memory-v2', 'topics');
+    await mkdir(topicDir, { recursive: true });
+    const note = path.join(topicDir, 'note.md');
+    await writeFile(note, 'BOX_SIBLING_PHRASE\n');
+    const output = path.join(home, 'out');
+    const boxConfig = {
+      output,
+      grokHome: grok,
+      agents: ['box'],
+      autoRebuild: false,
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [] },
+        memory: {
+          roots: [
+            path.join(grok, 'memory-v2'),
+            path.join(grok, 'missing-memory'),
+          ],
+        },
+        transcripts: { roots: [] },
+      },
+    };
+    await box.buildBox(boxConfig, new Date('2026-11-04T00:00:00.000Z'));
+    const raw = JSON.parse(
+      await readFile(path.join(output, 'knolo-mcp.json'), 'utf8')
+    );
+    const { client } = await serveFile(raw, output);
+    try {
+      const status = await call(client, 'knolo_status', {});
+      assert.notEqual(status.isError, true, textOf(status));
+      const mount = status.structuredContent.mounts.find(
+        (item) => item.imageId === 'memory'
+      );
+      assert.equal(mount.builtAt, '2026-11-04T00:00:00.000Z');
+      assert.equal(mount.stale, false);
+      const verified = await call(client, 'knolo_verify', {});
+      assert.notEqual(verified.isError, true, textOf(verified));
+      const result = verified.structuredContent.results.find(
+        (item) => item.imageId === 'memory'
+      );
+      assert.equal(result.valid, true);
+      assert.equal(result.builtAt, '2026-11-04T00:00:00.000Z');
+      assert.equal(result.stale, false);
+
+      await writeFile(note, 'BOX_SIBLING_PHRASE changed.\n');
+      const changed = await call(client, 'knolo_status', {});
+      assert.notEqual(changed.isError, true, textOf(changed));
+      const drifted = changed.structuredContent.mounts.find(
+        (item) => item.imageId === 'memory'
+      );
+      assert.equal(drifted.stale, true);
+      assert.equal(drifted.builtAt, '2026-11-04T00:00:00.000Z');
+      const rechecked = await call(client, 'knolo_verify', {});
+      assert.notEqual(rechecked.isError, true, textOf(rechecked));
+      const recheckedResult = rechecked.structuredContent.results.find(
+        (item) => item.imageId === 'memory'
+      );
+      assert.equal(recheckedResult.stale, true);
+      assert.equal(recheckedResult.builtAt, '2026-11-04T00:00:00.000Z');
+    } finally {
+      await client.close();
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('concurrent calls share one running rebuild hook', async () => {
   const { config, root } = await fixture();
   const marker = path.join(root, 'ran.txt');

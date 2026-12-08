@@ -131,7 +131,7 @@ assert.match(
   /V5 Knowledge Image verification/i
 );
 
-const toolsVersion = '0.2.2';
+const toolsVersion = '0.2.3';
 const toolsCoreRange = '^6.2.1';
 const toolsKiteCoreRange = '^6.2.3';
 const mcpVersion = '0.2.4';

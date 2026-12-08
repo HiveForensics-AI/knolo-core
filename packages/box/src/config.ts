@@ -25,6 +25,22 @@ export type BoxConfig = {
 
 const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
 
+function defaultScopes(
+  grokHome: string
+): Record<BoxScopeName, { roots: string[] }> {
+  return {
+    files: { roots: [] },
+    skills: {
+      roots: [
+        path.join(grokHome, 'skills'),
+        path.join(grokHome, 'bundled', 'skills'),
+      ],
+    },
+    memory: { roots: [path.join(grokHome, 'memory-v2')] },
+    transcripts: { roots: [path.join(grokHome, 'sessions')] },
+  };
+}
+
 export function defaultBoxConfig(
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
@@ -40,17 +56,7 @@ export function defaultBoxConfig(
     agentId: identity.agentId,
     ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
     autoRebuild: identity.autoRebuild,
-    scopes: {
-      files: { roots: [] },
-      skills: {
-        roots: [
-          path.join(grokHome, 'skills'),
-          path.join(grokHome, 'bundled', 'skills'),
-        ],
-      },
-      memory: { roots: [path.join(grokHome, 'memory-v2')] },
-      transcripts: { roots: [path.join(grokHome, 'sessions')] },
-    },
+    scopes: defaultScopes(grokHome),
   };
 }
 
@@ -81,7 +87,7 @@ export async function loadBoxConfig(
   const identity = resolveIdentity(record, env);
   const agents =
     record.agents === undefined ? base.agents : agentList(record.agents);
-  const scopes = { ...base.scopes };
+  const scopes = defaultScopes(grokHome);
   if (record.scopes !== undefined) {
     if (
       !record.scopes ||

@@ -12,18 +12,27 @@ const rmdir = fs.rmdir;
 let paused = false;
 let contended = false;
 let failed = false;
+let releasePause;
+const controller = new AbortController();
+process.on('message', (message) => {
+  if (message === 'release') releasePause?.();
+  if (message === 'stop') controller.abort();
+});
 fs.rmdir = async (...args) => {
   if (spec.cleanupFail && path.basename(String(args[0])) === '.build.lock') {
     throw Object.assign(new Error('injected lock cleanup failure'), {
       code: 'EBUSY',
     });
   }
-  return rmdir(...args);
+  const result = await rmdir(...args);
+  if (spec.traceLock && path.basename(String(args[0])) === '.build.lock')
+    process.send({ event: 'released' });
+  return result;
 };
 async function pause() {
   paused = true;
   await new Promise((resolve) => {
-    process.once('message', resolve);
+    releasePause = resolve;
     process.send({ event: 'paused' });
   });
 }
@@ -38,7 +47,10 @@ fs.writeFile = async (...args) => {
 };
 fs.mkdir = async (...args) => {
   try {
-    return await mkdir(...args);
+    const result = await mkdir(...args);
+    if (spec.traceLock && path.basename(String(args[0])) === '.build.lock')
+      process.send({ event: 'acquired' });
+    return result;
   } catch (error) {
     if (
       path.basename(String(args[0])) === '.build.lock' &&
@@ -73,12 +85,38 @@ fs.rename = async (...args) => {
   return rename(...args);
 };
 syncBuiltinESMExports();
-const { buildBox, ensureFresh } = await import('../../dist/build.js');
+const { buildBox, ensureFresh, rebuildChanged } =
+  await import('../../dist/build.js');
+const { watchBox } = await import('../../dist/watch.js');
 try {
-  const result = await (spec.operation === 'fresh' ? ensureFresh : buildBox)(
-    spec.config,
-    new Date(spec.now ?? '2026-11-04T04:00:05.000Z')
-  );
+  let result;
+  if (spec.operation === 'watch') {
+    await watchBox(spec.config, {
+      debounceMs: 20,
+      intervalMs: spec.intervalMs ?? 0,
+      signal: controller.signal,
+      now: () => new Date(spec.now ?? '2026-11-04T04:00:05.000Z'),
+      onRebuild: (value) => process.send({ event: 'rebuilt', result: value }),
+      onLog: (line) => {
+        if (line.startsWith('watching')) process.send({ event: 'watching' });
+        if (line.includes('Another build holds .build.lock')) {
+          contended = false;
+          process.send({ event: 'busy' });
+        }
+      },
+    });
+  } else {
+    const operation =
+      spec.operation === 'fresh'
+        ? ensureFresh
+        : spec.operation === 'changed'
+          ? rebuildChanged
+          : buildBox;
+    result = await operation(
+      spec.config,
+      new Date(spec.now ?? '2026-11-04T04:00:05.000Z')
+    );
+  }
   process.send({ event: 'result', result });
 } catch (error) {
   process.send({
