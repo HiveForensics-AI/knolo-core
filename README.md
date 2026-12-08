@@ -1,5 +1,7 @@
 # Knolo
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-HiveForensics--AI-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/HiveForensics-AI)
+
 Knolo is the open framework AI agents use to share knowledge with one
 another: pack it into a portable Knowledge Image, pin it by digest, mount
 it locally, and prove what was used.
