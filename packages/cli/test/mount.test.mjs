@@ -564,6 +564,65 @@ test('list prints mounts and remove refuses the last one', async () => {
   }
 });
 
+test('a config saved with a UTF-8 byte order mark is listed and updated', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const files = await writeImage(cwd, image);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const addArgs = (id) => [
+      'add',
+      `sha256:${files.digest}`,
+      '--path',
+      files.imagePath,
+      '--policy',
+      files.policyPath,
+      '--config',
+      configPath,
+      '--id',
+      id,
+    ];
+    await runMountCli(
+      [...addArgs('skills'), '--audit-dir', path.join(home, 'audit')],
+      { core, cwd, homeDir: home, addPack: forbiddenAdd, print() {} }
+    );
+    const saved = JSON.parse(await readFile(configPath, 'utf8'));
+    await writeFile(configPath, `\uFEFF${JSON.stringify(saved, null, 2)}\r\n`);
+    const listed = await runMountCli(['list', '--config', configPath], {
+      core,
+      cwd,
+      homeDir: home,
+      print() {},
+    });
+    assert.deepEqual(
+      listed.mounts.map((mount) => mount.id),
+      ['skills']
+    );
+    await runMountCli(addArgs('files'), {
+      core,
+      cwd,
+      homeDir: home,
+      addPack: forbiddenAdd,
+      print() {},
+    });
+    const removed = await runMountCli(
+      ['remove', 'files', '--config', configPath],
+      { core, cwd, homeDir: home, print() {} }
+    );
+    assert.equal(removed.id, 'files');
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.equal(config.agentId, saved.agentId);
+    assert.equal(config.auditDir, saved.auditDir);
+    assert.deepEqual(
+      config.mounts.map((mount) => mount.id),
+      ['skills']
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 function forbiddenAdd() {
   throw new Error('add should not run');
 }
