@@ -21,7 +21,7 @@
  *
  *   node examples/box-offline-query/run.mjs
  *
- * Tested on macOS, Linux and Windows. It shells out to `node` only, so it
+ * Runs on macOS, Linux and Windows: it shells out to `node` only, so it
  * needs no `bash`.
  */
 

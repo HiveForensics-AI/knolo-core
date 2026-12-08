@@ -16,8 +16,8 @@ node examples/box-offline-query/run.mjs
 ```
 
 The script runs in a temporary directory, so your real `~/.grok` and
-`~/.knolo` are never opened. It works on macOS, Linux and Windows, and it
-spawns `node` directly instead of `bash`.
+`~/.knolo` are never opened. It was verified on Windows and spawns `node`
+directly instead of `bash`, so it should run the same way on macOS and Linux.
 
 ## What it does
 
