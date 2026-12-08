@@ -453,6 +453,24 @@ Knolo 6.2.0 is the product line in this repository. V5 Knowledge Images remain t
 
 Before opening a change, read [CONTRIBUTING.md](CONTRIBUTING.md), then run the relevant package tests and `npm run release:check`. Changes to byte formats, digest domains, identity rules, or required sections must include updated specification text and cross-runtime fixtures.
 
+## Sponsor Knolo
+
+Knolo is open source under Apache-2.0, built under Hive Forensics AI Inc. Corp R&D. Sponsorship funds ongoing maintenance, security fixes, Knolo Hub, and documentation.
+
+Sponsor through GitHub Sponsors: https://github.com/sponsors/HiveForensics-AI
+
+Tiers:
+- Supporter, $5 a month
+- Backer, $25 a month: your name in this README
+- Company, $250 a month: your logo on knolo.dev and in this README
+- Partner, $1,000 a month: logo placement plus issue priority (sponsor issues are triaged first; this is not a commitment to ship specific features)
+
+### Sponsors
+
+Partners: (your logo here)
+Companies: (your logo here)
+Backers: (your name here)
+
 ## License
 
 See [`LICENSE`](LICENSE).
