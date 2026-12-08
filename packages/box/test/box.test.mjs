@@ -2418,6 +2418,82 @@ test('an intra-root file symlink and overlapping roots index a file once', async
   }
 });
 
+test('a secret added to an unpinned scope is detected as blocked on rebuild', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const topicDir = path.join(grok, 'memory-v2', 'topics');
+    const filesDir = path.join(home, 'notes');
+    await mkdir(topicDir, { recursive: true });
+    await mkdir(filesDir, { recursive: true });
+    await writeFile(path.join(topicDir, 'keep.md'), 'UNPINNED_SECRET_KEEP\n');
+
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      autoRebuild: true,
+      scopes: {
+        files: { roots: [filesDir] },
+        skills: { roots: [] },
+        memory: { roots: [path.join(grok, 'memory-v2')] },
+        transcripts: { roots: [] },
+      },
+    };
+
+    const initialPins = await buildBox(
+      config,
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+    assert.equal(initialPins.scopes.files, undefined);
+    assert.ok(initialPins.scopes.memory);
+    const beforeMemory = await readFile(path.join(config.output, 'memory.v5'));
+
+    await writeFile(
+      path.join(filesDir, 'leak.md'),
+      '-----BEGIN PRIVATE KEY-----\nnot-a-real-key\n'
+    );
+
+    const digest = await box.digestScopeSources({
+      scope: 'files',
+      roots: [filesDir],
+      grokHome: grok,
+    });
+    assert.deepEqual(digest, {
+      sourceDigest: null,
+      missingRoot: false,
+      blocked: true,
+    });
+
+    const rebuild = await box.rebuildChanged(
+      config,
+      new Date('2026-11-12T00:01:00.000Z')
+    );
+    assert.ok(rebuild);
+    assert.equal(rebuild.ok, false);
+    assert.deepEqual(rebuild.scopes, ['files']);
+    assert.match(rebuild.reason, /No new image was written/);
+    assert.deepEqual(
+      await readFile(path.join(config.output, 'memory.v5')),
+      beforeMemory
+    );
+
+    const status = await boxStatus(
+      config,
+      new Date('2026-11-12T00:01:05.000Z')
+    );
+    assert.equal(status.length, 1);
+    assert.equal(status[0].id, 'memory');
+    assert.equal(status[0].lastAutoRebuild?.ok, false);
+    assert.match(
+      status[0].lastAutoRebuild?.reason ?? '',
+      /No new image was written/
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('overlapping transcript roots and a symlinked summary index a session once', async () => {
   const home = await tempHome();
   try {
@@ -2458,6 +2534,43 @@ test('overlapping transcript roots and a symlinked summary index a session once'
       await readFile(path.join(output, 'transcripts.v5'))
     );
     assert.equal(image.objects.length, 2);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('loadBoxConfig derives omitted scope defaults from configured grokHome', async () => {
+  const home = await tempHome();
+  try {
+    const customGrok = path.join(home, 'custom-grok');
+    const customNotes = path.join(home, 'notes');
+    const configPath = path.join(home, 'box.json');
+    await writeFile(
+      configPath,
+      `${JSON.stringify(
+        {
+          grokHome: '~/custom-grok',
+          scopes: {
+            files: { roots: ['~/notes'] },
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    const config = await loadBoxConfig(configPath, {}, home);
+    assert.equal(config.grokHome, path.resolve(customGrok));
+    assert.deepEqual(config.scopes.files.roots, [path.resolve(customNotes)]);
+    assert.deepEqual(config.scopes.skills.roots, [
+      path.join(path.resolve(customGrok), 'skills'),
+      path.join(path.resolve(customGrok), 'bundled', 'skills'),
+    ]);
+    assert.deepEqual(config.scopes.memory.roots, [
+      path.join(path.resolve(customGrok), 'memory-v2'),
+    ]);
+    assert.deepEqual(config.scopes.transcripts.roots, [
+      path.join(path.resolve(customGrok), 'sessions'),
+    ]);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

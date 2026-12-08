@@ -11,7 +11,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
-import { BoxError } from './errors.js';
 import {
   collectCorpora,
   digestScopeSources,
@@ -522,31 +521,27 @@ async function readScopeDigest(
   pin: BoxPin | undefined,
   emptyDigest: string | undefined
 ): Promise<{ stale: boolean; sourceDigest: string | null; blocked: boolean }> {
-  try {
-    const digest = await digestScopeSources({
-      scope: name,
-      roots: config.scopes[name].roots,
-      grokHome: config.grokHome,
-    });
-    const unchangedEmpty =
-      !pin &&
-      emptyDigest !== undefined &&
-      digest.sourceDigest === emptyDigest &&
-      !digest.missingRoot;
-    const stale = pin
-      ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
-      : !unchangedEmpty && digest.sourceDigest !== null && !digest.missingRoot;
-    return {
-      stale,
-      sourceDigest: digest.sourceDigest,
-      blocked: false,
-    };
-  } catch (error) {
-    if (error instanceof BoxError && error.code === 'BOX_SECRET') {
-      return { stale: true, sourceDigest: null, blocked: true };
-    }
-    throw error;
+  const digest = await digestScopeSources({
+    scope: name,
+    roots: config.scopes[name].roots,
+    grokHome: config.grokHome,
+  });
+  if (digest.blocked) {
+    return { stale: true, sourceDigest: null, blocked: true };
   }
+  const unchangedEmpty =
+    !pin &&
+    emptyDigest !== undefined &&
+    digest.sourceDigest === emptyDigest &&
+    !digest.missingRoot;
+  const stale = pin
+    ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
+    : !unchangedEmpty && digest.sourceDigest !== null && !digest.missingRoot;
+  return {
+    stale,
+    sourceDigest: digest.sourceDigest,
+    blocked: false,
+  };
 }
 
 async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {

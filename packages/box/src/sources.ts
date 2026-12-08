@@ -43,7 +43,11 @@ export async function digestScopeSources(input: {
   scope: BoxScopeName;
   roots: readonly string[];
   grokHome: string;
-}): Promise<{ sourceDigest: string | null; missingRoot: boolean }> {
+}): Promise<{
+  sourceDigest: string | null;
+  missingRoot: boolean;
+  blocked?: boolean;
+}> {
   const scopes: BoxConfig['scopes'] = {
     files: { roots: [] },
     skills: { roots: [] },
@@ -66,6 +70,9 @@ export async function digestScopeSources(input: {
       missingRoot: scopeMissingRoot(input.roots, corpus),
     };
   } catch (error) {
+    if (error instanceof BoxError && error.code === 'BOX_SECRET') {
+      return { sourceDigest: null, missingRoot: false, blocked: true };
+    }
     if (isUnreadableSource(error)) {
       return { sourceDigest: null, missingRoot: true };
     }
