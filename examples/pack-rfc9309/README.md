@@ -13,10 +13,10 @@ it does not download anything.
 
 - `sources/matching.md` — how the longest matching rule wins, `*`, `$`, and
   an empty `Disallow`.
-- `sources/status.md` — 2xx/4xx/5xx handling and that `Crawl-delay` is not
-  part of RFC 9309.
+- `sources/status.md` — how to handle a successful fetch, an unavailable
+  file, a server or network failure, and a cached copy.
 
-Both notes are offered under CC0-1.0 and cite RFC 9309.
+Both notes are offered under CC0-1.0 and cite [RFC 9309](https://www.rfc-editor.org/rfc/rfc9309.html).
 
 ## Run it
 
@@ -28,21 +28,21 @@ npm run build --workspace @knolo/mcp
 node examples/pack-rfc9309/run.mjs
 ```
 
-`run.mjs` builds the image into a temporary directory, starts
+`run.mjs` builds the image into a temporary directory, checks both its byte
+digest and state root against [pin.json](pin.json), then starts
 `packages/mcp/bin/knolo-mcp.mjs` over stdio, runs one `knolo_search`, then
 runs `knolo receipt export`, `knolo receipt verify`, and `knolo receipt
-cite`. It fails if the receipt does not verify with `decision: allow`, or if
-the cite object does not match the verified state root. It writes nothing
-outside its temporary directory.
+cite`. The receipt must verify with `decision: allow` for the pinned state
+root, and the citation must identify the same image bytes and root.
 
 A run prints one line, for example:
 
 ```json
-{"stateRoot":"sha256-f51c41f1887080be2ca84b20240d649c878119f609be552fa0862a3e5569c483","receiptId":"qr_19a31a45c6794c9d9e1a5215","integrity":"record-and-replay","decision":"allow"}
+{"sha256":"285c48d3c0180456d408b6a7ac085ff5b74ca0bd611ecc6b8c9e6d1daef6c6a3","stateRoot":"sha256-4030ebd07a31dc74df4859b9182924cfa5be2a7c1def139948fd85b2fb1eea05","receiptId":"qr_d0608a49a4444f37970e46a4","integrity":"record-and-replay","decision":"allow"}
 ```
 
-`stateRoot` and `receiptId` change with the content, so re-run to reproduce
-them from your own checkout.
+LF and CRLF checkouts produce identical image bytes and state roots.
+Each query creates its own receipt ID.
 
 ## What a receipt means
 

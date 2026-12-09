@@ -1,6 +1,10 @@
 # robots.txt (RFC 9309) — fetching and status codes
 
-A 2xx response means the rules apply; a 4xx means there are no restrictions;
-a 5xx or a network error means the crawler treats the site as disallowed for
-a short time, then retries. Crawl-delay is advisory only and is not part of
-RFC 9309. Sitemap is an extension that lists absolute URLs.
+After a successful fetch, a crawler must follow every parseable rule. A
+4xx response means the file is unavailable and the crawler may access
+resources. On a 5xx response or network failure, it must assume complete
+disallow. After prolonged unreachability (the RFC gives 30 days as an
+example), it may treat the file as unavailable or keep using a cached copy.
+
+Crawlers should normally refresh cached rules within 24 hours. An
+unreachable file is an exception. See RFC 9309 sections 2.3.1 and 2.4.
