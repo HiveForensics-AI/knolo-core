@@ -18,6 +18,10 @@ it does not download anything.
 
 Both notes are offered under CC0-1.0 and cite the npm semver documentation.
 
+The [published pin](./pin.json) records the SHA-256 of the image bytes and
+the state root of the bundled notes. The build checks both before writing
+the image or mount configuration.
+
 ## Run it
 
 From the repository root, with `@knolo/core` and `@knolo/mcp` already built:
@@ -41,8 +45,10 @@ A run prints one line, for example:
 {"stateRoot":"sha256-8f1f2524be682f7d1972bfd6b0b6076ed1fbe92f597486a2030714cb64bd5a60","receiptId":"qr_a1f8215811ff4110aee4bc79","integrity":"record-and-replay","decision":"allow"}
 ```
 
-`stateRoot` and `receiptId` change with the content, so re-run to reproduce
-them from your own checkout.
+To keep the image and mount configuration, run
+`node examples/pack-semver/build.mjs ./semver-output` from the repository
+root. A deliberate change to the pack requires reviewing the new digests
+and updating the published pin.
 
 ## What a receipt means
 

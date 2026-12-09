@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5 } from '../../packages/core/dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const dest = process.argv[2];
-if (!dest) throw new Error('usage: build.mjs <outdir>');
+if (!process.argv[2]) throw new Error('usage: build.mjs <outdir>');
+const dest = path.resolve(process.argv[2]);
 await mkdir(dest, { recursive: true });
 
 const enc = new TextEncoder();
@@ -31,6 +31,11 @@ for (const name of sources) {
 }
 
 const image = createKnowledgeImageV5({ actor: 'pack-builder', policy, objects });
+const sha256 = createHash('sha256').update(image.bytes).digest('hex');
+const pin = JSON.parse(await readFile(path.join(here, 'pin.json'), 'utf8'));
+if (sha256 !== pin.sha256 || image.stateRoot !== pin.stateRoot) {
+  throw new Error(`Image differs from pin.json: sha256=${sha256}, stateRoot=${image.stateRoot}`);
+}
 const imagePath = path.join(dest, 'semver.v5');
 const policyPath = path.join(dest, 'policy.json');
 const auditDir = path.join(dest, 'audit');
@@ -45,7 +50,7 @@ const config = {
     {
       id: 'semver',
       path: imagePath,
-      sha256: createHash('sha256').update(image.bytes).digest('hex'),
+      sha256,
       stateRoot: image.stateRoot,
       policyPath,
       agents: ['mcp'],
