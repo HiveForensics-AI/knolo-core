@@ -155,6 +155,11 @@ operational guides for Knolo.
   an http or https URL. A Python smoke calls published `@knolo/mcp@0.2.4`
   over stdio. Knolo does not call a model. A search returns a query
   receipt. `SATISFIED` means evidence requirements were met.
+- [Langroid](integrations/langroid.md) — a Langroid agent that loads the
+  published `@knolo/mcp@0.2.4` as `ToolMessage` classes over a FastMCP stdio
+  transport. A Python smoke calls the same server. Knolo does not call a
+  model. A search returns a query receipt. `SATISFIED` means evidence
+  requirements were met.
 - [Docker](integrations/docker.md) — a stdio image of `@knolo/mcp` built
   from this repository. It does not listen on a port. A bad pin exits before
   the server accepts a tool call. An unwritable audit directory returns no
