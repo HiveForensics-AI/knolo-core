@@ -1923,3 +1923,13 @@ function authorizeChunkQuery(
 function safeErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'unknown error';
 }
+
+export {
+  citeReceiptBundle,
+  buildVerifiedAnswer,
+  KNOLO_VERIFIED_ANSWER_VERSION,
+} from './receipt.js';
+export type {
+  KnoloVerifiedAnswerV1,
+  KnoloReceiptBundleCitation,
+} from './receipt.js';
