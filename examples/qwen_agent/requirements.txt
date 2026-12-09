@@ -1,0 +1,2 @@
+﻿mcp==2.3.0
+qwen-agent[mcp]==0.0.34
