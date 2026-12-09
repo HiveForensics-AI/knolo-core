@@ -1,9 +1,4 @@
-"""List Knolo tools over stdio and run one search. No model call.
-
-BeeAI wraps MCP servers as ``MCPTool`` instances through an ``mcp`` stdio
-client. This smoke starts the stdio server with the MCP Python SDK and
-exercises it the same way beeai_agent.py does. It does not call a model.
-"""
+"""Run a model-free Knolo search through the BeeAI MCP adapter."""
 
 from __future__ import annotations
 
@@ -12,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from mcp import Client, StdioServerParameters
+from beeai_agent import load_tools
 
 import server
 
@@ -23,48 +18,7 @@ EXPECTED_TOOLS = [
     "knolo_verify",
 ]
 
-GRAPH_TOOLS = [
-    "knolo_cortex_verify",
-    "knolo_kar_evaluate",
-    "knolo_kar_verify",
-]
-
 MCP_PATH = Path(__file__).with_name("mcp.json")
-
-
-def _text_payload(result: object) -> dict | None:
-    content = getattr(result, "content", None)
-    if not isinstance(content, list) or not content:
-        return None
-    block = content[0]
-    text = getattr(block, "text", None)
-    if not isinstance(text, str):
-        return None
-    parsed = json.loads(text)
-    return parsed if isinstance(parsed, dict) else None
-
-
-def search_body(result: object) -> dict:
-    is_error = bool(
-        getattr(result, "is_error", False) or getattr(result, "isError", False)
-    )
-    structured = getattr(result, "structured_content", None)
-    if structured is None:
-        structured = getattr(result, "structuredContent", None)
-    if is_error:
-        payload = _text_payload(result)
-        detail = (
-            json.dumps(payload)
-            if payload is not None
-            else "search tool returned an error"
-        )
-        raise SystemExit(detail[:500])
-    if isinstance(structured, dict) and isinstance(structured.get("hits"), list):
-        return structured
-    parsed = _text_payload(result)
-    if isinstance(parsed, dict):
-        return parsed
-    raise SystemExit("search result has no structured body")
 
 
 def assert_search(config_path: Path, body: dict) -> tuple[str, str]:
@@ -109,23 +63,15 @@ async def main() -> None:
     saved = json.loads(MCP_PATH.read_text(encoding="utf-8"))
     if saved != server.published_mcp_config():
         raise SystemExit("mcp.json does not match the published pin")
-    command, args = server.command_args(config_path)
-    parameters = StdioServerParameters(command=command, args=args)
-    async with Client(parameters) as client:
-        listed = await client.list_tools()
-        if listed.next_cursor is not None:
-            raise SystemExit("tool list is paged")
-        names = sorted(tool.name for tool in listed.tools)
-        if names != EXPECTED_TOOLS:
-            raise SystemExit(f"tools {names}")
-        for graph_tool in GRAPH_TOOLS:
-            if graph_tool in names:
-                raise SystemExit(f"unexpected graph tool {graph_tool}")
-        result = await client.call_tool(
-            "knolo_search",
-            {"query": "enterprise refunds", "limit": 4},
-        )
-        excerpt, receipt_id = assert_search(config_path, search_body(result))
+    tools = await load_tools(config_path)
+    names = sorted(tool.name for tool in tools)
+    if names != EXPECTED_TOOLS:
+        raise SystemExit(f"tools {names}")
+    search = next(tool for tool in tools if tool.name == "knolo_search")
+    result = await search.run({"query": "enterprise refunds", "limit": 4})
+    if not isinstance(result.result, dict):
+        raise SystemExit("BeeAI search returned no structured result")
+    excerpt, receipt_id = assert_search(config_path, result.result)
 
     json.dump(
         {

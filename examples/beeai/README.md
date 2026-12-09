@@ -2,7 +2,7 @@
 
 One [BeeAI](https://framework.beeai.dev/modules/tools#mcp) agent reads a pinned Knolo V5 Knowledge Image through `@knolo/mcp@0.2.4`. BeeAI turns an MCP client into `MCPTool` instances with `MCPTool.from_client`, so the Knolo stdio server plugs in through the plain `mcp` client. The host owns the model. This example does not call one on import, and it does not read an API key at import time.
 
-`beeai_agent.py` builds a `StdioServerParameters` from the config path and loads one `MCPTool` per Knolo tool with `MCPTool.from_client(stdio_client(...))`. A fresh stdio client each call keeps the session single-use. The smoke uses the MCP Python SDK directly, so it needs no model and no API key. The fixture has no pinned graph, so the server exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`.
+`beeai_agent.py` builds a `StdioServerParameters` from the config path and loads one `MCPTool` per Knolo tool with `MCPTool.from_client(stdio_client(...))`. A fresh stdio client each call keeps the session single-use. The smoke runs a search through the BeeAI adapter without a model or API key. The fixture has no pinned graph, so the server exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`.
 
 Verification checks the image pin and policy. It does not decide that a claim is true. `SATISFIED`, on the KAR tools, means evidence requirements were met. A receipt is an integrity check. It does not mean a claim is proven.
 
@@ -10,7 +10,7 @@ Search keeps each remaining term as a whole word. Unquoted stopwords and terms s
 
 ## Run the offline smoke
 
-The smoke uses the MCP Python SDK only; continuous integration does not install BeeAI. From the repository root, with `@knolo/core` and `@knolo/mcp` already built.
+Use Python 3.11 through 3.14 with the pinned BeeAI and MCP dependencies. From the repository root, with `@knolo/core` and `@knolo/mcp` already built.
 
 ```bash
 python -m pip install -r examples/beeai/requirements.txt
@@ -34,7 +34,7 @@ The smoke lists the four tools, checks that the graph tools are absent, then sea
 With `KNOLO_MCP_CONFIG` set to an absolute config path:
 
 ```bash
-pip install 'beeai-framework[mcp]'
+python -m pip install -r examples/beeai/requirements.txt
 python examples/beeai/beeai_agent.py
 ```
 

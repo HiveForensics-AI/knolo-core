@@ -14,7 +14,7 @@ npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
 
 ## What a search returns
 
-`knolo_search` writes an `openclaw-knolo-query-v1` receipt before it returns hits. Each hit carries an object id and the image state root. The offline smoke checks the published pin, lists the four tools, and runs one search for `enterprise refunds` against a fixture image. Each kept term is a whole word. Unquoted stopwords and terms shorter than 3 characters are dropped. The smoke does not call a model and does not start BeeAI.
+`knolo_search` writes an `openclaw-knolo-query-v1` receipt before it returns hits. Each hit carries an object id and the image state root. The offline smoke checks the published pin, lists the four tools, and runs one search for `enterprise refunds` against a fixture image. Each kept term is a whole word. Unquoted stopwords and terms shorter than 3 characters are dropped. The smoke invokes the search through BeeAI without calling a model.
 
 A receipt is an integrity check. It does not mean a claim is proven. Verification checks the image bytes, the state root, and the policy root. A policy denial returns `ACCESS_DENIED`. An unwritable audit directory returns `AUDIT_UNAVAILABLE` and no hits.
 
@@ -24,7 +24,7 @@ The server does not download images, write knowledge, or call a model.
 
 ## Python
 
-Python 3.10 or newer. The smoke needs the `mcp` package 2.3.0; the agent also needs `beeai-framework[mcp]` 0.1.87:
+Use Python 3.11 through 3.14 for the pinned BeeAI release.
 
 ```bash
 python -m pip install -r examples/beeai/requirements.txt
@@ -41,7 +41,7 @@ export KNOLO_MCP_CONFIG="$config"
 
 Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.4`. The smoke runs on Python 3.12. The Node half of that job stays on Node 20.
 
-The smoke `examples/beeai/beeai_smoke.py` uses `Client` with `StdioServerParameters` from `mcp` 2.3.0. `list_tools` lists the tools, and `call_tool` runs `knolo_search`. The smoke does not import BeeAI, so the CI job does not install it.
+The smoke uses the same `load_tools` function as the agent. It invokes the BeeAI search tool and checks the returned excerpt, state root, object identifier and on-disk receipt.
 
 This repository does not publish a BeeAI toolkit. PyPI `knolo` 5.5.1 has no KAR. This tree's `knolo` package is 5.6.0. It evaluates public KAR V5 and replays a KITE certificate.
 
