@@ -136,6 +136,10 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.4` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
+- [Semantic Kernel](integrations/semantic-kernel.md) — a Python smoke that calls
+  published `@knolo/mcp@0.2.4` over stdio through Semantic Kernel
+  `MCPStdioPlugin`. Knolo does not call a model. A search returns a query
+  receipt. `SATISFIED` means evidence requirements were met.
 - [CrewAI](integrations/crewai.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.4` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
