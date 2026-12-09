@@ -1686,6 +1686,8 @@ async function cmdSemanticIndex(core, args) {
 
 async function cmdSemanticInspect(core, args) {
   const flags = parseKeyValueArgs(args);
+  if (!flags.sidecar)
+    throw createError('Usage: knolo semantic:inspect --sidecar <path>');
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
   const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
   console.log(
@@ -1711,6 +1713,10 @@ async function cmdSemanticValidate(core, args) {
     process.cwd(),
     flags.pack || 'dist/knowledge.knolo'
   );
+  if (!flags.sidecar)
+    throw createError(
+      'Usage: knolo semantic:validate --pack <path> --sidecar <path> --model <id>'
+    );
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
   const modelId = flags.model;
   if (!modelId) throw createError('semantic:validate requires --model <id>.');

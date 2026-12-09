@@ -2655,3 +2655,20 @@ test('semantic:validate succeeds for matching pack/model and fails on mismatch',
     /Semantic model mismatch/
   );
 });
+
+test('semantic:inspect and semantic:validate show usage without --sidecar', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sem-no-sidecar-'));
+  for (const args of [
+    ['semantic:inspect'],
+    ['semantic:inspect', '--sidecar'],
+    ['semantic:validate', '--model', 'qwen3-embedding:4b'],
+  ]) {
+    assert.throws(
+      () => runCli(args, cwd),
+      (error) =>
+        /Usage: knolo semantic:(inspect|validate) .*--sidecar <path>/.test(
+          error.message
+        ) && !/paths\[1\]/.test(error.message)
+    );
+  }
+});
