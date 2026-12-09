@@ -274,8 +274,8 @@ jobs:
         run: |
           npm run build --workspace @knolo/core
           npm run build --workspace @knolo/mcp
-      - name: Install the MCP client for the Langroid smoke
-        run: python -m pip install mcp==2.3.0
+      - name: Install Langroid and the MCP client
+        run: python -m pip install -r examples/langroid/requirements.txt
       - name: Search a fixture image through the Langroid smoke
         run: |
           config="$(node examples/google_adk_python/prepare-fixture.mjs)"
