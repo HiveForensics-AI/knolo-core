@@ -6,9 +6,12 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from semantic_kernel import Kernel
 from semantic_kernel.connectors.mcp import MCPStdioPlugin
+from semantic_kernel.contents import TextContent
+from semantic_kernel.functions import FunctionResult
 
 import server
 
@@ -25,12 +28,12 @@ GRAPH_TOOLS = [
 ]
 
 
-def blocked_config(config_path: Path) -> Path:
+def blocked_config(config_path: Path, destination: Path) -> Path:
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    blocker = config_path.parent / "not-a-directory"
+    blocker = destination / "not-a-directory"
     blocker.write_text("blocked", encoding="utf-8")
     config["auditDir"] = str(blocker / "audit")
-    blocked = config_path.parent / "knolo-mcp-blocked.json"
+    blocked = destination / "knolo-mcp-blocked.json"
     blocked.write_text(json.dumps(config), encoding="utf-8")
     return blocked
 
@@ -48,16 +51,11 @@ def plugin(
     )
 
 
-def as_text(value: object) -> str:
-    if isinstance(value, str):
-        return value
-    # FunctionResult exposes .value, which may itself be a str or a mapping.
-    inner = getattr(value, "value", value)
-    if isinstance(inner, str):
-        return inner
-    if isinstance(inner, (dict, list)):
-        return json.dumps(inner, default=str)
-    return json.dumps(inner, default=str)
+def as_text(result: FunctionResult | None) -> str:
+    blocks = result.value if result is not None else None
+    if isinstance(blocks, list) and len(blocks) == 1 and isinstance(blocks[0], TextContent):
+        return blocks[0].text
+    raise ValueError("Expected a single Semantic Kernel text block from Knolo.")
 
 
 def search_body(text: str) -> dict:
@@ -70,15 +68,15 @@ def search_body(text: str) -> dict:
 async def assert_search(config_path: Path) -> tuple[list[str], str, str]:
     async with plugin(config_path) as knolo:
         kernel = Kernel()
-        kernel.add_plugin(knolo)
-        names = sorted(knolo.functions.keys())
+        registered = kernel.add_plugin(knolo, plugin_name="knolo")
+        names = sorted(registered.functions)
         if names != EXPECTED_TOOLS:
             raise SystemExit(f"tools {names}")
         for graph_tool in GRAPH_TOOLS:
             if graph_tool in names:
                 raise SystemExit(f"unexpected graph tool {graph_tool}")
         result = await kernel.invoke(
-            knolo.functions["knolo_search"],
+            registered["knolo_search"],
             query="enterprise refunds",
             limit=4,
         )
@@ -100,22 +98,31 @@ async def assert_search(config_path: Path) -> tuple[list[str], str, str]:
         if not isinstance(receipts, list) or not receipts:
             raise SystemExit("missing receipt")
         receipt_id = receipts[0].get("receiptId")
-        if not isinstance(receipt_id, str) or not receipt_id.startswith("qr_"):
+        if not (
+            isinstance(receipt_id, str)
+            and receipt_id.startswith("qr_")
+            and receipt_id[3:].isalnum()
+        ):
             raise SystemExit(f"receiptId {receipt_id!r}")
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        receipt_path = Path(config["auditDir"]) / f"{receipt_id}.json"
+        saved = json.loads(receipt_path.read_text(encoding="utf-8"))
+        if saved.get("receiptId") != receipt_id or saved.get("stateRoot") != state_root:
+            raise SystemExit("Stored receipt and search result disagree.")
         return names, excerpt, receipt_id
 
 
 async def assert_audit_unavailable(config_path: Path) -> None:
-    async with plugin(blocked_config(config_path)) as knolo:
+    async with plugin(config_path) as knolo:
         kernel = Kernel()
-        kernel.add_plugin(knolo)
+        registered = kernel.add_plugin(knolo, plugin_name="knolo")
         result = await kernel.invoke(
-            knolo.functions["knolo_search"],
+            registered["knolo_search"],
             query="refunds",
             limit=1,
         )
         text = as_text(result)
-        if "AUDIT_UNAVAILABLE" not in text:
+        if not text.startswith("AUDIT_UNAVAILABLE: "):
             raise SystemExit(f"audit error {text}")
 
 
@@ -124,7 +131,8 @@ async def main() -> None:
     if config_path is None:
         raise SystemExit("Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.")
     names, excerpt, receipt_id = await assert_search(config_path)
-    await assert_audit_unavailable(config_path)
+    with TemporaryDirectory() as temp:
+        await assert_audit_unavailable(blocked_config(config_path, Path(temp)))
     json.dump(
         {
             "tools": names,

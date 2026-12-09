@@ -37,7 +37,7 @@ export KNOLO_MCP_CONFIG="$config"
 
 Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.4`. The smoke runs on Python 3.12. The Node half of that job stays on Node 20.
 
-`MCPStdioPlugin` takes the config path as one entry in its `args` list, so a path with spaces stays a single argument. After `Kernel.add_plugin`, `knolo_search` is a `KernelFunction` the host can invoke through `kernel.invoke`. The smoke sets `load_prompts=False` because the server exposes no MCP prompts. It does not construct an agent and it never sets a model service.
+`MCPStdioPlugin` takes the config path as one entry in its `args` list, so a path with spaces stays a single argument. Keep the `KernelPlugin` returned by `kernel.add_plugin`. Pass its `knolo_search` function to `kernel.invoke` and read the JSON string from the resulting `TextContent` block. The smoke checks the receipt ID and image state root against the saved audit record. It sets `load_prompts=False` because the server exposes no MCP prompts.
 
 This repository does not publish a Semantic Kernel toolkit. Semantic Kernel talks to the MCP server directly. PyPI `knolo` 5.5.1 has no KAR. This tree's `knolo` package is 5.6.0. It evaluates public KAR V5 and replays a KITE certificate.
 
