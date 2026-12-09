@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,6 +85,11 @@ try {
     throw new Error(built.stderr || 'build.mjs failed');
   }
   const { config } = JSON.parse(built.stdout);
+  const pin = JSON.parse(readFileSync(path.join(here, 'pin.json'), 'utf8'));
+  const mount = JSON.parse(readFileSync(config, 'utf8')).mounts[0];
+  if (mount.sha256 !== pin.sha256 || mount.stateRoot !== pin.stateRoot) {
+    throw new Error('Built HTTP caching pack does not match pin.json');
+  }
 
   const result = await searchOnce(config, 'how long is a response fresh max-age');
   const hits = result.hits ?? [];

@@ -11,11 +11,11 @@ it does not download anything.
 
 ## What it contains
 
-- `sources/freshness.md` — freshness lifetime, `max-age`, heuristic
-  freshness, and the stale-without-validator case.
+- `sources/freshness.md` — shared and private cache lifetimes, `Expires`,
+  and when heuristic freshness applies.
 - `sources/revalidation.md` — `ETag`/`If-None-Match`,
   `Last-Modified`/`If-Modified-Since`, `304`, `must-revalidate`, `no-cache`,
-  and `no-store`.
+  and `no-store`, including stale reuse when the origin is unavailable.
 
 Both notes are offered under CC0-1.0 and cite RFC 9111.
 
@@ -39,11 +39,12 @@ outside its temporary directory.
 A run prints one line, for example:
 
 ```json
-{"stateRoot":"sha256-b00452dd0733cb8542e8fe83e837c83f322bbf455b84433282787ea538dae992","receiptId":"qr_ffc0f9e7820b4f9c96c132b9","integrity":"record-and-replay","decision":"allow"}
+{"stateRoot":"sha256-1701d6adb9bca8f345e65c806c9d48e68d46da47a3a6fe90fbed44f3e03110c9","receiptId":"qr_88d2b9ae103c4e1a89aa3b10","integrity":"record-and-replay","decision":"allow"}
 ```
 
-`stateRoot` and `receiptId` change with the content, so re-run to reproduce
-them from your own checkout.
+The smoke test checks the image SHA-256 and state root against [pin.json](pin.json).
+The builder normalizes the source notes to LF so Windows and Unix checkouts
+produce the same image. Each query run produces its own receipt ID.
 
 ## What a receipt means
 
