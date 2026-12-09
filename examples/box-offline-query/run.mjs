@@ -390,7 +390,7 @@ async function main() {
     }
 
     console.log(
-      '\nDone. The image never left machine B, and no network was used.'
+      '\nDone. Machine B queried the copied image locally, and no network was used.'
     );
   } finally {
     await rm(work, { recursive: true, force: true });

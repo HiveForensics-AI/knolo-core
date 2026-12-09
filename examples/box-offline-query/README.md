@@ -1,7 +1,7 @@
 # Query a pinned box image offline
 
 This example is the shortest path from "a folder of notes on one machine" to
-"an agent on another machine answers from those notes, and can prove which
+"an agent on another machine reads those notes, and can prove which
 bytes it read".
 
 It uses only `@knolo/box`, the CLI and `@knolo/mcp`. There is no registry
@@ -16,8 +16,9 @@ node examples/box-offline-query/run.mjs
 ```
 
 The script runs in a temporary directory, so your real `~/.grok` and
-`~/.knolo` are never opened. It was verified on Windows and spawns `node`
-directly instead of `bash`, so it should run the same way on macOS and Linux.
+`~/.knolo` are never opened. It was verified on Linux and Windows and
+spawns `node` directly instead of `bash`, so it should run the same way
+on macOS.
 
 ## What it does
 
@@ -48,11 +49,11 @@ verifiable.
        hit sha256-3cef4e68add67c7da2f96d1db38d5ae437f76474a08daafb4f0aa96d32f317e1
        source: skills/refund-notes/SKILL.md / locator: lines 1-5 / ...
 
-Done. The image never left machine B, and no network was used.
+Done. Machine B queried the copied image locally, and no network was used.
 ```
 
-Digests change between runs because the temp directory and build time are
-part of the image metadata. The structure should not.
+The same notes produce the same pin. `builtAt` in `pins.json` changes
+between runs and is not part of the image digest.
 
 ## Using the mount from a real agent
 
