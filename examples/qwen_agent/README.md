@@ -2,7 +2,7 @@
 
 One [Qwen-Agent](https://qwenlm.github.io/Qwen-Agent/en/guide/core_moduls/mcp/) assistant reads a pinned Knolo V5 Knowledge Image through `@knolo/mcp@0.2.4`. Qwen-Agent starts each MCP server as a subprocess from a `mcpServers` block, so the Knolo stdio server plugs in through the same config every other host uses. The host owns the model. This example does not call one on import, and it does not read an API key at import time.
 
-`assistant.py` builds a `qwen_agent.agents.Assistant` and passes the `mcpServers` block as `function_list`, which is how Qwen-Agent enables MCP tools. The smoke uses the MCP Python SDK directly, so it needs no model and no API key. The fixture has no pinned graph, so the server exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`.
+`assistant.py` builds a `qwen_agent.agents.Assistant` and passes the `mcpServers` block as `function_list`, which is how Qwen-Agent enables MCP tools. The smoke builds this assistant and calls its registered search tool locally without a model request. The fixture has no pinned graph, so the server exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`.
 
 Verification checks the image pin and policy. It does not decide that a claim is true. `SATISFIED`, on the KAR tools, means evidence requirements were met. A receipt is an integrity check. It does not mean a claim is proven.
 
@@ -10,7 +10,7 @@ Search keeps each remaining term as a whole word. Unquoted stopwords and terms s
 
 ## Run the offline smoke
 
-The smoke uses the MCP Python SDK only; continuous integration does not install Qwen-Agent. From the repository root, with `@knolo/core` and `@knolo/mcp` already built.
+From the repository root, build `@knolo/core` and `@knolo/mcp` and install the example dependencies.
 
 ```bash
 python -m pip install -r examples/qwen_agent/requirements.txt

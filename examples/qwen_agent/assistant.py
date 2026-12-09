@@ -52,9 +52,15 @@ def main(argv: list[str]) -> int:
         return 2
     question = " ".join(argv) or "What is the refund window?"
     assistant = build_assistant(config_path)
-    for chunk in assistant.run([{"role": "user", "content": question}]):
+    messages = []
+    for messages in assistant.run([{"role": "user", "content": question}]):
         pass
-    return 0
+    for message in reversed(messages):
+        if message.get("role") == "assistant" and message.get("content"):
+            print(message["content"])
+            return 0
+    print("The model returned no answer.", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

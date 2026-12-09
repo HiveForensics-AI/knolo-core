@@ -1,2 +1,8 @@
-﻿mcp==2.3.0
 qwen-agent[mcp]==0.0.34
+# Qwen-Agent imports the v1 streamablehttp_client API.
+mcp==1.30.0
+# Imported at startup by Qwen-Agent 0.0.34.
+numpy
+python-dateutil
+soundfile
+tqdm
