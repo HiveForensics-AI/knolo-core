@@ -24,7 +24,7 @@ The server does not download images, write knowledge, or call a model.
 
 ## Python
 
-Python 3.10 or newer. The smoke needs the `mcp` package 2.3.0; the app also needs `chainlit` 2.12.0:
+Use Python 3.10–3.13 with Chainlit 2.12.0 and its compatible MCP SDK 1.28.1:
 
 ```bash
 python -m pip install -r examples/chainlit/requirements.txt
@@ -41,7 +41,7 @@ export KNOLO_MCP_CONFIG="$config"
 
 Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.4`. The smoke runs on Python 3.12. The Node half of that job stays on Node 20.
 
-The smoke `examples/chainlit/chainlit_smoke.py` uses `Client` with `StdioServerParameters` from `mcp` 2.3.0. `list_tools` lists the tools, and `call_tool` runs `knolo_search`. The smoke does not import Chainlit, so the CI job does not install the web stack.
+The smoke invokes the registered Chainlit chat-start and message callbacks and captures the messages sent to the browser. Each callback uses a scoped MCP `ClientSession` over stdio. The smoke checks the tool list, search reply, and receipt on disk.
 
 This repository does not publish a Chainlit toolkit. PyPI `knolo` 5.5.1 has no KAR. This tree's `knolo` package is 5.6.0. It evaluates public KAR V5 and replays a KITE certificate.
 

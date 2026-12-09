@@ -12,7 +12,7 @@ Search keeps each remaining term as a whole word. Unquoted stopwords and terms s
 
 ## Run the offline smoke
 
-The smoke uses the MCP Python SDK only; it does not import Chainlit, so continuous integration does not install the web stack. From the repository root, with `@knolo/core` and `@knolo/mcp` already built.
+Use Python 3.10–3.13. From the repository root, build `@knolo/core` and `@knolo/mcp`, then run the registered Chainlit callbacks against the fixture:
 
 ```bash
 python -m pip install -r examples/chainlit/requirements.txt
@@ -39,7 +39,7 @@ With `KNOLO_MCP_CONFIG` set to an absolute config path:
 chainlit run examples/chainlit/chainlit_app.py
 ```
 
-Importing `chainlit_app.py` does not connect and does not call a model; the connection opens on chat start and closes on chat end.
+Importing `chainlit_app.py` does not connect and does not call a model; each callback opens and closes its own stdio session.
 
 The integration page is [docs/integrations/chainlit.md](../../docs/integrations/chainlit.md). Server config is in the [`@knolo/mcp` README](../../packages/mcp/README.md).
 

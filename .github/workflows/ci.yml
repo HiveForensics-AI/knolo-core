@@ -274,8 +274,8 @@ jobs:
         run: |
           npm run build --workspace @knolo/core
           npm run build --workspace @knolo/mcp
-      - name: Install the MCP client for the Chainlit smoke
-        run: python -m pip install mcp==2.3.0
+      - name: Install the Chainlit application dependencies
+        run: python -m pip install -r examples/chainlit/requirements.txt
       - name: Search a fixture image through the Chainlit smoke
         run: |
           config="$(node examples/google_adk_python/prepare-fixture.mjs)"

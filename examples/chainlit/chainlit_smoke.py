@@ -1,10 +1,4 @@
-"""List Knolo tools over stdio and run one search. No model call.
-
-Chainlit is a chat UI over an LLM app. This smoke starts the stdio MCP
-server with the MCP Python SDK and exercises it the same way the Chainlit
-app does in chainlit_app.py. It does not start a web server and it does
-not call a model.
-"""
+"""Exercise the real Chainlit callbacks against the Knolo fixture, without a browser."""
 
 from __future__ import annotations
 
@@ -12,9 +6,14 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from uuid import uuid4
 
-from mcp import Client, StdioServerParameters
+import chainlit as cl
+from chainlit.config import config
+from chainlit.context import init_ws_context
+from chainlit.session import WebsocketSession
 
+import chainlit_app  # Registers the application's callbacks.
 import server
 
 EXPECTED_TOOLS = [
@@ -24,48 +23,7 @@ EXPECTED_TOOLS = [
     "knolo_verify",
 ]
 
-GRAPH_TOOLS = [
-    "knolo_cortex_verify",
-    "knolo_kar_evaluate",
-    "knolo_kar_verify",
-]
-
 MCP_PATH = Path(__file__).with_name("mcp.json")
-
-
-def _text_payload(result: object) -> dict | None:
-    content = getattr(result, "content", None)
-    if not isinstance(content, list) or not content:
-        return None
-    block = content[0]
-    text = getattr(block, "text", None)
-    if not isinstance(text, str):
-        return None
-    parsed = json.loads(text)
-    return parsed if isinstance(parsed, dict) else None
-
-
-def search_body(result: object) -> dict:
-    is_error = bool(
-        getattr(result, "is_error", False) or getattr(result, "isError", False)
-    )
-    structured = getattr(result, "structured_content", None)
-    if structured is None:
-        structured = getattr(result, "structuredContent", None)
-    if is_error:
-        payload = _text_payload(result)
-        detail = (
-            json.dumps(payload)
-            if payload is not None
-            else "search tool returned an error"
-        )
-        raise SystemExit(detail[:500])
-    if isinstance(structured, dict) and isinstance(structured.get("hits"), list):
-        return structured
-    parsed = _text_payload(result)
-    if isinstance(parsed, dict):
-        return parsed
-    raise SystemExit("search result has no structured body")
 
 
 def assert_search(config_path: Path, body: dict) -> tuple[str, str]:
@@ -100,6 +58,8 @@ def assert_search(config_path: Path, body: dict) -> tuple[str, str]:
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     if receipt.get("version") != "openclaw-knolo-query-v1":
         raise SystemExit(f"receipt version {receipt.get('version')!r}")
+    if receipt.get("receiptId") != receipt_id or receipt.get("stateRoot") != state_root:
+        raise SystemExit("stored receipt does not match the search reply")
     return str(excerpt), receipt_id
 
 
@@ -110,27 +70,35 @@ async def main() -> None:
     saved = json.loads(MCP_PATH.read_text(encoding="utf-8"))
     if saved != server.published_mcp_config():
         raise SystemExit("mcp.json does not match the published pin")
-    command, args = server.command_args(config_path)
-    parameters = StdioServerParameters(command=command, args=args)
-    async with Client(parameters) as client:
-        listed = await client.list_tools()
-        if listed.next_cursor is not None:
-            raise SystemExit("tool list is paged")
-        names = sorted(tool.name for tool in listed.tools)
-        if names != EXPECTED_TOOLS:
-            raise SystemExit(f"tools {names}")
-        for graph_tool in GRAPH_TOOLS:
-            if graph_tool in names:
-                raise SystemExit(f"unexpected graph tool {graph_tool}")
-        result = await client.call_tool(
-            "knolo_search",
-            {"query": "enterprise refunds", "limit": 4},
-        )
-        excerpt, receipt_id = assert_search(config_path, search_body(result))
+    # Capture only the browser-bound messages; Chainlit runs both registered hooks.
+    replies = []
+
+    async def emit(event, data):
+        if event == "new_message" and data.get("type") == "assistant_message":
+            replies.append(data["output"])
+
+    async def unexpected_call(*args):
+        raise AssertionError("The fixture should not request browser input")
+
+    session = WebsocketSession(
+        id=str(uuid4()), socket_id=str(uuid4()), emit=emit, emit_call=unexpected_call,
+        user_env={}, client_type="webapp",
+    )
+    init_ws_context(session)
+    try:
+        await config.code.on_chat_start()
+        if replies != ["Knolo tools: " + ", ".join(EXPECTED_TOOLS)]:
+            raise SystemExit(f"unexpected greeting: {replies!r}")
+        await config.code.on_message(cl.Message(content="enterprise refunds", type="user_message"))
+        if len(replies) != 2:
+            raise SystemExit(f"expected one search reply: {replies!r}")
+        excerpt, receipt_id = assert_search(config_path, json.loads(replies[1]))
+    finally:
+        await session.delete()
 
     json.dump(
         {
-            "tools": names,
+            "tools": EXPECTED_TOOLS,
             "excerpt": excerpt,
             "receiptId": receipt_id,
             "modelCalled": False,

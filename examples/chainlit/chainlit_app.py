@@ -11,9 +11,13 @@ same.
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 
 import chainlit as cl
-from mcp import Client, StdioServerParameters
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 import server
 
@@ -32,43 +36,34 @@ def _result_text(result: object) -> str:
     return json.dumps(result, default=str)
 
 
-async def _client(path) -> Client:
+@asynccontextmanager
+async def _client(path: Path) -> AsyncIterator[ClientSession]:
     command, args = server.command_args(path)
-    return Client(StdioServerParameters(command=command, args=args))
+    params = StdioServerParameters(command=command, args=args)
+    async with stdio_client(params) as (reader, writer):
+        async with ClientSession(reader, writer) as session:
+            await session.initialize()
+            yield session
 
 
 @cl.on_chat_start
 async def start() -> None:
     config_path = server.mcp_config_path()
     if config_path is None:
-        await cl.Message(
-            content="Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path."
-        ).send()
+        await cl.Message(content="Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.").send()
         return
-    client = await _client(config_path)
-    await client.__aenter__()
-    cl.user_session.set("knolo", client)
-    listed = await client.list_tools()
+    async with _client(config_path) as session:
+        listed = await session.list_tools()
     names = sorted(tool.name for tool in listed.tools)
-    cl.user_session.set("tools", names)
     await cl.Message(content="Knolo tools: " + ", ".join(names)).send()
 
 
 @cl.on_message
 async def on_message(message: cl.Message) -> None:
-    client = cl.user_session.get("knolo")
-    if client is None:
-        await cl.Message(content="Knolo MCP server is not connected.").send()
+    config_path = server.mcp_config_path()
+    if config_path is None:
+        await cl.Message(content="Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.").send()
         return
-    result = await client.call_tool(
-        "knolo_search",
-        {"query": message.content, "limit": 4},
-    )
+    async with _client(config_path) as session:
+        result = await session.call_tool("knolo_search", {"query": message.content, "limit": 4})
     await cl.Message(content=_result_text(result)).send()
-
-
-@cl.on_chat_end
-async def end() -> None:
-    client = cl.user_session.get("knolo")
-    if client is not None:
-        await client.__aexit__(None, None, None)
