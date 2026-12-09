@@ -25,7 +25,7 @@ for (const name of sources) {
   const text = await readFile(path.join(here, 'sources', name), 'utf8');
   objects.push({
     kind: 'chunk',
-    bytes: enc.encode(text),
+    bytes: enc.encode(text.replaceAll('\r\n', '\n')),
     meta: { path: `semver/${name}`, license: 'CC0-1.0', source: 'npm semver' },
   });
 }

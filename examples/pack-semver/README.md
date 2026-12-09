@@ -38,7 +38,7 @@ outside its temporary directory.
 A run prints one line, for example:
 
 ```json
-{"stateRoot":"sha256-a307b36a408e9a3aecd2ee81200d6492637159061039dd04c837cf7e8e4ba3de","receiptId":"qr_e179ef50c74c4c3abb41a079","integrity":"record-and-replay","decision":"allow"}
+{"stateRoot":"sha256-8f1f2524be682f7d1972bfd6b0b6076ed1fbe92f597486a2030714cb64bd5a60","receiptId":"qr_a1f8215811ff4110aee4bc79","integrity":"record-and-replay","decision":"allow"}
 ```
 
 `stateRoot` and `receiptId` change with the content, so re-run to reproduce
