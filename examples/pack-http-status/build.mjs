@@ -19,14 +19,17 @@ const policy = {
   ],
 };
 
-const sources = ['classes.md', 'retries.md'];
+const sources = [
+  ['classes.md', 'RFC 9110'],
+  ['retries.md', 'RFC 9110 and RFC 6585'],
+];
 const objects = [];
-for (const name of sources) {
+for (const [name, source] of sources) {
   const text = await readFile(path.join(here, 'sources', name), 'utf8');
   objects.push({
     kind: 'chunk',
-    bytes: enc.encode(text),
-    meta: { path: `http-status/${name}`, license: 'CC0-1.0', source: 'RFC 9110' },
+    bytes: enc.encode(text.replace(/\r\n/g, '\n')),
+    meta: { path: `http-status/${name}`, license: 'CC0-1.0', source },
   });
 }
 

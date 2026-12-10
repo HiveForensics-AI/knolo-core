@@ -16,7 +16,10 @@ it does not download anything.
   common codes (200, 204, 301/308, 302/307, 401, 403, 404, 409, 429, 500,
   503).
 
-Both notes are offered under CC0-1.0 and cite RFC 9110.
+Both notes are offered under CC0-1.0. The five classes, methods and status
+codes are described in [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html).
+The rate-limit response comes from [RFC 6585, section 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4).
+The build converts CRLF line endings to LF before hashing the source text.
 
 ## Run it
 
@@ -38,7 +41,7 @@ outside its temporary directory.
 A run prints one line, for example:
 
 ```json
-{"stateRoot":"sha256-c21ded04c1dc7b9e90b095d51cd5bdd1564d8bafa5d86ec1133a6df387bab4b2","receiptId":"qr_9805cefb459a47f28a3cba0d","integrity":"record-and-replay","decision":"allow"}
+{"stateRoot":"sha256-008420cba259f3b59810e261e20a0476164c899eb08fc58ce93f028849d1349a","receiptId":"qr_4c191b83facd4c8c8c65d329","integrity":"record-and-replay","decision":"allow"}
 ```
 
 `stateRoot` and `receiptId` change with the content, so re-run to reproduce
