@@ -78,8 +78,8 @@ const dir = mkdtempSync(path.join(tmpdir(), 'knolo-rfc9309-'));
 try {
   const built = spawnSync(
     process.execPath,
-    [path.join(here, 'build.mjs'), dir],
-    { encoding: 'utf8' }
+    [path.join(here, 'build.mjs'), '.'],
+    { cwd: dir, encoding: 'utf8' }
   );
   if ((built.status ?? 1) !== 0) {
     throw new Error(built.stderr || 'build.mjs failed');
