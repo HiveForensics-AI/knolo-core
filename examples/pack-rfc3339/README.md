@@ -38,11 +38,11 @@ outside its temporary directory.
 A run prints one line, for example:
 
 ```json
-{"stateRoot":"sha256-1f29b082552b208f77b833fbe99a28e6f687cc35cef6ce9f2659d9bf20cbce49","receiptId":"qr_0c7b8c4fbcf6493eaf0f9ad1","integrity":"record-and-replay","decision":"allow"}
+{"stateRoot":"sha256-83fbb5752d32731efc2fb6318fb36bd0f8c2fcc8aec2fca2dddff2442c35bd19","receiptId":"qr_1e611321ca794df7b46bcbc8","integrity":"record-and-replay","decision":"allow"}
 ```
 
-`stateRoot` and `receiptId` change with the content, so re-run to reproduce
-them from your own checkout.
+The state root identifies the pack contents. Each search produces its own
+receipt ID, so a fresh run can show a different ID for the same state root.
 
 ## What a receipt means
 
