@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,26 @@ const packageRoot = path.resolve(
   '..'
 );
 const published = '@knolo/mcp@0.2.4';
+
+// The published configs name `npx`, which hosts resolve through a shell.
+// Node cannot spawn the npm.cmd shim on Windows without the extension.
+function hostCommand(name) {
+  if (process.platform !== 'win32' || name !== 'npx') return name;
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    for (const candidate of ['npx.cmd', 'npx.exe']) {
+      if (existsSync(path.join(dir, candidate))) return candidate;
+    }
+  }
+  return 'npx.cmd';
+}
+
+function spawnHost(command, args, options) {
+  const executable = hostCommand(command);
+  if (executable === command) return spawn(command, args, options);
+  // A .cmd shim still needs cmd.exe; quote args so paths with spaces stay intact.
+  const quoted = args.map((arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg));
+  return spawn(executable, quoted, { ...options, shell: true });
+}
 
 test('goose extension is a stdio npx draft', () => {
   const text = readFileSync(
@@ -226,7 +246,7 @@ test('opencode config starts the published stdio server', async () => {
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const command = server.command.slice();
     command[4] = configPath;
-    const child = spawn(command[0], command.slice(1), {
+    const child = spawnHost(command[0], command.slice(1), {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -349,7 +369,7 @@ test('kilo config starts the published stdio server', async () => {
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const command = server.command.slice();
     command[4] = configPath;
-    const child = spawn(command[0], command.slice(1), {
+    const child = spawnHost(command[0], command.slice(1), {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -468,7 +488,7 @@ test('openhands config starts the published stdio server', async () => {
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const args = server.args.slice();
     args[3] = configPath;
-    const child = spawn(server.command, args, {
+    const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -623,7 +643,7 @@ test('gemini and antigravity configs start the published stdio server', async ()
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const args = server.args.slice();
     args[3] = configPath;
-    const child = spawn(server.command, args, {
+    const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -745,7 +765,7 @@ test('zed settings start the published stdio server', async () => {
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const args = server.args.slice();
     args[3] = configPath;
-    const child = spawn(server.command, args, {
+    const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -912,7 +932,7 @@ test('documented pin commands search the fixture', async () => {
 });
 
 function run(command, args, cwd) {
-  const child = spawn(command, args, {
+  const child = spawnHost(command, args, {
     cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
