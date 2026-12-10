@@ -34,7 +34,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepublishOnly": "npm run build",
-    "test": "node --test \"test/*.test.mjs\""
+    "test": "npm run build && node ../../scripts/run-node-tests.mjs test"
   },
   "dependencies": {
     "@knolo/core": "^6.2.3"
