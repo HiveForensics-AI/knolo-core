@@ -39,7 +39,7 @@ outside its temporary directory.
 A run prints one line, for example:
 
 ```json
-{"stateRoot":"sha256-1701d6adb9bca8f345e65c806c9d48e68d46da47a3a6fe90fbed44f3e03110c9","receiptId":"qr_88d2b9ae103c4e1a89aa3b10","integrity":"record-and-replay","decision":"allow"}
+{"stateRoot":"sha256-e2ae7f092d6929e8df592f6285bce879fc7d4a261d00c1b03c34533735cb9668","receiptId":"qr_cbc8e8d7d8264f27921483c0","integrity":"record-and-replay","decision":"allow"}
 ```
 
 The smoke test checks the image SHA-256 and state root against [pin.json](pin.json).
