@@ -130,18 +130,36 @@ export function resolveGrokHome(env, homeDir) {
   return path.resolve(raw);
 }
 
+// On Windows an npm-installed bin is a .cmd shim, not a POSIX script, so
+// look for the PATHEXT executables before the bare name. The bare name stays
+// last so a native executable still wins and directories still fail closed.
+export function binCandidates(
+  name,
+  platform = process.platform,
+  pathExt = process.env.PATHEXT
+) {
+  if (platform !== 'win32') return [name];
+  const extensions = String(pathExt || '.COM;.EXE;.BAT;.CMD')
+    .split(';')
+    .filter(Boolean);
+  return [...extensions.map((extension) => `${name}${extension}`), name];
+}
+
 export async function findOnPath(name, pathEnv) {
   const dirs = String(pathEnv ?? '')
     .split(path.delimiter)
     .filter(Boolean);
+  const names = binCandidates(name);
   for (const dir of dirs) {
-    const candidate = path.join(dir, name);
-    try {
-      await access(candidate, constants.X_OK);
-      // A directory passes X_OK, and spawning it fails with EACCES.
-      if ((await stat(candidate)).isFile()) return candidate;
-    } catch {
-      // Try the next directory.
+    for (const candidateName of names) {
+      const candidate = path.join(dir, candidateName);
+      try {
+        await access(candidate, constants.X_OK);
+        // A directory passes X_OK, and spawning it fails with EACCES.
+        if ((await stat(candidate)).isFile()) return candidate;
+      } catch {
+        // Try the next candidate.
+      }
     }
   }
   return null;
@@ -272,9 +290,38 @@ async function canonicalDir(candidate) {
   }
 }
 
-function spawnBox(command, args, options = {}) {
+function quoteForCmd(value) {
+  const text = String(value);
+  return /[\s"&|<>^]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+// A .cmd/.bat shim needs cmd.exe on Windows; a native executable does not.
+// Keep the args quoted so config paths with spaces still reach the shim.
+function windowsComspec() {
+  return (
+    process.env.ComSpec ||
+    path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe')
+  );
+}
+
+export function spawnBoxCommand(command, args) {
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)) {
+    const quotedFile = quoteForCmd(command);
+    const line = [quotedFile, ...args.map(quoteForCmd)].join(' ');
+    return {
+      file: windowsComspec(),
+      // cmd /s /c strips the first and last quote, so a quoted executable
+      // needs one more outer pair around the whole command line.
+      args: ['/d', '/s', '/c', quotedFile.startsWith('"') ? `"${line}"` : line],
+    };
+  }
+  return { file: command, args };
+}
+
+export function spawnBox(command, args, options = {}) {
+  const target = spawnBoxCommand(command, args);
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawn(target.file, target.args, {
       env: options.env,
       cwd: options.cwd,
       stdio: ['ignore', 'ignore', 'inherit'],

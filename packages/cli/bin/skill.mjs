@@ -6,7 +6,6 @@
  * It does not run a model and it does not answer questions.
  * SATISFIED means evidence requirements were met.
  */
-import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   chmod,
@@ -35,7 +34,7 @@ import {
   collectRegistryList,
   describeRegistryListPages,
 } from './registry/pages.mjs';
-import { findOnPath } from './setup.mjs';
+import { findOnPath, spawnBox } from './setup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -406,7 +405,7 @@ async function indexInstalledSkill(destRoot, flags) {
     printError('knolo-box is not on PATH. The install was not indexed.');
     return;
   }
-  const status = await spawnBox(box, ['build', '--config', configPath], env);
+  const status = await spawnBox(box, ['build', '--config', configPath], { env });
   if (status !== 0) {
     printError(
       `knolo-box build exited with status ${status}. The install was not indexed.`
@@ -495,20 +494,6 @@ async function canonicalDir(candidate) {
   } catch {
     return path.resolve(candidate);
   }
-}
-
-function spawnBox(command, args, env) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      env,
-      stdio: ['ignore', 'ignore', 'inherit'],
-    });
-    child.on('error', reject);
-    child.on('exit', (code, signal) => {
-      if (signal) reject(new Error(`knolo-box exited from ${signal}.`));
-      else resolve(code ?? 1);
-    });
-  });
 }
 
 async function loadSkillDir(dirArg) {
