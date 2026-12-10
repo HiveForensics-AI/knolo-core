@@ -257,7 +257,10 @@ test('watch roots are resolved, sorted, and listed once', () => {
       transcripts: { roots: ['/tmp/c/../b'] },
     },
   };
-  assert.deepEqual(watchRoots(config), ['/tmp/a', '/tmp/b']);
+  assert.deepEqual(watchRoots(config), [
+    path.resolve('/tmp/a'),
+    path.resolve('/tmp/b'),
+  ]);
 });
 
 test('watch rejects a bad debounce or interval', async () => {
@@ -324,7 +327,9 @@ test('the CLI prints one JSON line per rebuild and exits 0 on SIGTERM', async ()
     assert.deepEqual(event.scopes, ['memory']);
     assert.match(stderr, /knolo-box watch: rebuilt memory/);
     child.kill('SIGTERM');
-    assert.equal(await exited, 0);
+    // Windows turns SIGTERM into an unconditional termination, so the
+    // graceful exit only exists on POSIX platforms.
+    assert.equal(await exited, process.platform === 'win32' ? null : 0);
   } finally {
     if (child.exitCode === null) child.kill('SIGKILL');
     await rm(home, { recursive: true, force: true });

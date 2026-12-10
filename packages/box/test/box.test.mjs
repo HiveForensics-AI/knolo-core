@@ -21,6 +21,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 let networkCalls = 0;
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 function rejectNetwork() {
   networkCalls += 1;
   throw new Error('network disabled');
@@ -1142,7 +1145,10 @@ test('cortex verify accepts a valve trace and fails closed on a changed gap or b
 });
 
 test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async () => {
-  assert.equal((await stat(binPath)).mode & 0o111, 0o111);
+  // POSIX execute bits are not meaningful on Windows.
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(binPath)).mode & 0o111, 0o111);
+  }
   const mcp = mcpBinPath();
   assert.equal((await stat(mcp)).isFile(), true);
   const help = await run([binPath, '--help']);
@@ -1592,11 +1598,11 @@ test('init leaves memory empty when none or several directories match', async ()
     );
     assert.match(
       many.reports.join('\n'),
-      new RegExp(path.join(home, 'agent-data', 'memory-v2'))
+      new RegExp(escapeRegExp(path.join(home, 'agent-data', 'memory-v2')))
     );
     assert.match(
       many.reports.join('\n'),
-      new RegExp(path.join(home, 'sand-data', 'memory-v2'))
+      new RegExp(escapeRegExp(path.join(home, 'sand-data', 'memory-v2')))
     );
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -2153,7 +2159,7 @@ test('tolerant init names the scanned root when no skill folder exists', async (
       tolerant: true,
     });
     const report = created.reports.join('\n');
-    assert.match(report, new RegExp(home));
+    assert.match(report, new RegExp(escapeRegExp(home)));
     assert.match(
       report,
       /A root needs to contain agent-data or sand-data, or be the skill folder itself/
