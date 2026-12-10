@@ -1,0 +1,13 @@
+# The frozen fixtures and byte-hash tests in this repository assume LF.
+# Without an explicit rule, a Windows checkout with core.autocrlf=true
+# rewrites text files to CRLF and the suite fails before any product code
+# runs (for example test/kar-differential.test.mjs hashes spec/KAR-1.md).
+# Normalize every text file to LF in the working tree on every platform.
+* text=auto eol=lf
+
+# Deterministic artifacts: never normalize or diff these bytes.
+*.knolo binary
+*.v5 binary
+*.mcap binary
+*.bin binary
+*.png binary
