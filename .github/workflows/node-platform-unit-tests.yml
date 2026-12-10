@@ -24,13 +24,6 @@ jobs:
           cache: npm
       - name: Install pinned workspace dependencies
         run: npm ci
-      - name: Diagnose Windows CLI setup root assertion
-        if: matrix.os == 'windows-latest'
-        working-directory: packages/cli
-        run: |
-          npm run build --workspace @knolo/box
-          npm run build --workspace @knolo/exchange
-          node --test --test-name-pattern="setup writes agent" test/setup.test.mjs
       - name: Test @knolo/core
         run: npm run test --workspace @knolo/core
       - name: Build @knolo/box CLI test fixture
