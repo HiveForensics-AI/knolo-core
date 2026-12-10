@@ -38,3 +38,10 @@ test('builds the Box fixture before CLI tests so Windows does not spawn the npm 
   assert.ok(build >= 0);
   assert.ok(build < cli);
 });
+
+test('builds MCP before Box so the Box launcher can invoke knolo-mcp', () => {
+  const mcp = workflow.indexOf('run: npm run test --workspace @knolo/mcp');
+  const box = workflow.indexOf('run: npm run test --workspace @knolo/box');
+  assert.ok(mcp >= 0);
+  assert.ok(mcp < box);
+});

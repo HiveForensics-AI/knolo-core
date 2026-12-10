@@ -1596,13 +1596,30 @@ test('init leaves memory empty when none or several directories match', async ()
       many.reports.join('\n'),
       /memory: found more than one directory/
     );
-    assert.match(
-      many.reports.join('\n'),
-      new RegExp(escapeRegExp(path.join(home, 'agent-data', 'memory-v2')))
+    // initBox reports canonical paths. On Windows they may use long names
+    // while the temp-home fixture uses DOS 8.3 aliases. Compare the real
+    // directory identities, not the spelling of those paths.
+    const ambiguous = many.reports.find((line) =>
+      line.startsWith('memory: found more than one directory')
     );
-    assert.match(
-      many.reports.join('\n'),
-      new RegExp(escapeRegExp(path.join(home, 'sand-data', 'memory-v2')))
+    assert.ok(ambiguous);
+    const found = /Found (.+)\.$/.exec(ambiguous);
+    assert.ok(found);
+    const reportedPaths = found[1].split(', ');
+    assert.equal(reportedPaths.length, 2);
+    const identity = async (candidate) => {
+      const details = await stat(candidate);
+      assert.ok(details.isDirectory());
+      assert.notEqual(details.ino, 0);
+      return [details.dev, details.ino].join(':');
+    };
+    const expectedPaths = [
+      path.join(home, 'agent-data', 'memory-v2'),
+      path.join(home, 'sand-data', 'memory-v2'),
+    ];
+    assert.deepEqual(
+      (await Promise.all(reportedPaths.map(identity))).sort(),
+      (await Promise.all(expectedPaths.map(identity))).sort()
     );
   } finally {
     await rm(home, { recursive: true, force: true });
