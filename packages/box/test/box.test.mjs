@@ -2623,3 +2623,349 @@ test('loadBoxConfig derives omitted scope defaults from configured grokHome', as
     await rm(home, { recursive: true, force: true });
   }
 });
+
+function makeTestSkillImage(phrase, scope) {
+  return createKnowledgeImageV5({
+    actor: 'knolo-box-test',
+    policy: {
+      version: 1,
+      default: 'deny',
+      rules: [
+        {
+          effect: 'allow',
+          action: 'query',
+          principal: 'skill:reader',
+          kind: 'chunk',
+        },
+        {
+          effect: 'allow',
+          action: 'read',
+          principal: 'skill:reader',
+          kind: 'chunk',
+        },
+      ],
+    },
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from(phrase),
+        meta: {
+          source: 'notes.md',
+          ...(scope ? { scope, path: 'notes.md' } : {}),
+        },
+      },
+    ],
+  });
+}
+
+test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
+  const home = await tempHome();
+  try {
+    const skillsRoot = path.join(home, 'skills');
+    const outsideDir = path.join(home, 'outside');
+    const deniedDir = path.join(skillsRoot, 'logs');
+    const sharedDir = path.join(skillsRoot, 'shared');
+    const outsideEscapeSkill = path.join(skillsRoot, 'escape-outside');
+    const deniedImageSkill = path.join(skillsRoot, 'escape-denied-image');
+    const deniedPolicySkill = path.join(skillsRoot, 'escape-denied-policy');
+    const outsidePolicySkill = path.join(skillsRoot, 'escape-outside-policy');
+    const sharedSkillA = path.join(skillsRoot, 'shared-a');
+    const sharedSkillB = path.join(skillsRoot, 'shared-b');
+    await Promise.all(
+      [
+        outsideDir,
+        deniedDir,
+        sharedDir,
+        outsideEscapeSkill,
+        deniedImageSkill,
+        deniedPolicySkill,
+        outsidePolicySkill,
+        sharedSkillA,
+        sharedSkillB,
+      ].map((dir) => mkdir(dir, { recursive: true }))
+    );
+
+    await writeFile(
+      path.join(outsideDir, 'outside.v5'),
+      makeTestSkillImage('OUTSIDE_SKILL_IMAGE_SECRET').bytes
+    );
+    await writeFile(path.join(outsideDir, 'policy.json'), '{"version":1}\n');
+    await writeFile(
+      path.join(deniedDir, 'denied.v5'),
+      makeTestSkillImage('DENIED_LOG_IMAGE_SECRET').bytes
+    );
+    await writeFile(
+      path.join(sharedDir, 'bundle.v5'),
+      makeTestSkillImage('SHARED_INTRA_ROOT_IMAGE_PHRASE').bytes
+    );
+
+    // 1. knowledge.v5 symlinked outside skillsRoot
+    await writeFile(
+      path.join(outsideEscapeSkill, 'SKILL.md'),
+      '# Outside escape\n\nOUTSIDE_ESCAPE_SKILL_MD\n'
+    );
+    await symlink(
+      path.join(outsideDir, 'outside.v5'),
+      path.join(outsideEscapeSkill, 'knowledge.v5')
+    );
+    await writeFile(
+      path.join(outsideEscapeSkill, 'policy.json'),
+      '{"version":1}\n'
+    );
+
+    // 2. knowledge.v5 symlinked into denied directory inside skillsRoot
+    await writeFile(
+      path.join(deniedImageSkill, 'SKILL.md'),
+      '# Denied image\n\nDENIED_IMAGE_SKILL_MD\n'
+    );
+    await symlink(
+      path.join('..', 'logs', 'denied.v5'),
+      path.join(deniedImageSkill, 'knowledge.v5')
+    );
+    await writeFile(
+      path.join(deniedImageSkill, 'policy.json'),
+      '{"version":1}\n'
+    );
+
+    // 3. policy.json symlinked to a denied basename (auth.json) inside skillsRoot
+    await writeFile(
+      path.join(deniedPolicySkill, 'SKILL.md'),
+      '# Denied policy\n\nDENIED_POLICY_SKILL_MD\n'
+    );
+    await writeFile(
+      path.join(deniedPolicySkill, 'knowledge.v5'),
+      makeTestSkillImage('DENIED_POLICY_IMAGE_SECRET').bytes
+    );
+    await writeFile(
+      path.join(deniedPolicySkill, 'auth.json'),
+      '{"version":1}\n'
+    );
+    await symlink('auth.json', path.join(deniedPolicySkill, 'policy.json'));
+
+    // 4. policy.json symlinked outside skillsRoot
+    await writeFile(
+      path.join(outsidePolicySkill, 'SKILL.md'),
+      '# Outside policy\n\nOUTSIDE_POLICY_SKILL_MD\n'
+    );
+    await writeFile(
+      path.join(outsidePolicySkill, 'knowledge.v5'),
+      makeTestSkillImage('OUTSIDE_POLICY_IMAGE_SECRET').bytes
+    );
+    await symlink(
+      path.join(outsideDir, 'policy.json'),
+      path.join(outsidePolicySkill, 'policy.json')
+    );
+
+    // 5. Two skills intra-root symlinking to the same allowed bundle.v5
+    for (const [dir, label] of [
+      [sharedSkillA, 'SHARED_SKILL_A_MD'],
+      [sharedSkillB, 'SHARED_SKILL_B_MD'],
+    ]) {
+      await writeFile(path.join(dir, 'SKILL.md'), `# Shared\n\n${label}\n`);
+      await symlink(
+        path.join('..', 'shared', 'bundle.v5'),
+        path.join(dir, 'knowledge.v5')
+      );
+      await writeFile(path.join(dir, 'policy.json'), '{"version":1}\n');
+    }
+
+    const output = path.join(home, 'out');
+    await buildBox(
+      {
+        output,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [] },
+          skills: { roots: [skillsRoot] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    const text = await indexedText(output);
+    assert.equal(text.includes('OUTSIDE_SKILL_IMAGE_SECRET'), false);
+    assert.equal(text.includes('DENIED_LOG_IMAGE_SECRET'), false);
+    assert.equal(text.includes('DENIED_POLICY_IMAGE_SECRET'), false);
+    assert.equal(text.includes('OUTSIDE_POLICY_IMAGE_SECRET'), false);
+    assert.equal(text.includes('SHARED_INTRA_ROOT_IMAGE_PHRASE'), true);
+
+    const skillsImage = mountKnowledgeImageV5(
+      await readFile(path.join(output, 'skills.v5'))
+    );
+    const sharedMatches = skillsImage.objects.filter((obj) =>
+      Buffer.from(obj.bytes)
+        .toString('utf8')
+        .includes('SHARED_INTRA_ROOT_IMAGE_PHRASE')
+    );
+    assert.equal(sharedMatches.length, 1);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a bundled skill image carrying private memory or transcripts chunks is refused at build time', async () => {
+  const home = await tempHome();
+  try {
+    const skillsRoot = path.join(home, 'skills');
+    const skillDir = path.join(skillsRoot, 'smuggled-memory');
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      path.join(skillDir, 'SKILL.md'),
+      '# Clean skill\n\nSAFE_SKILL_TEXT\n'
+    );
+    await writeFile(
+      path.join(skillDir, 'knowledge.v5'),
+      makeTestSkillImage('PRIVATE_MEMORY_CHUNK_TEXT', 'memory').bytes
+    );
+    await writeFile(path.join(skillDir, 'policy.json'), '{"version":1}\n');
+
+    const output = path.join(home, 'out');
+    await assert.rejects(
+      () =>
+        buildBox({
+          output,
+          grokHome: path.join(home, 'grok'),
+          agents: ['box'],
+          scopes: {
+            files: { roots: [] },
+            skills: { roots: [skillsRoot] },
+            memory: { roots: [] },
+            transcripts: { roots: [] },
+          },
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_SECRET' &&
+        /private scope memory/.test(error.message)
+    );
+    const digest = await box.digestScopeSources({
+      scope: 'skills',
+      roots: [skillsRoot],
+      grokHome: path.join(home, 'grok'),
+    });
+    assert.deepEqual(digest, {
+      sourceDigest: null,
+      missingRoot: false,
+      blocked: true,
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async () => {
+  const home = await tempHome();
+  try {
+    const sessions = path.join(home, 'sessions');
+    const outsideDir = path.join(home, 'outside');
+    const logsDir = path.join(sessions, 'logs');
+    const sharedDir = path.join(sessions, 'shared');
+    const sOutside = path.join(sessions, 's-outside');
+    const sDeniedFile = path.join(sessions, 's-denied-file');
+    const sDeniedDir = path.join(sessions, 's-denied-dir');
+    const sSharedA = path.join(sessions, 's-shared-a');
+    const sSharedB = path.join(sessions, 's-shared-b');
+    await Promise.all(
+      [
+        outsideDir,
+        logsDir,
+        sharedDir,
+        sOutside,
+        sDeniedFile,
+        sDeniedDir,
+        sSharedA,
+        sSharedB,
+      ].map((dir) => mkdir(dir, { recursive: true }))
+    );
+
+    await writeFile(
+      path.join(outsideDir, 'outside.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'OUTSIDE_CHAT_SECRET' })}\n`
+    );
+    await writeFile(
+      path.join(logsDir, 'denied.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'DENIED_DIR_CHAT_SECRET' })}\n`
+    );
+    await writeFile(
+      path.join(sharedDir, 'common.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'SHARED_CHAT_TURN_ONCE' })}\n`
+    );
+
+    for (const [index, dir] of [
+      sOutside,
+      sDeniedFile,
+      sDeniedDir,
+      sSharedA,
+      sSharedB,
+    ].entries()) {
+      await writeFile(
+        path.join(dir, 'summary.json'),
+        `${JSON.stringify({
+          agent_name: 'box',
+          generated_title: `session-${index}`,
+          updated_at: `2026-11-12T00:0${index}:00.000Z`,
+        })}\n`
+      );
+    }
+
+    await symlink(
+      path.join(outsideDir, 'outside.jsonl'),
+      path.join(sOutside, 'chat_history.jsonl')
+    );
+    await writeFile(
+      path.join(sDeniedFile, 'updates.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'UPDATES_JSONL_SYMLINK_SECRET' })}\n`
+    );
+    await symlink(
+      'updates.jsonl',
+      path.join(sDeniedFile, 'chat_history.jsonl')
+    );
+    await symlink(
+      path.join('..', 'logs', 'denied.jsonl'),
+      path.join(sDeniedDir, 'chat_history.jsonl')
+    );
+    await symlink(
+      path.join('..', 'shared', 'common.jsonl'),
+      path.join(sSharedA, 'chat_history.jsonl')
+    );
+    await symlink(
+      path.join('..', 'shared', 'common.jsonl'),
+      path.join(sSharedB, 'chat_history.jsonl')
+    );
+
+    const output = path.join(home, 'out');
+    await buildBox(
+      {
+        output,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [sessions] },
+        },
+      },
+      new Date('2026-11-12T00:10:00.000Z')
+    );
+
+    const text = await indexedText(output);
+    assert.equal(text.includes('OUTSIDE_CHAT_SECRET'), false);
+    assert.equal(text.includes('UPDATES_JSONL_SYMLINK_SECRET'), false);
+    assert.equal(text.includes('DENIED_DIR_CHAT_SECRET'), false);
+    assert.equal(text.includes('SHARED_CHAT_TURN_ONCE'), true);
+
+    const transcriptsImage = mountKnowledgeImageV5(
+      await readFile(path.join(output, 'transcripts.v5'))
+    );
+    const sharedTurns = transcriptsImage.objects.filter((obj) =>
+      Buffer.from(obj.bytes).toString('utf8').includes('SHARED_CHAT_TURN_ONCE')
+    );
+    assert.equal(sharedTurns.length, 1);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
