@@ -1815,10 +1815,10 @@ function parseScalar(value) {
 }
 
 function parseSimpleYaml(content) {
-  const lines = content
+  const rawLines = content
     .split(/\n/)
-    .map((line) => line.replace(/\r$/, ''))
-    .map((line) => line.replace(/\t/g, '  ').replace(/\s+#.*$/, ''));
+    .map((line) => line.replace(/\r$/, '').replace(/\t/g, '  '));
+  const lines = rawLines.map((line) => line.replace(/\s+#.*$/, ''));
 
   const root = {};
   const stack = [{ indent: -1, value: root }];
@@ -1828,6 +1828,43 @@ function parseSimpleYaml(content) {
       if (lines[i].trim()) return lines[i].trim();
     }
     return '';
+  };
+
+  // Reads the value after "key:". A "|" or ">" block scalar takes the more
+  // indented lines that follow, without comment stripping. Returns the value
+  // and the index of the last line it used.
+  const readValue = (rhs, from, keyIndent) => {
+    const block = rhs.match(/^([|>])([+-]?)$/);
+    if (!block) return { value: parseScalar(rhs), last: from };
+    const body = [];
+    let blockIndent = null;
+    let last = from;
+    for (let i = from + 1; i < rawLines.length; i++) {
+      const raw = rawLines[i];
+      if (!raw.trim()) {
+        body.push('');
+        continue;
+      }
+      const lineIndent = raw.match(/^ */)[0].length;
+      if (lineIndent <= keyIndent) break;
+      blockIndent ??= lineIndent;
+      if (lineIndent < blockIndent) break;
+      body.push(raw.slice(blockIndent));
+      last = i;
+    }
+    while (body.length && body[body.length - 1] === '') body.pop();
+    let text = '';
+    if (block[1] === '|') {
+      text = body.join('\n');
+    } else {
+      body.forEach((line, index) => {
+        if (index === 0) text = line;
+        else if (line === '') text += '\n';
+        else text += (body[index - 1] === '' ? '' : ' ') + line;
+      });
+    }
+    if (body.length && block[2] !== '-') text += '\n';
+    return { value: text, last };
   };
 
   for (let i = 0; i < lines.length; i++) {
@@ -1859,7 +1896,9 @@ function parseSimpleYaml(content) {
       const key = pair[1].trim();
       const rhs = pair[2].trim();
       if (rhs) {
-        obj[key] = parseScalar(rhs);
+        const read = readValue(rhs, i, indent);
+        obj[key] = read.value;
+        i = read.last;
       } else {
         const next = nextMeaningfulLine(i);
         obj[key] = next.startsWith('- ') ? [] : {};
@@ -1880,7 +1919,9 @@ function parseSimpleYaml(content) {
       const obj = {};
       parent.push(obj);
       if (rhs) {
-        obj[key] = parseScalar(rhs);
+        const read = readValue(rhs, i, indent);
+        obj[key] = read.value;
+        i = read.last;
       } else {
         const next = nextMeaningfulLine(i);
         obj[key] = next.startsWith('- ') ? [] : {};
@@ -1890,7 +1931,9 @@ function parseSimpleYaml(content) {
     }
 
     if (rhs) {
-      parent[key] = parseScalar(rhs);
+      const read = readValue(rhs, i, indent);
+      parent[key] = read.value;
+      i = read.last;
     } else {
       const next = nextMeaningfulLine(i);
       parent[key] = next.startsWith('- ') ? [] : {};

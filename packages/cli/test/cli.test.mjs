@@ -2601,6 +2601,97 @@ test('icp clear shells out to clear_pack', () => {
   );
 });
 
+test('direct mode embeds a YAML agent that uses a block scalar prompt', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-yaml-'));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([
+      {
+        id: 'reset',
+        namespace: 'mobile',
+        text: 'Restart the app to reset it.',
+      },
+    ])
+  );
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(
+    path.join(cwd, 'agents', 'mobile-support.yaml'),
+    [
+      'id: mobile.support',
+      'version: 1',
+      'name: Mobile Support Agent',
+      'description: >-',
+      '  Answers mobile',
+      '  support questions.',
+      'systemPrompt:',
+      '  format: markdown',
+      '  template: |',
+      '    You are {{team}} support.',
+      '    Answer with steps. Keep #tags and key: value text.',
+      '',
+      '      - indented bullet',
+      'retrievalDefaults:',
+      '  namespace:',
+      '    - mobile',
+      '  topK: 5',
+      'toolPolicy:',
+      '  mode: allow',
+      '  tools:',
+      '    - search_docs',
+      '',
+    ].join('\n')
+  );
+
+  const output = runCli(
+    ['docs.json', 'knowledge.knolo', '--agents', './agents'],
+    cwd
+  );
+  assert.match(output, /wrote knowledge\.knolo/);
+
+  const coreModule = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const pack = await coreModule.mountPack({
+    src: Uint8Array.from(readFileSync(path.join(cwd, 'knowledge.knolo'))),
+  });
+  const agent = coreModule.getAgent(pack, 'mobile.support');
+  assert.equal(agent.description, 'Answers mobile support questions.');
+  assert.equal(agent.systemPrompt.format, 'markdown');
+  assert.equal(
+    agent.systemPrompt.template,
+    [
+      'You are {{team}} support.',
+      'Answer with steps. Keep #tags and key: value text.',
+      '',
+      '  - indented bullet',
+      '',
+    ].join('\n')
+  );
+  assert.deepEqual(agent.retrievalDefaults, {
+    namespace: ['mobile'],
+    topK: 5,
+  });
+  assert.deepEqual(agent.toolPolicy, { mode: 'allow', tools: ['search_docs'] });
+});
+
+test('direct mode builds with the example agents directory', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-example-'));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'a', namespace: 'mobile', text: 'hello world' }])
+  );
+  const output = runCli(
+    [
+      'docs.json',
+      'knowledge.knolo',
+      '--agents',
+      path.resolve(process.cwd(), '../../examples/agents'),
+    ],
+    cwd
+  );
+  assert.match(output, /wrote knowledge\.knolo/);
+});
+
 test('semantic:validate succeeds for matching pack/model and fails on mismatch', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sem-validate-'));
   runCli(['init'], cwd);
