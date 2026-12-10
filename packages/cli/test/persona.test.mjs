@@ -75,7 +75,10 @@ test('init refuses a bad name and an existing directory', (t) => {
   assert.equal(created.status, 0, created.stderr);
   const pem = path.join(parent, 'ada-voice', 'creator-private.pem');
   assert.equal(existsSync(pem), true);
-  assert.equal(statSync(pem).mode & 0o777, 0o600);
+  // POSIX permission bits are not meaningful on Windows.
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(pem).mode & 0o777, 0o600);
+  }
   const again = run(['persona', 'init', 'ada-voice'], parent);
   assert.notEqual(again.status, 0);
   assert.match(again.stderr, /already exists/);

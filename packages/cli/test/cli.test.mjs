@@ -22,9 +22,22 @@ const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );
 
+// DFX_BIN is passed to execFileSync, which cannot run a POSIX shim on
+// Windows (the real dfx is a native dfx.exe there), so the shim-based
+// tests stay POSIX-only.
+const dfxShimSkip =
+  process.platform === 'win32'
+    ? 'DFX_BIN is execFileSync-ed; a POSIX shim cannot run on Windows.'
+    : false;
+
 function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
+
+// The suite builds POSIX shell command lines. Git for Windows ships bash on
+// PATH, but there is no /bin/bash there, so resolve the name instead of the
+// absolute Unix path on win32.
+const posixShell = process.platform === 'win32' ? 'bash' : '/bin/bash';
 
 function runShellCommand(command, { cwd, env = {} } = {}) {
   const captureDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-shell-'));
@@ -38,7 +51,7 @@ function runShellCommand(command, { cwd, env = {} } = {}) {
         {
           cwd,
           env: { ...process.env, ...env },
-          shell: '/bin/bash',
+          shell: posixShell,
           encoding: 'utf8',
         }
       );
@@ -129,8 +142,10 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
   const cliDir = process.cwd();
   const tarballPath = npmPack(cliDir, packDir);
 
-  const entries = runShellCommand(`tar -tzf ${shellQuote(tarballPath)}`, {
-    cwd: cliDir,
+  // Use the basename with cwd=packDir so GNU tar does not read the
+  // Windows drive letter in an absolute path as a remote host.
+  const entries = runShellCommand(`tar -tzf ${shellQuote(path.basename(tarballPath))}`, {
+    cwd: packDir,
   })
     .stdout.trim()
     .split('\n')
@@ -155,8 +170,8 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
 
   const packedPackageJson = JSON.parse(
     runShellCommand(
-      `tar -xOf ${shellQuote(tarballPath)} ${shellQuote('package/package.json')}`,
-      { cwd: cliDir }
+      `tar -xOf ${shellQuote(path.basename(tarballPath))} ${shellQuote('package/package.json')}`,
+      { cwd: packDir }
     ).stdout
   );
   assert.equal(packedPackageJson.private, false);
@@ -596,7 +611,10 @@ test('hub credentials are local, restrictive, and offline', async () => {
     'knolo',
     'credentials.json'
   );
-  assert.equal(statSync(credentialsPath).mode & 0o777, 0o600);
+  // POSIX permission bits are not meaningful on Windows.
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(credentialsPath).mode & 0o777, 0o600);
+  }
   assert.deepEqual(JSON.parse(readFileSync(credentialsPath, 'utf8')), {
     registry: 'https://hub.example.test',
     token,
@@ -1410,7 +1428,9 @@ test('hub add fetches the manifest then Blob, verifies bytes, caches, and locks 
   });
   assert.deepEqual(readFileSync(cacheFile), Buffer.from(bytes));
   assert.deepEqual(readFileSync(result.path), Buffer.from(bytes));
-  assert.equal(statSync(cacheFile).mode & 0o777, 0o644);
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(cacheFile).mode & 0o777, 0o644);
+  }
   assert.equal(calls.length, 2);
   assert.match(
     calls[0].url,
@@ -2515,7 +2535,7 @@ test('icp build-pack produces a pack from a docs directory', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
-test('icp upload shells out through dfx with an argument file', () => {
+test('icp upload shells out through dfx with an argument file', { skip: dfxShimSkip }, () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-upload-'));
   const packPath = path.join(cwd, 'knowledge.knolo');
   writeFileSync(packPath, Buffer.from([1, 2, 3, 255]));
@@ -2542,7 +2562,7 @@ test('icp upload shells out through dfx with an argument file', () => {
   assert.match(didArgs, /\(vec \{ 1; 2; 3; 255 \}, "sample-pack"\)/);
 });
 
-test('icp query shells out through dfx query with top-k', () => {
+test('icp query shells out through dfx query with top-k', { skip: dfxShimSkip }, () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-query-'));
   const harness = createFakeDfxHarness('knolo-cli-fake-dfx-query-');
 
@@ -2559,7 +2579,7 @@ test('icp query shells out through dfx query with top-k', () => {
   assert.match(didArgs, /\("alpha beta", 7 : nat32\)/);
 });
 
-test('icp health and info call query methods', () => {
+test('icp health and info call query methods', { skip: dfxShimSkip }, () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-health-'));
   const healthHarness = createFakeDfxHarness('knolo-cli-fake-dfx-health-');
   const healthOut = runCli(
@@ -2586,7 +2606,7 @@ test('icp health and info call query methods', () => {
   );
 });
 
-test('icp clear shells out to clear_pack', () => {
+test('icp clear shells out to clear_pack', { skip: dfxShimSkip }, () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-clear-'));
   const harness = createFakeDfxHarness('knolo-cli-fake-dfx-clear-');
   const output = runCli(
