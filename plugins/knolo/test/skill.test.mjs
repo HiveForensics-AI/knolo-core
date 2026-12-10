@@ -135,3 +135,37 @@ test('the plugin registers stdio MCP and the fixture query runs', () => {
   assert.equal(summary.objectId.length > 0, true);
   assert.equal(summary.receipt, 'integrity-check');
 });
+
+test('Claude, Codex, and Box host skills cite only after receipt verification', () => {
+  const files = [
+    'plugins/knolo/skills/knolo/SKILL.md',
+    'plugins/codex-knolo/skills/knolo/SKILL.md',
+    'plugins/knolo-box/skills/knolo-box/SKILL.md',
+  ];
+  for (const relative of files) {
+    const content = readFileSync(path.join(repoRoot, relative), 'utf8');
+    const section = content.match(
+      /## Cite a verified receipt bundle\r?\n([\s\S]*?)(?:\r?\n## |$)/
+    )?.[1];
+    assert.ok(section, relative + ': missing citation instructions');
+    const verify = section.indexOf(
+      'knolo receipt verify <bundle.json> --pack <pack.v5>'
+    );
+    const cite = section.indexOf(
+      'knolo receipt cite <bundle.json> --pack <pack.v5>'
+    );
+    assert.ok(
+      verify >= 0 && cite > verify,
+      relative + ': verification must precede citation'
+    );
+    assert.match(section, /Only after it exits successfully/);
+    assert.match(
+      section,
+      /If verification or citation fails, do not paste or invent/
+    );
+    assert.match(section, /knolo-verified-answer-v1/);
+    assert.match(section, /same bundle and pinned pack/);
+    assert.match(section, /not\*\* the truth of the sentence/);
+    assert.match(section, /Do not publish private receipt bundles/);
+  }
+});
