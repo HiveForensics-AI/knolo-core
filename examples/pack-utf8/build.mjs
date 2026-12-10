@@ -25,7 +25,7 @@ for (const name of sources) {
   const text = await readFile(path.join(here, 'sources', name), 'utf8');
   objects.push({
     kind: 'chunk',
-    bytes: enc.encode(text),
+    bytes: enc.encode(text.replace(/\r\n/g, '\n')),
     meta: { path: `utf8/${name}`, license: 'CC0-1.0', source: 'RFC 3629' },
   });
 }

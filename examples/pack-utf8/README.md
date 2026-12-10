@@ -38,11 +38,12 @@ outside its temporary directory.
 A run prints one line, for example:
 
 ```json
-{"stateRoot":"sha256-ad5fe98d2cb235c1ee2f7e78a3372a2640ac9d2994011b8eac22b30317b36a8c","receiptId":"qr_9f330073709347929ad3692b","integrity":"record-and-replay","decision":"allow"}
+{"byteSha256":"d2abd18964a9f53744e9d9a8c9fa754a257ba438a667c71d2bcc2ee1af1616bf","stateRoot":"sha256-fc0e44fbca993582f108d76a6c9d6b90071fdf2085e840e5bad73dfb5029d892","receiptId":"qr_94c6c99fddf3401a95f9a805","integrity":"record-and-replay","decision":"allow"}
 ```
 
-`stateRoot` and `receiptId` change with the content, so re-run to reproduce
-them from your own checkout.
+The build normalizes CRLF to LF in both source notes. These two checkout
+styles produce the same image digest and state root. A fresh query can
+produce a different receipt ID.
 
 ## What a receipt means
 
