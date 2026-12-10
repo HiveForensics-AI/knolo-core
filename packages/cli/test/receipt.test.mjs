@@ -178,6 +178,53 @@ test('export writes a bundle that verifies against the image file', async () => 
   }
 });
 
+test('export reads a policy and config saved with a UTF-8 byte order mark', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `\uFEFF${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `\uFEFF${JSON.stringify(policy)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'knolo-mcp.json'),
+      `\uFEFF${JSON.stringify({ auditDir: path.join(cwd, 'audit'), mounts: [] })}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--config',
+        'knolo-mcp.json',
+        '--policy',
+        'policy.json',
+        '--out',
+        'bom.receipt.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    const text = await readFile(path.join(cwd, 'bom.receipt.json'), 'utf8');
+    const bundle = JSON.parse(text);
+    assert.deepEqual(bundle.policy, policy);
+    await writeFile(path.join(cwd, 'bom.receipt.json'), `\uFEFF${text}`);
+    const report = await runReceiptCli(
+      ['verify', 'bom.receipt.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.ok, true);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('redacted export drops the caller and still verifies', async () => {
   const { cwd, home } = await layout();
   try {

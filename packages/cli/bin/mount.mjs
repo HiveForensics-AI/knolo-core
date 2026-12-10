@@ -409,7 +409,10 @@ async function readConfig(configPath) {
     throw error;
   }
   try {
-    const value = JSON.parse(text);
+    // Windows editors and PowerShell save UTF-8 with a byte order mark, which
+    // readFile keeps and JSON.parse rejects. @knolo/mcp serves such a config,
+    // so the mount commands read it too.
+    const value = JSON.parse(text.replace(/^\uFEFF/, ''));
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error('not an object');
     }

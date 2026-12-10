@@ -366,7 +366,8 @@ async function readJson(filePath, label) {
     throw error;
   }
   try {
-    return JSON.parse(text);
+    // Windows editors often save JSON with a UTF-8 byte order mark.
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`${label} is invalid JSON: ${filePath}`);
   }
