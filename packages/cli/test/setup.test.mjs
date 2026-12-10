@@ -315,8 +315,20 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   assert.equal(config.agentId, 'grok-bot');
   assert.equal(config.autoRebuild, true);
-  const hub = realpathSync(path.join(home, '.knolo', 'skills'));
-  assert.equal(config.scopes.skills.roots.includes(hub), true);
+  const canonicalRoot = (candidate) => {
+    try {
+      const resolved = realpathSync(candidate);
+      // The same directory can have differently cased paths on Windows.
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    } catch {
+      return null;
+    }
+  };
+  const hub = canonicalRoot(path.join(home, '.knolo', 'skills'));
+  assert.ok(
+    config.scopes.skills.roots.some((rootPath) => canonicalRoot(rootPath) === hub),
+    'The configured hub root must resolve to the actual skills directory.'
+  );
   assert.equal(
     config.scopes.skills.roots.some((rootPath) =>
       rootPath.includes(`${path.sep}managed-skills${path.sep}`)
