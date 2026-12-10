@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  KNOWLEDGE_PUBLISH_SECRET_RULES_V5,
   checkKnowledgePublishV5,
   createKnowledgeImageV5,
+  matchKnowledgePublishSecretsV5,
 } from '../dist/index.js';
 
 const encoder = new TextEncoder();
@@ -199,6 +201,35 @@ test('a secret override is recorded and a bad license is not overridden', () => 
   );
   const expression = check(image(), { license: 'MIT OR Apache-2.0' });
   assert.equal(expression.ok, true);
+});
+
+test('matchKnowledgePublishSecretsV5 matches every shared rule without copying secret text', () => {
+  const cases = [
+    ['private-key', '-----BEGIN PRIVATE KEY-----'],
+    ['github-token', 'ghp_1234567890abcdefghij'],
+    ['github-fine-grained-pat', 'github_pat_11AAAAA0123456789'],
+    ['aws-access-key', 'AKIAIOSFODNN7EXAMPLE'],
+    ['google-api-key', `AIza${'A'.repeat(35)}`],
+    ['slack-token', 'xoxb-1234567890-abcdef'],
+    ['stripe-live-key', `rk_live_${'b'.repeat(16)}`],
+    ['bearer-token', `Bearer ${'a'.repeat(24)}`],
+    ['hub-token', 'kno_PublishToken012345678901234567890'],
+    ['env-secret', 'export DATABASE_URL=postgres://user:pass@localhost/db'],
+  ];
+  assert.equal(
+    cases.length,
+    KNOWLEDGE_PUBLISH_SECRET_RULES_V5.length,
+    'every rule must be covered'
+  );
+  for (const [expectedId, sample] of cases) {
+    assert.deepEqual(matchKnowledgePublishSecretsV5(sample), [expectedId]);
+  }
+  assert.deepEqual(
+    matchKnowledgePublishSecretsV5(
+      'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.'
+    ),
+    []
+  );
 });
 
 test('a damaged image is rejected before a report', () => {

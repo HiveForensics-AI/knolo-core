@@ -1,14 +1,16 @@
 import { createHash, type Hash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { openKnowledgeImageV5 } from '@knolo/core';
+import {
+  matchKnowledgePublishSecretsV5,
+  openKnowledgeImageV5,
+} from '@knolo/core';
 import { citationHeader, sliceText } from './chunk.js';
 import type { BoxConfig, BoxScopeName } from './config.js';
 import { isDeniedPath, isInsideRoot } from './deny.js';
 import {
   chatFileTooLarge,
   FILE_BYTE_CAP,
-  SECRET_PATTERN,
   SESSION_BYTE_CAP,
   SESSION_COUNT_CAP,
   turnTooLarge,
@@ -571,10 +573,25 @@ function displayPath(
 
 function assertNoSecrets(chunks: readonly IndexedChunk[]): void {
   for (const chunk of chunks) {
-    if (SECRET_PATTERN.test(chunk.text)) {
+    // Check both chunk text and citation/meta fields so build matches checkKnowledgePublishV5.
+    const candidateText = [
+      chunk.text,
+      chunk.scope,
+      chunk.source,
+      chunk.locator,
+      chunk.when,
+      chunk.agent,
+    ]
+      .filter(
+        (value): value is string =>
+          typeof value === 'string' && value.length > 0
+      )
+      .join('\n');
+    const matched = matchKnowledgePublishSecretsV5(candidateText);
+    if (matched.length > 0) {
       throw new BoxError(
         'BOX_SECRET',
-        'A private-key or token pattern matched indexed text. No new image was written.'
+        `Indexed content matched a publish secret check (${matched.join(', ')}). No new image was written.`
       );
     }
   }

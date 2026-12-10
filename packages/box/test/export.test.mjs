@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildBox } from '../dist/index.js';
+import { createKnowledgeImageV5 } from '@knolo/core';
+import { BoxError, buildBox } from '../dist/index.js';
 import { main } from '../dist/cli.js';
 
 const CLEAN =
@@ -165,17 +167,64 @@ test('a private scope is refused unless the flag records it', async () => {
   }
 });
 
-test('a hub token survives build and stops export before a copy is written', async () => {
+test('a hub token is refused at build time and export also stops if a pre-built image holds one', async () => {
   const token = 'kno_PublishToken012345678901234567890';
-  const { home, output, configPath } = await builtBox({
-    skill: `The note keeps ${token} in the skill text.\n`,
-  });
+  const { home, output, configPath } = await builtBox();
   const out = path.join(home, 'export');
   try {
-    const pins = JSON.parse(
-      await readFile(path.join(output, 'pins.json'), 'utf8')
+    const blockedHome = await mkdtemp(
+      path.join(os.tmpdir(), 'knolo-box-secret-')
     );
-    assert.equal(typeof pins.scopes.skills.sha256, 'string');
+    try {
+      const blockedSkills = path.join(blockedHome, 'skills', 'refund-notes');
+      await mkdir(blockedSkills, { recursive: true });
+      await writeFile(
+        path.join(blockedSkills, 'SKILL.md'),
+        `The note keeps ${token} in the skill text.\n`
+      );
+      await assert.rejects(
+        () =>
+          buildBox({
+            output: path.join(blockedHome, 'box'),
+            grokHome: path.join(blockedHome, 'grok'),
+            agents: ['box'],
+            scopes: {
+              files: { roots: [] },
+              skills: { roots: [path.join(blockedHome, 'skills')] },
+              memory: { roots: [] },
+              transcripts: { roots: [] },
+            },
+          }),
+        (error) => error instanceof BoxError && error.code === 'BOX_SECRET'
+      );
+    } finally {
+      await rm(blockedHome, { recursive: true, force: true });
+    }
+
+    const legacy = createKnowledgeImageV5({
+      actor: 'knolo-box',
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: new TextEncoder().encode(
+            `source: skills/refund-notes/SKILL.md\nlocator: lines 1-1\n\nThe note keeps ${token} in the skill text.\n`
+          ),
+          meta: {
+            scope: 'skills',
+            path: 'skills/refund-notes/SKILL.md',
+            locator: 'lines 1-1',
+          },
+        },
+      ],
+    });
+    const sha256 = createHash('sha256').update(legacy.bytes).digest('hex');
+    await writeFile(path.join(output, 'skills.v5'), legacy.bytes);
+    const pinsPath = path.join(output, 'pins.json');
+    const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+    pins.scopes.skills.sha256 = sha256;
+    pins.scopes.skills.stateRoot = legacy.stateRoot;
+    await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
+
     const result = await runExport(home, [
       'export',
       '--config',

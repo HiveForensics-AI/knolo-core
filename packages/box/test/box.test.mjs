@@ -631,6 +631,15 @@ test('a private-key or token match writes no new image', async () => {
     '-----BEGIN ENCRYPTED PRIVATE KEY-----',
     `ghp_${'a'.repeat(20)}`,
     'github_pat_example_token_value',
+    'AKIAIOSFODNN7EXAMPLE',
+    `AIza${'A'.repeat(35)}`,
+    'xoxb-1234567890-abcdef',
+    `sk_live_${'a'.repeat(16)}`,
+    `rk_live_${'b'.repeat(16)}`,
+    `Bearer ${'a'.repeat(24)}`,
+    'kno_PublishToken012345678901234567890',
+    'API_KEY=abcd1234',
+    'export AWS_SECRET_ACCESS_KEY=abcd1234',
   ];
   for (const secretLine of secrets) {
     const home = await tempHome();
@@ -683,6 +692,45 @@ test('a private-key or token match writes no new image', async () => {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  }
+});
+
+test('ordinary prose and safe assignments still build while metadata secrets are refused', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const topicDir = path.join(grok, 'memory-v2', 'topics');
+    const filesDir = path.join(home, 'notes');
+    await mkdir(topicDir, { recursive: true });
+    await mkdir(filesDir, { recursive: true });
+    await writeFile(
+      path.join(topicDir, 'note.md'),
+      'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.\nBearer token docs.\n'
+    );
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [filesDir] },
+        skills: { roots: [] },
+        memory: { roots: [path.join(grok, 'memory-v2')] },
+        transcripts: { roots: [] },
+      },
+    };
+    const pins = await buildBox(config, new Date('2026-11-04T00:00:00.000Z'));
+    assert.ok(pins.scopes.memory);
+
+    await writeFile(
+      path.join(filesDir, 'ghp_1234567890abcdefghij.md'),
+      'clean body text\n'
+    );
+    await assert.rejects(
+      () => buildBox(config, new Date('2026-11-05T00:00:00.000Z')),
+      (error) => error instanceof BoxError && error.code === 'BOX_SECRET'
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
 });
 

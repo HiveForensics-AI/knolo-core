@@ -16,28 +16,51 @@ const HOME_PATH =
 
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
 
-const SECRET_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
-  {
-    id: 'private-key',
-    pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
-  },
-  { id: 'github-token', pattern: /\bghp_[A-Za-z0-9]{20,}\b/u },
-  { id: 'github-fine-grained-pat', pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u },
-  { id: 'aws-access-key', pattern: /\bAKIA[0-9A-Z]{16}\b/u },
-  { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
-  { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
-  { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
-  {
-    id: 'bearer-token',
-    pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
-  },
-  { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
-  {
-    id: 'env-secret',
-    pattern:
-      /^(?:export[ \t]+)?(?:AWS_SECRET_ACCESS_KEY|AWS_SECRET_KEY|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|DATABASE_URL|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+/mu,
-  },
-];
+export type KnowledgePublishSecretRuleV5 = {
+  id: string;
+  pattern: RegExp;
+};
+
+/**
+ * Shared secret rules enforced at both build time (@knolo/box) and publish/export time.
+ */
+export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSecretRuleV5> =
+  [
+    {
+      id: 'private-key',
+      pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
+    },
+    { id: 'github-token', pattern: /\bghp_[A-Za-z0-9]{20,}\b/u },
+    { id: 'github-fine-grained-pat', pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u },
+    { id: 'aws-access-key', pattern: /\bAKIA[0-9A-Z]{16}\b/u },
+    { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
+    { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
+    { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
+    {
+      id: 'bearer-token',
+      pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
+    },
+    { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
+    {
+      id: 'env-secret',
+      pattern:
+        /^(?:export[ \t]+)?(?:AWS_SECRET_ACCESS_KEY|AWS_SECRET_KEY|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|DATABASE_URL|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+/mu,
+    },
+  ];
+
+/**
+ * Returns the rule ids of any publish secret rules that match the supplied text.
+ * Matched secret text is never copied into the return value.
+ */
+export function matchKnowledgePublishSecretsV5(text: string): string[] {
+  const matched: string[] = [];
+  for (const rule of KNOWLEDGE_PUBLISH_SECRET_RULES_V5) {
+    if (rule.pattern.test(text)) {
+      matched.push(rule.id);
+    }
+  }
+  return matched;
+}
 
 export type KnowledgePublishFindingCodeV5 =
   'secret' | 'email' | 'home-path' | 'path' | 'private-scope' | 'license';
@@ -130,13 +153,12 @@ export function checkKnowledgePublishV5(
     const secretText = [getTextDecoder().decode(chunk.bytes), ...headers].join(
       '\n'
     );
-    for (const rule of SECRET_RULES) {
-      if (!rule.pattern.test(secretText)) continue;
+    for (const ruleId of matchKnowledgePublishSecretsV5(secretText)) {
       findings.push({
         code: 'secret',
         ...(scope ? { scope } : {}),
         ...(located ? { path: located } : {}),
-        detail: `matched ${rule.id}`,
+        detail: `matched ${ruleId}`,
       });
     }
   }
