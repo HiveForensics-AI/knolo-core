@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5 } from '../../packages/core/dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const dest = process.argv[2];
-if (!dest) throw new Error('usage: build.mjs <outdir>');
+const outdir = process.argv[2];
+if (!outdir) throw new Error('usage: build.mjs <outdir>');
+const dest = path.resolve(outdir);
 await mkdir(dest, { recursive: true });
 
 const enc = new TextEncoder();
