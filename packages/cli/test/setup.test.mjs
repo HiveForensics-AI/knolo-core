@@ -328,7 +328,7 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   assert.notEqual(hub, null, 'The hub skills directory must exist.');
   assert.ok(
     config.scopes.skills.roots.some((rootPath) => canonicalRoot(rootPath) === hub),
-    'The configured hub root must resolve to the actual skills directory.'
+    'Expected actual skills root ' + hub + ' in configured roots: ' + JSON.stringify(config.scopes.skills.roots)
   );
   assert.equal(
     config.scopes.skills.roots.some((rootPath) =>
