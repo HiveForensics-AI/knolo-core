@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -523,6 +523,218 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
     assert.notEqual(result.status, 0, result.stdout);
     assert.equal(result.stdout, '');
     await assert.rejects(access(path.join(cwd, 'answer.json')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export writes bundles and a manifest for a mixed audit dir', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const query = queryReceipt(image);
+    const evidence = evidenceReceipt(image);
+    const auditDir = path.join(cwd, 'audit');
+    await mkdir(auditDir, { recursive: true });
+    await writeFile(
+      path.join(auditDir, `${query.receiptId}.json`),
+      `${JSON.stringify(query)}\n`
+    );
+    await writeFile(
+      path.join(auditDir, `${evidence.receiptId}.json`),
+      `${JSON.stringify(evidence)}\n`
+    );
+    await writeFile(
+      path.join(auditDir, 'session.json'),
+      `${JSON.stringify({ version: 'knolo-session-v1', id: 's1' })}\n`
+    );
+    await writeFile(path.join(auditDir, 'broken.json'), '{not json');
+    await writeFile(path.join(auditDir, 'notes.txt'), 'not a record\n');
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    const lines = [];
+    const manifest = await runReceiptCli(
+      [
+        'export-batch',
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--principal',
+        'box:reader',
+        '--out-dir',
+        'bundles',
+      ],
+      { core, cwd, homeDir: home, print: (line) => lines.push(line) }
+    );
+    assert.equal(manifest.version, 'knolo-receipt-bundle-manifest-v1');
+    assert.equal(manifest.redactedCaller, false);
+    assert.deepEqual(
+      manifest.exported.map((entry) => entry.receiptId).sort(),
+      [evidence.receiptId, query.receiptId].sort()
+    );
+    assert.deepEqual(
+      manifest.skipped.map((entry) => entry.file).sort(),
+      ['broken.json', 'session.json']
+    );
+    const onDisk = JSON.parse(
+      await readFile(path.join(cwd, 'bundles', 'manifest.json'), 'utf8')
+    );
+    assert.deepEqual(onDisk, manifest);
+    const report = await runReceiptCli(
+      [
+        'verify',
+        path.join('bundles', `${query.receiptId}.bundle.json`),
+        '--pack',
+        'skills.v5',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.ok, true);
+    assert.equal(JSON.parse(lines[0]).exported, 2);
+    assert.equal(JSON.parse(lines[0]).skipped, 2);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export of an empty audit dir writes an empty manifest', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    const manifest = await runReceiptCli(
+      [
+        'export-batch',
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--out-dir',
+        'bundles',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.deepEqual(manifest.exported, []);
+    assert.deepEqual(manifest.skipped, []);
+    assert.deepEqual(await readdir(path.join(cwd, 'bundles')), [
+      'manifest.json',
+    ]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export failure writes nothing', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const other = imageWith('other billing note');
+    const receipt = queryReceipt(image);
+    const auditDir = path.join(cwd, 'audit');
+    await mkdir(auditDir, { recursive: true });
+    await writeFile(
+      path.join(auditDir, `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'other.v5'), other.bytes);
+    const config = {
+      agentId: 'mcp',
+      auditDir,
+      mounts: [
+        {
+          id: 'skills',
+          path: path.join(cwd, 'other.v5'),
+          sha256: sha256(other.bytes),
+          stateRoot: other.stateRoot,
+          policyPath: path.join(cwd, 'policy.json'),
+          agents: ['mcp'],
+          principal: 'box:reader',
+        },
+      ],
+    };
+    await writeFile(
+      path.join(cwd, 'knolo-mcp.json'),
+      `${JSON.stringify(config)}\n`
+    );
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          ['export-batch', '--config', 'knolo-mcp.json', '--out-dir', 'bundles'],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /does not match the mounted image/
+    );
+    await assert.rejects(access(path.join(cwd, 'bundles')), { code: 'ENOENT' });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export honors --redact and the bundles still verify', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image);
+    const auditDir = path.join(cwd, 'audit');
+    await mkdir(auditDir, { recursive: true });
+    await writeFile(
+      path.join(auditDir, `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    const manifest = await runReceiptCli(
+      [
+        'export-batch',
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--redact',
+        '--out-dir',
+        'bundles',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(manifest.redactedCaller, true);
+    const bundle = JSON.parse(
+      await readFile(
+        path.join(cwd, 'bundles', `${receipt.receiptId}.bundle.json`),
+        'utf8'
+      )
+    );
+    assert.equal(bundle.redacted.caller, true);
+    assert.equal(bundle.receipt.caller, undefined);
+    assert.equal(bundle.receipt.recordDigest, undefined);
+    const report = await runReceiptCli(
+      [
+        'verify',
+        path.join('bundles', `${receipt.receiptId}.bundle.json`),
+        '--pack',
+        'skills.v5',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(report.ok, true);
+    assert.equal(report.redactedCaller, true);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
