@@ -22,17 +22,18 @@ jobs:
           fetch-depth: 0
       - uses: HiveForensics-AI/knolo-core/.github/actions/knolo-verify@<commit>
         with:
-          cli-version: 6.2.0
+          cli-version: 6.2.11
           packs: dist/*.knolo
           images: dist/knowledge.v5
           kar-graphs: dist/knowledge.v5=dist/knowledge.kar.json
           attestations: attestations/cited.json
           attestation-args: --public-key keys/pub.json --now 1761465600000
           cortex-traces: dist/knowledge.v5=traces/answer.cortex.json
+          receipt-bundles: dist/refund.receipt.json=dist/knowledge.v5
           diff-base: origin/main
 ```
 
-`cli-version` is required and must be an exact version. The action installs it with `npm install --global --ignore-scripts`. Node defaults to 20.
+`cli-version` is required and must be an exact version. The action installs it with `npm install --global --ignore-scripts`. Node defaults to 20. `receipt-bundles` requires `@knolo/cli` 6.2.11 or later; other inputs can use earlier CLI versions that support their commands.
 
 Paths are newline-separated. `*` and `**` globs are expanded in the workspace. Pair fields use `=` and do not expand globs. `diff-base` diffs each selected pack against that git ref. The ref must already resolve to a commit in the checkout, so a shallow checkout needs `fetch-depth: 0` or an earlier fetch before `origin/main` can be used. A ref that is not a commit fails the job. A pack that is absent from a resolved ref is `changed`, or `fail` when `fail-on-diff` is true. `fail-on-diff` defaults to `false`, so a diff that reports changes is a `changed` row and does not fail the job until you set it to `true`.
 
@@ -52,9 +53,12 @@ Checks:
 | `attestations`            | `knolo verify-attestation`                                             |
 | `cortex-traces`           | `knolo cortex verify --image <image> --answer <file> [--graph <file>]` |
 | `flight-logs`             | `knolo flight verify-log --image <image> --log <file>`                 |
+| `receipt-bundles`         | `knolo receipt verify <bundle> --pack <image>`                         |
 | `diff-pairs`, `diff-base` | `knolo diff` for V4 packs                                              |
 | `kar-graph-diffs`         | `knolo kar graph diff`                                                 |
 
 `knolo v5 health` fails when the process exits non-zero or the JSON `healthy` field is not `true`. Pack verify fails when `verified` is not `true`.
+
+`receipt-bundles` contains one `bundle=image` pair per line. Each bundle is checked with `knolo receipt verify <bundle> --pack <image>`. A non-zero exit or a JSON report without `ok: true` fails the row. The image is the local pinned V5 image; this action does not resolve registry references.
 
 `flight-logs` compares the on-disk log with the `flight-log` object. Each line is `image=log` and does not expand globs. Published `@knolo/cli@6.2.5` includes `knolo flight verify-log`, so callers can pass `flight-logs`. A matching log is an integrity check. It does not mean a flight was safe, legal, or compliant. The check is separate from `knolo cortex verify`.
