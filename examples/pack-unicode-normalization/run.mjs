@@ -109,7 +109,13 @@ try {
   if (cite.pack.stateRoot !== verify.stateRoot) {
     throw new Error('cite state root does not match verify');
   }
-  console.log(JSON.stringify({ stateRoot: verify.stateRoot, receiptId, integrity: verify.integrity, decision: verify.decision }));
+  console.log(JSON.stringify({
+    byteSha256: cite.pack.byteSha256,
+    stateRoot: verify.stateRoot,
+    receiptId,
+    integrity: verify.integrity,
+    decision: verify.decision,
+  }));
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
