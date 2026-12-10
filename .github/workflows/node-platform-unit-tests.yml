@@ -26,6 +26,8 @@ jobs:
         run: npm ci
       - name: Test @knolo/core
         run: npm run test --workspace @knolo/core
+      - name: Build @knolo/box CLI test fixture
+        run: npm run build --workspace @knolo/box
       - name: Test @knolo/cli
         run: npm run test --workspace @knolo/cli
       - name: Test @knolo/box

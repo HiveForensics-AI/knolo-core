@@ -31,3 +31,10 @@ test('keeps pull request jobs read only, without secret inputs', () => {
 test('executes workflow contract assertions on each platform', () => {
   assert.ok(workflow.includes('node --test .github/workflows/test/node-platform-unit-tests.test.mjs'));
 });
+
+test('builds the Box fixture before CLI tests so Windows does not spawn the npm shim', () => {
+  const build = workflow.indexOf('run: npm run build --workspace @knolo/box');
+  const cli = workflow.indexOf('run: npm run test --workspace @knolo/cli');
+  assert.ok(build >= 0);
+  assert.ok(build < cli);
+});
