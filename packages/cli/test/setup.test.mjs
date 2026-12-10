@@ -325,6 +325,7 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
     }
   };
   const hub = canonicalRoot(path.join(home, '.knolo', 'skills'));
+  assert.notEqual(hub, null, 'The hub skills directory must exist.');
   assert.ok(
     config.scopes.skills.roots.some((rootPath) => canonicalRoot(rootPath) === hub),
     'The configured hub root must resolve to the actual skills directory.'
