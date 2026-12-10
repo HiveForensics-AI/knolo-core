@@ -17,6 +17,10 @@ it does not download anything.
 
 Both notes are offered under CC0-1.0.
 
+To compare the notes with Git's documentation, see
+[Git Objects](https://git-scm.com/book/en/v2/Git-Internals-Git-Objects) and
+[Hash Function Transition](https://git-scm.com/docs/hash-function-transition).
+
 ## Run it
 
 From the repository root, with `@knolo/core` and `@knolo/mcp` already built:
@@ -37,11 +41,12 @@ outside its temporary directory.
 A run prints one line, for example:
 
 ```json
-{"stateRoot":"sha256-b2251ded198ced707067766be14a3d5023858a779bb25683590f2e25302368bc","receiptId":"qr_0cfad6ccb4c24c3f93c9d4a5","integrity":"record-and-replay","decision":"allow"}
+{"byteSha256":"3bd712a9bb59cb467b1d919bdbf0eefcaba75ead0e00e74c97aae53e6159d866","stateRoot":"sha256-49ffeb94bc38133f24b8dd83d82e9eec8a2c88489b2a55fea59fef8a57001e7e","receiptId":"qr_2fa66fca1f4f4319897e91c9","integrity":"record-and-replay","decision":"allow"}
 ```
 
-`stateRoot` and `receiptId` change with the content, so re-run to reproduce
-them from your own checkout.
+The build normalizes CRLF to LF in the two Markdown sources. Both checkout
+styles reproduce the image digest and state root above. Each query run
+produces its own receipt, so the receipt ID can vary.
 
 ## What a receipt means
 

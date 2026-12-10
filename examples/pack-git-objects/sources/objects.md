@@ -1,8 +1,13 @@
 # Git object model — the four object types
 
-A Git repository stores four object types. A blob holds file content. A
-tree holds a list of entries, each naming a mode, a type, a 20-byte object
-id (SHA-1 or SHA-256, depending on the repository), and a name; a tree entry
-may point to a blob or a sub-tree. A commit holds a tree id, zero or more
-parent commit ids, an author, a committer, and a message. An annotated tag
-holds an object id, an object type, a tag name, a tagger, and a message.
+A blob holds the bytes of a file. A tree maps names to objects. Each raw
+tree entry starts with an octal mode in ASCII, a space, the entry name,
+and a NUL byte. The object ID follows as 20 raw bytes in a SHA-1 repository
+or 32 in a SHA-256 repository. The mode identifies the kind of entry.
+Regular files and symbolic links point to blobs. Directories point to
+trees. A submodule entry (mode 160000) records a commit in another
+repository. The superproject can store that entry without having the commit.
+
+A commit records its root tree, zero or more parents, author and committer
+information, and a message. An annotated tag records the target object's
+ID and type, the tag name, and a message. It normally also names a tagger.
