@@ -1,12 +1,17 @@
 import {
   closeSync,
+  fstatSync,
   fsyncSync,
   ftruncateSync,
+  linkSync,
+  lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeSync,
@@ -28,6 +33,20 @@ export type DurableKnowledgeWriterLeaseOptionsV1 = {
   now?: () => number;
   token?: string;
   recoverStale?: boolean;
+  /**
+   * How the public lease path is published.
+   *
+   * - `auto` (default): use a symlink, and fall back to a hard link when the
+   *   platform refuses symlinks. Windows without Developer Mode or an
+   *   elevated token fails with `EPERM`, which would otherwise make every
+   *   leased durable store unusable for ordinary users.
+   * - `symlink`: never fall back.
+   * - `hardlink`: always use a hard link.
+   *
+   * Both forms are created with an exclusive, atomic filesystem call, so the
+   * exclusion and fencing guarantees are the same.
+   */
+  publication?: 'auto' | 'symlink' | 'hardlink';
 };
 
 /**
@@ -58,16 +77,17 @@ export class DurableKnowledgeWriterLeaseV5 {
     const record = createRecord(options, now);
     mkdirSync(dirname(leasePath), { recursive: true });
 
+    const publication = options.publication ?? 'auto';
     let leaseFile: LeaseFileHandle;
     try {
-      leaseFile = createLeaseFile(leasePath, record);
+      leaseFile = createLeaseFile(leasePath, record, publication);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       if (!options.recoverStale) {
         throw leaseConflict(leasePath, readLeaseRecord(leasePath), now);
       }
       recoverStaleWriterLeaseV5(leasePath, clock);
-      leaseFile = createLeaseFile(leasePath, record);
+      leaseFile = createLeaseFile(leasePath, record, publication);
     }
 
     return new DurableKnowledgeWriterLeaseV5(
@@ -107,13 +127,16 @@ export class DurableKnowledgeWriterLeaseV5 {
       expiresAt,
     };
     // Renew the immutable record selected at acquire time. The public lease
-    // path is only a symlink to that record, so a successor can replace the
-    // symlink without an old owner being able to overwrite the successor.
+    // path is only a symlink (or hard link) to that record, so a successor can
+    // replace the link without an old owner being able to overwrite the
+    // successor.
     writeLeaseRecord(this.recordFd, next);
     try {
       const current = readLeaseRecord(this.leasePath);
-      const currentPath = currentLeaseRecordPath(this.leasePath);
-      if (currentPath !== this.recordPath || !sameLease(current, next)) {
+      if (
+        !publishesRecord(this.leasePath, this.recordPath, this.recordFd) ||
+        !sameLease(current, next)
+      ) {
         throw new Error('V5 writer lease ownership was lost.');
       }
     } catch (error) {
@@ -135,7 +158,7 @@ export class DurableKnowledgeWriterLeaseV5 {
       const current = readLeaseRecord(this.leasePath);
       if (
         !sameLease(current, this.record) ||
-        currentLeaseRecordPath(this.leasePath) !== this.recordPath
+        !publishesRecord(this.leasePath, this.recordPath, this.recordFd)
       ) {
         throw new Error('V5 writer lease ownership was lost.');
       }
@@ -169,6 +192,7 @@ export function recoverStaleWriterLeaseV5(
   }
 
   const recordPath = currentLeaseRecordPath(leasePath);
+  const linkedRecords = recordPath ? [] : hardLinkedRecordPaths(leasePath);
 
   // Re-read before unlinking so an intervening renewal or replacement is not
   // silently removed by the recovery caller. A lease acquired by this V5
@@ -178,7 +202,8 @@ export function recoverStaleWriterLeaseV5(
   const confirmed = readLeaseRecord(leasePath);
   if (
     !sameLease(confirmed, record) ||
-    currentLeaseRecordPath(leasePath) !== recordPath
+    currentLeaseRecordPath(leasePath) !== recordPath ||
+    !sameFiles(linkedRecords, hardLinkedRecordPaths(leasePath))
   ) {
     throw new Error('V5 writer lease changed during stale recovery.');
   }
@@ -190,6 +215,7 @@ export function recoverStaleWriterLeaseV5(
     throw error;
   }
   if (recordPath) rmSync(recordPath, { force: true });
+  for (const linked of linkedRecords) rmSync(linked, { force: true });
   return true;
 }
 
@@ -213,7 +239,8 @@ type LeaseFileHandle = {
 
 function createLeaseFile(
   leasePath: string,
-  record: DurableKnowledgeWriterLeaseRecordV1
+  record: DurableKnowledgeWriterLeaseRecordV1,
+  publication: 'auto' | 'symlink' | 'hardlink' = 'auto'
 ): LeaseFileHandle {
   const recordPath = resolve(
     `${leasePath}.${process.pid}.${record.token}.record`
@@ -221,13 +248,109 @@ function createLeaseFile(
   const recordFd = openSync(recordPath, 'wx');
   try {
     writeLeaseRecord(recordFd, record);
-    symlinkSync(basename(recordPath), leasePath);
+    publishLease(recordPath, leasePath, publication);
     return { recordPath, recordFd };
   } catch (error) {
     closeSync(recordFd);
     rmSync(recordPath, { force: true });
     throw error;
   }
+}
+
+/**
+ * Publish `leasePath` as an exclusive, atomic link to the private record.
+ * `EEXIST` always propagates: it means another writer holds the path.
+ */
+function publishLease(
+  recordPath: string,
+  leasePath: string,
+  publication: 'auto' | 'symlink' | 'hardlink'
+): void {
+  if (publication === 'hardlink') {
+    linkSync(recordPath, leasePath);
+    return;
+  }
+  try {
+    symlinkSync(basename(recordPath), leasePath);
+  } catch (error) {
+    if (publication === 'symlink' || !symlinkUnavailable(error)) throw error;
+    try {
+      linkSync(recordPath, leasePath);
+    } catch (linkError) {
+      if ((linkError as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw linkError;
+      }
+      throw new Error(
+        `V5 writer leases need a filesystem that supports symbolic or hard links: ${leasePath} (${(linkError as NodeJS.ErrnoException).code ?? 'unknown error'}).`
+      );
+    }
+  }
+}
+
+function symlinkUnavailable(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return (
+    code === 'EPERM' ||
+    code === 'EACCES' ||
+    code === 'ENOSYS' ||
+    code === 'ENOTSUP' ||
+    code === 'EOPNOTSUPP' ||
+    code === 'UNKNOWN'
+  );
+}
+
+/** True when the public lease path still resolves to this owner's record. */
+function publishesRecord(
+  leasePath: string,
+  recordPath: string,
+  recordFd: number
+): boolean {
+  let stat;
+  try {
+    stat = lstatSync(leasePath, { bigint: true });
+  } catch {
+    return false;
+  }
+  if (stat.isSymbolicLink()) {
+    return currentLeaseRecordPath(leasePath) === recordPath;
+  }
+  const own = fstatSync(recordFd, { bigint: true });
+  // Both files sit in one directory, so one volume. On Windows a handle-based
+  // fstat reports the volume serial in `dev` while a path-based lstat reports
+  // 0, so `dev` is only compared when both sides carry one.
+  const sameVolume = stat.dev === 0n || own.dev === 0n || stat.dev === own.dev;
+  return sameVolume && stat.ino === own.ino && stat.nlink >= 2n;
+}
+
+/** Records in the lease directory that share an inode with a hard-linked lease. */
+function hardLinkedRecordPaths(leasePath: string): string[] {
+  let leaseStat;
+  try {
+    leaseStat = lstatSync(leasePath, { bigint: true });
+  } catch {
+    return [];
+  }
+  if (leaseStat.isSymbolicLink()) return [];
+  const directory = resolve(dirname(leasePath));
+  const prefix = `${basename(leasePath)}.`;
+  const found: string[] = [];
+  for (const name of readdirSync(directory)) {
+    if (!name.startsWith(prefix) || !name.endsWith('.record')) continue;
+    const candidate = resolve(directory, name);
+    try {
+      const stat = statSync(candidate, { bigint: true });
+      if (stat.dev === leaseStat.dev && stat.ino === leaseStat.ino) {
+        found.push(candidate);
+      }
+    } catch {
+      // The record vanished while scanning; it is no longer ours to remove.
+    }
+  }
+  return found.sort();
+}
+
+function sameFiles(left: string[], right: string[]): boolean {
+  return left.length === right.length && left.every((v, i) => v === right[i]);
 }
 
 function writeLeaseRecord(
