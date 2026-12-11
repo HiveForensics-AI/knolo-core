@@ -178,6 +178,69 @@ test('export writes a bundle that verifies against the image file', async () => 
   }
 });
 
+test('export and cite refuse to overwrite an existing --out file', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    const exportArgs = [
+      'export',
+      receipt.receiptId,
+      '--audit-dir',
+      'audit',
+      '--policy',
+      'policy.json',
+    ];
+    const run = (args) =>
+      runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
+
+    await writeFile(path.join(cwd, 'bundle.json'), 'previous bundle\n');
+    await assert.rejects(
+      () => run([...exportArgs, '--out', 'bundle.json']),
+      /Refusing to overwrite/
+    );
+    assert.equal(
+      await readFile(path.join(cwd, 'bundle.json'), 'utf8'),
+      'previous bundle\n'
+    );
+
+    await run([...exportArgs, '--out', 'fresh.json']);
+    const report = await run(['verify', 'fresh.json', '--pack', 'skills.v5']);
+    assert.equal(report.ok, true);
+
+    await writeFile(path.join(cwd, 'answer.json'), 'previous answer\n');
+    await assert.rejects(
+      () =>
+        run([
+          'cite',
+          'fresh.json',
+          '--pack',
+          'skills.v5',
+          '--out',
+          'answer.json',
+        ]),
+      /Refusing to overwrite/
+    );
+    assert.equal(
+      await readFile(path.join(cwd, 'answer.json'), 'utf8'),
+      'previous answer\n'
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('export reads a policy and config saved with a UTF-8 byte order mark', async () => {
   const { cwd, home } = await layout();
   try {
@@ -509,18 +572,30 @@ test('cite prints a verified answer and leaves the bundle unchanged', async () =
     const before = await readFile(bundlePath);
     const lines = [];
     const answer = await runReceiptCli(
-      ['cite', 'refund.receipt.json', '--pack', 'skills.v5', '--out', 'answer.json'],
+      [
+        'cite',
+        'refund.receipt.json',
+        '--pack',
+        'skills.v5',
+        '--out',
+        'answer.json',
+      ],
       { core, cwd, homeDir: home, print: (line) => lines.push(line) }
     );
     assert.equal(answer.version, 'knolo-verified-answer-v1');
     assert.equal(answer.bundleSha256, `sha256-${sha256(before)}`);
-    assert.equal(answer.pack.byteSha256, sha256(await readFile(path.join(cwd, 'skills.v5'))));
+    assert.equal(
+      answer.pack.byteSha256,
+      sha256(await readFile(path.join(cwd, 'skills.v5')))
+    );
     assert.match(answer.pack.stateRoot, /^sha256-[a-f0-9]{64}$/);
     assert.equal(answer.pack.reference, 'hiveforensicsai/refund-notes@1.0.0');
     assert.equal(answer.receipt, undefined);
     assert.notEqual(answer.version, 'knolo-receipt-bundle-v1');
     assert.equal((await readFile(bundlePath)).equals(before), true);
-    const written = JSON.parse(await readFile(path.join(cwd, 'answer.json'), 'utf8'));
+    const written = JSON.parse(
+      await readFile(path.join(cwd, 'answer.json'), 'utf8')
+    );
     assert.deepEqual(written, answer);
     assert.equal(lines.length, 1);
     assert.equal(JSON.parse(lines[0]).version, 'knolo-verified-answer-v1');
