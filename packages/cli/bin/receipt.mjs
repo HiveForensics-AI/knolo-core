@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -398,17 +399,29 @@ async function readLock(cwd) {
 }
 
 async function writeNewFile(filePath, text) {
+  refuseOverwrite(filePath);
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = path.join(
     path.dirname(filePath),
     `.${path.basename(filePath)}.${process.pid}.next`
   );
   try {
-    await writeFile(tempPath, text, { mode: 0o600 });
+    await writeFile(tempPath, text, { mode: 0o600, flag: 'wx' });
+    // A second process can create the target while the temporary file is
+    // being written. Check once more so the rename cannot replace it.
+    refuseOverwrite(filePath);
     await rename(tempPath, filePath);
   } catch (error) {
     await unlink(tempPath).catch(() => {});
     throw error;
+  }
+}
+
+function refuseOverwrite(filePath) {
+  if (existsSync(filePath)) {
+    throw new Error(
+      `Refusing to overwrite ${filePath}. Choose a new --out path. Nothing was written.`
+    );
   }
 }
 
