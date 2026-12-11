@@ -4,12 +4,14 @@ import base64
 import hashlib
 import json
 import struct
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from knolo import (
     InvalidKnowledgeImageError,
+    KnowledgeObjectV5,
     mount_knowledge_image_v5,
     query_knowledge_image_v5,
     verify_knowledge_image_v5,
@@ -92,6 +94,35 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert result.hits[0].object_id == image.objects[0].id
     assert result.hits[0].kind == "metadata"
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
+
+
+def test_v5_eql_does_not_match_booleans_against_integers(image_bytes: bytes):
+    # Python treats True == 1 and False == 0, but EQL scalars are typed like
+    # @knolo/core: a boolean literal never matches an integer value.
+    metas = [
+        {"name": "a", "published": True, "count": 2},
+        {"name": "b", "published": False, "count": 1},
+        {"name": "c", "published": False, "count": 0},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "note", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    assert run("FROM note WHERE meta.published = true") == ["a"]
+    assert run("FROM note WHERE meta.count = 1") == ["b"]
+    assert run("FROM note WHERE meta.published = 1") == []
+    assert run("FROM note WHERE meta.published = 0") == []
+    assert run("FROM note WHERE meta.count = true") == []
+    assert run("FROM note WHERE meta.count = false") == []
+    assert run("FROM note JOIN note ON meta.published = meta.count") == []
 
 
 @pytest.mark.parametrize("mutator", [lambda data: data[:-1], lambda data: data[:32] + bytes([data[32] ^ 1]) + data[33:]])
