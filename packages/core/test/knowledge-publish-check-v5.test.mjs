@@ -261,6 +261,54 @@ test('accepts opaque bytes and clean structured payloads', () => {
   assert.deepEqual(report.findings, []);
 });
 
+test('CBOR byte strings remain opaque even when their bytes are readable', (t) => {
+  const marker = 'readable binary fixture';
+  const rule = KNOWLEDGE_PUBLISH_SECRET_RULES_V5.find(
+    ({ id }) => id === 'private-key'
+  );
+  assert.ok(rule);
+  t.mock.method(rule.pattern, 'test', (text) => text.includes(marker));
+
+  const input = encoder.encode(marker);
+  const text = check(
+    createKnowledgeImageV5({
+      objects: [{ kind: 'metadata', bytes: input, meta: {} }],
+    })
+  );
+  assert.equal(text.ok, false);
+
+  const binary = check(
+    createKnowledgeImageV5({
+      objects: [
+        { kind: 'metadata', bytes: canonicalCbor(input), meta: {} },
+        {
+          kind: 'metadata',
+          bytes: canonicalCbor({ preview: input }),
+          meta: {},
+        },
+      ],
+    })
+  );
+  assert.equal(binary.ok, true);
+  assert.deepEqual(binary.findings, []);
+});
+
+test('control characters separate readable UTF-8 text in the publish scan', () => {
+  const placeholder = 'synthetic-fixture-value';
+  const text = `Notes\u0000API_KEY=${placeholder}`;
+  const report = check(
+    createKnowledgeImageV5({
+      objects: [{ kind: 'source', bytes: encoder.encode(text), meta: {} }],
+    })
+  );
+  assert.equal(report.ok, false);
+  assert.match(
+    report.findings[0].detail,
+    /^matched env-secret in source object /
+  );
+  assert.equal(JSON.stringify(report).includes(placeholder), false);
+});
+
 test('recognizes private scopes on objects other than chunks', () => {
   const built = createKnowledgeImageV5({
     objects: [

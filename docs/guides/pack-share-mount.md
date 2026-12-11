@@ -115,10 +115,11 @@ node packages/cli/bin/knolo.mjs publish "$KNOLO_PACK_PUBLISHER/export/skills.v5"
 `knolo publish` sends the file to `https://hub.knolo.dev`. A V5 image is
 checked locally before the account request. A finding stops the publish.
 The credential check scans chunk and source text, JSON such as migrated claims
-and agent prompts, text and CBOR metadata payloads, and object metadata. For a
+and agent prompts, and text in metadata payloads and object metadata. Preflight
+decodes canonical CBOR metadata before scanning its text fields and scalars.
+CBOR byte strings and other opaque binary data are outside the text scan. For a
 finding in a non-chunk object, the report names the rule, object kind, and
-object ID without showing the matched value. Opaque binary data is outside the
-text scan.
+object ID without showing the matched value.
 The upload still needs a stored `kno_…` token. Issue
 [#275](https://github.com/HiveForensics-AI/knolo-core/issues/275) is this
 export and the pre-publish check.

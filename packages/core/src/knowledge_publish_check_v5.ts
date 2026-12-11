@@ -16,7 +16,7 @@ const HOME_PATH =
   /(?:^|[\s"'`=(])(?:~\/|\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/u;
 
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
-const BINARY_CONTROLS = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/u;
+const TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/gu;
 
 export type KnowledgePublishSecretRuleV5 = {
   id: string;
@@ -138,7 +138,9 @@ export function checkKnowledgePublishV5(
       const matches = new Set<string>();
       for (const value of [object.meta, nonChunkPayload(object)]) {
         for (const text of stringsIn(value, true)) {
-          for (const ruleId of matchKnowledgePublishSecretsV5(text)) {
+          // Preserve line-anchored rules on either side of control separators.
+          const scanText = text.replace(TEXT_CONTROLS, '\n');
+          for (const ruleId of matchKnowledgePublishSecretsV5(scanText)) {
             matches.add(ruleId);
           }
         }
@@ -307,18 +309,19 @@ function citationHeader(text: string): string | undefined {
 
 function nonChunkPayload(object: KnowledgeObjectV1): unknown {
   const { bytes } = object;
-  // Migration and Reflex use CBOR collections for metadata. The first byte of
-  // a CBOR map or array cannot start a UTF-8 string.
-  if (object.kind === 'metadata' && bytes[0] >= 0x80 && bytes[0] < 0xc0) {
+  const initial = bytes[0];
+  // CBOR major types 2–5 cover byte strings, text strings, arrays, and maps.
+  // Decode the full canonical metadata payload so text and bytes stay typed.
+  if (object.kind === 'metadata' && initial >= 0x40 && initial < 0xc0) {
     try {
       return decodeCanonicalCbor(bytes);
     } catch {
-      return undefined;
+      // UTF-8 metadata can share the same initial byte. Check plain text next.
     }
   }
 
   const text = decodePublishText(bytes);
-  if (text === undefined || BINARY_CONTROLS.test(text)) return undefined;
+  if (text === undefined) return undefined;
   // Migrated claims and agents, and some metadata producers, store JSON.
   const first = text.trimStart()[0];
   if (first === '{' || first === '[' || first === '"') {
