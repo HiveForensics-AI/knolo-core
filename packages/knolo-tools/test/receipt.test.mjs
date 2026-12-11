@@ -150,3 +150,132 @@ test('bundleSha256 tracks the raw bytes, not the parsed object', () => {
   assert.equal(a.bundleSha256, `sha256-${sha256(compact)}`);
   assert.equal(b.bundleSha256, `sha256-${sha256(pretty)}`);
 });
+
+test('citeReceiptBundle rejects tampered rawBundle bytes that differ from the verified bundle', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const forged = structuredClone(bundle);
+  forged.receipt.query = 'FROM chunk SEARCH "refunds" LIMIT 5';
+
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, rawBytes(forged)),
+    /do not match/
+  );
+  assert.throws(
+    () => buildVerifiedAnswer(bundle, rawBytes(forged)),
+    /do not match/
+  );
+});
+
+test('citeReceiptBundle rejects rawBundle with injected extra fields or non-JSON bytes', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const withExtra = { ...bundle, extra: 'unverified' };
+
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, rawBytes(withExtra)),
+    /do not match/
+  );
+  assert.throws(
+    () =>
+      citeReceiptBundle(
+        bundle,
+        image.bytes,
+        new TextEncoder().encode('not json')
+      ),
+    /not valid UTF-8 JSON/
+  );
+  assert.throws(
+    () =>
+      citeReceiptBundle(
+        bundle,
+        image.bytes,
+        new Uint8Array([0xff, 0xfe, 0x00])
+      ),
+    /not valid UTF-8 JSON/
+  );
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, undefined),
+    /Uint8Array or ArrayBuffer/
+  );
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, null),
+    /Uint8Array or ArrayBuffer/
+  );
+});
+
+test('citeReceiptBundle accepts UTF-8 BOM, ArrayBuffer, and sliced Uint8Array views', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const jsonBytes = rawBytes(bundle);
+
+  // UTF-8 BOM prefix (common on Windows): parses cleanly, hashes exact on-disk bytes.
+  const bomBytes = new Uint8Array(3 + jsonBytes.length);
+  bomBytes.set([0xef, 0xbb, 0xbf], 0);
+  bomBytes.set(jsonBytes, 3);
+  const bomCited = citeReceiptBundle(bundle, image.bytes, bomBytes);
+  assert.equal(bomCited.answer.bundleSha256, `sha256-${sha256(bomBytes)}`);
+
+  // Plain ArrayBuffer input.
+  const arrayBuf = jsonBytes.buffer.slice(
+    jsonBytes.byteOffset,
+    jsonBytes.byteOffset + jsonBytes.byteLength
+  );
+  const bufCited = citeReceiptBundle(bundle, image.bytes, arrayBuf);
+  assert.equal(bufCited.answer.bundleSha256, `sha256-${sha256(jsonBytes)}`);
+
+  // Subarray with non-zero byteOffset hashes only the slice.
+  const padded = new Uint8Array(jsonBytes.length + 8);
+  padded.fill(0x20);
+  padded.set(jsonBytes, 4);
+  const view = padded.subarray(4, 4 + jsonBytes.length);
+  const viewCited = citeReceiptBundle(bundle, image.bytes, view);
+  assert.equal(viewCited.answer.bundleSha256, `sha256-${sha256(jsonBytes)}`);
+});
+
+test('buildVerifiedAnswer rejects malformed pack pins and reference', () => {
+  const image = imageWith('billing note');
+
+  const badSha = queryBundle(image);
+  badSha.pack.byteSha256 = 'not-a-sha256';
+  assert.throws(
+    () => buildVerifiedAnswer(badSha, rawBytes(badSha)),
+    /pack pin is invalid/
+  );
+
+  const badRoot = queryBundle(image);
+  badRoot.pack.stateRoot = 'bad-root';
+  assert.throws(
+    () => buildVerifiedAnswer(badRoot, rawBytes(badRoot)),
+    /pack pin is invalid/
+  );
+
+  const badRef = queryBundle(image);
+  badRef.pack.reference = 'not a valid ref';
+  assert.throws(
+    () => buildVerifiedAnswer(badRef, rawBytes(badRef)),
+    /pack reference is invalid/
+  );
+});
+
+test('buildVerifiedAnswer accepts reordered keys and explicit undefined reference', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  bundle.pack.reference = undefined;
+  const reordered = {
+    receipt: bundle.receipt,
+    redacted: bundle.redacted,
+    policy: bundle.policy,
+    principal: bundle.principal,
+    pack: {
+      stateRoot: bundle.pack.stateRoot,
+      byteSha256: bundle.pack.byteSha256,
+    },
+    type: bundle.type,
+    version: bundle.version,
+  };
+  const raw = rawBytes(reordered);
+  const answer = buildVerifiedAnswer(bundle, raw);
+  assert.equal(answer.bundleSha256, `sha256-${sha256(raw)}`);
+  assert.equal('reference' in answer.pack, false);
+});
