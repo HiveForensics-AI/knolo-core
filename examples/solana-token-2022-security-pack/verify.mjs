@@ -95,7 +95,7 @@ try {
     `${JSON.stringify(rawReceipt, null, 2)}\n`
   );
 
-  const bundleOut = path.join(verifyDir, 'search.receipt.json');
+  const bundleOut = path.join(tmp, 'search.receipt.json');
   const exported = runCli(
     [
       'receipt',
@@ -123,7 +123,7 @@ try {
   assert.equal(verifyReport.integrity, 'record-and-replay');
   assert.equal(verifyReport.redactedCaller, true);
   writeFileSync(
-    path.join(verifyDir, 'search.verify.json'),
+    path.join(tmp, 'search.verify.json'),
     `${JSON.stringify(verifyReport, null, 2)}\n`
   );
 
@@ -137,7 +137,7 @@ try {
   assert.equal(citeReport.pack.byteSha256, byteSha256);
   assert.equal(citeReport.pack.stateRoot, image.stateRoot);
   writeFileSync(
-    path.join(verifyDir, 'search.cite.json'),
+    path.join(tmp, 'search.cite.json'),
     `${JSON.stringify(citeReport, null, 2)}\n`
   );
 
@@ -152,7 +152,7 @@ try {
   );
   assert.notEqual(tampered.status, 0, 'tampered bundle must fail verify');
   writeFileSync(
-    path.join(verifyDir, 'search.verify-tampered.json'),
+    path.join(tmp, 'search.verify-tampered.json'),
     `${JSON.stringify(
       {
         ok: false,
