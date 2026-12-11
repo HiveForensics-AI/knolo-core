@@ -4,12 +4,14 @@ import base64
 import hashlib
 import json
 import struct
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from knolo import (
     InvalidKnowledgeImageError,
+    KnowledgeObjectV5,
     mount_knowledge_image_v5,
     query_knowledge_image_v5,
     verify_knowledge_image_v5,
@@ -147,3 +149,33 @@ def test_old_reader_rejects_flagged_required_segment_with_changed_payload(image_
     mutated[offset + 48] ^= 1
     with pytest.raises(InvalidKnowledgeImageError):
         mount_knowledge_image_v5(bytes(mutated))
+
+
+def test_v5_eql_treats_a_missing_meta_key_as_missing_not_null(image_bytes: bytes):
+    # @knolo/core sorts objects without the ORDER BY key last and never lets a
+    # missing key match null or join with another missing key.
+    metas = [
+        {"name": "a", "priority": 2},
+        {"name": "b", "priority": 1},
+        {"name": "c"},
+        {"name": "d", "owner": None},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "task", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    assert run("FROM task ORDER BY meta.priority") == ["b", "a", "c", "d"]
+    assert run("FROM task ORDER BY meta.priority LIMIT 1") == ["b"]
+    assert run("FROM task ORDER BY meta.priority DESC") == ["c", "d", "a", "b"]
+    assert run("FROM task ORDER BY meta.owner") == ["d", "a", "b", "c"]
+    assert run("FROM task WHERE meta.owner = null") == ["d"]
+    assert run("FROM task WHERE meta.missing = null") == []
+    assert run("FROM task JOIN task ON meta.missing = meta.missing") == []
