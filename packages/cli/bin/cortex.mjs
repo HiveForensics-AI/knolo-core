@@ -7,7 +7,8 @@
  */
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { loadCoreModule } from './load-core.mjs';
 import { KAR_CLI_MAX_IMAGE_BYTES, KAR_CLI_MAX_TEXT_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
 
 const USAGE = `Usage:
@@ -91,12 +92,18 @@ async function verify(flags) {
 }
 
 async function loadCortex() {
-  const candidate = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../core/dist/cortex/index.js');
-  const loaded = await import(pathToFileURL(candidate).href);
-  if (!loaded.createCortexSession || !loaded.askCortex || !loaded.verifyCortexAnswer) {
-    throw new Error('Could not load @knolo/core/cortex. Build packages/core first.');
+  try {
+    return await loadCoreModule(
+      [
+        path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../core/dist/cortex/index.js'),
+        '@knolo/core/cortex',
+      ],
+      (loaded) => Boolean(loaded?.createCortexSession && loaded?.askCortex && loaded?.verifyCortexAnswer)
+    );
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not load @knolo/core/cortex. Build packages/core first. (${detail})`);
   }
-  return loaded;
 }
 
 function required(flags, name) {
