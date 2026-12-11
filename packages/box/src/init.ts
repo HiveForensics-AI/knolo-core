@@ -7,7 +7,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { defaultBoxConfig, type BoxConfig } from './config.js';
+import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
 
@@ -252,11 +252,12 @@ async function mergeConfig(
       : {};
   const scopes: Record<string, unknown> = { ...priorScopes };
   const grokHome = path.resolve(
-    expandHomePath(
+    expandPath(
       typeof existing.grokHome === 'string'
         ? existing.grokHome
         : fresh.grokHome,
-      home
+      home,
+      fresh.grokHome
     )
   );
   for (const name of ['files', 'skills', 'memory', 'transcripts'] as const) {
@@ -269,7 +270,12 @@ async function mergeConfig(
     // would replace those defaults with an explicit list.
     const listed = explicitRoots(priorEntry);
     const prior = listed ?? implicitScopeRoots(name, grokHome);
-    entry.roots = await unionRoots(prior, fresh.scopes[name].roots, home);
+    entry.roots = await unionRoots(
+      prior,
+      fresh.scopes[name].roots,
+      home,
+      grokHome
+    );
     scopes[name] = entry;
   }
   next.scopes = scopes;
@@ -306,21 +312,16 @@ function implicitScopeRoots(
   return [];
 }
 
-function expandHomePath(input: string, home: string): string {
-  if (input === '~') return home;
-  if (input.startsWith('~/')) return path.join(home, input.slice(2));
-  return input;
-}
-
 async function unionRoots(
   existing: readonly string[],
   found: readonly string[],
-  home: string
+  home: string,
+  grokHome: string
 ): Promise<string[]> {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const root of [...existing, ...found]) {
-    const key = await rootKey(root, home);
+    const key = await rootKey(root, home, grokHome);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(root);
@@ -328,14 +329,12 @@ async function unionRoots(
   return out;
 }
 
-async function rootKey(root: string, home: string): Promise<string> {
-  const expanded =
-    root === '~'
-      ? home
-      : root.startsWith('~/')
-        ? path.join(home, root.slice(2))
-        : root;
-  const resolved = path.resolve(expanded);
+async function rootKey(
+  root: string,
+  home: string,
+  grokHome: string
+): Promise<string> {
+  const resolved = path.resolve(expandPath(root, home, grokHome));
   try {
     return await realpath(resolved);
   } catch {

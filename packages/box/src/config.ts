@@ -220,7 +220,11 @@ function rootList(value: unknown, home: string, grokHome: string): string[] {
   });
 }
 
-function expandPath(input: string, home: string, grokHome: string): string {
+export function expandPath(
+  input: string,
+  home: string,
+  grokHome: string
+): string {
   const withHome = input
     .replaceAll('${GROK_HOME}', grokHome)
     .replaceAll('$GROK_HOME', grokHome);

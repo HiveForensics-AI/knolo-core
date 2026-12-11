@@ -2169,6 +2169,83 @@ test('tolerant init names the scanned root when no skill folder exists', async (
   }
 });
 
+for (const placeholder of ['$GROK_HOME', '${GROK_HOME}']) {
+  test(`init merge preserves implicit source roots with ${placeholder}`, async () => {
+    const home = await tempHome();
+    try {
+      const skills = path.join(home, '.grok', 'custom', 'skills');
+      const configPath = path.join(home, 'box.json');
+      const output = path.join(home, 'out');
+      await mkdir(skills, { recursive: true });
+      await writeFile(
+        path.join(skills, 'SKILL.md'),
+        'MERGE_RETAINED_KNOWLEDGE'
+      );
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          grokHome: `${placeholder}/custom`,
+          output,
+        })
+      );
+      const before = await loadBoxConfig(configPath, {}, home);
+      await buildBox(before);
+      assert.match(await indexedText(output), /MERGE_RETAINED_KNOWLEDGE/);
+      await initBox({
+        configPath,
+        roots: [],
+        home,
+        env: {},
+        tolerant: true,
+        merge: true,
+      });
+      const after = await loadBoxConfig(configPath, {}, home);
+      assert.deepEqual(after.scopes.skills.roots, before.scopes.skills.roots);
+      assert.deepEqual(after.scopes.memory.roots, before.scopes.memory.roots);
+      assert.deepEqual(
+        after.scopes.transcripts.roots,
+        before.scopes.transcripts.roots
+      );
+      await buildBox(after);
+      assert.match(await indexedText(output), /MERGE_RETAINED_KNOWLEDGE/);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test(`init merge deduplicates explicit ${placeholder} roots by their loaded path`, async () => {
+    const home = await tempHome();
+    try {
+      const grokHome = path.join(home, 'grok');
+      const skills = path.join(grokHome, 'skills');
+      const configPath = path.join(home, 'box.json');
+      await mkdir(skills, { recursive: true });
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          grokHome,
+          scopes: { skills: { roots: [`${placeholder}/skills`] } },
+        })
+      );
+      await initBox({
+        configPath,
+        roots: [],
+        skills,
+        home,
+        env: {},
+        tolerant: true,
+        merge: true,
+      });
+      const after = await loadBoxConfig(configPath, {}, home);
+      assert.deepEqual(after.scopes.skills.roots, [skills]);
+      const stored = JSON.parse(await readFile(configPath, 'utf8'));
+      assert.deepEqual(stored.scopes.skills.roots, [`${placeholder}/skills`]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
 test('init refuses to overwrite unless --force, and --merge keeps existing fields', async () => {
   const home = await tempHome();
   try {
