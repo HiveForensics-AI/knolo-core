@@ -188,6 +188,58 @@ test('authority thresholds fail closed for missing and nonnumeric metadata', () 
   ]);
 });
 
+test('authority thresholds accept integer authority stored in the image', () => {
+  const knowledgePolicy = {
+    version: 1,
+    default: 'deny',
+    rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
+  };
+  const image = createKnowledgeImageV5({
+    policy: knowledgePolicy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Refunds are available within 30 days.'),
+        meta: { authority: 3 },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Refunds are available within 14 days.'),
+        meta: { authority: 1 },
+      },
+    ],
+  });
+  const policy = {
+    knowledge: knowledgePolicy,
+    minAuthority: 2,
+    onConflict: 'contested',
+    requireEvidenceFor: ['fact'],
+  };
+  const evaluate = (index) =>
+    evaluateEvidenceGateV1({
+      image,
+      policy,
+      principal: 'support-agent',
+      claims: [
+        {
+          id: 'refund-window',
+          text: 'Refunds are available.',
+          modality: 'fact',
+          evidence: [ref(image, index, 'supports')],
+        },
+      ],
+    });
+  const trusted = evaluate(0);
+  assert.equal(trusted.claims[0].decision, 'supported');
+  assert.equal(trusted.overall, 'supported');
+  const weak = evaluate(1);
+  assert.equal(weak.claims[0].decision, 'unknown');
+  assert.deepEqual(weak.claims[0].reasons, [
+    `evidence-not-applicable:${image.objects[1].id}`,
+    'no-applicable-evidence',
+  ]);
+});
+
 test('zero-length evidence spans are rejected', () => {
   const { image } = fixture();
   assert.throws(
