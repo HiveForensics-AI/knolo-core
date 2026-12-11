@@ -15,7 +15,7 @@ import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
   digestScopeSources,
-  scopeMissingRoot,
+  scopeRootsAllMissing,
   utf8,
 } from './sources.js';
 
@@ -117,7 +117,7 @@ async function buildBoxUnlocked(
   ];
   for (const corpus of corpora) {
     if (corpus.chunks.length === 0) {
-      if (!scopeMissingRoot(config.scopes[corpus.scope].roots, corpus)) {
+      if (!scopeRootsAllMissing(config.scopes[corpus.scope].roots, corpus)) {
         emptyDigests[corpus.scope] = corpus.sourceDigest;
       }
       continue;
@@ -560,14 +560,15 @@ async function readScopeDigest(
   if (digest.blocked) {
     return { stale: true, sourceDigest: null, blocked: true };
   }
+  // A recorded empty fingerprint already covers a missing root, so compare
+  // against it. Without one, a missing root alone does not mark the scope.
   const unchangedEmpty =
-    !pin &&
-    emptyDigest !== undefined &&
-    digest.sourceDigest === emptyDigest &&
-    !digest.missingRoot;
+    !pin && emptyDigest !== undefined && digest.sourceDigest === emptyDigest;
   const stale = pin
     ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
-    : !unchangedEmpty && digest.sourceDigest !== null && !digest.missingRoot;
+    : !unchangedEmpty &&
+      digest.sourceDigest !== null &&
+      (emptyDigest !== undefined || !digest.missingRoot);
   return {
     stale,
     sourceDigest: digest.sourceDigest,
