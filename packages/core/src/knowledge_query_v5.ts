@@ -579,7 +579,10 @@ function resolveJoins(
   if (!joins.length) return [];
   const joined: Digest[] = [];
   for (const join of joins) {
-    const left = queryField(source, join.leftField);
+    const value = queryField(source, join.leftField);
+    // sameScalar normalizes the candidate text but expects a normalized
+    // literal, so normalize the source side the same way WHERE does.
+    const left = typeof value === 'string' ? normalizeQueryText(value) : value;
     const matches = objects
       .filter(
         (candidate) =>
