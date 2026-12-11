@@ -250,6 +250,45 @@ test('python class scope survives blank lines', async () => {
   ]);
 });
 
+test('python line ranges end at the last line of the block', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'app.py'),
+    [
+      'import os',
+      '',
+      '',
+      'def load_config(path):',
+      '    return os.path.join(path, "x")',
+      '',
+      '',
+      'class Store:',
+      '    def get(self, key):',
+      '        return key',
+      '',
+      '    def put(self, key, value):',
+      '        return value',
+      '',
+      '',
+      'def main():',
+      '    return load_config(".")',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const ranges = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.name} L${chunk.start}-L${chunk.end}`)
+    .sort();
+  assert.deepEqual(ranges, [
+    'Store L8-L13',
+    'get L9-L10',
+    'load_config L4-L5',
+    'main L16-L17',
+    'put L12-L13',
+  ]);
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

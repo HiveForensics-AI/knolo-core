@@ -370,6 +370,7 @@ function pythonBlockEnd(
   indent: number
 ): number {
   let cursor = header + 1;
+  let last = header + 1;
   while (cursor < lines.length) {
     const line = lines[cursor] ?? '';
     if (line.trim() === '') {
@@ -378,8 +379,9 @@ function pythonBlockEnd(
     }
     if (leadingSpaces(line) <= indent) break;
     cursor += 1;
+    last = cursor;
   }
-  return cursor;
+  return last;
 }
 
 function structureChunk(
