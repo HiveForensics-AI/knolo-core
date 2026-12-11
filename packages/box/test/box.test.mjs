@@ -1075,6 +1075,55 @@ test('session and turn caps stay inside the exported limits', () => {
   );
 });
 
+test('newest sessions are selected by instant across UTC offsets', () => {
+  const sessions = [
+    { path: 'older', updatedAt: '2026-12-11T07:00:00+07:00' },
+    { path: 'newest', updatedAt: '2026-12-11T00:30:00Z' },
+    { path: 'oldest', updatedAt: '2026-12-10T18:00:00-05:00' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions, 2).map((s) => s.path),
+    ['newest', 'older']
+  );
+  assert.equal(sessions[0].path, 'older');
+});
+
+test('equal instants use the path tie-breaker despite different timestamp spellings', () => {
+  const sessions = [
+    { path: 'z', updatedAt: '2026-12-11T07:00:00+07:00' },
+    { path: 'a', updatedAt: '2026-12-11T00:00:00Z' },
+    { path: 'b', updatedAt: '2026-12-11T00:00:00.000Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((s) => s.path),
+    ['a', 'b', 'z']
+  );
+});
+
+test('fractional seconds sort chronologically at the session cap boundary', () => {
+  const sessions = Array.from({ length: SESSION_COUNT_CAP }, (_, index) => ({
+    path: `older-${index}`,
+    updatedAt: '2026-12-11T00:00:00Z',
+  }));
+  sessions.push({ path: 'newest', updatedAt: '2026-12-11T00:00:00.001Z' });
+  const selected = selectNewestSessions(sessions);
+  assert.equal(selected.length, SESSION_COUNT_CAP);
+  assert.equal(selected[0].path, 'newest');
+});
+
+test('zoned timestamps precede unparseable labels with a stable legacy fallback', () => {
+  const sessions = [
+    { path: 'invalid', updatedAt: 'not-a-time' },
+    { path: 'local', updatedAt: '2026-12-12T12:00:00' },
+    { path: 'missing', updatedAt: '' },
+    { path: 'valid', updatedAt: '2026-12-11T00:00:00Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((s) => s.path),
+    ['valid', 'invalid', 'local', 'missing']
+  );
+});
+
 test('cortex verify accepts a valve trace and fails closed on a changed gap or byte', async () => {
   const policy = {
     version: 1,
