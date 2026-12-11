@@ -193,7 +193,7 @@ function verifyQuery(
   if (JSON.stringify(expected) !== JSON.stringify(authorization)) {
     throw new Error('Receipt bundle authorization mismatch.');
   }
-  checkQueryExtras(receipt, image, expected);
+  checkQueryExtras(receipt, image, expected, queryResult);
   return {
     ok: true,
     version: KNOLO_RECEIPT_BUNDLE_VERSION,
@@ -353,8 +353,11 @@ function parseRedacted(value: unknown): boolean {
 function checkQueryExtras(
   receipt: Record<string, unknown>,
   image: KnowledgeImageV5,
-  authorization: KnowledgeAuthorizationResultV1
+  authorization: KnowledgeAuthorizationResultV1,
+  queryResult: KnowledgeQueryResultV1
 ): void {
+  checkQueryText(receipt, queryResult);
+  checkQueryMatch(receipt, queryResult);
   if (receipt.hitCount !== undefined) {
     if (
       !Number.isSafeInteger(receipt.hitCount) ||
@@ -395,6 +398,63 @@ function checkQueryExtras(
     ) {
       throw new Error('Receipt bundle evidence range is invalid.');
     }
+  }
+}
+
+/**
+ * The plan is replayed and its roots are checked, but the human-readable
+ * `query` is a separate field. A caller-redacted bundle has no record digest,
+ * so nothing else binds that text to the plan: without this check a reader
+ * could be shown "refund policy" next to a plan that searched for something
+ * else, and the bundle would still verify.
+ *
+ * Every term the plan searched for must come from the query text. Words the
+ * search drops (stopwords, short words, `or`) may be absent from the plan, so
+ * this does not prove the text has no extra words; it proves the text cannot
+ * name a different search.
+ */
+function checkQueryText(
+  receipt: Record<string, unknown>,
+  queryResult: KnowledgeQueryResultV1
+): void {
+  const query = receipt.query;
+  const terms = queryResult.plan.textQuery?.terms;
+  if (typeof query !== 'string' || terms === undefined) return;
+  const raw = foldQueryText(query);
+  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
+  for (const term of terms) {
+    if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
+      throw new Error('Receipt bundle query text does not match its plan.');
+    }
+  }
+}
+
+function foldQueryText(text: string): string {
+  return text.toLowerCase().replace(/\s+/gu, ' ');
+}
+
+/**
+ * `match` summarizes the replayed result, so it cannot be chosen freely. For a
+ * text query it is `none` when nothing was found or every word was dropped,
+ * and otherwise the plan's own mode. Older receipts that searched with a
+ * plain expression only have to keep `match` and `hitCount` consistent.
+ */
+function checkQueryMatch(
+  receipt: Record<string, unknown>,
+  queryResult: KnowledgeQueryResultV1
+): void {
+  if (receipt.match === undefined) return;
+  const textQuery = queryResult.plan.textQuery;
+  if (textQuery) {
+    const none = queryResult.hits.length === 0 || textQuery.terms.length === 0;
+    if (receipt.match !== (none ? 'none' : textQuery.mode)) {
+      throw new Error('Receipt bundle match does not agree with its result.');
+    }
+    return;
+  }
+  if (receipt.hitCount === undefined) return;
+  if ((receipt.match === 'none') !== (receipt.hitCount === 0)) {
+    throw new Error('Receipt bundle match does not agree with its result.');
   }
 }
 
