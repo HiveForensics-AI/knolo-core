@@ -1,10 +1,11 @@
 import {
+  decodeCanonicalCbor,
   mountKnowledgeImageV5,
   verifyKnowledgeImageV5,
   type KnowledgeObjectV1,
 } from './knowledge_image_v5.js';
 import { sha256Hex } from './utils/sha256.js';
-import { getTextDecoder } from './utils/utf8.js';
+import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 
 const SPDX_LICENSE =
   /^(?:[A-Za-z0-9][A-Za-z0-9.+-]{0,63})(?: (?:AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$/u;
@@ -15,6 +16,7 @@ const HOME_PATH =
   /(?:^|[\s"'`=(])(?:~\/|\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/u;
 
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
+const BINARY_CONTROLS = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/u;
 
 export type KnowledgePublishSecretRuleV5 = {
   id: string;
@@ -123,35 +125,69 @@ export function checkKnowledgePublishV5(
   }
 
   const boxImage = image.commit.actor === 'knolo-box';
-  const chunks = image.objects.filter((object) => object.kind === 'chunk');
   const scopes = new Set<string>();
   const privateScopes = new Set<string>();
-  for (const chunk of chunks) {
-    const scope = stringField(chunk.meta, 'scope');
-    const chunkPath = stringField(chunk.meta, 'path');
-    if (scope) scopes.add(scope);
+  let chunks = 0;
+  for (const object of image.objects) {
+    const scope = stringField(object.meta, 'scope');
+    const reportScope = safeReportValue(scope);
+    if (reportScope) scopes.add(reportScope);
     if (scope && PRIVATE_SCOPES.has(scope)) privateScopes.add(scope);
-    const located = chunkPath ?? citationSource(chunk);
-    if (boxImage && !chunkPath) {
-      findings.push(pathFinding(scope, undefined, 'chunk path is missing'));
-    }
-    if (chunkPath) {
-      const problem = relativePathProblem(chunkPath);
-      if (problem) {
-        findings.push(
-          pathFinding(scope, chunkPath, 'chunk path is not relative')
-        );
+
+    if (object.kind !== 'chunk') {
+      const matches = new Set<string>();
+      for (const value of [object.meta, nonChunkPayload(object)]) {
+        for (const text of stringsIn(value, true)) {
+          for (const ruleId of matchKnowledgePublishSecretsV5(text)) {
+            matches.add(ruleId);
+          }
+        }
       }
+      for (const ruleId of matches) {
+        findings.push({
+          code: 'secret',
+          ...(reportScope ? { scope: reportScope } : {}),
+          detail: `matched ${ruleId} in ${object.kind} object ${object.id}`,
+        });
+      }
+      continue;
     }
-    const source = citationSource(chunk);
+
+    const chunk = object;
+    chunks++;
+    const chunkPath = stringField(chunk.meta, 'path');
+    const chunkText = getTextDecoder().decode(chunk.bytes);
+    const header = citationHeader(chunkText);
+    const source = header
+      ?.split('\n')
+      .find((line) => line.startsWith('source: '))
+      ?.slice('source: '.length);
+    const located = safeReportValue(chunkPath ?? source);
+    if (boxImage && !chunkPath) {
+      findings.push(
+        pathFinding(reportScope, undefined, 'chunk path is missing')
+      );
+    }
+    if (chunkPath && relativePathProblem(chunkPath)) {
+      findings.push(
+        pathFinding(reportScope, located, 'chunk path is not relative')
+      );
+    }
     if (source && source !== chunkPath && relativePathProblem(source)) {
-      findings.push(pathFinding(scope, source, 'chunk path is not relative'));
+      findings.push(
+        pathFinding(
+          reportScope,
+          safeReportValue(source),
+          'chunk path is not relative'
+        )
+      );
     }
-    const headers = headerStrings(chunk);
+    const headers = [...stringsIn(chunk.meta)];
+    if (header) headers.push(header);
     if (headers.some((value) => EMAIL_ADDRESS.test(value))) {
       findings.push({
         code: 'email',
-        ...(scope ? { scope } : {}),
+        ...(reportScope ? { scope: reportScope } : {}),
         ...(located ? { path: located } : {}),
         detail: 'email address in a chunk header',
       });
@@ -159,18 +195,16 @@ export function checkKnowledgePublishV5(
     if (headers.some((value) => HOME_PATH.test(value))) {
       findings.push({
         code: 'home-path',
-        ...(scope ? { scope } : {}),
+        ...(reportScope ? { scope: reportScope } : {}),
         ...(located ? { path: located } : {}),
         detail: 'absolute home path in a chunk header',
       });
     }
-    const secretText = [getTextDecoder().decode(chunk.bytes), ...headers].join(
-      '\n'
-    );
+    const secretText = [chunkText, ...headers].join('\n');
     for (const ruleId of matchKnowledgePublishSecretsV5(secretText)) {
       findings.push({
         code: 'secret',
-        ...(scope ? { scope } : {}),
+        ...(reportScope ? { scope: reportScope } : {}),
         ...(located ? { path: located } : {}),
         detail: `matched ${ruleId}`,
       });
@@ -206,7 +240,7 @@ export function checkKnowledgePublishV5(
     stateRoot: verified.stateRoot,
     sha256: sha256Hex(bytes),
     bytes: bytes.byteLength,
-    chunks: chunks.length,
+    chunks,
     scopes: [...scopes].sort(),
     license: license || null,
     overrides,
@@ -236,6 +270,11 @@ function stringField(
   return typeof value === 'string' ? value : undefined;
 }
 
+function safeReportValue(value: string | undefined): string | undefined {
+  if (value && matchKnowledgePublishSecretsV5(value).length === 0) return value;
+  return undefined;
+}
+
 function relativePathProblem(value: string): string | undefined {
   if (value.length === 0) return 'empty';
   if (
@@ -252,14 +291,6 @@ function relativePathProblem(value: string): string | undefined {
   return undefined;
 }
 
-function headerStrings(chunk: KnowledgeObjectV1): string[] {
-  const values: string[] = [];
-  collectStrings(chunk.meta, values);
-  const header = citationHeader(getTextDecoder().decode(chunk.bytes));
-  if (header) values.push(header);
-  return values;
-}
-
 function citationHeader(text: string): string | undefined {
   const splitAt = text.indexOf('\n\n');
   if (splitAt <= 0) return undefined;
@@ -274,25 +305,70 @@ function citationHeader(text: string): string | undefined {
   return header;
 }
 
-function citationSource(chunk: KnowledgeObjectV1): string | undefined {
-  const header = citationHeader(getTextDecoder().decode(chunk.bytes));
-  if (!header) return undefined;
-  const line = header
-    .split('\n')
-    .find((candidate) => candidate.startsWith('source: '));
-  return line?.slice('source: '.length);
+function nonChunkPayload(object: KnowledgeObjectV1): unknown {
+  const { bytes } = object;
+  // Migration and Reflex use CBOR collections for metadata. The first byte of
+  // a CBOR map or array cannot start a UTF-8 string.
+  if (object.kind === 'metadata' && bytes[0] >= 0x80 && bytes[0] < 0xc0) {
+    try {
+      return decodeCanonicalCbor(bytes);
+    } catch {
+      return undefined;
+    }
+  }
+
+  const text = decodePublishText(bytes);
+  if (text === undefined || BINARY_CONTROLS.test(text)) return undefined;
+  // Migrated claims and agents, and some metadata producers, store JSON.
+  const first = text.trimStart()[0];
+  if (first === '{' || first === '[' || first === '"') {
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      // Standalone source and metadata text can also start with punctuation.
+    }
+  }
+  return text;
 }
 
-function collectStrings(value: unknown, out: string[]): void {
-  if (typeof value === 'string') {
-    out.push(value);
-    return;
+function decodePublishText(bytes: Uint8Array): string | undefined {
+  if (typeof TextDecoder === 'function') {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      return undefined;
+    }
   }
-  if (Array.isArray(value)) {
-    for (const item of value) collectStrings(item, out);
-    return;
+  const text = getTextDecoder().decode(bytes);
+  const encoded = getTextEncoder().encode(text);
+  if (
+    encoded.length === bytes.length &&
+    encoded.every((byte, i) => byte === bytes[i])
+  ) {
+    return text;
   }
-  if (value && typeof value === 'object') {
-    for (const item of Object.values(value)) collectStrings(item, out);
+  return undefined;
+}
+
+function* stringsIn(root: unknown, includeKeys = false): Generator<string> {
+  const pending = [root];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === 'string') {
+      yield value;
+    } else if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i--) pending.push(value[i]);
+    } else if (
+      value &&
+      typeof value === 'object' &&
+      !(value instanceof Uint8Array)
+    ) {
+      const entries = Object.entries(value);
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const [key, child] = entries[i];
+        pending.push(child);
+        if (includeKeys) pending.push(key);
+      }
+    }
   }
 }

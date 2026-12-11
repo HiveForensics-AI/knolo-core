@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   KNOWLEDGE_PUBLISH_SECRET_RULES_V5,
+  canonicalCbor,
   checkKnowledgePublishV5,
   createKnowledgeImageV5,
   matchKnowledgePublishSecretsV5,
@@ -182,6 +183,112 @@ test('a non-box image without a path can still pass', () => {
   });
   const report = check(built);
   assert.equal(report.ok, true);
+});
+
+test('reports secrets in structured V5 objects without their values', () => {
+  const assignment = ['API_KEY', 'synthetic-fixture-value'].join('=');
+  const bearer = 'Bearer ' + 'SyntheticFixtureOnly12345';
+  const objects = [
+    { kind: 'source', bytes: encoder.encode(assignment), meta: {} },
+    {
+      kind: 'claims',
+      bytes: encoder.encode(JSON.stringify({ nodes: [{ label: assignment }] })),
+      meta: { encoding: 'json-v4' },
+    },
+    {
+      kind: 'agents',
+      bytes: encoder.encode(
+        JSON.stringify({ agents: [{ systemPrompt: [assignment] }] })
+      ),
+      meta: { encoding: 'json-v4' },
+    },
+    {
+      kind: 'metadata',
+      bytes: canonicalCbor({ notes: [assignment, bearer] }),
+      meta: { notes: [assignment] },
+    },
+  ];
+  const report = check(createKnowledgeImageV5({ objects }));
+  assert.equal(report.ok, false);
+  assert.equal(report.chunks, 0);
+  assert.equal(report.findings.length, objects.length + 1);
+  for (const { kind } of objects) {
+    const detail = new RegExp(
+      `^matched env-secret in ${kind} object sha256-[0-9a-f]{64}$`
+    );
+    assert.ok(
+      report.findings.some(
+        (finding) => finding.code === 'secret' && detail.test(finding.detail)
+      ),
+      kind
+    );
+  }
+  assert.ok(
+    report.findings.some((finding) =>
+      finding.detail.startsWith('matched bearer-token in metadata object ')
+    )
+  );
+  assert.equal(JSON.stringify(report).includes(assignment), false);
+  assert.equal(JSON.stringify(report).includes(bearer), false);
+});
+
+test('accepts opaque bytes and clean structured payloads', () => {
+  const binary = new Uint8Array([0xff, 0x00, 0x80, 0x02]);
+  const report = check(
+    createKnowledgeImageV5({
+      objects: [
+        { kind: 'source', bytes: binary, meta: {} },
+        { kind: 'metadata', bytes: binary, meta: {} },
+        {
+          kind: 'metadata',
+          bytes: canonicalCbor({ preview: binary, notes: ['TOKEN_LIMIT=50'] }),
+          meta: { scope: 'files' },
+        },
+        {
+          kind: 'agents',
+          bytes: encoder.encode(
+            JSON.stringify({
+              agents: [{ systemPrompt: ['Keep credentials in a vault.'] }],
+            })
+          ),
+          meta: { encoding: 'json-v4' },
+        },
+      ],
+    })
+  );
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.scopes, ['files']);
+  assert.deepEqual(report.findings, []);
+});
+
+test('recognizes private scopes on objects other than chunks', () => {
+  const built = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: canonicalCbor({ notes: 'A synthetic memory note.' }),
+        meta: { scope: 'memory' },
+      },
+    ],
+  });
+  const refused = check(built, { allowFindings: true });
+  assert.equal(refused.ok, false);
+  assert.deepEqual(refused.scopes, ['memory']);
+  assert.deepEqual(refused.findings, [
+    { code: 'private-scope', scope: 'memory', detail: 'private scope memory' },
+  ]);
+  assert.equal(check(built, { allowPrivate: true }).ok, true);
+});
+
+test('a finding omits chunk paths and scopes that match credential rules', () => {
+  const marker = 'kno_' + 'SyntheticFixtureOnly12345';
+  const report = check(image({ path: `/${marker}/SKILL.md`, scope: marker }));
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.findings.map(({ code }) => code),
+    ['path', 'secret']
+  );
+  assert.equal(JSON.stringify(report).includes(marker), false);
 });
 
 test('memory and transcripts need an explicit allow', () => {
