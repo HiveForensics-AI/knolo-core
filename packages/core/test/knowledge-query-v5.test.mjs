@@ -220,6 +220,50 @@ test('V5 EQL ordering is deterministic with an object-id tie break', () => {
   assert.notEqual(descending.resultRoot, ascending.resultRoot);
 });
 
+test('V5 EQL ORDER BY keeps objects missing the field last in both directions', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('ranked-one'),
+        meta: { rank: 1 },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('ranked-two'),
+        meta: { rank: 2 },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('unranked'),
+        meta: { owner: 'a' },
+      },
+    ],
+  });
+  const text = (result) =>
+    result.hits.map((hit) =>
+      new TextDecoder().decode(
+        image.objects.find((object) => object.id === hit.objectId).bytes
+      )
+    );
+  assert.deepEqual(
+    text(queryKnowledgeImageV5(image, 'FROM chunk ORDER BY meta.rank ASC')),
+    ['ranked-one', 'ranked-two', 'unranked']
+  );
+  const descending = queryKnowledgeImageV5(
+    image,
+    'FROM chunk ORDER BY meta.rank DESC'
+  );
+  assert.deepEqual(text(descending), ['ranked-two', 'ranked-one', 'unranked']);
+  assert.deepEqual(
+    text(
+      queryKnowledgeImageV5(image, 'FROM chunk ORDER BY meta.rank DESC LIMIT 1')
+    ),
+    ['ranked-two']
+  );
+  assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, descending));
+});
+
 test('V5 EQL equality joins return stable joined identities', () => {
   const image = createKnowledgeImageV5({
     objects: [

@@ -505,12 +505,17 @@ function compareRanked(
   plan: KnowledgeQueryPlanV1
 ): number {
   if (plan.orderBy) {
-    const comparison = compareScalars(
-      queryField(left.object, plan.orderBy.field),
-      queryField(right.object, plan.orderBy.field)
-    );
+    const leftValue = queryField(left.object, plan.orderBy.field);
+    const rightValue = queryField(right.object, plan.orderBy.field);
+    const comparison = compareScalars(leftValue, rightValue);
+    // Missing values sort after present values in both directions, so DESC
+    // only reverses the order of present values.
     if (comparison !== 0)
-      return plan.orderBy.direction === 'desc' ? -comparison : comparison;
+      return plan.orderBy.direction === 'desc' &&
+        isScalar(leftValue) &&
+        isScalar(rightValue)
+        ? -comparison
+        : comparison;
   }
   if (plan.textQuery?.rank === 'relevance' && left.score && right.score) {
     const byMatched = right.score.matched - left.score.matched;
