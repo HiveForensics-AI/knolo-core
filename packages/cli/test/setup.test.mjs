@@ -6,7 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  realpathSync,
+  statSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -315,8 +315,24 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   assert.equal(config.agentId, 'grok-bot');
   assert.equal(config.autoRebuild, true);
-  const hub = realpathSync(path.join(home, '.knolo', 'skills'));
-  assert.equal(config.scopes.skills.roots.includes(hub), true);
+  const hubStats = statSync(path.join(home, '.knolo', 'skills'));
+  assert.ok(hubStats.isDirectory(), 'The hub skills root must be a directory.');
+  assert.notEqual(hubStats.ino, 0, 'File identity must be available for the hub root.');
+  assert.ok(
+    config.scopes.skills.roots.some((rootPath) => {
+      try {
+        const candidate = statSync(rootPath);
+        return (
+          candidate.isDirectory() &&
+          candidate.dev === hubStats.dev &&
+          candidate.ino === hubStats.ino
+        );
+      } catch {
+        return false;
+      }
+    }),
+    'Configured hub root must identify the same directory (including Windows 8.3 aliases).'
+  );
   assert.equal(
     config.scopes.skills.roots.some((rootPath) =>
       rootPath.includes(`${path.sep}managed-skills${path.sep}`)
