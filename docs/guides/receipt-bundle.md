@@ -38,6 +38,22 @@ authorization principal, so export requires `--principal`. A failed export
 writes nothing. `--out` refuses to overwrite an existing file, like the other
 `knolo` commands; choose a new path or remove the old bundle first.
 
+To batch-export every qualifying `openclaw-knolo-query-v1` receipt from an
+`auditDir` into portable bundles plus a `manifest.json` index before retention
+removes them:
+
+```bash
+knolo receipt export --all \
+  --config knolo-mcp.json \
+  --out ./exported-receipts \
+  --redact
+```
+
+Batch export skips non-query records (such as evidence receipts, non-JSON files,
+and subdirectories) and lists them under `skipped` in `manifest.json`. If any
+qualifying query receipt fails validation or replay verification, the batch
+fails closed and writes nothing.
+
 ## Verify
 
 ```bash
