@@ -11,7 +11,6 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
-  statSync,
   symlinkSync,
   unlinkSync,
   writeSync,
@@ -338,8 +337,14 @@ function hardLinkedRecordPaths(leasePath: string): string[] {
     if (!name.startsWith(prefix) || !name.endsWith('.record')) continue;
     const candidate = resolve(directory, name);
     try {
-      const stat = statSync(candidate, { bigint: true });
-      if (stat.dev === leaseStat.dev && stat.ino === leaseStat.ino) {
+      const stat = lstatSync(candidate, { bigint: true });
+      // Path stats on Windows often report `dev` as 0 while another stat of
+      // the same file reports the volume serial. A zero device is not a
+      // different volume. A zero inode matches every file, so it is not
+      // evidence that two names are the same hard link.
+      const sameVolume =
+        stat.dev === 0n || leaseStat.dev === 0n || stat.dev === leaseStat.dev;
+      if (sameVolume && stat.ino !== 0n && stat.ino === leaseStat.ino) {
         found.push(candidate);
       }
     } catch {
