@@ -185,6 +185,69 @@ test('export writes a bundle that verifies against the image file', async () => 
   }
 });
 
+test('export and cite refuse to overwrite an existing --out file', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+    const exportArgs = [
+      'export',
+      receipt.receiptId,
+      '--audit-dir',
+      'audit',
+      '--policy',
+      'policy.json',
+    ];
+    const run = (args) =>
+      runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
+
+    await writeFile(path.join(cwd, 'bundle.json'), 'previous bundle\n');
+    await assert.rejects(
+      () => run([...exportArgs, '--out', 'bundle.json']),
+      /Refusing to overwrite/
+    );
+    assert.equal(
+      await readFile(path.join(cwd, 'bundle.json'), 'utf8'),
+      'previous bundle\n'
+    );
+
+    await run([...exportArgs, '--out', 'fresh.json']);
+    const report = await run(['verify', 'fresh.json', '--pack', 'skills.v5']);
+    assert.equal(report.ok, true);
+
+    await writeFile(path.join(cwd, 'answer.json'), 'previous answer\n');
+    await assert.rejects(
+      () =>
+        run([
+          'cite',
+          'fresh.json',
+          '--pack',
+          'skills.v5',
+          '--out',
+          'answer.json',
+        ]),
+      /Refusing to overwrite/
+    );
+    assert.equal(
+      await readFile(path.join(cwd, 'answer.json'), 'utf8'),
+      'previous answer\n'
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('export reads a policy and config saved with a UTF-8 byte order mark', async () => {
   const { cwd, home } = await layout();
   try {

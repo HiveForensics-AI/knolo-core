@@ -35,7 +35,8 @@ knolo receipt export qr_0123456789abcdef01234567 \
 `--config`. `--policy` names the policy file when the config mount does not.
 A query receipt uses `authorization.principal`. An evidence receipt has no
 authorization principal, so export requires `--principal`. A failed export
-writes nothing.
+writes nothing. `--out` refuses to overwrite an existing file, like the other
+`knolo` commands; choose a new path or remove the old bundle first.
 
 To batch-export every qualifying `openclaw-knolo-query-v1` receipt from an
 `auditDir` into portable bundles plus a `manifest.json` index before retention

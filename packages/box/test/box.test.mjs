@@ -1075,6 +1075,55 @@ test('session and turn caps stay inside the exported limits', () => {
   );
 });
 
+test('newest sessions are selected by instant across UTC offsets', () => {
+  const sessions = [
+    { path: 'older', updatedAt: '2026-12-11T07:00:00+07:00' },
+    { path: 'newest', updatedAt: '2026-12-11T00:30:00Z' },
+    { path: 'oldest', updatedAt: '2026-12-10T18:00:00-05:00' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions, 2).map((s) => s.path),
+    ['newest', 'older']
+  );
+  assert.equal(sessions[0].path, 'older');
+});
+
+test('equal instants use the path tie-breaker despite different timestamp spellings', () => {
+  const sessions = [
+    { path: 'z', updatedAt: '2026-12-11T07:00:00+07:00' },
+    { path: 'a', updatedAt: '2026-12-11T00:00:00Z' },
+    { path: 'b', updatedAt: '2026-12-11T00:00:00.000Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((s) => s.path),
+    ['a', 'b', 'z']
+  );
+});
+
+test('fractional seconds sort chronologically at the session cap boundary', () => {
+  const sessions = Array.from({ length: SESSION_COUNT_CAP }, (_, index) => ({
+    path: `older-${index}`,
+    updatedAt: '2026-12-11T00:00:00Z',
+  }));
+  sessions.push({ path: 'newest', updatedAt: '2026-12-11T00:00:00.001Z' });
+  const selected = selectNewestSessions(sessions);
+  assert.equal(selected.length, SESSION_COUNT_CAP);
+  assert.equal(selected[0].path, 'newest');
+});
+
+test('zoned timestamps precede unparseable labels with a stable legacy fallback', () => {
+  const sessions = [
+    { path: 'invalid', updatedAt: 'not-a-time' },
+    { path: 'local', updatedAt: '2026-12-12T12:00:00' },
+    { path: 'missing', updatedAt: '' },
+    { path: 'valid', updatedAt: '2026-12-11T00:00:00Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((s) => s.path),
+    ['valid', 'invalid', 'local', 'missing']
+  );
+});
+
 test('cortex verify accepts a valve trace and fails closed on a changed gap or byte', async () => {
   const policy = {
     version: 1,
@@ -2168,6 +2217,83 @@ test('tolerant init names the scanned root when no skill folder exists', async (
     await rm(home, { recursive: true, force: true });
   }
 });
+
+for (const placeholder of ['$GROK_HOME', '${GROK_HOME}']) {
+  test(`init merge preserves implicit source roots with ${placeholder}`, async () => {
+    const home = await tempHome();
+    try {
+      const skills = path.join(home, '.grok', 'custom', 'skills');
+      const configPath = path.join(home, 'box.json');
+      const output = path.join(home, 'out');
+      await mkdir(skills, { recursive: true });
+      await writeFile(
+        path.join(skills, 'SKILL.md'),
+        'MERGE_RETAINED_KNOWLEDGE'
+      );
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          grokHome: `${placeholder}/custom`,
+          output,
+        })
+      );
+      const before = await loadBoxConfig(configPath, {}, home);
+      await buildBox(before);
+      assert.match(await indexedText(output), /MERGE_RETAINED_KNOWLEDGE/);
+      await initBox({
+        configPath,
+        roots: [],
+        home,
+        env: {},
+        tolerant: true,
+        merge: true,
+      });
+      const after = await loadBoxConfig(configPath, {}, home);
+      assert.deepEqual(after.scopes.skills.roots, before.scopes.skills.roots);
+      assert.deepEqual(after.scopes.memory.roots, before.scopes.memory.roots);
+      assert.deepEqual(
+        after.scopes.transcripts.roots,
+        before.scopes.transcripts.roots
+      );
+      await buildBox(after);
+      assert.match(await indexedText(output), /MERGE_RETAINED_KNOWLEDGE/);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test(`init merge deduplicates explicit ${placeholder} roots by their loaded path`, async () => {
+    const home = await tempHome();
+    try {
+      const grokHome = path.join(home, 'grok');
+      const skills = path.join(grokHome, 'skills');
+      const configPath = path.join(home, 'box.json');
+      await mkdir(skills, { recursive: true });
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          grokHome,
+          scopes: { skills: { roots: [`${placeholder}/skills`] } },
+        })
+      );
+      await initBox({
+        configPath,
+        roots: [],
+        skills,
+        home,
+        env: {},
+        tolerant: true,
+        merge: true,
+      });
+      const after = await loadBoxConfig(configPath, {}, home);
+      assert.deepEqual(after.scopes.skills.roots, [skills]);
+      const stored = JSON.parse(await readFile(configPath, 'utf8'));
+      assert.deepEqual(stored.scopes.skills.roots, [`${placeholder}/skills`]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
 
 test('init refuses to overwrite unless --force, and --merge keeps existing fields', async () => {
   const home = await tempHome();
