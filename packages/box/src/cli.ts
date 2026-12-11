@@ -4,7 +4,7 @@ import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
 import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
-import { exportBox } from './export.js';
+import { exportBox, type BoxExportReport } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
@@ -99,6 +99,9 @@ export async function main(
         allowPrivate: argv.includes('--allow-private'),
         allowFindings: argv.includes('--allow-findings'),
       });
+      if (!report.ok) {
+        console.error(`knolo-box: ${formatExportFailure(report)}`);
+      }
       console.log(JSON.stringify(report, null, 2));
       return report.ok ? 0 : 1;
     }
@@ -199,6 +202,28 @@ function msFlag(argv: readonly string[], name: string): number | undefined {
     );
   }
   return Number(value);
+}
+
+function formatExportFailure(report: BoxExportReport): string {
+  const pin = report.findings.find((finding) => finding.code === 'pin');
+  if (pin) {
+    return `export blocked (${pin.scope}): ${pin.detail}. Nothing was written.`;
+  }
+  const license = report.findings.find((finding) => finding.code === 'license');
+  if (license) {
+    return `export blocked: ${license.detail}. Pass a valid SPDX id with --license <SPDX>. Nothing was written.`;
+  }
+  const priv = report.findings.find(
+    (finding) => finding.code === 'private-scope'
+  );
+  if (priv) {
+    return `export blocked: ${priv.detail}. Omit private scopes or pass --allow-private only if sharing is intentional. Nothing was written.`;
+  }
+  const first = report.findings[0];
+  if (first) {
+    return `export blocked (${first.code}): ${first.detail}. Remove the flagged content or review before passing --allow-findings. Nothing was written.`;
+  }
+  return 'export blocked. Check pins.json and --license, then retry. Nothing was written.';
 }
 
 function optionalEnv(value: string | undefined): string | undefined {

@@ -57,7 +57,9 @@ async function addMount(args, options) {
   const bytes = await readImage(resolved.filePath);
   const sha256 = digest(bytes);
   if (sha256 !== resolved.sha256) {
-    throw new Error('Image bytes do not match the pin. Nothing was written.');
+    throw new Error(
+      `Image bytes do not match the pin (expected ${resolved.sha256}, got ${sha256}). Check --path or re-pin the image before retrying. Nothing was written.`
+    );
   }
   let image;
   try {
@@ -73,7 +75,7 @@ async function addMount(args, options) {
   }
   if (resolved.stateRoot && resolved.stateRoot !== image.stateRoot) {
     throw new Error(
-      'Image stateRoot does not match the pin. Nothing was written.'
+      `Image stateRoot does not match the pin (expected ${resolved.stateRoot}, got ${image.stateRoot}). Check knolo.lock.json and the image file before retrying. Nothing was written.`
     );
   }
   const policy = await readPolicy(policyPath);
@@ -87,7 +89,7 @@ async function addMount(args, options) {
   }
   if (policyRoot !== image.commit.policyRoot) {
     throw new Error(
-      'Policy root does not match the image. Nothing was written.'
+      `Policy root does not match the image (policy ${policyRoot}, image ${image.commit.policyRoot}). Check that --policy points to the exact policy JSON used when building this image. Nothing was written.`
     );
   }
   const principal = readerPrincipal(policy);
@@ -289,7 +291,7 @@ function readerPrincipal(policy) {
     .sort();
   if (matches.length === 0) {
     throw new Error(
-      'Policy allows no principal for query and read. Nothing was written.'
+      'Policy allows no principal for query and read. Check --policy and add allow rules for both action "query" and action "read" on kind "chunk" for the same principal (for example "box:reader"). Nothing was written.'
     );
   }
   return matches[0];

@@ -272,7 +272,66 @@ test('a pin mismatch writes nothing', async () => {
       report.findings.some((finding) => finding.code === 'pin'),
       true
     );
+    assert.match(result.stderr, /pins\.json/);
+    assert.match(result.stderr, /knolo-box (verify|build)/);
+    assert.match(result.stderr, /Nothing was written/);
     await assert.rejects(readFile(path.join(out, 'skills.v5')));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('missing --license fails with an actionable message and writes nothing', async () => {
+  const { home, configPath } = await builtBox();
+  const out = path.join(home, 'export');
+  try {
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+    ]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /--license/);
+    assert.match(result.stderr, /SPDX|Apache-2\.0/);
+    assert.match(result.stderr, /Nothing was written/);
+    await assert.rejects(readFile(path.join(out, 'skills.v5')));
+    await assert.rejects(readFile(path.join(out, 'export-report.json')));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a stateRoot pin mismatch against pins.json reports actionable remediation and writes nothing', async () => {
+  const { home, output, configPath } = await builtBox();
+  const out = path.join(home, 'export');
+  try {
+    const pinsPath = path.join(output, 'pins.json');
+    const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+    pins.scopes.skills.stateRoot = `sha256-${'f'.repeat(64)}`;
+    await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'Apache-2.0',
+    ]);
+    assert.equal(result.code, 1);
+    const report = JSON.parse(result.stdout);
+    const pinFinding = report.findings.find(
+      (finding) => finding.code === 'pin'
+    );
+    assert.ok(pinFinding);
+    assert.match(pinFinding.detail, /stateRoot does not match pins\.json/);
+    assert.match(pinFinding.detail, /knolo-box (verify|build)/);
+    assert.match(result.stderr, /stateRoot does not match pins\.json/);
+    assert.match(result.stderr, /Nothing was written/);
+    await assert.rejects(readFile(path.join(out, 'skills.v5')));
+    await assert.rejects(readFile(path.join(out, 'export-report.json')));
   } finally {
     await rm(home, { recursive: true, force: true });
   }
