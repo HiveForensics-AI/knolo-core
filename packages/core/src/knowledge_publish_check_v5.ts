@@ -30,9 +30,12 @@ export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSe
       id: 'private-key',
       pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
     },
-    { id: 'github-token', pattern: /\bghp_[A-Za-z0-9]{20,}\b/u },
+    // ghp_ personal, gho_ OAuth, ghu_ user-to-server, ghs_ server-to-server,
+    // ghr_ refresh.
+    { id: 'github-token', pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/u },
     { id: 'github-fine-grained-pat', pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u },
-    { id: 'aws-access-key', pattern: /\bAKIA[0-9A-Z]{16}\b/u },
+    // AKIA long-lived keys and ASIA temporary STS keys.
+    { id: 'aws-access-key', pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u },
     { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
     { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
     { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
@@ -41,10 +44,21 @@ export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSe
       pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
     },
     { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
+    { id: 'npm-token', pattern: /\bnpm_[A-Za-z0-9]{36}\b/u },
+    { id: 'gitlab-token', pattern: /\bglpat-[0-9A-Za-z_-]{20,}/u },
+    { id: 'ai-api-key', pattern: /\bsk-(?:ant|proj)-[0-9A-Za-z_-]{20,}/u },
+    {
+      id: 'slack-webhook',
+      pattern:
+        /\bhooks\.slack\.com\/services\/T[0-9A-Z]+\/B[0-9A-Z]+\/[0-9A-Za-z]{20,}/u,
+    },
     {
       id: 'env-secret',
+      // A variable whose name says it holds a secret, such as API_KEY,
+      // OPENAI_API_KEY, GITHUB_TOKEN or DB_PASSWORD, set to a non-empty value.
+      // The name must end in the secret word, so TOKEN_LIMIT=5 is not a hit.
       pattern:
-        /^(?:export[ \t]+)?(?:AWS_SECRET_ACCESS_KEY|AWS_SECRET_KEY|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|DATABASE_URL|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+/mu,
+        /^[ \t]*(?:export[ \t]+)?(?:[A-Z][A-Z0-9]*_)*(?:SECRET|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|ACCESS_KEY|PRIVATE_KEY|TOKEN|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+|^[ \t]*(?:export[ \t]+)?DATABASE_URL[ \t]*=[ \t]*\S+/mu,
     },
   ];
 

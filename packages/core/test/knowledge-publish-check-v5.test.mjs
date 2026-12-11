@@ -60,14 +60,29 @@ test('each widened secret pattern is a finding and the matched text is not copie
       '-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----',
     ],
     ['github-token', 'ghp_1234567890abcdefghij'],
+    ['github-token', `gho_${'a'.repeat(36)}`],
+    ['github-token', `ghs_${'a'.repeat(36)}`],
     ['github-fine-grained-pat', 'github_pat_11AAAAA0123456789'],
     ['aws-access-key', 'AKIAIOSFODNN7EXAMPLE'],
+    ['aws-access-key', `ASIA${'IOSFODNN7EXAMPLE'}`],
     ['google-api-key', `AIza${'A'.repeat(35)}`],
     ['slack-token', 'xoxb-1234567890-abcdef'],
     ['stripe-live-key', `sk_live_${'a'.repeat(16)}`],
+    ['npm-token', `npm_${'a'.repeat(36)}`],
+    ['gitlab-token', `glpat-${'a'.repeat(20)}`],
+    ['ai-api-key', `sk-ant-api03-${'a'.repeat(40)}`],
+    ['ai-api-key', `sk-proj-${'a'.repeat(40)}`],
+    [
+      'slack-webhook',
+      `https://hooks.slack.com/services/T00000000/B00000000/${'X'.repeat(24)}`,
+    ],
     ['bearer-token', `Bearer ${'a'.repeat(24)}`],
     ['hub-token', 'kno_PublishToken012345678901234567890'],
     ['env-secret', 'API_KEY=abcd1234'],
+    ['env-secret', 'OPENAI_API_KEY=abcd1234'],
+    ['env-secret', 'export GITHUB_TOKEN=abcd1234'],
+    ['env-secret', 'DB_PASSWORD=hunter2hunter2'],
+    ['env-secret', '  STRIPE_SECRET=abcd1234'],
   ];
   for (const [id, text] of secrets) {
     const report = check(image({ text }));
@@ -84,7 +99,7 @@ test('each widened secret pattern is a finding and the matched text is not copie
 test('ordinary key lines and secret words in prose are not findings', () => {
   const report = check(
     image({
-      text: 'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.',
+      text: 'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.\nMAX_TOKENS=1000\nTOKEN_LIMIT=5\nPASSWORD_MIN_LENGTH=8\nKEYBOARD=us\nSECRETARY=ada\nAPI_KEY=',
     })
   );
   assert.equal(report.ok, true);
@@ -214,11 +229,21 @@ test('matchKnowledgePublishSecretsV5 matches every shared rule without copying s
     ['stripe-live-key', `rk_live_${'b'.repeat(16)}`],
     ['bearer-token', `Bearer ${'a'.repeat(24)}`],
     ['hub-token', 'kno_PublishToken012345678901234567890'],
+    ['npm-token', `npm_${'a'.repeat(36)}`],
+    ['gitlab-token', `glpat-${'a'.repeat(20)}`],
+    ['ai-api-key', `sk-ant-api03-${'a'.repeat(40)}`],
+    [
+      'slack-webhook',
+      `https://hooks.slack.com/services/T00000000/B00000000/${'X'.repeat(24)}`,
+    ],
     ['env-secret', 'export DATABASE_URL=postgres://user:pass@localhost/db'],
+    ['env-secret', 'OPENAI_API_KEY=abcd1234'],
+    ['github-token', `ghs_${'a'.repeat(36)}`],
+    ['aws-access-key', `ASIA${'IOSFODNN7EXAMPLE'}`],
   ];
-  assert.equal(
-    cases.length,
-    KNOWLEDGE_PUBLISH_SECRET_RULES_V5.length,
+  assert.deepEqual(
+    [...new Set(cases.map(([id]) => id))].sort(),
+    KNOWLEDGE_PUBLISH_SECRET_RULES_V5.map((rule) => rule.id).sort(),
     'every rule must be covered'
   );
   for (const [expectedId, sample] of cases) {
@@ -226,7 +251,7 @@ test('matchKnowledgePublishSecretsV5 matches every shared rule without copying s
   }
   assert.deepEqual(
     matchKnowledgePublishSecretsV5(
-      'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.'
+      'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.\nMAX_TOKENS=1000\nTOKEN_LIMIT=5\nPASSWORD_MIN_LENGTH=8\nKEYBOARD=us\nSECRETARY=ada\nAPI_KEY='
     ),
     []
   );
