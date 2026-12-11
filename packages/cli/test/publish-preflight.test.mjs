@@ -92,6 +92,69 @@ test('a V5 finding fails before any network request', async () => {
   assert.equal(printed.join('\n').includes('kno_PublishToken'), false);
 });
 
+test('publish preflight refuses a credential finding in a migrated agent prompt', async () => {
+  const placeholder = 'synthetic-fixture-value';
+  const v4 = await core.buildPack(
+    [{ text: 'Keep the operator handbook up to date.' }],
+    {
+      agents: [
+        {
+          id: 'operator',
+          version: 1,
+          systemPrompt: {
+            format: 'markdown',
+            template: ['API_KEY', placeholder].join('='),
+          },
+          retrievalDefaults: { namespace: ['public'] },
+        },
+      ],
+    }
+  );
+  const { image } = await core.migrateV4ToV5(v4);
+  const { run, calls, printed } = await publish(image, [
+    '--license',
+    'Apache-2.0',
+  ]);
+  await assert.rejects(
+    run,
+    /Publish preflight failed before any network request/
+  );
+  assert.deepEqual(calls, []);
+  const output = printed.join('\n');
+  assert.match(
+    output,
+    /preflight finding secret matched env-secret in agents object sha256-[0-9a-f]{64}/
+  );
+  assert.equal(output.includes(placeholder), false);
+});
+
+test('publish preflight refuses a credential finding in CBOR metadata text', async () => {
+  const placeholder = 'synthetic-fixture-value';
+  const { bytes } = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: core.canonicalCbor(['API_KEY', placeholder].join('=')),
+        meta: {},
+      },
+    ],
+  });
+  const { run, calls, printed } = await publish(bytes, [
+    '--license',
+    'Apache-2.0',
+  ]);
+  await assert.rejects(run, {
+    message: 'Publish preflight failed before any network request.',
+  });
+  assert.deepEqual(calls, []);
+  const output = printed.join('\n');
+  assert.match(
+    output,
+    /preflight finding secret matched env-secret in metadata object sha256-[0-9a-f]{64}/
+  );
+  assert.equal(output.includes(placeholder), false);
+});
+
 test('a private scope fails before the account request', async () => {
   const bytes = v5Image({
     text: 'A private memory note.',
