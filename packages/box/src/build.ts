@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
+import {
+  createKnowledgeImageV5,
+  knowledgePolicyRootV5,
+  mountKnowledgeImageV5,
+  verifyKnowledgeImageV5,
+  type KnowledgePolicyV1,
+} from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
 import {
@@ -58,6 +64,8 @@ export type BoxScopeStatus = {
 const AUTO_REBUILD_INTERVAL_MS = 2_000;
 
 const PRIVATE_SCOPES = new Set<BoxScopeName>(['memory', 'transcripts']);
+const SHA256_HEX = /^[a-f0-9]{64}$/;
+const STATE_ROOT = /^sha256-[a-f0-9]{64}$/;
 
 export function boxPolicy(): KnowledgePolicyV1 {
   return {
@@ -101,6 +109,7 @@ async function buildBoxUnlocked(
   const auditDir = path.join(config.output, 'audit');
   await mkdir(auditDir, { recursive: true, mode: 0o700 });
   const policy = boxPolicy();
+  const policyRoot = knowledgePolicyRootV5(policy);
   const policyPath = path.join(config.output, 'policy.json');
   const scopes: BoxPins['scopes'] = {};
   const emptyDigests: Partial<Record<BoxScopeName, string>> = {};
@@ -116,11 +125,14 @@ async function buildBoxUnlocked(
       continue;
     }
     const imagePath = path.join(config.output, `${corpus.scope}.v5`);
-    const prior = previous.scopes[corpus.scope];
+    const prior = completePin(previous.scopes[corpus.scope]);
+    // Reuse the existing image only when the file on disk still passes full
+    // V5, sha256, stateRoot, and policyRoot verification. A missing, damaged,
+    // or pin-mismatched image is rebuilt even when sources have not changed.
     if (
       prior &&
       prior.sourceDigest === corpus.sourceDigest &&
-      (await pinMatches(config.output, corpus.scope, prior))
+      (await pinMatches(config.output, corpus.scope, prior, policyRoot))
     ) {
       scopes[corpus.scope] = prior;
       continue;
@@ -173,8 +185,10 @@ export async function boxStatus(
   const pins = await readPins(config.output);
   const scopes: BoxScopeStatus[] = [];
   for (const name of SCOPE_NAMES) {
-    const pin = pins.scopes[name];
-    if (!pin) continue;
+    if (!Object.hasOwn(pins.scopes, name)) continue;
+    const rawPin = pins.scopes[name];
+    if (rawPin === undefined) continue;
+    const pin = isPinRecord(rawPin) ? rawPin : undefined;
     const digest = await readScopeDigest(
       config,
       name,
@@ -183,10 +197,10 @@ export async function boxStatus(
     );
     scopes.push({
       id: name,
-      stateRoot: pin.stateRoot,
-      builtAt: pin.builtAt,
-      pinMatches: await pinMatches(config.output, name, pin),
-      stale: digest.stale,
+      stateRoot: typeof pin?.stateRoot === 'string' ? pin.stateRoot : '',
+      builtAt: typeof pin?.builtAt === 'string' ? pin.builtAt : '',
+      pinMatches: pin ? await pinMatches(config.output, name, pin) : false,
+      stale: pin ? digest.stale : true,
       lastAutoRebuild,
     });
   }
@@ -221,8 +235,10 @@ export async function verifyBox(
   const pins = await readPins(config.output);
   const scopes: BoxVerifyScope[] = [];
   for (const name of SCOPE_NAMES) {
-    const pin = pins.scopes[name];
-    if (!pin) continue;
+    if (!Object.hasOwn(pins.scopes, name)) continue;
+    const rawPin = pins.scopes[name];
+    if (rawPin === undefined) continue;
+    const pin = isPinRecord(rawPin) ? rawPin : undefined;
     const digest = await readScopeDigest(
       config,
       name,
@@ -231,10 +247,10 @@ export async function verifyBox(
     );
     scopes.push({
       id: name,
-      stateRoot: pin.stateRoot,
-      builtAt: pin.builtAt,
-      pinMatches: await pinMatches(config.output, name, pin),
-      stale: digest.stale,
+      stateRoot: typeof pin?.stateRoot === 'string' ? pin.stateRoot : '',
+      builtAt: typeof pin?.builtAt === 'string' ? pin.builtAt : '',
+      pinMatches: pin ? await pinMatches(config.output, name, pin) : false,
+      stale: pin ? digest.stale : true,
     });
   }
   if (scopes.length === 0) {
@@ -505,9 +521,20 @@ function isEnoent(error: unknown): boolean {
 async function readPins(output: string): Promise<BoxPins> {
   try {
     const parsed = JSON.parse(
-      await readFile(path.join(output, 'pins.json'), 'utf8')
+      (await readFile(path.join(output, 'pins.json'), 'utf8')).replace(
+        /^\uFEFF/,
+        ''
+      )
     ) as BoxPins;
-    if (!parsed || parsed.version !== 1 || !parsed.scopes) {
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      parsed.version !== 1 ||
+      !parsed.scopes ||
+      typeof parsed.scopes !== 'object' ||
+      Array.isArray(parsed.scopes)
+    ) {
       return { version: 1, scopes: {}, skipped: [] };
     }
     const emptyDigests = checkedEmptyDigests(parsed.emptyDigests);
@@ -525,25 +552,68 @@ async function readPins(output: string): Promise<BoxPins> {
 function checkedEmptyDigests(
   value: BoxPins['emptyDigests']
 ): Partial<Record<BoxScopeName, string>> {
-  if (!value || typeof value !== 'object') return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const digests: Partial<Record<BoxScopeName, string>> = {};
   for (const name of SCOPE_NAMES) {
     const digest = value[name];
-    if (typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)) {
+    if (typeof digest === 'string' && SHA256_HEX.test(digest)) {
       digests[name] = digest;
     }
   }
   return digests;
 }
 
+function isPinRecord(value: unknown): value is Partial<BoxPin> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function completePin(value: unknown): BoxPin | undefined {
+  if (!isPinRecord(value)) return undefined;
+  if (
+    typeof value.sha256 !== 'string' ||
+    !SHA256_HEX.test(value.sha256) ||
+    typeof value.stateRoot !== 'string' ||
+    !STATE_ROOT.test(value.stateRoot) ||
+    typeof value.builtAt !== 'string' ||
+    value.builtAt.length === 0 ||
+    typeof value.sourceDigest !== 'string' ||
+    !SHA256_HEX.test(value.sourceDigest)
+  ) {
+    return undefined;
+  }
+  return {
+    sha256: value.sha256,
+    stateRoot: value.stateRoot,
+    builtAt: value.builtAt,
+    sourceDigest: value.sourceDigest,
+  };
+}
+
 async function pinMatches(
   output: string,
   scope: BoxScopeName,
-  pin: BoxPin
+  pin: Partial<BoxPin>,
+  expectedPolicyRoot?: string
 ): Promise<boolean> {
+  if (
+    typeof pin.sha256 !== 'string' ||
+    !SHA256_HEX.test(pin.sha256) ||
+    typeof pin.stateRoot !== 'string' ||
+    !STATE_ROOT.test(pin.stateRoot)
+  ) {
+    return false;
+  }
   try {
     const bytes = await readFile(path.join(output, `${scope}.v5`));
-    return sha256(bytes) === pin.sha256;
+    if (sha256(bytes) !== pin.sha256) return false;
+    if (expectedPolicyRoot !== undefined) {
+      const mounted = mountKnowledgeImageV5(bytes);
+      return (
+        mounted.stateRoot === pin.stateRoot &&
+        mounted.commit.policyRoot === expectedPolicyRoot
+      );
+    }
+    return verifyKnowledgeImageV5(bytes).stateRoot === pin.stateRoot;
   } catch {
     return false;
   }
@@ -556,7 +626,7 @@ function sha256(bytes: Uint8Array): string {
 async function readScopeDigest(
   config: BoxConfig,
   name: BoxScopeName,
-  pin: BoxPin | undefined,
+  pin: Partial<BoxPin> | undefined,
   emptyDigest: string | undefined
 ): Promise<{ stale: boolean; sourceDigest: string | null; blocked: boolean }> {
   const digest = await digestScopeSources({
@@ -572,7 +642,9 @@ async function readScopeDigest(
   const unchangedEmpty =
     !pin && emptyDigest !== undefined && digest.sourceDigest === emptyDigest;
   const stale = pin
-    ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
+    ? digest.sourceDigest === null ||
+      typeof pin.sourceDigest !== 'string' ||
+      digest.sourceDigest !== pin.sourceDigest
     : !unchangedEmpty &&
       digest.sourceDigest !== null &&
       (emptyDigest !== undefined || !digest.missingRoot);
@@ -587,10 +659,14 @@ async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
   const pins = await readPins(config.output);
   const changed: BoxScopeName[] = [];
   for (const name of SCOPE_NAMES) {
+    const rawPin = Object.hasOwn(pins.scopes, name)
+      ? pins.scopes[name]
+      : undefined;
+    const pin = isPinRecord(rawPin) ? rawPin : undefined;
     const digest = await readScopeDigest(
       config,
       name,
-      pins.scopes[name],
+      pin,
       pins.emptyDigests?.[name]
     );
     if (digest.blocked || digest.stale) changed.push(name);

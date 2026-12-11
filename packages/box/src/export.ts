@@ -68,7 +68,7 @@ export async function exportBox(input: {
 
   for (const scope of selected) {
     const pin = pins.scopes[scope];
-    if (!pin) {
+    if (!pin || typeof pin !== 'object' || Array.isArray(pin)) {
       throw new BoxError('BOX_EXPORT', `Scope ${scope} is not pinned.`);
     }
     const imagePath = path.join(input.config.output, `${scope}.v5`);
@@ -194,7 +194,8 @@ async function readPins(output: string): Promise<BoxPins> {
   if (
     record.version !== 1 ||
     !record.scopes ||
-    typeof record.scopes !== 'object'
+    typeof record.scopes !== 'object' ||
+    Array.isArray(record.scopes)
   ) {
     throw new BoxError('BOX_EXPORT', 'pins.json is not a box pin file.');
   }
