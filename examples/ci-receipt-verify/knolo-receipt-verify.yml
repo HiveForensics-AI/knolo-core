@@ -1,0 +1,23 @@
+name: Verify Knolo receipt bundle
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify-receipt-bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify V5 image and portable receipt bundle
+        # Pin the action to a full commit SHA in production repositories.
+        uses: HiveForensics-AI/knolo-core/.github/actions/knolo-verify@<commit>
+        with:
+          cli-version: '6.2.11'
+          images: examples/glama/demo.v5
+          receipt-bundles: examples/ci-receipt-verify/query.receipt.json=examples/glama/demo.v5
