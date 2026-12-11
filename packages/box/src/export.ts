@@ -46,10 +46,16 @@ export async function exportBox(input: {
   allowFindings?: boolean;
 }): Promise<BoxExportReport> {
   if (!input.out) {
-    throw new BoxError('BOX_EXPORT', '--out needs a directory.');
+    throw new BoxError(
+      'BOX_EXPORT',
+      'Missing --out directory. Pass --out <dir> to choose an export directory. Nothing was written.'
+    );
   }
   if (!input.license?.trim()) {
-    throw new BoxError('BOX_EXPORT', '--license needs an SPDX id.');
+    throw new BoxError(
+      'BOX_EXPORT',
+      'Missing --license SPDX identifier (for example --license Apache-2.0 or --license MIT). Pass --license <SPDX> and rerun knolo-box export. Nothing was written.'
+    );
   }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
@@ -85,14 +91,14 @@ export async function exportBox(input: {
       findings.push({
         code: 'pin',
         scope,
-        detail: 'file sha256 does not match pins.json',
+        detail: `file sha256 does not match pins.json (pinned ${pin.sha256}, actual ${sha256}); run knolo-box verify or knolo-box build to refresh pins.json`,
       });
     }
     if (report.stateRoot !== pin.stateRoot) {
       findings.push({
         code: 'pin',
         scope,
-        detail: 'stateRoot does not match pins.json',
+        detail: `stateRoot does not match pins.json (pinned ${pin.stateRoot}, actual ${report.stateRoot}); run knolo-box verify or knolo-box build to refresh pins.json`,
       });
     }
     for (const override of report.overrides) overrides.add(override);

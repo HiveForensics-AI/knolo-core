@@ -623,6 +623,101 @@ test('a config saved with a UTF-8 byte order mark is listed and updated', async 
   }
 });
 
+test('mount add reports actionable guidance on policy root mismatch and leaves existing config untouched', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const wrongPolicy = {
+      version: 1,
+      default: 'deny',
+      rules: [
+        {
+          effect: 'allow',
+          action: 'query',
+          principal: 'other:reader',
+          kind: 'chunk',
+        },
+        {
+          effect: 'allow',
+          action: 'read',
+          principal: 'other:reader',
+          kind: 'chunk',
+        },
+      ],
+    };
+    const files = await writeImage(cwd, image, wrongPolicy);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const existing = JSON.stringify({
+      agentId: 'keep',
+      auditDir: path.join(home, 'audit'),
+      mounts: [],
+    });
+    await writeFile(configPath, existing);
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          configPath,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd }
+      ),
+      /Policy root does not match the image.*Check that --policy points to the exact policy JSON.*Nothing was written/
+    );
+    assert.equal(await readFile(configPath, 'utf8'), existing);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('mount add reports actionable guidance when no principal allows both query and read', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const queryOnlyPolicy = {
+      version: 1,
+      default: 'deny',
+      rules: [
+        {
+          effect: 'allow',
+          action: 'query',
+          principal: 'box:reader',
+          kind: 'chunk',
+        },
+      ],
+    };
+    const image = imageWith(queryOnlyPolicy);
+    const files = await writeImage(cwd, image, queryOnlyPolicy);
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          'knolo-mcp.json',
+          '--audit-dir',
+          path.join(home, 'audit'),
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd }
+      ),
+      /Policy allows no principal for query and read.*action "query" and action "read".*Nothing was written/
+    );
+    await assert.rejects(access(path.join(cwd, 'knolo-mcp.json')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 function forbiddenAdd() {
   throw new Error('add should not run');
 }
