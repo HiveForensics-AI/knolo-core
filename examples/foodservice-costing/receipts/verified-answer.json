@@ -1,0 +1,9 @@
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-fbcc1bdf4dc68a239a1fd4f01b6e8402cb7487809cef26044d0e2a7981affed7",
+  "pack": {
+    "byteSha256": "e1b69ae988bfea935652542cdaf1afbd19bd9e820c8d9051a64612e521e7ce19",
+    "stateRoot": "sha256-758594dad90afed6f4192909c12657ec96128a2133ec91a7769c4a36dc5e4c2a",
+    "reference": "saltdad-blog/foodservice-costing@1.0.0"
+  }
+}

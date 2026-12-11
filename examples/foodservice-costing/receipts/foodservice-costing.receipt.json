@@ -1,0 +1,263 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "e1b69ae988bfea935652542cdaf1afbd19bd9e820c8d9051a64612e521e7ce19",
+    "stateRoot": "sha256-758594dad90afed6f4192909c12657ec96128a2133ec91a7769c4a36dc5e4c2a",
+    "reference": "saltdad-blog/foodservice-costing@1.0.0"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": null,
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_2adeafa0a84d4e20ab9a63ef",
+    "createdAt": "2026-12-11T20:47:12.134Z",
+    "imageId": "skills",
+    "byteSha256": "e1b69ae988bfea935652542cdaf1afbd19bd9e820c8d9051a64612e521e7ce19",
+    "stateRoot": "sha256-758594dad90afed6f4192909c12657ec96128a2133ec91a7769c4a36dc5e4c2a",
+    "caller": {
+      "agentId": "pack-verify",
+      "sessionId": "pack-receipt"
+    },
+    "query": "A 10 kg case of frozen chicken thigh costs 89,000 won and loses 8 percent to thawing. What does a 120 g portion cost, and what is the cost per 100 g of edible meat?",
+    "match": "partial",
+    "hitCount": 8,
+    "durationMs": 45,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-758594dad90afed6f4192909c12657ec96128a2133ec91a7769c4a36dc5e4c2a",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "case",
+              "phrase": false
+            },
+            {
+              "text": "frozen",
+              "phrase": false
+            },
+            {
+              "text": "chicken",
+              "phrase": false
+            },
+            {
+              "text": "thigh",
+              "phrase": false
+            },
+            {
+              "text": "costs",
+              "phrase": false
+            },
+            {
+              "text": "89,000",
+              "phrase": false
+            },
+            {
+              "text": "won",
+              "phrase": false
+            },
+            {
+              "text": "loses",
+              "phrase": false
+            },
+            {
+              "text": "percent",
+              "phrase": false
+            },
+            {
+              "text": "thawing.",
+              "phrase": false
+            },
+            {
+              "text": "does",
+              "phrase": false
+            },
+            {
+              "text": "120",
+              "phrase": false
+            },
+            {
+              "text": "portion",
+              "phrase": false
+            },
+            {
+              "text": "cost,",
+              "phrase": false
+            },
+            {
+              "text": "cost",
+              "phrase": false
+            },
+            {
+              "text": "per",
+              "phrase": false
+            },
+            {
+              "text": "100",
+              "phrase": false
+            },
+            {
+              "text": "edible",
+              "phrase": false
+            },
+            {
+              "text": "meat?",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-78a7a0d2563c209bf223598b570694b133b0deb20ac91bcc4539543aa897994b",
+      "hits": [
+        {
+          "objectId": "sha256-ca75def436c29e56dc3e25de233cae4a274b788457f0c831c14aeebaae873191",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-053cf81e908ff2654335bec40d363f67066135d02c6bf27fa45fbe658680501a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-d2e8a0d6c19e8611fd62d007913f57fbdcad1f56a2ae90a715d22f65f9ee1fe3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-07b6c97a1ed7217c700c655de8a7ab590c7fcaa71ea8675ee04d1a77ad09c83d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a51339b7020fafc1b024c5ed4ac65d2f448078253c64e03f47b457aedc8b1349",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c5a2f700cb1afd86331782148eb888749d2f3ab27df8b3744f3f4d8357fcf800",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-01af2fc68a05dda0ea4efef382ce163ab5b8618505272f406282a2848011423f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8a8780db94fb40f9df76acd4011405a9d7cb9d68830b5109ad337a18f7d77f0e",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-dcb6e98eebf1024ff71b879ce26af51ce7aa832581aa270a962a2b39969e75cc"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-758594dad90afed6f4192909c12657ec96128a2133ec91a7769c4a36dc5e4c2a",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-78a7a0d2563c209bf223598b570694b133b0deb20ac91bcc4539543aa897994b",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-ca75def436c29e56dc3e25de233cae4a274b788457f0c831c14aeebaae873191",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-053cf81e908ff2654335bec40d363f67066135d02c6bf27fa45fbe658680501a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-d2e8a0d6c19e8611fd62d007913f57fbdcad1f56a2ae90a715d22f65f9ee1fe3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-07b6c97a1ed7217c700c655de8a7ab590c7fcaa71ea8675ee04d1a77ad09c83d",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-a51339b7020fafc1b024c5ed4ac65d2f448078253c64e03f47b457aedc8b1349",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c5a2f700cb1afd86331782148eb888749d2f3ab27df8b3744f3f4d8357fcf800",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-01af2fc68a05dda0ea4efef382ce163ab5b8618505272f406282a2848011423f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8a8780db94fb40f9df76acd4011405a9d7cb9d68830b5109ad337a18f7d77f0e",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-c29c443a7bc1f4281ff6c9b3515ac68d96a470b9ad940599325600637c45100e"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-ca75def436c29e56dc3e25de233cae4a274b788457f0c831c14aeebaae873191",
+        "start": 0,
+        "end": 455
+      },
+      {
+        "objectId": "sha256-053cf81e908ff2654335bec40d363f67066135d02c6bf27fa45fbe658680501a",
+        "start": 0,
+        "end": 1409
+      },
+      {
+        "objectId": "sha256-d2e8a0d6c19e8611fd62d007913f57fbdcad1f56a2ae90a715d22f65f9ee1fe3",
+        "start": 0,
+        "end": 522
+      },
+      {
+        "objectId": "sha256-07b6c97a1ed7217c700c655de8a7ab590c7fcaa71ea8675ee04d1a77ad09c83d",
+        "start": 0,
+        "end": 619
+      },
+      {
+        "objectId": "sha256-a51339b7020fafc1b024c5ed4ac65d2f448078253c64e03f47b457aedc8b1349",
+        "start": 0,
+        "end": 506
+      },
+      {
+        "objectId": "sha256-c5a2f700cb1afd86331782148eb888749d2f3ab27df8b3744f3f4d8357fcf800",
+        "start": 0,
+        "end": 751
+      },
+      {
+        "objectId": "sha256-01af2fc68a05dda0ea4efef382ce163ab5b8618505272f406282a2848011423f",
+        "start": 0,
+        "end": 670
+      },
+      {
+        "objectId": "sha256-8a8780db94fb40f9df76acd4011405a9d7cb9d68830b5109ad337a18f7d77f0e",
+        "start": 0,
+        "end": 418
+      }
+    ],
+    "recordDigest": "sha256-7fd08d0ebdcd72068441868ac823a211efa050caa2851368ca6bee9ff5060687"
+  }
+}
