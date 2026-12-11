@@ -424,7 +424,10 @@ test('the verified answer schema accepts a pointer and rejects an extra field', 
     },
   };
   assert.equal(matches(schema, bare, schema, file), true);
-  assert.equal(matches(schema, { ...pointer, sentence: 'paid' }, schema, file), false);
+  assert.equal(
+    matches(schema, { ...pointer, sentence: 'paid' }, schema, file),
+    false
+  );
 });
 
 test('the runtime entry exports bundle verify without node file APIs', async () => {
@@ -441,4 +444,117 @@ test('the runtime entry exports bundle verify without node file APIs', async () 
   assert.match(page, /verifyKnoloReceiptBundleV1/);
   assert.match(page, /\.\.\/\.\.\/packages\/core\/dist\/index\.js/);
   assert.doesNotMatch(page, /https?:\/\//);
+});
+
+function textQueryBundle(image, query, terms, { mode = 'all' } = {}) {
+  const plan = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 8,
+    textQuery: { mode, terms, rank: 'relevance' },
+  };
+  const queryResult = queryKnowledgeImageV5(image, plan);
+  const authorization = evaluateKnowledgeQueryPolicyV5(
+    image,
+    queryResult,
+    policy,
+    'box:reader',
+    'query'
+  );
+  const bundle = queryBundle(image);
+  const match = authorization.allowedHits.length === 0 ? 'none' : mode;
+  const receipt = {
+    ...bundle.receipt,
+    query,
+    match,
+    hitCount: authorization.allowedHits.length,
+    queryResult,
+    authorization,
+    returned: authorization.allowedHits.map((hit) => ({
+      objectId: hit.objectId,
+      start: 0,
+      end: 3,
+    })),
+  };
+  return redact({ ...bundle, receipt });
+}
+
+const billing = [{ text: 'billing', phrase: false }];
+
+test('a caller-redacted bundle cannot name a different search than its plan', () => {
+  const image = imageWith('billing note');
+  const honest = textQueryBundle(image, 'Billing', billing);
+  assert.equal(verifyKnoloReceiptBundleV1(honest, image.bytes).ok, true);
+
+  // A redacted bundle has no record digest, so the display text was free to
+  // change while the plan and its roots still replayed cleanly.
+  for (const lie of ['shipping policy', 'billin', 'refunds']) {
+    const forged = structuredClone(honest);
+    forged.receipt.query = lie;
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(forged, image.bytes),
+      /query text does not match its plan/,
+      lie
+    );
+  }
+});
+
+test('query text may carry words the search drops, quotes, escapes and case', () => {
+  const image = imageWith('billing note');
+  for (const query of [
+    'the BILLING of it',
+    'billing OR shipping',
+    '  billing   ',
+    '"billing"',
+  ]) {
+    const bundle = textQueryBundle(image, query, billing);
+    assert.equal(
+      verifyKnoloReceiptBundleV1(bundle, image.bytes).ok,
+      true,
+      query
+    );
+  }
+  const phrase = [{ text: 'say "billing"', phrase: true }];
+  const quoted = textQueryBundle(
+    imageWith('say "billing" now'),
+    '"say \\"billing\\""',
+    phrase
+  );
+  assert.equal(
+    verifyKnoloReceiptBundleV1(quoted, imageWith('say "billing" now').bytes).ok,
+    true
+  );
+});
+
+test('match must agree with the replayed result', () => {
+  const image = imageWith('billing note');
+  const found = textQueryBundle(image, 'billing', billing);
+  const saysNone = structuredClone(found);
+  saysNone.receipt.match = 'none';
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(saysNone, image.bytes),
+    /match does not agree with its result/
+  );
+
+  const rewritten = structuredClone(found);
+  rewritten.receipt.match = 'partial';
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(rewritten, image.bytes),
+    /match does not agree with its result/
+  );
+
+  const missing = textQueryBundle(image, 'shipping', [
+    { text: 'shipping', phrase: false },
+  ]);
+  assert.equal(missing.receipt.match, 'none');
+  assert.equal(verifyKnoloReceiptBundleV1(missing, image.bytes).ok, true);
+  const claimsAll = structuredClone(missing);
+  claimsAll.receipt.match = 'all';
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(claimsAll, image.bytes),
+    /match does not agree with its result/
+  );
 });
