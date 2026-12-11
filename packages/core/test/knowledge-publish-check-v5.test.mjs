@@ -309,6 +309,30 @@ test('control characters separate readable UTF-8 text in the publish scan', () =
   assert.equal(JSON.stringify(report).includes(placeholder), false);
 });
 
+test('report scopes omit values matched across control separators', () => {
+  const placeholder = 'synthetic-fixture-scope';
+  const report = check(
+    createKnowledgeImageV5({
+      objects: [
+        {
+          kind: 'metadata',
+          bytes: canonicalCbor({ notes: 'Ordinary metadata.' }),
+          meta: { scope: `files\u0000API_KEY=${placeholder}` },
+        },
+      ],
+    })
+  );
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.scopes, []);
+  assert.equal(report.findings.length, 1);
+  assert.equal(report.findings[0].scope, undefined);
+  assert.match(
+    report.findings[0].detail,
+    /^matched env-secret in metadata object /
+  );
+  assert.equal(JSON.stringify(report).includes(placeholder), false);
+});
+
 test('recognizes private scopes on objects other than chunks', () => {
   const built = createKnowledgeImageV5({
     objects: [

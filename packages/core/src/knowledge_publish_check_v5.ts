@@ -138,9 +138,7 @@ export function checkKnowledgePublishV5(
       const matches = new Set<string>();
       for (const value of [object.meta, nonChunkPayload(object)]) {
         for (const text of stringsIn(value, true)) {
-          // Preserve line-anchored rules on either side of control separators.
-          const scanText = text.replace(TEXT_CONTROLS, '\n');
-          for (const ruleId of matchKnowledgePublishSecretsV5(scanText)) {
+          for (const ruleId of matchSecretsWithControlSeparators(text)) {
             matches.add(ruleId);
           }
         }
@@ -272,8 +270,14 @@ function stringField(
   return typeof value === 'string' ? value : undefined;
 }
 
+function matchSecretsWithControlSeparators(text: string): string[] {
+  // Preserve line-anchored rules on either side of control separators.
+  return matchKnowledgePublishSecretsV5(text.replace(TEXT_CONTROLS, '\n'));
+}
+
 function safeReportValue(value: string | undefined): string | undefined {
-  if (value && matchKnowledgePublishSecretsV5(value).length === 0) return value;
+  if (value && matchSecretsWithControlSeparators(value).length === 0)
+    return value;
   return undefined;
 }
 
