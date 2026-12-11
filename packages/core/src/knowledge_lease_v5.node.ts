@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -213,9 +214,34 @@ export function recoverStaleWriterLeaseV5(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
-  if (recordPath) rmSync(recordPath, { force: true });
-  for (const linked of linkedRecords) rmSync(linked, { force: true });
+  if (recordPath) removeRecordFile(recordPath);
+  for (const linked of linkedRecords) removeRecordFile(linked);
   return true;
+}
+
+/**
+ * Remove a lease record name.
+ *
+ * Node 20 on Windows marks a file deleted with `FileDispositionInformation`.
+ * The directory entry stays until the last handle closes, and stale recovery
+ * runs while the old owner still holds the record fd, so a plain delete leaves
+ * the private record in the lease directory. Moving the name first drops that
+ * entry. The moved file is then marked deleted and disappears when the fd
+ * closes.
+ */
+function removeRecordFile(filePath: string): void {
+  if (process.platform !== 'win32') {
+    rmSync(filePath, { force: true });
+    return;
+  }
+  const aside = `${filePath}.${randomUUID()}.removed`;
+  try {
+    renameSync(filePath, aside);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  rmSync(aside, { force: true });
 }
 
 function createRecord(
@@ -332,7 +358,9 @@ function hardLinkedRecordPaths(leasePath: string): string[] {
   if (leaseStat.isSymbolicLink()) return [];
   const directory = resolve(dirname(leasePath));
   const prefix = `${basename(leasePath)}.`;
-  const found: string[] = [];
+  const byInode: string[] = [];
+  const byBytes: string[] = [];
+  let leaseBytes: Buffer | undefined;
   for (const name of readdirSync(directory)) {
     if (!name.startsWith(prefix) || !name.endsWith('.record')) continue;
     const candidate = resolve(directory, name);
@@ -344,14 +372,22 @@ function hardLinkedRecordPaths(leasePath: string): string[] {
       // evidence that two names are the same hard link.
       const sameVolume =
         stat.dev === 0n || leaseStat.dev === 0n || stat.dev === leaseStat.dev;
-      if (sameVolume && stat.ino !== 0n && stat.ino === leaseStat.ino) {
-        found.push(candidate);
+      if (!sameVolume) continue;
+      if (stat.ino !== 0n && stat.ino === leaseStat.ino) {
+        byInode.push(candidate);
+        continue;
       }
+      // The file index is missing or does not agree across the two names.
+      // The private record is the other link, so it has the same bytes and
+      // at least two names while the lease path is still present.
+      if (stat.nlink < 2n || leaseStat.nlink < 2n) continue;
+      leaseBytes ??= readFileSync(leasePath);
+      if (readFileSync(candidate).equals(leaseBytes)) byBytes.push(candidate);
     } catch {
       // The record vanished while scanning; it is no longer ours to remove.
     }
   }
-  return found.sort();
+  return (byInode.length > 0 ? byInode : byBytes).sort();
 }
 
 function sameFiles(left: string[], right: string[]): boolean {
