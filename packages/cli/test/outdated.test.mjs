@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { classifyPin } from '../bin/registry/outdated.mjs';
 
 const cliPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -13,6 +14,26 @@ const cliPath = path.resolve(
 const PIN = 'a'.repeat(64);
 const LATEST = 'b'.repeat(64);
 const OTHER = 'c'.repeat(64);
+
+for (const component of [0, 1, 2]) {
+  test(`numeric version component ${component} stays ordered beyond Number precision`, () => {
+    const older = ['1', '0', '0'];
+    const newer = [...older];
+    older[component] = '9007199254740992';
+    newer[component] = '9007199254740993';
+    const pin = { version: older.join('.'), sha256: PIN };
+    const next = { version: newer.join('.'), sha256: LATEST };
+    assert.equal(classifyPin(pin, next), 'newer');
+    assert.equal(classifyPin(next, pin), 'ahead');
+  });
+}
+
+test('very large numeric versions do not collapse to the same infinity', () => {
+  const pin = { version: `1.0.${'9'.repeat(310)}`, sha256: PIN };
+  const next = { version: `1.0.1${'0'.repeat(310)}`, sha256: LATEST };
+  assert.equal(classifyPin(pin, next), 'newer');
+  assert.equal(classifyPin(next, pin), 'ahead');
+});
 
 function writeLock(cwd, packs, registry = 'https://hub.example.test') {
   const file = path.join(cwd, 'knolo.lock.json');
@@ -108,6 +129,25 @@ test('a higher version reports newer without requesting a download', async () =>
     urls.some((call) => call.url.includes('download')),
     false
   );
+});
+
+test('a large patch upgrade reports a nonzero exit without changing the lock', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-large-'));
+  const { result, printed, urls, before, after } = await runOutdated(
+    ['--json'],
+    {
+      cwd,
+      packs: {
+        'acme/refund-policy': { version: '1.0.9007199254740992', sha256: PIN },
+      },
+      fetchImpl: async () =>
+        jsonResponse(infoBody('1.0.9007199254740993', LATEST)),
+    }
+  );
+  assert.equal(result.exitCode, 1);
+  assert.equal(JSON.parse(printed[0]).packs[0].status, 'newer');
+  assert.equal(urls.length, 1);
+  assert.equal(after, before);
 });
 
 test('the same version with a different digest is a pin mismatch', async () => {

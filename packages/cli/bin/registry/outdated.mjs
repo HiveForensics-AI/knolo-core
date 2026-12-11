@@ -133,7 +133,9 @@ export function classifyPin(pinned, latest) {
 function parseDottedVersion(value) {
   const match = VERSION_PATTERN.exec(value);
   if (!match) return null;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  // Version components are decimal integers, not floating-point quantities.
+  // Adjacent large versions must not round to the same value (or Infinity).
+  return [BigInt(match[1]), BigInt(match[2]), BigInt(match[3])];
 }
 
 function compareDottedVersion(left, right) {
