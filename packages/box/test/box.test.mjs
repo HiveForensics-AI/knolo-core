@@ -3118,3 +3118,60 @@ test('transcript chat_history.jsonl symlinks outside the scope root or into deni
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('relative paths in a box config resolve against the config file directory', async () => {
+  const home = await tempHome();
+  try {
+    const project = path.join(home, 'project');
+    const notes = path.join(project, 'notes');
+    await mkdir(notes, { recursive: true });
+    await writeFile(
+      path.join(notes, 'ledger.md'),
+      '# Ledger\n\nRELATIVE_ROOT_PHRASE quarterly close steps.\n'
+    );
+    const configPath = path.join(project, 'box.json');
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        output: 'out',
+        grokHome: './grok',
+        autoRebuild: true,
+        scopes: {
+          files: { roots: ['notes'] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      })}\n`
+    );
+    assert.notEqual(process.cwd(), project);
+    const config = await loadBoxConfig(configPath, {}, home);
+    assert.equal(config.output, path.join(project, 'out'));
+    assert.equal(config.grokHome, path.join(project, 'grok'));
+    assert.deepEqual(config.scopes.files.roots, [notes]);
+
+    await buildBox(config, new Date('2026-11-04T05:00:00.000Z'));
+    const mcpConfig = JSON.parse(
+      await readFile(path.join(project, 'out', 'knolo-mcp.json'), 'utf8')
+    );
+    assert.deepEqual(mcpConfig.autoRebuild.args.slice(-2), [
+      '--config',
+      configPath,
+    ]);
+    // The MCP hook runs from the host's working directory, not the project.
+    assert.equal(
+      await main(['ensure-fresh', '--config', configPath], {}, home),
+      0
+    );
+    const pins = JSON.parse(
+      await readFile(path.join(project, 'out', 'pins.json'), 'utf8')
+    );
+    assert.equal(Object.hasOwn(pins.scopes, 'files'), true);
+    assert.match(
+      await indexedText(path.join(project, 'out')),
+      /RELATIVE_ROOT_PHRASE/
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
