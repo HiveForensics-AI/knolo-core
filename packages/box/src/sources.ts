@@ -137,13 +137,36 @@ export async function collectCorpora(
 export function selectNewestSessions<
   T extends { updatedAt: string; path: string },
 >(sessions: readonly T[], limit = SESSION_COUNT_CAP): T[] {
-  return [...sessions]
-    .sort(
-      (left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt) ||
-        left.path.localeCompare(right.path)
+  return sessions
+    .map((session) => ({ session, time: sessionTimestamp(session.updatedAt) }))
+    .sort((left, right) => {
+      const leftValid = Number.isFinite(left.time);
+      const rightValid = Number.isFinite(right.time);
+      if (leftValid && rightValid) {
+        return (
+          right.time - left.time ||
+          left.session.path.localeCompare(right.session.path)
+        );
+      }
+      if (leftValid !== rightValid) return leftValid ? -1 : 1;
+      return (
+        right.session.updatedAt.localeCompare(left.session.updatedAt) ||
+        left.session.path.localeCompare(right.session.path)
+      );
+    })
+    .slice(0, limit)
+    .map(({ session }) => session);
+}
+
+function sessionTimestamp(value: string): number {
+  // Require a zone: a local datetime must not depend on the builder's TZ.
+  if (
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/iu.test(
+      value
     )
-    .slice(0, limit);
+  )
+    return Number.NaN;
+  return Date.parse(value);
 }
 
 async function collectFiles(

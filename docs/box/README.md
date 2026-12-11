@@ -29,7 +29,7 @@ The plugin MCP entry is `npx -y @knolo/box@0.1.2 mcp`. That pin matches npm `lat
 
 Denied names are never read. That includes `.env` and `.env.*`, `auth.json`, `config.toml`, private keys, `.ssh`, `.gnupg`, `.aws`, `credentials`, `node_modules`, `.git`, `dist`, sqlite, `MEMORY.md`, system prompts, and tool definitions. Indexed text or chunk metadata matching a `checkKnowledgePublishV5` secret rule (private-key headers, GitHub tokens, AWS access keys, Google API keys, Slack tokens, Stripe live keys, Bearer tokens, `kno_` tokens, or common env secret assignments) fails the build and leaves the previous images in place.
 
-Transcripts keep the newest 2,000 sessions. Chat files over 8 MiB stay out, and the summary is still indexed. Turns over 8 KiB are dropped. Kept turn text stops at 64 KiB per session. Other files over 256 KiB are listed in `pins.json` and skipped.
+Transcripts keep the newest 2,000 sessions. Zoned ISO timestamps are compared by their millisecond instant, with the path breaking ties. Missing, invalid, or zone-less timestamps follow valid timestamps and retain descending text order, then path order. Chat files over 8 MiB stay out, and the summary is still indexed. Turns over 8 KiB are dropped. Kept turn text stops at 64 KiB per session. Other files over 256 KiB are listed in `pins.json` and skipped.
 
 ## Another layout
 
