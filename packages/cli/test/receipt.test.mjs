@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import {
   access,
   mkdtemp,
   mkdir,
   readFile,
+  readdir,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -134,6 +137,119 @@ async function layout() {
   const home = await mkdtemp(path.join(tmpdir(), 'knolo-receipt-home-'));
   return { cwd, home };
 }
+
+async function outputFixture() {
+  const { cwd, home } = await layout();
+  const image = imageWith();
+  const receipt = queryReceipt(image);
+  await mkdir(path.join(cwd, 'audit'));
+  await writeFile(
+    path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+    JSON.stringify(receipt)
+  );
+  await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+  await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+  const exportArgs = [
+    'export',
+    receipt.receiptId,
+    '--audit-dir',
+    'audit',
+    '--policy',
+    'policy.json',
+  ];
+  const run = (args) =>
+    runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
+  return { cwd, home, exportArgs, run };
+}
+
+for (const action of ['export', 'cite', 'batch']) {
+  test(`${action} preserves a competing output created at publication`, async () => {
+    const { cwd, home, exportArgs, run } = await outputFixture();
+    const original = { rename: fsPromises.rename, link: fsPromises.link };
+    const target = path.join(
+      cwd,
+      action === 'batch' ? 'results/manifest.json' : 'result.json'
+    );
+    const winner = 'a concurrent export owns this output\n';
+    let injected = false;
+    try {
+      let args = [...exportArgs, '--out', 'result.json'];
+      if (action === 'cite') {
+        await run([...exportArgs, '--out', 'bundle.json']);
+        args = [
+          'cite',
+          'bundle.json',
+          '--pack',
+          'skills.v5',
+          '--out',
+          'result.json',
+        ];
+      } else if (action === 'batch') {
+        args = [
+          'export',
+          '--all',
+          '--audit-dir',
+          'audit',
+          '--policy',
+          'policy.json',
+          '--out',
+          'results',
+        ];
+      }
+      for (const operation of ['rename', 'link']) {
+        fsPromises[operation] = async (source, destination) => {
+          if (destination === target && !injected) {
+            injected = true;
+            await writeFile(target, winner, { flag: 'wx' });
+          }
+          return original[operation](source, destination);
+        };
+      }
+      syncBuiltinESMExports();
+      await assert.rejects(() => run(args), /Refusing to overwrite/);
+      assert.equal(injected, true);
+      assert.equal(await readFile(target, 'utf8'), winner);
+      const remaining = await readdir(path.dirname(target));
+      assert.equal(
+        remaining.some((name) => name.endsWith('.next')),
+        false
+      );
+      if (action === 'batch') assert.deepEqual(remaining, ['manifest.json']);
+    } finally {
+      Object.assign(fsPromises, original);
+      syncBuiltinESMExports();
+      await rm(cwd, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
+test('concurrent exports in one process publish exactly one complete bundle', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const args = [...exportArgs, '--out', 'result.json'];
+    const results = await Promise.allSettled([run(args), run(args)]);
+    assert.equal(
+      results.filter((result) => result.status === 'fulfilled').length,
+      1
+    );
+    assert.equal(
+      results.filter((result) => result.status === 'rejected').length,
+      1
+    );
+    assert.equal(
+      (await run(['verify', 'result.json', '--pack', 'skills.v5'])).ok,
+      true
+    );
+    assert.equal(
+      (await readdir(cwd)).some((name) => name.endsWith('.next')),
+      false
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test('export writes a bundle that verifies against the image file', async () => {
   const { cwd, home } = await layout();

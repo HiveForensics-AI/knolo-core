@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   mkdir,
   readdir,
   readFile,
-  rename,
-  rm,
+  link,
+  rmdir,
   stat,
   unlink,
   writeFile,
@@ -239,7 +239,9 @@ async function exportAllReceipts(flags, options) {
       await unlink(file).catch(() => {});
     }
     if (!outExisted) {
-      await rm(outDir, { recursive: true, force: true }).catch(() => {});
+      // Another exporter may have published here after our preflight.
+      // Remove only an empty directory, never its remaining contents.
+      await rmdir(outDir).catch(() => {});
     }
     throw new Error(`${messageOf(error)} Nothing was written.`);
   }
@@ -634,26 +636,29 @@ async function writeNewFile(filePath, text) {
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = path.join(
     path.dirname(filePath),
-    `.${path.basename(filePath)}.${process.pid}.next`
+    `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.next`
   );
   try {
     await writeFile(tempPath, text, { mode: 0o600, flag: 'wx' });
-    // A second process can create the target while the temporary file is
-    // being written. Check once more so the rename cannot replace it.
-    refuseOverwrite(filePath);
-    await rename(tempPath, filePath);
+    // Linking a complete same-directory temp file publishes atomically and
+    // fails with EEXIST rather than replacing another exporter's output.
+    await link(tempPath, filePath);
   } catch (error) {
-    await unlink(tempPath).catch(() => {});
+    if (error?.code === 'EEXIST') throw overwriteError(filePath);
     throw error;
+  } finally {
+    await unlink(tempPath).catch(() => {});
   }
 }
 
 function refuseOverwrite(filePath) {
-  if (existsSync(filePath)) {
-    throw new Error(
-      `Refusing to overwrite ${filePath}. Choose a new --out path. Nothing was written.`
-    );
-  }
+  if (existsSync(filePath)) throw overwriteError(filePath);
+}
+
+function overwriteError(filePath) {
+  return new Error(
+    `Refusing to overwrite ${filePath}. Choose a new --out path. Nothing was written.`
+  );
 }
 
 function parseFlags(args) {
