@@ -1071,6 +1071,7 @@ export class KnoloOpenClawService {
       ...input,
     } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
     const receipt = { ...body, recordDigest: receiptDigest(body) };
+    let temporary: string | undefined;
     try {
       assertCurrent?.();
       await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
@@ -1083,7 +1084,7 @@ export class KnoloOpenClawService {
         assertCurrent
       );
       const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      const temporary = path.join(
+      temporary = path.join(
         this.#config.auditDir,
         `.${receiptId}.${randomUUID()}.tmp`
       );
@@ -1093,11 +1094,14 @@ export class KnoloOpenClawService {
       });
       assertCurrent?.();
       await rename(temporary, target);
+      temporary = undefined;
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
         `Could not persist the Knolo query record: ${safeErrorMessage(error)}`
       );
+    } finally {
+      if (temporary) await unlink(temporary).catch(() => {});
     }
     return receipt;
   }
@@ -1129,6 +1133,7 @@ export class KnoloOpenClawService {
       outcome: input.outcome,
     } satisfies Omit<KnoloEvidenceReceiptV1, 'recordDigest'>;
     const receipt = { ...body, recordDigest: evidenceReceiptDigest(body) };
+    let temporary: string | undefined;
     try {
       assertCurrent?.();
       await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
@@ -1141,7 +1146,7 @@ export class KnoloOpenClawService {
         assertCurrent
       );
       const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      const temporary = path.join(
+      temporary = path.join(
         this.#config.auditDir,
         `.${receiptId}.${randomUUID()}.tmp`
       );
@@ -1149,11 +1154,14 @@ export class KnoloOpenClawService {
       await writeFile(temporary, serialized, { mode: 0o600 });
       assertCurrent?.();
       await rename(temporary, target);
+      temporary = undefined;
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
         `Could not persist the Knolo evidence record: ${safeErrorMessage(error)}`
       );
+    } finally {
+      if (temporary) await unlink(temporary).catch(() => {});
     }
     return receipt;
   }

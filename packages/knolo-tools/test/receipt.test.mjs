@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -13,6 +17,7 @@ import {
 
 import {
   KNOLO_VERIFIED_ANSWER_VERSION,
+  KnoloOpenClawService,
   buildVerifiedAnswer,
   citeReceiptBundle,
 } from '../dist/index.js';
@@ -99,6 +104,92 @@ function queryBundle(image, text = 'billing note') {
 
 function rawBytes(bundle) {
   return new TextEncoder().encode(JSON.stringify(bundle));
+}
+
+for (const kind of ['query', 'evidence']) {
+  for (const failure of ['snapshot rejection', 'rename failure']) {
+    test(`${kind} receipt removes its staging file after ${failure}`, async (t) => {
+      const root = await mkdtemp(
+        path.join(os.tmpdir(), 'knolo-audit-staging-')
+      );
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const image = imageWith('billing note and shipping note');
+      const imagePath = path.join(root, 'pack.knolo');
+      const policyPath = path.join(root, 'policy.json');
+      const auditDir = path.join(root, 'audit');
+      await writeFile(imagePath, image.bytes);
+      await writeFile(policyPath, JSON.stringify(policy));
+      const service = await KnoloOpenClawService.create({
+        auditDir,
+        mounts: [
+          {
+            id: 'skills',
+            path: imagePath,
+            sha256: sha256(image.bytes),
+            stateRoot: image.stateRoot,
+            policyPath,
+            agents: ['mcp'],
+            principal: 'box:reader',
+          },
+        ],
+      });
+      const caller = { agentId: 'mcp' };
+      const first = await service.search({ query: 'billing' }, caller);
+      const originalFiles = await readdir(auditDir);
+      const originalBytes = await readFile(
+        path.join(auditDir, originalFiles[0])
+      );
+      let sawStaging = false;
+      let blocker;
+      const assertCurrent = () => {
+        const staging = readdirSync(auditDir).find((file) =>
+          file.endsWith('.tmp')
+        );
+        if (staging) {
+          sawStaging = true;
+          if (failure === 'snapshot rejection') {
+            throw new Error('synthetic snapshot change after staging');
+          }
+          const receipt = JSON.parse(
+            readFileSync(path.join(auditDir, staging), 'utf8')
+          );
+          blocker = `${receipt.receiptId}.json`;
+          mkdirSync(path.join(auditDir, blocker));
+        }
+      };
+      await assert.rejects(
+        () =>
+          kind === 'query'
+            ? service.search({ query: 'billing' }, caller, assertCurrent)
+            : service.writeEvidenceReceipt(
+                {
+                  imageId: 'skills',
+                  byteSha256: sha256(image.bytes),
+                  stateRoot: image.stateRoot,
+                  caller,
+                  tool: 'knolo_kar_verify',
+                  graphSha256: null,
+                  outcome: { ok: true },
+                },
+                assertCurrent
+              ),
+        { code: 'AUDIT_UNAVAILABLE' }
+      );
+      assert.equal(sawStaging, true);
+      assert.deepEqual(
+        (await readdir(auditDir)).sort(),
+        [...originalFiles, ...(blocker ? [blocker] : [])].sort()
+      );
+      assert.deepEqual(
+        await readFile(path.join(auditDir, originalFiles[0])),
+        originalBytes
+      );
+      const recovered = await service.search({ query: 'billing' }, caller);
+      assert.equal((await readdir(auditDir)).length, 2 + (blocker ? 1 : 0));
+      await service.verifyReceipt(first.receipts[0].receiptId);
+      await service.verifyReceipt(recovered.receipts[0].receiptId);
+    });
+  }
 }
 
 test('citeReceiptBundle returns the core report and a pinned answer', () => {
