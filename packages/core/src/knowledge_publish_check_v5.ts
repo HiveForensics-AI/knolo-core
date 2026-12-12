@@ -201,7 +201,7 @@ export function checkKnowledgePublishV5(
       });
     }
     const secretText = [chunkText, ...headers].join('\n');
-    for (const ruleId of matchKnowledgePublishSecretsV5(secretText)) {
+    for (const ruleId of matchSecretsWithControlSeparators(secretText)) {
       findings.push({
         code: 'secret',
         ...(reportScope ? { scope: reportScope } : {}),
@@ -298,9 +298,10 @@ function relativePathProblem(value: string): string | undefined {
 }
 
 function citationHeader(text: string): string | undefined {
-  const splitAt = text.indexOf('\n\n');
+  const normalized = text.replace(/\r\n/gu, '\n');
+  const splitAt = normalized.indexOf('\n\n');
   if (splitAt <= 0) return undefined;
-  const header = text.slice(0, splitAt);
+  const header = normalized.slice(0, splitAt);
   const lines = header.split('\n');
   if (
     lines.length === 0 ||

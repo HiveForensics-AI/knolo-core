@@ -442,3 +442,78 @@ test('a damaged image is rejected before a report', () => {
   damaged[damaged.length - 1] ^= 0xff;
   assert.throws(() => checkKnowledgePublishV5(damaged, { license: 'MIT' }));
 });
+
+test('CRLF chunk citation headers are parsed for source path, email, and home-path findings', () => {
+  const cleanCrlf = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          'source: skills/refund-notes/SKILL.md\r\nlocator: lines 1-1\r\n\r\nRefunds stay within 30 days.'
+        ),
+        meta: {
+          scope: 'skills',
+          path: 'skills/refund-notes/SKILL.md',
+          locator: 'lines 1-1',
+        },
+      },
+    ],
+  });
+  const cleanReport = check(cleanCrlf);
+  assert.equal(cleanReport.ok, true);
+  assert.equal(cleanReport.findings.length, 0);
+
+  const leakyCrlf = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          'source: /home/ada/notes.md\r\nagent: ada@example.com\r\n\r\nPlain body.'
+        ),
+        meta: {
+          scope: 'skills',
+          path: 'skills/notes/SKILL.md',
+          locator: 'lines 1-1',
+        },
+      },
+    ],
+  });
+  const leakyReport = check(leakyCrlf);
+  assert.equal(leakyReport.ok, false);
+  assert.equal(
+    leakyReport.findings.some((finding) => finding.code === 'path'),
+    true
+  );
+  assert.equal(
+    leakyReport.findings.some((finding) => finding.code === 'home-path'),
+    true
+  );
+  assert.equal(
+    leakyReport.findings.some((finding) => finding.code === 'email'),
+    true
+  );
+  const pathFinding = leakyReport.findings.find(
+    (finding) => finding.code === 'path'
+  );
+  assert.equal(pathFinding.path, '/home/ada/notes.md');
+});
+
+test('control separators inside chunk text do not hide line-anchored secrets', () => {
+  const secret = 'API_KEY=abcd1234';
+  const report = check(
+    image({
+      text: `note\u0000${secret}`,
+    })
+  );
+  assert.equal(report.ok, false);
+  assert.equal(
+    report.findings.some(
+      (finding) =>
+        finding.code === 'secret' && finding.detail === 'matched env-secret'
+    ),
+    true
+  );
+  assert.equal(JSON.stringify(report).includes(secret), false);
+});
