@@ -43,3 +43,21 @@ class JsonSyntaxTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+
+def test_kite_certificate_replay_rejects_malformed_escape():
+    """A malformed certificate cannot pass replay as its valid equivalent."""
+    from pathlib import Path
+    from knolo import derive_kite_world, replay_kite_certificate
+    from knolo.kite import certificate_json
+
+    fixture = Path(__file__).parent / 'fixtures' / 'kite-public-worlds.json'
+    world = json.dumps(json.loads(fixture.read_text(encoding='utf-8'))['cases'][0]['world'])
+    certificate = certificate_json(derive_kite_world(world))
+    assert replay_kite_certificate(world, certificate).ok
+    assert 'knolo-kite-certificate-1' in certificate
+    malformed = certificate.replace('knolo-kite-certificate-1', r'\u+06bnolo-kite-certificate-1', 1)
+    result = replay_kite_certificate(world, malformed)
+    assert not result.ok
+    assert result.code == 'KITE_CERTIFICATE_MISMATCH'
