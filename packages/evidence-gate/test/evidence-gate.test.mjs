@@ -188,6 +188,55 @@ test('authority thresholds fail closed for missing and nonnumeric metadata', () 
   ]);
 });
 
+test('temporal metadata bounds fail closed for non-string validFrom and validUntil', () => {
+  const knowledgePolicy = {
+    version: 1,
+    default: 'deny',
+    rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
+  };
+  for (const meta of [
+    { validUntil: 1577836800000 },
+    { validUntil: null },
+    { validUntil: true },
+    { validFrom: 9999999999999 },
+    { validFrom: null },
+  ]) {
+    const image = createKnowledgeImageV5({
+      policy: knowledgePolicy,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: encoder.encode('Refunds are available within 30 days.'),
+          meta,
+        },
+      ],
+    });
+    const result = evaluateEvidenceGateV1({
+      image,
+      policy: {
+        knowledge: knowledgePolicy,
+        asOf: '2026-06-01',
+        onConflict: 'contested',
+        requireEvidenceFor: ['fact'],
+      },
+      principal: 'support-agent',
+      claims: [
+        {
+          id: 'refund-window',
+          text: 'Refunds are available within 30 days.',
+          modality: 'fact',
+          evidence: [ref(image, 0, 'supports')],
+        },
+      ],
+    });
+    assert.equal(result.claims[0].decision, 'unknown');
+    assert.deepEqual(result.claims[0].reasons, [
+      `evidence-not-applicable:${image.objects[0].id}`,
+      'no-applicable-evidence',
+    ]);
+  }
+});
+
 test('zero-length evidence spans are rejected', () => {
   const { image } = fixture();
   assert.throws(

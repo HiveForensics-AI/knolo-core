@@ -473,11 +473,13 @@ function applicable(
   if (policy.asOf) {
     const asOf = Date.parse(policy.asOf);
     if (!Number.isFinite(asOf)) return false;
-    if (typeof meta.validFrom === 'string') {
+    if (meta.validFrom !== undefined) {
+      if (typeof meta.validFrom !== 'string') return false;
       const validFrom = Date.parse(meta.validFrom);
       if (!Number.isFinite(validFrom) || validFrom > asOf) return false;
     }
-    if (typeof meta.validUntil === 'string') {
+    if (meta.validUntil !== undefined) {
+      if (typeof meta.validUntil !== 'string') return false;
       const validUntil = Date.parse(meta.validUntil);
       if (!Number.isFinite(validUntil) || validUntil < asOf) return false;
     }
