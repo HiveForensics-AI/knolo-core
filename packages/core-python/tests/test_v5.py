@@ -96,6 +96,35 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+def test_v5_eql_does_not_match_booleans_against_integers(image_bytes: bytes):
+    # Python treats True == 1 and False == 0, but EQL scalars are typed like
+    # @knolo/core: a boolean literal never matches an integer value.
+    metas = [
+        {"name": "a", "published": True, "count": 2},
+        {"name": "b", "published": False, "count": 1},
+        {"name": "c", "published": False, "count": 0},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "note", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    assert run("FROM note WHERE meta.published = true") == ["a"]
+    assert run("FROM note WHERE meta.count = 1") == ["b"]
+    assert run("FROM note WHERE meta.published = 1") == []
+    assert run("FROM note WHERE meta.published = 0") == []
+    assert run("FROM note WHERE meta.count = true") == []
+    assert run("FROM note WHERE meta.count = false") == []
+    assert run("FROM note JOIN note ON meta.published = meta.count") == []
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.
