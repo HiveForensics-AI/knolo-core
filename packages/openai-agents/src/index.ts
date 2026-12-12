@@ -279,7 +279,12 @@ function knoloToolSet(
     }),
   };
 
-  if (service.hasKiteMount()) {
+  if (
+    config.mounts.some(
+      (mount) =>
+        mount.kite !== undefined && mount.agents.includes(config.agentId)
+    )
+  ) {
     tools.knolo_kite_evaluate = tool({
       name: 'knolo_kite_evaluate',
       description: KNOLO_KITE_EVALUATE_DESCRIPTION,
