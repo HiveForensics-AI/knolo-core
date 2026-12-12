@@ -108,6 +108,10 @@ operational guides for Knolo.
   that call published `@knolo/mcp@0.2.4` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
+- [Firebase Genkit](integrations/genkit.md) — TypeScript Genkit flows that
+  mount pinned V5 packs through `@genkit-ai/mcp` over stdio and enforce
+  fail-closed `knolo receipt verify` / `cite` checks before releasing an
+  answer. Knolo does not call a model. A receipt is an integrity check.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.4` over stdio.
   A search returns a query receipt and an object id. Verification checks
