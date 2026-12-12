@@ -106,6 +106,23 @@ test('two builds of one directory share a state root', (t) => {
   assert.match(run(['persona', 'verify', path.join(dir, 'dist', 'one.knolo')], parent).stdout, /integrity check/);
 });
 
+test('build without --out reports the path it wrote', (t) => {
+  const parent = tempDir();
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const created = run(['persona', 'init', 'ada-voice'], parent);
+  assert.equal(created.status, 0, created.stderr);
+  const written = path.join('ada-voice', 'dist', 'ada-voice.knolo');
+  const built = run(['persona', 'build', 'ada-voice', '--json'], parent);
+  assert.equal(built.status, 0, built.stderr);
+  assert.equal(existsSync(path.join(parent, written)), true);
+  assert.equal(JSON.parse(built.stdout).out, written);
+  const text = run(['persona', 'build', 'ada-voice'], parent);
+  assert.equal(text.status, 0, text.stderr);
+  assert.ok(text.stdout.includes(`wrote ${written}\n`), text.stdout);
+  const verified = run(['persona', 'verify', JSON.parse(built.stdout).out], parent);
+  assert.equal(verified.status, 0, verified.stderr);
+});
+
 test('build refuses a missing or swapped creator signature', (t) => {
   const parent = tempDir();
   t.after(() => rmSync(parent, { recursive: true, force: true }));
