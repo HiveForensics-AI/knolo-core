@@ -66,6 +66,7 @@ export function startKnowledgeRunV1(run: KnowledgeRunV1, at: number): KnowledgeR
 
 export function checkpointKnowledgeRunV1(run: KnowledgeRunV1, state: KnowledgeRunStateV1, at: number): KnowledgeRunV1 {
   validateAt(at);
+  if (!isPlainRecord(state)) throw new Error('Malformed V5 run checkpoint.');
   const stateRoot = digestDomain('run-state', canonicalCbor(state));
   const next = append(run, 'run.checkpointed', { stateRoot }, at, 'paused');
   return rebuild({ ...next, checkpoint: { sequence: next.sequence, stateRoot, state: cloneState(state) } });
@@ -77,6 +78,7 @@ export function resumeKnowledgeRunV1(run: KnowledgeRunV1, at: number): Knowledge
 }
 
 export function completeKnowledgeRunV1(run: KnowledgeRunV1, result: KnowledgeRunStateV1 = {}, at: number): KnowledgeRunV1 {
+  if (!isPlainRecord(result)) throw new Error('Malformed V5 run completion result.');
   return append(run, 'run.completed', result, at, 'completed');
 }
 
@@ -86,25 +88,40 @@ export function failKnowledgeRunV1(run: KnowledgeRunV1, error: string, at: numbe
 }
 
 export function verifyKnowledgeRunV1(run: KnowledgeRunV1): void {
-  if (!run || run.version !== 1 || !run.runId || !run.agentId || !isDigest(run.runId) || !isDigest(run.imageStateRoot) || !isDigest(run.inputRoot) || !Number.isSafeInteger(run.createdAt) || !Number.isSafeInteger(run.updatedAt) || !Number.isSafeInteger(run.sequence) || !['pending', 'running', 'paused', 'completed', 'failed'].includes(run.status) || !Array.isArray(run.events)) throw new Error('Malformed V5 durable run.');
+  if (!isPlainRecord(run) || run.version !== 1 || !isDigest(run.runId) || typeof run.agentId !== 'string' || !run.agentId.trim() || !isDigest(run.imageStateRoot) || !isDigest(run.inputRoot) || !isDigest(run.runRoot) || !Number.isSafeInteger(run.createdAt) || run.createdAt < 0 || !Number.isSafeInteger(run.updatedAt) || run.updatedAt < 0 || !Number.isSafeInteger(run.sequence) || run.sequence < 0 || !['pending', 'running', 'paused', 'completed', 'failed'].includes(run.status) || !Array.isArray(run.events)) throw new Error('Malformed V5 durable run.');
   const expectedRunId = digestDomain('run-id', canonicalCbor({ agentId: run.agentId, createdAt: run.createdAt, imageStateRoot: run.imageStateRoot, inputRoot: run.inputRoot, version: 1 } as unknown as CborValue));
   if (run.runId !== expectedRunId) throw new Error('V5 durable run identity mismatch.');
   if (run.sequence !== run.events.length) throw new Error('Malformed V5 durable run sequence.');
-  if (run.updatedAt < run.createdAt || run.events.some((event, index) => !validEvent(event, run.runId, index + 1))) throw new Error('Malformed V5 run journal.');
   let status: KnowledgeRunStatusV1 = 'pending';
-  for (const event of run.events) {
+  let lastAt = run.createdAt;
+  let latestCheckpoint: { sequence: number; stateRoot: Digest } | undefined;
+  for (let index = 0; index < run.events.length; index++) {
+    const event = run.events[index];
+    if (!validEvent(event, run.runId, index + 1)) throw new Error('Malformed V5 run journal.');
+    if (event.at < lastAt) throw new Error('V5 run event time cannot move backwards.');
+    lastAt = event.at;
     if (event.kind === 'run.started' && status === 'pending') status = 'running';
-    else if (event.kind === 'run.checkpointed' && status === 'running') status = 'paused';
-    else if (event.kind === 'run.resumed' && status === 'paused') status = 'running';
-    else if (event.kind === 'run.completed' && (status === 'running' || status === 'paused')) status = 'completed';
-    else if (event.kind === 'run.failed' && (status === 'running' || status === 'paused')) status = 'failed';
-    else throw new Error('Invalid V5 run state transition.');
+    else if (event.kind === 'run.checkpointed' && status === 'running') {
+      if (!hasOwn(event.payload, 'stateRoot') || !isDigest(event.payload.stateRoot)) throw new Error('Malformed V5 run checkpoint event.');
+      latestCheckpoint = { sequence: event.sequence, stateRoot: event.payload.stateRoot };
+      status = 'paused';
+    } else if (event.kind === 'run.resumed' && status === 'paused') {
+      if (!latestCheckpoint || !hasOwn(event.payload, 'stateRoot') || event.payload.stateRoot !== latestCheckpoint.stateRoot) throw new Error('V5 run resume event does not match latest checkpoint.');
+      status = 'running';
+    } else if (event.kind === 'run.completed' && (status === 'running' || status === 'paused')) status = 'completed';
+    else if (event.kind === 'run.failed' && (status === 'running' || status === 'paused')) {
+      if (!hasOwn(event.payload, 'error') || typeof event.payload.error !== 'string' || !event.payload.error.trim()) throw new Error('V5 run failure message must be non-empty.');
+      status = 'failed';
+    } else throw new Error('Invalid V5 run state transition.');
   }
+  if (run.updatedAt !== lastAt) throw new Error('V5 run updatedAt does not match journal.');
   if (status !== run.status) throw new Error('V5 run status does not match its journal.');
-  if (run.checkpoint) {
-    if (!Number.isSafeInteger(run.checkpoint.sequence) || run.checkpoint.sequence < 1 || run.checkpoint.sequence > run.sequence || !isDigest(run.checkpoint.stateRoot) || digestDomain('run-state', canonicalCbor(run.checkpoint.state)) !== run.checkpoint.stateRoot) throw new Error('Malformed V5 run checkpoint.');
-    const checkpointEvent = run.events[run.checkpoint.sequence - 1];
-    if (!checkpointEvent || checkpointEvent.kind !== 'run.checkpointed' || checkpointEvent.payload.stateRoot !== run.checkpoint.stateRoot) throw new Error('V5 run checkpoint journal mismatch.');
+  if (latestCheckpoint === undefined) {
+    if (run.checkpoint !== undefined) throw new Error('V5 run checkpoint journal mismatch.');
+  } else {
+    if (!isPlainRecord(run.checkpoint) || !Number.isSafeInteger(run.checkpoint.sequence) || run.checkpoint.sequence < 1 || run.checkpoint.sequence > run.sequence || !isDigest(run.checkpoint.stateRoot) || !isPlainRecord(run.checkpoint.state)) throw new Error('Malformed V5 run checkpoint.');
+    if (run.checkpoint.sequence !== latestCheckpoint.sequence || run.checkpoint.stateRoot !== latestCheckpoint.stateRoot) throw new Error('V5 run checkpoint journal mismatch.');
+    if (digestDomain('run-state', canonicalCbor(run.checkpoint.state)) !== run.checkpoint.stateRoot) throw new Error('Malformed V5 run checkpoint.');
   }
   if (run.runRoot !== computeRunRoot(run)) throw new Error('V5 durable run root mismatch.');
 }
@@ -116,6 +133,7 @@ export function serializeKnowledgeRunV1(run: KnowledgeRunV1): Uint8Array {
 
 export function deserializeKnowledgeRunV1(bytes: Uint8Array): KnowledgeRunV1 {
   const value = asRecord(decodeCanonicalCbor(bytes));
+  assertKeys(value, RUN_REQUIRED_KEYS, RUN_OPTIONAL_KEYS);
   const run: KnowledgeRunV1 = {
     version: asVersion(value.version),
     runId: asDigest(value.runId),
@@ -131,6 +149,7 @@ export function deserializeKnowledgeRunV1(bytes: Uint8Array): KnowledgeRunV1 {
     runRoot: asDigest(value.runRoot),
   };
   verifyKnowledgeRunV1(run);
+  if (!bytesEqual(serializeKnowledgeRunV1(run), bytes)) throw new Error('Non-canonical V5 durable run.');
   return run;
 }
 
@@ -161,17 +180,26 @@ function runToCbor(run: KnowledgeRunV1): CborValue {
   return value;
 }
 function eventToCbor(event: KnowledgeRunEventV1): CborValue { return { at: event.at, id: event.id, kind: event.kind, payload: event.payload, runId: event.runId, sequence: event.sequence, version: event.version }; }
-function validEvent(event: KnowledgeRunEventV1, runId: Digest, sequence: number): boolean { return event.version === 1 && event.runId === runId && event.sequence === sequence && Number.isSafeInteger(event.at) && isDigest(event.id) && digestDomain('run-event', canonicalCbor({ at: event.at, kind: event.kind, payload: event.payload, runId: event.runId, sequence: event.sequence, version: 1 } as unknown as CborValue)) === event.id; }
+const RUN_REQUIRED_KEYS = ['agentId', 'createdAt', 'events', 'imageStateRoot', 'inputRoot', 'runId', 'runRoot', 'sequence', 'status', 'updatedAt', 'version'];
+const RUN_OPTIONAL_KEYS = ['checkpoint'];
+const EVENT_KEYS = ['at', 'id', 'kind', 'payload', 'runId', 'sequence', 'version'];
+const CHECKPOINT_KEYS = ['sequence', 'state', 'stateRoot'];
+
+function validEvent(event: KnowledgeRunEventV1, runId: Digest, sequence: number): boolean { return isPlainRecord(event) && event.version === 1 && event.runId === runId && event.sequence === sequence && typeof event.kind === 'string' && Number.isSafeInteger(event.at) && event.at >= 0 && isPlainRecord(event.payload) && isDigest(event.id) && digestDomain('run-event', canonicalCbor({ at: event.at, kind: event.kind, payload: event.payload, runId: event.runId, sequence: event.sequence, version: 1 } as unknown as CborValue)) === event.id; }
 function validateBase(agentId: string, imageStateRoot: Digest, at: number): void { if (typeof agentId !== 'string' || !agentId.trim()) throw new Error('V5 run agent ID must be non-empty.'); if (!isDigest(imageStateRoot)) throw new Error('V5 run image state root is invalid.'); validateAt(at); }
 function validateAt(at: number): void { if (!Number.isSafeInteger(at) || at < 0) throw new Error('V5 run time must be a non-negative safe integer.'); }
+function isPlainRecord(value: unknown): value is Record<string, unknown> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false; const proto = Object.getPrototypeOf(value); return proto === Object.prototype || proto === null; }
+function hasOwn(record: Record<string, unknown>, key: string): boolean { return Object.prototype.hasOwnProperty.call(record, key); }
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
 function cloneState(state: KnowledgeRunStateV1): KnowledgeRunStateV1 { return { ...state }; }
 function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) throw new Error('Malformed V5 run record.'); return value as Record<string, CborValue>; }
+function assertKeys(record: Record<string, CborValue>, required: readonly string[], optional: readonly string[]): void { const allowed = new Set([...required, ...optional]); const keys = Object.keys(record); if (required.some((key) => !Object.prototype.hasOwnProperty.call(record, key)) || keys.some((key) => !allowed.has(key))) throw new Error('Malformed V5 run fields.'); }
 function asString(value: CborValue | undefined): string { if (typeof value !== 'string') throw new Error('Malformed V5 run text.'); return value; }
 function asVersion(value: CborValue | undefined): 1 { return asNumber(value) === 1 ? 1 : (() => { throw new Error('Unsupported V5 run version.'); })(); }
 function asNumber(value: CborValue | undefined): number { const number = typeof value === 'bigint' ? Number(value) : value; if (typeof number !== 'number' || !Number.isSafeInteger(number)) throw new Error('Malformed V5 run integer.'); return number; }
 function asDigest(value: CborValue | undefined): Digest { const digest = asString(value); if (!isDigest(digest)) throw new Error('Malformed V5 run digest.'); return digest; }
 function asStatus(value: CborValue | undefined): KnowledgeRunStatusV1 { const status = asString(value); if (!['pending', 'running', 'paused', 'completed', 'failed'].includes(status)) throw new Error('Malformed V5 run status.'); return status as KnowledgeRunStatusV1; }
-function asEvents(value: CborValue | undefined): KnowledgeRunEventV1[] { if (!Array.isArray(value)) throw new Error('Malformed V5 run events.'); return value.map((entry) => { const event = asRecord(entry); return { version: asVersion(event.version), id: asDigest(event.id), runId: asDigest(event.runId), sequence: asNumber(event.sequence), kind: asString(event.kind) as KnowledgeRunEventKindV1, at: asNumber(event.at), payload: normalizeStateValue(asRecord(event.payload)) as Record<string, CborValue> }; }); }
-function asCheckpoint(value: CborValue): KnowledgeRunCheckpointV1 { const checkpoint = asRecord(value); return { sequence: asNumber(checkpoint.sequence), stateRoot: asDigest(checkpoint.stateRoot), state: normalizeStateValue(asRecord(checkpoint.state)) as KnowledgeRunStateV1 }; }
+function asEvents(value: CborValue | undefined): KnowledgeRunEventV1[] { if (!Array.isArray(value)) throw new Error('Malformed V5 run events.'); return value.map((entry) => { const event = asRecord(entry); assertKeys(event, EVENT_KEYS, []); return { version: asVersion(event.version), id: asDigest(event.id), runId: asDigest(event.runId), sequence: asNumber(event.sequence), kind: asString(event.kind) as KnowledgeRunEventKindV1, at: asNumber(event.at), payload: normalizeStateValue(asRecord(event.payload)) as Record<string, CborValue> }; }); }
+function asCheckpoint(value: CborValue): KnowledgeRunCheckpointV1 { const checkpoint = asRecord(value); assertKeys(checkpoint, CHECKPOINT_KEYS, []); return { sequence: asNumber(checkpoint.sequence), stateRoot: asDigest(checkpoint.stateRoot), state: normalizeStateValue(asRecord(checkpoint.state)) as KnowledgeRunStateV1 }; }
 function normalizeStateValue(value: CborValue): CborValue { if (typeof value === 'bigint' && value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value); if (Array.isArray(value)) return value.map(normalizeStateValue); if (value && typeof value === 'object' && !(value instanceof Uint8Array)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalizeStateValue(item)])) as unknown as CborValue; return value; }
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean { return left.length === right.length && left.every((value, index) => value === right[index]); }
