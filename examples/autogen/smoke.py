@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 from pathlib import Path
 
 from autogen_core import CancellationToken
@@ -124,7 +125,7 @@ async def run_smoke(config_path: Path) -> dict:
         blocked_res = await blocked_search.run_json({"query": "refunds", "limit": 1}, token)
         blocked_text = json.dumps(blocked_res, default=str)
     except Exception as err:
-        blocked_text = str(err)
+        blocked_text = "".join(traceback.format_exception(err))
     if "AUDIT_UNAVAILABLE" not in blocked_text:
         raise SystemExit(f"expected AUDIT_UNAVAILABLE, got: {blocked_text}")
 
