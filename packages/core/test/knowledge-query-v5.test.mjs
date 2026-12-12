@@ -402,6 +402,44 @@ test('textQuery matches whole words and leaves EQL substring search in id order'
   assert.equal(replay.resultRoot, whole.resultRoot);
 });
 
+function matchingTexts(texts, plan) {
+  const image = createKnowledgeImageV5({
+    objects: texts.map((text) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: {},
+    })),
+  });
+  const result = queryKnowledgeImageV5(image, plan);
+  verifyKnowledgeQueryResultV5(image, result);
+  return result.hits.map((hit) => {
+    const object = image.objects.find((object) => object.id === hit.objectId);
+    return new TextDecoder().decode(object.bytes);
+  });
+}
+
+test('textQuery checks the full Unicode letter on either side of a word', () => {
+  const texts = [
+    '𠮷野家本店',
+    '野家本店𠮷',
+    '吉野家本店',
+    '野家本店吉',
+    '📍野家本店📍',
+    'x.野家本店.y',
+  ];
+  const hits = matchingTexts(texts, textPlan(['野家本店']));
+  assert.deepEqual(hits.sort(), ['x.野家本店.y', '📍野家本店📍']);
+  const substring = matchingTexts(texts, 'FROM chunk SEARCH "野家本店"');
+  assert.equal(substring.length, texts.length);
+});
+
+test('embedded phrases beside supplementary letters do not boost title rank', () => {
+  const body = 'annual refund𝑠 and annual refund𝑠\nannual refund';
+  const title = 'annual refund';
+  const plan = { ...textPlan([{ text: title, phrase: true }]), limit: 1 };
+  assert.deepEqual(matchingTexts([body, title], plan), [title]);
+});
+
 test('textQuery treats digits and underscores as word boundaries', () => {
   const image = createKnowledgeImageV5({
     objects: [
