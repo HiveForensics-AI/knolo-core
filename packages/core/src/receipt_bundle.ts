@@ -243,7 +243,9 @@ function verifyEvidence(
     throw new Error('Evidence receipt tool is not a Knolo evidence tool.');
   }
   if (!(
-    receipt.graphSha256 === null || HEX_64.test(String(receipt.graphSha256))
+    receipt.graphSha256 === null ||
+    (typeof receipt.graphSha256 === 'string' &&
+      HEX_64.test(receipt.graphSha256))
   )) {
     throw new Error('Evidence receipt graph digest is invalid.');
   }
@@ -325,7 +327,10 @@ function parseBundle(value: unknown): ParsedBundle {
   if (!HEX_64.test(receiptByteSha256) || !STATE_ROOT.test(receiptStateRoot)) {
     throw new Error('Receipt image pin is invalid.');
   }
-  if (receipt.match !== undefined && !MATCHES.has(String(receipt.match))) {
+  if (
+    receipt.match !== undefined &&
+    (typeof receipt.match !== 'string' || !MATCHES.has(receipt.match))
+  ) {
     throw new Error('Query receipt match is invalid.');
   }
   return {
@@ -357,7 +362,7 @@ function checkQueryExtras(
   queryResult: KnowledgeQueryResultV1
 ): void {
   checkQueryText(receipt, queryResult);
-  checkQueryMatch(receipt, queryResult);
+  checkQueryMatch(receipt, queryResult, authorization.allowedHits.length);
   if (receipt.hitCount !== undefined) {
     if (
       !Number.isSafeInteger(receipt.hitCount) ||
@@ -379,6 +384,7 @@ function checkQueryExtras(
   }
   for (const entry of receipt.returned) {
     const span = record(entry, 'Query receipt span');
+    rejectUnknown(span, ['objectId', 'start', 'end'], 'Query receipt span');
     const objectId = stringField(span, 'objectId', 'Query receipt span');
     const start = span.start;
     const end = span.end;
@@ -441,7 +447,8 @@ function foldQueryText(text: string): string {
  */
 function checkQueryMatch(
   receipt: Record<string, unknown>,
-  queryResult: KnowledgeQueryResultV1
+  queryResult: KnowledgeQueryResultV1,
+  allowedHitCount: number
 ): void {
   if (receipt.match === undefined) return;
   const textQuery = queryResult.plan.textQuery;
@@ -452,8 +459,9 @@ function checkQueryMatch(
     }
     return;
   }
-  if (receipt.hitCount === undefined) return;
-  if ((receipt.match === 'none') !== (receipt.hitCount === 0)) {
+  const count =
+    typeof receipt.hitCount === 'number' ? receipt.hitCount : allowedHitCount;
+  if ((receipt.match === 'none') !== (count === 0)) {
     throw new Error('Receipt bundle match does not agree with its result.');
   }
 }
