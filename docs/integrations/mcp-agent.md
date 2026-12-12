@@ -20,10 +20,10 @@ config file. Tool arguments cannot set the caller.
 `examples/mcp_agent/mcp_agent.config.yaml` declares the `knolo` server with the
 published command. `examples/mcp_agent/mcp_agent_app.py` builds an
 `mcp_agent.agents.agent.Agent` with `server_names=["knolo"]`, and shows
-`MCPAggregator.create(server_names=[...])` for listing tools directly.
-mcp-agent starts the server and the model decides when to call
-`knolo_search`. This repository does not commit a model configuration or an
-API key.
+`MCPAggregator(server_names=[...])` for listing tools directly.
+The application starts the configured server and prints its tool names.
+The host test calls `knolo_knolo_search` through the agent. The host
+prefixes the tool name with the server name and an underscore.
 
 `npx` needs Node on the host. The config path stays on the argument list. It
 is not an environment variable.
@@ -49,12 +49,19 @@ The server does not download images, write knowledge, or call a model.
 
 ## Python
 
-Python 3.10 or newer. The smoke needs the `mcp` package 2.3.0; the app also
-needs `mcp-agent` 0.2.6:
+The standalone SDK smoke uses MCP 2.3.0. Install its dependencies in a
+dedicated Python environment:
 
 ```bash
 python -m pip install -r examples/mcp_agent/requirements.txt
 ```
+
+For the host application, use a separate environment with
+`examples/mcp_agent/requirements-host.txt`. This installs mcp-agent 0.2.6
+with the compatible MCP 1.30.0 SDK. After building the two workspaces below,
+run `python examples/mcp_agent/host_smoke.py` from the repository root.
+It checks the sample YAML, starts the app with a local fixture and verifies
+the search result against the receipt written to the temporary audit directory.
 
 Build a fixture from this repository, or point `KNOLO_MCP_CONFIG` at an image
 you already pinned:

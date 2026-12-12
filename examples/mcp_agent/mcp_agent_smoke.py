@@ -2,8 +2,7 @@
 
 mcp-agent manages MCP server connections for an agent through its config
 (`mcp.servers`). This smoke starts the stdio server with the MCP Python SDK
-and exercises it the same way mcp_agent_app.py does. It does not call a
-model.
+and checks a search directly. The separate host_smoke.py runs the app.
 """
 
 from __future__ import annotations
@@ -12,8 +11,6 @@ import asyncio
 import json
 import sys
 from pathlib import Path
-
-from mcp import Client, StdioServerParameters
 
 import server
 
@@ -96,14 +93,25 @@ def assert_search(config_path: Path, body: dict) -> tuple[str, str]:
     if receipt_row.get("stateRoot") != state_root:
         raise SystemExit(f"receipt stateRoot {receipt_row.get('stateRoot')!r}")
     config = json.loads(config_path.read_text(encoding="utf-8"))
+    if not any(mount["stateRoot"] == state_root for mount in config["mounts"]):
+        raise SystemExit("search result does not match a mounted state root")
     receipt_path = Path(config["auditDir"]) / f"{receipt_id}.json"
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     if receipt.get("version") != "openclaw-knolo-query-v1":
         raise SystemExit(f"receipt version {receipt.get('version')!r}")
+    if receipt.get("receiptId") != receipt_id or receipt.get("stateRoot") != state_root:
+        raise SystemExit("saved receipt does not match the search response")
+    if receipt.get("authorization", {}).get("decision") != "allow":
+        raise SystemExit("saved receipt does not authorize the fixture query")
+    if object_id not in [row.get("objectId") for row in receipt.get("returned", [])]:
+        raise SystemExit("saved receipt does not include the returned object")
     return str(excerpt), receipt_id
 
 
 async def main() -> None:
+    # The host smoke reuses the result checks in an MCP 1.x environment.
+    from mcp import Client, StdioServerParameters
+
     config_path = server.mcp_config_path()
     if config_path is None:
         raise SystemExit("Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.")
