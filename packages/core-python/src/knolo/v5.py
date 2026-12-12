@@ -353,9 +353,15 @@ def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObje
 
 def _compare_query_objects(left: KnowledgeObjectV5, right: KnowledgeObjectV5, order_by: dict[str, str] | None) -> int:
     if order_by:
-        comparison = _compare_scalars(_query_field(left, order_by["field"]), _query_field(right, order_by["field"]))
+        left_value = _query_field(left, order_by["field"])
+        right_value = _query_field(right, order_by["field"])
+        comparison = _compare_scalars(left_value, right_value)
+        # Missing values sort after present values in both directions
+        # (KIP-0018), so DESC only reverses the order of present values.
         if comparison:
-            return -comparison if order_by["direction"] == "desc" else comparison
+            if order_by["direction"] == "desc" and _is_scalar(left_value) and _is_scalar(right_value):
+                return -comparison
+            return comparison
     return _compare_utf8(left.id, right.id)
 
 
