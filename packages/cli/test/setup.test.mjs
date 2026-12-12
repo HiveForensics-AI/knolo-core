@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, execSync, spawnSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -85,18 +86,32 @@ function runSetup(args, env, cwd) {
   });
 }
 
-// knolo-box.mjs imports packages/box/dist. The CLI suite only builds core,
-// so this test compiles the connector when that file is absent.
+// CLI tests share core/dist. The normal box build rewrites it while other
+// test workers are importing core, so compile just box when core is ready.
 function ensureBoxBuilt() {
-  const dist = path.resolve(path.dirname(boxBin), '../dist/cli.js');
-  if (existsSync(dist)) return;
-  const repo = path.resolve(path.dirname(boxBin), '../../..');
-  const built = spawnSync(
-    'npm',
-    ['run', 'build', '--workspace', '@knolo/box'],
-    { cwd: repo, encoding: 'utf8', env: process.env }
+  const box = path.resolve(path.dirname(boxBin), '..');
+  const core = path.resolve(box, '../core/dist');
+  const entry = path.join(core, 'index.js');
+  if (!existsSync(entry) || !existsSync(path.join(core, 'index.d.ts'))) {
+    // Allow running this test by itself from a fresh checkout.
+    execSync('npm run build --workspace @knolo/box', {
+      cwd: path.resolve(box, '../..'),
+      windowsHide: true,
+    });
+    return;
+  }
+  if (existsSync(path.join(box, 'dist/cli.js'))) return;
+  const before = statSync(entry, { bigint: true }).mtimeNs;
+  const tsc = createRequire(boxBin).resolve('typescript/bin/tsc');
+  execFileSync(process.execPath, [tsc, '-p', 'tsconfig.json'], {
+    cwd: box,
+    windowsHide: true,
+  });
+  assert.equal(
+    statSync(entry, { bigint: true }).mtimeNs,
+    before,
+    'Preparing the box fixture must leave the shared core build intact'
   );
-  assert.equal(built.status, 0, built.stderr || built.stdout);
 }
 
 function fakeBox(bin, log) {
