@@ -40,11 +40,14 @@ def parse_tool_json(result: object) -> dict:
         return result
     if isinstance(result, list) and result:
         first = result[0]
-        content = getattr(first, "content", None)
-        if isinstance(content, str):
-            return json.loads(content)
-        if isinstance(first, dict) and isinstance(first.get("text"), str):
-            return json.loads(first["text"])
+        for attr in ("text", "content"):
+            val = getattr(first, attr, None)
+            if isinstance(val, str):
+                return json.loads(val)
+        if isinstance(first, dict):
+            for key in ("text", "content"):
+                if isinstance(first.get(key), str):
+                    return json.loads(first[key])
     text = getattr(result, "content", None)
     if isinstance(text, str):
         return json.loads(text)
