@@ -1,0 +1,74 @@
+{
+  "ok": true,
+  "license": "Apache-2.0",
+  "modelCalled": false,
+  "networkDuringReplay": false,
+  "node": "v20.10.0",
+  "pin": {
+    "sha256": "e167ea663676565440bc133ab8dfd723f9ed1a959bdf26c7a6c61d9a0bd84731",
+    "stateRoot": "sha256-af7da57c8c166e157acb94985efd798ad145b28cc3ebbe21b4d612850a776c53"
+  },
+  "certificateSha256": "23a23517fc14dfb71799429b625d3c82849d1c42abcdb0531809ca96ebe2be5b",
+  "baseline": {
+    "ok": true,
+    "cases": 144,
+    "scope": "sampled basis operands, zero accumulator only; alone not a general circuit proof"
+  },
+  "candidate": {
+    "ok": true,
+    "method": "exact square-free Boolean ANF equality",
+    "symbolicInputs": 36,
+    "assignmentsCovered": "68719476736",
+    "outputIdentities": 36,
+    "monomialProducts": 144,
+    "counts": {
+      "CX": 1005,
+      "CCX": 42
+    },
+    "phaseArgument": "standard CX/CCX are phase-free permutation matrices"
+  },
+  "retrieval": [
+    {
+      "topic": "representation",
+      "completeHits": 2,
+      "matchedRequiredNote": true,
+      "exportExit": 0
+    },
+    {
+      "topic": "accumulator",
+      "completeHits": 1,
+      "matchedRequiredNote": true,
+      "exportExit": 0
+    },
+    {
+      "topic": "phase",
+      "completeHits": 1,
+      "matchedRequiredNote": true,
+      "exportExit": 0
+    },
+    {
+      "topic": "counts",
+      "completeHits": 1,
+      "matchedRequiredNote": true,
+      "exportExit": 0
+    },
+    {
+      "topic": "evidence",
+      "completeHits": 1,
+      "matchedRequiredNote": true,
+      "exportExit": 0
+    }
+  ],
+  "tests": {
+    "topicsRetrieved": 5,
+    "receiptsVerified": 5,
+    "citationsEmitted": 5,
+    "byteCorruptionRejected": true,
+    "wrongPinRejected": true,
+    "validReceiptWrongModulus": "ABSTAIN",
+    "validReceiptMissingTopics": "ABSTAIN",
+    "validReceiptInvalidCircuit": "ABSTAIN"
+  },
+  "decision": "CERTIFIED_COMPONENT",
+  "scope": "attached phase-free multiply-accumulate component, not a full benchmark or optimality claim"
+}
