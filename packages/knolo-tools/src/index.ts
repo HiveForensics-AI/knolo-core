@@ -1052,11 +1052,17 @@ export class KnoloOpenClawService {
   ): Promise<KnoloQueryReceiptV1> {
     const createdAt = new Date().toISOString();
     const receiptId = `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
+    // Hosts can pass optional IDs explicitly as undefined. Omit those keys
+    // before CBOR hashing, just as JSON does when storing the receipt.
+    const caller = { ...input.caller };
+    if (caller.runId === undefined) delete caller.runId;
+    if (caller.sessionId === undefined) delete caller.sessionId;
     const body = {
       version: OPENCLAW_KNOLO_RECEIPT_VERSION,
       receiptId,
       createdAt,
       ...input,
+      caller,
     } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
     const receipt = { ...body, recordDigest: receiptDigest(body) };
     try {
