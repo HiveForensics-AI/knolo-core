@@ -255,6 +255,7 @@ function finish(
   const full = baseResult(tool, chunks, extra);
   const encoded = JSON.stringify(full);
   if (Buffer.byteLength(encoded, 'utf8') <= MAX_RESPONSE_BYTES) return full;
+  if (tool === 'code_image_expand') return expansionPage(full);
   const slim = baseResult(
     tool,
     chunks.map((chunk) => ({ ...chunk, text: '' })),
@@ -270,6 +271,41 @@ function finish(
   throw new CodeImageError(
     'CODE_RESPONSE_TOO_LARGE',
     'The code image response exceeded 16 KiB.'
+  );
+}
+
+function expansionPage(full: CodeToolResult): CodeToolResult {
+  const chunk = full.chunks[0];
+  const start = chunk.byteStart ?? 0;
+  const bytes = Buffer.from(chunk.text, 'utf8');
+  // Search the serialized size: escapes, offsets and the receipt also count.
+  let low = 1;
+  let high = Math.min(bytes.length, MAX_RESPONSE_BYTES);
+  let best: CodeToolResult | undefined;
+  while (low <= high) {
+    const mid = Math.floor((low + high) / 2);
+    let end = mid;
+    // The next page cannot start with a UTF-8 continuation byte.
+    while (end < bytes.length && (bytes[end] & 0xc0) === 0x80) end -= 1;
+    const text = bytes.toString('utf8', 0, end);
+    const page = {
+      ...full,
+      chunks: [{ ...chunk, text, byteStart: start, byteEnd: start + end }],
+      tokenEstimate: estimateTokens(text),
+      truncated: true,
+      note: 'Resume code_image_expand with start = chunks[0].byteEnd. Keep the original chunkId and end.',
+    };
+    if (Buffer.byteLength(JSON.stringify(page), 'utf8') <= MAX_RESPONSE_BYTES) {
+      if (end > 0) best = page;
+      low = mid + 1;
+    } else {
+      high = end - 1;
+    }
+  }
+  if (best) return best;
+  throw new CodeImageError(
+    'CODE_RESPONSE_TOO_LARGE',
+    'The chunk metadata and one character exceed 16 KiB.'
   );
 }
 

@@ -437,6 +437,68 @@ test('expand returns one verified range', async () => {
   assert.equal(expanded.receipt.packDigest, queried.packDigest);
 });
 
+test('oversized expansions resume at a UTF-8 byte boundary with the block receipt', async () => {
+  const root = await mkdirTemp();
+  const source = `export function itinerary() { return '${'旅🚅'.repeat(6000)}'; }`;
+  await writeFile(path.join(root, 'rail.ts'), source);
+  const pin = await code.buildCodeImage(root);
+  const query = await code.codeImageQuery({
+    root,
+    query: 'itinerary',
+    type: 'function',
+  });
+  assert.equal(query.truncated, true);
+  const chunkId = query.chunks[0].id;
+  let start;
+  let receipt;
+  let restored = '';
+  for (;;) {
+    const page = await code.codeImageExpand({ root, chunkId, start });
+    assert.equal(page.ok, true);
+    assert.ok(bytes(JSON.stringify(page)) <= code.MAX_RESPONSE_BYTES);
+    const chunk = page.chunks[0];
+    assert.ok(chunk.text.length > 0);
+    assert.equal(chunk.byteStart, start ?? 0);
+    assert.equal(chunk.byteEnd, chunk.byteStart + bytes(chunk.text));
+    assert.equal(page.tokenEstimate, code.estimateTokens(chunk.text));
+    assert.equal(page.receipt.version, 'code-image-block-v1');
+    assert.equal(page.receipt.packDigest, pin.packDigest);
+    receipt ??= page.receipt;
+    assert.deepEqual(page.receipt, receipt);
+    restored += chunk.text;
+    assert.ok(bytes(restored) <= bytes(source));
+    if (!page.truncated) break;
+    start = chunk.byteEnd;
+  }
+  assert.equal(restored, source);
+});
+
+test('expansion counts JSON escapes and stays inside an explicit range', async () => {
+  const root = await mkdirTemp();
+  const prefix = "export function quotes() { return '";
+  const body = '🚅' + '"'.repeat(10000);
+  await writeFile(path.join(root, 'quotes.ts'), `${prefix}${body}'; }`);
+  await code.buildCodeImage(root);
+  const chunkId = 'chunk/quotes.ts#L1-L1/function/quotes';
+  const start = bytes(prefix);
+  const end = start + bytes(body);
+  const input = { root, chunkId, start, end };
+  const split = await code.codeImageExpand({ ...input, start: start + 1 });
+  assert.equal(split.error, 'CODE_RANGE');
+
+  const first = await code.codeImageExpand(input);
+  assert.equal(first.truncated, true);
+  assert.equal(first.chunks[0].byteStart, start);
+  assert.ok(bytes(JSON.stringify(first)) <= code.MAX_RESPONSE_BYTES);
+  const last = await code.codeImageExpand({
+    ...input,
+    start: first.chunks[0].byteEnd,
+  });
+  assert.ok(!last.truncated);
+  assert.equal(last.chunks[0].byteEnd, end);
+  assert.equal(first.chunks[0].text + last.chunks[0].text, body);
+});
+
 test('mcp lists the code tools and answers one query', async () => {
   const [{ Client }, { InMemoryTransport }] = await Promise.all([
     import('@modelcontextprotocol/client'),

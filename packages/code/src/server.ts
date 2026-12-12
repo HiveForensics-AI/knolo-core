@@ -87,7 +87,7 @@ export function createCodeMcpServer(): McpServer {
     'code_image_expand',
     {
       description:
-        'Return one chunk, or a UTF-8 byte range inside that chunk, after the agent has chosen an id.',
+        'Read a chunk or UTF-8 byte range. If truncated, set start to chunks[0].byteEnd and repeat with the same chunkId and optional end.',
       inputSchema: z.object({
         chunkId: z.string().min(1),
         root: z.string().min(1).optional(),
