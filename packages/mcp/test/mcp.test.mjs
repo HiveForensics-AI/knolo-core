@@ -402,6 +402,18 @@ test('authorization, stale roots, unknown objects, and limits fail closed', asyn
       query: 'nonexistentterm',
     });
     assert.match(textOf(deniedNoMatch), /^ACCESS_DENIED: /);
+    const deniedExistingObject = await call(blockedClient.client, 'knolo_get', {
+      imageId: 'support-policy',
+      objectId: blocked.image.objects[0].id,
+      stateRoot: blocked.image.stateRoot,
+    });
+    assert.match(textOf(deniedExistingObject), /^ACCESS_DENIED: /);
+    const deniedMissingObject = await call(blockedClient.client, 'knolo_get', {
+      imageId: 'support-policy',
+      objectId: 'missing-object',
+      stateRoot: blocked.image.stateRoot,
+    });
+    assert.match(textOf(deniedMissingObject), /^ACCESS_DENIED: /);
     assert.deepEqual(
       await readdir(blocked.config.auditDir).catch(() => []),
       []

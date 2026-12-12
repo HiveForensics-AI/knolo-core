@@ -537,6 +537,12 @@ export class KnoloOpenClawService {
     caller: KnoloCaller
   ): Promise<KnoloGetResult> {
     const mount = this.requireMount(request.imageId, caller);
+    if (!canReadAnyObject(mount.policy, mount.config.principal)) {
+      throw new KnoloPluginError(
+        'ACCESS_DENIED',
+        `Knolo policy denies read access to image ${mount.config.id}.`
+      );
+    }
     if (request.stateRoot !== mount.image.stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
@@ -1909,6 +1915,26 @@ function canonicalizeJson(value: unknown): unknown {
     return sorted;
   }
   return value;
+}
+
+// Only rule out reads that no object could satisfy. Kind-specific rules are
+// evaluated against the real object after the query.
+function canReadAnyObject(
+  policy: KnowledgePolicyV1,
+  principal: string
+): boolean {
+  const matches = (policy.rules ?? []).filter(
+    (rule) =>
+      rule.action === 'read' &&
+      (rule.principal === undefined || rule.principal === principal)
+  );
+  if (
+    matches.some((rule) => rule.effect === 'deny' && rule.kind === undefined)
+  ) {
+    return false;
+  }
+  if (matches.some((rule) => rule.effect === 'allow')) return true;
+  return policy.default === 'allow';
 }
 
 function authorizeChunkQuery(
