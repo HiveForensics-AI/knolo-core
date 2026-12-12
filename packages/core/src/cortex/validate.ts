@@ -1,5 +1,6 @@
 import { CortexError } from './errors.js';
 import { CORTEX_LIMITS } from './policy.js';
+import { normalizeCortexQuery } from './retrieve.js';
 import { cortexAnswerRoot, cortexEvidenceRoot, cortexQuestionDigest, cortexTraceRoot } from './roots.js';
 import {
   CORTEX_ANSWER_STATUSES,
@@ -14,18 +15,134 @@ import {
   type KarResultRefV1,
 } from './types.js';
 
-export function validateCortexTrace(input: unknown): CortexTraceV1 {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new CortexError('CORTEX_TRACE_INVALID', 'Cortex trace must be an object.', 'trace');
+const DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
+const MAX_JSON_DEPTH = 128;
+
+const TRACE_KEYS = [
+  'format',
+  'question',
+  'questionDigest',
+  'image',
+  'policy',
+  'rounds',
+  'selectedEvidence',
+  'karEvaluations',
+  'karPlan',
+  'answer',
+  'receipt',
+] as const;
+const IMAGE_KEYS = ['kind', 'stateRoot', 'commitDigest', 'knowledgeRoot'] as const;
+const POLICY_KEYS = [
+  'maxRounds',
+  'maxCandidatesPerRound',
+  'maxEvidenceInAnswer',
+  'requireCitations',
+  'allowSemanticRerank',
+  'allowAbstain',
+] as const;
+const ROUND_KEYS = [
+  'round',
+  'query',
+  'normalizedQuery',
+  'lexicalHitIds',
+  'selectedIds',
+  'rejected',
+  'reason',
+  'queryReceipt',
+] as const;
+const REJECTED_KEYS = ['id', 'reason'] as const;
+const V4_RECEIPT_KEYS = ['kind', 'replayHash', 'packDigest', 'normalizedQuery'] as const;
+const V5_RECEIPT_KEYS = ['kind', 'planRoot', 'resultRoot', 'stateRoot', 'normalizedQuery'] as const;
+const HOST_RECEIPT_KEYS = ['kind', 'retrieverRoot', 'normalizedQuery'] as const;
+const EVIDENCE_KEYS = ['id', 'score', 'source', 'excerpt', 'sourceDigest'] as const;
+const ANSWER_KEYS = ['status', 'text', 'claims', 'citations', 'gaps'] as const;
+const CLAIM_KEYS = ['text', 'evidenceIds'] as const;
+const CITATION_KEYS = ['evidenceId', 'excerpt'] as const;
+const GAP_KEYS = ['subquestion', 'reason'] as const;
+const KAR_REF_KEYS = ['proposition', 'status', 'karRoot', 'evidenceSetRoot', 'planDigest'] as const;
+const RECEIPT_KEYS = ['traceRoot', 'answerRoot', 'evidenceRoot', 'createdAt'] as const;
+
+export function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function isStrictJsonValue(value: unknown, maxDepth = MAX_JSON_DEPTH): boolean {
+  const active = new Set<object>();
+  const walk = (node: unknown, depth: number): boolean => {
+    if (node === null || typeof node === 'boolean' || typeof node === 'string') return true;
+    if (typeof node === 'number') return Number.isFinite(node) && !Object.is(node, -0);
+    if (typeof node !== 'object') return false;
+    if (depth >= maxDepth || active.has(node)) return false;
+    if (Array.isArray(node)) {
+      if (Object.keys(node).length !== node.length) return false;
+      active.add(node);
+      for (let index = 0; index < node.length; index += 1) {
+        const desc = Object.getOwnPropertyDescriptor(node, index);
+        if (!desc || !('value' in desc) || !walk(desc.value, depth + 1)) {
+          active.delete(node);
+          return false;
+        }
+      }
+      active.delete(node);
+      return true;
+    }
+    if (!isPlainObject(node)) return false;
+    active.add(node);
+    for (const key of Object.keys(node)) {
+      const desc = Object.getOwnPropertyDescriptor(node, key);
+      if (!desc || !('value' in desc) || !walk(desc.value, depth + 1)) {
+        active.delete(node);
+        return false;
+      }
+    }
+    active.delete(node);
+    return true;
+  };
+  return walk(value, 0);
+}
+
+function assertOnlyKeys(
+  record: Record<string, unknown>,
+  allowed: readonly string[],
+  path: string,
+  code: 'CORTEX_TRACE_INVALID' | 'CORTEX_RECEIPT_MISMATCH' = 'CORTEX_TRACE_INVALID',
+): void {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) {
+      throw new CortexError(code, `Unexpected field ${key}.`, path);
+    }
   }
-  const trace = input as CortexTraceV1;
+}
+
+function isDigest(value: unknown): value is string {
+  return typeof value === 'string' && DIGEST_RE.test(value);
+}
+
+export function validateCortexTrace(input: unknown): CortexTraceV1 {
+  if (!isPlainObject(input) || !isStrictJsonValue(input)) {
+    throw new CortexError('CORTEX_TRACE_INVALID', 'Cortex trace must be a valid JSON object.', 'trace');
+  }
+  assertOnlyKeys(input, TRACE_KEYS, 'trace');
+  const trace = input as unknown as CortexTraceV1;
   if (trace.format !== CORTEX_TRACE_FORMAT) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Unsupported cortex trace format.', 'format');
   }
-  if (typeof trace.question !== 'string' || trace.question.length === 0 || trace.question.length > CORTEX_LIMITS.maxQuestionChars) {
-    throw new CortexError('CORTEX_TRACE_INVALID', 'Trace question is missing or too long.', 'question');
+  if (
+    typeof trace.question !== 'string'
+    || trace.question.length === 0
+    || trace.question.length > CORTEX_LIMITS.maxQuestionChars
+    || trace.question.trim().replace(/\s+/gu, ' ') !== trace.question
+  ) {
+    throw new CortexError('CORTEX_TRACE_INVALID', 'Trace question is missing, unnormalized, or too long.', 'question');
   }
-  if (trace.questionDigest !== cortexQuestionDigest(trace.question)) {
+  if (!isDigest(trace.questionDigest) || trace.questionDigest !== cortexQuestionDigest(trace.question)) {
     throw new CortexError('CORTEX_ROOT_MISMATCH', 'questionDigest does not match the question.', 'questionDigest');
   }
   const image = readImage(trace.image);
@@ -40,8 +157,15 @@ export function validateCortexTrace(input: unknown): CortexTraceV1 {
   }
   const answer = readAnswer(trace.answer, selected, policy);
   const karEvaluations = trace.karEvaluations === undefined ? undefined : readKarRefs(trace.karEvaluations);
-  if (trace.receipt?.createdAt !== undefined && !isCreatedAt(trace.receipt.createdAt)) {
+  if (!isPlainObject(trace.receipt)) {
+    throw new CortexError('CORTEX_TRACE_INVALID', 'Trace receipt is missing.', 'receipt');
+  }
+  assertOnlyKeys(trace.receipt as unknown as Record<string, unknown>, RECEIPT_KEYS, 'receipt');
+  if (trace.receipt.createdAt !== undefined && !isCreatedAt(trace.receipt.createdAt)) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'createdAt must be a short string.', 'receipt.createdAt');
+  }
+  if (!isDigest(trace.receipt.answerRoot) || !isDigest(trace.receipt.evidenceRoot) || !isDigest(trace.receipt.traceRoot)) {
+    throw new CortexError('CORTEX_ROOT_MISMATCH', 'Trace receipt digests are invalid.', 'receipt');
   }
   const answerRoot = cortexAnswerRoot(answer);
   const evidenceRoot = cortexEvidenceRoot(selected);
@@ -56,30 +180,35 @@ export function validateCortexTrace(input: unknown): CortexTraceV1 {
     answerRoot,
     evidenceRoot,
   });
-  if (trace.receipt?.answerRoot !== answerRoot || trace.receipt?.evidenceRoot !== evidenceRoot || trace.receipt?.traceRoot !== traceRoot) {
+  if (trace.receipt.answerRoot !== answerRoot || trace.receipt.evidenceRoot !== evidenceRoot || trace.receipt.traceRoot !== traceRoot) {
     throw new CortexError('CORTEX_ROOT_MISMATCH', 'Trace roots do not match the trace body.', 'receipt');
   }
   return trace;
 }
 
 function readImage(image: CortexImageIdentity): CortexImageIdentity {
-  if (!image || (image.kind !== 'v4-pack' && image.kind !== 'v5-image') || typeof image.stateRoot !== 'string' || !image.stateRoot.startsWith('sha256-')) {
+  if (!isPlainObject(image)) {
+    throw new CortexError('CORTEX_TRACE_INVALID', 'Trace image identity is invalid.', 'image');
+  }
+  assertOnlyKeys(image, IMAGE_KEYS, 'image');
+  if ((image.kind !== 'v4-pack' && image.kind !== 'v5-image') || !isDigest(image.stateRoot)) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace image identity is invalid.', 'image');
   }
   const out: CortexImageIdentity = { kind: image.kind, stateRoot: image.stateRoot };
   if (image.commitDigest !== undefined) {
-    if (typeof image.commitDigest !== 'string') throw new CortexError('CORTEX_TRACE_INVALID', 'commitDigest is invalid.', 'image.commitDigest');
+    if (!isDigest(image.commitDigest)) throw new CortexError('CORTEX_TRACE_INVALID', 'commitDigest is invalid.', 'image.commitDigest');
     out.commitDigest = image.commitDigest;
   }
   if (image.knowledgeRoot !== undefined) {
-    if (typeof image.knowledgeRoot !== 'string') throw new CortexError('CORTEX_TRACE_INVALID', 'knowledgeRoot is invalid.', 'image.knowledgeRoot');
+    if (!isDigest(image.knowledgeRoot)) throw new CortexError('CORTEX_TRACE_INVALID', 'knowledgeRoot is invalid.', 'image.knowledgeRoot');
     out.knowledgeRoot = image.knowledgeRoot;
   }
   return out;
 }
 
 function readPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
-  if (!policy || typeof policy !== 'object') throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy is missing.', 'policy');
+  if (!isPlainObject(policy)) throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy is missing.', 'policy');
+  assertOnlyKeys(policy, POLICY_KEYS, 'policy');
   const fields: Array<keyof CortexPolicyV1> = [
     'maxRounds',
     'maxCandidatesPerRound',
@@ -91,22 +220,22 @@ function readPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
   for (const field of fields) {
     if (policy[field] === undefined) throw new CortexError('CORTEX_TRACE_INVALID', `Policy field ${field} is missing.`, `policy.${field}`);
   }
-  if (!Number.isInteger(policy.maxRounds) || policy.maxRounds < 1 || policy.maxRounds > CORTEX_LIMITS.maxRounds) {
+  if (!Number.isInteger(policy.maxRounds) || (policy.maxRounds as number) < 1 || (policy.maxRounds as number) > CORTEX_LIMITS.maxRounds) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy maxRounds is outside the hard cap.', 'policy.maxRounds');
   }
-  if (!Number.isInteger(policy.maxCandidatesPerRound) || policy.maxCandidatesPerRound < 1 || policy.maxCandidatesPerRound > CORTEX_LIMITS.maxCandidatesPerRound) {
+  if (!Number.isInteger(policy.maxCandidatesPerRound) || (policy.maxCandidatesPerRound as number) < 1 || (policy.maxCandidatesPerRound as number) > CORTEX_LIMITS.maxCandidatesPerRound) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy maxCandidatesPerRound is outside the hard cap.', 'policy.maxCandidatesPerRound');
   }
-  if (!Number.isInteger(policy.maxEvidenceInAnswer) || policy.maxEvidenceInAnswer < 1 || policy.maxEvidenceInAnswer > CORTEX_LIMITS.maxEvidenceInAnswer) {
+  if (!Number.isInteger(policy.maxEvidenceInAnswer) || (policy.maxEvidenceInAnswer as number) < 1 || (policy.maxEvidenceInAnswer as number) > CORTEX_LIMITS.maxEvidenceInAnswer) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy maxEvidenceInAnswer is outside the hard cap.', 'policy.maxEvidenceInAnswer');
   }
   if (typeof policy.requireCitations !== 'boolean' || typeof policy.allowSemanticRerank !== 'boolean' || typeof policy.allowAbstain !== 'boolean') {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace policy booleans are invalid.', 'policy');
   }
   return {
-    maxRounds: policy.maxRounds,
-    maxCandidatesPerRound: policy.maxCandidatesPerRound,
-    maxEvidenceInAnswer: policy.maxEvidenceInAnswer,
+    maxRounds: policy.maxRounds as number,
+    maxCandidatesPerRound: policy.maxCandidatesPerRound as number,
+    maxEvidenceInAnswer: policy.maxEvidenceInAnswer as number,
     requireCitations: policy.requireCitations,
     allowSemanticRerank: policy.allowSemanticRerank,
     allowAbstain: policy.allowAbstain,
@@ -118,46 +247,93 @@ function readRounds(rounds: CortexRoundV1[], policy: CortexPolicyV1): CortexRoun
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace rounds are missing or over the policy cap.', 'rounds');
   }
   return rounds.map((round, index) => {
-    if (!round || round.round !== index + 1) throw new CortexError('CORTEX_TRACE_INVALID', 'Round numbers must start at 1.', `rounds.${index}.round`);
-    if (typeof round.query !== 'string' || typeof round.normalizedQuery !== 'string' || typeof round.reason !== 'string') {
+    if (!isPlainObject(round)) throw new CortexError('CORTEX_TRACE_INVALID', 'Round must be an object.', `rounds.${index}`);
+    assertOnlyKeys(round, ROUND_KEYS, `rounds.${index}`);
+    const typed = round as unknown as CortexRoundV1;
+    if (typed.round !== index + 1) throw new CortexError('CORTEX_TRACE_INVALID', 'Round numbers must start at 1.', `rounds.${index}.round`);
+    if (
+      typeof typed.query !== 'string'
+      || typed.query.length === 0
+      || typed.query.length > CORTEX_LIMITS.maxQuestionChars
+      || typeof typed.normalizedQuery !== 'string'
+      || typed.normalizedQuery.length === 0
+      || typed.normalizedQuery !== normalizeCortexQuery(typed.query)
+      || typeof typed.reason !== 'string'
+      || typed.reason.length > CORTEX_LIMITS.maxReasonChars
+    ) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'Round query fields are invalid.', `rounds.${index}`);
     }
-    if (!Array.isArray(round.lexicalHitIds) || round.lexicalHitIds.length > policy.maxCandidatesPerRound) {
-      throw new CortexError('CORTEX_TRACE_INVALID', 'Round hits exceed the candidate cap.', `rounds.${index}.lexicalHitIds`);
+    if (
+      !Array.isArray(typed.lexicalHitIds)
+      || typed.lexicalHitIds.length > policy.maxCandidatesPerRound
+      || typed.lexicalHitIds.some((id) => typeof id !== 'string' || id.length === 0)
+    ) {
+      throw new CortexError('CORTEX_TRACE_INVALID', 'Round hits exceed the candidate cap or contain invalid ids.', `rounds.${index}.lexicalHitIds`);
     }
-    if (new Set(round.lexicalHitIds).size !== round.lexicalHitIds.length) {
+    const hits = new Set(typed.lexicalHitIds);
+    if (hits.size !== typed.lexicalHitIds.length) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'Round hits must be unique.', `rounds.${index}.lexicalHitIds`);
     }
-    const hits = new Set(round.lexicalHitIds);
-    if (!Array.isArray(round.selectedIds) || round.selectedIds.some((id) => !hits.has(id))) {
-      throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A selected id is not in that round.', `rounds.${index}.selectedIds`);
+    if (!Array.isArray(typed.selectedIds) || typed.selectedIds.length > policy.maxEvidenceInAnswer) {
+      throw new CortexError('CORTEX_TRACE_INVALID', 'Round selected ids exceed the answer cap.', `rounds.${index}.selectedIds`);
     }
-    if (!Array.isArray(round.rejected) || round.rejected.some((item) => !hits.has(item?.id) || typeof item.reason !== 'string')) {
+    const selectedSet = new Set<string>();
+    for (const id of typed.selectedIds) {
+      if (typeof id !== 'string' || !hits.has(id)) {
+        throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A selected id is not in that round.', `rounds.${index}.selectedIds`);
+      }
+      if (selectedSet.has(id)) {
+        throw new CortexError('CORTEX_TRACE_INVALID', 'Round selected ids must be unique.', `rounds.${index}.selectedIds`);
+      }
+      selectedSet.add(id);
+    }
+    if (!Array.isArray(typed.rejected) || typed.rejected.length > policy.maxCandidatesPerRound) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'Rejected evidence is invalid.', `rounds.${index}.rejected`);
     }
-    readReceipt(round.queryReceipt, round.normalizedQuery);
-    return round;
+    const rejectedSet = new Set<string>();
+    for (const item of typed.rejected) {
+      if (!isPlainObject(item)) {
+        throw new CortexError('CORTEX_TRACE_INVALID', 'Rejected evidence is invalid.', `rounds.${index}.rejected`);
+      }
+      assertOnlyKeys(item, REJECTED_KEYS, `rounds.${index}.rejected`);
+      if (
+        typeof item.id !== 'string'
+        || !hits.has(item.id)
+        || selectedSet.has(item.id)
+        || rejectedSet.has(item.id)
+        || typeof item.reason !== 'string'
+        || item.reason.length > CORTEX_LIMITS.maxReasonChars
+      ) {
+        throw new CortexError('CORTEX_TRACE_INVALID', 'Rejected evidence is invalid.', `rounds.${index}.rejected`);
+      }
+      rejectedSet.add(item.id);
+    }
+    readReceipt(typed.queryReceipt, typed.normalizedQuery);
+    return typed;
   });
 }
 
 function readReceipt(receipt: CortexQueryReceiptV1, normalizedQuery: string): void {
-  if (!receipt || receipt.normalizedQuery !== normalizedQuery) {
+  if (!isPlainObject(receipt) || receipt.normalizedQuery !== normalizedQuery) {
     throw new CortexError('CORTEX_RECEIPT_MISMATCH', 'Round receipt does not match the normalized query.', 'queryReceipt');
   }
   if (receipt.kind === 'v4-receipt') {
-    if (typeof receipt.replayHash !== 'string' || typeof receipt.packDigest !== 'string') {
+    assertOnlyKeys(receipt, V4_RECEIPT_KEYS, 'queryReceipt', 'CORTEX_RECEIPT_MISMATCH');
+    if (!isDigest(receipt.replayHash) || !isDigest(receipt.packDigest)) {
       throw new CortexError('CORTEX_RECEIPT_MISMATCH', 'V4 retrieval receipt is incomplete.', 'queryReceipt');
     }
     return;
   }
   if (receipt.kind === 'v5-result') {
-    if (typeof receipt.planRoot !== 'string' || typeof receipt.resultRoot !== 'string' || typeof receipt.stateRoot !== 'string') {
+    assertOnlyKeys(receipt, V5_RECEIPT_KEYS, 'queryReceipt', 'CORTEX_RECEIPT_MISMATCH');
+    if (!isDigest(receipt.planRoot) || !isDigest(receipt.resultRoot) || !isDigest(receipt.stateRoot)) {
       throw new CortexError('CORTEX_RECEIPT_MISMATCH', 'V5 retrieval receipt is incomplete.', 'queryReceipt');
     }
     return;
   }
   if (receipt.kind === 'host-retriever') {
-    if (typeof receipt.retrieverRoot !== 'string') {
+    assertOnlyKeys(receipt, HOST_RECEIPT_KEYS, 'queryReceipt', 'CORTEX_RECEIPT_MISMATCH');
+    if (!isDigest(receipt.retrieverRoot)) {
       throw new CortexError('CORTEX_RECEIPT_MISMATCH', 'Host retriever receipt is incomplete.', 'queryReceipt');
     }
     return;
@@ -171,12 +347,23 @@ function readEvidence(evidence: CortexEvidenceRefV1[], policy: CortexPolicyV1): 
   }
   const ids = new Set<string>();
   for (const item of evidence) {
-    if (!item || typeof item.id !== 'string' || typeof item.excerpt !== 'string' || typeof item.sourceDigest !== 'string' || typeof item.score !== 'number') {
+    if (!isPlainObject(item)) {
+      throw new CortexError('CORTEX_TRACE_INVALID', 'Selected evidence is incomplete.', 'selectedEvidence');
+    }
+    assertOnlyKeys(item, EVIDENCE_KEYS, 'selectedEvidence');
+    if (
+      typeof item.id !== 'string'
+      || item.id.length === 0
+      || typeof item.excerpt !== 'string'
+      || !isDigest(item.sourceDigest)
+      || typeof item.score !== 'number'
+      || !Number.isFinite(item.score)
+    ) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'Selected evidence is incomplete.', 'selectedEvidence');
     }
     if (ids.has(item.id)) throw new CortexError('CORTEX_TRACE_INVALID', 'Selected evidence ids must be unique.', 'selectedEvidence');
-    if (item.source !== undefined && typeof item.source !== 'string') {
-      throw new CortexError('CORTEX_TRACE_INVALID', 'Evidence source must be a string.', 'selectedEvidence');
+    if (item.source !== undefined && (typeof item.source !== 'string' || item.source.length === 0)) {
+      throw new CortexError('CORTEX_TRACE_INVALID', 'Evidence source must be a non-empty string.', 'selectedEvidence');
     }
     if (item.excerpt.length > CORTEX_LIMITS.excerptChars) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'Evidence excerpt exceeds 500 characters.', 'selectedEvidence');
@@ -187,43 +374,99 @@ function readEvidence(evidence: CortexEvidenceRefV1[], policy: CortexPolicyV1): 
 }
 
 function readAnswer(answer: CortexAnswerV1, evidence: CortexEvidenceRefV1[], policy: CortexPolicyV1): CortexAnswerV1 {
-  if (!answer || !CORTEX_ANSWER_STATUSES.includes(answer.status) || typeof answer.text !== 'string') {
+  if (!isPlainObject(answer)) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Answer status or text is invalid.', 'answer');
   }
-  if (answer.text.length > CORTEX_LIMITS.maxAnswerChars) {
+  assertOnlyKeys(answer, ANSWER_KEYS, 'answer');
+  const typed = answer as unknown as CortexAnswerV1;
+  if (!CORTEX_ANSWER_STATUSES.includes(typed.status) || typeof typed.text !== 'string') {
+    throw new CortexError('CORTEX_TRACE_INVALID', 'Answer status or text is invalid.', 'answer');
+  }
+  if (typed.text.length > CORTEX_LIMITS.maxAnswerChars) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Answer text exceeds 8000 characters.', 'answer.text');
+  }
+  if (evidence.length === 0 && typed.status === 'ANSWERED') {
+    throw new CortexError('CORTEX_TRACE_INVALID', 'An answer with no selected evidence cannot have status ANSWERED.', 'answer.status');
   }
   const ids = new Set(evidence.map((item) => item.id));
   const excerpts = new Map(evidence.map((item) => [item.id, item.excerpt]));
-  if (!Array.isArray(answer.claims) || !Array.isArray(answer.citations) || !Array.isArray(answer.gaps)) {
+  if (!Array.isArray(typed.claims) || !Array.isArray(typed.citations) || !Array.isArray(typed.gaps)) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Answer claims, citations, or gaps are missing.', 'answer');
   }
-  for (const claim of answer.claims) {
-    if (typeof claim?.text !== 'string' || !Array.isArray(claim.evidenceIds) || claim.evidenceIds.some((id) => !ids.has(id))) {
+  for (const claim of typed.claims) {
+    if (!isPlainObject(claim)) {
       throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A claim cites evidence that was not selected.', 'answer.claims');
     }
-  }
-  for (const citation of answer.citations) {
-    if (!ids.has(citation?.evidenceId) || citation.excerpt !== excerpts.get(citation.evidenceId)) {
-      throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A citation does not match selected evidence.', 'answer.citations');
+    assertOnlyKeys(claim, CLAIM_KEYS, 'answer.claims');
+    if (
+      typeof claim.text !== 'string'
+      || claim.text.length > CORTEX_LIMITS.maxAnswerChars
+      || !Array.isArray(claim.evidenceIds)
+    ) {
+      throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A claim cites evidence that was not selected.', 'answer.claims');
+    }
+    const seenClaimIds = new Set<string>();
+    for (const id of claim.evidenceIds) {
+      if (typeof id !== 'string' || !ids.has(id)) {
+        throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A claim cites evidence that was not selected.', 'answer.claims');
+      }
+      if (seenClaimIds.has(id)) {
+        throw new CortexError('CORTEX_TRACE_INVALID', 'Claim evidence ids must be unique.', 'answer.claims');
+      }
+      seenClaimIds.add(id);
     }
   }
-  for (const gap of answer.gaps) {
-    if (typeof gap?.subquestion !== 'string' || typeof gap?.reason !== 'string') {
+  const seenCitations = new Set<string>();
+  for (const citation of typed.citations) {
+    if (!isPlainObject(citation)) {
+      throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A citation does not match selected evidence.', 'answer.citations');
+    }
+    assertOnlyKeys(citation, CITATION_KEYS, 'answer.citations');
+    if (typeof citation.evidenceId !== 'string' || !ids.has(citation.evidenceId) || citation.excerpt !== excerpts.get(citation.evidenceId)) {
+      throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A citation does not match selected evidence.', 'answer.citations');
+    }
+    if (seenCitations.has(citation.evidenceId)) {
+      throw new CortexError('CORTEX_TRACE_INVALID', 'Answer citations must be unique.', 'answer.citations');
+    }
+    seenCitations.add(citation.evidenceId);
+  }
+  for (const gap of typed.gaps) {
+    if (!isPlainObject(gap)) {
+      throw new CortexError('CORTEX_TRACE_INVALID', 'A gap is incomplete.', 'answer.gaps');
+    }
+    assertOnlyKeys(gap, GAP_KEYS, 'answer.gaps');
+    if (
+      typeof gap.subquestion !== 'string'
+      || gap.subquestion.length > CORTEX_LIMITS.maxQuestionChars
+      || typeof gap.reason !== 'string'
+      || gap.reason.length > CORTEX_LIMITS.maxReasonChars
+    ) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'A gap is incomplete.', 'answer.gaps');
     }
   }
-  const cites = answer.text.length > 0 || answer.claims.length > 0;
-  if (policy.requireCitations && cites && answer.citations.length === 0) {
+  const cites = typed.text.length > 0 || typed.claims.length > 0;
+  if (policy.requireCitations && cites && typed.citations.length === 0) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Citations are required for this answer.', 'answer.citations');
   }
-  return answer;
+  return typed;
 }
 
 function readKarRefs(value: KarResultRefV1[]): KarResultRefV1[] {
   if (!Array.isArray(value)) throw new CortexError('CORTEX_TRACE_INVALID', 'karEvaluations must be an array.', 'karEvaluations');
   for (const ref of value) {
-    if (typeof ref?.proposition !== 'string' || typeof ref.status !== 'string' || typeof ref.karRoot !== 'string' || typeof ref.evidenceSetRoot !== 'string' || typeof ref.planDigest !== 'string') {
+    if (!isPlainObject(ref)) {
+      throw new CortexError('CORTEX_TRACE_INVALID', 'A KAR reference is incomplete.', 'karEvaluations');
+    }
+    assertOnlyKeys(ref, KAR_REF_KEYS, 'karEvaluations');
+    if (
+      typeof ref.proposition !== 'string'
+      || ref.proposition.length === 0
+      || typeof ref.status !== 'string'
+      || ref.status.length === 0
+      || !isDigest(ref.karRoot)
+      || !isDigest(ref.evidenceSetRoot)
+      || !isDigest(ref.planDigest)
+    ) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'A KAR reference is incomplete.', 'karEvaluations');
     }
   }
