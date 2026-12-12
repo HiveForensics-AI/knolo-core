@@ -13,6 +13,7 @@ import {
   applyKnowledgeKeyRotationV5,
   signKnowledgeKeyRotationWithEd25519,
   verifyKnowledgeKeyRotationV5,
+  verifyKnowledgeKeyRotationV5Async,
   verifyKnowledgeKeyRotationWithEd25519,
 } from '../dist/index.js';
 import { DurableAuthorityKeyringStoreV5 } from '../dist/node.js';
@@ -224,5 +225,113 @@ test('V5 key rotation rejects revoked or expired issuer keys at verification tim
   await assert.rejects(
     () => applyKnowledgeKeyRotationWithEd25519(expiredKeyring, backdatedFromExpired, 150, webcrypto),
     /issuer key is unavailable/i
+  );
+});
+
+test('V5 key rotation binds resolved issuer key, rejects duplicate rotations, self-rotation, existing keyId, and negative timestamps', async () => {
+  const issuer = await keyPair();
+  const attacker = await keyPair();
+  const next = await keyPair();
+  const keyring = { version: 1, sequence: 0, keys: [initialKey(issuer.publicKey)], rotations: [] };
+  const record = await signKnowledgeKeyRotationWithEd25519({
+    version: 1,
+    kind: 'key-rotation',
+    issuer: 'root',
+    issuerKeyId: 'root-old',
+    principal: 'root',
+    previousKeyId: 'root-old',
+    keyId: 'root-next',
+    algorithm: 'Ed25519',
+    publicKey: next.publicKey,
+    notBefore: 100,
+    issuedAt: 100,
+    expiresAt: 500,
+  }, issuer.pair.privateKey, webcrypto);
+
+  // 1. Resolved key bytes must match the issuer key committed in keyring.
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, record, {
+      now: 150,
+      resolveKey: () => attacker.publicKey,
+      verifySignature: () => true,
+    }),
+    /signature verification failed/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeKeyRotationV5Async(keyring, record, {
+      now: 150,
+      resolveKey: () => attacker.publicKey,
+      verifySignature: async () => true,
+    }),
+    /signature verification failed/i
+  );
+  // Matching issuer key still passes both sync and async.
+  verifyKnowledgeKeyRotationV5(keyring, record, {
+    now: 150,
+    resolveKey: () => issuer.publicKey,
+    verifySignature: () => true,
+  });
+  await verifyKnowledgeKeyRotationV5Async(keyring, record, {
+    now: 150,
+    resolveKey: () => issuer.publicKey,
+    verifySignature: async () => true,
+  });
+
+  // 2. Self-rotation and already-existing keyId fail closed during verification.
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, { ...record, previousKeyId: 'root-next' }, {
+      now: 150,
+      resolveKey: () => issuer.publicKey,
+      verifySignature: () => true,
+    }),
+    /predecessor/i
+  );
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, { ...record, previousKeyId: undefined, keyId: 'root-old' }, {
+      now: 150,
+      resolveKey: () => issuer.publicKey,
+      verifySignature: () => true,
+    }),
+    /key ID already exists/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeKeyRotationV5Async(keyring, { ...record, previousKeyId: undefined, keyId: 'root-old' }, {
+      now: 150,
+      resolveKey: () => issuer.publicKey,
+      verifySignature: async () => true,
+    }),
+    /key ID already exists/i
+  );
+
+  // 3. Duplicate rotations inside a keyring fail closed on root/serialization/deserialization.
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 2, keys: keyring.keys, rotations: [record, record] }),
+    /duplicate V5 key rotation/i
+  );
+  assert.throws(
+    () => serializeAuthorityKeyringV1({ version: 1, sequence: 2, keys: keyring.keys, rotations: [record, record] }),
+    /duplicate V5 key rotation/i
+  );
+
+  // 4. Negative timestamps fail closed on keys, rotations, and verification clocks.
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 0, keys: [{ ...initialKey(issuer.publicKey), notBefore: -1 }], rotations: [] }),
+    /notBefore/i
+  );
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 0, keys: [{ ...initialKey(issuer.publicKey), revokedAt: -1 }], rotations: [] }),
+    /revokedAt/i
+  );
+  assert.throws(
+    () => keyRotationRootV1({ ...record, issuedAt: -10, notBefore: -5, expiresAt: -1 }),
+    /rotation time/i
+  );
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, record, {
+      now: -1,
+      resolveKey: () => issuer.publicKey,
+      verifySignature: () => true,
+    }),
+    /validity window/i
   );
 });
