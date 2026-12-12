@@ -281,6 +281,14 @@ async function attestVerify(flags) {
     process.exitCode = 1;
     return;
   }
+  // A key asks for a signature check. The signature is not part of
+  // attestationRoot, so an attestation with no envelope would otherwise
+  // pass that check with nothing checked.
+  if (verdict.signature === 'absent' && !flags['content-only'] && (flags['public-key'] || flags.keyring)) {
+    console.log('ATTESTATION_UNSIGNED');
+    process.exitCode = 1;
+    return;
+  }
   if (verdict.signature === 'content-only') console.log('VERIFIED content-only');
   else console.log('VERIFIED');
 }
