@@ -359,12 +359,30 @@ def _compare_query_objects(left: KnowledgeObjectV5, right: KnowledgeObjectV5, or
     return _compare_utf8(left.id, right.id)
 
 
+_ASCII_LOWER = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+
+
+def _meta_field_value(meta: dict[str, Any], key: str) -> Any:
+    if key in meta:
+        return meta[key]
+    matched_key: str | None = None
+    for candidate in meta:
+        if candidate.translate(_ASCII_LOWER) != key:
+            continue
+        if matched_key is None or _compare_utf8(candidate, matched_key) < 0:
+            matched_key = candidate
+    return meta[matched_key] if matched_key is not None else None
+
+
 def _query_field(obj: KnowledgeObjectV5, field: str) -> Any:
     if field == "id":
         return obj.id
     if field == "kind":
         return obj.kind
-    return obj.meta.get(field[5:])
+    return _meta_field_value(obj.meta, field[5:])
 
 
 def _compare_scalars(left: Any, right: Any) -> int:

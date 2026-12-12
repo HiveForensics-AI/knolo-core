@@ -409,8 +409,10 @@ function normalizeField(field: string): string {
 function normalizeQueryText(value: string): string {
   return value.toLowerCase().replace(/\s+/gu, ' ').trim();
 }
-function scalarKey(value: KnowledgeQueryScalarV1): string {
-  return value === null ? 'null:' : `${typeof value}:${String(value)}`;
+function scalarKey(value: KnowledgeQueryScalarV1 | bigint): string {
+  if (value === null) return 'null:';
+  if (typeof value === 'bigint') return `number:${value.toString()}`;
+  return `${typeof value}:${String(value)}`;
 }
 function compareUtf8Text(left: string, right: string): number {
   const a = getTextEncoder().encode(left);
@@ -454,12 +456,7 @@ function matchesPlan(
 ): boolean {
   if (plan.kind !== null && object.kind !== plan.kind) return false;
   for (const filter of plan.filters) {
-    const actual =
-      filter.field === 'id'
-        ? object.id
-        : filter.field === 'kind'
-          ? object.kind
-          : object.meta[filter.field.slice(5)];
+    const actual = queryField(object, filter.field);
     if (!isScalar(actual) || !sameScalar(actual, filter.value)) return false;
   }
   if (plan.textQuery) return matchesTextQuery(object, plan.textQuery);
@@ -600,7 +597,24 @@ function queryField(object: KnowledgeObjectV1, field: string): unknown {
     ? object.id
     : field === 'kind'
       ? object.kind
-      : object.meta[field.slice(5)];
+      : metaFieldValue(object.meta, field.slice(5));
+}
+function metaFieldValue(
+  meta: Record<string, unknown>,
+  lowerKey: string
+): unknown {
+  if (Object.prototype.hasOwnProperty.call(meta, lowerKey))
+    return meta[lowerKey];
+  let matchedKey: string | undefined;
+  for (const key of Object.keys(meta)) {
+    if (asciiLower(key) !== lowerKey) continue;
+    if (matchedKey === undefined || compareUtf8Text(key, matchedKey) < 0)
+      matchedKey = key;
+  }
+  return matchedKey === undefined ? undefined : meta[matchedKey];
+}
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/gu, (char) => char.toLowerCase());
 }
 function compareScalars(left: unknown, right: unknown): number {
   const leftMissing = !isScalar(left);
@@ -622,8 +636,9 @@ function compareScalars(left: unknown, right: unknown): number {
     return compareUtf8Text(normalizeQueryText(left), normalizeQueryText(right));
   if (typeof left === 'boolean' && typeof right === 'boolean')
     return left ? 1 : -1;
-  return scalarKey(left as KnowledgeQueryScalarV1).localeCompare(
-    scalarKey(right as KnowledgeQueryScalarV1)
+  return compareUtf8Text(
+    scalarKey(left as KnowledgeQueryScalarV1 | bigint),
+    scalarKey(right as KnowledgeQueryScalarV1 | bigint)
   );
 }
 
