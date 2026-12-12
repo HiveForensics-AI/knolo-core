@@ -517,7 +517,7 @@ exit 0
 });
 
 test('knolo setup preserves existing skill roots from a UTF-8 BOM-prefixed box.json', () => {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'knolo-setup-bom-'));
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-setup-bom-'));
   const home = path.join(root, 'home');
   const boxDir = path.join(home, '.knolo', 'box');
   const configPath = path.join(boxDir, 'box.json');
