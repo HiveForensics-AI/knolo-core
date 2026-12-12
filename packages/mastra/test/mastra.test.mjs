@@ -899,7 +899,8 @@ test('reads UTF-8 BOM-prefixed knolo.config.json cleanly', async () => {
   try {
     const cfgPath = path.join(built.root, 'knolo.config.json');
     await writeFile(cfgPath, `\uFEFF${JSON.stringify(built.config)}`);
-    const tools = await knoloMastraTools(cfgPath);
+    const cfg = await loadKnoloMastraConfigFile(cfgPath);
+    const tools = await knoloMastraTools(cfg);
     assert.ok(tools);
   } finally {
     await rm(built.root, { recursive: true, force: true });
