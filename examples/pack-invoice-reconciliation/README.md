@@ -15,6 +15,23 @@ The image was built from the three local [skills](skills/). Its SHA-256 is
 state root is
 `sha256-406e660302119b4c334a7e1b158b017d91a4c9d01d1f35480b7434d1218deea4`.
 
+## Verify a shipped receipt without building the workspace
+
+From the repository root, use the published Knolo CLI to check the
+split-payment example. The first invocation may download the pinned CLI from
+npm; verifying the receipt itself needs only the local files, not a Hub
+account or model.
+
+```sh
+v=examples/pack-invoice-reconciliation/verification
+npm exec --yes --package=@knolo/cli@6.2.11 -- knolo receipt verify "$v/split.receipt.json" --pack "$v/skills.v5"
+npm exec --yes --package=@knolo/cli@6.2.11 -- knolo receipt cite "$v/split.receipt.json" --pack "$v/skills.v5"
+```
+
+Compare the two results with [split.verify.json](verification/split.verify.json)
+and [split.cite.json](verification/split.cite.json). Use the committed receipt
+unchanged to reproduce the published citation.
+
 ## Build and replay offline
 
 From the repository root with its locked dependencies installed (Node 24):
@@ -38,14 +55,6 @@ the sole argument. The committed [verification files](verification/) show
 `ok: true`, `record-and-replay`, and `redactedCaller: true` for all three cases.
 A fresh run reproduces the image digest and state root, but receipt IDs and
 bundle digests vary because they describe each actual run.
-
-For example, replay the committed split-payment bundle:
-
-```sh
-v=examples/pack-invoice-reconciliation/verification
-node packages/cli/bin/knolo.mjs receipt verify "$v/split.receipt.json" --pack "$v/skills.v5"
-node packages/cli/bin/knolo.mjs receipt cite "$v/split.receipt.json" --pack "$v/skills.v5"
-```
 
 A receipt establishes what was retrieved from this pinned example. It does
 not prove a real invoice was paid, certify the arithmetic of an outside
