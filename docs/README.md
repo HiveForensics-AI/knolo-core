@@ -144,6 +144,8 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.4` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
+- [Strands Agents](integrations/strands.md) — search with filtered MCP tools
+  and replay a caller-redacted receipt in a separate directory.
 - [smolagents](integrations/smolagents.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.4` over stdio through `ToolCollection.from_mcp`.
   Knolo does not call a model. A search returns a query receipt. `SATISFIED`

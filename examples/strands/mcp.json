@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "knolo": {
+      "command": "npx",
+      "args": ["-y", "@knolo/mcp@0.2.4", "--config", "${KNOLO_MCP_CONFIG}"],
+      "prefix": "policy",
+      "tool_filters": {
+        "allowed": ["^knolo_search$", "^knolo_get$"]
+      }
+    }
+  }
+}
