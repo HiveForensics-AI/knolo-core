@@ -4,7 +4,13 @@
  * SATISFIED is not a truth verdict. This runner never claims a proposition is proven.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -373,16 +379,23 @@ function diffAgainstBase(file, ref) {
   if (!gitObjectExists(spec)) {
     return diffChange(file, 'Pack is not present at diff-base.');
   }
-  const shown = spawnSync('git', ['show', spec], {
-    cwd: workspace,
-    encoding: 'buffer',
-  });
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-'));
+  const baseFile = path.join(dir, 'base.knolo');
+  // Stream the committed bytes straight to the file. A piped stdout is
+  // capped by spawnSync maxBuffer (1 MiB), which real packs exceed.
+  const fd = openSync(baseFile, 'w');
+  let shown;
+  try {
+    shown = spawnSync('git', ['show', spec], {
+      cwd: workspace,
+      stdio: ['ignore', fd, 'ignore'],
+    });
+  } finally {
+    closeSync(fd);
+  }
   if (shown.status !== 0) {
     return failed(file, 'pack diff', new Error('diff-base could not be read.'));
   }
-  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-'));
-  const baseFile = path.join(dir, 'base.knolo');
-  writeFileSync(baseFile, shown.stdout);
   return check(
     'pack diff',
     file,

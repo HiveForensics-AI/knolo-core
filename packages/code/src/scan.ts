@@ -52,7 +52,8 @@ export function typescriptChunkerId(): string {
 
 export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   const resolved = path.resolve(root);
-  const files = await collectFiles(resolved);
+  const realRoot = await realpath(resolved);
+  const files = await collectFiles(resolved, realRoot);
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
@@ -95,15 +96,16 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   return chunks;
 }
 
-async function collectFiles(root: string): Promise<string[]> {
+async function collectFiles(root: string, realRoot: string): Promise<string[]> {
   const found: string[] = [];
-  await walk(root, root, found);
+  await walk(root, realRoot, root, found);
   found.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   return found;
 }
 
 async function walk(
   root: string,
+  realRoot: string,
   directory: string,
   found: string[]
 ): Promise<void> {
@@ -114,9 +116,17 @@ async function walk(
   for (const entry of entries) {
     const full = path.join(directory, entry.name);
     if (entry.isSymbolicLink()) {
-      const target = await realpath(full);
-      const relative = path.relative(root, target);
-      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      let target: string;
+      try {
+        target = await realpath(full);
+      } catch {
+        throw new CodeImageError(
+          'CODE_PATH_ESCAPE',
+          `${toPosix(path.relative(root, full))} is a broken symlink.`
+        );
+      }
+      const relative = path.relative(realRoot, target);
+      if (escapesRoot(relative)) {
         throw new CodeImageError(
           'CODE_PATH_ESCAPE',
           `${toPosix(path.relative(root, full))} points outside the root.`
@@ -128,13 +138,13 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
-      await walk(root, full, found);
+      await walk(root, realRoot, full, found);
       continue;
     }
     if (!entry.isFile()) continue;
     if (!isSourceFile(entry.name)) continue;
     const relative = path.relative(root, full);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    if (escapesRoot(relative)) {
       throw new CodeImageError(
         'CODE_PATH_ESCAPE',
         `${entry.name} points outside the root.`
@@ -142,6 +152,14 @@ async function walk(
     }
     found.push(full);
   }
+}
+
+function escapesRoot(relative: string): boolean {
+  return (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  );
 }
 
 function isSourceFile(name: string): boolean {
@@ -317,8 +335,8 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     ) {
       classIndents.pop();
     }
-    const matched = /^( *)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
-    const classMatched = /^( *)class\s+([A-Za-z_]\w*)\b/u.exec(line);
+    const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
+    const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);
     const found = classMatched ?? matched;
     if (!found) {
       index += 1;
@@ -370,6 +388,7 @@ function pythonBlockEnd(
   indent: number
 ): number {
   let cursor = header + 1;
+  let last = header + 1;
   while (cursor < lines.length) {
     const line = lines[cursor] ?? '';
     if (line.trim() === '') {
@@ -378,8 +397,9 @@ function pythonBlockEnd(
     }
     if (leadingSpaces(line) <= indent) break;
     cursor += 1;
+    last = cursor;
   }
-  return cursor;
+  return last;
 }
 
 function structureChunk(
@@ -486,7 +506,12 @@ function assertPortablePath(filePath: string): void {
 }
 
 function leadingSpaces(line: string): number {
-  return /^ */u.exec(line)?.[0].length ?? 0;
+  // Python expands a tab to the next multiple of 8 columns.
+  let width = 0;
+  for (const char of /^[ \t]*/u.exec(line)?.[0] ?? '') {
+    width = char === '\t' ? width + 8 - (width % 8) : width + 1;
+  }
+  return width;
 }
 
 function trimTrailing(text: string): string {

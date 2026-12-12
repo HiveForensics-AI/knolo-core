@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  checkpointKnowledgeRunV1,
   createKnowledgeImageV5,
   createKnowledgeRunV1,
   executeKnowledgeAgentRunV1,
+  resumeKnowledgeRunV1,
+  startKnowledgeRunV1,
   verifyKnowledgeRunV1,
 } from '../dist/index.js';
 import { DurableKnowledgeRunStoreV5 } from '../dist/node.js';
@@ -84,4 +87,54 @@ test('V5 agent runtime persists through the Node durable run store', async () =>
     assert.equal(store.snapshot().status, 'completed');
     store.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('V5 agent runtime verifies running runs before executing steps or tools and isolates checkpoint state', async () => {
+  const started = startKnowledgeRunV1(run(), 2);
+  let stepCalled = false;
+  let toolCalled = false;
+  const tamperedRunning = {
+    ...started,
+    runRoot: `sha256-${'0'.repeat(64)}`,
+    checkpoint: {
+      sequence: 1,
+      stateRoot: `sha256-${'0'.repeat(64)}`,
+      state: { injected: true },
+    },
+  };
+  await assert.rejects(
+    () => executeKnowledgeAgentRunV1({
+      run: tamperedRunning,
+      input: { task: 'lookup' },
+      now: () => 5,
+      executeStep: () => {
+        stepCalled = true;
+        return { kind: 'tool', call: { type: 'tool_call', callId: 'call-1', tool: 'search', args: {} } };
+      },
+      executeTool: (call) => {
+        toolCalled = true;
+        return { type: 'tool_result', callId: call.callId, tool: call.tool, ok: true };
+      },
+    }),
+    /checkpoint|root|malformed/i,
+  );
+  assert.equal(stepCalled, false);
+  assert.equal(toolCalled, false);
+
+  // Resuming a valid running run with an existing checkpoint isolates in-place step state mutations from run.checkpoint.state.
+  const paused = checkpointKnowledgeRunV1(started, { nested: { count: 1 } }, 3);
+  const running = resumeKnowledgeRunV1(paused, 4);
+  const finished = await executeKnowledgeAgentRunV1({
+    run: running,
+    input: { task: 'lookup' },
+    now: () => 5,
+    executeStep: ({ state }) => {
+      state.nested.count = 2;
+      return { kind: 'complete', result: { count: state.nested.count } };
+    },
+  });
+  assert.equal(finished.status, 'completed');
+  verifyKnowledgeRunV1(finished.run);
+  assert.equal(finished.run.checkpoint.state.nested.count, 1);
+  assert.equal(finished.run.events.at(-1).payload.count, 2);
 });

@@ -118,16 +118,15 @@ function latestFromBody(name, body) {
 
 export function classifyPin(pinned, latest) {
   if (latest.yanked) return 'yanked';
-  if (pinned.version === latest.version && pinned.sha256 === latest.sha256)
-    return 'current';
-  if (pinned.version === latest.version) return 'pin-mismatch';
-  const pinVersion = parseDottedVersion(pinned.version);
-  const latestVersion = parseDottedVersion(latest.version);
-  if (!pinVersion || !latestVersion) return 'uncomparable';
-  const order = compareDottedVersion(pinVersion, latestVersion);
-  if (order < 0) return 'newer';
-  if (order > 0) return 'ahead';
-  return 'current';
+  if (pinned.version !== latest.version) {
+    const pinVersion = parseDottedVersion(pinned.version);
+    const latestVersion = parseDottedVersion(latest.version);
+    if (!pinVersion || !latestVersion) return 'uncomparable';
+    const order = compareDottedVersion(pinVersion, latestVersion);
+    if (order < 0) return 'newer';
+    if (order > 0) return 'ahead';
+  }
+  return pinned.sha256 === latest.sha256 ? 'current' : 'pin-mismatch';
 }
 
 function parseDottedVersion(value) {

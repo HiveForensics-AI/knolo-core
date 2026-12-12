@@ -470,3 +470,11 @@ test('model proposals stay proposed, grounded, and free of invented authority', 
   const applied = applyProducerDecisions(ran.run, { format: 'ceg-decisions-1', decisions: [] });
   assert.equal(applied.source.relations.length, 0);
 });
+
+test('the authoring entry point exports openEvidenceCatalog for model proposals', () => {
+  assert.equal(typeof authoring.openEvidenceCatalog, 'function');
+  const image = imageFrom('catalog-export', [{ source: 'terms.md', text: 'The agreement may terminate after notice.' }]);
+  const opened = authoring.openEvidenceCatalog(image.bytes);
+  assert.equal(opened.ok, true);
+  assert.equal(opened.catalog.objects.length, 1);
+});

@@ -6,9 +6,11 @@ import {
   knowledgeRunInputRootV1,
   resumeKnowledgeRunV1,
   startKnowledgeRunV1,
+  verifyKnowledgeRunV1,
   type KnowledgeRunStateV1,
   type KnowledgeRunV1,
 } from './knowledge_run_v5.js';
+import type { CborValue } from './knowledge_image_v5.js';
 import { isToolCallV1, isToolResultV1, type ToolCallV1, type ToolResultV1 } from './tools.js';
 
 export type KnowledgeAgentStepV1 =
@@ -44,6 +46,7 @@ export type KnowledgeAgentExecutionResultV1 = {
 
 export async function executeKnowledgeAgentRunV1(options: KnowledgeAgentExecutionOptionsV1): Promise<KnowledgeAgentExecutionResultV1> {
   if (!options || typeof options.executeStep !== 'function') throw new Error('V5 agent execution requires an executeStep function.');
+  verifyKnowledgeRunV1(options.run);
   if (knowledgeRunInputRootV1(options.input) !== options.run.inputRoot) throw new Error('V5 agent input does not match the durable run input root.');
   const maxSteps = options.maxSteps ?? 64;
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || maxSteps > 1000) throw new Error('V5 agent execution maxSteps must be between 1 and 1000.');
@@ -53,7 +56,7 @@ export async function executeKnowledgeAgentRunV1(options: KnowledgeAgentExecutio
   else if (run.status === 'paused') run = await save(options, resumeKnowledgeRunV1(run, timestamp(now)));
   else if (run.status !== 'running') throw new Error(`V5 agent execution cannot resume a ${run.status} run.`);
 
-  let state = run.checkpoint?.state ?? {};
+  let state: KnowledgeRunStateV1 = run.checkpoint ? cloneStateValue(run.checkpoint.state) as KnowledgeRunStateV1 : {};
   let lastToolResult: ToolResultV1 | undefined;
   const toolCalls: ToolCallV1[] = [];
   const toolResults: ToolResultV1[] = [];
@@ -93,4 +96,5 @@ export async function executeKnowledgeAgentRunV1(options: KnowledgeAgentExecutio
 }
 
 async function save(options: KnowledgeAgentExecutionOptionsV1, run: KnowledgeRunV1): Promise<KnowledgeRunV1> { if (options.persist) await options.persist(run); return run; }
-function timestamp(now: () => number): number { const value = now(); if (!Number.isSafeInteger(value) || value < 0) throw new Error('V5 agent execution clock must return a non-negative safe integer.'); return value; }
+function timestamp(now: () => number): number { const value = now(); if (!Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) throw new Error('V5 agent execution clock must return a non-negative safe integer.'); return value; }
+function cloneStateValue(value: CborValue): CborValue { if (value instanceof Uint8Array) return Uint8Array.from(value); if (Array.isArray(value)) return value.map((item) => cloneStateValue(item)); if (value && typeof value === 'object') { const out: Record<string, CborValue> = {}; for (const [key, item] of Object.entries(value)) { Object.defineProperty(out, key, { value: cloneStateValue(item), enumerable: true, writable: true, configurable: true }); } return out; } return value; }

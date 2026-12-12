@@ -69,7 +69,9 @@ export async function loadBoxConfig(
   if (!configPath) return base;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(configPath, 'utf8'));
+    parsed = JSON.parse(
+      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
+    );
   } catch {
     throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
   }
@@ -77,7 +79,12 @@ export async function loadBoxConfig(
     throw new BoxError('BOX_CONFIG', 'Box config must be a JSON object.');
   }
   const record = parsed as Record<string, unknown>;
+  // Relative paths in the file are relative to the file, not to the shell
+  // that runs the command. The MCP autoRebuild hook and a background watch
+  // start from another working directory with the same --config path.
+  const configDir = path.dirname(path.resolve(configPath));
   const grokHome = path.resolve(
+    configDir,
     expandPath(
       typeof record.grokHome === 'string' ? record.grokHome : base.grokHome,
       home,
@@ -99,11 +106,14 @@ export async function loadBoxConfig(
     const incoming = record.scopes as Record<string, unknown>;
     for (const name of SCOPE_NAMES) {
       if (incoming[name] === undefined) continue;
-      scopes[name] = { roots: rootList(incoming[name], home, grokHome) };
+      scopes[name] = {
+        roots: rootList(incoming[name], home, grokHome, configDir),
+      };
     }
   }
   return {
     output: path.resolve(
+      configDir,
       expandPath(
         typeof record.output === 'string' ? record.output : base.output,
         home,
@@ -204,7 +214,12 @@ function agentList(value: unknown): string[] {
   return [...new Set(agents)];
 }
 
-function rootList(value: unknown, home: string, grokHome: string): string[] {
+function rootList(
+  value: unknown,
+  home: string,
+  grokHome: string,
+  configDir: string
+): string[] {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new BoxError('BOX_CONFIG', 'Each scope must be an object.');
   }
@@ -216,7 +231,7 @@ function rootList(value: unknown, home: string, grokHome: string): string[] {
     if (typeof item !== 'string' || item.length === 0) {
       throw new BoxError('BOX_CONFIG', 'Scope roots must be paths.');
     }
-    return path.resolve(expandPath(item, home, grokHome));
+    return path.resolve(configDir, expandPath(item, home, grokHome));
   });
 }
 

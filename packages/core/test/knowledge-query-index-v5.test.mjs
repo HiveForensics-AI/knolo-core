@@ -40,3 +40,19 @@ test('V5 query index rejects stale, corrupted, and malformed indexes', () => {
   assert.throws(() => verifyKnowledgeQueryIndexV5(current, tampered), /sorted|root|contents/i);
   assert.throws(() => queryKnowledgeImageV5(current, parseKnowledgeQueryV5('FROM source LIMIT 1'), tampered), /sorted|root|contents/i);
 });
+
+test('V5 query index keeps integer metadata matches found by a full scan', () => {
+  const current = image();
+  const index = createKnowledgeQueryIndexV5(current);
+  for (const expression of [
+    'FROM * WHERE meta.rank = 1',
+    'FROM chunk WHERE meta.rank = 2',
+    'FROM * WHERE meta.owner = "team a" AND meta.rank = 3',
+  ]) {
+    const scanned = queryKnowledgeImageV5(current, expression);
+    const indexed = queryKnowledgeImageV5(current, expression, index);
+    assert.equal(scanned.hits.length, 1, expression);
+    assert.deepEqual(indexed.hits, scanned.hits, expression);
+    assert.equal(indexed.resultRoot, scanned.resultRoot, expression);
+  }
+});

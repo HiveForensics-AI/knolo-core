@@ -64,6 +64,31 @@ test('KnoLoRetriever loads V4 packs from local paths and URLs', async (t) => {
   }
 });
 
+for (const option of ['packPath', 'imagePath']) {
+  test(`KnoLoRetriever retries a failed ${option} load and caches success`, async (t) => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'knolo-langchain-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const file = path.join(dir, option);
+    const retriever = new KnoLoRetriever({ [option]: file });
+    const search = () => retriever.getRelevantDocuments('refund');
+    await assert.rejects(search, { code: 'ENOENT', path: file });
+
+    const text = 'The refund window is 30 days.';
+    const chunk = { kind: 'chunk', bytes: Buffer.from(text), meta: {} };
+    const bytes =
+      option === 'packPath'
+        ? await buildPack([{ id: 'policy', text }], { format: 4 })
+        : createKnowledgeImageV5({ objects: [chunk] }).bytes;
+    await writeFile(file, bytes);
+    const results = await search();
+    assert.equal(results.length, 1);
+    assert.equal(results[0].pageContent, text);
+
+    await rm(file);
+    assert.deepEqual(await search(), results);
+  });
+}
+
 test('KnoLoRetriever propagates missing and invalid pack file errors', async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), 'knolo-langchain-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

@@ -115,15 +115,18 @@ export function verifyKnowledgeAuthorityEnvelopeV5(
   validateAuthorityEnvelope(envelope, options.now);
   verifyKnowledgeAuthorizationResultV5(image, queryResult, policy, authorization);
   if (authorization.stateRoot !== image.stateRoot || envelope.authorizationRoot !== authorization.authorizationRoot) throw new Error('V5 authority authorization root mismatch.');
-  if (envelope.keyringRoot !== undefined && options.expectedKeyringRoot !== envelope.keyringRoot) throw new Error('V5 authority keyring root mismatch.');
+  if (envelope.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 authority keyring root mismatch.');
   if (envelope.subject !== authorization.principal) throw new Error('V5 authority subject does not match the authorization principal.');
   const maxDepth = options.maxDelegationDepth ?? MAX_DELEGATION_DEPTH;
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > MAX_DELEGATION_DEPTH || envelope.delegations.length > maxDepth) throw new Error('V5 authority delegation depth exceeds the limit.');
 
+  for (let index = 0; index < envelope.delegations.length; index += 1) {
+    validateDelegation(envelope.delegations[index], options.now, authorization.action);
+  }
   verifyPrincipalSignature(envelope.issuer, envelope.algorithm, envelope.keyId, authorityEnvelopePayloadV1(envelope), envelope.signature, options);
   let previous = envelope.issuer;
-  for (const delegation of envelope.delegations) {
-    validateDelegation(delegation, options.now, authorization.action);
+  for (let index = 0; index < envelope.delegations.length; index += 1) {
+    const delegation = envelope.delegations[index];
     if (delegation.delegator !== previous) throw new Error('V5 delegation chain is discontinuous.');
     verifyPrincipalSignature(delegation.delegator, delegation.algorithm, delegation.keyId, delegationPayloadV1(delegation), delegation.signature, options);
     previous = delegation.delegatee;
@@ -144,14 +147,17 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   validateAuthorityEnvelope(envelope, options.now);
   verifyKnowledgeAuthorizationResultV5(image, queryResult, policy, authorization);
   if (authorization.stateRoot !== image.stateRoot || envelope.authorizationRoot !== authorization.authorizationRoot) throw new Error('V5 authority authorization root mismatch.');
-  if (envelope.keyringRoot !== undefined && options.expectedKeyringRoot !== envelope.keyringRoot) throw new Error('V5 authority keyring root mismatch.');
+  if (envelope.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 authority keyring root mismatch.');
   if (envelope.subject !== authorization.principal) throw new Error('V5 authority subject does not match the authorization principal.');
   const maxDepth = options.maxDelegationDepth ?? MAX_DELEGATION_DEPTH;
   if (!Number.isInteger(maxDepth) || maxDepth < 0 || maxDepth > MAX_DELEGATION_DEPTH || envelope.delegations.length > maxDepth) throw new Error('V5 authority delegation depth exceeds the limit.');
+  for (let index = 0; index < envelope.delegations.length; index += 1) {
+    validateDelegation(envelope.delegations[index], options.now, authorization.action);
+  }
   await verifyPrincipalSignatureAsync(envelope.issuer, envelope.algorithm, envelope.keyId, authorityEnvelopePayloadV1(envelope), envelope.signature, options);
   let previous = envelope.issuer;
-  for (const delegation of envelope.delegations) {
-    validateDelegation(delegation, options.now, authorization.action);
+  for (let index = 0; index < envelope.delegations.length; index += 1) {
+    const delegation = envelope.delegations[index];
     if (delegation.delegator !== previous) throw new Error('V5 delegation chain is discontinuous.');
     await verifyPrincipalSignatureAsync(delegation.delegator, delegation.algorithm, delegation.keyId, delegationPayloadV1(delegation), delegation.signature, options);
     previous = delegation.delegatee;
@@ -161,13 +167,13 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
 }
 
 function validateAuthorityEnvelope(envelope: KnowledgeAuthorityEnvelopeV1, now: number): void {
-  if (envelope.version !== 1 || !envelope.issuer || !envelope.subject || !envelope.algorithm || (envelope.keyId !== undefined && !envelope.keyId) || (envelope.keyringRoot !== undefined && !envelope.keyringRoot) || !(envelope.signature instanceof Uint8Array)) throw new Error('Malformed V5 authority envelope.');
+  if (!envelope || typeof envelope !== 'object' || envelope.version !== 1 || typeof envelope.issuer !== 'string' || !envelope.issuer || typeof envelope.subject !== 'string' || !envelope.subject || typeof envelope.algorithm !== 'string' || !envelope.algorithm || (envelope.keyId !== undefined && (typeof envelope.keyId !== 'string' || !envelope.keyId)) || (envelope.keyringRoot !== undefined && (typeof envelope.keyringRoot !== 'string' || !envelope.keyringRoot)) || !Array.isArray(envelope.delegations) || !(envelope.signature instanceof Uint8Array) || envelope.signature.length === 0) throw new Error('Malformed V5 authority envelope.');
   if (envelope.keyringRoot !== undefined) digestBytes(envelope.keyringRoot);
   if (!Number.isSafeInteger(now) || !Number.isSafeInteger(envelope.issuedAt) || !Number.isSafeInteger(envelope.expiresAt) || envelope.issuedAt > now || now >= envelope.expiresAt) throw new Error('V5 authority envelope is outside its validity window.');
 }
 
 function validateDelegation(delegation: KnowledgeDelegationV1, now: number, action: KnowledgePolicyActionV1): void {
-  if (delegation.version !== 1 || !delegation.delegator || !delegation.delegatee || !delegation.algorithm || (delegation.keyId !== undefined && !delegation.keyId) || !(delegation.signature instanceof Uint8Array)) throw new Error('Malformed V5 delegation.');
+  if (!delegation || typeof delegation !== 'object' || delegation.version !== 1 || typeof delegation.delegator !== 'string' || !delegation.delegator || typeof delegation.delegatee !== 'string' || !delegation.delegatee || typeof delegation.algorithm !== 'string' || !delegation.algorithm || (delegation.keyId !== undefined && (typeof delegation.keyId !== 'string' || !delegation.keyId)) || !(delegation.signature instanceof Uint8Array) || delegation.signature.length === 0) throw new Error('Malformed V5 delegation.');
   if (delegation.action !== action || !Number.isSafeInteger(delegation.issuedAt) || !Number.isSafeInteger(delegation.expiresAt) || delegation.issuedAt > now || now >= delegation.expiresAt) throw new Error('V5 delegation is invalid for this action or time.');
 }
 

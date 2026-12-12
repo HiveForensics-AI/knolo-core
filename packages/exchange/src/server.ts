@@ -129,21 +129,26 @@ async function handle(
     return;
   }
   if (request.method === 'GET' && offerMatch) {
-    sendBytes(
-      response,
-      200,
-      'application/cbor',
-      await readOfferFile(config.storePath, offerMatch[1])
+    const { bytes } = await loadVerifiedStoredOffer(
+      config,
+      identity,
+      offerMatch[1],
+      now()
     );
+    sendBytes(response, 200, 'application/cbor', bytes);
     return;
   }
   if (request.method === 'POST' && decisionMatch) {
-    const offer = decodeKnowledgeExchangeOfferV1(
-      await readOfferFile(config.storePath, decisionMatch[1])
+    const currentNow = now();
+    const { offer } = await loadVerifiedStoredOffer(
+      config,
+      identity,
+      decisionMatch[1],
+      currentNow
     );
     const body = await readBody(request, 1024 * 1024);
     const decision = decodeKnowledgeExchangeDecisionV1(body);
-    await verifyDecision(identity, offer, decision, now());
+    await verifyDecision(identity, offer, decision, currentNow);
     if (decision.offerId !== offer.offerId)
       throw new HttpFailure(
         400,
@@ -194,10 +199,14 @@ async function sendBlob(
   const decision = decodeKnowledgeExchangeDecisionV1(
     new Uint8Array(decisionBytes)
   );
-  const offer = decodeKnowledgeExchangeOfferV1(
-    await readOfferFile(config.storePath, decision.offerId)
+  const currentNow = now();
+  const { offer } = await loadVerifiedStoredOffer(
+    config,
+    identity,
+    decision.offerId,
+    currentNow
   );
-  await verifyDecision(identity, offer, decision, now());
+  await verifyDecision(identity, offer, decision, currentNow);
   if (decision.decision !== 'accept')
     throw new HttpFailure(
       403,
@@ -234,13 +243,47 @@ async function sendBlob(
   const truncated = truncateAfter !== undefined && slice.length > truncateAfter;
   const payload = truncated ? slice.subarray(0, truncateAfter) : slice;
   if (full && !truncated) {
-    await writeSenderReceipt(config, identity, homeDir, now, offer, decision);
+    await writeSenderReceipt(
+      config,
+      identity,
+      homeDir,
+      () => currentNow,
+      offer,
+      decision
+    );
   }
   response.writeHead(
     full && !truncated ? 200 : 206,
     contentHeaders(full && !truncated, bytes.length, range, payload.length)
   );
   response.end(Buffer.from(payload));
+}
+
+async function loadVerifiedStoredOffer(
+  config: ExchangeConfig,
+  identity: ExchangeIdentity,
+  expectedOfferId: string,
+  currentNow: number
+): Promise<{ offer: KnowledgeExchangeOfferV1; bytes: Uint8Array }> {
+  const bytes = await readOfferFile(config.storePath, expectedOfferId);
+  const offer = decodeKnowledgeExchangeOfferV1(bytes);
+  if (offer.offerId !== expectedOfferId) {
+    throw new HttpFailure(400, 'V5 exchange offer ID mismatch.', 'binding');
+  }
+  await verifyKnowledgeExchangeOfferWithEd25519(
+    offer,
+    identity.keyring,
+    currentNow,
+    globalThis.crypto
+  );
+  if (offer.sender !== config.identity.principal) {
+    throw new HttpFailure(
+      403,
+      'V5 exchange offer sender is not this host.',
+      'unauthorized-recipient'
+    );
+  }
+  return { offer, bytes };
 }
 
 async function verifyDecision(
@@ -259,6 +302,13 @@ async function verifyDecision(
     );
   } catch (error) {
     throw mapCoreError(error);
+  }
+  if (decision.expiresAt > offer.expiresAt) {
+    throw new HttpFailure(
+      400,
+      'V5 exchange decision expires after the offer.',
+      'binding'
+    );
   }
 }
 
