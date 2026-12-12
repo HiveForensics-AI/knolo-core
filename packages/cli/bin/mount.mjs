@@ -1,15 +1,18 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   access,
   mkdir,
   readFile,
   rename,
-  stat,
   unlink,
   writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import {
+  BoundedFileReadError,
+  readBoundedRegularFile,
+} from './bounded-read.mjs';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -192,11 +195,34 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
   }
   const name = `${packMatch[1]}/${packMatch[2]}`;
   const version = packMatch[3];
-  const entry = lock.packs[name];
-  if (entry && String(entry.version) !== version) {
-    throw new Error(
-      `Lockfile pins ${name} at ${entry.version}. Nothing was written.`
-    );
+  const entry = Object.hasOwn(lock.packs, name) ? lock.packs[name] : undefined;
+  if (entry !== undefined) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(
+        `Lockfile entry for ${name} must be an object. Nothing was written.`
+      );
+    }
+    if (String(entry.version) !== version) {
+      throw new Error(
+        `Lockfile pins ${name} at ${entry.version}. Nothing was written.`
+      );
+    }
+    if (
+      entry.sha256 !== undefined &&
+      (typeof entry.sha256 !== 'string' || !SHA256_PATTERN.test(entry.sha256))
+    ) {
+      throw new Error(
+        `Lockfile entry for ${name} has an invalid sha256. Nothing was written.`
+      );
+    }
+    if (
+      entry.stateRoot !== undefined &&
+      (typeof entry.stateRoot !== 'string' || entry.stateRoot.length === 0)
+    ) {
+      throw new Error(
+        `Lockfile entry for ${name} has an invalid stateRoot. Nothing was written.`
+      );
+    }
   }
   if (flags.path) {
     if (!entry?.sha256) {
@@ -207,7 +233,7 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
     return {
       filePath: path.resolve(cwd, flags.path),
       sha256: entry.sha256,
-      stateRoot: typeof entry.stateRoot === 'string' ? entry.stateRoot : null,
+      stateRoot: entry.stateRoot ?? null,
       id: packMatch[2],
     };
   }
@@ -218,7 +244,7 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
       return {
         filePath: cached,
         sha256: entry.sha256,
-        stateRoot: typeof entry.stateRoot === 'string' ? entry.stateRoot : null,
+        stateRoot: entry.stateRoot ?? null,
         id: packMatch[2],
       };
     } catch (error) {
@@ -231,10 +257,19 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
       'knolo add did not return a pinned image. Nothing was written.'
     );
   }
+  if (
+    added.stateRoot !== undefined &&
+    added.stateRoot !== null &&
+    (typeof added.stateRoot !== 'string' || added.stateRoot.length === 0)
+  ) {
+    throw new Error(
+      'knolo add returned an invalid stateRoot. Nothing was written.'
+    );
+  }
   return {
     filePath: path.resolve(added.path),
     sha256: added.sha256,
-    stateRoot: typeof added.stateRoot === 'string' ? added.stateRoot : null,
+    stateRoot: added.stateRoot ?? null,
     id: packMatch[2],
   };
 }
@@ -242,8 +277,20 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
 function lockStateRoot(lock, sha256) {
   let found = null;
   for (const entry of Object.values(lock.packs)) {
-    if (entry?.sha256 !== sha256 || typeof entry.stateRoot !== 'string')
+    if (
+      !entry ||
+      typeof entry !== 'object' ||
+      Array.isArray(entry) ||
+      entry.sha256 !== sha256 ||
+      entry.stateRoot === undefined
+    ) {
       continue;
+    }
+    if (typeof entry.stateRoot !== 'string' || entry.stateRoot.length === 0) {
+      throw new Error(
+        'knolo.lock.json has an invalid stateRoot for this digest. Nothing was written.'
+      );
+    }
     if (found && found !== entry.stateRoot) {
       throw new Error(
         'knolo.lock.json has two state roots for this digest. Nothing was written.'
@@ -380,20 +427,19 @@ async function readPolicy(policyPath) {
 }
 
 async function readImage(filePath) {
-  let metadata;
+  const sizeMessage =
+    'Image must be a file no larger than 512 MB. Nothing was written.';
   try {
-    metadata = await stat(filePath);
+    return await readBoundedRegularFile(filePath, MAX_IMAGE_BYTES, {
+      notRegularFileMessage: sizeMessage,
+      tooLargeMessage: sizeMessage,
+    });
   } catch (error) {
+    if (error instanceof BoundedFileReadError) throw error;
     throw new Error(
       `Could not read image: ${messageOf(error)} Nothing was written.`
     );
   }
-  if (!metadata.isFile() || metadata.size > MAX_IMAGE_BYTES) {
-    throw new Error(
-      'Image must be a file no larger than 512 MB. Nothing was written.'
-    );
-  }
-  return new Uint8Array(await readFile(filePath));
 }
 
 async function assertPresent(filePath, missingMessage) {
@@ -442,13 +488,22 @@ async function readLock(cwd) {
   } catch {
     throw new Error('knolo.lock.json is invalid JSON. Nothing was written.');
   }
-  const packs =
-    value?.packs &&
-    typeof value.packs === 'object' &&
-    !Array.isArray(value.packs)
-      ? value.packs
-      : {};
-  return { packs };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(
+      'knolo.lock.json must be a JSON object. Nothing was written.'
+    );
+  }
+  if (
+    value.packs !== undefined &&
+    (value.packs === null ||
+      typeof value.packs !== 'object' ||
+      Array.isArray(value.packs))
+  ) {
+    throw new Error(
+      'knolo.lock.json.packs must be an object. Nothing was written.'
+    );
+  }
+  return { packs: value.packs ?? {} };
 }
 
 async function writeConfig(configPath, value) {
@@ -456,10 +511,11 @@ async function writeConfig(configPath, value) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const tempPath = path.join(
     directory,
-    `.${path.basename(configPath)}.${process.pid}.next`
+    `.${path.basename(configPath)}.${process.pid}.${randomUUID()}.next`
   );
   await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
     mode: 0o600,
+    flag: 'wx',
   });
   try {
     await rename(tempPath, configPath);

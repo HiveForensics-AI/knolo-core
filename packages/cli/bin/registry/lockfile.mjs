@@ -3,12 +3,16 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const LOCKFILE_NAME = 'knolo.lock.json';
+const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 
 export function lockfilePath(cwd = process.cwd()) {
   return path.resolve(cwd, LOCKFILE_NAME);
 }
 
 export function cachePath(homeDir, sha256) {
+  if (typeof sha256 !== 'string' || !SHA256_PATTERN.test(sha256)) {
+    throw new Error('Cache sha256 must be 64 lowercase hex characters.');
+  }
   return path.join(homeDir, '.knolo', 'cache', 'sha256', `${sha256}.knolo`);
 }
 

@@ -860,3 +860,215 @@ test('mount add still refuses default-allow policy when mcp:reader is explicitly
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('mount add rejects traversal sha256, non-string stateRoot, null packs, and inherited prototype pins', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const files = await writeImage(cwd, image);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const auditDir = path.join(home, 'audit');
+
+    // Place a valid image outside the cache dir and attempt path traversal via sha256.
+    const outsideTarget = path.join(home, '.knolo', 'escaped.knolo');
+    await mkdir(path.dirname(outsideTarget), { recursive: true });
+    await writeFile(outsideTarget, image.bytes);
+
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify({
+        packs: {
+          'acme/refunds': {
+            version: '1.0.0',
+            sha256: '../../escaped',
+            stateRoot: image.stateRoot,
+          },
+        },
+      })}\n`
+    );
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          'acme/refunds@1.0.0',
+          '--config',
+          configPath,
+          '--policy',
+          files.policyPath,
+          '--audit-dir',
+          auditDir,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+      ),
+      /invalid sha256/i
+    );
+    await assert.rejects(access(configPath));
+
+    // Non-string stateRoot in lockfile fails closed for both pack ref and digest lookup.
+    const cached = cachePath(home, files.digest);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify({
+        packs: {
+          'acme/refunds': {
+            version: '1.0.0',
+            sha256: files.digest,
+            stateRoot: 12345,
+          },
+        },
+      })}\n`
+    );
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          'acme/refunds@1.0.0',
+          '--config',
+          configPath,
+          '--policy',
+          files.policyPath,
+          '--audit-dir',
+          auditDir,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+      ),
+      /invalid stateRoot/i
+    );
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--config',
+          configPath,
+          '--policy',
+          files.policyPath,
+          '--audit-dir',
+          auditDir,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+      ),
+      /invalid stateRoot/i
+    );
+    await assert.rejects(access(configPath));
+
+    // Lockfile with `packs: null` fails closed instead of degrading to empty packs.
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify({ packs: null })}\n`
+    );
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          'acme/refunds@1.0.0',
+          '--config',
+          configPath,
+          '--policy',
+          files.policyPath,
+          '--audit-dir',
+          auditDir,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+      ),
+      /knolo\.lock\.json\.packs must be an object/i
+    );
+    await assert.rejects(access(configPath));
+
+    // Inherited Object.prototype keys must never spoof a lockfile pin.
+    const protoKey = 'acme/proto-mount-pin';
+    Object.defineProperty(Object.prototype, protoKey, {
+      value: {
+        version: '1.0.0',
+        sha256: files.digest,
+        stateRoot: image.stateRoot,
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      await writeFile(
+        path.join(cwd, 'knolo.lock.json'),
+        `${JSON.stringify({ packs: {} })}\n`
+      );
+      await assert.rejects(
+        runMountCli(
+          [
+            'add',
+            `${protoKey}@1.0.0`,
+            '--config',
+            configPath,
+            '--policy',
+            files.policyPath,
+            '--path',
+            cached,
+            '--audit-dir',
+            auditDir,
+          ],
+          { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+        ),
+        /is not in knolo\.lock\.json/i
+      );
+      await assert.rejects(access(configPath));
+    } finally {
+      delete Object.prototype[protoKey];
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('concurrent mount add calls in one process use unique temp files', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const files = await writeImage(cwd, image);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const auditDir = path.join(home, 'audit');
+    const results = await Promise.allSettled([
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--id',
+          'mount-a',
+          '--config',
+          configPath,
+          '--policy',
+          files.policyPath,
+          '--audit-dir',
+          auditDir,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+      ),
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--id',
+          'mount-b',
+          '--config',
+          configPath,
+          '--policy',
+          files.policyPath,
+          '--audit-dir',
+          auditDir,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+      ),
+    ]);
+    assert.ok(results.some((entry) => entry.status === 'fulfilled'));
+    const written = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.ok(Array.isArray(written.mounts) && written.mounts.length >= 1);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});

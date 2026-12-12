@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   LOCKFILE_NAME,
+  cachePath,
   readLockfile,
   validateLockfileUpdate,
 } from '../bin/registry/lockfile.mjs';
@@ -71,5 +72,24 @@ test('validateLockfileUpdate ignores inherited Object.prototype keys in packs', 
   } finally {
     delete Object.prototype[protoKey];
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('cachePath rejects path traversal and non-64-hex sha256 digests', () => {
+  const home = path.join(os.tmpdir(), 'knolo-cache-test');
+  for (const bad of [
+    '../../escape',
+    '../outside',
+    'A'.repeat(64),
+    'short',
+    '',
+    null,
+    undefined,
+  ]) {
+    assert.throws(
+      () => cachePath(home, bad),
+      /64 lowercase hex/i,
+      `expected cachePath to reject ${JSON.stringify(bad)}`
+    );
   }
 });

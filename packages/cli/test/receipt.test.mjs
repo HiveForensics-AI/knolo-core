@@ -16,6 +16,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  BoundedFileReadError,
+  readBoundedRegularFile,
+} from '../bin/bounded-read.mjs';
 import { runReceiptCli } from '../bin/receipt.mjs';
 import { cachePath } from '../bin/registry/lockfile.mjs';
 
@@ -1230,5 +1234,266 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify and cite fail closed on null packs, inherited prototype pins, non-string stateRoot, directories, and invalid UTF-8', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const digestHex = sha256(image.bytes);
+    const receipt = queryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    const cached = cachePath(home, digestHex);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--pack-ref',
+        'acme/refunds@1.0.0',
+        '--out',
+        'bundle.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+
+    // 1. Lockfile with `packs: null` fails closed.
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify({ packs: null })}\n`
+    );
+    await assert.rejects(
+      runReceiptCli(['verify', 'bundle.json', '--pack', 'acme/refunds@1.0.0'], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /knolo\.lock\.json\.packs must be an object/i
+    );
+
+    // 2. Non-string stateRoot in lockfile fails closed instead of skipping check.
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify({
+        packs: {
+          'acme/refunds': {
+            version: '1.0.0',
+            sha256: digestHex,
+            stateRoot: 12345,
+          },
+        },
+      })}\n`
+    );
+    await assert.rejects(
+      runReceiptCli(['verify', 'bundle.json', '--pack', 'acme/refunds@1.0.0'], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /invalid stateRoot/i
+    );
+    await assert.rejects(
+      runReceiptCli(['cite', 'bundle.json', '--pack', 'acme/refunds@1.0.0'], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /invalid stateRoot/i
+    );
+
+    // 3. Inherited Object.prototype pin is never accepted.
+    const protoKey = 'acme/proto-receipt-pin';
+    Object.defineProperty(Object.prototype, protoKey, {
+      value: {
+        version: '1.0.0',
+        sha256: digestHex,
+        stateRoot: image.stateRoot,
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      await writeFile(
+        path.join(cwd, 'knolo.lock.json'),
+        `${JSON.stringify({ packs: {} })}\n`
+      );
+      await assert.rejects(
+        runReceiptCli(
+          ['verify', 'bundle.json', '--pack', `${protoKey}@1.0.0`],
+          {
+            core,
+            cwd,
+            homeDir: home,
+            print: () => {},
+          }
+        ),
+        /is not in knolo\.lock\.json/i
+      );
+    } finally {
+      delete Object.prototype[protoKey];
+    }
+
+    // 4. Directory passed as --pack image path fails closed cleanly.
+    const imageDir = path.join(cwd, 'not-a-file');
+    await mkdir(imageDir);
+    await assert.rejects(
+      runReceiptCli(['verify', 'bundle.json', '--pack', imageDir], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /must be a file/i
+    );
+
+    // 5. Invalid UTF-8 bytes in bundle JSON fail closed in verify and cite.
+    const badUtf8Bundle = path.join(cwd, 'bad-utf8.json');
+    await writeFile(
+      badUtf8Bundle,
+      Buffer.concat([
+        Buffer.from('{"note":"'),
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('"}\n'),
+      ])
+    );
+    const localImage = path.join(cwd, 'refunds.v5');
+    await writeFile(localImage, image.bytes);
+    await assert.rejects(
+      runReceiptCli(['verify', badUtf8Bundle, '--pack', localImage], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /UTF-8/i
+    );
+    await assert.rejects(
+      runReceiptCli(['cite', badUtf8Bundle, '--pack', localImage], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /UTF-8/i
+    );
+
+    // 6. Directory passed as bundle path fails closed in verify and cite.
+    await assert.rejects(
+      runReceiptCli(['verify', imageDir, '--pack', localImage], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /must be a file no larger than/i
+    );
+    await assert.rejects(
+      runReceiptCli(['cite', imageDir, '--pack', localImage], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /must be a file no larger than/i
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('readBoundedRegularFile reads from one handle and stops at maxBytes + 1 even if the file grows after stat', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'knolo-cli-bounded-fd-'));
+  try {
+    const exactPath = path.join(root, 'exact.bin');
+    const exactPayload = Buffer.alloc(1024, 0x62);
+    await writeFile(exactPath, exactPayload);
+    const readExact = await readBoundedRegularFile(exactPath, 1024, {
+      notRegularFileMessage: 'not a file',
+      tooLargeMessage: 'too large',
+    });
+    assert.deepEqual(Buffer.from(readExact), exactPayload);
+
+    await assert.rejects(
+      readBoundedRegularFile(exactPath, 1023, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError && error.code === 'TOO_LARGE'
+    );
+
+    const maxBytes = 100 * 1024;
+    const totalStreamBytes = 512 * 1024;
+    let openCalls = 0;
+    let totalBytesRead = 0;
+    let closed = false;
+    await assert.rejects(
+      readBoundedRegularFile(path.join(root, 'growing.json'), maxBytes, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+        openFile: async () => {
+          openCalls += 1;
+          return {
+            async stat() {
+              return { isFile: () => true, size: 16n };
+            },
+            async read(buffer, offset, length) {
+              const remaining = totalStreamBytes - totalBytesRead;
+              const n = Math.min(length, remaining);
+              buffer.fill(0x78, offset, offset + n);
+              totalBytesRead += n;
+              return { bytesRead: n };
+            },
+            async close() {
+              closed = true;
+            },
+          };
+        },
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError && error.code === 'TOO_LARGE'
+    );
+    assert.equal(openCalls, 1);
+    assert.equal(closed, true);
+    assert.ok(
+      totalBytesRead <= maxBytes + 1,
+      `expected bounded read <= ${maxBytes + 1} bytes, got ${totalBytesRead}`
+    );
+
+    await assert.rejects(
+      readBoundedRegularFile(path.join(root, 'dir'), 1024, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+        openFile: async () => {
+          const err = new Error('EISDIR: illegal operation on a directory');
+          err.code = 'EISDIR';
+          throw err;
+        },
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError &&
+        error.code === 'NOT_REGULAR_FILE'
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
