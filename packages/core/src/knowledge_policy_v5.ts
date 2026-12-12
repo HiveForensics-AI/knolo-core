@@ -69,10 +69,69 @@ export function verifyKnowledgeAuthorizationResultV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   queryResult: KnowledgeQueryResultV1,
   policy: KnowledgePolicyV1,
-  result: KnowledgeAuthorizationResultV1,
+  result: KnowledgeAuthorizationResultV1
 ): void {
-  const expected = evaluateKnowledgeQueryPolicyV5(input, queryResult, policy, result.principal, result.action);
-  if (JSON.stringify(expected) !== JSON.stringify(result)) throw new Error('V5 authorization result root mismatch.');
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error('V5 authorization result root mismatch.');
+  }
+  const expected = evaluateKnowledgeQueryPolicyV5(
+    input,
+    queryResult,
+    policy,
+    result.principal,
+    result.action
+  );
+  if (!sameCanonicalAuthorizationV5(expected, result)) {
+    throw new Error('V5 authorization result root mismatch.');
+  }
+}
+
+export function sameCanonicalAuthorizationV5(
+  expected: KnowledgeAuthorizationResultV1,
+  actual: unknown
+): boolean {
+  try {
+    const left = canonicalCbor(stripUndefinedCbor(expected, new Set()));
+    const right = canonicalCbor(stripUndefinedCbor(actual, new Set()));
+    return (
+      left.length === right.length &&
+      left.every((byte, index) => byte === right[index])
+    );
+  } catch {
+    return false;
+  }
+}
+
+function stripUndefinedCbor(value: unknown, seen: Set<object>): CborValue {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) throw new Error('Cyclic authorization value.');
+    seen.add(value);
+    try {
+      return value.map((item) => stripUndefinedCbor(item, seen));
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (value && typeof value === 'object' && !(value instanceof Uint8Array)) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error('Non-plain authorization object.');
+    }
+    if (seen.has(value)) throw new Error('Cyclic authorization value.');
+    seen.add(value);
+    try {
+      const normalized: { [key: string]: CborValue } = {};
+      for (const [key, entry] of Object.entries(value)) {
+        if (entry !== undefined) {
+          normalized[key] = stripUndefinedCbor(entry, seen);
+        }
+      }
+      return normalized;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  return value as CborValue;
 }
 
 function authorizeHit(hit: KnowledgeQueryHitV1, policy: KnowledgePolicyV1, principal: string, action: KnowledgePolicyActionV1): boolean {
