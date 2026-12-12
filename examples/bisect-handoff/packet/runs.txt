@@ -1,0 +1,8 @@
+Print regression | runs
+The same two-page fixture rendered all 60 lines at base. On tip only
+59 lines were visible. An unbuildable revision gets no pass or fail vote.
+
+[
+  ["base", "pass"],
+  ["tip", "fail"]
+]
