@@ -562,18 +562,15 @@ function wholeWordCount(text: string, term: string): number {
   while (from <= haystack.length - needle.length) {
     const index = haystack.indexOf(needle, from);
     if (index < 0) break;
-    const before = index === 0 ? '' : (haystack[index - 1] ?? '');
+    // indexOf returns UTF-16 offsets. A neighboring letter can occupy two
+    // code units, so test only the code point touching each edge.
     const afterIndex = index + needle.length;
-    const after =
-      afterIndex >= haystack.length ? '' : (haystack[afterIndex] ?? '');
-    if (!isLetter(before) && !isLetter(after)) count += 1;
+    const before = haystack.slice(Math.max(0, index - 2), index);
+    const after = haystack.slice(afterIndex, afterIndex + 2);
+    if (!/\p{L}$/u.test(before) && !/^\p{L}/u.test(after)) count += 1;
     from = index + 1;
   }
   return count;
-}
-
-function isLetter(char: string): boolean {
-  return char !== '' && /\p{L}/u.test(char);
 }
 
 function resolveJoins(
