@@ -1043,3 +1043,76 @@ test('batch export (--all) enforces --out, --principal, and non-file target chec
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashing exact bytes', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image);
+    const digestHex = sha256(image.bytes);
+    const cached = cachePath(home, digestHex);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `\uFEFF${JSON.stringify({
+        packs: {
+          'hiveforensicsai/billing': {
+            version: '1.0.0',
+            sha256: digestHex,
+            stateRoot: image.stateRoot,
+          },
+        },
+      })}\n`
+    );
+    const bundle = {
+      version: 'knolo-receipt-bundle-v1',
+      type: 'openclaw-knolo-query-v1',
+      pack: {
+        byteSha256: digestHex,
+        stateRoot: image.stateRoot,
+        reference: 'hiveforensicsai/billing@1.0.0',
+      },
+      principal: 'box:reader',
+      policy,
+      redacted: null,
+      receipt,
+    };
+    const rawBundle = Buffer.from(
+      `\uFEFF${JSON.stringify(bundle, null, 2)}\n`,
+      'utf8'
+    );
+    const bundleFile = path.join(cwd, 'bom.receipt.json');
+    await writeFile(bundleFile, rawBundle);
+
+    const verified = await runReceiptCli(
+      ['verify', bundleFile, '--pack', 'hiveforensicsai/billing@1.0.0'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(verified.ok, true);
+
+    const cited = await runReceiptCli(
+      ['cite', bundleFile, '--pack', 'hiveforensicsai/billing@1.0.0'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(cited.bundleSha256, `sha256-${sha256(rawBundle)}`);
+    assert.equal(cited.pack.reference, 'hiveforensicsai/billing@1.0.0');
+
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          [
+            'cite',
+            path.join(cwd, 'missing.receipt.json'),
+            '--pack',
+            'hiveforensicsai/billing@1.0.0',
+          ],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /Receipt bundle was not found/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
