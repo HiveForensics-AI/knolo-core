@@ -1,0 +1,21 @@
+# Knolo MCP server for the OpenAI Codex CLI.
+#
+# Copy this table into ~/.codex/config.toml
+# (Windows: %USERPROFILE%\.codex\config.toml), or into .codex/config.toml in a
+# project Codex trusts. Codex starts the server over stdio. It does not listen
+# on a port and it does not read an API key.
+#
+# Replace /absolute/knolo-mcp.json with the absolute path of a Knolo MCP config
+# that points at a pinned local Knowledge Image. A missing, empty, or relative
+# path fails closed. On Windows, use a TOML literal string so backslashes stay
+# as typed: KNOLO_MCP_CONFIG = 'C:\Users\you\knolo\knolo-mcp.json'
+
+[mcp_servers.knolo]
+command = "npx"
+args = ["-y", "@knolo/mcp@0.2.4"]
+# The first npx run downloads the package. That can exceed the 10 second default.
+startup_timeout_sec = 60
+tool_timeout_sec = 60
+
+[mcp_servers.knolo.env]
+KNOLO_MCP_CONFIG = "/absolute/knolo-mcp.json"
