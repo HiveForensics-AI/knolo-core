@@ -1,10 +1,7 @@
 import { defineToolPlugin } from 'openclaw/plugin-sdk/tool-plugin';
 import { Type } from 'typebox';
-import {
-  KnoloOpenClawService,
-  type KnoloCaller,
-  type KnoloPluginConfig,
-} from './index.js';
+import { KnoloOpenClawService, type KnoloCaller } from './index.js';
+import { createServiceCache } from './service_cache.js';
 import {
   assertToolContextCurrent,
   callerFromToolContext,
@@ -12,7 +9,7 @@ import {
   type KnoloToolContext,
 } from './tool_context.js';
 
-const services = new Map<string, Promise<KnoloOpenClawService>>();
+const serviceFor = createServiceCache();
 
 export default defineToolPlugin({
   id: 'knolo',
@@ -153,17 +150,6 @@ export default defineToolPlugin({
     }),
   ],
 });
-
-function serviceFor(config: unknown): Promise<KnoloOpenClawService> {
-  const typed = config as KnoloPluginConfig;
-  const key = JSON.stringify(typed);
-  let service = services.get(key);
-  if (!service) {
-    service = KnoloOpenClawService.create(typed);
-    services.set(key, service);
-  }
-  return service;
-}
 
 function createAuthorizedTool({
   name,
