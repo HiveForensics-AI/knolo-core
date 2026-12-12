@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { buildPack, createKnowledgeImageV5 } from '../dist/index.js';
 import {
   assertCompositionRoot,
+  createBoundedExcerpt,
   createCompositionAttestation,
   createCompositionRecord,
   openComposedSession,
@@ -158,4 +159,115 @@ test('composition conformance stays locked', () => {
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.match(result.stdout, /composition-conformance-v1 16/);
+});
+
+test('composition verification rejects mismatched excerpt bindings and forged v4 packs', async () => {
+  const encoder = new TextEncoder();
+  const imgA = createKnowledgeImageV5({
+    actor: 'excerpt-parent-a',
+    sequence: 1,
+    objects: [{ kind: 'chunk', bytes: encoder.encode('alpha evidence'), meta: { source: 'a.txt' } }],
+  });
+  const imgB = createKnowledgeImageV5({
+    actor: 'excerpt-parent-b',
+    sequence: 1,
+    objects: [{ kind: 'chunk', bytes: encoder.encode('beta evidence'), meta: { source: 'b.txt' } }],
+  });
+  const excerptB = createBoundedExcerpt({
+    image: imgB.bytes,
+    objectIds: [imgB.objects[0].id],
+  });
+  const digestBoundB = { ...excerptB.excerpt, inclusion: 'digest-bound' };
+  const record = createCompositionRecord({
+    availability: 'material',
+    members: [
+      {
+        alias: 'ex',
+        kind: 'excerpt',
+        excerptRoot: excerptB.excerptRoot,
+        parentStateRoot: imgA.stateRoot,
+        parentObjectRoot: imgA.commit.objectRoot,
+        parentCommitDigest: imgA.commitDigest,
+        inclusion: 'included',
+      },
+    ],
+  }).record;
+
+  // Supplying a digest-bound excerpt from imgB against a record claiming an included excerpt from imgA must fail closed.
+  const wrongParent = verifyCompositionRecord(record, {
+    requireMaterial: true,
+    members: { ex: { excerpt: digestBoundB } },
+  });
+  assert.equal(wrongParent.ok, false);
+  assert.equal(wrongParent.code, 'EXCERPT_INCLUSION_MISMATCH');
+
+  // Matching parent bindings with inclusion='included' still fails closed when parentBytes is omitted.
+  const recordB = createCompositionRecord({
+    availability: 'material',
+    members: [
+      {
+        alias: 'ex',
+        kind: 'excerpt',
+        excerptRoot: excerptB.excerptRoot,
+        parentStateRoot: imgB.stateRoot,
+        parentObjectRoot: imgB.commit.objectRoot,
+        parentCommitDigest: imgB.commitDigest,
+        inclusion: 'included',
+      },
+    ],
+  }).record;
+  const missingParent = verifyCompositionRecord(recordB, {
+    requireMaterial: true,
+    members: { ex: { excerpt: excerptB.excerpt } },
+  });
+  assert.equal(missingParent.ok, false);
+  assert.equal(missingParent.code, 'EXCERPT_PARENT_MISSING');
+
+  const validExcerpt = verifyCompositionRecord(recordB, {
+    requireMaterial: true,
+    members: { ex: { excerpt: excerptB.excerpt, parentBytes: imgB.bytes } },
+  });
+  assert.equal(validExcerpt.ok, true);
+
+  // Forged V4 pack with arbitrary unverified digests in header must be rejected by createCompositionRecord and verifyCompositionRecord.
+  const manifestBytes = encoder.encode('{}');
+  const dirBytes = encoder.encode('[]');
+  const headerLen = 192 + manifestBytes.length + dirBytes.length;
+  const forged = new Uint8Array(headerLen + 16);
+  forged.set(encoder.encode('KNLOV4\0\0'), 0);
+  const dv = new DataView(forged.buffer);
+  dv.setUint16(8, 4, true);
+  dv.setUint16(10, 0, true);
+  dv.setUint32(12, headerLen, true);
+  dv.setUint32(16, 0, true);
+  dv.setUint32(20, manifestBytes.length, true);
+  dv.setUint32(24, dirBytes.length, true);
+  forged.set(encoder.encode(`sha256-${'a'.repeat(64)}`), 32);
+  forged.set(encoder.encode(`sha256-${'b'.repeat(64)}`), 112);
+  forged.set(manifestBytes, 192);
+  forged.set(dirBytes, 192 + manifestBytes.length);
+
+  assert.throws(
+    () =>
+      createCompositionRecord({
+        availability: 'material',
+        members: [{ alias: 'forged', kind: 'v4-pack', bytes: forged }],
+      }),
+    (error) => error.code === 'COMPOSITION_DIGEST_MISMATCH',
+  );
+
+  // Corrupted body bytes in a real V4 pack must also fail closed during verifyCompositionRecord.
+  const validPack = await buildPack([{ id: 'doc-1', text: 'verified v4 pack body' }]);
+  const packRecord = createCompositionRecord({
+    availability: 'material',
+    members: [{ alias: 'p', kind: 'v4-pack', bytes: validPack }],
+  }).record;
+  const corruptedPack = new Uint8Array(validPack);
+  corruptedPack[corruptedPack.length - 1] ^= 0xff;
+  const badV4 = verifyCompositionRecord(packRecord, {
+    requireMaterial: true,
+    members: { p: { bytes: corruptedPack } },
+  });
+  assert.equal(badV4.ok, false);
+  assert.equal(badV4.code, 'COMPOSITION_DIGEST_MISMATCH');
 });

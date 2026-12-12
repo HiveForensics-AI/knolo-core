@@ -1,4 +1,4 @@
-import { inspectPackV4 } from '../pack.v4.js';
+import { parsePackV4 } from '../pack.v4.js';
 import {
   mountKnowledgeImageV5,
   type CborValue,
@@ -30,7 +30,7 @@ import {
   validRelativePath,
 } from './codec.js';
 import { CompositionError } from './errors.js';
-import { verifyBoundedExcerpt } from './excerpt.js';
+import { parseExcerpt, verifyBoundedExcerpt } from './excerpt.js';
 
 export type MemberKind = (typeof MEMBER_KINDS)[number];
 export type Availability = 'material' | 'digest';
@@ -914,7 +914,19 @@ function checkMemberMaterial(
     return;
   }
   if ('excerpt' in material && member.kind === 'excerpt') {
-    const verdict = verifyBoundedExcerpt(material.excerpt, material.parentBytes ? { imageBytes: material.parentBytes } : {});
+    const parsedExcerpt = parseExcerpt(material.excerpt);
+    if (
+      parsedExcerpt.inclusion !== member.inclusion ||
+      parsedExcerpt.parent.stateRoot !== member.parentStateRoot ||
+      parsedExcerpt.parent.objectRoot !== member.parentObjectRoot ||
+      parsedExcerpt.parent.commitDigest !== member.parentCommitDigest
+    ) {
+      throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} excerpt does not match the record.`, member.alias);
+    }
+    if (member.inclusion === 'included' && !material.parentBytes) {
+      throw new CompositionError('EXCERPT_PARENT_MISSING', `${member.alias} inclusion requires the parent image.`, member.alias);
+    }
+    const verdict = verifyBoundedExcerpt(parsedExcerpt, material.parentBytes ? { imageBytes: material.parentBytes } : {});
     if (!verdict.ok) {
       throw new CompositionError(verdict.code, `${member.alias} excerpt did not verify.`, member.alias);
     }
@@ -1021,7 +1033,14 @@ function mountImage(bytes: Uint8Array, path: string): KnowledgeImageV5 {
 
 function inspectV4(bytes: Uint8Array, path: string): { packDigest: string; manifestDigest: string } {
   try {
-    return inspectPackV4(copyBuffer(bytes));
+    const pack = parsePackV4(copyBuffer(bytes));
+    if (!pack.meta.packDigest || !pack.meta.manifestDigest) {
+      throw new Error('V4 pack is missing verified digests.');
+    }
+    return {
+      packDigest: pack.meta.packDigest,
+      manifestDigest: pack.meta.manifestDigest,
+    };
   } catch (error) {
     throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', error instanceof Error ? error.message : String(error), path, error);
   }
