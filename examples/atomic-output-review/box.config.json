@@ -1,0 +1,21 @@
+{
+  "grokHome": ".",
+  "output": "./work/build",
+  "agents": ["reviewer"],
+  "agentId": "reviewer",
+  "autoRebuild": false,
+  "scopes": {
+    "files": {
+      "roots": ["./sources"]
+    },
+    "skills": {
+      "roots": []
+    },
+    "memory": {
+      "roots": []
+    },
+    "transcripts": {
+      "roots": []
+    }
+  }
+}
