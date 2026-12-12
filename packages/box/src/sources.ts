@@ -97,6 +97,20 @@ export function scopeMissingRoot(
   );
 }
 
+// True when no configured root exists. An empty scope with at least one
+// readable root records its fingerprint, so text added to that root later is
+// seen even while a sibling root is still missing.
+export function scopeRootsAllMissing(
+  roots: readonly string[],
+  corpus: ScopeCorpus
+): boolean {
+  return roots.every((root) =>
+    corpus.skipped.some(
+      (item) => item.reason === 'missing-root' && item.path === root
+    )
+  );
+}
+
 export function isUnreadableSource(error: unknown): boolean {
   if (error instanceof BoxError && error.code === 'BOX_SECRET') return true;
   const code =

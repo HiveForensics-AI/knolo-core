@@ -2145,6 +2145,54 @@ test('an unchanged empty scope is rebuilt once', async () => {
   }
 });
 
+test('an empty scope with one missing root rebuilds when the other root gains text', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const skills = path.join(grok, 'skills');
+    const bundled = path.join(grok, 'bundled', 'skills');
+    await mkdir(skills, { recursive: true });
+    const configPath = path.join(home, 'box.json');
+    const stored = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      autoRebuild: true,
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [skills, bundled] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    await writeFile(configPath, `${JSON.stringify(stored)}\n`);
+    const config = await loadBoxConfig(configPath, {}, home);
+    await buildBox(config, new Date('2026-11-04T04:00:00.000Z'));
+
+    const quiet = await boxStatus(config, new Date('2026-11-04T04:00:03.000Z'));
+    assert.equal(quiet.length, 0);
+    await assert.rejects(
+      readFile(path.join(config.output, 'auto-rebuild.json'), 'utf8'),
+      { code: 'ENOENT' }
+    );
+
+    const skill = path.join(skills, 'first', 'SKILL.md');
+    await mkdir(path.dirname(skill), { recursive: true });
+    await writeFile(skill, '# First\n\nFIRST_SKILL_PHRASE draft only.\n');
+    const filled = await boxStatus(
+      config,
+      new Date('2026-11-04T04:00:06.000Z')
+    );
+    assert.equal(filled.length, 1);
+    assert.equal(filled[0].id, 'skills');
+    assert.equal(filled[0].stale, false);
+    assert.equal(filled[0].lastAutoRebuild.ok, true);
+    assert.match(await indexedText(config.output), /FIRST_SKILL_PHRASE/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a failed publish leaves the previous image and pin', async () => {
   const home = await tempHome();
   try {
