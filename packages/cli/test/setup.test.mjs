@@ -140,7 +140,10 @@ exit 0
   assert.match(lines[1], /^build --config /);
   assert.doesNotMatch(result.stdout, /box-status/);
   const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
-  assert.match(result.stdout, new RegExp(`Config: ${escapeRegExp(configPath)}`));
+  assert.match(
+    result.stdout,
+    new RegExp(`Config: ${escapeRegExp(configPath)}`)
+  );
   assert.match(
     result.stdout,
     /First install: knolo skill install <publisher>\/<name>/
@@ -317,7 +320,11 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   assert.equal(config.autoRebuild, true);
   const hubStats = statSync(path.join(home, '.knolo', 'skills'));
   assert.ok(hubStats.isDirectory(), 'The hub skills root must be a directory.');
-  assert.notEqual(hubStats.ino, 0, 'File identity must be available for the hub root.');
+  assert.notEqual(
+    hubStats.ino,
+    0,
+    'File identity must be available for the hub root.'
+  );
   assert.ok(
     config.scopes.skills.roots.some((rootPath) => {
       try {
@@ -400,11 +407,14 @@ printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
 exit 0
 `
   );
-  const merged = runSetup(['--agent', 'grok-bot', '--root', path.join(root, 'agent-data')], {
-    PATH: bin,
-    HOME: home,
-    KNOLO_BOX_LOG: log,
-  });
+  const merged = runSetup(
+    ['--agent', 'grok-bot', '--root', path.join(root, 'agent-data')],
+    {
+      PATH: bin,
+      HOME: home,
+      KNOLO_BOX_LOG: log,
+    }
+  );
   assert.equal(merged.status, 0, merged.stderr);
   const calls = readFileSync(log, 'utf8');
   assert.match(calls, /init /);
@@ -454,10 +464,14 @@ test('setup errors stay on one line unless --debug is set', () => {
   assert.equal(plain.status, 1);
   assert.match(plain.stderr, /^knolo: Unknown argument for setup: --nope\n$/);
   assert.doesNotMatch(plain.stderr, /\bat /);
-  const debug = spawnSync(process.execPath, [cliPath, '--debug', 'setup', '--nope'], {
-    env: { PATH: '', HOME: home },
-    encoding: 'utf8',
-  });
+  const debug = spawnSync(
+    process.execPath,
+    [cliPath, '--debug', 'setup', '--nope'],
+    {
+      env: { PATH: '', HOME: home },
+      encoding: 'utf8',
+    }
+  );
   assert.equal(debug.status, 1);
   assert.match(debug.stderr, /\n {4}at /);
   rmSync(root, { recursive: true, force: true });
@@ -499,5 +513,38 @@ exit 0
   const lines = readFileSync(log, 'utf8').trim().split('\n');
   assert.match(lines[0], /^init /);
   assert.match(lines[1], /^build --config /);
+  rmSync(root, { recursive: true, force: true });
+});
+
+test('knolo setup preserves existing skill roots from a UTF-8 BOM-prefixed box.json', () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'knolo-setup-bom-'));
+  const home = path.join(root, 'home');
+  const boxDir = path.join(home, '.knolo', 'box');
+  const configPath = path.join(boxDir, 'box.json');
+  const bin = path.join(root, 'bin');
+  const log = path.join(root, 'box.log');
+  mkdirSync(boxDir, { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    configPath,
+    `\uFEFF${JSON.stringify({
+      scopes: { skills: { roots: ['~/custom-skills'] } },
+    })}\n`
+  );
+  writeBox(
+    bin,
+    `#!/bin/sh
+printf '%s\n' "$*" >> "$KNOLO_BOX_LOG"
+exit 0
+`
+  );
+  const res = runSetup(['--registry', 'https://hub.example.test'], {
+    PATH: [bin, process.env.PATH || ''].join(path.delimiter),
+    HOME: home,
+    KNOLO_BOX_LOG: log,
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const lines = readFileSync(log, 'utf8').trim().split('\n');
+  assert.match(lines[0], /--skills-root ~\/custom-skills/);
   rmSync(root, { recursive: true, force: true });
 });
