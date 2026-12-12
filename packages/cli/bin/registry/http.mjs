@@ -3,6 +3,11 @@ import {
   RegistryNetworkError,
   registryErrorMessage,
 } from './errors.mjs';
+import {
+  cancelResponseBody,
+  isDisallowedRemoteHost,
+  isRedirectResponse,
+} from './url-safety.mjs';
 
 export async function getJson(
   url,
@@ -22,24 +27,59 @@ export async function postJson(
 export async function putBytes(
   url,
   bytes,
-  { fetchImpl = globalThis.fetch, headers = {} } = {}
+  { fetchImpl = globalThis.fetch, headers = {}, validateUrl } = {}
 ) {
   if (typeof fetchImpl !== 'function')
     throw new Error('This Node runtime does not provide fetch.');
+
+  const targetUrl = new URL(url);
+  if (typeof validateUrl === 'function') {
+    validateUrl(targetUrl, { isRedirect: false });
+  }
 
   let response;
   try {
     response = await fetchImpl(url, {
       method: 'PUT',
-      redirect: 'follow',
+      redirect: 'manual',
       headers: { 'content-type': 'application/octet-stream', ...headers },
       body: bytes,
     });
   } catch (error) {
     throw new RegistryNetworkError(
-      `Could not upload artifact to ${new URL(url).origin}.`,
+      `Could not upload artifact to ${targetUrl.origin}.`,
       { url: String(url), cause: error }
     );
+  }
+
+  if (isRedirectResponse(response)) {
+    cancelResponseBody(response);
+    throw new RegistryError(
+      `Blob upload refused redirect (HTTP ${response?.status ?? 'unknown'}).`,
+      {
+        status: response?.status,
+        url: String(url),
+      }
+    );
+  }
+
+  if (response?.url && String(response.url) !== targetUrl.toString()) {
+    try {
+      const finalUrl = new URL(response.url);
+      if (typeof validateUrl === 'function') {
+        validateUrl(finalUrl, { isRedirect: true });
+      } else if (
+        (targetUrl.protocol === 'https:' && finalUrl.protocol !== 'https:') ||
+        finalUrl.username ||
+        finalUrl.password ||
+        isDisallowedRemoteHost(finalUrl.hostname)
+      ) {
+        throw new Error('Blob upload redirected to an unsafe URL.');
+      }
+    } catch (error) {
+      cancelResponseBody(response);
+      throw error;
+    }
   }
 
   const text = await readResponseText(response, url);

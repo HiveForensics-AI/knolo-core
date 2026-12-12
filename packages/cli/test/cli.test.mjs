@@ -3180,3 +3180,494 @@ test('semantic:inspect and semantic:validate show usage without --sidecar', () =
     );
   }
 });
+
+test('hub add rejects private, loopback, special-use IPv6, local-only, and credentialed public Blob URLs before fetching', async () => {
+  const { runHubAdd } = await import(
+    pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
+  );
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const bytes = await core.buildPack([{ id: 'doc.md', text: 'ssrf test' }]);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+
+  const blockedUrls = [
+    `https://127.0.0.1/sha256/${digest}.knolo`,
+    `https://0177.0.0.1/sha256/${digest}.knolo`,
+    `https://2130706433/sha256/${digest}.knolo`,
+    `https://169.254.169.254/latest/meta-data/`,
+    `https://10.0.0.5/sha256/${digest}.knolo`,
+    `https://100.64.0.1/sha256/${digest}.knolo`,
+    `https://192.0.2.1/sha256/${digest}.knolo`,
+    `https://[::1]/sha256/${digest}.knolo`,
+    `https://[::ffff:127.0.0.1]/sha256/${digest}.knolo`,
+    `https://[::ffff:0:127.0.0.1]/sha256/${digest}.knolo`,
+    `https://[::ffff:0:8.8.8.8]/sha256/${digest}.knolo`,
+    `https://[::127.0.0.1]/sha256/${digest}.knolo`,
+    `https://[::8.8.8.8]/sha256/${digest}.knolo`,
+    `https://[64:ff9b::169.254.169.254]/sha256/${digest}.knolo`,
+    `https://[64:ff9b::8.8.8.8]/sha256/${digest}.knolo`,
+    `https://[64:ff9b::93.184.216.34]/sha256/${digest}.knolo`,
+    `https://[64:ff9b:1::1]/sha256/${digest}.knolo`,
+    `https://[64:ff9b:1::8.8.8.8]/sha256/${digest}.knolo`,
+    `https://[2002:7f00:0001::1]/sha256/${digest}.knolo`,
+    `https://[2002:0808:0808::1]/sha256/${digest}.knolo`,
+    `https://[2002:5db8:d822::1]/sha256/${digest}.knolo`,
+    `https://[fec0::1]/sha256/${digest}.knolo`,
+    `https://[ff02::1]/sha256/${digest}.knolo`,
+    `https://localhost./sha256/${digest}.knolo`,
+    `https://metadata.google.internal./sha256/${digest}.knolo`,
+    `https://router.home.arpa/sha256/${digest}.knolo`,
+    `https://user:pass@blob.example.test/sha256/${digest}.knolo`,
+  ];
+
+  for (const blockedUrl of blockedUrls) {
+    const calls = [];
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-ssrf-'));
+    const homeDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-ssrf-home-'));
+    await assert.rejects(
+      () =>
+        runHubAdd(
+          ['acme/ssrf-test@1.0.0', '--registry', 'https://hub.example.test'],
+          {
+            core,
+            cwd,
+            homeDir,
+            fetchImpl: async (url) => {
+              calls.push(String(url));
+              if (String(url).includes('/api/')) {
+                return jsonResponse(
+                  {
+                    name: 'acme/ssrf-test',
+                    version: '1.0.0',
+                    sha256: digest,
+                    url: blockedUrl,
+                    sizeBytes: bytes.length,
+                    yanked: false,
+                  },
+                  200
+                );
+              }
+              throw new Error(`Unexpected fetch to blocked host: ${url}`);
+            },
+          }
+        ),
+      /private or local host|must not include credentials/,
+      `expected ${blockedUrl} to be rejected before fetching`
+    );
+    assert.equal(
+      calls.length,
+      1,
+      `expected zero Blob fetches for ${blockedUrl}`
+    );
+    assert.equal(existsSync(path.join(cwd, 'knolo.lock.json')), false);
+  }
+});
+
+test('hub add validates Blob redirects hop-by-hop and blocks SSRF, downgrade, unsafe final URL, and loops', async () => {
+  const { runHubAdd } = await import(
+    pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
+  );
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const bytes = await core.buildPack([{ id: 'doc.md', text: 'redirect test' }]);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const initialBlobUrl = `https://blob.example.test/sha256/${digest}.knolo`;
+  const manifest = {
+    name: 'acme/redirect-test',
+    version: '1.0.0',
+    sha256: digest,
+    url: initialBlobUrl,
+    sizeBytes: bytes.length,
+    yanked: false,
+  };
+
+  for (const [location, pattern] of [
+    ['https://169.254.169.254/latest/meta-data/', /private or local host/],
+    ['//127.0.0.1/internal.knolo', /private or local host/],
+    ['https://[::ffff:127.0.0.1]/internal.knolo', /private or local host/],
+    ['https://[64:ff9b::8.8.8.8]/internal.knolo', /private or local host/],
+    ['https://[2002:0808:0808::1]/internal.knolo', /private or local host/],
+    ['http://blob.example.test/downgraded.knolo', /redirect must remain HTTPS/],
+  ]) {
+    const calls = [];
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-redir-block-'));
+    const homeDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-cli-hub-redir-block-home-')
+    );
+    await assert.rejects(
+      () =>
+        runHubAdd(
+          ['acme/redirect-test@1.0.0', '--registry', 'https://hub.example.test'],
+          {
+            core,
+            cwd,
+            homeDir,
+            fetchImpl: async (url, init = {}) => {
+              calls.push({ url: String(url), init });
+              if (String(url).includes('/api/')) return jsonResponse(manifest, 200);
+              if (String(url) === initialBlobUrl) {
+                assert.equal(init.redirect, 'manual');
+                return {
+                  ok: false,
+                  status: 302,
+                  headers: new Headers({ location }),
+                };
+              }
+              throw new Error(`Must not follow redirect to ${url}`);
+            },
+          }
+        ),
+      pattern
+    );
+    assert.equal(calls.length, 2);
+    assert.equal(existsSync(path.join(cwd, 'knolo.lock.json')), false);
+  }
+
+  // Even if a transport or mock returns 200 with a private final response.url, fail closed.
+  {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-redir-final-'));
+    const homeDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-cli-hub-redir-final-home-')
+    );
+    await assert.rejects(
+      () =>
+        runHubAdd(
+          ['acme/redirect-test@1.0.0', '--registry', 'https://hub.example.test'],
+          {
+            core,
+            cwd,
+            homeDir,
+            fetchImpl: async (url) => {
+              if (String(url).includes('/api/')) return jsonResponse(manifest, 200);
+              return {
+                ok: true,
+                status: 200,
+                url: 'https://127.0.0.1/secret.knolo',
+                headers: new Headers({ 'content-length': String(bytes.length) }),
+                arrayBuffer: async () =>
+                  bytes.buffer.slice(
+                    bytes.byteOffset,
+                    bytes.byteOffset + bytes.byteLength
+                  ),
+              };
+            },
+          }
+        ),
+      /private or local host/
+    );
+  }
+
+  // Redirect loop fails closed.
+  {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-redir-loop-'));
+    const homeDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-cli-hub-redir-loop-home-')
+    );
+    await assert.rejects(
+      () =>
+        runHubAdd(
+          ['acme/redirect-test@1.0.0', '--registry', 'https://hub.example.test'],
+          {
+            core,
+            cwd,
+            homeDir,
+            fetchImpl: async (url) => {
+              if (String(url).includes('/api/')) return jsonResponse(manifest, 200);
+              return {
+                ok: false,
+                status: 302,
+                headers: new Headers({ location: initialBlobUrl }),
+              };
+            },
+          }
+        ),
+      /exceeded maximum redirects/
+    );
+  }
+
+  // Legitimate public HTTPS redirect succeeds.
+  {
+    const cdnUrl = `https://cdn.example.test/sha256/${digest}.knolo`;
+    const calls = [];
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-redir-ok-'));
+    const homeDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-cli-hub-redir-ok-home-')
+    );
+    const result = await runHubAdd(
+      ['acme/redirect-test@1.0.0', '--registry', 'https://hub.example.test'],
+      {
+        core,
+        cwd,
+        homeDir,
+        print: () => {},
+        fetchImpl: async (url, init = {}) => {
+          calls.push({ url: String(url), init });
+          if (String(url).includes('/api/')) return jsonResponse(manifest, 200);
+          if (String(url) === initialBlobUrl) {
+            assert.equal(init.redirect, 'manual');
+            return {
+              ok: false,
+              status: 302,
+              headers: new Headers({ location: cdnUrl }),
+            };
+          }
+          if (String(url) === cdnUrl) {
+            assert.equal(init.redirect, 'manual');
+            return {
+              ok: true,
+              status: 200,
+              url: cdnUrl,
+              headers: new Headers({ 'content-length': String(bytes.length) }),
+              arrayBuffer: async () =>
+                bytes.buffer.slice(
+                  bytes.byteOffset,
+                  bytes.byteOffset + bytes.byteLength
+                ),
+            };
+          }
+          throw new Error(`Unexpected URL: ${url}`);
+        },
+      }
+    );
+    assert.equal(result.sha256, digest);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2].url, cdnUrl);
+  }
+
+  // Redirect missing Location header fails closed.
+  {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-redir-noloc-'));
+    const homeDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-cli-hub-redir-noloc-home-')
+    );
+    await assert.rejects(
+      () =>
+        runHubAdd(
+          ['acme/redirect-test@1.0.0', '--registry', 'https://hub.example.test'],
+          {
+            core,
+            cwd,
+            homeDir,
+            fetchImpl: async (url) => {
+              if (String(url).includes('/api/')) return jsonResponse(manifest, 200);
+              return {
+                ok: false,
+                status: 302,
+                headers: new Headers(),
+              };
+            },
+          }
+        ),
+      /missing a Location header/
+    );
+  }
+
+  // Private pack signed URL redirect to an unsigned private Blob URL or internal IP fails closed before fetching.
+  {
+    const { runHubLogin } = await import(
+      pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
+    );
+    const signedUrl = `https://store.private.blob.vercel-storage.com/sha256/${digest}.knolo?vercel-blob-signature=test`;
+    const unsignedPrivateUrl = `https://store.private.blob.vercel-storage.com/sha256/${digest}.knolo`;
+    for (const [location, pattern] of [
+      [unsignedPrivateUrl, /Refusing the stored private Blob URL/],
+      ['https://127.0.0.1/secret.knolo', /private or local host/],
+    ]) {
+      const cwd = mkdtempSync(
+        path.join(tmpdir(), 'knolo-cli-hub-priv-redir-')
+      );
+      const homeDir = mkdtempSync(
+        path.join(tmpdir(), 'knolo-cli-hub-priv-redir-home-')
+      );
+      const env = {
+        KNOLO_HUB_URL: 'https://hub.example.test',
+        XDG_CONFIG_HOME: path.join(homeDir, '.config'),
+      };
+      await runHubLogin(['--token', 'kno_PrivRedirToken01234567890123456'], {
+        env,
+        homeDir,
+        print: () => {},
+      });
+      const calls = [];
+      await assert.rejects(
+        () =>
+          runHubAdd(['acme/redirect-test@1.0.0'], {
+            env,
+            core,
+            cwd,
+            homeDir,
+            fetchImpl: async (url, init = {}) => {
+              calls.push(String(url));
+              if (String(url).endsWith('/download')) {
+                return jsonResponse({ url: signedUrl }, 200);
+              }
+              if (String(url).includes('/api/')) {
+                return jsonResponse(
+                  { ...manifest, url: '', visibility: 'private' },
+                  200
+                );
+              }
+              if (String(url) === signedUrl) {
+                assert.equal(init.redirect, 'manual');
+                return {
+                  ok: false,
+                  status: 302,
+                  headers: new Headers({ location }),
+                };
+              }
+              throw new Error(`Must not follow private redirect to ${url}`);
+            },
+          }),
+        pattern
+      );
+      assert.equal(calls.length, 3);
+    }
+  }
+});
+
+test('hub publish refuses PUT redirects, special-use IPv6/credentialed grant URLs, and authorization header injection', async () => {
+  const { runHubLogin, runHubPublish } = await import(
+    pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
+  );
+  const token = 'kno_RedirectPutToken01234567890123456';
+  const bytes = Buffer.from('put redirect guard test');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const pathname = `sha256/${digest}.knolo`;
+
+  // 1. Refuse HTTP 307 redirect on PUT upload without following it.
+  {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-put-redir-'));
+    const homeDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-cli-hub-put-redir-home-')
+    );
+    const env = {
+      KNOLO_HUB_URL: 'https://hub.example.test',
+      XDG_CONFIG_HOME: path.join(homeDir, '.config'),
+    };
+    writeFileSync(path.join(cwd, 'tiny.knolo'), bytes);
+    await runHubLogin(['--token', token], { env, homeDir, print: () => {} });
+    const grantUrl = `https://vercel.com/api/blob/?pathname=${encodeURIComponent(pathname)}`;
+    const calls = [];
+    await assert.rejects(
+      () =>
+        runHubPublish(
+          [
+            './tiny.knolo',
+            '--slug',
+            'tiny',
+            '--version',
+            '1.0.0',
+            '--license',
+            'MIT',
+          ],
+          {
+            env,
+            cwd,
+            homeDir,
+            fetchImpl: async (url, init = {}) => {
+              calls.push({ url: String(url), init });
+              if (String(url).endsWith('/api/v1/account')) {
+                return jsonResponse({ account: { handle: 'acme' } }, 200);
+              }
+              if (String(url).endsWith('/api/upload/token')) {
+                return jsonResponse(
+                  {
+                    pathname,
+                    upload: {
+                      url: grantUrl,
+                      pathname,
+                      headers: {
+                        Authorization: 'Bearer injected',
+                        'Content-Length': '999999',
+                        'x-vercel-blob-test': 'ok',
+                      },
+                    },
+                  },
+                  201
+                );
+              }
+              if (String(url) === grantUrl) {
+                assert.equal(init.redirect, 'manual');
+                assert.equal(init.headers.authorization, undefined);
+                assert.equal(init.headers.Authorization, undefined);
+                assert.equal(init.headers['content-length'], String(bytes.length));
+                assert.equal(init.headers['x-vercel-blob-test'], 'ok');
+                return {
+                  ok: false,
+                  status: 307,
+                  headers: new Headers({
+                    location: 'https://169.254.169.254/upload',
+                  }),
+                  text: async () => '',
+                };
+              }
+              throw new Error(`Must not follow PUT redirect to ${url}`);
+            },
+          }
+        ),
+      /refused redirect/i
+    );
+    assert.equal(calls.length, 3);
+  }
+
+  // 2. Reject special-use IPv6 (including 6to4/NAT64 with public embedded IPv4), RFC 5737 IPv4, and credentialed grant PUT URLs before PUT.
+  for (const grantUrl of [
+    `https://[::127.0.0.1]/${pathname}`,
+    `https://[::ffff:0:8.8.8.8]/${pathname}`,
+    `https://[64:ff9b::127.0.0.1]/${pathname}`,
+    `https://[64:ff9b::8.8.8.8]/${pathname}`,
+    `https://[64:ff9b:1::8.8.8.8]/${pathname}`,
+    `https://[2002:a9fe:a9fe::1]/${pathname}`,
+    `https://[2002:0808:0808::1]/${pathname}`,
+    `https://192.0.2.1/${pathname}`,
+    `https://user:pass@vercel.com/api/blob/?pathname=${encodeURIComponent(pathname)}`,
+  ]) {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-put-grant-'));
+    const homeDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-cli-hub-put-grant-home-')
+    );
+    const env = {
+      KNOLO_HUB_URL: 'https://hub.example.test',
+      XDG_CONFIG_HOME: path.join(homeDir, '.config'),
+    };
+    writeFileSync(path.join(cwd, 'tiny.knolo'), bytes);
+    await runHubLogin(['--token', token], { env, homeDir, print: () => {} });
+    const calls = [];
+    await assert.rejects(
+      () =>
+        runHubPublish(
+          [
+            './tiny.knolo',
+            '--slug',
+            'tiny',
+            '--version',
+            '1.0.0',
+            '--license',
+            'MIT',
+          ],
+          {
+            env,
+            cwd,
+            homeDir,
+            fetchImpl: async (url) => {
+              calls.push(String(url));
+              if (String(url).endsWith('/api/v1/account')) {
+                return jsonResponse({ account: { handle: 'acme' } }, 200);
+              }
+              if (String(url).endsWith('/api/upload/token')) {
+                return jsonResponse(
+                  { pathname, upload: { url: grantUrl, pathname } },
+                  201
+                );
+              }
+              throw new Error(`Unexpected PUT to blocked grant URL: ${url}`);
+            },
+          }
+        ),
+      /Refusing private Blob URL|must not include credentials/
+    );
+    assert.equal(calls.length, 2);
+  }
+});
