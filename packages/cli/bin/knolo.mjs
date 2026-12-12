@@ -521,7 +521,9 @@ function readConfig(configPath = path.resolve(process.cwd(), CONFIG_FILE)) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    parsed = JSON.parse(
+      readFileSync(configPath, 'utf8').replace(/^\uFEFF/, '')
+    );
   } catch (error) {
     throw createError(`Invalid JSON in ${CONFIG_FILE}: ${error.message}`);
   }

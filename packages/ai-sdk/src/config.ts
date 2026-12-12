@@ -195,7 +195,7 @@ export async function loadKnoloAiSdkConfigFile(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
