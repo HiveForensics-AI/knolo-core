@@ -223,15 +223,13 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     } else if (ts.isVariableStatement(node) && hasExport(node)) {
       for (const declaration of node.declarationList.declarations) {
         const name = nodeName(declaration.name, 'default');
-        const initializer = declaration.initializer;
-        const kind: CodeKind =
-          initializer &&
-          (ts.isArrowFunction(initializer) ||
-            ts.isFunctionExpression(initializer))
-            ? 'function'
-            : 'export';
+        const kind = exportKind(declaration.initializer);
         chunks.push(nodeChunk(source, filePath, node, kind, name));
       }
+    } else if (ts.isExportAssignment(node)) {
+      const name = node.isExportEquals ? 'exports' : 'default';
+      const kind = exportKind(node.expression);
+      chunks.push(nodeChunk(source, filePath, node, kind, name));
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
     }
@@ -239,6 +237,12 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
   };
   visit(source, false);
   return chunks;
+}
+
+function exportKind(value: ts.Expression | undefined): CodeKind {
+  return value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+    ? 'function'
+    : 'export';
 }
 
 function nodeChunk(
