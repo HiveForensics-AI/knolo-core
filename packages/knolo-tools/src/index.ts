@@ -544,16 +544,19 @@ export class KnoloOpenClawService {
         `Knolo policy denies read access to image ${mount.config.id}.`
       );
     }
+    if (
+      typeof request.stateRoot !== 'string' ||
+      !ROOT_PATTERN.test(request.stateRoot)
+    ) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'stateRoot must be a V5 SHA-256 root.'
+      );
+    }
     if (request.stateRoot !== mount.image.stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
         `Image ${request.imageId} is no longer mounted at the requested state root.`
-      );
-    }
-    if (!ROOT_PATTERN.test(request.stateRoot)) {
-      throw new KnoloPluginError(
-        'QUERY_INVALID',
-        'stateRoot must be a V5 SHA-256 root.'
       );
     }
     const result = queryKnowledgeImageV5(
