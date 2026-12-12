@@ -335,6 +335,7 @@ export async function runHubPublish(
     cwd = process.cwd(),
     homeDir,
     print = console.log,
+    warn = console.error,
     sleep = wait,
     pollIntervalMs = 1000,
     maxPollAttempts = 120,
@@ -346,7 +347,12 @@ export async function runHubPublish(
   if (bytes.length > MAX_ARTIFACT_BYTES)
     throw new Error('Artifact exceeds Hub’s 250 MB limit.');
   if (looksLikeKnowledgeImageV5(bytes)) {
-    const report = await preflightKnowledgeImage(bytes, flags, print);
+    // With --json, stdout carries only the result object.
+    const report = await preflightKnowledgeImage(
+      bytes,
+      flags,
+      flags.json ? warn : print
+    );
     if (!report.ok) {
       throw new Error('Publish preflight failed before any network request.');
     }
