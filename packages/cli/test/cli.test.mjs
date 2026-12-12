@@ -2311,6 +2311,115 @@ test('v5 info and health expose verified runtime diagnostics', async () => {
   assert.equal(studio.capabilities.mutateImage, false);
 });
 
+test('v5 diff separates physical repacking, commit changes and ID changes', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-diff-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const chunk = (revision) => ({
+    kind: 'chunk',
+    bytes: new TextEncoder().encode('private example text '.repeat(100)),
+    meta: { source: 'private-name.md', revision },
+  });
+  const objects = [chunk(1), chunk(2)];
+  const first = core.createKnowledgeImageV5({ objects });
+  const packed = core.compressKnowledgeImageV5(first.bytes);
+  const next = core.createKnowledgeImageV5({ objects, sequence: 2 });
+  const edited = core.createKnowledgeImageV5({ objects: [chunk(1), chunk(3)] });
+  for (const [name, image] of Object.entries({ first, packed, next, edited })) {
+    writeFileSync(path.join(cwd, name + '.v5'), image.bytes);
+  }
+  const diff = (...args) => JSON.parse(runCli(['v5', 'diff', ...args], cwd));
+  const same = diff('first.v5', 'first.v5');
+  assert.equal(same.sameBytes, true);
+  assert.equal(same.sameState, true);
+  assert.deepEqual(same.before, same.after);
+
+  const repacked = diff('first.v5', 'packed.v5', '--json');
+  assert.equal(repacked.sameBytes, false);
+  assert.equal(repacked.sameState, true);
+  assert.equal(repacked.before.stateRoot, first.stateRoot);
+  assert.equal(repacked.after.commitDigest, first.commitDigest);
+  assert.equal(repacked.after.byteLength, packed.bytes.length);
+  assert.equal(
+    repacked.after.byteSha256,
+    createHash('sha256').update(packed.bytes).digest('hex')
+  );
+  assert.deepEqual(repacked.changedCommitFields, []);
+  const unchanged = { added: 0, removed: 0, unchanged: 2 };
+  assert.deepEqual(repacked.objects, unchanged);
+  assert.deepEqual(repacked.events, unchanged);
+
+  const revision = diff('first.v5', 'next.v5');
+  assert.equal(revision.sameState, false);
+  assert.deepEqual(revision.changedCommitFields, ['sequence']);
+  assert.deepEqual(revision.objects, unchanged);
+  assert.deepEqual(revision.events, unchanged);
+
+  const changed = diff('first.v5', 'edited.v5', '--ids');
+  const reverse = diff('--ids', 'edited.v5', 'first.v5');
+  const ids = (rows) => rows.map((row) => row.id).sort();
+  const original = ids(first.objects);
+  const updated = ids(edited.objects);
+  assert.deepEqual(changed.objects, {
+    added: 1,
+    removed: 1,
+    unchanged: 1,
+    addedIds: updated.filter((id) => !original.includes(id)),
+    removedIds: original.filter((id) => !updated.includes(id)),
+  });
+  // The new transaction also changes the event for the retained object.
+  assert.deepEqual(changed.events.addedIds, ids(edited.events));
+  assert.deepEqual(changed.events.removedIds, ids(first.events));
+  for (const key of ['objects', 'events']) {
+    assert.deepEqual(reverse[key].addedIds, changed[key].removedIds);
+    assert.deepEqual(reverse[key].removedIds, changed[key].addedIds);
+  }
+  assert.doesNotMatch(JSON.stringify(changed), /private|revision|\.v5/);
+  assert.deepEqual(readdirSync(cwd).sort(), [
+    'edited.v5',
+    'first.v5',
+    'next.v5',
+    'packed.v5',
+  ]);
+});
+
+test('v5 diff requires exactly two readable V5 images and writes no partial report', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-diff-error-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({ objects: [] });
+  writeFileSync(path.join(cwd, 'ok.v5'), image.bytes);
+  writeFileSync(path.join(cwd, 'bad.v5'), 'plain text');
+  writeFileSync(path.join(cwd, 'truncated.v5'), image.bytes.slice(0, -1));
+  for (const [args, reason] of [
+    [['ok.v5'], /Usage: knolo v5 diff/],
+    [['ok.v5', 'ok.v5', 'ok.v5'], /Usage: knolo v5 diff/],
+    [['ok.v5', 'ok.v5', '--out', 'result.json'], /Usage: knolo v5 diff/],
+    [['bad.v5', 'ok.v5'], /requires two V5/],
+    [['ok.v5', 'bad.v5'], /requires two V5/],
+    [['ok.v5', 'truncated.v5'], /knolo:/],
+    [['ok.v5', 'missing.v5'], /missing\.v5/],
+  ]) {
+    assert.throws(
+      () => runCli(['v5', 'diff', ...args], cwd),
+      (error) => {
+        assert.equal(error.stdout, '');
+        assert.match(error.stderr, reason);
+        return true;
+      }
+    );
+  }
+  assert.deepEqual(readdirSync(cwd).sort(), [
+    'bad.v5',
+    'ok.v5',
+    'truncated.v5',
+  ]);
+});
+
 test('v5 query uses the verified EQL contract through both CLI entry points', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-query-'));
   const core = await import(
