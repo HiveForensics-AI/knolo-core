@@ -1,0 +1,3 @@
+Which arrival labels can I discard when planning with a transfer limit?
+An arrival at the same stop dominates another if it costs no more and has used no more rides. Any suffix feasible after the second arrival remains feasible after the first. That argument assumes fares and eligibility do not depend on arrival time or prior tickets. A daily timetable or a transfer discount can require more state.
+A limit of K changes permits up to K + 1 rides on a trip where each edge is one ride. An edge limit H already counts rides. Do not add one twice.
