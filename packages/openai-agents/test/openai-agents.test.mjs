@@ -466,3 +466,83 @@ test('kite tools appear only when a mount opts in', async () => {
     await rm(built.root, { recursive: true, force: true });
   }
 });
+
+test('mixed-audience mounts scope KAR graph pinning and KITE tools to caller-visible mounts', async () => {
+  const docs = await kiteDocs();
+  const workspace = await graphFixture();
+  const shared = await fixture({
+    agentId: 'helper',
+    agents: ['owner', 'helper'],
+  });
+  const privateMount = {
+    ...workspace.config.mounts[0],
+    id: 'private-evidence',
+    agents: ['owner'],
+    kite: {},
+  };
+  const sharedPlainMount = {
+    ...shared.config.mounts[0],
+    id: 'shared-skills',
+    agents: ['owner', 'helper'],
+  };
+  const sharedEvidenceMount = {
+    ...workspace.config.mounts[0],
+    id: 'shared-evidence',
+    agents: ['owner', 'helper'],
+    kite: {},
+  };
+
+  try {
+    const plainTools = await knoloTools({
+      agentId: 'helper',
+      auditDir: path.join(workspace.root, 'audit-helper-plain'),
+      mounts: [sharedPlainMount, privateMount],
+    });
+    assert.deepEqual(Object.keys(plainTools).sort(), readToolNames);
+    const search = await plainTools.knolo_search.invoke(
+      {},
+      JSON.stringify({ query: 'enterprise refunds' })
+    );
+    assert.equal(search.hits.length, 1);
+
+    const bothTools = await knoloTools({
+      agentId: 'helper',
+      auditDir: path.join(workspace.root, 'audit-helper-both'),
+      mounts: [sharedEvidenceMount, privateMount],
+    });
+    assert.equal(typeof bothTools.knolo_kar_evaluate, 'object');
+    assert.equal(typeof bothTools.knolo_kite_evaluate, 'object');
+    const allowed = await bothTools.knolo_kar_evaluate.invoke(
+      {},
+      JSON.stringify({
+        mountId: 'shared-evidence',
+        proposition: workspace.proposition,
+        plan: workspace.plan,
+      })
+    );
+    assert.equal(allowed.status, 'SATISFIED');
+
+    const deniedKar = await bothTools.knolo_kar_evaluate.invoke(
+      {},
+      JSON.stringify({
+        mountId: 'private-evidence',
+        proposition: workspace.proposition,
+        plan: workspace.plan,
+      })
+    );
+    assert.match(deniedKar, /^ACCESS_DENIED: /);
+
+    const deniedKite = await bothTools.knolo_kite_evaluate.invoke(
+      {},
+      JSON.stringify({
+        mountId: 'private-evidence',
+        contract: docs.contract,
+        rules: docs.rules,
+      })
+    );
+    assert.match(deniedKite, /^ACCESS_DENIED: /);
+  } finally {
+    await rm(workspace.root, { recursive: true, force: true });
+    await rm(shared.root, { recursive: true, force: true });
+  }
+});

@@ -944,7 +944,7 @@ function assertKeyring(
   expected: Digest | undefined,
   label: string
 ): void {
-  if (actual !== undefined && expected !== actual) {
+  if (actual !== expected) {
     throw new Error(`V5 exchange ${label} keyring root mismatch.`);
   }
 }

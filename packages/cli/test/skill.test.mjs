@@ -124,6 +124,54 @@ test('skill names and guidance stay explicit', () => {
   );
 });
 
+test('a SKILL.md saved with CRLF line endings checks, packs, and installs', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  const skillFile = path.join(skillDir, 'SKILL.md');
+  writeFileSync(
+    skillFile,
+    readFileSync(skillFile, 'utf8').replace(/\n/g, '\r\n')
+  );
+  writeFileSync(
+    path.join(skillDir, 'knowledge', 'refunds.md'),
+    'Refunds are allowed within thirty days.\r\n'
+  );
+  const checked = run(['skill', 'check', 'refund-policy'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  const packed = run(['skill', 'pack', 'refund-policy', '--out', 'pack'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, 'pack', 'manifest.json'), 'utf8')
+  );
+  assert.equal(manifest.name, 'refund-policy');
+  assert.equal(
+    manifest.description,
+    'Cite the pinned Knolo image for refund-policy before answering.'
+  );
+  assert.deepEqual(
+    readFileSync(path.join(root, 'pack', 'SKILL.md')),
+    readFileSync(skillFile)
+  );
+  const installed = run(
+    [
+      'skill',
+      'install',
+      '--pack',
+      path.join(root, 'pack'),
+      '--dir',
+      path.join(root, 'skills'),
+    ],
+    root
+  );
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.equal(
+    existsSync(path.join(root, 'skills', 'refund-policy', 'SKILL.md')),
+    true
+  );
+});
+
 test('init refuses a bad name and an existing directory', (t) => {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));

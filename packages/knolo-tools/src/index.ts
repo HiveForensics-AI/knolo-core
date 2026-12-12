@@ -120,6 +120,8 @@ export const KNOLO_SEARCH_STOPWORDS = [
 ] as const;
 const SEARCH_STOPWORDS = new Set<string>(KNOLO_SEARCH_STOPWORDS);
 const MIN_SEARCH_TERM_LENGTH = 3;
+const SEARCH_LEADING_PUNCTUATION = /^[(\[{'\u2018\u201c]+/u;
+const SEARCH_TRAILING_PUNCTUATION = /[)\]}'\u2019\u201d?!.,;:]+$/u;
 
 export type KnoloSearchMatch = 'all' | 'any' | 'partial' | 'none';
 const SEARCH_MATCHES = new Set<unknown>(['all', 'any', 'partial', 'none']);
@@ -544,16 +546,19 @@ export class KnoloOpenClawService {
         `Knolo policy denies read access to image ${mount.config.id}.`
       );
     }
+    if (
+      typeof request.stateRoot !== 'string' ||
+      !ROOT_PATTERN.test(request.stateRoot)
+    ) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'stateRoot must be a V5 SHA-256 root.'
+      );
+    }
     if (request.stateRoot !== mount.image.stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
         `Image ${request.imageId} is no longer mounted at the requested state root.`
-      );
-    }
-    if (!ROOT_PATTERN.test(request.stateRoot)) {
-      throw new KnoloPluginError(
-        'QUERY_INVALID',
-        'stateRoot must be a V5 SHA-256 root.'
       );
     }
     const result = queryKnowledgeImageV5(
@@ -1704,7 +1709,13 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
   let cursor = 0;
   let word = '';
   const pushWord = (): void => {
-    const text = word.replace(/\s+/gu, ' ').trim();
+    // Sentence punctuation around an unquoted word is not part of the term:
+    // `ledger?` searches for `ledger`. Inner marks stay (`node.js`, `c++`).
+    const text = word
+      .replace(/\s+/gu, ' ')
+      .trim()
+      .replace(SEARCH_LEADING_PUNCTUATION, '')
+      .replace(SEARCH_TRAILING_PUNCTUATION, '');
     word = '';
     if (text) tokens.push({ text, phrase: false });
   };
