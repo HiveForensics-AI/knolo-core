@@ -2,7 +2,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 export const MAX_ARTIFACT_BYTES = 250 * 1024 * 1024;
 
@@ -43,31 +44,39 @@ export async function downloadBlobToTemp(url, {
 
   await mkdir(tempDir, { recursive: true });
   const tempPath = path.join(tempDir, `.download-${randomUUID()}.tmp`);
-  const output = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
   const hash = createHash('sha256');
   let sizeBytes = 0;
+  let input;
+  let output;
 
   try {
     if (response.body && typeof response.body.getReader === 'function') {
-      for await (const chunk of Readable.fromWeb(response.body)) {
-        const bytes = Buffer.from(chunk);
-        sizeBytes += bytes.length;
-        if (sizeBytes > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds Hub’s 250 MB limit.');
-        hash.update(bytes);
-        await writeChunk(output, bytes);
-      }
+      input = Readable.fromWeb(response.body);
     } else if (typeof response.arrayBuffer === 'function') {
       const bytes = Buffer.from(await response.arrayBuffer());
-      sizeBytes = bytes.length;
-      if (sizeBytes > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds Hub’s 250 MB limit.');
-      hash.update(bytes);
-      await writeChunk(output, bytes);
+      input = Readable.from([bytes]);
     } else {
       throw new Error('Artifact response did not provide a readable body.');
     }
-    await endStream(output);
+    const meter = new Transform({
+      transform(chunk, encoding, done) {
+        const bytes = Buffer.from(chunk);
+        sizeBytes += bytes.length;
+        if (sizeBytes > MAX_ARTIFACT_BYTES) {
+          done(new Error('Artifact exceeds Hub’s 250 MB limit.'));
+          return;
+        }
+        hash.update(bytes);
+        done(null, bytes);
+      },
+    });
+    output = createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
+    // Keep input and output errors observed even between chunks. pipeline
+    // cancels a stalled reader and closes the file before cleanup on failure.
+    await pipeline(input, meter, output);
   } catch (error) {
-    output.destroy();
+    input?.destroy();
+    output?.destroy();
     await unlink(tempPath).catch(() => {});
     throw error;
   }
@@ -107,38 +116,6 @@ export async function stageCachedArtifact(sourcePath, cachePath) {
     await unlink(stagedPath).catch(() => {});
     throw error;
   }
-}
-
-async function writeChunk(stream, chunk) {
-  if (stream.write(chunk)) return;
-  await new Promise((resolve, reject) => {
-    const onDrain = () => {
-      stream.off('error', onError);
-      resolve();
-    };
-    const onError = (error) => {
-      stream.off('drain', onDrain);
-      reject(error);
-    };
-    stream.once('drain', onDrain);
-    stream.once('error', onError);
-  });
-}
-
-async function endStream(stream) {
-  await new Promise((resolve, reject) => {
-    const onClose = () => {
-      stream.off('error', onError);
-      resolve();
-    };
-    const onError = (error) => {
-      stream.off('close', onClose);
-      reject(error);
-    };
-    stream.once('close', onClose);
-    stream.once('error', onError);
-    stream.end();
-  });
 }
 
 function readContentLength(response) {
