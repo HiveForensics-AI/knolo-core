@@ -17,9 +17,12 @@ import {
   signKnowledgeSyncResponseWithEd25519,
   syncRequestRootV1,
   syncResponseRootV1,
+  syncSummaryRootV1,
   KnowledgeSyncReplayCacheV1,
   verifyKnowledgeSyncExchangeWithEd25519,
+  verifyKnowledgeSyncRequestV5,
   verifyKnowledgeSyncRequestWithEd25519,
+  verifyKnowledgeSyncResponseV5,
   verifyKnowledgeSyncResponseWithEd25519,
 } from '../dist/index.js';
 
@@ -122,4 +125,273 @@ test('V5 sync replay cache fails closed at capacity and prunes expired entries',
   assert.throws(() => cache.acceptVerifiedRequest({ requestId: second, expiresAt: 20 }, 5), /capacity/i);
   cache.acceptVerifiedRequest({ requestId: second, expiresAt: 20 }, 10);
   assert.equal(cache.size, 1);
+});
+
+test('V5 sync protocol fails closed on omitted keyringRoot when pinned, malformed key timestamps, shadowed duplicate keys, and forged summary/requestId', async () => {
+  const local = await makeKey();
+  const peer = await makeKey();
+  const image = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
+  const pinnedKeyringRoot = 'sha256-' + 'a'.repeat(64);
+  const summary = createKnowledgeSyncSummaryV1(image, pinnedKeyringRoot);
+  const unpinnedRequest = await signKnowledgeSyncRequestWithEd25519(
+    createKnowledgeSyncRequestV1({
+      version: 1,
+      kind: 'sync-request',
+      sender: 'local',
+      summary,
+      wantObjectIds: [],
+      wantEventIds: [],
+      algorithm: 'Ed25519',
+      keyId: 'local-1',
+      nonce: Uint8Array.from([1, 2, 3, 4]),
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    local.pair.privateKey,
+    webcrypto
+  );
+  const unpinnedResponse = await signKnowledgeSyncResponseWithEd25519(
+    createKnowledgeSyncResponseV1({
+      request: unpinnedRequest,
+      version: 1,
+      kind: 'sync-response',
+      responder: 'peer',
+      summary,
+      relation: 'equal',
+      objectIds: [],
+      eventIds: [],
+      algorithm: 'Ed25519',
+      keyId: 'peer-1',
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    peer.pair.privateKey,
+    webcrypto
+  );
+
+  const pinnedKeyring = {
+    keyringRoot: pinnedKeyringRoot,
+    keys: [
+      { principal: 'local', keyId: 'local-1', publicKey: local.publicKey },
+      { principal: 'peer', keyId: 'peer-1', publicKey: peer.publicKey },
+    ],
+  };
+
+  // Unpinned keyring accepts unpinned request/response.
+  await verifyKnowledgeSyncRequestWithEd25519(unpinnedRequest, { keys: pinnedKeyring.keys }, 150, webcrypto);
+  await verifyKnowledgeSyncResponseWithEd25519(unpinnedRequest, unpinnedResponse, { keys: pinnedKeyring.keys }, 150, webcrypto);
+
+  // Pinned keyring must reject request or response omitting keyringRoot (sync, async, and exchange).
+  assert.throws(
+    () =>
+      verifyKnowledgeSyncRequestV5(unpinnedRequest, {
+        now: 150,
+        expectedKeyringRoot: pinnedKeyringRoot,
+        resolveKey: () => local.publicKey,
+        verifySignature: () => true,
+      }),
+    /keyring root mismatch/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeSyncRequestWithEd25519(unpinnedRequest, pinnedKeyring, 150, webcrypto),
+    /keyring root mismatch/i
+  );
+  assert.throws(
+    () =>
+      verifyKnowledgeSyncResponseV5(unpinnedRequest, unpinnedResponse, {
+        now: 150,
+        expectedKeyringRoot: pinnedKeyringRoot,
+        resolveKey: () => peer.publicKey,
+        verifySignature: () => true,
+      }),
+    /keyring root mismatch/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeSyncResponseWithEd25519(unpinnedRequest, unpinnedResponse, pinnedKeyring, 150, webcrypto),
+    /keyring root mismatch/i
+  );
+  const pinnedCache = new KnowledgeSyncReplayCacheV1();
+  await assert.rejects(
+    () => verifyKnowledgeSyncExchangeWithEd25519(unpinnedRequest, unpinnedResponse, pinnedKeyring, 150, pinnedCache, webcrypto),
+    /keyring root mismatch/i
+  );
+  assert.equal(pinnedCache.size, 0);
+
+  // When request omits keyringRoot, a response setting a different keyringRoot must also be rejected.
+  const pinnedResponseForUnpinnedRequest = await signKnowledgeSyncResponseWithEd25519(
+    createKnowledgeSyncResponseV1({
+      request: unpinnedRequest,
+      version: 1,
+      kind: 'sync-response',
+      responder: 'peer',
+      summary,
+      relation: 'equal',
+      objectIds: [],
+      eventIds: [],
+      algorithm: 'Ed25519',
+      keyId: 'peer-1',
+      keyringRoot: pinnedKeyringRoot,
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    peer.pair.privateKey,
+    webcrypto
+  );
+  await assert.rejects(
+    () => verifyKnowledgeSyncResponseWithEd25519(unpinnedRequest, pinnedResponseForUnpinnedRequest, pinnedKeyring, 150, webcrypto),
+    /keyring root mismatch/i
+  );
+
+  // Pinned request + response for Ed25519 key validation checks.
+  const pinnedRequest = await signKnowledgeSyncRequestWithEd25519(
+    createKnowledgeSyncRequestV1({
+      version: 1,
+      kind: 'sync-request',
+      sender: 'local',
+      summary,
+      wantObjectIds: [],
+      wantEventIds: [],
+      algorithm: 'Ed25519',
+      keyId: 'local-1',
+      keyringRoot: pinnedKeyringRoot,
+      nonce: Uint8Array.from([5, 6, 7, 8]),
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    local.pair.privateKey,
+    webcrypto
+  );
+  const pinnedResponse = await signKnowledgeSyncResponseWithEd25519(
+    createKnowledgeSyncResponseV1({
+      request: pinnedRequest,
+      version: 1,
+      kind: 'sync-response',
+      responder: 'peer',
+      summary,
+      relation: 'equal',
+      objectIds: [],
+      eventIds: [],
+      algorithm: 'Ed25519',
+      keyId: 'peer-1',
+      keyringRoot: pinnedKeyringRoot,
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    peer.pair.privateKey,
+    webcrypto
+  );
+
+  for (const [label, overrides, expected] of [
+    ['notBefore=-Infinity', { notBefore: Number.NEGATIVE_INFINITY }, /notBefore is malformed/],
+    ['notBefore=null', { notBefore: null }, /notBefore is malformed/],
+    ['notBefore=-1', { notBefore: -1 }, /notBefore is malformed/],
+    ['notBefore=50.5', { notBefore: 50.5 }, /notBefore is malformed/],
+    ['notAfter=Infinity', { notAfter: Number.POSITIVE_INFINITY }, /notAfter is malformed/],
+    ['notAfter=string', { notAfter: '999999' }, /notAfter is malformed/],
+    ['revokedAt=Infinity', { revokedAt: Number.POSITIVE_INFINITY }, /revokedAt is malformed/],
+    ['revokedAt=string', { revokedAt: '999999' }, /revokedAt is malformed/],
+    ['notBefore>=notAfter', { notBefore: 200, notAfter: 200 }, /notBefore must be before notAfter/],
+  ]) {
+    const badKeyring = {
+      keyringRoot: pinnedKeyringRoot,
+      keys: [
+        { principal: 'local', keyId: 'local-1', publicKey: local.publicKey, ...overrides },
+        { principal: 'peer', keyId: 'peer-1', publicKey: peer.publicKey },
+      ],
+    };
+    const cache = new KnowledgeSyncReplayCacheV1();
+    await assert.rejects(
+      () => verifyKnowledgeSyncExchangeWithEd25519(pinnedRequest, pinnedResponse, badKeyring, 150, cache, webcrypto),
+      expected,
+      `expected rejection for ${label}`
+    );
+    assert.equal(cache.size, 0);
+  }
+
+  // Shadowed duplicate (principal, keyId) with a revoked or malformed sibling must fail closed.
+  for (const sibling of [
+    { principal: 'local', keyId: 'local-1', publicKey: new Uint8Array(16) },
+    { principal: 'local', keyId: 'local-1', publicKey: local.publicKey, revokedAt: 100 },
+  ]) {
+    const dupKeyring = {
+      keyringRoot: pinnedKeyringRoot,
+      keys: [
+        { principal: 'local', keyId: 'local-1', publicKey: local.publicKey },
+        sibling,
+        { principal: 'peer', keyId: 'peer-1', publicKey: peer.publicKey },
+      ],
+    };
+    await assert.rejects(
+      () => verifyKnowledgeSyncRequestWithEd25519(pinnedRequest, dupKeyring, 150, webcrypto),
+      /signature verification failed/i
+    );
+  }
+
+  // Malformed sync summaries with recomputed summaryRoot must fail closed.
+  for (const badSummaryFields of [
+    { sequence: 0 },
+    { sequence: -1 },
+    { stateRoot: 'not-a-digest' },
+    { parents: [image.commitDigest, image.commitDigest] },
+  ]) {
+    const badSummaryBody = {
+      version: 1,
+      stateRoot: summary.stateRoot,
+      commitDigest: summary.commitDigest,
+      sequence: summary.sequence,
+      parents: summary.parents,
+      objectRoot: summary.objectRoot,
+      eventRoot: summary.eventRoot,
+      keyringRoot: summary.keyringRoot,
+      ...badSummaryFields,
+    };
+    const badSummary = { ...badSummaryBody, summaryRoot: syncSummaryRootV1(badSummaryBody) };
+    assert.throws(
+      () =>
+        createKnowledgeSyncRequestV1({
+          version: 1,
+          kind: 'sync-request',
+          sender: 'local',
+          summary: badSummary,
+          wantObjectIds: [],
+          wantEventIds: [],
+          algorithm: 'Ed25519',
+          keyId: 'local-1',
+          keyringRoot: pinnedKeyringRoot,
+          nonce: Uint8Array.from([9, 9]),
+          issuedAt: 100,
+          expiresAt: 300,
+        }),
+      /summary|digest/i
+    );
+  }
+
+  // Wire decode must reject a forged requestId that does not match the request body.
+  const forgedWireRequest = {
+    algorithm: pinnedRequest.algorithm,
+    expiresAt: pinnedRequest.expiresAt,
+    issuedAt: pinnedRequest.issuedAt,
+    keyId: pinnedRequest.keyId ?? null,
+    keyringRoot: pinnedRequest.keyringRoot ?? null,
+    kind: pinnedRequest.kind,
+    nonce: pinnedRequest.nonce,
+    requestId: 'sha256-' + 'f'.repeat(64),
+    sender: pinnedRequest.sender,
+    signature: pinnedRequest.signature,
+    summary: {
+      commitDigest: pinnedRequest.summary.commitDigest,
+      eventRoot: pinnedRequest.summary.eventRoot,
+      keyringRoot: pinnedRequest.summary.keyringRoot ?? null,
+      objectRoot: pinnedRequest.summary.objectRoot,
+      parents: pinnedRequest.summary.parents,
+      sequence: pinnedRequest.summary.sequence,
+      stateRoot: pinnedRequest.summary.stateRoot,
+      summaryRoot: pinnedRequest.summary.summaryRoot,
+      version: pinnedRequest.summary.version,
+    },
+    version: pinnedRequest.version,
+    wantEventIds: pinnedRequest.wantEventIds,
+    wantObjectIds: pinnedRequest.wantObjectIds,
+  };
+  assert.throws(() => decodeKnowledgeSyncRequestV1(canonicalCbor(forgedWireRequest)), /request ID mismatch/i);
 });
