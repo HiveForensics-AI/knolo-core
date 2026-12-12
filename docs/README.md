@@ -159,6 +159,8 @@ operational guides for Knolo.
   from this repository. It does not listen on a port. A bad pin exits before
   the server accepts a tool call. An unwritable audit directory returns no
   hits. The image is not on Docker Hub. The catalog pull request is separate.
+- [MCPorter](integrations/mcporter.md) — search one local mount over stdio,
+  fetch the matching byte range, and replay a receipt after the client exits.
 - [Goose](integrations/goose.md) — a stdio extension draft for Goose. The
   server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command Goose launches. The directory pull request is separate.
