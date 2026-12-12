@@ -200,6 +200,62 @@ test('build produces default pack', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+
+  // Byte order differs from linguistic collation, native Windows path order
+  // (guides/ vs guides0) and UTF-16 order (U+E000 vs U+20BB7).
+  const entries = [
+    ['B.txt', 'first'],
+    ['a.txt', 'second'],
+    ['guides/一.txt', '班次 line 票价 4'],
+    ['guides/中.txt', '班次 line 票价 7'],
+    ['guides/汉字.txt', '班次 line 票价 9'],
+    ['guides0.txt', 'third'],
+    ['\uE000.txt', 'fourth'],
+    ['𠮷.txt', 'fifth'],
+  ];
+  mkdirSync(path.join(cwd, 'docs', 'guides'), { recursive: true });
+  for (const [id, text] of [...entries].reverse()) {
+    writeFileSync(path.join(cwd, 'docs', id), text);
+  }
+  writeFileSync(
+    path.join(cwd, 'knolo.config.json'),
+    JSON.stringify({
+      version: 1,
+      sources: [{ name: 'docs', path: 'docs' }],
+      output: { path: 'v4.knolo' },
+    })
+  );
+  runCli(['build'], cwd);
+  runCli(['icp', 'build-pack', 'docs', '--out', 'v3.knolo'], cwd);
+
+  for (const format of [3, 4]) {
+    const prefix = format === 4 ? 'docs/' : '';
+    const docs = entries.map(([id, text]) => ({
+      id: prefix + id,
+      heading: path.basename(id),
+      namespace: 'docs',
+      text,
+    }));
+    const bytes = Uint8Array.from(
+      readFileSync(path.join(cwd, 'v' + format + '.knolo'))
+    );
+    const pack = await core.mountPack({ src: bytes });
+    assert.deepEqual(
+      pack.docIds,
+      docs.map((doc) => doc.id)
+    );
+    assert.deepEqual(bytes, await core.buildPack(docs, { format }));
+    const [first] = core.query(pack, '票价 line', { topK: 1 });
+    assert.equal(first.text, '班次 line 票价 4');
+  }
+});
+
 test('inspect and verify expose the v4 container', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v4-inspect-'));
   runCli(['init'], cwd);

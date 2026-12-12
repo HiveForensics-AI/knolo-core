@@ -749,7 +749,6 @@ function runDfx(args, { cwd = process.cwd() } = {}) {
 async function walkDir(dir) {
   const out = [];
   const entries = await fs.readdir(dir, { withFileTypes: true });
-  entries.sort((a, b) => a.name.localeCompare(b.name));
 
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -790,7 +789,6 @@ async function collectSourceFiles(sources) {
       );
     }
   }
-  files.sort((a, b) => a.absolutePath.localeCompare(b.absolutePath));
   return files;
 }
 
@@ -801,18 +799,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
   if (files.length === 0)
     throw createError('No supported files found (.md, .txt, .json).');
 
-  const docs = files.map((f) => {
-    const rel = path
-      .relative(process.cwd(), f.absolutePath)
-      .replace(/\\/g, '/');
-    return {
-      id: rel,
-      heading: path.basename(rel),
-      namespace: f.sourceName,
-      text: readFileSync(f.absolutePath, 'utf8'),
-    };
-  });
-
+  const docs = buildDocsFromFiles(files, process.cwd());
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
   mkdirSync(path.dirname(outPath), { recursive: true });
@@ -848,21 +835,26 @@ async function collectNamedFiles(sourceName, inputPath) {
   if (!stats.isDirectory())
     throw createError(`Source path must be a file or directory: ${inputPath}`);
 
-  return (await walkDir(resolved))
-    .map((absolutePath) => ({ sourceName, absolutePath }))
-    .sort((a, b) => a.absolutePath.localeCompare(b.absolutePath));
+  return (await walkDir(resolved)).map((absolutePath) => ({
+    sourceName,
+    absolutePath,
+  }));
 }
 
 function buildDocsFromFiles(files, rootDir) {
-  return files.map((file) => {
-    const rel = path.relative(rootDir, file.absolutePath).replace(/\\/g, '/');
-    return {
-      id: rel,
-      heading: path.basename(rel),
-      namespace: file.sourceName,
-      text: readFileSync(file.absolutePath, 'utf8'),
-    };
+  // Input order assigns block IDs and breaks ranking ties. Compare the
+  // serialized relative paths once per build, independent of OS and locale.
+  const ordered = files.map((file) => {
+    const id = path.relative(rootDir, file.absolutePath).replace(/\\/g, '/');
+    return { file, id, key: Buffer.from(id, 'utf8') };
   });
+  ordered.sort((a, b) => Buffer.compare(a.key, b.key));
+  return ordered.map(({ file, id }) => ({
+    id,
+    heading: path.basename(id),
+    namespace: file.sourceName,
+    text: readFileSync(file.absolutePath, 'utf8'),
+  }));
 }
 
 async function cmdIcpInit(args) {
