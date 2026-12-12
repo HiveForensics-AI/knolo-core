@@ -1606,7 +1606,19 @@ trait KnowledgeObjectMeta {
 
 impl KnowledgeObjectMeta for KnowledgeObjectV1 {
     fn meta_map_value(&self, key: &str) -> Option<&CborValue> {
-        match &self.meta { CborValue::Map(entries) => entries.iter().find(|(name, _)| name == key).map(|(_, value)| value), _ => None }
+        match &self.meta {
+            CborValue::Map(entries) => {
+                if let Some((_, value)) = entries.iter().find(|(name, _)| name == key) {
+                    return Some(value);
+                }
+                entries
+                    .iter()
+                    .filter(|(name, _)| name.to_ascii_lowercase() == key)
+                    .min_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()))
+                    .map(|(_, value)| value)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -2293,5 +2305,32 @@ mod cbor_decoder_security_tests {
         let depth = V5_MAX_CBOR_DEPTH as usize + 1;
         assert_nesting_limit(decode_cbor_exact(&nested_arrays(depth)));
         assert_nesting_limit(decode_cbor_exact(&nested_maps(depth)));
+    }
+
+    #[test]
+    fn eql_meta_lookup_resolves_mixed_case_keys_deterministically() {
+        let obj = KnowledgeObjectV1 {
+            id: "sha256-0000000000000000000000000000000000000000000000000000000000000001".into(),
+            kind: "metadata".into(),
+            bytes: b"v4".to_vec(),
+            meta: CborValue::Map(vec![
+                ("sourceVersion".into(), CborValue::UInt(4)),
+                ("docType".into(), CborValue::Text("camel".into())),
+                ("DocType".into(), CborValue::Text("pascal".into())),
+            ]),
+        };
+        assert_eq!(obj.meta_map_value("sourceversion"), Some(&CborValue::UInt(4)));
+        assert_eq!(obj.meta_map_value("doctype"), Some(&CborValue::Text("pascal".into())));
+
+        let exact = KnowledgeObjectV1 {
+            id: "sha256-0000000000000000000000000000000000000000000000000000000000000002".into(),
+            kind: "metadata".into(),
+            bytes: b"exact".to_vec(),
+            meta: CborValue::Map(vec![
+                ("DocType".into(), CborValue::Text("pascal".into())),
+                ("doctype".into(), CborValue::Text("exact".into())),
+            ]),
+        };
+        assert_eq!(exact.meta_map_value("doctype"), Some(&CborValue::Text("exact".into())));
     }
 }
