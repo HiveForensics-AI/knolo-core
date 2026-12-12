@@ -12,31 +12,52 @@ export function cachePath(homeDir, sha256) {
   return path.join(homeDir, '.knolo', 'cache', 'sha256', `${sha256}.knolo`);
 }
 
-export async function validateLockfileUpdate({ cwd = process.cwd(), registry, manifest, force = false } = {}) {
+export async function validateLockfileUpdate({
+  cwd = process.cwd(),
+  registry,
+  manifest,
+  force = false,
+} = {}) {
   const targetPath = lockfilePath(cwd);
   const current = await readLockfile(targetPath);
   if (current.registry && current.registry !== registry && !force) {
-    throw new Error(`Lockfile registry is ${current.registry}; refusing to mix registries without --force.`);
+    throw new Error(
+      `Lockfile registry is ${current.registry}; refusing to mix registries without --force.`
+    );
   }
 
-  const packs = current.packs && typeof current.packs === 'object' && !Array.isArray(current.packs)
-    ? current.packs
-    : {};
-  const existing = packs[manifest.name];
+  const packs =
+    current.packs &&
+    typeof current.packs === 'object' &&
+    !Array.isArray(current.packs)
+      ? current.packs
+      : {};
+  const existing = Object.hasOwn(packs, manifest.name)
+    ? packs[manifest.name]
+    : undefined;
   if (existing?.sha256 && existing.sha256 !== manifest.sha256 && !force) {
-    throw new Error(`Lockfile already pins ${manifest.name} to a different digest; use --force to replace it.`);
+    throw new Error(
+      `Lockfile already pins ${manifest.name} to a different digest; use --force to replace it.`
+    );
   }
 
   const entry = {
     version: manifest.version,
     sha256: manifest.sha256,
-    ...(manifest.stateRoot !== undefined ? { stateRoot: manifest.stateRoot } : {}),
+    ...(manifest.stateRoot !== undefined
+      ? { stateRoot: manifest.stateRoot }
+      : {}),
     ...(manifest.license !== undefined ? { license: manifest.license } : {}),
   };
   return { targetPath, current, entry, packs };
 }
 
-export async function upsertLockfile({ cwd = process.cwd(), registry, manifest, force = false } = {}) {
+export async function upsertLockfile({
+  cwd = process.cwd(),
+  registry,
+  manifest,
+  force = false,
+} = {}) {
   const staged = await stageLockfileUpdate({ cwd, registry, manifest, force });
   try {
     await rename(staged.tempPath, staged.path);
@@ -46,8 +67,18 @@ export async function upsertLockfile({ cwd = process.cwd(), registry, manifest, 
   return { path: staged.path, entry: staged.entry };
 }
 
-export async function stageLockfileUpdate({ cwd = process.cwd(), registry, manifest, force = false } = {}) {
-  const { targetPath, entry, packs } = await validateLockfileUpdate({ cwd, registry, manifest, force });
+export async function stageLockfileUpdate({
+  cwd = process.cwd(),
+  registry,
+  manifest,
+  force = false,
+} = {}) {
+  const { targetPath, entry, packs } = await validateLockfileUpdate({
+    cwd,
+    registry,
+    manifest,
+    force,
+  });
   const next = {
     registry,
     packs: { ...packs, [manifest.name]: entry },
@@ -73,9 +104,20 @@ export async function readLockfile(filePath, { required = false } = {}) {
   } catch {
     throw new Error(`Invalid JSON in ${LOCKFILE_NAME}.`);
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${LOCKFILE_NAME} must be a JSON object.`);
-  if (value.registry !== undefined && typeof value.registry !== 'string') throw new Error(`${LOCKFILE_NAME}.registry must be a string.`);
-  if (value.packs !== undefined && (typeof value.packs !== 'object' || Array.isArray(value.packs))) throw new Error(`${LOCKFILE_NAME}.packs must be an object.`);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`${LOCKFILE_NAME} must be a JSON object.`);
+  }
+  if (value.registry !== undefined && typeof value.registry !== 'string') {
+    throw new Error(`${LOCKFILE_NAME}.registry must be a string.`);
+  }
+  if (
+    value.packs !== undefined &&
+    (value.packs === null ||
+      typeof value.packs !== 'object' ||
+      Array.isArray(value.packs))
+  ) {
+    throw new Error(`${LOCKFILE_NAME}.packs must be an object.`);
+  }
   return value;
 }
 
@@ -83,7 +125,9 @@ async function writeJsonTemp(filePath, value) {
   await mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.tmp-${process.pid}-${randomUUID()}`;
   try {
-    await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o644 });
+    await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
+      mode: 0o644,
+    });
     return tempPath;
   } catch (error) {
     await unlink(tempPath).catch(() => {});

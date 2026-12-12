@@ -149,7 +149,12 @@ function knoloToolSet(
     }),
   };
 
-  if (service.hasKiteMount()) {
+  if (
+    config.mounts.some(
+      (mount) =>
+        mount.kite !== undefined && mount.agents.includes(config.agentId)
+    )
+  ) {
     const jsonObject = z.record(z.string(), z.unknown());
     const kiteSchema = {
       mountId: z.string().min(1),

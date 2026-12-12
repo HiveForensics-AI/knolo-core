@@ -533,6 +533,43 @@ test('diff-base compares a pack with the committed bytes', async () => {
   }
 });
 
+test('diff-base reads a committed pack larger than one MiB', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-large-'));
+  try {
+    const docs = Array.from({ length: 100 }, (_, index) => ({
+      id: `doc-${index}`,
+      text: Array.from(
+        { length: 120 },
+        (_, word) => `term${index}x${word} billing ledger refund`
+      ).join(' '),
+    }));
+    const pack = await buildPack(docs);
+    assert.ok(pack.length > 1024 * 1024, `pack is ${pack.length} bytes`);
+    writeFileSync(path.join(dir, 'large.knolo'), pack);
+    git(dir, ['init']);
+    git(dir, ['add', 'large.knolo']);
+    git(dir, [
+      '-c',
+      'user.email=knolo-verify@example.com',
+      '-c',
+      'user.name=Knolo Verify',
+      'commit',
+      '-m',
+      'base',
+    ]);
+    const reported = runRunner(dir, {
+      packs: 'large.knolo',
+      'diff-base': 'HEAD',
+      'fail-on-diff': true,
+    });
+    const row = reported.results.find((item) => item.check === 'pack diff');
+    assert.equal(row.status, 'pass', row.detail);
+    assert.equal(reported.status, 0, JSON.stringify(reported.results));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('a missing diff-base fails instead of reporting a change', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-ref-'));
   try {

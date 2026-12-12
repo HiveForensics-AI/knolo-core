@@ -10,7 +10,10 @@ import {
   deserializeAuthorityKeyringV1,
   keyRotationRootV1,
   serializeAuthorityKeyringV1,
+  applyKnowledgeKeyRotationV5,
   signKnowledgeKeyRotationWithEd25519,
+  verifyKnowledgeKeyRotationV5,
+  verifyKnowledgeKeyRotationWithEd25519,
 } from '../dist/index.js';
 import { DurableAuthorityKeyringStoreV5 } from '../dist/node.js';
 
@@ -128,4 +131,98 @@ test('Node V5 keyring store fails closed on corruption and releases its lock', (
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('V5 key rotation rejects revoked or expired issuer keys at verification time', async () => {
+  const old = await keyPair();
+  const next = await keyPair();
+  const rogue = await keyPair();
+  const keyring = { version: 1, sequence: 0, keys: [initialKey(old.publicKey)], rotations: [] };
+  const initialRotation = await signKnowledgeKeyRotationWithEd25519({
+    version: 1,
+    kind: 'key-rotation',
+    issuer: 'root',
+    issuerKeyId: 'root-old',
+    principal: 'root',
+    previousKeyId: 'root-old',
+    keyId: 'root-2027',
+    algorithm: 'Ed25519',
+    publicKey: next.publicKey,
+    notBefore: 100,
+    issuedAt: 100,
+    expiresAt: 500,
+  }, old.pair.privateKey, webcrypto);
+  const rotatedKeyring = await applyKnowledgeKeyRotationWithEd25519(keyring, initialRotation, 150, webcrypto);
+
+  // Backdated rotation signed by the already-revoked issuer key (revokedAt = 100)
+  const backdatedFromRevoked = await signKnowledgeKeyRotationWithEd25519({
+    version: 1,
+    kind: 'key-rotation',
+    issuer: 'root',
+    issuerKeyId: 'root-old',
+    principal: 'root',
+    keyId: 'root-rogue',
+    algorithm: 'Ed25519',
+    publicKey: rogue.publicKey,
+    notBefore: 50,
+    issuedAt: 50,
+    expiresAt: 500,
+  }, old.pair.privateKey, webcrypto);
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(rotatedKeyring, backdatedFromRevoked, {
+      now: 150,
+      resolveKey: () => old.publicKey,
+      verifySignature: () => true,
+    }),
+    /issuer key is unavailable/i
+  );
+  assert.throws(
+    () => applyKnowledgeKeyRotationV5(rotatedKeyring, backdatedFromRevoked, {
+      now: 150,
+      resolveKey: () => old.publicKey,
+      verifySignature: () => true,
+    }),
+    /issuer key is unavailable/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeKeyRotationWithEd25519(rotatedKeyring, backdatedFromRevoked, 150, webcrypto),
+    /issuer key is unavailable/i
+  );
+  await assert.rejects(
+    () => applyKnowledgeKeyRotationWithEd25519(rotatedKeyring, backdatedFromRevoked, 150, webcrypto),
+    /issuer key is unavailable/i
+  );
+
+  // Backdated rotation signed by an issuer key that has expired by now (notAfter = 100)
+  const expiredKeyring = {
+    version: 1,
+    sequence: 0,
+    keys: [{ version: 1, principal: 'root', keyId: 'root-exp', algorithm: 'Ed25519', publicKey: old.publicKey, notBefore: 0, notAfter: 100 }],
+    rotations: [],
+  };
+  const backdatedFromExpired = await signKnowledgeKeyRotationWithEd25519({
+    version: 1,
+    kind: 'key-rotation',
+    issuer: 'root',
+    issuerKeyId: 'root-exp',
+    principal: 'root',
+    keyId: 'root-after-expiry',
+    algorithm: 'Ed25519',
+    publicKey: rogue.publicKey,
+    notBefore: 50,
+    issuedAt: 50,
+    expiresAt: 500,
+  }, old.pair.privateKey, webcrypto);
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(expiredKeyring, backdatedFromExpired, {
+      now: 150,
+      resolveKey: () => old.publicKey,
+      verifySignature: () => true,
+    }),
+    /issuer key is unavailable/i
+  );
+  await assert.rejects(
+    () => applyKnowledgeKeyRotationWithEd25519(expiredKeyring, backdatedFromExpired, 150, webcrypto),
+    /issuer key is unavailable/i
+  );
 });

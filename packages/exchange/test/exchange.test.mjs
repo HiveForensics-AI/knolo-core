@@ -16,9 +16,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  createKnowledgeExchangeDecisionV1,
   createKnowledgeImageV5,
+  decodeKnowledgeExchangeOfferV1,
+  decodeKnowledgeExchangeReceiptV1,
   describeKnowledgeExchangeArtifactV1,
+  encodeKnowledgeExchangeDecisionV1,
+  encodeKnowledgeExchangeReceiptV1,
+  signKnowledgeExchangeDecisionWithEd25519,
 } from '@knolo/core';
+import { loadExchangeIdentity } from '../dist/identity.js';
 import { httpsJson, requestHostname } from '../dist/http.js';
 import {
   adoptExchangeReceipt,
@@ -997,7 +1004,11 @@ test('a blob changed on the relay is refused and the cache file stays', async ()
       now: NOW,
       via: relay.url,
     });
-    const blobFile = path.join(relay.store, 'blobs', `${described.sha256}.knolo`);
+    const blobFile = path.join(
+      relay.store,
+      'blobs',
+      `${described.sha256}.knolo`
+    );
     const tampered = readFileSync(blobFile);
     tampered[tampered.length - 1] ^= 0xff;
     writeFileSync(blobFile, tampered);
@@ -1018,11 +1029,15 @@ test('a blob changed on the relay is refused and the cache file stays', async ()
     );
     assert.deepEqual(readFileSync(cache), sentinel);
     assert.equal(
-      existsSync(path.join(home, 'exchange', 'partial', `${published.offerId}.part`)),
+      existsSync(
+        path.join(home, 'exchange', 'partial', `${published.offerId}.part`)
+      ),
       false
     );
     const decisionName = readdirSync(path.join(relay.store, 'decisions'))[0];
-    const decision = readFileSync(path.join(relay.store, 'decisions', decisionName));
+    const decision = readFileSync(
+      path.join(relay.store, 'decisions', decisionName)
+    );
     const served = await httpsGet(`${relay.url}/v1/blobs/${described.sha256}`, {
       ca: readFileSync(fixture.cert),
       headers: { 'knolo-decision': decision.toString('base64url') },
@@ -1084,11 +1099,15 @@ test('the retention sweep drops an expired offer and an unreferenced blob', asyn
       false
     );
     assert.equal(
-      existsSync(path.join(relay.store, 'offers', `${shortShared.offerId}.cbor`)),
+      existsSync(
+        path.join(relay.store, 'offers', `${shortShared.offerId}.cbor`)
+      ),
       false
     );
     assert.equal(
-      existsSync(path.join(relay.store, 'offers', `${longShared.offerId}.cbor`)),
+      existsSync(
+        path.join(relay.store, 'offers', `${longShared.offerId}.cbor`)
+      ),
       true
     );
     assert.equal(
@@ -1098,7 +1117,9 @@ test('the retention sweep drops an expired offer and an unreferenced blob', asyn
     now = NOW + 1_000_000 + 1_000;
     await sweepRelay(relay.config, now);
     assert.equal(
-      existsSync(path.join(relay.store, 'offers', `${longShared.offerId}.cbor`)),
+      existsSync(
+        path.join(relay.store, 'offers', `${longShared.offerId}.cbor`)
+      ),
       false
     );
     assert.equal(
@@ -1110,6 +1131,183 @@ test('the retention sweep drops an expired offer and an unreferenced blob', asyn
       { method: 'GET', caPath: fixture.cert }
     );
     assert.equal(gone.status, 404);
+  } finally {
+    await relay.close();
+  }
+});
+
+test('a relay refuses decisions and blob downloads for expired offers and decisions during retention', async () => {
+  const dir = path.join(fixture.root, 'relay-expired-refusal');
+  mkdirSync(dir, { recursive: true });
+  const sender = writeAgent(dir, 'sender', 'agent-a', 'agent-b');
+  const recipient = writeAgent(dir, 'recipient', 'agent-b', 'agent-a');
+  let now = NOW;
+  const relay = await startRelay(dir, 'relay', ['agent-a-1'], {
+    retentionMs: 60_000,
+    now: () => now,
+  });
+  try {
+    const bytes = imageBytes('relay-expired-refusal');
+    const imagePath = path.join(dir, 'image.knolo');
+    writeFileSync(imagePath, bytes);
+    const described = describeKnowledgeExchangeArtifactV1(bytes);
+    const published = await publishExchangeOffer(sender.config, {
+      imagePath,
+      to: 'agent-b',
+      now: NOW,
+      ttlMs: 20_000,
+      via: relay.url,
+    });
+    const home = path.join(dir, 'home');
+    mkdirSync(home, { recursive: true });
+    await pullExchangeOffer(recipient.config, {
+      offerId: published.offerId,
+      from: relay.url,
+      now: NOW,
+      ttlMs: 5_000,
+      homeDir: home,
+    });
+    const decisionName = readdirSync(path.join(relay.store, 'decisions'))[0];
+    const shortDecisionBytes = readFileSync(
+      path.join(relay.store, 'decisions', decisionName)
+    );
+
+    // 1. Expired decision while the offer itself is still valid.
+    now = NOW + 5_000;
+    const postExpiredDecision = await httpsJson(
+      `${relay.url}/v1/offers/${published.offerId}/decision`,
+      {
+        method: 'POST',
+        body: shortDecisionBytes,
+        headers: { 'content-type': 'application/cbor' },
+        caPath: fixture.cert,
+      }
+    );
+    assert.equal(postExpiredDecision.status, 410);
+    assert.equal(
+      JSON.parse(Buffer.from(postExpiredDecision.body).toString('utf8')).code,
+      'expired'
+    );
+
+    const getBlobExpiredDecision = await httpsGet(
+      `${relay.url}/v1/blobs/${described.sha256}`,
+      {
+        ca: readFileSync(fixture.cert),
+        headers: {
+          'knolo-decision': shortDecisionBytes.toString('base64url'),
+        },
+      }
+    );
+    assert.equal(getBlobExpiredDecision.status, 410);
+    assert.equal(
+      JSON.parse(getBlobExpiredDecision.body.toString('utf8')).code,
+      'expired'
+    );
+
+    // 2. Expired offer (still within retentionMs) even with a longer-lived decision.
+    const storedOffer = decodeKnowledgeExchangeOfferV1(
+      new Uint8Array(
+        readFileSync(
+          path.join(relay.store, 'offers', `${published.offerId}.cbor`)
+        )
+      )
+    );
+    const recipientIdentity = await loadExchangeIdentity(recipient.config);
+    const longDecision = await signKnowledgeExchangeDecisionWithEd25519(
+      createKnowledgeExchangeDecisionV1({
+        offer: storedOffer,
+        decision: 'accept',
+        algorithm: 'Ed25519',
+        keyId: recipient.config.identity.keyId,
+        keyringRoot: KEYRING_ROOT,
+        nonce: new Uint8Array(16).fill(7),
+        issuedAt: NOW,
+        expiresAt: NOW + 40_000,
+      }),
+      recipientIdentity.privateKey,
+      globalThis.crypto
+    );
+    const longDecisionBytes = Buffer.from(
+      encodeKnowledgeExchangeDecisionV1(longDecision)
+    );
+    now = NOW + 20_000;
+    const postExpiredOffer = await httpsJson(
+      `${relay.url}/v1/offers/${published.offerId}/decision`,
+      {
+        method: 'POST',
+        body: longDecisionBytes,
+        headers: { 'content-type': 'application/cbor' },
+        caPath: fixture.cert,
+      }
+    );
+    assert.equal(postExpiredOffer.status, 410);
+    assert.equal(
+      JSON.parse(Buffer.from(postExpiredOffer.body).toString('utf8')).code,
+      'expired'
+    );
+
+    const getBlobExpiredOffer = await httpsGet(
+      `${relay.url}/v1/blobs/${described.sha256}`,
+      {
+        ca: readFileSync(fixture.cert),
+        headers: {
+          'knolo-decision': longDecisionBytes.toString('base64url'),
+        },
+      }
+    );
+    assert.equal(getBlobExpiredOffer.status, 410);
+    assert.equal(
+      JSON.parse(getBlobExpiredOffer.body.toString('utf8')).code,
+      'expired'
+    );
+  } finally {
+    await relay.close();
+  }
+});
+
+test('a relay sweeps unreferenced blobs using the injected clock', async () => {
+  const dir = path.join(fixture.root, 'relay-injected-clock');
+  mkdirSync(dir, { recursive: true });
+  // Start ahead of wall-clock mtime so retentionMs alone would sweep the blob
+  // immediately unless storeBlob() and sweepRelay() both use the injected clock.
+  const base = Date.now() + 60_000;
+  let now = base;
+  const relay = await startRelay(dir, 'relay', ['agent-a-1'], {
+    retentionMs: 1_000,
+    now: () => now,
+  });
+  try {
+    const bytes = imageBytes('relay-orphan-clock');
+    const described = describeKnowledgeExchangeArtifactV1(bytes);
+    const put = await httpsJson(`${relay.url}/v1/blobs/${described.sha256}`, {
+      method: 'PUT',
+      body: bytes,
+      headers: { 'content-type': 'application/octet-stream' },
+      caPath: fixture.cert,
+    });
+    assert.equal(put.status, 201);
+    const blobFile = path.join(
+      relay.store,
+      'blobs',
+      `${described.sha256}.knolo`
+    );
+    assert.equal(existsSync(blobFile), true);
+
+    // Inside UPLOAD_GRACE_MS (30s) on the injected clock: blob must survive.
+    now = base + 10_000;
+    await httpsJson(`${relay.url}/v1/offers/${'sha256-' + '00'.repeat(32)}`, {
+      method: 'GET',
+      caPath: fixture.cert,
+    });
+    assert.equal(existsSync(blobFile), true);
+
+    // Past UPLOAD_GRACE_MS (30s) on the injected clock: blob must be swept.
+    now = base + 35_000;
+    await httpsJson(`${relay.url}/v1/offers/${'sha256-' + '00'.repeat(32)}`, {
+      method: 'GET',
+      caPath: fixture.cert,
+    });
+    assert.equal(existsSync(blobFile), false);
   } finally {
     await relay.close();
   }
@@ -1555,3 +1753,155 @@ async function waitForFiles(dir, suffix, count) {
   }
   throw new Error(`Timed out waiting for ${suffix} files in ${dir}.`);
 }
+
+test('inspect and adopt verify receipt signatures, ids, policy, and reject malformed keyring timestamps', async () => {
+  const dir = path.join(fixture.root, 'receipt-security');
+  mkdirSync(dir, { recursive: true });
+  const image = imageBytes('receipt-security-check');
+  const imagePath = path.join(dir, 'source.knolo');
+  writeFileSync(imagePath, image);
+
+  const senderFile = path.join(dir, 'sender.json');
+  const recipientFile = path.join(dir, 'recipient.json');
+  writeFileSync(
+    senderFile,
+    JSON.stringify(
+      hostConfig({
+        principal: 'agent-a',
+        peerName: 'agent-b',
+        peerUrl: 'https://127.0.0.1:9',
+        store: path.join(dir, 'sender-store'),
+        senders: ['agent-b'],
+        maxBytes: 10_000_000,
+      })
+    )
+  );
+  writeFileSync(
+    recipientFile,
+    JSON.stringify(
+      hostConfig({
+        principal: 'agent-b',
+        peerName: 'agent-a',
+        peerUrl: 'https://127.0.0.1:9',
+        store: path.join(dir, 'recipient-store'),
+        senders: ['agent-a'],
+        maxBytes: 10_000_000,
+        adopt: 'allow',
+      })
+    )
+  );
+  const senderConfig = loadExchangeConfig(senderFile);
+  const recipientConfig = loadExchangeConfig(recipientFile);
+
+  const exported = await exportExchangeDirectory(senderConfig, {
+    imagePath,
+    to: 'agent-b',
+    outDir: path.join(dir, 'handoff'),
+    now: NOW,
+  });
+  const home = path.join(dir, 'recipient-home');
+  const imported = await importExchangeDirectory(recipientConfig, {
+    directory: exported.directory,
+    now: NOW,
+    homeDir: home,
+  });
+
+  // 1. Valid recipient receipt verifies even when recipient storePath has no local offer file.
+  const verified = await inspectExchangeReceipt(
+    home,
+    imported.receiptId,
+    recipientConfig,
+    NOW
+  );
+  assert.equal(verified.receiptId, imported.receiptId);
+
+  // 2. Swapping receipt file under another receiptId fails closed.
+  const receiptsDir = path.join(home, 'exchange', 'receipts');
+  const origFile = path.join(receiptsDir, `${imported.receiptId}.cbor`);
+  const origBytes = readFileSync(origFile);
+  const swappedId = `sha256-${'f'.repeat(64)}`;
+  writeFileSync(path.join(receiptsDir, `${swappedId}.cbor`), origBytes);
+  await assert.rejects(
+    () => inspectExchangeReceipt(home, swappedId, recipientConfig, NOW),
+    /receipt id mismatch/
+  );
+  await assert.rejects(
+    () =>
+      adoptExchangeReceipt(recipientConfig, {
+        receiptId: swappedId,
+        storePath: path.join(dir, 'swapped.knolo'),
+        homeDir: home,
+        now: NOW,
+      }),
+    /receipt id mismatch/
+  );
+
+  // 3. Forged / tampered signature fails closed in both inspectExchangeReceipt and adoptExchangeReceipt.
+  const decoded = decodeKnowledgeExchangeReceiptV1(new Uint8Array(origBytes));
+  const forged = {
+    ...decoded,
+    signature: new Uint8Array(64),
+  };
+  const forgedHome = path.join(dir, 'forged-home');
+  cpSync(home, forgedHome, { recursive: true });
+  writeFileSync(
+    path.join(forgedHome, 'exchange', 'receipts', `${imported.receiptId}.cbor`),
+    encodeKnowledgeExchangeReceiptV1(forged)
+  );
+  await assert.rejects(
+    () =>
+      inspectExchangeReceipt(
+        forgedHome,
+        imported.receiptId,
+        recipientConfig,
+        NOW
+      ),
+    /signature verification failed/
+  );
+  const forgedStore = path.join(dir, 'forged-store.knolo');
+  await assert.rejects(
+    () =>
+      adoptExchangeReceipt(recipientConfig, {
+        receiptId: imported.receiptId,
+        storePath: forgedStore,
+        homeDir: forgedHome,
+        now: NOW,
+      }),
+    /signature verification failed/
+  );
+  assert.equal(existsSync(forgedStore), false);
+
+  // 4. Expired receipt fails closed during adoptExchangeReceipt.
+  const expiredStore = path.join(dir, 'expired-store.knolo');
+  await assert.rejects(
+    () =>
+      adoptExchangeReceipt(recipientConfig, {
+        receiptId: imported.receiptId,
+        storePath: expiredStore,
+        homeDir: home,
+        now: decoded.expiresAt + 1,
+      }),
+    /outside its validity window/
+  );
+  assert.equal(existsSync(expiredStore), false);
+
+  // 5. Malformed non-numeric revokedAt / notAfter in keyring.json must fail closed, never drop revocation.
+  const badKeyringPath = path.join(dir, 'bad-keyring.json');
+  const badKeyring = JSON.parse(readFileSync(fixture.keyring, 'utf8'));
+  badKeyring.keys[0].revokedAt = '2026-01-01T00:00:00Z';
+  writeFileSync(badKeyringPath, JSON.stringify(badKeyring));
+  const badConfigFile = path.join(dir, 'bad-recipient.json');
+  const rawRecipient = JSON.parse(readFileSync(recipientFile, 'utf8'));
+  rawRecipient.identity.keyringPath = badKeyringPath;
+  writeFileSync(badConfigFile, JSON.stringify(rawRecipient));
+  await assert.rejects(
+    () =>
+      inspectExchangeReceipt(
+        home,
+        imported.receiptId,
+        loadExchangeConfig(badConfigFile),
+        NOW
+      ),
+    /revokedAt is malformed/
+  );
+});

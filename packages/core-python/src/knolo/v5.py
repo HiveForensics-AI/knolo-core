@@ -30,6 +30,7 @@ _DATA_START = _HEADER_SIZE + _SUPERBLOCK_SIZE * 2
 _MAX_SEGMENT_SIZE = 512 * 1024 * 1024
 _MAX_SEGMENTS = 1024
 _SHA256_PREFIX = "sha256-"
+_MAX_CBOR_DEPTH = 32
 _ABSENT = object()
 
 
@@ -354,9 +355,15 @@ def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObje
 
 def _compare_query_objects(left: KnowledgeObjectV5, right: KnowledgeObjectV5, order_by: dict[str, str] | None) -> int:
     if order_by:
-        comparison = _compare_scalars(_query_field(left, order_by["field"]), _query_field(right, order_by["field"]))
+        left_value = _query_field(left, order_by["field"])
+        right_value = _query_field(right, order_by["field"])
+        comparison = _compare_scalars(left_value, right_value)
+        # Missing values sort after present values in both directions
+        # (KIP-0018), so DESC only reverses the order of present values.
         if comparison:
-            return -comparison if order_by["direction"] == "desc" else comparison
+            if order_by["direction"] == "desc" and _is_scalar(left_value) and _is_scalar(right_value):
+                return -comparison
+            return comparison
     return _compare_utf8(left.id, right.id)
 
 
@@ -584,6 +591,10 @@ def _read_segment(data: bytes, offset: int) -> dict[str, Any]:
     }
 
 
+_VQF_CODEC_VERSION = 1
+_VQF_OBJECT_SOURCE_SPANS_FLAG = 1
+
+
 def _vuf_read(data: bytes, offset: int) -> tuple[int, int]:
     value = 0
     for index in range(10):
@@ -620,6 +631,12 @@ def _decode_vqf_object_envelope(payload: bytes) -> bytes:
     body = payload[56:]
     if body_length != len(body) or hashlib.sha256(b"knolo:vqf-physical:v1\0" + body).digest() != payload[24:56]:
         raise InvalidKnowledgeImageError("VQF physical body digest mismatch")
+    if len(body) < 2 or body[0] != _VQF_CODEC_VERSION:
+        raise InvalidKnowledgeImageError("unsupported VQF object codec version")
+    codec_flags = body[1]
+    if codec_flags & ~_VQF_OBJECT_SOURCE_SPANS_FLAG:
+        raise InvalidKnowledgeImageError("unsupported VQF object codec flags")
+    source_spans = bool(codec_flags & _VQF_OBJECT_SOURCE_SPANS_FLAG)
     offset = 2
     digest_table, offset = _vuf_field(body, offset)
     string_table, offset = _vuf_field(body, offset)
@@ -647,7 +664,7 @@ def _decode_vqf_object_envelope(payload: bytes) -> bytes:
             raise InvalidKnowledgeImageError("invalid VQF blob ordinal")
         if mode == 0:
             raw = blobs[blob_ordinal]
-        elif mode == 1:
+        elif mode == 1 and source_spans:
             span_offset, offset = _vuf_read(body, offset)
             span_length, offset = _vuf_read(body, offset)
             if span_offset + span_length > len(blobs[blob_ordinal]):
@@ -678,8 +695,9 @@ def _decode_vqf_digests(data: bytes) -> list[str]:
     if count * 32 != len(data) - offset:
         raise InvalidKnowledgeImageError("invalid VQF digest table length")
     values = ["sha256-" + data[offset + i * 32 : offset + (i + 1) * 32].hex() for i in range(count)]
-    if values != sorted(values):
-        raise InvalidKnowledgeImageError("VQF digest table is not sorted")
+    # Strictly increasing, like core and Rust: a duplicate digest is not a canonical table.
+    if any(left >= right for left, right in zip(values, values[1:])):
+        raise InvalidKnowledgeImageError("VQF digest table is not strictly sorted")
     return values
 
 
@@ -689,7 +707,8 @@ def _decode_vqf_strings(data: bytes) -> list[str]:
     for _ in range(count):
         raw, offset = _vuf_field(data, offset)
         values.append(raw.decode("utf-8"))
-    if offset != len(data) or values != sorted(values, key=lambda value: value.encode("utf-8")):
+    encoded = [value.encode("utf-8") for value in values]
+    if offset != len(data) or any(left >= right for left, right in zip(encoded, encoded[1:])):
         raise InvalidKnowledgeImageError("invalid VQF string table")
     return values
 
@@ -718,6 +737,10 @@ def _decode_vqf_event_envelope(payload: bytes) -> bytes:
     body = payload[56:]
     if body_length != len(body) or hashlib.sha256(b"knolo:vqf-physical:v1\0" + body).digest() != payload[24:56]:
         raise InvalidKnowledgeImageError("VQF physical body digest mismatch")
+    if len(body) < 2 or body[0] != _VQF_CODEC_VERSION:
+        raise InvalidKnowledgeImageError("unsupported VQF event codec version")
+    if body[1] != 0:
+        raise InvalidKnowledgeImageError("unsupported VQF event codec flags")
     offset = 2
     digest_table, offset = _vuf_field(body, offset)
     string_table, offset = _vuf_field(body, offset)
@@ -854,9 +877,11 @@ class _CborReader:
         self.data = data
         self.offset = 0
 
-    def read(self) -> Any:
+    def read(self, depth: int = 1) -> Any:
         initial = self._byte()
         major, additional = initial >> 5, initial & 31
+        if major in (4, 5) and depth > _MAX_CBOR_DEPTH:
+            raise InvalidKnowledgeImageError("V5 CBOR nesting exceeds the limit")
         if major == 0:
             return self._length(additional)
         if major == 1:
@@ -872,17 +897,17 @@ class _CborReader:
             length = self._length(additional)
             if length > len(self.data) - self.offset:
                 raise InvalidKnowledgeImageError("truncated V5 CBOR array")
-            return [self.read() for _ in range(length)]
+            return [self.read(depth + 1) for _ in range(length)]
         if major == 5:
             length = self._length(additional)
             if length > len(self.data) - self.offset:
                 raise InvalidKnowledgeImageError("truncated V5 CBOR map")
             result: dict[str, Any] = {}
             for _ in range(length):
-                key = self.read()
+                key = self.read(depth + 1)
                 if not isinstance(key, str) or key in result:
                     raise InvalidKnowledgeImageError("V5 CBOR map keys must be unique text")
-                result[key] = self.read()
+                result[key] = self.read(depth + 1)
             return result
         if major == 7 and additional == 20:
             return False

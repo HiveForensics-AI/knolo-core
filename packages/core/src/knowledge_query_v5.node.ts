@@ -33,9 +33,16 @@ export class DurableKnowledgeQueryIndexStoreV5 {
       return new DurableKnowledgeQueryIndexStoreV5(filePath, index);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { rmSync(lockPath, { force: true }); throw error; }
-      const index = initial ?? createKnowledgeQueryIndexV5(image);
-      verifyKnowledgeQueryIndexV5(image, index);
-      try { const store = new DurableKnowledgeQueryIndexStoreV5(filePath, index); store.persist(index); return store; } catch (initialError) { rmSync(lockPath, { force: true }); throw initialError; }
+      try {
+        const index = initial ?? createKnowledgeQueryIndexV5(image);
+        verifyKnowledgeQueryIndexV5(image, index);
+        const store = new DurableKnowledgeQueryIndexStoreV5(filePath, index);
+        store.persist(index);
+        return store;
+      } catch (initialError) {
+        rmSync(lockPath, { force: true });
+        throw initialError;
+      }
     }
   }
 
@@ -70,9 +77,16 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
       return new DurableKnowledgeQueryHistoryStoreV5(filePath, history);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { rmSync(lockPath, { force: true }); throw error; }
-      const history = initial ?? createKnowledgeQueryHistoryV5();
-      verifyKnowledgeQueryHistoryV5(history);
-      try { const store = new DurableKnowledgeQueryHistoryStoreV5(filePath, history); store.persist(history); return store; } catch (initialError) { rmSync(lockPath, { force: true }); throw initialError; }
+      try {
+        const history = initial ?? createKnowledgeQueryHistoryV5();
+        verifyKnowledgeQueryHistoryV5(history);
+        const store = new DurableKnowledgeQueryHistoryStoreV5(filePath, history);
+        store.persist(history);
+        return store;
+      } catch (initialError) {
+        rmSync(lockPath, { force: true });
+        throw initialError;
+      }
     }
   }
 

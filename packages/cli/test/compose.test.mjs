@@ -87,6 +87,16 @@ test('compose create, verify, attest, and refuse overwrite', async () => {
     const expired = run(['verify-attestation', 'signed.json', '--public-key', 'key.json', '--now', '1800000000000'], dir);
     assert.equal(expired.status, 1);
     assert.match(expired.stdout, /ATTESTATION_EXPIRED/);
+    const { signature: _signature, ...unsignedRecord } = JSON.parse(readFileSync(signedOut, 'utf8'));
+    writeFileSync(path.join(dir, 'unsigned.json'), `${JSON.stringify(unsignedRecord, null, 2)}\n`);
+    for (const command of [['verify-attestation'], ['attest', 'verify']]) {
+      const unsigned = run([...command, 'unsigned.json', '--public-key', 'key.json', '--now', '1700000001000'], dir);
+      assert.equal(unsigned.status, 1, unsigned.stdout);
+      assert.equal(unsigned.stdout.trim(), 'ATTESTATION_UNSIGNED');
+    }
+    const unsignedContent = run(['verify-attestation', 'unsigned.json', '--public-key', 'key.json', '--content-only'], dir);
+    assert.equal(unsignedContent.status, 0, unsignedContent.stderr || unsignedContent.stdout);
+    assert.equal(unsignedContent.stdout.trim(), 'VERIFIED');
     const tampered = JSON.parse(readFileSync(signedOut, 'utf8'));
     const raw = Buffer.from(tampered.signature.signature, 'base64');
     raw[0] ^= 1;
@@ -185,6 +195,67 @@ test('excerpt bytes, composition roots, and keyring roots fail closed', async ()
     const revoked = run(['verify-attestation', 'signed.json', '--keyring', 'keyring.json', '--now', String(revokedAt)], dir);
     assert.equal(revoked.status, 1);
     assert.match(revoked.stdout, /ATTESTATION_KEY_MISMATCH/);
+    const unsignedOnly = run(['verify-attestation', 'cited.json', '--keyring', 'keyring.json', '--now', '1700000000400'], dir);
+    assert.equal(unsignedOnly.status, 1, unsignedOnly.stdout);
+    assert.equal(unsignedOnly.stdout.trim(), 'ATTESTATION_UNSIGNED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('compose verify supports directory --member overrides and checks nested composition bundle digests', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-override-'));
+  try {
+    const host = createKnowledgeImageV5({
+      actor: 'cli-host',
+      sequence: 1,
+      objects: [{ kind: 'chunk', bytes: encoder.encode('Host sentence for nested composition.'), meta: { source: 'host.txt' } }],
+    });
+    const leaf = createKnowledgeImageV5({
+      actor: 'cli-leaf',
+      sequence: 1,
+      objects: [{ kind: 'chunk', bytes: encoder.encode('Leaf sentence for nested composition.'), meta: { source: 'leaf.txt' } }],
+    });
+    writeFileSync(path.join(dir, 'host.knolo'), host.bytes);
+    writeFileSync(path.join(dir, 'leaf.knolo'), leaf.bytes);
+    writeFileSync(path.join(dir, 'child-members.json'), `${JSON.stringify({
+      format: 'composition-members-1',
+      version: 1,
+      members: [{ alias: 'leaf', kind: 'v5-image', path: 'leaf.knolo' }],
+    }, null, 2)}\n`);
+    const childCreated = run(['compose', 'create', '--members', 'child-members.json', '--out', 'child', '--host', 'host.knolo', '--availability', 'digest'], dir);
+    assert.equal(childCreated.status, 0, childCreated.stderr || childCreated.stdout);
+
+    const domainDir = path.resolve(process.cwd(), '../../domains/contracts');
+    writeFileSync(path.join(dir, 'parent-members.json'), `${JSON.stringify({
+      format: 'composition-members-1',
+      version: 1,
+      members: [
+        { alias: 'child', kind: 'composition', path: 'child' },
+        { alias: 'rules', kind: 'domain-pack', path: domainDir },
+      ],
+    }, null, 2)}\n`);
+    const parentCreated = run(['compose', 'create', '--members', 'parent-members.json', '--out', 'parent'], dir);
+    assert.equal(parentCreated.status, 0, parentCreated.stderr || parentCreated.stdout);
+
+    const overrideVerified = run([
+      'compose',
+      'verify',
+      'parent',
+      '--member',
+      'child=child',
+      '--member',
+      `rules=${domainDir}`,
+    ], dir);
+    assert.equal(overrideVerified.status, 0, overrideVerified.stderr || overrideVerified.stdout);
+    assert.equal(overrideVerified.stdout.trim(), 'VERIFIED');
+
+    const nestedRecordPath = path.join(dir, 'parent/members/child/composition.json');
+    const nestedRecord = readFileSync(nestedRecordPath, 'utf8');
+    writeFileSync(nestedRecordPath, `${nestedRecord} `);
+    const tamperedNested = run(['compose', 'verify', 'parent'], dir);
+    assert.equal(tamperedNested.status, 1);
+    assert.match(tamperedNested.stdout, /COMPOSITION_DIGEST_MISMATCH/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

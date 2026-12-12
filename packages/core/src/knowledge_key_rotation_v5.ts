@@ -113,7 +113,7 @@ export function verifyKnowledgeKeyRotationV5(
   validateRotation(record);
   if (!Number.isSafeInteger(options.now) || record.issuedAt > options.now || options.now >= record.expiresAt) throw new Error('V5 key rotation is outside its validity window.');
   const issuerKey = keyring.keys.find((key) => key.principal === record.issuer && key.keyId === record.issuerKeyId);
-  if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt)) throw new Error('V5 key rotation issuer key is unavailable.');
+  if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt) || !isKeyValidAt(issuerKey, options.now)) throw new Error('V5 key rotation issuer key is unavailable.');
   if (record.previousKeyId !== undefined) {
     const previous = keyring.keys.find((key) => key.principal === record.principal && key.keyId === record.previousKeyId);
     if (!previous || previous.algorithm !== record.algorithm || record.notBefore < (previous.notBefore ?? 0)) throw new Error('V5 key rotation predecessor is invalid.');
@@ -131,7 +131,7 @@ export async function verifyKnowledgeKeyRotationV5Async(
   validateRotation(record);
   if (!Number.isSafeInteger(options.now) || record.issuedAt > options.now || options.now >= record.expiresAt) throw new Error('V5 key rotation is outside its validity window.');
   const issuerKey = keyring.keys.find((key) => key.principal === record.issuer && key.keyId === record.issuerKeyId);
-  if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt)) throw new Error('V5 key rotation issuer key is unavailable.');
+  if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt) || !isKeyValidAt(issuerKey, options.now)) throw new Error('V5 key rotation issuer key is unavailable.');
   if (record.previousKeyId !== undefined) {
     const previous = keyring.keys.find((key) => key.principal === record.principal && key.keyId === record.previousKeyId);
     if (!previous || previous.algorithm !== record.algorithm || record.notBefore < (previous.notBefore ?? 0)) throw new Error('V5 key rotation predecessor is invalid.');

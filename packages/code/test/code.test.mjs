@@ -218,6 +218,32 @@ test('python signatures omit function bodies', async () => {
   assert.equal(structure.text.includes('def open'), true);
 });
 
+test('python files indented with tabs keep their bodies', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'box.py'),
+    [
+      'class Box:',
+      '\tdef open(self):',
+      '\t\treturn "lid_hinge"',
+      '',
+      'def outer():',
+      '\treturn "outer_value"',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const found = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.kind}:${chunk.name}`)
+    .sort();
+  assert.deepEqual(found, ['class:Box', 'function:outer', 'method:open']);
+  const open = chunks.find((chunk) => chunk.name === 'open');
+  assert.equal(open.text.includes('lid_hinge'), true);
+  const outer = chunks.find((chunk) => chunk.name === 'outer');
+  assert.equal(outer.text.includes('outer_value'), true);
+});
+
 test('python class scope survives blank lines', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
@@ -247,6 +273,45 @@ test('python class scope survives blank lines', async () => {
     'function:outer',
     'method:close',
     'method:open',
+  ]);
+});
+
+test('python line ranges end at the last line of the block', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'app.py'),
+    [
+      'import os',
+      '',
+      '',
+      'def load_config(path):',
+      '    return os.path.join(path, "x")',
+      '',
+      '',
+      'class Store:',
+      '    def get(self, key):',
+      '        return key',
+      '',
+      '    def put(self, key, value):',
+      '        return value',
+      '',
+      '',
+      'def main():',
+      '    return load_config(".")',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const ranges = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.name} L${chunk.start}-L${chunk.end}`)
+    .sort();
+  assert.deepEqual(ranges, [
+    'Store L8-L13',
+    'get L9-L10',
+    'load_config L4-L5',
+    'main L16-L17',
+    'put L12-L13',
   ]);
 });
 
@@ -396,4 +461,43 @@ test('plugin validate runs when grok is installed', () => {
     return;
   }
   assert.equal(grok.status, 0, grok.stderr || grok.stdout);
+});
+
+test('dotdot-prefixed files and internal symlinks under symlinked roots scan cleanly, while broken symlinks fail closed', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, '..notes.ts'),
+    'export function dotdotHelper() { return 42; }\n'
+  );
+  await writeFile(
+    path.join(dir, 'local.ts'),
+    'export function localOnly() { return 1; }\n'
+  );
+
+  // Legitimate ..-prefixed filename must not be misclassified as a parent escape.
+  const chunks = await code.scanWorkspace(dir);
+  assert.ok(chunks.some((chunk) => chunk.name === 'dotdotHelper'));
+
+  // Internal symlink reached via a symlinked workspace root must not falsely throw CODE_PATH_ESCAPE.
+  const aliasRoot = `${dir}-alias`;
+  try {
+    await symlink(path.join(dir, 'local.ts'), path.join(dir, 'local-link.ts'));
+    await symlink(dir, aliasRoot);
+  } catch (error) {
+    if (error && (error.code === 'EPERM' || error.code === 'EACCES')) return;
+    throw error;
+  }
+  const viaAlias = await code.scanWorkspace(aliasRoot);
+  assert.ok(viaAlias.some((chunk) => chunk.name === 'localOnly'));
+
+  // A dangling symlink must fail closed with CODE_PATH_ESCAPE rather than raw ENOENT.
+  await symlink(
+    path.join(dir, 'missing-target.ts'),
+    path.join(dir, 'broken.ts')
+  );
+  await assert.rejects(code.scanWorkspace(dir), (error) => {
+    assert.equal(error.code, 'CODE_PATH_ESCAPE');
+    return true;
+  });
 });

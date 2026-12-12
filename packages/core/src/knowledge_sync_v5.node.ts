@@ -27,9 +27,18 @@ export class DurableKnowledgeSyncReplayStoreV5 {
       return new DurableKnowledgeSyncReplayStoreV5(filePath, cache);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { rmSync(lockPath, { force: true }); throw error; }
-      const maxEntries = options.maxEntries ?? 1024;
-      const cache = new KnowledgeSyncReplayCacheV1({ maxEntries, onChange: (next) => writeFileDurablySync(filePath, serializeKnowledgeSyncReplayStateV1(next)) });
-      try { writeFileDurablySync(filePath, serializeKnowledgeSyncReplayStateV1(cache.snapshot())); return new DurableKnowledgeSyncReplayStoreV5(filePath, cache); } catch (initialError) { rmSync(lockPath, { force: true }); throw initialError; }
+      try {
+        const cache = new KnowledgeSyncReplayCacheV1({
+          maxEntries: options.maxEntries ?? 1024,
+          onChange: (next) =>
+            writeFileDurablySync(filePath, serializeKnowledgeSyncReplayStateV1(next)),
+        });
+        writeFileDurablySync(filePath, serializeKnowledgeSyncReplayStateV1(cache.snapshot()));
+        return new DurableKnowledgeSyncReplayStoreV5(filePath, cache);
+      } catch (initialError) {
+        rmSync(lockPath, { force: true });
+        throw initialError;
+      }
     }
   }
 

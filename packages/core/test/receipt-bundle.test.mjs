@@ -558,3 +558,46 @@ test('match must agree with the replayed result', () => {
     /match does not agree with its result/
   );
 });
+
+test('non-string graphSha256 and match values are rejected instead of coerced', () => {
+  const image = imageWith('billing note');
+  const query = redact(queryBundle(image));
+  query.receipt.match = ['all'];
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(query, image.bytes),
+    /Query receipt match is invalid/
+  );
+
+  const evidence = redact(evidenceBundle(image));
+  evidence.receipt.graphSha256 = ['a'.repeat(64)];
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(evidence, image.bytes),
+    /graph digest is invalid/
+  );
+});
+
+test('returned spans reject unknown fields and omitted hitCount still enforces match', () => {
+  const image = imageWith('billing note');
+  const withExtra = redact(queryBundle(image));
+  withExtra.receipt.returned = [
+    { ...withExtra.receipt.returned[0], claim: 'forged' },
+  ];
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(withExtra, image.bytes),
+    /Query receipt span has unknown field claim/
+  );
+
+  const omittedHitCount = redact(queryBundle(image));
+  delete omittedHitCount.receipt.hitCount;
+  assert.equal(
+    verifyKnoloReceiptBundleV1(omittedHitCount, image.bytes).ok,
+    true
+  );
+
+  const mismatched = structuredClone(omittedHitCount);
+  mismatched.receipt.match = 'none';
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(mismatched, image.bytes),
+    /match does not agree with its result/
+  );
+});
