@@ -38,7 +38,7 @@
   },
   "scripts": {
     "build": "npm run build --workspace @knolo/core && tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/code.test.mjs",
+    "test": "npm run build && node --test test/code.test.mjs test/code-integrity.test.mjs",
     "prepublishOnly": "npm test"
   },
   "dependencies": {
