@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { createKarSession, KarError, type KarSession } from '@knolo/core/kar';
 import { KnoloPluginError, type KnoloOpenClawService } from '@knolo/tools';
+import { readBoundedRegularFile } from './bounded-read.js';
 import type { KnoloMcpConfig } from './config.js';
+
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 export type PinnedKarGraph = {
   mountId: string;
@@ -14,7 +16,8 @@ export type PinnedKarGraph = {
 export async function pinConfiguredGraphs(
   config: KnoloMcpConfig,
   service: KnoloOpenClawService,
-  agentId = config.agentId
+  agentId = config.agentId,
+  maxGraphBytes = config.maxImageBytes
 ): Promise<Map<string, PinnedKarGraph>> {
   const pinned = new Map<string, PinnedKarGraph>();
   for (const mount of config.mounts) {
@@ -22,7 +25,10 @@ export async function pinConfiguredGraphs(
     const authorized = service.readAuthorizedMount(mount.id, { agentId });
     let bytes: Uint8Array;
     try {
-      bytes = new Uint8Array(await readFile(mount.kar.graphPath));
+      bytes = await readBoundedRegularFile(mount.kar.graphPath, maxGraphBytes, {
+        notRegularFileMessage: 'KAR graph must be a regular file',
+        tooLargeMessage: `KAR graph must be no larger than ${maxGraphBytes} bytes`,
+      });
     } catch (error) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
@@ -38,9 +44,18 @@ export async function pinConfiguredGraphs(
         `KAR graph for ${mount.id} does not match its SHA-256 pin.`
       );
     }
+    let text: string;
+    try {
+      text = utf8Decoder.decode(bytes);
+    } catch {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mount.id} is not valid UTF-8.`
+      );
+    }
     let graph: unknown;
     try {
-      graph = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+      graph = JSON.parse(text) as unknown;
     } catch {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
