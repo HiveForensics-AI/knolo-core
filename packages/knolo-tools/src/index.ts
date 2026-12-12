@@ -1925,6 +1925,9 @@ function stripUndefinedCbor(value: unknown, seen: Set<object>): unknown {
     try {
       const normalized: Record<string, unknown> = {};
       for (const [key, entry] of Object.entries(value)) {
+        if (key === '__proto__') {
+          throw new Error('Forbidden receipt key.');
+        }
         if (entry !== undefined) {
           normalized[key] = stripUndefinedCbor(entry, seen);
         }

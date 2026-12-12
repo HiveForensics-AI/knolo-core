@@ -164,4 +164,11 @@ test('V5 authorization verification is independent of object property order', ()
     () => verifyKnowledgeAuthorizationResultV5(image, query, policy, null),
     /V5 authorization result root mismatch/
   );
+  const withProto = JSON.parse(
+    `{"__proto__":{"forged":true},${JSON.stringify(reordered).slice(1)}`
+  );
+  assert.throws(
+    () => verifyKnowledgeAuthorizationResultV5(image, query, policy, withProto),
+    /V5 authorization result root mismatch/
+  );
 });

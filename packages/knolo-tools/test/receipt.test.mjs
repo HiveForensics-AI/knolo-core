@@ -216,6 +216,30 @@ test('KnoloOpenClawService.verifyReceipt accepts sorted-key JSON receipts and re
       () => service.verifyReceipt(receiptId),
       /Knolo receipt authorization mismatch/
     );
+
+    const protoAuth = JSON.parse(
+      `{"__proto__":{"forged":true},${JSON.stringify(sorted.authorization).slice(1)}`
+    );
+    const protoBody = { ...sorted, authorization: protoAuth };
+    delete protoBody.recordDigest;
+    const protoDigest = digestDomain(
+      'openclaw-query-receipt',
+      canonicalCbor(protoBody)
+    );
+    const protoJson = JSON.stringify(
+      { ...protoBody, recordDigest: protoDigest },
+      null,
+      2
+    );
+    await writeFile(
+      receiptPath,
+      `${protoJson}
+`
+    );
+    await assert.rejects(
+      () => service.verifyReceipt(receiptId),
+      /Knolo receipt authorization mismatch/
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

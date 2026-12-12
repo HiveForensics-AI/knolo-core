@@ -144,6 +144,9 @@ function stripUndefinedCbor(value: unknown, seen: Set<object>): CborValue {
     try {
       const normalized: { [key: string]: CborValue } = {};
       for (const [key, entry] of Object.entries(value)) {
+        if (key === '__proto__') {
+          throw new Error('Forbidden authorization key.');
+        }
         if (entry !== undefined) {
           normalized[key] = stripUndefinedCbor(entry, seen);
         }
