@@ -1006,6 +1006,8 @@ test('mixed-audience mounts scope KAR graph pinning and KITE tools to caller-vis
   } finally {
     await rm(workspace.root, { recursive: true, force: true });
     await rm(shared.root, { recursive: true, force: true });
+  }
+});
 
 test('reads UTF-8 BOM-prefixed knolo.config.json cleanly', async () => {
   const built = await fixture();
