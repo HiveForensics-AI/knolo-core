@@ -25,24 +25,37 @@ export async function downloadBlobToTemp(url, {
     throw new Error(`Could not download artifact from ${blobUrl.origin}.`, { cause: error });
   }
 
-  if (!response.ok) {
-    const detail = await safeResponseText(response);
-    throw new Error(`Artifact download failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`);
-  }
-  if (response.url) {
-    const finalUrl = new URL(response.url);
-    if (finalUrl.protocol !== 'https:') throw new Error('Blob redirect must remain HTTPS.');
-  }
+  let contentLength;
+  try {
+    if (!response.ok) {
+      const detail = await safeResponseText(response);
+      throw new Error(`Artifact download failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`);
+    }
+    if (response.url) {
+      const finalUrl = new URL(response.url);
+      if (finalUrl.protocol !== 'https:') throw new Error('Blob redirect must remain HTTPS.');
+    }
 
-  const contentLength = readContentLength(response);
-  if (contentLength !== undefined && contentLength > MAX_ARTIFACT_BYTES) {
-    throw new Error('Artifact exceeds Hub’s 250 MB limit.');
-  }
-  if (expectedSize > 0 && contentLength !== undefined && contentLength !== expectedSize) {
-    throw new Error(`Artifact Content-Length ${contentLength} does not match manifest sizeBytes ${expectedSize}.`);
-  }
+    contentLength = readContentLength(response);
+    if (contentLength !== undefined && contentLength > MAX_ARTIFACT_BYTES) {
+      throw new Error('Artifact exceeds Hub’s 250 MB limit.');
+    }
+    if (expectedSize > 0 && contentLength !== undefined && contentLength !== expectedSize) {
+      throw new Error(`Artifact Content-Length ${contentLength} does not match manifest sizeBytes ${expectedSize}.`);
+    }
 
-  await mkdir(tempDir, { recursive: true });
+    await mkdir(tempDir, { recursive: true });
+  } catch (error) {
+    // Validation and directory failures happen before pipeline owns the body.
+    // Cancel it explicitly so an unconsumed response cannot retain a connection.
+    try {
+      // A custom body may never settle cancellation; still report the failure.
+      void Promise.resolve(response.body?.cancel?.()).catch(() => {});
+    } catch {
+      // Preserve the original validation or filesystem error.
+    }
+    throw error;
+  }
   const tempPath = path.join(tempDir, `.download-${randomUUID()}.tmp`);
   const hash = createHash('sha256');
   let sizeBytes = 0;

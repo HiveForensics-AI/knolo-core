@@ -89,6 +89,83 @@ for (const phase of ['open', 'write']) {
     }
   });
 }
+for (const phase of ['length-mismatch', 'oversize-header', 'mkdir-failure']) {
+  test(`artifact ${phase} cancels an unconsumed response`, async () => {
+    const { downloadBlobToTemp, MAX_ARTIFACT_BYTES } = await import(
+      '../bin/registry/artifacts.mjs'
+    );
+    const tempDir = mkdtempSync(path.join(tmpdir(), 'knolo-artifact-preflight-'));
+    const blocker = path.join(tempDir, 'existing-file');
+    writeFileSync(blocker, 'keep');
+    let cancelled = false;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([42]));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const response = new Response(body, {
+      headers: {
+        'content-length':
+          phase === 'oversize-header' ? String(MAX_ARTIFACT_BYTES + 1) : '2',
+      },
+    });
+    try {
+      await assert.rejects(
+        downloadBlobToTemp('https://artifact.invalid/pack', {
+          tempDir: phase === 'mkdir-failure' ? blocker : tempDir,
+          expectedSize: phase === 'length-mismatch' ? 1 : 0,
+          fetchImpl: async () => response,
+        }),
+        phase === 'mkdir-failure'
+          ? { code: 'EEXIST' }
+          : phase === 'length-mismatch'
+            ? /Content-Length 2 does not match manifest sizeBytes 1/
+            : /250 MB limit/
+      );
+      assert.equal(cancelled, true);
+      assert.equal(readFileSync(blocker, 'utf8'), 'keep');
+      assert.deepEqual(readdirSync(tempDir), ['existing-file']);
+    } finally {
+      if (!body.locked) await body.cancel();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const cancellation of ['pending', 'rejecting']) {
+  test(`artifact pre-stream error survives ${cancellation} cancellation`, async () => {
+    const { downloadBlobToTemp } = await import('../bin/registry/artifacts.mjs');
+    let cancelled = false;
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true;
+        return cancellation === 'pending'
+          ? new Promise(() => {})
+          : Promise.reject(new Error('cancellation failed'));
+      },
+    });
+    let failure;
+    const operation = downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir: tmpdir(),
+      expectedSize: 1,
+      fetchImpl: async () =>
+        new Response(body, { headers: { 'content-length': '2' } }),
+    }).catch(error => {
+      failure = error;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(cancelled, true);
+    assert.match(
+      failure?.message ?? 'download has not rejected',
+      /Content-Length 2 does not match manifest sizeBytes 1/
+    );
+    await operation;
+  });
+}
+
 const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );
