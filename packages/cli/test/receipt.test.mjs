@@ -1232,3 +1232,166 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('verify and cite fail closed on null packs, inherited prototype pins, non-string stateRoot, directories, and invalid UTF-8', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const digestHex = sha256(image.bytes);
+    const receipt = queryReceipt(image);
+    await mkdir(path.join(cwd, 'audit'));
+    await writeFile(
+      path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+      `${JSON.stringify(receipt)}\n`
+    );
+    await writeFile(
+      path.join(cwd, 'policy.json'),
+      `${JSON.stringify(policy)}\n`
+    );
+    const cached = cachePath(home, digestHex);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+
+    await runReceiptCli(
+      [
+        'export',
+        receipt.receiptId,
+        '--audit-dir',
+        'audit',
+        '--policy',
+        'policy.json',
+        '--pack-ref',
+        'acme/refunds@1.0.0',
+        '--out',
+        'bundle.json',
+      ],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+
+    // 1. Lockfile with `packs: null` fails closed.
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify({ packs: null })}\n`
+    );
+    await assert.rejects(
+      runReceiptCli(['verify', 'bundle.json', '--pack', 'acme/refunds@1.0.0'], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /knolo\.lock\.json\.packs must be an object/i
+    );
+
+    // 2. Non-string stateRoot in lockfile fails closed instead of skipping check.
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `${JSON.stringify({
+        packs: {
+          'acme/refunds': {
+            version: '1.0.0',
+            sha256: digestHex,
+            stateRoot: 12345,
+          },
+        },
+      })}\n`
+    );
+    await assert.rejects(
+      runReceiptCli(['verify', 'bundle.json', '--pack', 'acme/refunds@1.0.0'], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /invalid stateRoot/i
+    );
+    await assert.rejects(
+      runReceiptCli(['cite', 'bundle.json', '--pack', 'acme/refunds@1.0.0'], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /invalid stateRoot/i
+    );
+
+    // 3. Inherited Object.prototype pin is never accepted.
+    const protoKey = 'acme/proto-receipt-pin';
+    Object.defineProperty(Object.prototype, protoKey, {
+      value: {
+        version: '1.0.0',
+        sha256: digestHex,
+        stateRoot: image.stateRoot,
+      },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      await writeFile(
+        path.join(cwd, 'knolo.lock.json'),
+        `${JSON.stringify({ packs: {} })}\n`
+      );
+      await assert.rejects(
+        runReceiptCli(
+          ['verify', 'bundle.json', '--pack', `${protoKey}@1.0.0`],
+          {
+            core,
+            cwd,
+            homeDir: home,
+            print: () => {},
+          }
+        ),
+        /is not in knolo\.lock\.json/i
+      );
+    } finally {
+      delete Object.prototype[protoKey];
+    }
+
+    // 4. Directory passed as --pack image path fails closed cleanly.
+    const imageDir = path.join(cwd, 'not-a-file');
+    await mkdir(imageDir);
+    await assert.rejects(
+      runReceiptCli(['verify', 'bundle.json', '--pack', imageDir], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /must be a file/i
+    );
+
+    // 5. Invalid UTF-8 bytes in bundle JSON fail closed in verify and cite.
+    const badUtf8Bundle = path.join(cwd, 'bad-utf8.json');
+    await writeFile(
+      badUtf8Bundle,
+      Buffer.concat([
+        Buffer.from('{"note":"'),
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('"}\n'),
+      ])
+    );
+    const localImage = path.join(cwd, 'refunds.v5');
+    await writeFile(localImage, image.bytes);
+    await assert.rejects(
+      runReceiptCli(['verify', badUtf8Bundle, '--pack', localImage], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /UTF-8/i
+    );
+    await assert.rejects(
+      runReceiptCli(['cite', badUtf8Bundle, '--pack', localImage], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /UTF-8/i
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});

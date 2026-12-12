@@ -15,6 +15,7 @@ import path from 'node:path';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
 const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
@@ -24,6 +25,7 @@ const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
 const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
 const HEX_64 = /^[a-f0-9]{64}$/;
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
@@ -406,6 +408,12 @@ async function citeBundle(args, options) {
   const absolute = path.resolve(cwd, bundlePath);
   let raw;
   try {
+    const metadata = await stat(absolute, { bigint: true });
+    if (!metadata.isFile() || metadata.size > BigInt(MAX_JSON_BYTES)) {
+      throw new Error(
+        `Receipt bundle must be a file no larger than ${MAX_JSON_BYTES} bytes.`
+      );
+    }
     raw = await readFile(absolute);
   } catch (error) {
     if (error?.code === 'ENOENT') {
@@ -413,11 +421,22 @@ async function citeBundle(args, options) {
     }
     throw error;
   }
-  let bundle;
+  if (raw.byteLength > MAX_JSON_BYTES) {
+    throw new Error(
+      `Receipt bundle must be a file no larger than ${MAX_JSON_BYTES} bytes.`
+    );
+  }
+  let text;
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
     // Keep hashing `raw` unchanged so bundleSha256 matches the file bytes on disk.
-    bundle = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
+    text = utf8Decoder.decode(raw);
+  } catch {
+    throw new Error(`Receipt bundle is not valid UTF-8: ${absolute}`);
+  }
+  let bundle;
+  try {
+    bundle = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
@@ -482,8 +501,14 @@ async function resolvePack(spec, cwd, homeDir) {
   const name = `${packMatch[1]}/${packMatch[2]}`;
   const version = packMatch[3];
   const lock = await readLock(cwd);
-  const entry = lock.packs[name];
-  if (!entry?.sha256 || !HEX_64.test(entry.sha256)) {
+  const entry = Object.hasOwn(lock.packs, name) ? lock.packs[name] : undefined;
+  if (
+    !entry ||
+    typeof entry !== 'object' ||
+    Array.isArray(entry) ||
+    typeof entry.sha256 !== 'string' ||
+    !HEX_64.test(entry.sha256)
+  ) {
     throw new Error(
       `Pack ${reference} is not in knolo.lock.json. Receipt verify does not contact a registry.`
     );
@@ -493,9 +518,18 @@ async function resolvePack(spec, cwd, homeDir) {
       `Lockfile pins ${name} at ${entry.version}. Receipt verify does not contact a registry.`
     );
   }
+  if (
+    entry.stateRoot !== undefined &&
+    (typeof entry.stateRoot !== 'string' || entry.stateRoot.length === 0)
+  ) {
+    throw new Error(
+      `Lockfile entry ${name} has an invalid stateRoot. Receipt verify does not contact a registry.`
+    );
+  }
   const filePath = cachePath(homeDir, entry.sha256);
+  let metadata;
   try {
-    await readFile(filePath);
+    metadata = await stat(filePath, { bigint: true });
   } catch (error) {
     if (error?.code === 'ENOENT') {
       throw new Error(
@@ -504,11 +538,16 @@ async function resolvePack(spec, cwd, homeDir) {
     }
     throw error;
   }
+  if (!metadata.isFile() || metadata.size > BigInt(MAX_IMAGE_BYTES)) {
+    throw new Error(
+      `Image must be a file no larger than ${MAX_IMAGE_BYTES} bytes.`
+    );
+  }
   return {
     filePath,
     reference,
     sha256: entry.sha256,
-    stateRoot: typeof entry.stateRoot === 'string' ? entry.stateRoot : null,
+    stateRoot: entry.stateRoot ?? null,
   };
 }
 
@@ -593,24 +632,49 @@ function requiredCore(core) {
 }
 
 async function readImage(filePath) {
+  const metadata = await stat(filePath, { bigint: true });
+  if (!metadata.isFile() || metadata.size > BigInt(MAX_IMAGE_BYTES)) {
+    throw new Error(
+      `Image must be a file no larger than ${MAX_IMAGE_BYTES} bytes.`
+    );
+  }
   const bytes = await readFile(filePath);
   if (bytes.byteLength > MAX_IMAGE_BYTES) {
-    throw new Error(`Image is larger than ${MAX_IMAGE_BYTES} bytes.`);
+    throw new Error(
+      `Image must be a file no larger than ${MAX_IMAGE_BYTES} bytes.`
+    );
   }
   return bytes;
 }
 
 async function readJson(filePath, label) {
-  let text;
+  let raw;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath, { bigint: true });
+    if (!metadata.isFile() || metadata.size > BigInt(MAX_JSON_BYTES)) {
+      throw new Error(
+        `${label} must be a file no larger than ${MAX_JSON_BYTES} bytes.`
+      );
+    }
+    raw = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
   }
+  if (raw.byteLength > MAX_JSON_BYTES) {
+    throw new Error(
+      `${label} must be a file no larger than ${MAX_JSON_BYTES} bytes.`
+    );
+  }
+  let text;
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
+    text = utf8Decoder.decode(raw);
+  } catch {
+    throw new Error(`${label} is not valid UTF-8: ${filePath}`);
+  }
+  try {
     return JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`${label} is invalid JSON: ${filePath}`);
@@ -619,12 +683,29 @@ async function readJson(filePath, label) {
 
 async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
-  let text;
+  let raw;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath, { bigint: true });
+    if (!metadata.isFile() || metadata.size > BigInt(MAX_JSON_BYTES)) {
+      throw new Error(
+        `knolo.lock.json must be a file no larger than ${MAX_JSON_BYTES} bytes.`
+      );
+    }
+    raw = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
+  }
+  if (raw.byteLength > MAX_JSON_BYTES) {
+    throw new Error(
+      `knolo.lock.json must be a file no larger than ${MAX_JSON_BYTES} bytes.`
+    );
+  }
+  let text;
+  try {
+    text = utf8Decoder.decode(raw);
+  } catch {
+    throw new Error('knolo.lock.json is not valid UTF-8.');
   }
   let value;
   try {
@@ -632,13 +713,18 @@ async function readLock(cwd) {
   } catch {
     throw new Error('knolo.lock.json is invalid JSON.');
   }
-  const packs =
-    value?.packs &&
-    typeof value.packs === 'object' &&
-    !Array.isArray(value.packs)
-      ? value.packs
-      : {};
-  return { packs };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('knolo.lock.json must be a JSON object.');
+  }
+  if (
+    value.packs !== undefined &&
+    (value.packs === null ||
+      typeof value.packs !== 'object' ||
+      Array.isArray(value.packs))
+  ) {
+    throw new Error('knolo.lock.json.packs must be an object.');
+  }
+  return { packs: value.packs ?? {} };
 }
 
 async function writeNewFile(filePath, text) {
