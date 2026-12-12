@@ -1274,3 +1274,40 @@ test('research skills check, pack, and install from a local catalog', (t) => {
     assertNoHostLayout(text);
   }
 });
+
+test('assertSkillPutUrl rejects bracketed IPv6, IPv4-mapped, CGNAT, and internal hosts', async () => {
+  const { assertSkillPutUrl } = await import('../bin/skill.mjs');
+  for (const blocked of [
+    'https://[::1]/upload',
+    'https://[::]/upload',
+    'https://[fe80::1]/upload',
+    'https://[fc00::1]/upload',
+    'https://[fd12:3456:789a::1]/upload',
+    'https://[::ffff:127.0.0.1]/upload',
+    'https://[::ffff:10.0.0.5]/upload',
+    'https://[::ffff:169.254.169.254]/upload',
+    'https://100.64.0.1/upload',
+    'https://192.0.0.1/upload',
+    'https://192.0.2.1/upload',
+    'https://198.18.0.1/upload',
+    'https://198.51.100.1/upload',
+    'https://203.0.113.1/upload',
+    'https://224.0.0.1/upload',
+    'https://service.internal/upload',
+    'https://router.home.arpa/upload',
+    'https://private.example.com/upload',
+  ]) {
+    assert.throws(
+      () => assertSkillPutUrl(blocked),
+      /refusing a private upload URL/,
+      `expected ${blocked} to be rejected`
+    );
+  }
+
+  for (const allowed of [
+    'https://abc.public.blob.vercel-storage.com/sha256/test',
+    'https://192.0.1.1/upload',
+  ]) {
+    assert.equal(assertSkillPutUrl(allowed), allowed);
+  }
+});

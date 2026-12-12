@@ -7,6 +7,7 @@
  * SATISFIED means evidence requirements were met.
  */
 import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import {
   chmod,
   lstat,
@@ -1159,7 +1160,7 @@ function assertSkillBlobUrl(value, digest) {
   return url.toString();
 }
 
-function assertSkillPutUrl(value) {
+export function assertSkillPutUrl(value) {
   if (typeof value !== 'string' || !value) {
     throw new Error('SKILL_HUB: upload URL is missing.');
   }
@@ -1172,11 +1173,17 @@ function assertSkillPutUrl(value) {
   if (url.protocol !== 'https:') {
     throw new Error('SKILL_HUB: upload URL must use HTTPS.');
   }
-  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  const host = url.hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.$/, '');
   if (
     host === 'localhost' ||
     host.endsWith('.localhost') ||
     host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.home.arpa') ||
+    host.startsWith('private.') ||
     host.includes('.private.') ||
     host === 'private.blob.vercel-storage.com' ||
     host.endsWith('.private.blob.vercel-storage.com') ||
@@ -1188,22 +1195,94 @@ function assertSkillPutUrl(value) {
 }
 
 function isPrivateSkillHost(host) {
-  if (host === '0.0.0.0' || host === '127.0.0.1' || host === '::1') return true;
-  const octets = host.split('.').map(Number);
+  const normalized = host.replace(/^\[|\]$/g, '');
+  const version = isIP(normalized);
+  if (version === 4) return isPrivateSkillIpv4(normalized);
+  if (version !== 6) return false;
+  const words = parseSkillIpv6Words(normalized);
+  if (!words) return true;
+  const first = words[0];
+  const allZero = words.every((word) => word === 0);
+  const loopback =
+    words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
+  const uniqueLocal = (first & 0xfe00) === 0xfc00;
+  const linkLocal = (first & 0xffc0) === 0xfe80;
+  const mappedIpv4 =
+    words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff;
+  const mappedAddress = mappedIpv4
+    ? `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`
+    : undefined;
+  return (
+    allZero ||
+    loopback ||
+    uniqueLocal ||
+    linkLocal ||
+    (mappedAddress ? isPrivateSkillIpv4(mappedAddress) : false)
+  );
+}
+
+function isPrivateSkillIpv4(value) {
+  const octets = value.split('.').map(Number);
   if (
     octets.length !== 4 ||
     octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
   ) {
     return false;
   }
-  const [first, second] = octets;
+  const [first, second, third] = octets;
   return (
+    first === 0 ||
     first === 10 ||
     first === 127 ||
+    (first === 100 && second >= 64 && second <= 127) ||
     (first === 169 && second === 254) ||
     (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168)
+    (first === 192 && second === 0 && (third === 0 || third === 2)) ||
+    (first === 192 && second === 168) ||
+    (first === 198 && (second === 18 || second === 19)) ||
+    (first === 198 && second === 51 && third === 100) ||
+    (first === 203 && second === 0 && third === 113) ||
+    first >= 224
   );
+}
+
+function parseSkillIpv6Words(value) {
+  const sections = value.toLowerCase().split('::');
+  if (sections.length > 2) return undefined;
+  const left = parseSkillIpv6Section(sections[0]);
+  const right = sections.length === 2 ? parseSkillIpv6Section(sections[1]) : [];
+  if (!left || !right) return undefined;
+  const zeroCount = sections.length === 2 ? 8 - left.length - right.length : 0;
+  if (
+    zeroCount < (sections.length === 2 ? 1 : 0) ||
+    left.length + right.length + zeroCount !== 8
+  ) {
+    return undefined;
+  }
+  return [...left, ...new Array(zeroCount).fill(0), ...right];
+}
+
+function parseSkillIpv6Section(section) {
+  if (!section) return [];
+  const words = [];
+  for (const part of section.split(':')) {
+    if (part.includes('.')) {
+      const octets = part.split('.').map(Number);
+      if (
+        octets.length !== 4 ||
+        octets.some(
+          (octet) => !Number.isInteger(octet) || octet < 0 || octet > 255
+        )
+      ) {
+        return undefined;
+      }
+      words.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+    } else {
+      if (!/^[0-9a-f]{1,4}$/.test(part)) return undefined;
+      words.push(Number.parseInt(part, 16));
+    }
+  }
+  return words;
 }
 
 function blobPutHeaders(headers, length) {
