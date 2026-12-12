@@ -1,0 +1,11 @@
+{
+  "shop": "cedarshop",
+  "history": [{ "quote": 720, "rows": [[1000]], "observedFen": 7193 }],
+  "available": [
+    { "id": "A", "cost": 1, "quote": 730, "rows": [[1025], [25]] },
+    { "id": "B", "cost": 1, "quote": 715, "rows": [[805], [-50, 710]] },
+    { "id": "C", "cost": 1, "quote": 725, "rows": [[101], [-5, 720]] },
+    { "id": "D", "cost": 3, "quote": 723, "rows": [[110], [-25, 731], [45]] }
+  ],
+  "pending": { "quote": 723, "rows": [[910], [-25, 731], [45]] }
+}
