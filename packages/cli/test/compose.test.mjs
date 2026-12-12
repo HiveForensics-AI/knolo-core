@@ -87,6 +87,16 @@ test('compose create, verify, attest, and refuse overwrite', async () => {
     const expired = run(['verify-attestation', 'signed.json', '--public-key', 'key.json', '--now', '1800000000000'], dir);
     assert.equal(expired.status, 1);
     assert.match(expired.stdout, /ATTESTATION_EXPIRED/);
+    const { signature: _signature, ...unsignedRecord } = JSON.parse(readFileSync(signedOut, 'utf8'));
+    writeFileSync(path.join(dir, 'unsigned.json'), `${JSON.stringify(unsignedRecord, null, 2)}\n`);
+    for (const command of [['verify-attestation'], ['attest', 'verify']]) {
+      const unsigned = run([...command, 'unsigned.json', '--public-key', 'key.json', '--now', '1700000001000'], dir);
+      assert.equal(unsigned.status, 1, unsigned.stdout);
+      assert.equal(unsigned.stdout.trim(), 'ATTESTATION_UNSIGNED');
+    }
+    const unsignedContent = run(['verify-attestation', 'unsigned.json', '--public-key', 'key.json', '--content-only'], dir);
+    assert.equal(unsignedContent.status, 0, unsignedContent.stderr || unsignedContent.stdout);
+    assert.equal(unsignedContent.stdout.trim(), 'VERIFIED');
     const tampered = JSON.parse(readFileSync(signedOut, 'utf8'));
     const raw = Buffer.from(tampered.signature.signature, 'base64');
     raw[0] ^= 1;
@@ -185,6 +195,9 @@ test('excerpt bytes, composition roots, and keyring roots fail closed', async ()
     const revoked = run(['verify-attestation', 'signed.json', '--keyring', 'keyring.json', '--now', String(revokedAt)], dir);
     assert.equal(revoked.status, 1);
     assert.match(revoked.stdout, /ATTESTATION_KEY_MISMATCH/);
+    const unsignedOnly = run(['verify-attestation', 'cited.json', '--keyring', 'keyring.json', '--now', '1700000000400'], dir);
+    assert.equal(unsignedOnly.status, 1, unsignedOnly.stdout);
+    assert.equal(unsignedOnly.stdout.trim(), 'ATTESTATION_UNSIGNED');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
