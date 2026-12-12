@@ -2831,6 +2831,53 @@ test('icp upload shells out through dfx with an argument file', { skip: dfxShimS
   assert.match(didArgs, /\(vec \{ 1; 2; 3; 255 \}, "sample-pack"\)/);
 });
 
+test('icp query rejects invalid --k before invoking dfx', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-k-invalid-'));
+  const args = ['icp', 'query', 'alpha', '--canister', 'knolo_knowledge', '--k'];
+  const env = { DFX_BIN: path.join(cwd, 'unexpected-dfx') };
+  try {
+    assert.throws(() => runCli(args, cwd, env), /Missing value for --k/);
+    for (const value of ['2.5', '7hits', '1e2', '4294967296', '0', '-1']) {
+      assert.throws(
+        () => runCli([...args, value], cwd, env),
+        /--k must be a positive integer.*4294967295/,
+        `unexpected error for --k ${value}`
+      );
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test(
+  'icp query preserves the default and both positive nat32 boundaries',
+  { skip: dfxShimSkip },
+  () => {
+    const harness = createFakeDfxHarness('knolo-cli-icp-k-valid-');
+    const cwd = path.dirname(harness.argsFile);
+    try {
+      for (const [flags, expected] of [
+        [[], 5],
+        [['--k', '1'], 1],
+        [['--k', ' +007 '], 7],
+        [['--k', '4294967295'], 4294967295],
+      ]) {
+        runCli(
+          ['icp', 'query', 'alpha', '--canister', 'knolo_knowledge', ...flags],
+          cwd,
+          harness.env
+        );
+        assert.equal(
+          readFileSync(harness.didFile, 'utf8').trim(),
+          `("alpha", ${expected} : nat32)`
+        );
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+);
+
 test('icp query shells out through dfx query with top-k', { skip: dfxShimSkip }, () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-query-'));
   const harness = createFakeDfxHarness('knolo-cli-fake-dfx-query-');
