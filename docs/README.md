@@ -172,6 +172,8 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
+- [Kiro](integrations/kiro.md) — use manual workspace steering to check a
+  spec requirement against a pinned policy and follow the receipt.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
