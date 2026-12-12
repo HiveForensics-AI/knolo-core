@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -42,7 +42,7 @@ test('LangGraph verified retriever node searches pinned V5 image and records rec
   const { configPath, cleanup } = await prepareConfig();
   try {
     const config = await loadKnoloConfig(configPath);
-    const app = buildVerifiedRetrieverGraph(config, { topK: 4 });
+    const app = await buildVerifiedRetrieverGraph(config, { topK: 4 });
     const imageId = config.mounts[0].id;
 
     const result = await app.invoke({
@@ -79,9 +79,8 @@ test('LangGraph verified retriever node searches pinned V5 image and records rec
       const badConfig = structuredClone(config);
       badConfig.mounts[0].sha256 = '0'.repeat(64);
       badConfig.auditDir = path.join(tamperDir, 'audit');
-      const badApp = buildVerifiedRetrieverGraph(badConfig, { topK: 4 });
       await assert.rejects(
-        () => badApp.invoke({ query: 'enterprise refunds', imageId }),
+        () => buildVerifiedRetrieverGraph(badConfig, { topK: 4 }),
         /IMAGE_INVALID/
       );
     } finally {

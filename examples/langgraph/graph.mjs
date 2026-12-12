@@ -41,9 +41,9 @@ export async function loadKnoloConfig(configPath) {
   };
 }
 
-export function buildVerifiedRetrieverGraph(config, { topK = 4 } = {}) {
+export async function buildVerifiedRetrieverGraph(config, { topK = 4 } = {}) {
   const caller = { agentId: config.agentId };
-  const service = new KnoloOpenClawService({
+  const service = await KnoloOpenClawService.create({
     mounts: config.mounts,
     auditDir: config.auditDir,
     maxImageBytes: config.maxImageBytes,
@@ -55,13 +55,11 @@ export function buildVerifiedRetrieverGraph(config, { topK = 4 } = {}) {
   const mountById = new Map(config.mounts.map((mount) => [mount.id, mount]));
 
   const verifyPinNode = async (state) => {
-    const verification = await service.verify(caller, state.imageId);
-    const entry = verification.results.find(
-      (item) => item.id === state.imageId
-    );
+    const results = await service.verify(state.imageId, caller);
+    const entry = results.find((item) => item.imageId === state.imageId);
     if (!entry || !entry.valid) {
       throw new Error(
-        `IMAGE_INVALID: Pin verification failed for ${state.imageId}: ${entry?.error ?? 'missing mount'}`
+        `IMAGE_INVALID: Pin verification failed for ${state.imageId}`
       );
     }
     return {
@@ -77,11 +75,14 @@ export function buildVerifiedRetrieverGraph(config, { topK = 4 } = {}) {
     }
 
     // Policy-enforced search writes the openclaw-knolo-query-v1 audit receipt.
-    const search = await service.search(caller, {
-      query: state.query,
-      imageIds: [state.imageId],
-      limit: topK,
-    });
+    const search = await service.search(
+      {
+        query: state.query,
+        imageIds: [state.imageId],
+        limit: topK,
+      },
+      caller
+    );
 
     // @knolo/langchain KnoLoRetriever provides LangChain Document objects over the verified V5 image.
     const retriever = new KnoLoRetriever({
