@@ -295,11 +295,12 @@ function validateRequest(
     throw new Error('Evidence Gate asOf must be an ISO date or date-time.');
   if (
     request.policy.minAuthority !== undefined &&
-    (!Number.isFinite(request.policy.minAuthority) ||
+    (typeof request.policy.minAuthority !== 'number' ||
+      !Number.isSafeInteger(request.policy.minAuthority) ||
       request.policy.minAuthority < 0)
   )
     throw new Error(
-      'Evidence Gate minAuthority must be a non-negative number.'
+      'Evidence Gate minAuthority must be a non-negative safe integer.'
     );
   const ids = new Set<string>();
   for (const claim of request.claims) {
@@ -485,12 +486,17 @@ function applicable(
     }
   }
   if (policy.minAuthority !== undefined) {
-    if (
-      typeof meta.authority !== 'number' ||
-      !Number.isFinite(meta.authority) ||
-      meta.authority < policy.minAuthority
-    )
+    if (!Number.isSafeInteger(policy.minAuthority)) return false;
+    const authority = meta.authority;
+    if (typeof authority === 'bigint') {
+      if (authority < policy.minAuthority) return false;
+    } else if (
+      typeof authority !== 'number' ||
+      !Number.isFinite(authority) ||
+      authority < policy.minAuthority
+    ) {
       return false;
+    }
   }
   return true;
 }
