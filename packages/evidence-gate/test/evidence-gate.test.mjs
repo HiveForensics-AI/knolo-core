@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createKnowledgeImageV5 } from '@knolo/core';
+import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
 import {
   DEFAULT_EVIDENCE_GATE_LIMITS_V1,
   evidenceSourceDigestV1,
@@ -360,4 +360,227 @@ test('unparseable or invalid calendar asOf dates are rejected fail-closed', () =
     policy: { ...request(image, claims).policy, asOf: '2024-02-29T12:00:00Z' },
   };
   assert.equal(evaluateEvidenceGateV1(leapReq).overall, 'supported');
+});
+
+test('CBOR-decoded bigint authority scores satisfy minAuthority thresholds and preserve contradictions', () => {
+  const knowledgePolicy = {
+    version: 1,
+    default: 'deny',
+    rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
+  };
+  const image = createKnowledgeImageV5({
+    policy: knowledgePolicy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Refunds are available within 30 days.'),
+        meta: { authority: 7 },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Refunds are never available for enterprise.'),
+        meta: { authority: 9 },
+      },
+    ],
+  });
+
+  const mounted = mountKnowledgeImageV5(image.bytes);
+  const authority7Index = mounted.objects.findIndex(
+    (object) => object.meta.authority === 7n
+  );
+  const authority9Index = mounted.objects.findIndex(
+    (object) => object.meta.authority === 9n
+  );
+  assert.notEqual(authority7Index, -1);
+  assert.notEqual(authority9Index, -1);
+  assert.equal(
+    typeof mounted.objects[authority7Index].meta.authority,
+    'bigint'
+  );
+  assert.equal(mounted.objects[authority7Index].meta.authority, 7n);
+
+  const supportClaim = [
+    {
+      id: 'refund-window',
+      text: 'Refunds are available within 30 days.',
+      modality: 'fact',
+      evidence: [ref(image, authority7Index, 'supports')],
+    },
+  ];
+  for (const minAuthority of [6, 7]) {
+    const req = {
+      image,
+      principal: 'support-agent',
+      policy: {
+        knowledge: knowledgePolicy,
+        minAuthority,
+        onConflict: 'contested',
+        requireEvidenceFor: ['fact'],
+      },
+      claims: supportClaim,
+    };
+    const result = evaluateEvidenceGateV1(req);
+    assert.equal(
+      result.claims[0].decision,
+      'supported',
+      `expected supported for minAuthority=${minAuthority}`
+    );
+    assert.equal(result.overall, 'supported');
+    verifyEvidenceGateV1(result, req);
+  }
+
+  for (const invalidMinAuthority of [
+    6.5,
+    -1,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    '7',
+  ]) {
+    assert.throws(
+      () =>
+        evaluateEvidenceGateV1({
+          image,
+          principal: 'support-agent',
+          policy: {
+            knowledge: knowledgePolicy,
+            minAuthority: invalidMinAuthority,
+            onConflict: 'contested',
+            requireEvidenceFor: ['fact'],
+          },
+          claims: supportClaim,
+        }),
+      /non-negative safe integer/i,
+      `expected rejection for minAuthority=${String(invalidMinAuthority)}`
+    );
+  }
+
+  const strictReq = {
+    image,
+    principal: 'support-agent',
+    policy: {
+      knowledge: knowledgePolicy,
+      minAuthority: 8,
+      onConflict: 'contested',
+      requireEvidenceFor: ['fact'],
+    },
+    claims: supportClaim,
+  };
+  const strictResult = evaluateEvidenceGateV1(strictReq);
+  assert.equal(strictResult.claims[0].decision, 'unknown');
+  assert.deepEqual(strictResult.claims[0].reasons, [
+    `evidence-not-applicable:${image.objects[authority7Index].id}`,
+    'no-applicable-evidence',
+  ]);
+  verifyEvidenceGateV1(strictResult, strictReq);
+
+  const refutedReq = {
+    image,
+    principal: 'support-agent',
+    policy: {
+      knowledge: knowledgePolicy,
+      minAuthority: 7,
+      onConflict: 'contested',
+      requireEvidenceFor: ['fact'],
+    },
+    claims: [
+      {
+        id: 'refuted-claim',
+        text: 'Enterprise refunds are available.',
+        modality: 'fact',
+        evidence: [ref(image, authority9Index, 'contradicts')],
+      },
+    ],
+  };
+  const refutedResult = evaluateEvidenceGateV1(refutedReq);
+  assert.equal(refutedResult.claims[0].decision, 'refuted');
+  assert.equal(refutedResult.overall, 'refuted');
+  verifyEvidenceGateV1(refutedResult, refutedReq);
+
+  const contestedReq = {
+    image,
+    principal: 'support-agent',
+    policy: {
+      knowledge: knowledgePolicy,
+      minAuthority: 7,
+      onConflict: 'contested',
+      requireEvidenceFor: ['fact'],
+    },
+    claims: [
+      {
+        id: 'contested-claim',
+        text: 'Refunds are available within 30 days.',
+        modality: 'fact',
+        evidence: [
+          ref(image, authority7Index, 'supports'),
+          ref(image, authority9Index, 'contradicts'),
+        ],
+      },
+    ],
+  };
+  const contestedResult = evaluateEvidenceGateV1(contestedReq);
+  assert.equal(contestedResult.claims[0].decision, 'contested');
+  assert.equal(contestedResult.overall, 'contested');
+  verifyEvidenceGateV1(contestedResult, contestedReq);
+});
+
+test('non-numeric authority metadata values remain fail-closed', () => {
+  const knowledgePolicy = {
+    version: 1,
+    default: 'deny',
+    rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
+  };
+  const image = createKnowledgeImageV5({
+    policy: knowledgePolicy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('String authority.'),
+        meta: { authority: '7' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Boolean authority.'),
+        meta: { authority: true },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Null authority.'),
+        meta: { authority: null },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('Missing authority.'),
+        meta: {},
+      },
+    ],
+  });
+  for (let index = 0; index < image.objects.length; index += 1) {
+    const req = {
+      image,
+      principal: 'support-agent',
+      policy: {
+        knowledge: knowledgePolicy,
+        minAuthority: 1,
+        onConflict: 'contested',
+        requireEvidenceFor: ['fact'],
+      },
+      claims: [
+        {
+          id: `invalid-authority-${index}`,
+          text: 'Invalid authority metadata.',
+          modality: 'fact',
+          evidence: [ref(image, index, 'supports')],
+        },
+      ],
+    };
+    const result = evaluateEvidenceGateV1(req);
+    assert.equal(result.claims[0].decision, 'unknown');
+    assert.deepEqual(result.claims[0].reasons, [
+      `evidence-not-applicable:${image.objects[index].id}`,
+      'no-applicable-evidence',
+    ]);
+    verifyEvidenceGateV1(result, req);
+  }
 });
