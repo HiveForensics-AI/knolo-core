@@ -147,3 +147,38 @@ def test_old_reader_rejects_flagged_required_segment_with_changed_payload(image_
     mutated[offset + 48] ^= 1
     with pytest.raises(InvalidKnowledgeImageError):
         mount_knowledge_image_v5(bytes(mutated))
+
+
+def test_v5_eql_resolves_mixed_case_meta_keys_deterministically():
+    from knolo.v5 import _meta_field_value
+
+    # Exact lowercase wins over mixed-case keys
+    assert _meta_field_value({"sourceVersion": 4, "sourceversion": 7}, "sourceversion") == 7
+    # Smallest UTF-8 key wins deterministically across mixed-case collisions ("SourceVersion" < "sourceVersion")
+    assert _meta_field_value({"sourceVersion": 4, "SourceVersion": 3}, "sourceversion") == 3
+    # ASCII-only lowercase matches Rust to_ascii_lowercase() (Kelvin sign U+212A != 'k')
+    assert _meta_field_value({"\u212A": "kelvin"}, "k") is None
+
+
+def test_v5_eql_query_matches_mixed_case_meta_on_mounted_image():
+    migration = Path(__file__).resolve().parents[3] / "conformance" / "v5-migration-parity" / "manifest.json"
+    if not migration.exists():
+        return
+    manifest = json.loads(migration.read_text(encoding="utf-8"))
+    checked = False
+    for case in manifest.get("cases", []):
+        fixture_path = migration.parent / case["v5Image"]
+        if not fixture_path.exists():
+            continue
+        data = base64.b64decode(fixture_path.read_text(encoding="utf-8").strip())
+        image = mount_knowledge_image_v5(data)
+        metadata_objs = [o for o in image.objects if o.kind == "metadata" and "sourceVersion" in o.meta]
+        if not metadata_objs:
+            continue
+        expected_version = metadata_objs[0].meta["sourceVersion"]
+        result = query_knowledge_image_v5(data, f"FROM metadata WHERE meta.sourceVersion = {expected_version}")
+        assert len(result["hits"]) >= 1
+        assert any(h["objectId"] == metadata_objs[0].id for h in result["hits"])
+        checked = True
+        break
+    assert checked
