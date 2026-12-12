@@ -5,8 +5,8 @@ import {
   type KnowledgeAuthorityKeyringV1,
 } from '../knowledge_key_rotation_v5.js';
 import { canonicalCbor, type CborValue, type Digest } from '../knowledge_image_v5.js';
-import { ATTESTATION_DOMAIN, ATTESTATION_FORMAT, SIGNATURE_DOMAIN, SIGNATURE_FORMAT, STATEMENTS } from './constants.js';
-import { decodeBase64, encodeBase64, exactKeys, isDigest, isRecord, requireDigest, requireToken, rooted } from './codec.js';
+import { ATTESTATION_DOMAIN, ATTESTATION_FORMAT, COMPOSITION_MAX_ALIAS_LENGTH, SIGNATURE_DOMAIN, SIGNATURE_FORMAT, STATEMENTS } from './constants.js';
+import { decodeBase64, encodeBase64, exactKeys, requireDigest, rooted, validToken } from './codec.js';
 import { CompositionError } from './errors.js';
 import { assertCompositionRoot, type CompositionRecord } from './record.js';
 
@@ -60,24 +60,30 @@ export function createCompositionAttestation(input: {
   subject: AttestationSubject;
   statement: AttestationStatement;
 }): { attestation: CompositionAttestation; attestationRoot: Digest } {
-  const record = assertCompositionRoot(input.record);
-  if (!STATEMENTS.includes(input.statement)) {
+  if (!isPlainRecord(input)) {
+    throw new CompositionError('ATTESTATION_INVALID', 'Attestation input must be an object.');
+  }
+  const record = assertCompositionRoot(ownValue(input, 'record') as CompositionRecord);
+  const statement = ownValue(input, 'statement');
+  if (typeof statement !== 'string' || !STATEMENTS.includes(statement as AttestationStatement)) {
     throw new CompositionError('ATTESTATION_INVALID', 'statement must be mount, used, or cited.', 'statement');
   }
-  const subject = normalizeSubject(input.subject, record, input.statement);
-  const attestation = finish({ compositionRoot: record.compositionRoot, subject, statement: input.statement });
+  const subject = normalizeSubject(ownValue(input, 'subject') as AttestationSubject, record, statement as AttestationStatement);
+  const attestation = finish({ compositionRoot: record.compositionRoot, subject, statement: statement as AttestationStatement });
   return { attestation, attestationRoot: attestation.attestationRoot };
 }
 
 export function withCompositionSignature(attestation: CompositionAttestation, signature: SignatureInput): CompositionAttestation {
   const parsed = parseAttestation(attestation);
-  if (parsed.signature) throw new CompositionError('ATTESTATION_INVALID', 'Attestation already has a signature.', 'signature');
-  const principal = requireToken(signature.principal, 'signature.principal');
-  const keyId = requireToken(signature.keyId, 'signature.keyId');
-  const issuedAt = requireTime(signature.issuedAt, 'signature.issuedAt');
-  const expiresAt = requireTime(signature.expiresAt, 'signature.expiresAt');
+  if (ownValue(parsed, 'signature') !== undefined) throw new CompositionError('ATTESTATION_INVALID', 'Attestation already has a signature.', 'signature');
+  if (!isPlainRecord(signature)) throw new CompositionError('ATTESTATION_INVALID', 'Signature input must be an object.', 'signature');
+  const principal = requireAttestationToken(ownValue(signature, 'principal'), 'signature.principal');
+  const keyId = requireAttestationToken(ownValue(signature, 'keyId'), 'signature.keyId');
+  const issuedAt = requireTime(ownValue(signature, 'issuedAt'), 'signature.issuedAt');
+  const expiresAt = requireTime(ownValue(signature, 'expiresAt'), 'signature.expiresAt');
   if (expiresAt <= issuedAt) throw new CompositionError('ATTESTATION_INVALID', 'expiresAt must be after issuedAt.', 'signature.expiresAt');
-  if (!(signature.signature instanceof Uint8Array) || signature.signature.length !== 64) {
+  const sigBytes = copyExactBytes(ownValue(signature, 'signature'), 64);
+  if (!sigBytes) {
     throw new CompositionError('ATTESTATION_INVALID', 'Ed25519 signatures are 64 bytes.', 'signature.signature');
   }
   const envelope: Omit<AttestationSignature, 'signature' | 'signatureRoot'> = {
@@ -90,14 +96,15 @@ export function withCompositionSignature(attestation: CompositionAttestation, si
     issuedAt,
     expiresAt,
   };
-  if (signature.keyringRoot) envelope.keyringRoot = requireDigest(signature.keyringRoot, 'signature.keyringRoot', 'ATTESTATION_INVALID');
+  const rawKeyringRoot = ownValue(signature, 'keyringRoot');
+  if (rawKeyringRoot !== undefined) envelope.keyringRoot = requireDigest(rawKeyringRoot, 'signature.keyringRoot', 'ATTESTATION_INVALID');
   const payload = signaturePayload(envelope);
   return {
     ...parsed,
     signature: {
       ...envelope,
-      signature: encodeBase64(signature.signature),
-      signatureRoot: rooted(SIGNATURE_DOMAIN, { payload, signature: signature.signature } as unknown as CborValue),
+      signature: encodeBase64(sigBytes),
+      signatureRoot: rooted(SIGNATURE_DOMAIN, { payload, signature: sigBytes } as unknown as CborValue),
     },
   };
 }
@@ -119,18 +126,34 @@ export async function verifyCompositionAttestation(
   } = {},
 ): Promise<AttestationVerification> {
   try {
+    if (!isPlainRecord(options)) {
+      throw new CompositionError('ATTESTATION_INVALID', 'Verification options must be an object.', 'options');
+    }
+    const checkSignature = ownValue(options, 'checkSignature');
+    if (checkSignature !== undefined && typeof checkSignature !== 'boolean') {
+      throw new CompositionError('ATTESTATION_INVALID', 'checkSignature must be a boolean.', 'checkSignature');
+    }
+    const requireUsage = ownValue(options, 'requireUsage');
+    if (requireUsage !== undefined && typeof requireUsage !== 'boolean') {
+      throw new CompositionError('ATTESTATION_INVALID', 'requireUsage must be a boolean.', 'requireUsage');
+    }
+    const rawVerify = ownValue(options, 'verifySignature');
+    if (rawVerify !== undefined && typeof rawVerify !== 'function') {
+      throw new CompositionError('ATTESTATION_INVALID', 'verifySignature must be a function.', 'verifySignature');
+    }
     const parsed = parseAttestation(attestation);
     if (attestationRootOf(parsed) !== parsed.attestationRoot) {
       return { ok: false, code: 'ATTESTATION_MISMATCH', path: 'attestationRoot' };
     }
+    const parsedSignature = ownValue(parsed, 'signature') as AttestationSignature | undefined;
     let signature: 'absent' | 'verified' | 'content-only' = 'absent';
-    if (parsed.signature && options.checkSignature !== false) {
-      await verifyEnvelope(parsed.signature, parsed.attestationRoot, options);
+    if (parsedSignature && checkSignature !== false) {
+      await verifyEnvelope(parsedSignature, parsed.attestationRoot, options, rawVerify as VerifySignatureFn | undefined);
       signature = 'verified';
-    } else if (parsed.signature) {
+    } else if (parsedSignature) {
       signature = 'content-only';
     }
-    const usage = confirmUsage(parsed, options);
+    const usage = confirmUsage(parsed, options, requireUsage === true);
     return { ok: true, attestationRoot: parsed.attestationRoot, signature, usage };
   } catch (error) {
     if (error instanceof CompositionError) return { ok: false, code: error.code, ...(error.path ? { path: error.path } : {}) };
@@ -138,15 +161,19 @@ export async function verifyCompositionAttestation(
   }
 }
 
-function confirmUsage(attestation: CompositionAttestation, options: { karMaterial?: { image: Uint8Array; graph: unknown; proposition: string; plan: unknown }; requireUsage?: boolean }): 'not-applicable' | 'not-rerun' | 'rerun' {
+function confirmUsage(attestation: CompositionAttestation, options: Record<string, unknown>, requireUsage: boolean): 'not-applicable' | 'not-rerun' | 'rerun' {
   if (attestation.statement !== 'used' || attestation.subject.kind !== 'kar-result') return 'not-applicable';
-  if (!options.karMaterial) {
-    if (options.requireUsage) throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'used attestation is missing KAR material.', 'subject');
+  const karMaterial = ownValue(options, 'karMaterial');
+  if (karMaterial === undefined) {
+    if (requireUsage) throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'used attestation is missing KAR material.', 'subject');
     return 'not-rerun';
   }
+  if (!isPlainRecord(karMaterial)) {
+    throw new CompositionError('ATTESTATION_INVALID', 'KAR material must be an object.', 'subject');
+  }
   try {
-    const session = createKarSession({ image: options.karMaterial.image, graph: options.karMaterial.graph });
-    const evaluation = evaluateKar(session, { proposition: options.karMaterial.proposition, plan: options.karMaterial.plan });
+    const session = createKarSession({ image: ownValue(karMaterial, 'image') as Uint8Array, graph: ownValue(karMaterial, 'graph') });
+    const evaluation = evaluateKar(session, { proposition: ownValue(karMaterial, 'proposition') as string, plan: ownValue(karMaterial, 'plan') });
     const subject = attestation.subject;
     if (evaluation.certificate.roots.karRoot !== subject.karRoot || evaluation.certificate.roots.knowledgeRoot !== subject.knowledgeRoot || session.image.stateRoot !== subject.stateRoot) {
       throw new CompositionError('ATTESTATION_MISMATCH', 'KAR rerun does not match the attestation subject.', 'subject');
@@ -159,13 +186,25 @@ function confirmUsage(attestation: CompositionAttestation, options: { karMateria
   }
 }
 
+type KeyringSnapshot = {
+  version?: unknown;
+  sequence?: unknown;
+  keys: unknown[];
+  rotations?: unknown;
+};
+
+type VerifySignatureFn = (message: Uint8Array, signature: Uint8Array, publicKey: Uint8Array) => Promise<boolean> | boolean;
+
 async function verifyEnvelope(
   signature: AttestationSignature,
   attestationRoot: Digest,
-  options: { now?: number; publicKey?: Uint8Array; keyring?: KnowledgeAuthorityKeyringV1; verifySignature?: (message: Uint8Array, signature: Uint8Array, publicKey: Uint8Array) => Promise<boolean> | boolean },
+  options: Record<string, unknown>,
+  verifySignature?: VerifySignatureFn,
 ): Promise<void> {
-  if (!Number.isSafeInteger(options.now)) throw new CompositionError('ATTESTATION_INVALID', 'Signature verification requires now.', 'now');
-  const now = options.now as number;
+  const now = ownValue(options, 'now');
+  if (!isNonNegativeSafeInteger(now)) {
+    throw new CompositionError('ATTESTATION_INVALID', 'Signature verification requires a non-negative safe integer now.', 'now');
+  }
   if (now < signature.issuedAt || now >= signature.expiresAt) {
     throw new CompositionError('ATTESTATION_EXPIRED', 'Attestation signature is outside its validity window.', 'signature');
   }
@@ -173,35 +212,109 @@ async function verifyEnvelope(
     throw new CompositionError('ATTESTATION_MISMATCH', 'Signature attestationRoot does not match.', 'signature.attestationRoot');
   }
   const payload = signaturePayload(signature);
-  const bytes = decodeBase64(signature.signature, 'signature.signature');
+  const bytes = decodeEd25519Signature(signature.signature, 'signature.signature');
   const expectedRoot = rooted(SIGNATURE_DOMAIN, { payload, signature: bytes } as unknown as CborValue);
   if (expectedRoot !== signature.signatureRoot) {
     throw new CompositionError('ATTESTATION_MISMATCH', 'signatureRoot does not match the envelope.', 'signature.signatureRoot');
   }
-  if (signature.keyringRoot) {
-    if (!options.keyring || authorityKeyringRootV1(options.keyring) !== signature.keyringRoot) {
+  const rawPublicKey = ownValue(options, 'publicKey');
+  const rawKeyring = ownValue(options, 'keyring');
+  const hasKeyring = rawKeyring !== undefined;
+  let keyringSnapshot: KeyringSnapshot | null = null;
+  if (hasKeyring) {
+    try {
+      keyringSnapshot = snapshotKeyring(rawKeyring);
+    } catch {
+      keyringSnapshot = null;
+    }
+  }
+  const keyringRoot = ownValue(signature, 'keyringRoot') as Digest | undefined;
+  if (keyringRoot !== undefined) {
+    if (!keyringSnapshot) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'keyringRoot does not match the supplied keyring.', 'signature.keyringRoot');
+    }
+    let computedRoot: Digest;
+    try {
+      computedRoot = authorityKeyringRootV1(keyringSnapshot as KnowledgeAuthorityKeyringV1);
+    } catch {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'keyringRoot does not match the supplied keyring.', 'signature.keyringRoot');
+    }
+    if (computedRoot !== keyringRoot) {
       throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'keyringRoot does not match the supplied keyring.', 'signature.keyringRoot');
     }
   }
-  const publicKey = resolvePublicKey(signature, options.publicKey, options.keyring, now);
-  const verify = options.verifySignature ?? verifyEd25519;
+  const publicKey = resolvePublicKey(signature, rawPublicKey, hasKeyring, keyringSnapshot, now);
+  const verify = verifySignature ?? verifyEd25519;
   const ok = await verify(payload, bytes, publicKey);
-  if (!ok) throw new CompositionError('ATTESTATION_SIGNATURE_INVALID', 'Ed25519 signature did not verify.', 'signature.signature');
+  if (ok !== true) throw new CompositionError('ATTESTATION_SIGNATURE_INVALID', 'Ed25519 signature did not verify.', 'signature.signature');
 }
 
-function resolvePublicKey(signature: AttestationSignature, publicKey: Uint8Array | undefined, keyring: KnowledgeAuthorityKeyringV1 | undefined, now: number): Uint8Array {
-  if (publicKey) {
-    if (publicKey.length !== 32) throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Ed25519 public keys are 32 bytes.', 'publicKey');
-    return publicKey;
+function resolvePublicKey(
+  signature: AttestationSignature,
+  publicKey: unknown,
+  hasKeyring: boolean,
+  keyring: KeyringSnapshot | null,
+  now: number,
+): Uint8Array {
+  let checkedPublicKey: Uint8Array | undefined;
+  if (publicKey !== undefined) {
+    const copied = copyExactBytes(publicKey, 32);
+    if (!copied) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Ed25519 public keys are 32 bytes.', 'publicKey');
+    }
+    checkedPublicKey = copied;
   }
-  if (!keyring) throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Signature verification needs a public key or keyring.', 'signature');
-  const identity = keyring.keys.filter((key) => key.principal === signature.principal && key.keyId === signature.keyId && key.algorithm === 'Ed25519' && key.publicKey.length === 32);
-  const matches = identity.filter((key) => (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter) && (key.revokedAt === undefined || now < key.revokedAt));
-  if (identity.length > 0 && matches.length === 0) {
+  if (hasKeyring) {
+    const keyringKey = resolveKeyringPublicKey(signature, keyring, now);
+    if (checkedPublicKey !== undefined && !bytesEqual(checkedPublicKey, keyringKey)) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Supplied publicKey does not match the active keyring key.', 'publicKey');
+    }
+    return keyringKey;
+  }
+  if (checkedPublicKey !== undefined) return checkedPublicKey;
+  throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Signature verification needs a public key or keyring.', 'signature');
+}
+
+function resolveKeyringPublicKey(signature: AttestationSignature, keyring: KeyringSnapshot | null, now: number): Uint8Array {
+  if (!keyring || !Array.isArray(keyring.keys)) {
+    throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring is malformed.', 'signature');
+  }
+  if (keyring.version !== undefined && keyring.version !== 1) {
+    throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Unsupported keyring version.', 'signature');
+  }
+  const identity = keyring.keys.filter(
+    (key): key is Record<string, unknown> =>
+      isPlainRecord(key) && ownValue(key, 'principal') === signature.principal && ownValue(key, 'keyId') === signature.keyId,
+  );
+  if (identity.length !== 1) {
+    throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring does not contain exactly one matching key.', 'signature.keyId');
+  }
+  const key = identity[0];
+  const keyVersion = ownValue(key, 'version');
+  if (keyVersion !== undefined && keyVersion !== 1) {
+    throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Unsupported keyring key version.', 'signature.keyId');
+  }
+  const publicKey = ownValue(key, 'publicKey');
+  if (ownValue(key, 'algorithm') !== 'Ed25519' || !isUint8Array(publicKey) || publicKey.length !== 32) {
+    throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring key must be a 32-byte Ed25519 public key.', 'signature.keyId');
+  }
+  const notBefore = ownValue(key, 'notBefore');
+  const notAfter = ownValue(key, 'notAfter');
+  const revokedAt = ownValue(key, 'revokedAt');
+  if (!isValidKeyTimestamp(notBefore) || !isValidKeyTimestamp(notAfter) || !isValidKeyTimestamp(revokedAt)) {
+    throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring key has malformed validity timestamps.', 'signature.keyId');
+  }
+  if (notBefore !== undefined && notAfter !== undefined && notBefore >= notAfter) {
+    throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring key validity window is inverted.', 'signature.keyId');
+  }
+  if (
+    (notBefore !== undefined && now < notBefore) ||
+    (notAfter !== undefined && now >= notAfter) ||
+    (revokedAt !== undefined && now >= revokedAt)
+  ) {
     throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring key is outside its validity window.', 'signature.keyId');
   }
-  if (matches.length !== 1) throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring does not contain exactly one matching Ed25519 key.', 'signature.keyId');
-  return matches[0].publicKey;
+  return publicKey;
 }
 
 async function verifyEd25519(message: Uint8Array, signature: Uint8Array, publicKey: Uint8Array): Promise<boolean> {
@@ -210,53 +323,57 @@ async function verifyEd25519(message: Uint8Array, signature: Uint8Array, publicK
   if (!subtle) throw new CompositionError('ATTESTATION_INVALID', 'WebCrypto SubtleCrypto is unavailable.', 'signature');
   try {
     const key = await subtle.importKey('raw', publicKey.slice().buffer as ArrayBuffer, { name: 'Ed25519' }, false, ['verify']);
-    return subtle.verify({ name: 'Ed25519' }, key, signature.slice().buffer as ArrayBuffer, message.slice().buffer as ArrayBuffer);
+    return await subtle.verify({ name: 'Ed25519' }, key, signature.slice().buffer as ArrayBuffer, message.slice().buffer as ArrayBuffer);
   } catch {
     return false;
   }
 }
 
 function normalizeSubject(subject: AttestationSubject, record: CompositionRecord, statement: AttestationStatement): AttestationSubject {
-  if (!isRecord(subject) || typeof subject.kind !== 'string') {
+  if (!isPlainRecord(subject)) {
     throw new CompositionError('ATTESTATION_INVALID', 'Attestation subject is invalid.', 'subject');
   }
-  if (subject.kind === 'composition') {
+  const kind = ownValue(subject, 'kind');
+  if (typeof kind !== 'string') {
+    throw new CompositionError('ATTESTATION_INVALID', 'Attestation subject is invalid.', 'subject');
+  }
+  if (kind === 'composition') {
     exactKeys(subject, ['kind', 'compositionRoot'], 'subject', 'ATTESTATION_INVALID');
-    const compositionRoot = requireDigest(subject.compositionRoot, 'subject.compositionRoot', 'ATTESTATION_INVALID');
+    const compositionRoot = requireDigest(ownValue(subject, 'compositionRoot'), 'subject.compositionRoot', 'ATTESTATION_INVALID');
     if (compositionRoot !== record.compositionRoot) {
       throw new CompositionError('ATTESTATION_MISMATCH', 'Composition subject does not match the record.', 'subject.compositionRoot');
     }
     return { kind: 'composition', compositionRoot };
   }
-  if (subject.kind === 'v5-image') {
+  if (kind === 'v5-image') {
     exactKeys(subject, ['kind', 'stateRoot', 'objectRoot', 'commitDigest'], 'subject', 'ATTESTATION_INVALID');
     const image = {
       kind: 'v5-image' as const,
-      stateRoot: requireDigest(subject.stateRoot, 'subject.stateRoot', 'ATTESTATION_INVALID'),
-      objectRoot: requireDigest(subject.objectRoot, 'subject.objectRoot', 'ATTESTATION_INVALID'),
-      commitDigest: requireDigest(subject.commitDigest, 'subject.commitDigest', 'ATTESTATION_INVALID'),
+      stateRoot: requireDigest(ownValue(subject, 'stateRoot'), 'subject.stateRoot', 'ATTESTATION_INVALID'),
+      objectRoot: requireDigest(ownValue(subject, 'objectRoot'), 'subject.objectRoot', 'ATTESTATION_INVALID'),
+      commitDigest: requireDigest(ownValue(subject, 'commitDigest'), 'subject.commitDigest', 'ATTESTATION_INVALID'),
     };
     if (!imageListed(record, image.stateRoot, image.objectRoot, image.commitDigest)) {
       throw new CompositionError('ATTESTATION_MISMATCH', 'Image subject is not the host or a member.', 'subject');
     }
     return image;
   }
-  if (subject.kind === 'kar-result') {
+  if (kind === 'kar-result') {
     exactKeys(subject, ['kind', 'karRoot', 'knowledgeRoot', 'stateRoot'], 'subject', 'ATTESTATION_INVALID');
     const result = {
       kind: 'kar-result' as const,
-      karRoot: requireDigest(subject.karRoot, 'subject.karRoot', 'ATTESTATION_INVALID'),
-      knowledgeRoot: requireDigest(subject.knowledgeRoot, 'subject.knowledgeRoot', 'ATTESTATION_INVALID'),
-      stateRoot: requireDigest(subject.stateRoot, 'subject.stateRoot', 'ATTESTATION_INVALID'),
+      karRoot: requireDigest(ownValue(subject, 'karRoot'), 'subject.karRoot', 'ATTESTATION_INVALID'),
+      knowledgeRoot: requireDigest(ownValue(subject, 'knowledgeRoot'), 'subject.knowledgeRoot', 'ATTESTATION_INVALID'),
+      stateRoot: requireDigest(ownValue(subject, 'stateRoot'), 'subject.stateRoot', 'ATTESTATION_INVALID'),
     };
     if (statement === 'used' && !stateListed(record, result.stateRoot)) {
       throw new CompositionError('ATTESTATION_MISMATCH', 'used KAR subject stateRoot is not in the composition.', 'subject.stateRoot');
     }
     return result;
   }
-  if (subject.kind === 'excerpt') {
+  if (kind === 'excerpt') {
     exactKeys(subject, ['kind', 'excerptRoot'], 'subject', 'ATTESTATION_INVALID');
-    const excerptRoot = requireDigest(subject.excerptRoot, 'subject.excerptRoot', 'ATTESTATION_INVALID');
+    const excerptRoot = requireDigest(ownValue(subject, 'excerptRoot'), 'subject.excerptRoot', 'ATTESTATION_INVALID');
     if (!record.members.some((member) => member.kind === 'excerpt' && member.excerptRoot === excerptRoot)) {
       throw new CompositionError('ATTESTATION_MISMATCH', 'Excerpt subject is not a member.', 'subject.excerptRoot');
     }
@@ -276,24 +393,30 @@ function stateListed(record: CompositionRecord, stateRoot: Digest): boolean {
 }
 
 export function parseAttestation(value: unknown): CompositionAttestation {
-  if (!isRecord(value)) throw new CompositionError('ATTESTATION_INVALID', 'Attestation must be an object.');
+  if (!isPlainRecord(value)) throw new CompositionError('ATTESTATION_INVALID', 'Attestation must be an object.');
   exactKeys(value, ['format', 'version', 'attestationRoot', 'compositionRoot', 'subject', 'statement', 'signature'], 'attestation', 'ATTESTATION_INVALID');
-  if (value.format !== ATTESTATION_FORMAT || value.version !== 1) {
+  if (ownValue(value, 'format') !== ATTESTATION_FORMAT || ownValue(value, 'version') !== 1) {
     throw new CompositionError('COMPOSITION_UNSUPPORTED', 'Unsupported attestation format.', 'format');
   }
-  if (!STATEMENTS.includes(value.statement as AttestationStatement)) {
+  const statement = ownValue(value, 'statement');
+  if (typeof statement !== 'string' || !STATEMENTS.includes(statement as AttestationStatement)) {
     throw new CompositionError('ATTESTATION_INVALID', 'statement must be mount, used, or cited.', 'statement');
   }
-  if (!isRecord(value.subject)) throw new CompositionError('ATTESTATION_INVALID', 'Attestation subject is invalid.', 'subject');
+  const rawSubject = ownValue(value, 'subject');
+  if (!isPlainRecord(rawSubject)) throw new CompositionError('ATTESTATION_INVALID', 'Attestation subject is invalid.', 'subject');
   const attestation: CompositionAttestation = {
     format: ATTESTATION_FORMAT,
     version: 1,
-    attestationRoot: requireDigest(value.attestationRoot, 'attestationRoot', 'ATTESTATION_INVALID'),
-    compositionRoot: requireDigest(value.compositionRoot, 'compositionRoot', 'ATTESTATION_INVALID'),
-    subject: subjectFromRecord(value.subject),
-    statement: value.statement as AttestationStatement,
+    attestationRoot: requireDigest(ownValue(value, 'attestationRoot'), 'attestationRoot', 'ATTESTATION_INVALID'),
+    compositionRoot: requireDigest(ownValue(value, 'compositionRoot'), 'compositionRoot', 'ATTESTATION_INVALID'),
+    subject: subjectFromRecord(rawSubject),
+    statement: statement as AttestationStatement,
   };
-  if (value.signature !== undefined) attestation.signature = parseSignature(value.signature, attestation.attestationRoot);
+  if (attestation.subject.kind === 'composition' && attestation.subject.compositionRoot !== attestation.compositionRoot) {
+    throw new CompositionError('ATTESTATION_MISMATCH', 'Composition subject does not match compositionRoot.', 'subject.compositionRoot');
+  }
+  const rawSignature = ownValue(value, 'signature');
+  if (rawSignature !== undefined) attestation.signature = parseSignature(rawSignature, attestation.attestationRoot);
   if (attestationRootOf(attestation) !== attestation.attestationRoot) {
     throw new CompositionError('ATTESTATION_MISMATCH', 'attestationRoot does not match the body.', 'attestationRoot');
   }
@@ -301,58 +424,60 @@ export function parseAttestation(value: unknown): CompositionAttestation {
 }
 
 function subjectFromRecord(value: Record<string, unknown>): AttestationSubject {
-  if (value.kind === 'composition') {
+  const kind = ownValue(value, 'kind');
+  if (kind === 'composition') {
     exactKeys(value, ['kind', 'compositionRoot'], 'subject', 'ATTESTATION_INVALID');
-    return { kind: 'composition', compositionRoot: requireDigest(value.compositionRoot, 'subject.compositionRoot', 'ATTESTATION_INVALID') };
+    return { kind: 'composition', compositionRoot: requireDigest(ownValue(value, 'compositionRoot'), 'subject.compositionRoot', 'ATTESTATION_INVALID') };
   }
-  if (value.kind === 'v5-image') {
+  if (kind === 'v5-image') {
     exactKeys(value, ['kind', 'stateRoot', 'objectRoot', 'commitDigest'], 'subject', 'ATTESTATION_INVALID');
     return {
       kind: 'v5-image',
-      stateRoot: requireDigest(value.stateRoot, 'subject.stateRoot', 'ATTESTATION_INVALID'),
-      objectRoot: requireDigest(value.objectRoot, 'subject.objectRoot', 'ATTESTATION_INVALID'),
-      commitDigest: requireDigest(value.commitDigest, 'subject.commitDigest', 'ATTESTATION_INVALID'),
+      stateRoot: requireDigest(ownValue(value, 'stateRoot'), 'subject.stateRoot', 'ATTESTATION_INVALID'),
+      objectRoot: requireDigest(ownValue(value, 'objectRoot'), 'subject.objectRoot', 'ATTESTATION_INVALID'),
+      commitDigest: requireDigest(ownValue(value, 'commitDigest'), 'subject.commitDigest', 'ATTESTATION_INVALID'),
     };
   }
-  if (value.kind === 'kar-result') {
+  if (kind === 'kar-result') {
     exactKeys(value, ['kind', 'karRoot', 'knowledgeRoot', 'stateRoot'], 'subject', 'ATTESTATION_INVALID');
     return {
       kind: 'kar-result',
-      karRoot: requireDigest(value.karRoot, 'subject.karRoot', 'ATTESTATION_INVALID'),
-      knowledgeRoot: requireDigest(value.knowledgeRoot, 'subject.knowledgeRoot', 'ATTESTATION_INVALID'),
-      stateRoot: requireDigest(value.stateRoot, 'subject.stateRoot', 'ATTESTATION_INVALID'),
+      karRoot: requireDigest(ownValue(value, 'karRoot'), 'subject.karRoot', 'ATTESTATION_INVALID'),
+      knowledgeRoot: requireDigest(ownValue(value, 'knowledgeRoot'), 'subject.knowledgeRoot', 'ATTESTATION_INVALID'),
+      stateRoot: requireDigest(ownValue(value, 'stateRoot'), 'subject.stateRoot', 'ATTESTATION_INVALID'),
     };
   }
-  if (value.kind === 'excerpt') {
+  if (kind === 'excerpt') {
     exactKeys(value, ['kind', 'excerptRoot'], 'subject', 'ATTESTATION_INVALID');
-    return { kind: 'excerpt', excerptRoot: requireDigest(value.excerptRoot, 'subject.excerptRoot', 'ATTESTATION_INVALID') };
+    return { kind: 'excerpt', excerptRoot: requireDigest(ownValue(value, 'excerptRoot'), 'subject.excerptRoot', 'ATTESTATION_INVALID') };
   }
   throw new CompositionError('ATTESTATION_INVALID', 'Unknown attestation subject.', 'subject.kind');
 }
 
 function parseSignature(value: unknown, attestationRoot: Digest): AttestationSignature {
-  if (!isRecord(value)) throw new CompositionError('ATTESTATION_INVALID', 'Signature must be an object.', 'signature');
+  if (!isPlainRecord(value)) throw new CompositionError('ATTESTATION_INVALID', 'Signature must be an object.', 'signature');
   exactKeys(value, ['format', 'version', 'attestationRoot', 'algorithm', 'principal', 'keyId', 'keyringRoot', 'issuedAt', 'expiresAt', 'signature', 'signatureRoot'], 'signature', 'ATTESTATION_INVALID');
-  if (value.format !== SIGNATURE_FORMAT || value.version !== 1 || value.algorithm !== 'Ed25519') {
+  if (ownValue(value, 'format') !== SIGNATURE_FORMAT || ownValue(value, 'version') !== 1 || ownValue(value, 'algorithm') !== 'Ed25519') {
     throw new CompositionError('ATTESTATION_INVALID', 'Unsupported signature envelope.', 'signature');
   }
+  const rawSignature = ownValue(value, 'signature');
   const signature: AttestationSignature = {
     format: SIGNATURE_FORMAT,
     version: 1,
-    attestationRoot: requireDigest(value.attestationRoot, 'signature.attestationRoot', 'ATTESTATION_INVALID'),
+    attestationRoot: requireDigest(ownValue(value, 'attestationRoot'), 'signature.attestationRoot', 'ATTESTATION_INVALID'),
     algorithm: 'Ed25519',
-    principal: requireToken(value.principal, 'signature.principal'),
-    keyId: requireToken(value.keyId, 'signature.keyId'),
-    issuedAt: requireTime(value.issuedAt, 'signature.issuedAt'),
-    expiresAt: requireTime(value.expiresAt, 'signature.expiresAt'),
-    signature: typeof value.signature === 'string' ? value.signature : '',
-    signatureRoot: requireDigest(value.signatureRoot, 'signature.signatureRoot', 'ATTESTATION_INVALID'),
+    principal: requireAttestationToken(ownValue(value, 'principal'), 'signature.principal'),
+    keyId: requireAttestationToken(ownValue(value, 'keyId'), 'signature.keyId'),
+    issuedAt: requireTime(ownValue(value, 'issuedAt'), 'signature.issuedAt'),
+    expiresAt: requireTime(ownValue(value, 'expiresAt'), 'signature.expiresAt'),
+    signature: typeof rawSignature === 'string' ? rawSignature : '',
+    signatureRoot: requireDigest(ownValue(value, 'signatureRoot'), 'signature.signatureRoot', 'ATTESTATION_INVALID'),
   };
-  if (!signature.signature) throw new CompositionError('ATTESTATION_INVALID', 'Signature bytes are missing.', 'signature.signature');
-  if (value.keyringRoot !== undefined) signature.keyringRoot = requireDigest(value.keyringRoot, 'signature.keyringRoot', 'ATTESTATION_INVALID');
+  decodeEd25519Signature(rawSignature, 'signature.signature');
+  const rawKeyringRoot = ownValue(value, 'keyringRoot');
+  if (rawKeyringRoot !== undefined) signature.keyringRoot = requireDigest(rawKeyringRoot, 'signature.keyringRoot', 'ATTESTATION_INVALID');
   if (signature.expiresAt <= signature.issuedAt) throw new CompositionError('ATTESTATION_INVALID', 'expiresAt must be after issuedAt.', 'signature.expiresAt');
   if (signature.attestationRoot !== attestationRoot) throw new CompositionError('ATTESTATION_MISMATCH', 'Signature is bound to a different attestation.', 'signature.attestationRoot');
-  if (!isDigest(signature.signatureRoot)) throw new CompositionError('ATTESTATION_INVALID', 'signatureRoot is invalid.', 'signature.signatureRoot');
   return signature;
 }
 
@@ -374,23 +499,149 @@ function attestationBody(attestation: Pick<CompositionAttestation, 'compositionR
   } as unknown as CborValue;
 }
 
-function signaturePayload(envelope: Omit<AttestationSignature, 'signature' | 'signatureRoot'>): Uint8Array {
+function signaturePayload(envelope: unknown): Uint8Array {
+  if (!isPlainRecord(envelope)) {
+    throw new CompositionError('ATTESTATION_INVALID', 'Signature envelope must be an object.', 'signature');
+  }
+  exactKeys(envelope, ['format', 'version', 'attestationRoot', 'algorithm', 'principal', 'keyId', 'keyringRoot', 'issuedAt', 'expiresAt', 'signature', 'signatureRoot'], 'signature', 'ATTESTATION_INVALID');
+  if (ownValue(envelope, 'format') !== SIGNATURE_FORMAT || ownValue(envelope, 'version') !== 1 || ownValue(envelope, 'algorithm') !== 'Ed25519') {
+    throw new CompositionError('ATTESTATION_INVALID', 'Unsupported signature envelope.', 'signature');
+  }
+  const issuedAt = requireTime(ownValue(envelope, 'issuedAt'), 'signature.issuedAt');
+  const expiresAt = requireTime(ownValue(envelope, 'expiresAt'), 'signature.expiresAt');
+  if (expiresAt <= issuedAt) {
+    throw new CompositionError('ATTESTATION_INVALID', 'expiresAt must be after issuedAt.', 'signature.expiresAt');
+  }
   const body: Record<string, string | number> = {
-    version: envelope.version,
-    format: envelope.format,
-    attestationRoot: envelope.attestationRoot,
-    algorithm: envelope.algorithm,
-    principal: envelope.principal,
-    keyId: envelope.keyId,
-    issuedAt: envelope.issuedAt,
-    expiresAt: envelope.expiresAt,
+    version: 1,
+    format: SIGNATURE_FORMAT,
+    attestationRoot: requireDigest(ownValue(envelope, 'attestationRoot'), 'signature.attestationRoot', 'ATTESTATION_INVALID'),
+    algorithm: 'Ed25519',
+    principal: requireAttestationToken(ownValue(envelope, 'principal'), 'signature.principal'),
+    keyId: requireAttestationToken(ownValue(envelope, 'keyId'), 'signature.keyId'),
+    issuedAt,
+    expiresAt,
   };
-  if (envelope.keyringRoot) body.keyringRoot = envelope.keyringRoot;
+  const rawKeyringRoot = ownValue(envelope, 'keyringRoot');
+  if (rawKeyringRoot !== undefined) {
+    body.keyringRoot = requireDigest(rawKeyringRoot, 'signature.keyringRoot', 'ATTESTATION_INVALID');
+  }
   return canonicalCbor(body as unknown as CborValue);
 }
 
+const KEY_FIELDS = ['version', 'principal', 'keyId', 'algorithm', 'publicKey', 'notBefore', 'notAfter', 'revokedAt'] as const;
+const ROTATION_FIELDS = ['version', 'kind', 'issuer', 'issuerKeyId', 'principal', 'previousKeyId', 'keyId', 'algorithm', 'publicKey', 'notBefore', 'notAfter', 'revokedAt', 'issuedAt', 'expiresAt', 'signature'] as const;
+
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), 'byteLength')?.get;
+
+function snapshotRecord(raw: unknown, fields: readonly string[], byteFields: readonly string[]): Record<string, unknown> | null {
+  if (!isPlainRecord(raw)) return null;
+  const out: Record<string, unknown> = Object.create(null);
+  for (const field of fields) {
+    if (!hasOwn(raw, field)) continue;
+    const value = raw[field];
+    out[field] = byteFields.includes(field) && isUint8Array(value) ? copyBytes(value) : value;
+  }
+  return out;
+}
+
+function snapshotArray(raw: unknown[], fields: readonly string[], byteFields: readonly string[]): unknown[] | null {
+  const len = raw.length;
+  if (Object.keys(raw).length !== len) return null;
+  const out = new Array<unknown>(len);
+  for (let i = 0; i < len; i += 1) {
+    if (!hasOwn(raw, String(i))) return null;
+    out[i] = snapshotRecord(raw[i], fields, byteFields);
+  }
+  return out;
+}
+
+function snapshotKeyring(raw: unknown): KeyringSnapshot | null {
+  if (!isPlainRecord(raw)) return null;
+  const rawKeys = ownValue(raw, 'keys');
+  if (!Array.isArray(rawKeys)) return null;
+  const keys = snapshotArray(rawKeys, KEY_FIELDS, ['publicKey']);
+  if (!keys) return null;
+  const snapshot: KeyringSnapshot = Object.create(null);
+  if (hasOwn(raw, 'version')) snapshot.version = raw.version;
+  if (hasOwn(raw, 'sequence')) snapshot.sequence = raw.sequence;
+  snapshot.keys = keys;
+  if (hasOwn(raw, 'rotations')) {
+    const rawRotations = raw.rotations;
+    snapshot.rotations = Array.isArray(rawRotations) ? snapshotArray(rawRotations, ROTATION_FIELDS, ['publicKey', 'signature']) : rawRotations;
+  }
+  return snapshot;
+}
+
+function decodeEd25519Signature(value: unknown, path: string): Uint8Array {
+  if (typeof value !== 'string' || value.length !== 88) {
+    throw new CompositionError('ATTESTATION_INVALID', 'Ed25519 signatures are 64 bytes.', path);
+  }
+  const bytes = decodeBase64(value, path);
+  if (bytes.length !== 64) {
+    throw new CompositionError('ATTESTATION_INVALID', 'Ed25519 signatures are 64 bytes.', path);
+  }
+  if (encodeBase64(bytes) !== value) {
+    throw new CompositionError('ATTESTATION_INVALID', `${path} must be canonical base64.`, path);
+  }
+  return bytes;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function ownValue(record: Record<string, unknown>, key: string): unknown {
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  return value instanceof Uint8Array && ArrayBuffer.isView(value);
+}
+
+function copyBytes(value: Uint8Array): Uint8Array {
+  const byteLength = TYPED_ARRAY_BYTE_LENGTH ? TYPED_ARRAY_BYTE_LENGTH.call(value) : value.byteLength;
+  return byteLength === 0 ? new Uint8Array(0) : new Uint8Array(value);
+}
+
+function copyExactBytes(value: unknown, expectedLength: number): Uint8Array | null {
+  if (!isUint8Array(value)) return null;
+  const byteLength = TYPED_ARRAY_BYTE_LENGTH ? TYPED_ARRAY_BYTE_LENGTH.call(value) : value.byteLength;
+  if (byteLength !== expectedLength) return null;
+  const copy = new Uint8Array(value);
+  return copy.length === expectedLength ? copy : null;
+}
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
+}
+
+function requireAttestationToken(value: unknown, path: string): string {
+  if (!validToken(value)) {
+    throw new CompositionError('ATTESTATION_INVALID', `${path} must be a token of 1–${COMPOSITION_MAX_ALIAS_LENGTH} characters.`, path);
+  }
+  return value;
+}
+
+function isValidKeyTimestamp(value: unknown): value is number | undefined {
+  return value === undefined || isNonNegativeSafeInteger(value);
+}
+
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false;
+  let diff = 0;
+  for (let index = 0; index < left.length; index += 1) diff |= left[index] ^ right[index];
+  return diff === 0;
+}
+
 function requireTime(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (!isNonNegativeSafeInteger(value)) {
     throw new CompositionError('ATTESTATION_INVALID', `${path} must be a safe integer.`, path);
   }
   return value;
