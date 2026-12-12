@@ -200,6 +200,37 @@ test('build produces default pack', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+test('build skips empty source files instead of failing', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-empty-'));
+  runCli(['init'], cwd);
+  writeFileSync(path.join(cwd, 'docs/todo.md'), '');
+  writeFileSync(path.join(cwd, 'docs/blank.txt'), '  \n\n');
+
+  const output = runCli(['build'], cwd);
+  assert.match(output, /indexed 1 files/);
+  assert.match(output, /skipped empty file docs\/blank\.txt/);
+  assert.match(output, /skipped empty file docs\/todo\.md/);
+  assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
+
+  const result = JSON.parse(runCli(['query', 'knolo', '--json'], cwd));
+  assert.deepEqual(
+    result.hits.map((hit) => hit.source),
+    ['docs/hello.md']
+  );
+});
+
+test('build reports when every source file is empty', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-all-empty-'));
+  runCli(['init'], cwd);
+  writeFileSync(path.join(cwd, 'docs/hello.md'), '\n');
+
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /every supported file is empty \(docs\/hello\.md\)/i
+  );
+  assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
+});
+
 test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -231,8 +262,16 @@ test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => 
       output: { path: 'v4.knolo' },
     })
   );
-  runCli(['build'], cwd);
-  runCli(['icp', 'build-pack', 'docs', '--out', 'v3.knolo'], cwd);
+  writeFileSync(path.join(cwd, 'docs', 'blank.txt'), '');
+  writeFileSync(path.join(cwd, 'docs', 'Z.txt'), '  ');
+  const v4 = runCli(['build'], cwd);
+  const v3 = runCli(['icp', 'build-pack', 'docs', '--out', 'v3.knolo'], cwd);
+  for (const report of [v3, v4]) {
+    assert.match(
+      report,
+      /skipped empty file .*Z\.txt[\s\S]*skipped empty file .*blank\.txt/
+    );
+  }
 
   for (const format of [3, 4]) {
     const prefix = format === 4 ? 'docs/' : '';
@@ -2515,6 +2554,43 @@ test('migrate converts an ICP-compatible legacy pack to v4', () => {
   const verified = JSON.parse(runCli(['verify', './migrated.knolo'], cwd));
   assert.equal(verified.format, 'v4');
 });
+
+for (const version of ['v4', 'v5']) {
+  test(`${version} query snippets preserve Unicode at the length limit`, async (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-snippet-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const core = await import(
+      pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+    );
+    const pack = path.join(cwd, 'knowledge.knolo');
+    const question =
+      version === 'v5' ? 'FROM chunk SEARCH "billing" LIMIT 1' : 'billing';
+    const args = ['query', question, '--pack', pack];
+
+    for (const length of [198, 199, 200]) {
+      const prefix = 'billing '.padEnd(length, 'x');
+      const text = prefix.replace(' ', '   ') + '📚 end';
+      const bytes =
+        version === 'v5'
+          ? core.createKnowledgeImageV5({
+              objects: [
+                {
+                  kind: 'chunk',
+                  bytes: new TextEncoder().encode(text),
+                  meta: { source: 'notes.md' },
+                },
+              ],
+            }).bytes
+          : await core.buildPack([{ id: 'notes.md', text }]);
+      writeFileSync(pack, bytes);
+      const expected = length === 198 ? prefix + '📚' : prefix;
+      const { hits } = JSON.parse(runCli([...args, '--json'], cwd));
+      assert.equal(hits[0].snippet, expected);
+      const output = runCli(args, cwd);
+      assert.equal(output.trimEnd().split('snippet: ').at(-1), expected);
+    }
+  });
+}
 
 test('query returns hit from sample doc', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-'));

@@ -289,14 +289,23 @@ async function signExchangePayload(algorithm: string, payload: Uint8Array, priva
   return new Uint8Array(await subtle.sign({ name: 'Ed25519' }, privateKey, payload.buffer as ArrayBuffer));
 }
 
+function isValidExchangeKeyTimestamp(value: number | undefined): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+}
+
 function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { resolveKey: KnowledgeExchangeVerificationOptionsV1['resolveKey']; verifySignature: KnowledgeExchangeVerificationOptionsV1['verifySignature'] } {
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    if (algorithm !== 'Ed25519' || !keyId) return undefined;
-    const matches = keyring.keys.filter((key) => key.principal === principal && key.keyId === keyId && key.publicKey.length === 32);
+    if (algorithm !== 'Ed25519' || !keyId || !Array.isArray(keyring?.keys)) return undefined;
+    const matches = keyring.keys.filter((key) => Boolean(key) && key.principal === principal && key.keyId === keyId);
     if (matches.length !== 1) return undefined;
     const key = matches[0];
+    if (!(key.publicKey instanceof Uint8Array) || key.publicKey.length !== 32) return undefined;
+    if (!isValidExchangeKeyTimestamp(key.revokedAt)) throw new Error('V5 exchange keyring revokedAt is malformed.');
+    if (!isValidExchangeKeyTimestamp(key.notBefore)) throw new Error('V5 exchange keyring notBefore is malformed.');
+    if (!isValidExchangeKeyTimestamp(key.notAfter)) throw new Error('V5 exchange keyring notAfter is malformed.');
+    if (key.notBefore !== undefined && key.notAfter !== undefined && key.notBefore >= key.notAfter) throw new Error('V5 exchange keyring notBefore must be before notAfter.');
     if (key.revokedAt !== undefined && now >= key.revokedAt) throw new Error('V5 exchange key is revoked.');
     if ((key.notBefore !== undefined && now < key.notBefore) || (key.notAfter !== undefined && now >= key.notAfter)) throw new Error('V5 exchange key is outside its validity window.');
     return key.publicKey;

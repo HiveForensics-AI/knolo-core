@@ -96,18 +96,21 @@ function findDuplicateKey(text: string, limits: CegLimits): CegDiagnostic | null
 }
 
 function readString(text: string, start: number): { value: string; next: number } | null {
-  let value = '';
   for (let index = start + 1; index < text.length; index += 1) {
     const ch = text[index];
     if (ch === '\\') {
       const next = text[index + 1];
       if (next === undefined) return null;
-      value += next === 'u' ? text.slice(index, index + 6) : next;
-      index += next === 'u' ? 5 : 1;
+      index += 1;
       continue;
     }
-    if (ch === '"') return { value, next: index + 1 };
-    value += ch;
+    if (ch === '"') {
+      try {
+        return { value: JSON.parse(text.slice(start, index + 1)) as string, next: index + 1 };
+      } catch {
+        return null;
+      }
+    }
   }
   return null;
 }

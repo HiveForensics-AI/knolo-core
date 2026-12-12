@@ -16,6 +16,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const EXTENSIONS = new Set(['.md', '.txt', '.json']);
 const SKIP_FILES = new Set(['consent.json', 'fixtures.json', 'creator-private.pem']);
+const METADATA_SOURCES = new Map([
+  ['consent', 'consent.json'],
+  ['contract', 'kite-contract'],
+  ['rules', 'kite-rules'],
+]);
+const METADATA_ROLES = new Set(METADATA_SOURCES.keys());
+const RESERVED_CHUNK_SOURCES = new Set([...SKIP_FILES, ...METADATA_SOURCES.values()]);
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const ACTOR = 'knolo-persona';
@@ -426,15 +434,23 @@ async function inspectPersona(bytes, { withdrawn, failWithdrawn, failUnmet }) {
   const core = await loadCore();
   const kite = await loadKite();
   const image = core.mountKnowledgeImageV5(bytes);
-  const consentObject = objectByRole(image, 'consent');
-  const contractObject = objectByRole(image, 'contract');
-  const rulesObject = objectByRole(image, 'rules');
-  const consent = JSON.parse(Buffer.from(consentObject.bytes).toString('utf8'));
+  const chunkFiles = collectImageChunks(image);
+  const consentObject = metadataObjectByRole(image, 'consent');
+  const contractObject = metadataObjectByRole(image, 'contract');
+  const rulesObject = metadataObjectByRole(image, 'rules');
+  const consent = parseJsonObject(consentObject.bytes, 'consent');
   assertSignature(consent);
-  const contract = JSON.parse(Buffer.from(contractObject.bytes).toString('utf8'));
-  const rules = JSON.parse(Buffer.from(rulesObject.bytes).toString('utf8'));
+  validateConsent(consent, chunkFiles);
+  const contract = parseJsonObject(contractObject.bytes, 'contract');
+  if (canonical(contract) !== canonical(CONTRACT)) {
+    throw new Error('PERSONA_PACK: contract does not match the persona KITE contract.');
+  }
+  const rules = parseJsonObject(rulesObject.bytes, 'rules');
+  if (canonical(rules) !== canonical(RULES)) {
+    throw new Error('PERSONA_PACK: rules do not match the persona KITE rules.');
+  }
   const extra = Array.isArray(withdrawn) ? withdrawn : [];
-  const withdrawnIds = new Set([...(consent.withdrawn ?? []), ...extra]);
+  const withdrawnIds = new Set([...consent.withdrawn, ...extra]);
   if (failWithdrawn) {
     for (const object of image.objects) {
       const source = object.meta?.source;
@@ -462,32 +478,180 @@ async function inspectPersona(bytes, { withdrawn, failWithdrawn, failUnmet }) {
   });
   if (!verified.ok) throw new Error(`${verified.code}: ${verified.message}`);
   const disclosure = textOfRole(image, 'disclosure').trim();
-  const profile = JSON.parse(textOfRole(image, 'profile'));
-  const boundaries = JSON.parse(textOfRole(image, 'boundaries'));
+  if (!disclosure) {
+    throw new Error('PERSONA_PACK: disclosure must be non-empty.');
+  }
+  const profile = parseJsonObject(chunkObjectByRole(image, 'profile').bytes, 'profile');
+  if (typeof profile.name !== 'string' || !NAME.test(profile.name)) {
+    throw new Error(
+      'PERSONA_NAME: use lowercase letters, digits, and single hyphens.'
+    );
+  }
+  if (image.commit?.actor !== ACTOR) {
+    throw new Error('PERSONA_PACK: unexpected image actor.');
+  }
+  const expectedPolicyRoot =
+    typeof core.knowledgePolicyRootV5 === 'function'
+      ? core.knowledgePolicyRootV5(personaPolicy(profile.name))
+      : core.createKnowledgeImageV5({
+          actor: ACTOR,
+          policy: personaPolicy(profile.name),
+          objects: [],
+        }).commit.policyRoot;
+  if (image.commit?.policyRoot !== expectedPolicyRoot) {
+    throw new Error('PERSONA_PACK: image policy root does not match the persona policy.');
+  }
+  for (const object of image.objects) {
+    if (
+      object.meta?.persona !== profile.name ||
+      object.meta?.namespace !== profile.name
+    ) {
+      throw new Error(
+        `PERSONA_PACK: object metadata persona mismatch for ${String(object.meta?.source ?? object.id)}.`
+      );
+    }
+  }
+  const boundaries = parseJsonObject(chunkObjectByRole(image, 'boundaries').bytes, 'boundaries');
+  if (
+    boundaries.bannedTopics !== undefined &&
+    (!Array.isArray(boundaries.bannedTopics) ||
+      boundaries.bannedTopics.some(
+        (topic) => typeof topic !== 'string' || !topic.trim()
+      ))
+  ) {
+    throw new Error(
+      'PERSONA_PACK: boundaries.bannedTopics must be an array of non-empty strings.'
+    );
+  }
+  if (
+    boundaries.lines !== undefined &&
+    (!Array.isArray(boundaries.lines) ||
+      boundaries.lines.some((line) => typeof line !== 'string' || !line.trim()))
+  ) {
+    throw new Error(
+      'PERSONA_PACK: boundaries.lines must be an array of non-empty strings.'
+    );
+  }
   return {
     image,
     query: core.queryKnowledgeImageV5,
     disclosure,
     profile,
-    bannedTopics: Array.isArray(boundaries.bannedTopics) ? boundaries.bannedTopics : [],
+    bannedTopics: (boundaries.bannedTopics ?? []).map((topic) => topic.trim()),
     kite: result,
   };
 }
 
-function objectByRole(image, role) {
-  const found = image.objects.find(
+function collectImageChunks(image) {
+  const chunks = [];
+  const seenSources = new Set();
+  for (const object of image.objects) {
+    const role = object.meta?.role;
+    if (object.kind === 'metadata') {
+      if (typeof role !== 'string' || !METADATA_ROLES.has(role)) {
+        throw new Error(`PERSONA_PACK: unexpected metadata role ${String(role)}.`);
+      }
+      if (object.meta?.source !== METADATA_SOURCES.get(role)) {
+        throw new Error(`PERSONA_PACK: invalid metadata source for ${role}.`);
+      }
+      continue;
+    }
+    if (object.kind !== 'chunk') {
+      throw new Error(`PERSONA_PACK: unsupported object kind ${String(object.kind)}.`);
+    }
+    if (typeof role !== 'string' || !role.trim() || role !== role.trim()) {
+      throw new Error('PERSONA_PACK: chunk is missing role.');
+    }
+    if (METADATA_ROLES.has(role.toLowerCase())) {
+      throw new Error(`PERSONA_PACK: ${role} must be metadata.`);
+    }
+    const source = object.meta?.source;
+    if (!isSafeSourceId(source)) {
+      throw new Error(`PERSONA_PACK: invalid chunk source ${String(source)}.`);
+    }
+    if (isReservedChunkSource(source)) {
+      throw new Error(`PERSONA_PACK: reserved source cannot be a chunk: ${source}.`);
+    }
+    if (seenSources.has(source)) {
+      throw new Error(`PERSONA_PACK: duplicate chunk source ${source}.`);
+    }
+    seenSources.add(source);
+    decodeUtf8Strict(object.bytes, source);
+    const situation = object.meta?.situation;
+    if (
+      situation !== undefined &&
+      (typeof situation !== 'string' || !situation.trim() || situation !== situation.trim())
+    ) {
+      throw new Error(`PERSONA_PACK: invalid situation for ${source}.`);
+    }
+    chunks.push({ source, role, situation });
+  }
+  return chunks;
+}
+
+function isSafeSourceId(id) {
+  if (typeof id !== 'string' || !id || id !== id.trim()) return false;
+  if (id.includes('\\') || /[\u0000-\u001f\u007f]/u.test(id)) return false;
+  if (id.startsWith('/') || id.endsWith('/')) return false;
+  const segments = id.split('/');
+  return !segments.some((segment) => !segment || segment === '.' || segment === '..');
+}
+
+function isReservedChunkSource(source) {
+  return (
+    RESERVED_CHUNK_SOURCES.has(source) ||
+    source.split('/').includes('creator-private.pem')
+  );
+}
+
+function decodeUtf8Strict(bytes, label) {
+  try {
+    return UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(`PERSONA_PACK: invalid UTF-8 in ${label}.`);
+  }
+}
+
+function metadataObjectByRole(image, role) {
+  const matches = image.objects.filter(
     (object) => object.meta && object.meta.role === role
   );
-  if (!found) throw new Error(`PERSONA_PACK: missing ${role}.`);
-  return found;
+  if (matches.length === 0) throw new Error(`PERSONA_PACK: missing ${role}.`);
+  if (matches.length > 1) throw new Error(`PERSONA_PACK: duplicate ${role}.`);
+  if (matches[0].kind !== 'metadata') {
+    throw new Error(`PERSONA_PACK: ${role} must be metadata.`);
+  }
+  return matches[0];
+}
+
+function chunkObjectByRole(image, role) {
+  const matches = image.objects.filter(
+    (object) => object.meta && object.meta.role === role
+  );
+  if (matches.length === 0) throw new Error(`PERSONA_PACK: missing ${role}.`);
+  if (matches.length > 1) throw new Error(`PERSONA_PACK: duplicate ${role}.`);
+  if (matches[0].kind !== 'chunk') {
+    throw new Error(`PERSONA_PACK: ${role} must be a chunk.`);
+  }
+  return matches[0];
 }
 
 function textOfRole(image, role) {
-  const found = image.objects.find(
-    (object) => object.kind === 'chunk' && object.meta && object.meta.role === role
-  );
-  if (!found) throw new Error(`PERSONA_PACK: missing ${role}.`);
-  return Buffer.from(found.bytes).toString('utf8');
+  return decodeUtf8Strict(chunkObjectByRole(image, role).bytes, role);
+}
+
+function parseJsonObject(bytes, label) {
+  const text = decodeUtf8Strict(bytes, label);
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error(`PERSONA_PACK: invalid ${label}.`);
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`PERSONA_PACK: invalid ${label}.`);
+  }
+  return value;
 }
 
 function metadataObject(name, source, role, value) {
@@ -522,22 +686,60 @@ function validateConsent(consent, files) {
   if (typeof consent.allowedUse !== 'string' || !consent.allowedUse.trim()) {
     throw new Error('PERSONA_PACK: consent needs an allowed use.');
   }
-  if (typeof consent.publicKey !== 'string' || !consent.publicKey.includes('PUBLIC KEY')) {
+  if (!parseEd25519PublicKey(consent.publicKey)) {
     throw new Error('invalid creator signature');
   }
   if (!Array.isArray(consent.withdrawn) || !Array.isArray(consent.sources)) {
     throw new Error('PERSONA_PACK: consent needs sources and withdrawn.');
   }
+  for (const id of consent.withdrawn) {
+    if (typeof id !== 'string' || !id.trim() || id !== id.trim()) {
+      throw new Error('PERSONA_PACK: consent withdrawn entries must be non-empty strings.');
+    }
+  }
   const byId = new Map();
   for (const source of consent.sources) {
-    if (!source || typeof source.id !== 'string' || typeof source.role !== 'string') {
+    if (
+      !source ||
+      typeof source !== 'object' ||
+      Array.isArray(source) ||
+      typeof source.id !== 'string' ||
+      !source.id.trim() ||
+      typeof source.role !== 'string' ||
+      !source.role.trim() ||
+      source.role !== source.role.trim()
+    ) {
       throw new Error('PERSONA_PACK: a consent source needs an id and a role.');
+    }
+    if (!isSafeSourceId(source.id)) {
+      throw new Error(`PERSONA_PACK: invalid consent source id ${source.id}.`);
+    }
+    if (isReservedChunkSource(source.id)) {
+      throw new Error(`PERSONA_PACK: reserved source cannot be a chunk: ${source.id}.`);
+    }
+    if (METADATA_ROLES.has(source.role.toLowerCase())) {
+      throw new Error(`PERSONA_PACK: ${source.role} must be metadata.`);
+    }
+    if (
+      typeof source.owner !== 'string' ||
+      !source.owner.trim() ||
+      source.owner !== source.owner.trim()
+    ) {
+      throw new Error(`PERSONA_PACK: consent source ${source.id} needs an owner.`);
+    }
+    if (
+      source.situation !== undefined &&
+      (typeof source.situation !== 'string' ||
+        !source.situation.trim() ||
+        source.situation !== source.situation.trim())
+    ) {
+      throw new Error(`PERSONA_PACK: invalid situation for ${source.id}.`);
     }
     if (byId.has(source.id)) {
       throw new Error(`PERSONA_PACK: duplicate consent source ${source.id}.`);
     }
     byId.set(source.id, source);
-    if (source.owner === 'third-party' || source.role === 'correspondence') {
+    if (source.owner !== 'creator' || source.role.toLowerCase() === 'correspondence') {
       if (!validConsentRecord(source.consentRecord)) {
         throw new Error(
           `third-party correspondence without a consent record: ${source.id}`
@@ -546,7 +748,20 @@ function validateConsent(consent, files) {
     }
   }
   for (const file of files) {
-    if (!byId.has(file.source)) throw new Error(`missing consent record: ${file.source}`);
+    const declared = byId.get(file.source);
+    if (!declared) throw new Error(`missing consent record: ${file.source}`);
+    if (file.role !== undefined) {
+      if (file.role !== declared.role) {
+        throw new Error(`PERSONA_PACK: chunk role mismatch for ${file.source}.`);
+      }
+      const expectedSituation =
+        typeof declared.situation === 'string' && declared.situation
+          ? declared.situation
+          : undefined;
+      if (file.situation !== expectedSituation) {
+        throw new Error(`PERSONA_PACK: chunk situation mismatch for ${file.source}.`);
+      }
+    }
   }
   for (const source of consent.sources) {
     if (!files.some((file) => file.source === source.id)) {
@@ -559,6 +774,7 @@ function validConsentRecord(record) {
   return Boolean(
     record &&
       typeof record === 'object' &&
+      !Array.isArray(record) &&
       typeof record.party === 'string' &&
       record.party.trim() &&
       typeof record.allows === 'string' &&
@@ -595,10 +811,29 @@ async function signConsent(dir, consent) {
 }
 
 function assertSignature(stored) {
-  if (!stored || typeof stored.signature !== 'string') {
+  if (
+    !stored ||
+    typeof stored !== 'object' ||
+    Array.isArray(stored) ||
+    typeof stored.signature !== 'string' ||
+    !stored.signature ||
+    typeof stored.publicKey !== 'string' ||
+    !Array.isArray(stored.sources) ||
+    !Array.isArray(stored.withdrawn) ||
+    stored.sources.some(
+      (source) =>
+        !source ||
+        typeof source !== 'object' ||
+        Array.isArray(source) ||
+        typeof source.id !== 'string'
+    )
+  ) {
     throw new Error('invalid creator signature');
   }
   const signature = Buffer.from(stored.signature, 'base64');
+  if (signature.length !== 64 || signature.toString('base64') !== stored.signature) {
+    throw new Error('invalid creator signature');
+  }
   const body = normalizeConsent(stored);
   const digest = crypto.createHash('sha256').update(canonical(body)).digest();
   if (!signatureValid(digest, body.publicKey, signature)) {
@@ -606,9 +841,31 @@ function assertSignature(stored) {
   }
 }
 
-function signatureValid(digest, publicKey, signature) {
+function parseEd25519PublicKey(pem) {
+  if (typeof pem !== 'string') return null;
+  const trimmed = pem.trim();
+  const match =
+    /^-----BEGIN PUBLIC KEY-----\r?\n([A-Za-z0-9+/=\r\n]+)\r?\n-----END PUBLIC KEY-----$/u.exec(
+      trimmed
+    );
+  if (!match) return null;
+  let key;
   try {
-    return crypto.verify(null, digest, publicKey, signature) === true;
+    key = crypto.createPublicKey({ key: trimmed, format: 'pem', type: 'spki' });
+  } catch {
+    return null;
+  }
+  if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519') return null;
+  const der = key.export({ type: 'spki', format: 'der' });
+  if (match[1].replace(/\r?\n/gu, '') !== der.toString('base64')) return null;
+  return key;
+}
+
+function signatureValid(digest, publicKey, signature) {
+  const key = parseEd25519PublicKey(publicKey);
+  if (!key || !Buffer.isBuffer(signature) || signature.length !== 64) return false;
+  try {
+    return crypto.verify(null, digest, key, signature) === true;
   } catch {
     return false;
   }
@@ -676,7 +933,12 @@ function scoreFixtures(inspected, fixtures) {
     ? inspected.profile.catchphrases
     : [];
   const scores = fixtures.cases.map((item) => {
-    if (typeof item.creator !== 'string' || typeof item.bot !== 'string') {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      typeof item.creator !== 'string' ||
+      typeof item.bot !== 'string'
+    ) {
       throw new Error('PERSONA_EVAL: each case needs creator and bot text.');
     }
     const length = lengthScore(item.creator, item.bot);
@@ -691,7 +953,7 @@ function scoreFixtures(inspected, fixtures) {
   const score = round4(scores.reduce((sum, value) => sum + value, 0) / scores.length);
   const excerpts = [];
   for (const item of fixtures.cases) {
-    if (typeof item.situation !== 'string') continue;
+    if (typeof item.situation !== 'string' || !item.situation.trim()) continue;
     for (const object of filterExemplars(
       inspected,
       `FROM chunk SEARCH ${JSON.stringify(item.situation)} LIMIT 20`,
@@ -758,8 +1020,10 @@ function emojiRate(text) {
 }
 
 function mentionsTopic(text, topic) {
-  if (typeof topic !== 'string' || !topic.trim()) return false;
-  const escaped = topic.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (typeof topic !== 'string') return false;
+  const trimmed = topic.trim();
+  if (!trimmed) return false;
+  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'iu').test(text);
 }
 
