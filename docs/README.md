@@ -240,3 +240,7 @@ composition.
 Bundled Domain Packs are `review-required`. Networking,
 credentials, model execution, external side effects, and UI presentation
 remain host responsibilities.
+
+- [LangGraph](integrations/langgraph.md) — a `@langchain/langgraph` `StateGraph`
+  example on top of `@knolo/langchain` and `@knolo/tools` that verifies the
+  image pin, records the `qr_` receipt id in graph state, and runs offline.
