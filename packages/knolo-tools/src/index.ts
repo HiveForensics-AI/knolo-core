@@ -413,6 +413,12 @@ export class KnoloOpenClawService {
     const receipts: KnoloSearchResult['receipts'] = [];
 
     for (const mount of mounts) {
+      if (!authorizeChunkQuery(mount.policy, mount.config.principal)) {
+        throw new KnoloPluginError(
+          'ACCESS_DENIED',
+          `Knolo policy denies query access to image ${mount.config.id}.`
+        );
+      }
       const started = Date.now();
       let plan = textQueryPlan(query, limit);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
