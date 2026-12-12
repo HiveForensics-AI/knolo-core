@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -13,9 +13,12 @@ import {
 import * as z from 'zod/v4';
 import { MAX_REBUILD_TIMEOUT_MS } from './auto-rebuild.js';
 
+export const MAX_CONFIG_BYTES = 1024 * 1024;
+
 const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 const karMountSchema = z
   .object({
@@ -234,10 +237,18 @@ export async function loadKnoloMcpConfigFile(
       'Knolo MCP config path must be absolute.'
     );
   }
-  let text: string;
+  let bytes: Uint8Array;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath, { bigint: true });
+    if (!metadata.isFile() || metadata.size > BigInt(MAX_CONFIG_BYTES)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo MCP config must be a file no larger than ${MAX_CONFIG_BYTES} bytes.`
+      );
+    }
+    bytes = new Uint8Array(await readFile(filePath));
   } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
       `Could not read Knolo MCP config: ${
@@ -245,11 +256,26 @@ export async function loadKnoloMcpConfigFile(
       }`
     );
   }
-  let parsed: unknown;
+  if (bytes.byteLength > MAX_CONFIG_BYTES) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `Knolo MCP config must be a file no larger than ${MAX_CONFIG_BYTES} bytes.`
+    );
+  }
+  let text: string;
   try {
     // Windows editors and PowerShell save UTF-8 with a byte order mark, which
-    // readFile keeps and JSON.parse rejects.
-    parsed = JSON.parse(text.replace(/^﻿/, ''));
+    // TextDecoder strips while still rejecting invalid UTF-8 byte sequences.
+    text = utf8Decoder.decode(bytes);
+  } catch {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Knolo MCP config is not valid UTF-8.'
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new KnoloPluginError(
       'IMAGE_INVALID',

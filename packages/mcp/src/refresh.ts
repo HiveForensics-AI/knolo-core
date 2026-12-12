@@ -71,7 +71,12 @@ export async function createImageRefresh(options: {
     let pinned: Map<string, PinnedKarGraph>;
     if (graphFiles.length > 0) {
       const candidate = await KnoloOpenClawService.create(reloaded);
-      pinned = await pinConfiguredGraphs(config, candidate, options.agentId);
+      pinned = await pinConfiguredGraphs(
+        config,
+        candidate,
+        options.agentId,
+        reloaded.maxImageBytes
+      );
     } else {
       pinned = new Map();
     }
