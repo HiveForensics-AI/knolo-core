@@ -7,7 +7,6 @@
  * SATISFIED means evidence requirements were met.
  */
 import { createHash } from 'node:crypto';
-import { isIP } from 'node:net';
 import {
   chmod,
   lstat,
@@ -35,6 +34,11 @@ import {
   collectRegistryList,
   describeRegistryListPages,
 } from './registry/pages.mjs';
+import {
+  fetchWithValidatedRedirects,
+  isDisallowedRemoteHost,
+  sanitizeBlobPutHeaders,
+} from './registry/url-safety.mjs';
 import { findOnPath, spawnBox } from './setup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1016,7 +1020,8 @@ export async function publishSkillToRegistry(
     const putUrl = assertSkillPutUrl(grant.upload?.url);
     const uploaded = await putBytes(putUrl, archive, {
       fetchImpl,
-      headers: blobPutHeaders(grant.upload?.headers, archive.length),
+      headers: sanitizeBlobPutHeaders(grant.upload?.headers, archive.length),
+      validateUrl: (candidate) => assertSkillPutUrl(candidate.toString()),
     });
     blobUrl = assertSkillBlobUrl(uploaded.url, archiveSha256);
   }
@@ -1062,10 +1067,19 @@ export async function installSkillFromRegistry(
     throw new Error('SKILL_HUB: catalog id does not match the manifest.');
   }
   const url = assertSkillBlobUrl(listed.url, listed.archiveSha256);
-  if (typeof fetchImpl !== 'function') {
-    throw new Error('This Node runtime does not provide fetch.');
-  }
-  const response = await fetchImpl(url, { method: 'GET', redirect: 'follow' });
+  const response = await fetchWithValidatedRedirects(url, {
+    fetchImpl,
+    method: 'GET',
+    validateUrl: (candidate) =>
+      assertSkillBlobUrl(
+        candidate instanceof URL ? candidate.toString() : candidate,
+        listed.archiveSha256
+      ),
+    missingLocationMessage:
+      'SKILL_HUB: skill pack redirect is missing a Location header.',
+    tooManyRedirectsMessage:
+      'SKILL_HUB: skill pack download exceeded maximum redirects.',
+  });
   if (!response?.ok) {
     throw new Error(
       `SKILL_HUB: skill pack download failed with HTTP ${response?.status ?? 'error'}.`
@@ -1176,128 +1190,23 @@ export function assertSkillPutUrl(value) {
   if (url.protocol !== 'https:') {
     throw new Error('SKILL_HUB: upload URL must use HTTPS.');
   }
+  if (url.username || url.password) {
+    throw new Error('SKILL_HUB: upload URL must not include credentials.');
+  }
   const host = url.hostname
     .toLowerCase()
     .replace(/^\[|\]$/g, '')
-    .replace(/\.$/, '');
+    .replace(/\.+$/, '');
   if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    host.endsWith('.home.arpa') ||
     host.startsWith('private.') ||
     host.includes('.private.') ||
     host === 'private.blob.vercel-storage.com' ||
     host.endsWith('.private.blob.vercel-storage.com') ||
-    isPrivateSkillHost(host)
+    isDisallowedRemoteHost(url.hostname)
   ) {
     throw new Error('SKILL_HUB: refusing a private upload URL.');
   }
   return url.toString();
-}
-
-function isPrivateSkillHost(host) {
-  const normalized = host.replace(/^\[|\]$/g, '');
-  const version = isIP(normalized);
-  if (version === 4) return isPrivateSkillIpv4(normalized);
-  if (version !== 6) return false;
-  const words = parseSkillIpv6Words(normalized);
-  if (!words) return true;
-  const first = words[0];
-  const allZero = words.every((word) => word === 0);
-  const loopback =
-    words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
-  const uniqueLocal = (first & 0xfe00) === 0xfc00;
-  const linkLocal = (first & 0xffc0) === 0xfe80;
-  const mappedIpv4 =
-    words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff;
-  const mappedAddress = mappedIpv4
-    ? `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`
-    : undefined;
-  return (
-    allZero ||
-    loopback ||
-    uniqueLocal ||
-    linkLocal ||
-    (mappedAddress ? isPrivateSkillIpv4(mappedAddress) : false)
-  );
-}
-
-function isPrivateSkillIpv4(value) {
-  const octets = value.split('.').map(Number);
-  if (
-    octets.length !== 4 ||
-    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
-  ) {
-    return false;
-  }
-  const [first, second, third] = octets;
-  return (
-    first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 100 && second >= 64 && second <= 127) ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 0 && (third === 0 || third === 2)) ||
-    (first === 192 && second === 168) ||
-    (first === 198 && (second === 18 || second === 19)) ||
-    (first === 198 && second === 51 && third === 100) ||
-    (first === 203 && second === 0 && third === 113) ||
-    first >= 224
-  );
-}
-
-function parseSkillIpv6Words(value) {
-  const sections = value.toLowerCase().split('::');
-  if (sections.length > 2) return undefined;
-  const left = parseSkillIpv6Section(sections[0]);
-  const right = sections.length === 2 ? parseSkillIpv6Section(sections[1]) : [];
-  if (!left || !right) return undefined;
-  const zeroCount = sections.length === 2 ? 8 - left.length - right.length : 0;
-  if (
-    zeroCount < (sections.length === 2 ? 1 : 0) ||
-    left.length + right.length + zeroCount !== 8
-  ) {
-    return undefined;
-  }
-  return [...left, ...new Array(zeroCount).fill(0), ...right];
-}
-
-function parseSkillIpv6Section(section) {
-  if (!section) return [];
-  const words = [];
-  for (const part of section.split(':')) {
-    if (part.includes('.')) {
-      const octets = part.split('.').map(Number);
-      if (
-        octets.length !== 4 ||
-        octets.some(
-          (octet) => !Number.isInteger(octet) || octet < 0 || octet > 255
-        )
-      ) {
-        return undefined;
-      }
-      words.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
-    } else {
-      if (!/^[0-9a-f]{1,4}$/.test(part)) return undefined;
-      words.push(Number.parseInt(part, 16));
-    }
-  }
-  return words;
-}
-
-function blobPutHeaders(headers, length) {
-  const next = { 'content-type': 'application/octet-stream' };
-  if (headers && typeof headers === 'object') {
-    for (const [key, value] of Object.entries(headers)) {
-      if (key.toLowerCase() === 'authorization') continue;
-      if (typeof value === 'string') next[key.toLowerCase()] = value;
-    }
-  }
-  next['content-length'] = String(length);
-  return next;
 }
 
 function readArchiveLine(bytes, offset) {

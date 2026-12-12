@@ -1334,6 +1334,21 @@ test('assertSkillPutUrl rejects bracketed IPv6, IPv4-mapped, CGNAT, and internal
     'https://[::ffff:127.0.0.1]/upload',
     'https://[::ffff:10.0.0.5]/upload',
     'https://[::ffff:169.254.169.254]/upload',
+    'https://[::ffff:0:127.0.0.1]/upload',
+    'https://[::ffff:0:8.8.8.8]/upload',
+    'https://[::127.0.0.1]/upload',
+    'https://[::8.8.8.8]/upload',
+    'https://[64:ff9b::127.0.0.1]/upload',
+    'https://[64:ff9b::8.8.8.8]/upload',
+    'https://[64:ff9b::93.184.216.34]/upload',
+    'https://[64:ff9b:1::1]/upload',
+    'https://[64:ff9b:1::8.8.8.8]/upload',
+    'https://[2002:7f00:0001::1]/upload',
+    'https://[2002:0808:0808::1]/upload',
+    'https://[2002:5db8:d822::1]/upload',
+    'https://[fec0::1]/upload',
+    'https://[ff02::1]/upload',
+    'https://[2001:db8::1]/upload',
     'https://100.64.0.1/upload',
     'https://192.0.0.1/upload',
     'https://192.0.2.1/upload',
@@ -1352,10 +1367,177 @@ test('assertSkillPutUrl rejects bracketed IPv6, IPv4-mapped, CGNAT, and internal
     );
   }
 
+  assert.throws(
+    () =>
+      assertSkillPutUrl(
+        'https://user:pass@abc.public.blob.vercel-storage.com/upload'
+      ),
+    /must not include credentials/
+  );
+
   for (const allowed of [
     'https://abc.public.blob.vercel-storage.com/sha256/test',
     'https://192.0.1.1/upload',
+    'https://[2606:4700:4700::1111]/upload',
   ]) {
     assert.equal(assertSkillPutUrl(allowed), allowed);
+  }
+});
+
+test('skill registry install validates redirects hop-by-hop and skill publish refuses PUT redirects', async (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  writeFileSync(
+    path.join(skillDir, 'knowledge', 'policy.md'),
+    'Annual enterprise refunds are issued after review.\n'
+  );
+  assert.equal(
+    run(['skill', 'pack', skillDir, '--out', 'pack-a', '--json'], root).status,
+    0
+  );
+  const packDir = path.join(root, 'pack-a');
+  const { encodeSkillArchive } = await import('../bin/skill.mjs');
+  const manifestBytes = readFileSync(path.join(packDir, 'manifest.json'));
+  const skillBytes = readFileSync(path.join(packDir, 'SKILL.md'));
+  const policyBytes = readFileSync(path.join(packDir, 'policy.json'));
+  const imageBytes = readFileSync(path.join(packDir, 'knowledge.v5'));
+  const manifest = JSON.parse(manifestBytes.toString('utf8'));
+  const archive = encodeSkillArchive({
+    manifestBytes,
+    skillBytes,
+    policyBytes,
+    imageBytes,
+  });
+  const archiveSha256 = createHash('sha256').update(archive).digest('hex');
+  const registry = 'https://hub.knolo.dev';
+  const initialBlobUrl = `https://example.public.blob.vercel-storage.com/sha256/${archiveSha256}.knolo-skill`;
+  const redirectedBlobUrl = `https://cdn.public.blob.vercel-storage.com/sha256/${archiveSha256}.knolo-skill`;
+
+  function jsonResponse(status, body) {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+
+  // 1. Refuse redirect on skill PUT upload without following it.
+  {
+    const putUrl = `https://example.public.blob.vercel-storage.com/put/${archiveSha256}`;
+    const calls = [];
+    await assert.rejects(
+      () =>
+        publishSkillToRegistry(packDir, {
+          registry,
+          token: 'kno_test',
+          categories: ['coding'],
+          fetchImpl: async (url, init = {}) => {
+            calls.push({ url: String(url), init });
+            if (String(url).endsWith('/api/v1/account')) {
+              return jsonResponse(200, { account: { handle: 'acme' } });
+            }
+            if (String(url).endsWith('/api/v1/skills/uploads')) {
+              return jsonResponse(201, {
+                reused: false,
+                pathname: `sha256/${archiveSha256}.knolo-skill`,
+                upload: { method: 'PUT', url: putUrl },
+              });
+            }
+            if (String(url) === putUrl) {
+              assert.equal(init.redirect, 'manual');
+              return new Response('', {
+                status: 307,
+                headers: { location: 'https://169.254.169.254/upload' },
+              });
+            }
+            throw new Error(`Must not follow skill PUT redirect to ${url}`);
+          },
+        }),
+      /refused redirect/i
+    );
+    assert.equal(calls.length, 3);
+  }
+
+  // 2. Refuse install redirects to internal or non-Blob hosts before fetching them.
+  for (const location of [
+    'https://169.254.169.254/latest/meta-data/',
+    'https://127.0.0.1/sha256/' + archiveSha256 + '.knolo-skill',
+    `http://example.public.blob.vercel-storage.com/sha256/${archiveSha256}.knolo-skill`,
+    `https://evil.example/sha256/${archiveSha256}.knolo-skill`,
+  ]) {
+    const calls = [];
+    const dest = path.join(root, `blocked-${calls.length}-${Math.random()}`);
+    await assert.rejects(
+      () =>
+        installSkillFromRegistry('acme/refund-policy', dest, {
+          registry,
+          fetchImpl: async (url, init = {}) => {
+            calls.push({ url: String(url), init });
+            if (String(url).endsWith('/api/v1/skills/acme/refund-policy')) {
+              return jsonResponse(200, {
+                publisher: 'acme',
+                slug: 'refund-policy',
+                skillSha256: manifest.skillSha256,
+                policySha256: manifest.policySha256,
+                image: manifest.image,
+                archiveSha256,
+                url: initialBlobUrl,
+                sizeBytes: archive.length,
+              });
+            }
+            if (String(url) === initialBlobUrl) {
+              assert.equal(init.redirect, 'manual');
+              return new Response('', {
+                status: 302,
+                headers: { location },
+              });
+            }
+            throw new Error(`Must not follow skill download redirect to ${url}`);
+          },
+        }),
+      /SKILL_HUB: skill pack URL must be a public/
+    );
+    assert.equal(calls.length, 2);
+    assert.equal(existsSync(dest), false);
+  }
+
+  // 3. Allow a valid redirect between two public Vercel Blob URLs locked to the digest.
+  {
+    const calls = [];
+    const dest = path.join(root, 'redirect-ok');
+    const installed = await installSkillFromRegistry('acme/refund-policy', dest, {
+      registry,
+      fetchImpl: async (url, init = {}) => {
+        calls.push({ url: String(url), init });
+        if (String(url).endsWith('/api/v1/skills/acme/refund-policy')) {
+          return jsonResponse(200, {
+            publisher: 'acme',
+            slug: 'refund-policy',
+            skillSha256: manifest.skillSha256,
+            policySha256: manifest.policySha256,
+            image: manifest.image,
+            archiveSha256,
+            url: initialBlobUrl,
+            sizeBytes: archive.length,
+          });
+        }
+        if (String(url) === initialBlobUrl) {
+          assert.equal(init.redirect, 'manual');
+          return new Response('', {
+            status: 302,
+            headers: { location: redirectedBlobUrl },
+          });
+        }
+        if (String(url) === redirectedBlobUrl) {
+          assert.equal(init.redirect, 'manual');
+          return new Response(archive, { status: 200 });
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      },
+    });
+    assert.equal(installed.ok, true);
+    assert.equal(calls.length, 3);
+    assert.equal(existsSync(path.join(installed.dir, 'SKILL.md')), true);
   }
 });
