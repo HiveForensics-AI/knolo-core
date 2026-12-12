@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import re
 import struct
 from collections import Counter
 from functools import cmp_to_key
@@ -66,7 +67,7 @@ def query_knowledge_image_v5(
     kind: str | None = None,
 ) -> list[KnowledgeHitV5] | KnowledgeQueryResultV5:
     """Run V5 EQL, or the compact lexical helper for a plain text query."""
-    if query.lstrip().upper().startswith("FROM "):
+    if re.match(r"\s*FROM\s", query, re.IGNORECASE):
         return _query_eql(image, query)
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
         raise ValueError("query_knowledge_image_v5(...): top_k must be a positive integer")

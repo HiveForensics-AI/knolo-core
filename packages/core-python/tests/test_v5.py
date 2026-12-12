@@ -82,6 +82,21 @@ def test_required_vqf_event_fixture_mounts_with_python_decoder():
     ] == manifest["segments"]
 
 
+@pytest.mark.parametrize("separator", ["\t", "\n", "\r\n"])
+def test_v5_eql_dispatch_accepts_whitespace_after_from(image_bytes: bytes, separator: str):
+    image = mount_knowledge_image_v5(image_bytes)
+    expected = query_knowledge_image_v5(image, 'FROM metadata SEARCH "hello" LIMIT 10')
+    query = f'  FrOm{separator}metadata SEARCH "hello" LIMIT 10'
+    assert query_knowledge_image_v5(image, query) == expected
+    with pytest.raises(ValueError, match="LIMIT"):
+        query_knowledge_image_v5(image, f"FROM{separator}metadata LIMIT 0")
+
+
+def test_v5_lexical_query_can_start_with_from_prefix(image_bytes: bytes):
+    hits = query_knowledge_image_v5(image_bytes, "fromage hello")
+    assert [hit.kind for hit in hits] == ["metadata"]
+
+
 def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     image = mount_knowledge_image_v5(image_bytes)
     result = query_knowledge_image_v5(image, 'FROM metadata SEARCH "hello" LIMIT 10')
