@@ -67,19 +67,17 @@ export function createKnowledgeCapsuleV1(input: {
   const byId = new Map(
     input.image.objects.map((object) => [object.id, object])
   );
-  const objects = [...input.objectIds]
-    .sort((left, right) => left.localeCompare(right))
-    .map((id) => {
-      const object = byId.get(id);
-      if (!object)
-        throw new Error('V5 exchange capsule object is not in the image.');
-      return {
-        id: object.id,
-        kind: object.kind,
-        bytes: new Uint8Array(object.bytes),
-        meta: object.meta,
-      };
-    });
+  const objects = [...input.objectIds].sort(compareDigests).map((id) => {
+    const object = byId.get(id);
+    if (!object)
+      throw new Error('V5 exchange capsule object is not in the image.');
+    return {
+      id: object.id,
+      kind: object.kind,
+      bytes: new Uint8Array(object.bytes),
+      meta: object.meta,
+    };
+  });
   return verifyKnowledgeCapsuleV1(
     {
       version: 1,
@@ -123,21 +121,53 @@ export function verifyKnowledgeCapsuleV1(
   capsule: KnowledgeCapsuleV1,
   expectedStateRoot: Digest
 ): KnowledgeCapsuleV1 {
-  if (capsule.version !== 1 || capsule.kind !== 'exchange-capsule')
+  if (
+    !capsule ||
+    typeof capsule !== 'object' ||
+    capsule.version !== 1 ||
+    capsule.kind !== 'exchange-capsule'
+  ) {
     throw new Error('Malformed V5 exchange capsule.');
+  }
+  if (!Array.isArray(capsule.objectIds))
+    throw new Error('Malformed V5 exchange capsule digest list.');
+  if (!Array.isArray(capsule.objects))
+    throw new Error('Malformed V5 exchange capsule objects.');
   if (capsule.objects.length > MAX_SELECTED)
     throw new Error('V5 exchange capsule selects at most 64 objects.');
+  asDigest(capsule.stateRoot);
+  asDigest(expectedStateRoot);
+  validateCommit(capsule.commit);
+  asDigestList(capsule.objectIds);
   if (!isStrictlySorted(capsule.objectIds))
     throw new Error('V5 exchange capsule object ids must be sorted.');
   const known = new Set(capsule.objectIds);
+  const seenObjects = new Set<Digest>();
+  let previousObjectId: Digest | undefined;
   for (const object of capsule.objects) {
+    if (!object || typeof object !== 'object' || Array.isArray(object))
+      throw new Error('Malformed V5 exchange capsule object.');
     if (!KINDS.has(object.kind))
       throw new Error('Malformed V5 exchange capsule object kind.');
+    if (!(object.bytes instanceof Uint8Array))
+      throw new Error('Malformed V5 exchange capsule object bytes.');
+    asMeta(object.meta as CborValue);
+    asDigest(object.id);
+    if (seenObjects.has(object.id))
+      throw new Error('V5 exchange capsule object id is repeated.');
+    if (
+      previousObjectId !== undefined &&
+      compareDigests(previousObjectId, object.id) >= 0
+    ) {
+      throw new Error('V5 exchange capsule objects must be sorted.');
+    }
     const id = knowledgeObjectIdV1(object);
     if (id !== object.id)
       throw new Error('V5 exchange capsule object id mismatch.');
     if (!known.has(object.id))
       throw new Error('V5 exchange capsule object is outside the id list.');
+    seenObjects.add(object.id);
+    previousObjectId = object.id;
   }
   if (knowledgeObjectRootV1(capsule.objectIds) !== capsule.commit.objectRoot)
     throw new Error('V5 exchange capsule object root mismatch.');
@@ -184,9 +214,14 @@ function capsuleToCbor(capsule: KnowledgeCapsuleV1): CborValue {
 function asCommit(value: CborValue | undefined): KnowledgeCommitV1 {
   const record = asRecord(value);
   assertKeys(record, COMMIT_KEYS);
+  if (asNumber(record.version) !== 1)
+    throw new Error('Unsupported V5 exchange capsule commit version.');
+  const parents = asDigestList(record.parents);
+  if (new Set(parents).size !== parents.length)
+    throw new Error('Malformed V5 exchange capsule commit parents.');
   return {
     version: 1,
-    parents: asDigestList(record.parents),
+    parents,
     transactionRoot: asDigest(record.transactionRoot),
     objectRoot: asDigest(record.objectRoot),
     eventRoot: asDigest(record.eventRoot),
@@ -199,6 +234,10 @@ function asCommit(value: CborValue | undefined): KnowledgeCommitV1 {
     objectSegmentDigest: asDigest(record.objectSegmentDigest),
     eventSegmentDigest: asDigest(record.eventSegmentDigest),
   };
+}
+
+function validateCommit(commit: KnowledgeCommitV1): void {
+  asCommit(commit as unknown as CborValue);
 }
 
 function asObjects(value: CborValue | undefined): KnowledgeCapsuleObjectV1[] {
@@ -289,9 +328,13 @@ function assertKeys(record: Record<string, CborValue>, keys: string[]): void {
   }
 }
 
+function compareDigests(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function isStrictlySorted(ids: readonly string[]): boolean {
   for (let i = 1; i < ids.length; i += 1) {
-    if (ids[i - 1].localeCompare(ids[i]) >= 0) return false;
+    if (compareDigests(ids[i - 1], ids[i]) >= 0) return false;
   }
   return true;
 }
