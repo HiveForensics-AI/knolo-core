@@ -71,12 +71,12 @@ export async function verifyKnowledgeRunAuthorityV5Async(run: KnowledgeRunV1, en
 }
 
 function validateEnvelope(envelope: KnowledgeRunAuthorityEnvelopeV1, now: number): void {
-  if (!envelope || envelope.version !== 1 || !envelope.issuer || !envelope.subject || !envelope.algorithm || !isDigest(envelope.runId) || !isDigest(envelope.runRoot) || !isDigest(envelope.imageStateRoot) || (envelope.keyringRoot !== undefined && !isDigest(envelope.keyringRoot)) || (envelope.keyId !== undefined && !envelope.keyId) || !(envelope.signature instanceof Uint8Array) || envelope.signature.length === 0 || !Number.isSafeInteger(now) || !Number.isSafeInteger(envelope.issuedAt) || !Number.isSafeInteger(envelope.expiresAt) || envelope.issuedAt > now || now >= envelope.expiresAt) throw new Error('Malformed or expired V5 run authority envelope.');
+  if (!envelope || typeof envelope !== 'object' || envelope.version !== 1 || typeof envelope.issuer !== 'string' || !envelope.issuer || typeof envelope.subject !== 'string' || !envelope.subject || typeof envelope.algorithm !== 'string' || !envelope.algorithm || !isDigest(envelope.runId) || !isDigest(envelope.runRoot) || !isDigest(envelope.imageStateRoot) || (envelope.keyringRoot !== undefined && !isDigest(envelope.keyringRoot)) || (envelope.keyId !== undefined && (typeof envelope.keyId !== 'string' || !envelope.keyId)) || !(envelope.signature instanceof Uint8Array) || envelope.signature.length === 0 || !Number.isSafeInteger(now) || !Number.isSafeInteger(envelope.issuedAt) || !Number.isSafeInteger(envelope.expiresAt) || envelope.issuedAt > now || now >= envelope.expiresAt) throw new Error('Malformed or expired V5 run authority envelope.');
 }
 
 function assertBinding(run: KnowledgeRunV1, envelope: KnowledgeRunAuthorityEnvelopeV1, expectedKeyringRoot?: Digest): void {
   if (envelope.runId !== run.runId || envelope.runRoot !== run.runRoot || envelope.imageStateRoot !== run.imageStateRoot) throw new Error('V5 run authority binding mismatch.');
-  if (envelope.keyringRoot !== undefined && expectedKeyringRoot !== envelope.keyringRoot) throw new Error('V5 run authority keyring root mismatch.');
+  if (envelope.keyringRoot !== expectedKeyringRoot) throw new Error('V5 run authority keyring root mismatch.');
 }
 
 function result(envelope: KnowledgeRunAuthorityEnvelopeV1): KnowledgeRunAuthorityVerificationV1 { return { valid: true, envelopeRoot: runAuthorityRootV1(envelope), issuer: envelope.issuer, subject: envelope.subject, runId: envelope.runId, runRoot: envelope.runRoot, imageStateRoot: envelope.imageStateRoot, ...(envelope.keyringRoot === undefined ? {} : { keyringRoot: envelope.keyringRoot }) }; }

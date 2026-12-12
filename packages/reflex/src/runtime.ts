@@ -736,6 +736,7 @@ function matchesType(value: unknown, type: string): boolean {
   if (type === 'object') return isRecord(value);
   if (type === 'array') return Array.isArray(value);
   if (type === 'null') return value === null;
+  if (type === 'integer') return Number.isInteger(value);
   return typeof value === type;
 }
 

@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   mkdir,
   readdir,
   readFile,
-  rename,
-  rm,
+  link,
+  rmdir,
   stat,
   unlink,
   writeFile,
@@ -239,7 +239,9 @@ async function exportAllReceipts(flags, options) {
       await unlink(file).catch(() => {});
     }
     if (!outExisted) {
-      await rm(outDir, { recursive: true, force: true }).catch(() => {});
+      // Another exporter may have published here after our preflight.
+      // Remove only an empty directory, never its remaining contents.
+      await rmdir(outDir).catch(() => {});
     }
     throw new Error(`${messageOf(error)} Nothing was written.`);
   }
@@ -402,10 +404,20 @@ async function citeBundle(args, options) {
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
   const absolute = path.resolve(cwd, bundlePath);
-  const raw = await readFile(absolute);
+  let raw;
+  try {
+    raw = await readFile(absolute);
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new Error(`Receipt bundle was not found: ${absolute}`);
+    }
+    throw error;
+  }
   let bundle;
   try {
-    bundle = JSON.parse(raw.toString('utf8'));
+    // Windows editors often save JSON with a UTF-8 byte order mark.
+    // Keep hashing `raw` unchanged so bundleSha256 matches the file bytes on disk.
+    bundle = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
@@ -616,7 +628,7 @@ async function readLock(cwd) {
   }
   let value;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('knolo.lock.json is invalid JSON.');
   }
@@ -634,26 +646,29 @@ async function writeNewFile(filePath, text) {
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = path.join(
     path.dirname(filePath),
-    `.${path.basename(filePath)}.${process.pid}.next`
+    `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.next`
   );
   try {
     await writeFile(tempPath, text, { mode: 0o600, flag: 'wx' });
-    // A second process can create the target while the temporary file is
-    // being written. Check once more so the rename cannot replace it.
-    refuseOverwrite(filePath);
-    await rename(tempPath, filePath);
+    // Linking a complete same-directory temp file publishes atomically and
+    // fails with EEXIST rather than replacing another exporter's output.
+    await link(tempPath, filePath);
   } catch (error) {
-    await unlink(tempPath).catch(() => {});
+    if (error?.code === 'EEXIST') throw overwriteError(filePath);
     throw error;
+  } finally {
+    await unlink(tempPath).catch(() => {});
   }
 }
 
 function refuseOverwrite(filePath) {
-  if (existsSync(filePath)) {
-    throw new Error(
-      `Refusing to overwrite ${filePath}. Choose a new --out path. Nothing was written.`
-    );
-  }
+  if (existsSync(filePath)) throw overwriteError(filePath);
+}
+
+function overwriteError(filePath) {
+  return new Error(
+    `Refusing to overwrite ${filePath}. Choose a new --out path. Nothing was written.`
+  );
 }
 
 function parseFlags(args) {

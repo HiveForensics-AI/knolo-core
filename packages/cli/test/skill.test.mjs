@@ -124,6 +124,54 @@ test('skill names and guidance stay explicit', () => {
   );
 });
 
+test('a SKILL.md saved with CRLF line endings checks, packs, and installs', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  const skillFile = path.join(skillDir, 'SKILL.md');
+  writeFileSync(
+    skillFile,
+    readFileSync(skillFile, 'utf8').replace(/\n/g, '\r\n')
+  );
+  writeFileSync(
+    path.join(skillDir, 'knowledge', 'refunds.md'),
+    'Refunds are allowed within thirty days.\r\n'
+  );
+  const checked = run(['skill', 'check', 'refund-policy'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  const packed = run(['skill', 'pack', 'refund-policy', '--out', 'pack'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, 'pack', 'manifest.json'), 'utf8')
+  );
+  assert.equal(manifest.name, 'refund-policy');
+  assert.equal(
+    manifest.description,
+    'Cite the pinned Knolo image for refund-policy before answering.'
+  );
+  assert.deepEqual(
+    readFileSync(path.join(root, 'pack', 'SKILL.md')),
+    readFileSync(skillFile)
+  );
+  const installed = run(
+    [
+      'skill',
+      'install',
+      '--pack',
+      path.join(root, 'pack'),
+      '--dir',
+      path.join(root, 'skills'),
+    ],
+    root
+  );
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.equal(
+    existsSync(path.join(root, 'skills', 'refund-policy', 'SKILL.md')),
+    true
+  );
+});
+
 test('guidance that forbids skipping with a contraction is allowed', (t) => {
   for (const line of [
     "Don't skip the pin.",
@@ -1306,5 +1354,42 @@ test('research skills check, pack, and install from a local catalog', (t) => {
     assert.match(text, new RegExp(`^name: ${name}$`, 'm'));
     assert.match(text, /integrity check/);
     assertNoHostLayout(text);
+  }
+});
+
+test('assertSkillPutUrl rejects bracketed IPv6, IPv4-mapped, CGNAT, and internal hosts', async () => {
+  const { assertSkillPutUrl } = await import('../bin/skill.mjs');
+  for (const blocked of [
+    'https://[::1]/upload',
+    'https://[::]/upload',
+    'https://[fe80::1]/upload',
+    'https://[fc00::1]/upload',
+    'https://[fd12:3456:789a::1]/upload',
+    'https://[::ffff:127.0.0.1]/upload',
+    'https://[::ffff:10.0.0.5]/upload',
+    'https://[::ffff:169.254.169.254]/upload',
+    'https://100.64.0.1/upload',
+    'https://192.0.0.1/upload',
+    'https://192.0.2.1/upload',
+    'https://198.18.0.1/upload',
+    'https://198.51.100.1/upload',
+    'https://203.0.113.1/upload',
+    'https://224.0.0.1/upload',
+    'https://service.internal/upload',
+    'https://router.home.arpa/upload',
+    'https://private.example.com/upload',
+  ]) {
+    assert.throws(
+      () => assertSkillPutUrl(blocked),
+      /refusing a private upload URL/,
+      `expected ${blocked} to be rejected`
+    );
+  }
+
+  for (const allowed of [
+    'https://abc.public.blob.vercel-storage.com/sha256/test',
+    'https://192.0.1.1/upload',
+  ]) {
+    assert.equal(assertSkillPutUrl(allowed), allowed);
   }
 });

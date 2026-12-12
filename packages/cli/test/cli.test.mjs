@@ -14,10 +14,81 @@ import {
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
+
+for (const phase of ['open', 'write']) {
+  test(`artifact ${phase} failure rejects and cancels a stalled input`, () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), 'knolo-artifact-output-'));
+    const script = `
+      import fs from 'node:fs';
+      import { Writable } from 'node:stream';
+      import { syncBuiltinESMExports } from 'node:module';
+      const [tempDir, moduleUrl, phase] = process.argv.slice(1);
+      const failure = Object.assign(new Error('synthetic disk failure'), { code: 'ENOSPC' });
+      const nativeCreate = fs.createWriteStream;
+      fs.createWriteStream = (target, options) => {
+        if (phase === 'write') {
+          const output = nativeCreate(target, options);
+          const nativeWrite = output._write;
+          output._write = function(chunk, encoding, done) {
+            nativeWrite.call(this, chunk, encoding, error => {
+              setImmediate(() => done(error || failure));
+            });
+          };
+          return output;
+        }
+        const output = new Writable({
+          write(chunk, encoding, done) { setImmediate(() => done(failure)); }
+        });
+        if (phase === 'open') queueMicrotask(() => output.destroy(failure));
+        return output;
+      };
+      syncBuiltinESMExports();
+      const { downloadBlobToTemp } = await import(moduleUrl);
+      let cancelled = false;
+      const body = new ReadableStream({
+        start(controller) {
+          if (phase === 'write') controller.enqueue(new Uint8Array([42]));
+        },
+        cancel() { cancelled = true; }
+      });
+      try {
+        await downloadBlobToTemp('https://artifact.invalid/pack', {
+          tempDir, fetchImpl: async () => new Response(body)
+        });
+        process.exitCode = 2;
+      } catch (error) {
+        console.log(JSON.stringify({ code: error.code, cancelled }));
+      }
+    `;
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          script,
+          tempDir,
+          pathToFileURL(path.resolve('bin/registry/artifacts.mjs')).href,
+          phase,
+        ],
+        { encoding: 'utf8', timeout: 5000 }
+      );
+      assert.equal(result.error, undefined);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        code: 'ENOSPC',
+        cancelled: true,
+      });
+      assert.deepEqual(readdirSync(tempDir), []);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
 const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );
@@ -198,6 +269,101 @@ test('build produces default pack', () => {
   const output = runCli(['build'], cwd);
   assert.match(output, /indexed 1 files/);
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
+});
+
+test('build skips empty source files instead of failing', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-empty-'));
+  runCli(['init'], cwd);
+  writeFileSync(path.join(cwd, 'docs/todo.md'), '');
+  writeFileSync(path.join(cwd, 'docs/blank.txt'), '  \n\n');
+
+  const output = runCli(['build'], cwd);
+  assert.match(output, /indexed 1 files/);
+  assert.match(output, /skipped empty file docs\/blank\.txt/);
+  assert.match(output, /skipped empty file docs\/todo\.md/);
+  assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
+
+  const result = JSON.parse(runCli(['query', 'knolo', '--json'], cwd));
+  assert.deepEqual(
+    result.hits.map((hit) => hit.source),
+    ['docs/hello.md']
+  );
+});
+
+test('build reports when every source file is empty', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-all-empty-'));
+  runCli(['init'], cwd);
+  writeFileSync(path.join(cwd, 'docs/hello.md'), '\n');
+
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /every supported file is empty \(docs\/hello\.md\)/i
+  );
+  assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
+});
+
+test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+
+  // Byte order differs from linguistic collation, native Windows path order
+  // (guides/ vs guides0) and UTF-16 order (U+E000 vs U+20BB7).
+  const entries = [
+    ['B.txt', 'first'],
+    ['a.txt', 'second'],
+    ['guides/一.txt', '班次 line 票价 4'],
+    ['guides/中.txt', '班次 line 票价 7'],
+    ['guides/汉字.txt', '班次 line 票价 9'],
+    ['guides0.txt', 'third'],
+    ['\uE000.txt', 'fourth'],
+    ['𠮷.txt', 'fifth'],
+  ];
+  mkdirSync(path.join(cwd, 'docs', 'guides'), { recursive: true });
+  for (const [id, text] of [...entries].reverse()) {
+    writeFileSync(path.join(cwd, 'docs', id), text);
+  }
+  writeFileSync(
+    path.join(cwd, 'knolo.config.json'),
+    JSON.stringify({
+      version: 1,
+      sources: [{ name: 'docs', path: 'docs' }],
+      output: { path: 'v4.knolo' },
+    })
+  );
+  writeFileSync(path.join(cwd, 'docs', 'blank.txt'), '');
+  writeFileSync(path.join(cwd, 'docs', 'Z.txt'), '  ');
+  const v4 = runCli(['build'], cwd);
+  const v3 = runCli(['icp', 'build-pack', 'docs', '--out', 'v3.knolo'], cwd);
+  for (const report of [v3, v4]) {
+    assert.match(
+      report,
+      /skipped empty file .*Z\.txt[\s\S]*skipped empty file .*blank\.txt/
+    );
+  }
+
+  for (const format of [3, 4]) {
+    const prefix = format === 4 ? 'docs/' : '';
+    const docs = entries.map(([id, text]) => ({
+      id: prefix + id,
+      heading: path.basename(id),
+      namespace: 'docs',
+      text,
+    }));
+    const bytes = Uint8Array.from(
+      readFileSync(path.join(cwd, 'v' + format + '.knolo'))
+    );
+    const pack = await core.mountPack({ src: bytes });
+    assert.deepEqual(
+      pack.docIds,
+      docs.map((doc) => doc.id)
+    );
+    assert.deepEqual(bytes, await core.buildPack(docs, { format }));
+    const [first] = core.query(pack, '票价 line', { topK: 1 });
+    assert.equal(first.text, '班次 line 票价 4');
+  }
 });
 
 test('inspect and verify expose the v4 container', () => {
@@ -2311,6 +2477,51 @@ test('v5 info and health expose verified runtime diagnostics', async () => {
   assert.equal(studio.capabilities.mutateImage, false);
 });
 
+test('v5 compress rejects --index and points to --attach-index', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-compress-index-'));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      { kind: 'metadata', bytes: new TextEncoder().encode('cli v5'), meta: {} },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'knowledge.v5'), image.bytes);
+
+  assert.throws(
+    () => runCli(['v5', 'compress', './knowledge.v5'], cwd),
+    /--attach-index\]/
+  );
+  for (const args of [
+    ['--out', './after.v5', '--index'],
+    ['--index', '--out', './before.v5'],
+  ]) {
+    assert.throws(
+      () => runCli(['v5', 'compress', './knowledge.v5', ...args], cwd),
+      /v5 compress does not take --index\. Use --attach-index/
+    );
+  }
+  assert.equal(existsSync(path.join(cwd, 'after.v5')), false);
+
+  runCli(['v5', 'compress', './knowledge.v5', '--out', './plain.v5'], cwd);
+  runCli(
+    [
+      'v5',
+      'compress',
+      './knowledge.v5',
+      '--out',
+      './indexed.v5',
+      '--attach-index',
+    ],
+    cwd
+  );
+  const plain = JSON.parse(runCli(['v5', 'info', './plain.v5'], cwd));
+  const indexed = JSON.parse(runCli(['v5', 'info', './indexed.v5'], cwd));
+  assert.equal(indexed.image.stateRoot, image.stateRoot);
+  assert.equal(indexed.image.segmentCount, plain.image.segmentCount + 1);
+});
+
 test('v5 query uses the verified EQL contract through both CLI entry points', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-query-'));
   const core = await import(
@@ -2459,6 +2670,43 @@ test('migrate converts an ICP-compatible legacy pack to v4', () => {
   const verified = JSON.parse(runCli(['verify', './migrated.knolo'], cwd));
   assert.equal(verified.format, 'v4');
 });
+
+for (const version of ['v4', 'v5']) {
+  test(`${version} query snippets preserve Unicode at the length limit`, async (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-snippet-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const core = await import(
+      pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+    );
+    const pack = path.join(cwd, 'knowledge.knolo');
+    const question =
+      version === 'v5' ? 'FROM chunk SEARCH "billing" LIMIT 1' : 'billing';
+    const args = ['query', question, '--pack', pack];
+
+    for (const length of [198, 199, 200]) {
+      const prefix = 'billing '.padEnd(length, 'x');
+      const text = prefix.replace(' ', '   ') + '📚 end';
+      const bytes =
+        version === 'v5'
+          ? core.createKnowledgeImageV5({
+              objects: [
+                {
+                  kind: 'chunk',
+                  bytes: new TextEncoder().encode(text),
+                  meta: { source: 'notes.md' },
+                },
+              ],
+            }).bytes
+          : await core.buildPack([{ id: 'notes.md', text }]);
+      writeFileSync(pack, bytes);
+      const expected = length === 198 ? prefix + '📚' : prefix;
+      const { hits } = JSON.parse(runCli([...args, '--json'], cwd));
+      assert.equal(hits[0].snippet, expected);
+      const output = runCli(args, cwd);
+      assert.equal(output.trimEnd().split('snippet: ').at(-1), expected);
+    }
+  });
+}
 
 test('query returns hit from sample doc', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-'));
