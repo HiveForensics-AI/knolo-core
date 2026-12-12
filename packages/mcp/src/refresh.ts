@@ -65,7 +65,7 @@ export async function createImageRefresh(options: {
       reloaded.grokHome = next.grokHome;
     }
     const policyFiles = policyPaths(config);
-    const graphFiles = karPaths(config);
+    const graphFiles = karPaths(config, options.agentId);
     const policiesBefore = await tryStampFiles(policyFiles);
     const graphsBefore = await tryStampFiles(graphFiles);
     let pinned: Map<string, PinnedKarGraph>;
@@ -103,9 +103,11 @@ function policyPaths(config: KnoloMcpConfig): string[] {
   return uniquePaths(config.mounts.map((mount) => mount.policyPath));
 }
 
-function karPaths(config: KnoloMcpConfig): string[] {
+function karPaths(config: KnoloMcpConfig, agentId: string): string[] {
   return uniquePaths(
-    config.mounts.flatMap((mount) => (mount.kar ? [mount.kar.graphPath] : []))
+    config.mounts.flatMap((mount) =>
+      mount.kar && mount.agents.includes(agentId) ? [mount.kar.graphPath] : []
+    )
   );
 }
 

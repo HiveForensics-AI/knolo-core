@@ -2945,3 +2945,289 @@ test('mixed-audience mounts restrict status, default verify, and default search 
     await rm(restricted.root, { recursive: true, force: true });
   }
 });
+
+test('mixed-audience mounts scope KAR graph pinning and KITE tools to caller-visible mounts', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-mixed-kar-'));
+  const privateDir = path.join(root, 'private');
+  const sharedDir = path.join(root, 'shared');
+  await mkdir(privateDir, { recursive: true });
+  await mkdir(sharedDir, { recursive: true });
+  const docs = await kiteDocs();
+  const shared = await fixture({
+    agentId: 'helper',
+    agents: ['owner', 'helper'],
+    objects: kiteObjects(),
+  });
+  const privateKar = await buildKarWorkspace(privateDir, ['support']);
+  const sharedKar = await buildKarWorkspace(sharedDir, ['support']);
+  const privateMount = {
+    ...privateKar.mounts[0],
+    id: 'private-evidence',
+    agents: ['owner'],
+    kite: {},
+  };
+  const privateKiteOnlyMount = {
+    ...shared.config.mounts[0],
+    id: 'private-kite-only',
+    agents: ['owner'],
+    kite: {},
+  };
+  const sharedPlainMount = {
+    ...shared.config.mounts[0],
+    id: 'shared-skills',
+    agents: ['owner', 'helper'],
+  };
+  const sharedKarMount = {
+    ...sharedKar.mounts[0],
+    id: 'shared-kar',
+    agents: ['owner', 'helper'],
+    kite: {},
+  };
+
+  try {
+    const helperKiteHidden = await connected({
+      agentId: 'helper',
+      auditDir: path.join(root, 'audit-helper-kite-hidden'),
+      mounts: [sharedPlainMount, privateKiteOnlyMount],
+    });
+    try {
+      const listed = await helperKiteHidden.client.listTools();
+      assert.deepEqual(
+        listed.tools.map((tool) => tool.name).sort(),
+        [...toolNames].sort()
+      );
+    } finally {
+      await helperKiteHidden.client.close();
+    }
+
+    const helperPlainConfig = {
+      agentId: 'helper',
+      auditDir: path.join(root, 'audit-helper-plain'),
+      mounts: [sharedPlainMount, privateMount],
+    };
+    const helperPlain = await connected(helperPlainConfig);
+    try {
+      assert.equal(helperPlain.graphs.size, 0);
+      const listed = await helperPlain.client.listTools();
+      assert.deepEqual(
+        listed.tools.map((tool) => tool.name).sort(),
+        [...toolNames].sort()
+      );
+      const search = await call(helperPlain.client, 'knolo_search', {
+        query: 'contractor access',
+      });
+      assert.notEqual(search.isError, true, textOf(search));
+      assert.equal(search.structuredContent.hits.length, 2);
+    } finally {
+      await helperPlain.client.close();
+    }
+
+    const ownerConfig = {
+      agentId: 'owner',
+      auditDir: path.join(root, 'audit-owner'),
+      mounts: [sharedPlainMount, privateMount],
+    };
+    const owner = await connected(ownerConfig);
+    try {
+      assert.deepEqual([...owner.graphs.keys()], ['private-evidence']);
+      const listed = await owner.client.listTools();
+      assert.deepEqual(
+        listed.tools.map((tool) => tool.name).sort(),
+        [
+          ...toolNames,
+          ...evidenceToolNames,
+          'knolo_kite_evaluate',
+          'knolo_kite_verify',
+        ].sort()
+      );
+      const evaluated = await call(owner.client, 'knolo_kar_evaluate', {
+        mountId: 'private-evidence',
+        proposition: privateKar.cases[0].proposition,
+        plan: privateKar.cases[0].plan,
+      });
+      assert.notEqual(evaluated.isError, true, textOf(evaluated));
+      assert.equal(evaluated.structuredContent.status, 'SATISFIED');
+    } finally {
+      await owner.client.close();
+    }
+
+    const helperBothAudit = path.join(root, 'audit-helper-both');
+    const helperBoth = await connected({
+      agentId: 'helper',
+      auditDir: helperBothAudit,
+      mounts: [sharedKarMount, privateMount],
+    });
+    try {
+      assert.deepEqual([...helperBoth.graphs.keys()], ['shared-kar']);
+      const allowed = await call(helperBoth.client, 'knolo_kar_evaluate', {
+        mountId: 'shared-kar',
+        proposition: sharedKar.cases[0].proposition,
+        plan: sharedKar.cases[0].plan,
+      });
+      assert.notEqual(allowed.isError, true, textOf(allowed));
+      assert.equal(allowed.structuredContent.status, 'SATISFIED');
+
+      const receiptsBefore = (await readdir(helperBothAudit)).length;
+      const deniedKar = await call(helperBoth.client, 'knolo_kar_evaluate', {
+        mountId: 'private-evidence',
+        proposition: privateKar.cases[0].proposition,
+        plan: privateKar.cases[0].plan,
+      });
+      assert.equal(deniedKar.isError, true);
+      assert.match(textOf(deniedKar), /^ACCESS_DENIED: /);
+
+      const deniedCortex = await call(
+        helperBoth.client,
+        'knolo_cortex_verify',
+        {
+          mountId: 'private-evidence',
+          answer: {},
+        }
+      );
+      assert.equal(deniedCortex.isError, true);
+      assert.match(textOf(deniedCortex), /^ACCESS_DENIED: /);
+
+      const deniedKite = await call(helperBoth.client, 'knolo_kite_evaluate', {
+        mountId: 'private-evidence',
+        contract: docs.contract,
+        rules: docs.rules,
+      });
+      assert.equal(deniedKite.isError, true);
+      assert.match(textOf(deniedKite), /^ACCESS_DENIED: /);
+
+      assert.equal((await readdir(helperBothAudit)).length, receiptsBefore);
+    } finally {
+      await helperBoth.client.close();
+    }
+
+    const unlistedConfigPath = path.join(root, 'unlisted-kar.json');
+    await writeFile(
+      unlistedConfigPath,
+      `${JSON.stringify({
+        agentId: 'outsider',
+        auditDir: path.join(root, 'audit-outsider'),
+        mounts: [privateMount],
+      })}\n`
+    );
+    const failed = await runUntilExit([
+      binPath,
+      '--config',
+      unlistedConfigPath,
+    ]);
+    assert.equal(failed.stdout, '');
+    assert.notEqual(failed.code, 0);
+    assert.match(failed.stderr, /IMAGE_INVALID/);
+    assert.match(
+      failed.stderr,
+      /agentId outsider is not listed in any mount's agents array/
+    );
+    assert.doesNotMatch(failed.stderr, /private-evidence/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+    await rm(shared.root, { recursive: true, force: true });
+  }
+});
+
+test('live refresh ignores hidden KAR graph drift and pins newly granted KAR graphs fail-closed', async () => {
+  const root = await mkdtemp(
+    path.join(os.tmpdir(), 'knolo-mcp-mixed-refresh-')
+  );
+  const privateDir = path.join(root, 'private');
+  await mkdir(privateDir, { recursive: true });
+  const shared = await fixture({
+    agentId: 'helper',
+    agents: ['owner', 'helper'],
+  });
+  const privateKar = await buildKarWorkspace(privateDir, ['support']);
+  const sharedMount = {
+    ...shared.config.mounts[0],
+    id: 'shared-skills',
+    agents: ['owner', 'helper'],
+  };
+  const privateMount = {
+    ...privateKar.mounts[0],
+    id: 'private-kar',
+    agents: ['owner'],
+  };
+  const config = {
+    agentId: 'helper',
+    auditDir: path.join(root, 'audit'),
+    mounts: [sharedMount, privateMount],
+  };
+  const { client, configPath, graphs } = await serveFile(config, root);
+  try {
+    assert.equal(graphs.size, 0);
+    const first = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(first.isError, true, textOf(first));
+    assert.equal(first.structuredContent.hits.length, 1);
+
+    // Corrupting a hidden mount's KAR graph must not break or leak to helper.
+    const graphPath = privateMount.kar.graphPath;
+    const originalGraph = await readFile(graphPath);
+    await writeFile(graphPath, Buffer.from('{}\n'));
+    await stampFile(graphPath, 5_000);
+    const stillWorking = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(stillWorking.isError, true, textOf(stillWorking));
+    assert.equal(stillWorking.structuredContent.hits.length, 1);
+
+    // Reloading config while private-kar remains owner-only must still succeed
+    // and must keep the startup agentId even if config.agentId changes.
+    await writeFile(
+      configPath,
+      `${JSON.stringify({ ...config, agentId: 'owner' })}\n`
+    );
+    await stampFile(configPath, 10_000);
+    const afterConfigEdit = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(afterConfigEdit.isError, true, textOf(afterConfigEdit));
+    assert.equal(graphs.size, 0);
+
+    // Granting helper access to private-kar while its graph is tampered must
+    // fail closed on reload and leave the previous mounts intact.
+    const grantedConfig = {
+      ...config,
+      mounts: [sharedMount, { ...privateMount, agents: ['owner', 'helper'] }],
+    };
+    await writeFile(configPath, `${JSON.stringify(grantedConfig)}\n`);
+    await stampFile(configPath, 15_000);
+    const tamperedGrant = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.equal(tamperedGrant.isError, true);
+    assert.match(
+      textOf(tamperedGrant),
+      /^IMAGE_INVALID: KAR graph for private-kar does not match its SHA-256 pin\./
+    );
+    assert.equal(graphs.size, 0);
+
+    // Restoring the pinned graph allows the newly visible mount and graph to load.
+    await writeFile(graphPath, originalGraph);
+    await stampFile(graphPath, 20_000);
+    const restoredGrant = await call(client, 'knolo_search', {
+      query: 'customer cancel',
+    });
+    assert.notEqual(restoredGrant.isError, true, textOf(restoredGrant));
+    assert.equal(restoredGrant.structuredContent.hits.length, 1);
+    assert.deepEqual([...graphs.keys()], ['private-kar']);
+
+    // Revoking helper from private-kar evicts its pinned graph on reload.
+    await writeFile(configPath, `${JSON.stringify(config)}\n`);
+    await stampFile(configPath, 25_000);
+    const revoked = await call(client, 'knolo_status', {});
+    assert.notEqual(revoked.isError, true, textOf(revoked));
+    assert.deepEqual(
+      revoked.structuredContent.mounts.map((mount) => mount.imageId),
+      ['shared-skills']
+    );
+    assert.equal(graphs.size, 0);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+    await rm(shared.root, { recursive: true, force: true });
+  }
+});
