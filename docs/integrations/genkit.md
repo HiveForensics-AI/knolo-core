@@ -38,15 +38,17 @@ fail-closed host gate before releasing an answer:
 4. Verifies the bundle against the pinned `.v5` image with
    `knolo receipt verify` and mints a `knolo-verified-answer-v1` pointer with
    `knolo receipt cite`.
-5. Checks pack pin binding (`byteSha256` and `stateRoot`), question binding
-   (`bundle.receipt.query`), returned-hit span binding, exact readback excerpt
-   equality, and caller redaction (`redactedCaller: true`).
+5. Checks pack pin binding (`byteSha256` and `stateRoot`), canonical question
+   binding (`bundle.receipt.query`), returned-hit span binding, exact verified
+   `.v5` span byte and `knolo_get` readback equality, and caller redaction
+   (`redactedCaller: true`).
 
 If any check fails — including a policy-denied mount (`POLICY_DENIED`), an
-unwritable audit directory (`AUDIT_UNAVAILABLE`), zero hits
-(`NO_VERIFIED_EVIDENCE`), a missing or tampered receipt bundle, a tampered
-`.v5` image, a cross-pack receipt, a cross-question receipt, or an unredacted
-caller — the flow returns `status: "abstain"` instead of releasing an answer.
+invalid/blank query (`QUERY_INVALID`), an unwritable audit directory
+(`AUDIT_UNAVAILABLE`), zero hits (`NO_VERIFIED_EVIDENCE`), a missing or
+tampered receipt bundle, a tampered `.v5` image, a cross-pack receipt, a
+cross-question receipt, a forged excerpt, or an unredacted caller — the flow
+returns `status: "abstain"` instead of releasing an answer.
 
 ## Schema compatibility note
 

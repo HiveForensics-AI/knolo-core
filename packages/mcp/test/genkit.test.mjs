@@ -84,6 +84,12 @@ async function startMcpSession(configPath) {
   const send = (payload) => {
     child.stdin.write(`${JSON.stringify(payload)}\n`);
   };
+  let exited = false;
+  let exitDetail = '';
+  child.once('exit', (code, signal) => {
+    exited = true;
+    exitDetail = `code=${code} signal=${signal}`;
+  });
   const request = (method, params = {}, timeoutMs = 20000) => {
     const id = nextId++;
     send({ jsonrpc: '2.0', id, method, params });
@@ -94,6 +100,15 @@ async function startMcpSession(configPath) {
         if (found) {
           clearInterval(timer);
           resolve(found);
+          return;
+        }
+        if (exited) {
+          clearInterval(timer);
+          reject(
+            new Error(
+              `MCP server exited before responding to id=${id} (${method}): ${exitDetail}. stderr=${stderrBuf}`
+            )
+          );
           return;
         }
         if (Date.now() - started > timeoutMs) {
@@ -174,7 +189,8 @@ test('the Firebase Genkit example pins @knolo/mcp stdio config and docs', async 
     path.join(repoRoot, 'docs/integrations/genkit.md'),
     'utf8'
   );
-  assert.match(integrationDoc, new RegExp(`@knolo/mcp@${mcpPkg.version}`));
+  const escapedVersion = mcpPkg.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  assert.match(integrationDoc, new RegExp(`@knolo/mcp@${escapedVersion}`));
   assert.match(integrationDoc, /A receipt is an integrity check/);
   assert.match(integrationDoc, /knolo receipt verify/);
   assert.match(integrationDoc, /knolo receipt cite/);

@@ -1,12 +1,17 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
+import { parseJsonStringArrayEnv, resolvePublishedNpxCommand } from './host.js';
 
 const execFileAsync = promisify(execFile);
+const utf8SpanDecoder = new TextDecoder('utf-8', {
+  fatal: true,
+  ignoreBOM: true,
+});
 
 export const PUBLISHED_CLI_PACKAGE = '@knolo/cli@6.2.11';
 export const RECEIPT_INTEGRITY_DISCLAIMER =
@@ -16,6 +21,7 @@ export type AbstainReason =
   | 'AUDIT_UNAVAILABLE'
   | 'POLICY_DENIED'
   | 'MOUNT_UNVERIFIED'
+  | 'QUERY_INVALID'
   | 'NO_VERIFIED_EVIDENCE'
   | 'RECEIPT_MISSING'
   | 'RECEIPT_EXPORT_FAILED'
@@ -84,6 +90,12 @@ export interface GateAbstainResult {
 
 export type ReceiptGateResult = GateVerifiedResult | GateAbstainResult;
 
+export type PackSpanReader = (
+  packPath: string,
+  expectedStateRoot: string,
+  span: HitSpan
+) => Promise<string | null>;
+
 export interface VerifyReceiptGateInput {
   bundlePath: string;
   packPath: string;
@@ -94,23 +106,57 @@ export interface VerifyReceiptGateInput {
   readbackExcerpt?: string;
   requireRedactedCaller?: boolean;
   cli?: KnoloCliInvocation;
+  readPackSpan?: PackSpanReader;
+}
+
+interface CoreV5ReaderModule {
+  openKnowledgeImageV5: (bytes: Uint8Array) => {
+    stateRoot: string;
+    getObject: (id: string) => { id: string; bytes: Uint8Array } | undefined;
+  };
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
 
+let coreV5ReaderPromise: Promise<CoreV5ReaderModule | null> | undefined;
+
+async function loadCoreV5Reader(): Promise<CoreV5ReaderModule | null> {
+  if (coreV5ReaderPromise !== undefined) return coreV5ReaderPromise;
+  coreV5ReaderPromise = (async () => {
+    const localCore = path.join(repoRoot, 'packages/core/dist/index.js');
+    if (!existsSync(localCore)) return null;
+    try {
+      const mod = (await import(
+        pathToFileURL(localCore).href
+      )) as Partial<CoreV5ReaderModule>;
+      if (typeof mod.openKnowledgeImageV5 !== 'function') return null;
+      return mod as CoreV5ReaderModule;
+    } catch {
+      return null;
+    }
+  })();
+  return coreV5ReaderPromise;
+}
+
+/**
+ * Canonicalizes query text using the exact same NFKC + whitespace-collapse rule
+ * that `@knolo/tools` applies before writing `receipt.query`.
+ */
+export function normalizeKnoloQuery(query: string): string {
+  return query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+}
+
 export function defaultKnoloCli(): KnoloCliInvocation {
   const envCommand = process.env.KNOLO_CLI_COMMAND?.trim();
-  const envArgs = process.env.KNOLO_CLI_ARGS?.trim();
   if (envCommand) {
-    const parsedArgs: unknown = envArgs ? JSON.parse(envArgs) : [];
-    if (
-      !Array.isArray(parsedArgs) ||
-      !parsedArgs.every((item): item is string => typeof item === 'string')
-    ) {
-      throw new Error('KNOLO_CLI_ARGS must be a JSON array of strings.');
-    }
-    return { command: envCommand, argsPrefix: parsedArgs };
+    return {
+      command: envCommand,
+      argsPrefix: parseJsonStringArrayEnv(
+        process.env.KNOLO_CLI_ARGS,
+        'KNOLO_CLI_ARGS'
+      ),
+    };
   }
 
   const localCli = path.join(repoRoot, 'packages/cli/bin/knolo.mjs');
@@ -126,10 +172,20 @@ export function defaultKnoloCli(): KnoloCliInvocation {
     };
   }
 
-  return {
-    command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    argsPrefix: ['-y', PUBLISHED_CLI_PACKAGE],
-  };
+  return resolvePublishedNpxCommand(PUBLISHED_CLI_PACKAGE);
+}
+
+function quoteCmdExeToken(token: string): string {
+  if (/[\r\n\0"]/.test(token)) {
+    throw new Error(
+      'Windows .cmd argument contains unsupported control or quote characters.'
+    );
+  }
+  const escaped = token.replace(/%/g, '%%');
+  if (escaped.length === 0 || /[\s&|<>()^;,]/.test(escaped)) {
+    return `"${escaped}"`;
+  }
+  return escaped;
 }
 
 export async function runKnoloCli(
@@ -137,18 +193,30 @@ export async function runKnoloCli(
   cli: KnoloCliInvocation = defaultKnoloCli()
 ): Promise<{ ok: true; stdout: string } | { ok: false; detail: string }> {
   try {
-    const needsCmdShell =
+    const fullArgs = [...cli.argsPrefix, ...args];
+    const isWinBatch =
       process.platform === 'win32' && /\.(cmd|bat)$/i.test(cli.command);
-    const { stdout } = await execFileAsync(
-      cli.command,
-      [...cli.argsPrefix, ...args],
-      {
-        encoding: 'utf8',
-        maxBuffer: 10 * 1024 * 1024,
-        windowsHide: true,
-        ...(needsCmdShell ? { shell: true } : {}),
-      }
-    );
+    if (isWinBatch) {
+      const cmdLine = [cli.command, ...fullArgs]
+        .map((token) => quoteCmdExeToken(token))
+        .join(' ');
+      const { stdout } = await execFileAsync(
+        process.env.ComSpec || 'cmd.exe',
+        ['/d', '/s', '/c', `"${cmdLine}"`],
+        {
+          encoding: 'utf8',
+          maxBuffer: 10 * 1024 * 1024,
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        }
+      );
+      return { ok: true, stdout: stdout.trim() };
+    }
+    const { stdout } = await execFileAsync(cli.command, fullArgs, {
+      encoding: 'utf8',
+      maxBuffer: 10 * 1024 * 1024,
+      windowsHide: true,
+    });
     return { ok: true, stdout: stdout.trim() };
   } catch (error) {
     const err = error as {
@@ -202,6 +270,66 @@ function stripUtf8Bom(text: string): string {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidHitSpan(value: unknown): value is HitSpan {
+  return (
+    isPlainRecord(value) &&
+    typeof value.objectId === 'string' &&
+    value.objectId.length > 0 &&
+    typeof value.start === 'number' &&
+    Number.isInteger(value.start) &&
+    typeof value.end === 'number' &&
+    Number.isInteger(value.end) &&
+    value.start >= 0 &&
+    value.end > value.start
+  );
+}
+
+async function readVerifiedSpanFromPack(
+  packPath: string,
+  expectedStateRoot: string,
+  spans: HitSpan[]
+): Promise<
+  | { available: false }
+  | { available: true; texts: string[] }
+  | { available: true; error: string }
+> {
+  const core = await loadCoreV5Reader();
+  if (!core) return { available: false };
+  try {
+    const packBytes = await readFile(packPath);
+    const image = core.openKnowledgeImageV5(packBytes);
+    if (image.stateRoot !== expectedStateRoot) {
+      return {
+        available: true,
+        error: `Opened pack stateRoot (${image.stateRoot}) disagrees with verified stateRoot (${expectedStateRoot}).`,
+      };
+    }
+    const texts: string[] = [];
+    for (const span of spans) {
+      const object = image.getObject(span.objectId);
+      if (!object) continue;
+      if (
+        span.start < 0 ||
+        span.end <= span.start ||
+        span.end > object.bytes.length
+      ) {
+        continue;
+      }
+      texts.push(
+        utf8SpanDecoder.decode(object.bytes.slice(span.start, span.end))
+      );
+    }
+    return { available: true, texts };
+  } catch (error) {
+    return {
+      available: true,
+      error: `Failed to read verified span from pack: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    };
+  }
 }
 
 function parseVerifyReport(stdout: string): ReceiptVerifyReport | null {
@@ -292,10 +420,50 @@ export async function verifyReceiptBundleAndCite(
   const requireRedactedCaller = input.requireRedactedCaller ?? true;
   const cli = input.cli ?? defaultKnoloCli();
 
-  if (!input.bundlePath || !existsSync(input.bundlePath)) {
+  if (!input.bundlePath) {
+    return abstain('RECEIPT_MISSING', 'Receipt bundle path is empty.');
+  }
+  try {
+    const bundleStat = await stat(input.bundlePath);
+    if (!bundleStat.isFile()) {
+      return abstain(
+        'RECEIPT_VERIFY_FAILED',
+        `Receipt bundle path is not a regular file: ${input.bundlePath}`
+      );
+    }
+  } catch (error) {
+    const err = error as { code?: unknown };
+    if (err.code === 'ENOENT') {
+      return abstain(
+        'RECEIPT_MISSING',
+        `Receipt bundle file is missing: ${input.bundlePath}`
+      );
+    }
     return abstain(
-      'RECEIPT_MISSING',
-      `Receipt bundle file is missing: ${input.bundlePath || '(empty path)'}`
+      'RECEIPT_VERIFY_FAILED',
+      `Receipt bundle could not be accessed: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+
+  if (!input.packPath) {
+    return abstain('RECEIPT_VERIFY_FAILED', 'Pack path is empty.');
+  }
+  try {
+    const packStat = await stat(input.packPath);
+    if (!packStat.isFile()) {
+      return abstain(
+        'RECEIPT_VERIFY_FAILED',
+        `Pack path is not a regular file: ${input.packPath}`
+      );
+    }
+  } catch (error) {
+    return abstain(
+      'RECEIPT_VERIFY_FAILED',
+      `Pack file could not be accessed: ${
+        error instanceof Error ? error.message : String(error)
+      }`
     );
   }
 
@@ -421,25 +589,28 @@ export async function verifyReceiptBundleAndCite(
   const receiptRecord = parsedBundle.receipt;
   const recordedQuery =
     typeof receiptRecord.query === 'string' ? receiptRecord.query : '';
-  if (
-    input.expectedQuery !== undefined &&
-    recordedQuery !== input.expectedQuery
-  ) {
-    return abstain(
-      'QUERY_MISMATCH',
-      `Receipt query (${JSON.stringify(recordedQuery)}) does not match requested question (${JSON.stringify(input.expectedQuery)}).`,
-      verifyReport
-    );
+  if (input.expectedQuery !== undefined) {
+    const normalizedExpected = normalizeKnoloQuery(input.expectedQuery);
+    if (!normalizedExpected || recordedQuery !== normalizedExpected) {
+      return abstain(
+        'QUERY_MISMATCH',
+        `Receipt query (${JSON.stringify(recordedQuery)}) does not match requested question (${JSON.stringify(normalizedExpected || input.expectedQuery)}).`,
+        verifyReport
+      );
+    }
   }
 
-  const returned = Array.isArray(receiptRecord.returned)
+  const returnedRaw = Array.isArray(receiptRecord.returned)
     ? receiptRecord.returned
     : [];
+  const validReturned = returnedRaw.filter((entry): entry is HitSpan =>
+    isValidHitSpan(entry)
+  );
   const hitCount =
     typeof receiptRecord.hitCount === 'number'
       ? receiptRecord.hitCount
-      : returned.length;
-  if (hitCount < 1 || returned.length < 1) {
+      : validReturned.length;
+  if (hitCount < 1 || validReturned.length < 1) {
     return abstain(
       'NO_VERIFIED_EVIDENCE',
       'Verified receipt recorded zero returned hits; host abstains from citing an answer.',
@@ -448,9 +619,15 @@ export async function verifyReceiptBundleAndCite(
   }
 
   if (input.expectedHit) {
-    const matched = returned.some(
+    if (!isValidHitSpan(input.expectedHit)) {
+      return abstain(
+        'EVIDENCE_NOT_IN_RECEIPT',
+        'Claimed hit span has invalid coordinates (expected start >= 0 and end > start).',
+        verifyReport
+      );
+    }
+    const matched = validReturned.some(
       (entry) =>
-        isPlainRecord(entry) &&
         entry.objectId === input.expectedHit?.objectId &&
         entry.start === input.expectedHit?.start &&
         entry.end === input.expectedHit?.end
@@ -464,16 +641,82 @@ export async function verifyReceiptBundleAndCite(
     }
   }
 
-  if (
-    input.expectedExcerpt !== undefined &&
-    input.readbackExcerpt !== undefined &&
-    input.expectedExcerpt !== input.readbackExcerpt
-  ) {
-    return abstain(
-      'EVIDENCE_NOT_IN_RECEIPT',
-      'Claimed excerpt does not match exact knolo_get readback at the verified stateRoot.',
-      verifyReport
-    );
+  if (input.expectedExcerpt !== undefined) {
+    if (
+      input.readbackExcerpt !== undefined &&
+      input.expectedExcerpt !== input.readbackExcerpt
+    ) {
+      return abstain(
+        'EVIDENCE_NOT_IN_RECEIPT',
+        'Claimed excerpt does not match exact knolo_get readback at the verified stateRoot.',
+        verifyReport
+      );
+    }
+
+    const candidateSpans = input.expectedHit
+      ? [input.expectedHit]
+      : validReturned;
+
+    if (input.readPackSpan) {
+      let matched = false;
+      for (const span of candidateSpans) {
+        let text: string | null;
+        try {
+          text = await input.readPackSpan(
+            input.packPath,
+            verifyReport.stateRoot,
+            span
+          );
+        } catch (error) {
+          return abstain(
+            'EVIDENCE_NOT_IN_RECEIPT',
+            `Pack span reader failed: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+            verifyReport
+          );
+        }
+        if (text === input.expectedExcerpt) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        return abstain(
+          'EVIDENCE_NOT_IN_RECEIPT',
+          'Claimed excerpt does not match the verified span bytes in the pinned .v5 pack.',
+          verifyReport
+        );
+      }
+    } else {
+      const packRead = await readVerifiedSpanFromPack(
+        input.packPath,
+        verifyReport.stateRoot,
+        candidateSpans
+      );
+      if (packRead.available) {
+        if ('error' in packRead) {
+          return abstain(
+            'EVIDENCE_NOT_IN_RECEIPT',
+            packRead.error,
+            verifyReport
+          );
+        }
+        if (!packRead.texts.includes(input.expectedExcerpt)) {
+          return abstain(
+            'EVIDENCE_NOT_IN_RECEIPT',
+            'Claimed excerpt does not match the verified span bytes in the pinned .v5 pack.',
+            verifyReport
+          );
+        }
+      } else if (input.readbackExcerpt === undefined) {
+        return abstain(
+          'EVIDENCE_NOT_IN_RECEIPT',
+          'Claimed excerpt cannot be verified without pack byte access or knolo_get readbackExcerpt.',
+          verifyReport
+        );
+      }
+    }
   }
 
   return {

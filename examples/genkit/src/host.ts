@@ -37,10 +37,69 @@ export interface ParsedToolCallResult {
   errorText: string;
 }
 
-const DRAFT_2020_12_SCHEMA = 'https://json-schema.org/draft/2020-12/schema';
+const DRAFT_2020_12_SCHEMA_PATTERN =
+  /^https?:\/\/json-schema\.org\/draft\/2020-12\/schema#?$/;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
+
+export function parseJsonStringArrayEnv(
+  raw: string | undefined,
+  envName: string
+): string[] {
+  if (raw === undefined) return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error(`${envName} must be a JSON array of strings.`);
+  }
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every((item): item is string => typeof item === 'string')
+  ) {
+    throw new Error(`${envName} must be a JSON array of strings.`);
+  }
+  return parsed;
+}
+
+/**
+ * Resolves a direct invocation for a published npm CLI package via `npx`.
+ * On Windows, prefers `node.exe` + the sibling `npx-cli.js` entrypoint when
+ * present so arguments containing spaces or shell metacharacters never pass
+ * through `cmd.exe`.
+ */
+export function resolvePublishedNpxCommand(
+  pkg: string,
+  platform: NodeJS.Platform = process.platform,
+  execPath: string = process.execPath
+): { command: string; argsPrefix: string[] } {
+  if (platform === 'win32') {
+    const npxCli = path.join(
+      path.dirname(execPath),
+      'node_modules',
+      'npm',
+      'bin',
+      'npx-cli.js'
+    );
+    if (existsSync(npxCli)) {
+      return {
+        command: execPath,
+        argsPrefix: [npxCli, '-y', pkg],
+      };
+    }
+    return {
+      command: 'npx.cmd',
+      argsPrefix: ['-y', pkg],
+    };
+  }
+  return {
+    command: 'npx',
+    argsPrefix: ['-y', pkg],
+  };
+}
 
 export function resolveMcpConfigPath(
   env: NodeJS.ProcessEnv = process.env
@@ -68,18 +127,10 @@ export function resolveMcpServerCommand(options?: {
   const env = options?.env ?? process.env;
   const envCommand = env.KNOLO_MCP_COMMAND?.trim();
   if (envCommand) {
-    const rawArgs = env.KNOLO_MCP_ARGS;
-    if (rawArgs === undefined) {
-      return { command: envCommand, argsPrefix: [] };
-    }
-    const parsed: unknown = JSON.parse(rawArgs);
-    if (
-      !Array.isArray(parsed) ||
-      !parsed.every((item): item is string => typeof item === 'string')
-    ) {
-      throw new Error('KNOLO_MCP_ARGS must be a JSON array of strings.');
-    }
-    return { command: envCommand, argsPrefix: parsed };
+    return {
+      command: envCommand,
+      argsPrefix: parseJsonStringArrayEnv(env.KNOLO_MCP_ARGS, 'KNOLO_MCP_ARGS'),
+    };
   }
 
   const localBin = path.join(repoRoot, 'packages/mcp/bin/knolo-mcp.mjs');
@@ -95,20 +146,20 @@ export function resolveMcpServerCommand(options?: {
     };
   }
 
-  return {
-    command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
-    argsPrefix: ['-y', PUBLISHED_MCP_PACKAGE],
-  };
+  return resolvePublishedNpxCommand(PUBLISHED_MCP_PACKAGE);
 }
 
 export function createKnoloMcpHost(
   options: KnoloMcpHostOptions = {}
 ): GenkitMcpHost {
-  const configPath = options.configPath ?? resolveMcpConfigPath();
-  if (!configPath) {
+  const rawConfigPath =
+    options.configPath !== undefined
+      ? options.configPath.trim()
+      : resolveMcpConfigPath();
+  if (!rawConfigPath) {
     throw new Error('Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.');
   }
-  if (!path.isAbsolute(configPath)) {
+  if (!path.isAbsolute(rawConfigPath)) {
     throw new Error('Knolo MCP configPath must be an absolute path.');
   }
 
@@ -127,7 +178,7 @@ export function createKnoloMcpHost(
     mcpServers: {
       [serverName]: {
         command,
-        args: [...argsPrefix, '--config', configPath],
+        args: [...argsPrefix, '--config', rawConfigPath],
       },
     },
   });
@@ -146,18 +197,26 @@ function bareToolName(tool: ToolAction, serverName: string): string {
  * declaration in place so Ajv still enforces every property/type/minLength
  * constraint without throwing a missing meta-schema error.
  */
-export function normalizeDraft2020SchemaInPlace(schema: unknown): void {
+export function normalizeDraft2020SchemaInPlace(
+  schema: unknown,
+  seen: WeakSet<object> = new WeakSet()
+): void {
   if (schema === null || typeof schema !== 'object') return;
+  if (seen.has(schema)) return;
+  seen.add(schema);
   if (Array.isArray(schema)) {
-    for (const item of schema) normalizeDraft2020SchemaInPlace(item);
+    for (const item of schema) normalizeDraft2020SchemaInPlace(item, seen);
     return;
   }
   const record = schema as Record<string, unknown>;
-  if (record.$schema === DRAFT_2020_12_SCHEMA) {
+  if (
+    typeof record.$schema === 'string' &&
+    DRAFT_2020_12_SCHEMA_PATTERN.test(record.$schema)
+  ) {
     delete record.$schema;
   }
   for (const value of Object.values(record)) {
-    normalizeDraft2020SchemaInPlace(value);
+    normalizeDraft2020SchemaInPlace(value, seen);
   }
 }
 
@@ -171,6 +230,7 @@ export async function discoverKnoloTools(
   const byName = new Map<string, ToolAction>();
   for (const tool of allTools) {
     normalizeDraft2020SchemaInPlace(tool.__action.inputJsonSchema);
+    normalizeDraft2020SchemaInPlace(tool.__action.outputJsonSchema);
     byName.set(bareToolName(tool, serverName), tool);
   }
   const names = [...byName.keys()].sort();

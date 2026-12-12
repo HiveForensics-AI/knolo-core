@@ -5,6 +5,7 @@ import { genkit, z, type Genkit } from 'genkit';
 import { parseMcpToolPayload, type DiscoveredKnoloTools } from './host.js';
 import {
   exportReceiptBundle,
+  normalizeKnoloQuery,
   RECEIPT_INTEGRITY_DISCLAIMER,
   verifyReceiptBundleAndCite,
   type AbstainReason,
@@ -30,10 +31,14 @@ interface MountEntry {
   stateRoot: string;
 }
 
+const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const STATE_ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
+
 const AbstainReasonSchema = z.enum([
   'AUDIT_UNAVAILABLE',
   'POLICY_DENIED',
   'MOUNT_UNVERIFIED',
+  'QUERY_INVALID',
   'NO_VERIFIED_EVIDENCE',
   'RECEIPT_MISSING',
   'RECEIPT_EXPORT_FAILED',
@@ -130,6 +135,9 @@ export const VerifyExternalReceiptInputSchema = z.object({
       start: z.number().int().nonnegative(),
       end: z.number().int().nonnegative(),
     })
+    .refine((hit) => hit.end > hit.start, {
+      message: 'expectedHit.end must be greater than expectedHit.start.',
+    })
     .optional(),
   expectedExcerpt: z.string().optional(),
   readbackExcerpt: z.string().optional(),
@@ -160,6 +168,10 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+function stripUtf8Bom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
 function classifyMcpError(
   payload: Record<string, unknown>,
   errorText: string
@@ -168,8 +180,13 @@ function classifyMcpError(
   if (/AUDIT_UNAVAILABLE/i.test(combined)) {
     return 'AUDIT_UNAVAILABLE';
   }
-  if (/POLICY_DENIED|UNAUTHORIZED|FORBIDDEN|denied/i.test(combined)) {
+  if (
+    /POLICY_DENIED|ACCESS_DENIED|UNAUTHORIZED|FORBIDDEN|denied/i.test(combined)
+  ) {
     return 'POLICY_DENIED';
+  }
+  if (/QUERY_INVALID/i.test(combined)) {
+    return 'QUERY_INVALID';
   }
   if (
     /IMAGE_INVALID|PIN_MISMATCH|STATE_ROOT_MISMATCH|MOUNT_NOT_FOUND/i.test(
@@ -201,23 +218,28 @@ async function resolveConfiguredMount(
   configPath: string,
   imageId: string
 ): Promise<MountEntry | null> {
-  const raw = JSON.parse(await readFile(configPath, 'utf8')) as {
-    mounts?: unknown;
-  };
-  if (!Array.isArray(raw.mounts)) return null;
+  let raw: unknown;
+  try {
+    const text = await readFile(configPath, 'utf8');
+    raw = JSON.parse(stripUtf8Bom(text));
+  } catch {
+    return null;
+  }
+  if (!isPlainRecord(raw) || !Array.isArray(raw.mounts)) return null;
   for (const item of raw.mounts) {
     if (
       isPlainRecord(item) &&
       item.id === imageId &&
       typeof item.path === 'string' &&
+      path.isAbsolute(item.path) &&
       typeof item.sha256 === 'string' &&
-      typeof item.stateRoot === 'string'
+      SHA256_PATTERN.test(item.sha256) &&
+      typeof item.stateRoot === 'string' &&
+      STATE_ROOT_PATTERN.test(item.stateRoot)
     ) {
       return {
         id: item.id,
-        path: path.isAbsolute(item.path)
-          ? item.path
-          : path.resolve(path.dirname(configPath), item.path),
+        path: item.path,
         sha256: item.sha256,
         stateRoot: item.stateRoot,
       };
@@ -236,10 +258,20 @@ export function createVerifiedKnoloFlows(deps: VerifiedFlowDependencies) {
       outputSchema: VerifiedAnswerFlowOutputSchema,
     },
     async (input): Promise<VerifiedAnswerFlowOutput> => {
-      const { question, imageId } = input;
+      const { imageId } = input;
+      const question = normalizeKnoloQuery(input.question);
       const limit = input.limit ?? 3;
       const redactCaller = input.redactCaller ?? true;
       const requireRedactedCaller = input.requireRedactedCaller ?? true;
+
+      if (!question) {
+        return abstainAnswer(
+          imageId,
+          input.question,
+          'QUERY_INVALID',
+          'Query must contain at least one non-whitespace character.'
+        );
+      }
 
       const mount = await resolveConfiguredMount(deps.configPath, imageId);
       if (!mount) {
@@ -247,7 +279,7 @@ export function createVerifiedKnoloFlows(deps: VerifiedFlowDependencies) {
           imageId,
           question,
           'MOUNT_UNVERIFIED',
-          `Mount ${JSON.stringify(imageId)} is not configured in ${deps.configPath}.`
+          `Mount ${JSON.stringify(imageId)} is not validly configured in ${deps.configPath}.`
         );
       }
 
@@ -288,13 +320,14 @@ export function createVerifiedKnoloFlows(deps: VerifiedFlowDependencies) {
       if (
         !mountVerify ||
         mountVerify.valid !== true ||
+        mountVerify.byteSha256 !== mount.sha256 ||
         mountVerify.stateRoot !== mount.stateRoot
       ) {
         return abstainAnswer(
           imageId,
           question,
           'MOUNT_UNVERIFIED',
-          `knolo_verify did not validate mount ${imageId} at stateRoot ${mount.stateRoot}.`
+          `knolo_verify did not validate mount ${imageId} at pin ${mount.sha256} / ${mount.stateRoot}.`
         );
       }
 
@@ -333,7 +366,7 @@ export function createVerifiedKnoloFlows(deps: VerifiedFlowDependencies) {
         (entry): entry is Record<string, unknown> =>
           isPlainRecord(entry) &&
           typeof entry.receiptId === 'string' &&
-          (entry.imageId === undefined || entry.imageId === imageId)
+          entry.imageId === imageId
       );
       const receiptId =
         typeof firstReceipt?.receiptId === 'string'
@@ -376,19 +409,22 @@ export function createVerifiedKnoloFlows(deps: VerifiedFlowDependencies) {
           ? topHit.end
           : -1;
       const excerpt = typeof topHit.excerpt === 'string' ? topHit.excerpt : '';
+      const hitReceiptId =
+        typeof topHit.receiptId === 'string' ? topHit.receiptId : undefined;
       if (
         hitImageId !== imageId ||
         !objectId ||
         stateRoot !== mount.stateRoot ||
         start < 0 ||
-        end < start ||
-        !excerpt
+        end <= start ||
+        !excerpt ||
+        (hitReceiptId !== undefined && hitReceiptId !== receiptId)
       ) {
         return abstainAnswer(
           imageId,
           question,
           'EVIDENCE_NOT_IN_RECEIPT',
-          'Top search hit is missing valid pinned coordinates or excerpt.'
+          'Top search hit is missing valid pinned coordinates, receipt binding, or excerpt.'
         );
       }
 
@@ -435,7 +471,18 @@ export function createVerifiedKnoloFlows(deps: VerifiedFlowDependencies) {
       }
 
       // 4. Export a portable receipt bundle from auditDir.
-      await mkdir(deps.bundleOutDir, { recursive: true });
+      try {
+        await mkdir(deps.bundleOutDir, { recursive: true });
+      } catch (error) {
+        return abstainAnswer(
+          imageId,
+          question,
+          'RECEIPT_EXPORT_FAILED',
+          `Could not create receipt bundle output directory: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+      }
       const bundlePath = path.join(
         deps.bundleOutDir,
         `${receiptId}-${randomUUID().slice(0, 8)}.bundle.json`
