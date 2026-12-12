@@ -135,6 +135,37 @@ for (const phase of ['length-mismatch', 'oversize-header', 'mkdir-failure']) {
   });
 }
 
+for (const cancellation of ['pending', 'rejecting']) {
+  test(`artifact pre-stream error survives ${cancellation} cancellation`, async () => {
+    const { downloadBlobToTemp } = await import('../bin/registry/artifacts.mjs');
+    let cancelled = false;
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true;
+        return cancellation === 'pending'
+          ? new Promise(() => {})
+          : Promise.reject(new Error('cancellation failed'));
+      },
+    });
+    let failure;
+    const operation = downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir: tmpdir(),
+      expectedSize: 1,
+      fetchImpl: async () =>
+        new Response(body, { headers: { 'content-length': '2' } }),
+    }).catch(error => {
+      failure = error;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(cancelled, true);
+    assert.match(
+      failure?.message ?? 'download has not rejected',
+      /Content-Length 2 does not match manifest sizeBytes 1/
+    );
+    await operation;
+  });
+}
+
 const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );

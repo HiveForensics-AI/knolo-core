@@ -49,7 +49,8 @@ export async function downloadBlobToTemp(url, {
     // Validation and directory failures happen before pipeline owns the body.
     // Cancel it explicitly so an unconsumed response cannot retain a connection.
     try {
-      await response.body?.cancel?.();
+      // A custom body may never settle cancellation; still report the failure.
+      void Promise.resolve(response.body?.cancel?.()).catch(() => {});
     } catch {
       // Preserve the original validation or filesystem error.
     }
