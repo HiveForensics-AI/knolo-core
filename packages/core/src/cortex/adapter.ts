@@ -38,21 +38,29 @@ export function validateSelection(output: unknown, hits: readonly RetrievedHit[]
     const hit = byId.get(id);
     if (hit) selected.push(hit);
   }
+  const capped = selected.slice(0, policy.maxEvidenceInAnswer);
+  const chosen = new Set(capped.map((hit) => hit.id));
   const rejected: Array<{ id: string; reason: string }> = [];
+  const rejectedIds = new Set<string>();
   for (const item of value.rejected ?? []) {
     if (!item || typeof item.id !== 'string' || !byId.has(item.id) || typeof item.reason !== 'string') {
       throw new CortexError('CORTEX_MODEL_UNBOUND', 'Model rejected an id that was not retrieved.', 'model.selectEvidence');
     }
+    if (chosen.has(item.id)) {
+      throw new CortexError('CORTEX_MODEL_UNBOUND', `Model both selected and rejected evidence id ${item.id}.`, 'model.selectEvidence');
+    }
+    if (rejectedIds.has(item.id)) continue;
+    rejectedIds.add(item.id);
     rejected.push({ id: item.id, reason: boundReason(item.reason) });
   }
-  const chosen = new Set(selected.map((hit) => hit.id));
   for (const hit of hits) {
-    if (!chosen.has(hit.id) && !rejected.some((item) => item.id === hit.id)) {
+    if (!chosen.has(hit.id) && !rejectedIds.has(hit.id)) {
+      rejectedIds.add(hit.id);
       rejected.push({ id: hit.id, reason: 'not-selected' });
     }
   }
   return {
-    selected: selected.slice(0, policy.maxEvidenceInAnswer),
+    selected: capped,
     rejected,
     reason: boundReason(value.reason),
   };
