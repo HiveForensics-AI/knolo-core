@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -13,6 +16,7 @@ import {
 
 import {
   KNOLO_VERIFIED_ANSWER_VERSION,
+  KnoloOpenClawService,
   buildVerifiedAnswer,
   citeReceiptBundle,
 } from '../dist/index.js';
@@ -149,4 +153,94 @@ test('bundleSha256 tracks the raw bytes, not the parsed object', () => {
   assert.notEqual(a.bundleSha256, b.bundleSha256);
   assert.equal(a.bundleSha256, `sha256-${sha256(compact)}`);
   assert.equal(b.bundleSha256, `sha256-${sha256(pretty)}`);
+});
+
+test('KnoloOpenClawService.verifyReceipt accepts sorted-key JSON receipts and rejects tampered authorization', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'knolo-tools-receipt-'));
+  try {
+    const image = imageWith('billing note and refund policy');
+    const imagePath = path.join(dir, 'skills.v5');
+    const policyPath = path.join(dir, 'policy.json');
+    const auditDir = path.join(dir, 'audit');
+    await writeFile(imagePath, image.bytes);
+    await writeFile(policyPath, JSON.stringify(policy));
+    const service = await KnoloOpenClawService.create({
+      auditDir,
+      mounts: [
+        {
+          id: 'skills',
+          path: imagePath,
+          sha256: sha256(image.bytes),
+          stateRoot: image.stateRoot,
+          policyPath,
+          agents: ['mcp'],
+          principal: 'box:reader',
+        },
+      ],
+    });
+    const searched = await service.search(
+      { query: 'billing', limit: 5 },
+      { agentId: 'mcp' }
+    );
+    const receiptId = searched.receipts[0].receiptId;
+    const receiptPath = path.join(auditDir, `${receiptId}.json`);
+    const original = JSON.parse(await readFile(receiptPath, 'utf8'));
+    const sortKeys = (value) => {
+      if (Array.isArray(value)) return value.map(sortKeys);
+      if (value && typeof value === 'object') {
+        return Object.fromEntries(
+          Object.keys(value)
+            .sort()
+            .map((key) => [key, sortKeys(value[key])])
+        );
+      }
+      return value;
+    };
+    const sorted = sortKeys(original);
+    assert.notEqual(
+      JSON.stringify(sorted.authorization),
+      JSON.stringify(original.authorization)
+    );
+    await writeFile(receiptPath, `${JSON.stringify(sorted, null, 2)}\n`);
+    await service.verifyReceipt(receiptId);
+
+    const tampered = structuredClone(sorted);
+    tampered.authorization.extra = 'forged';
+    const { recordDigest: _ignored, ...tamperedBody } = tampered;
+    tampered.recordDigest = digestDomain(
+      'openclaw-query-receipt',
+      canonicalCbor(tamperedBody)
+    );
+    await writeFile(receiptPath, `${JSON.stringify(tampered, null, 2)}\n`);
+    await assert.rejects(
+      () => service.verifyReceipt(receiptId),
+      /Knolo receipt authorization mismatch/
+    );
+
+    const protoAuth = JSON.parse(
+      `{"__proto__":{"forged":true},${JSON.stringify(sorted.authorization).slice(1)}`
+    );
+    const protoBody = { ...sorted, authorization: protoAuth };
+    delete protoBody.recordDigest;
+    const protoDigest = digestDomain(
+      'openclaw-query-receipt',
+      canonicalCbor(protoBody)
+    );
+    const protoJson = JSON.stringify(
+      { ...protoBody, recordDigest: protoDigest },
+      null,
+      2
+    );
+    await writeFile(
+      receiptPath,
+      `${protoJson}
+`
+    );
+    await assert.rejects(
+      () => service.verifyReceipt(receiptId),
+      /Knolo receipt authorization mismatch/
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

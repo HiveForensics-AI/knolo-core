@@ -702,9 +702,7 @@ export class KnoloOpenClawService {
       mount.config.principal,
       'query'
     );
-    if (
-      JSON.stringify(authorization) !== JSON.stringify(receipt.authorization)
-    ) {
+    if (!sameCanonicalCborValue(authorization, receipt.authorization)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt authorization mismatch.'
@@ -1889,6 +1887,57 @@ function evidenceReceiptDigest(
 
 function stableJson(value: unknown): string {
   return JSON.stringify(canonicalizeJson(value));
+}
+
+function sameCanonicalCborValue(left: unknown, right: unknown): boolean {
+  try {
+    const a = canonicalCbor(
+      stripUndefinedCbor(left, new Set()) as Parameters<typeof canonicalCbor>[0]
+    );
+    const b = canonicalCbor(
+      stripUndefinedCbor(right, new Set()) as Parameters<
+        typeof canonicalCbor
+      >[0]
+    );
+    return a.length === b.length && a.every((byte, index) => byte === b[index]);
+  } catch {
+    return false;
+  }
+}
+
+function stripUndefinedCbor(value: unknown, seen: Set<object>): unknown {
+  if (Array.isArray(value)) {
+    if (seen.has(value)) throw new Error('Cyclic receipt value.');
+    seen.add(value);
+    try {
+      return value.map((item) => stripUndefinedCbor(item, seen));
+    } finally {
+      seen.delete(value);
+    }
+  }
+  if (value && typeof value === 'object' && !(value instanceof Uint8Array)) {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error('Non-plain receipt object.');
+    }
+    if (seen.has(value)) throw new Error('Cyclic receipt value.');
+    seen.add(value);
+    try {
+      const normalized: Record<string, unknown> = {};
+      for (const [key, entry] of Object.entries(value)) {
+        if (key === '__proto__') {
+          throw new Error('Forbidden receipt key.');
+        }
+        if (entry !== undefined) {
+          normalized[key] = stripUndefinedCbor(entry, seen);
+        }
+      }
+      return normalized;
+    } finally {
+      seen.delete(value);
+    }
+  }
+  return value;
 }
 
 function canonicalizeJson(value: unknown): unknown {

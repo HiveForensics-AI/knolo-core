@@ -12,6 +12,7 @@ import {
 } from './knowledge_query_v5.js';
 import {
   evaluateKnowledgeQueryPolicyV5,
+  sameCanonicalAuthorizationV5,
   type KnowledgeAuthorizationResultV1,
 } from './knowledge_policy_v5.js';
 import { sha256Hex } from './utils/sha256.js';
@@ -190,7 +191,7 @@ function verifyQuery(
       `Receipt bundle authorization mismatch: ${messageOf(error)}`
     );
   }
-  if (JSON.stringify(expected) !== JSON.stringify(authorization)) {
+  if (!sameCanonicalAuthorizationV5(expected, authorization)) {
     throw new Error('Receipt bundle authorization mismatch.');
   }
   checkQueryExtras(receipt, image, expected, queryResult);
