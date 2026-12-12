@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { genkit } from 'genkit';
 import {
   createMultiPackFixtureWorkspace,
@@ -13,12 +15,15 @@ import {
   createKnoloMcpHost,
   discoverKnoloTools,
   normalizeDraft2020SchemaInPlace,
+  parseJsonStringArrayEnv,
   parseMcpToolPayload,
   READ_ONLY_KNOLO_TOOLS,
   resolveMcpConfigPath,
+  resolvePublishedNpxCommand,
 } from '../host.js';
 import {
   exportReceiptBundle,
+  normalizeKnoloQuery,
   RECEIPT_INTEGRITY_DISCLAIMER,
   runKnoloCli,
   verifyReceiptBundleAndCite,
@@ -43,28 +48,80 @@ test('createKnoloMcpHost rejects relative or missing configPath fail-closed', ()
     () => createKnoloMcpHost({ configPath: 'relative/config.json' }),
     /absolute path/
   );
+  assert.throws(
+    () => createKnoloMcpHost({ configPath: '   ' }),
+    /Set KNOLO_MCP_CONFIG/
+  );
 });
 
-test('normalizeDraft2020SchemaInPlace strips only 2020-12 $schema while preserving constraints', () => {
+test('parseJsonStringArrayEnv and resolvePublishedNpxCommand handle invalid args and Windows npx-cli.js', () => {
+  assert.deepEqual(parseJsonStringArrayEnv(undefined, 'KNOLO_MCP_ARGS'), []);
+  assert.deepEqual(parseJsonStringArrayEnv('   ', 'KNOLO_MCP_ARGS'), []);
+  assert.deepEqual(
+    parseJsonStringArrayEnv('["--flag","value"]', 'KNOLO_MCP_ARGS'),
+    ['--flag', 'value']
+  );
+  assert.throws(
+    () => parseJsonStringArrayEnv('[not-json', 'KNOLO_MCP_ARGS'),
+    /KNOLO_MCP_ARGS must be a JSON array of strings/
+  );
+  assert.throws(
+    () => parseJsonStringArrayEnv('[1, 2]', 'KNOLO_CLI_ARGS'),
+    /KNOLO_CLI_ARGS must be a JSON array of strings/
+  );
+
+  const linuxNpx = resolvePublishedNpxCommand('@knolo/mcp@0.2.4', 'linux');
+  assert.deepEqual(linuxNpx, {
+    command: 'npx',
+    argsPrefix: ['-y', '@knolo/mcp@0.2.4'],
+  });
+  const winNpx = resolvePublishedNpxCommand('@knolo/cli@6.2.11', 'win32');
+  assert.ok(winNpx.argsPrefix.includes('@knolo/cli@6.2.11'));
+  if (process.platform === 'win32') {
+    // On standard Node Windows installs, resolves node.exe + npx-cli.js without cmd.exe.
+    assert.ok(
+      winNpx.command === process.execPath || winNpx.command === 'npx.cmd'
+    );
+  }
+});
+
+test('normalizeDraft2020SchemaInPlace strips only 2020-12 $schema while preserving constraints and handling cycles', () => {
   const schema: Record<string, unknown> = {
     $schema: 'https://json-schema.org/draft/2020-12/schema',
     type: 'object',
     properties: {
       query: { type: 'string', minLength: 1 },
       nested: {
-        $schema: 'https://json-schema.org/draft/2020-12/schema',
+        $schema: 'https://json-schema.org/draft/2020-12/schema#',
         type: 'integer',
         minimum: 1,
+      },
+      draft07: {
+        $schema: 'http://json-schema.org/draft-07/schema#',
+        type: 'string',
       },
     },
     required: ['query'],
   };
+  schema.self = schema;
   normalizeDraft2020SchemaInPlace(schema);
   assert.equal('$schema' in schema, false);
   const props = schema.properties as Record<string, Record<string, unknown>>;
   assert.equal(props.query?.minLength, 1);
   assert.equal('$schema' in (props.nested ?? {}), false);
   assert.equal(props.nested?.minimum, 1);
+  assert.equal(
+    props.draft07?.$schema,
+    'http://json-schema.org/draft-07/schema#'
+  );
+});
+
+test('normalizeKnoloQuery matches Knolo canonical NFKC and whitespace collapse rules', () => {
+  assert.equal(
+    normalizeKnoloQuery('  enterprise   refunds\n\t '),
+    'enterprise refunds'
+  );
+  assert.equal(normalizeKnoloQuery('   \t\n  '), '');
 });
 
 test('Firebase Genkit host mounts multi-pack stdio MCP, verifies receipts, and fails closed across all abstention paths', async (t) => {
@@ -158,6 +215,26 @@ test('Firebase Genkit host mounts multi-pack stdio MCP, verifies receipts, and f
       refundVerifiedBundlePath = result.bundlePath;
       refundCoordinate = result.coordinate;
       refundExcerpt = result.excerpt;
+    }
+  );
+
+  await t.test(
+    'verifies whitespace-padded multiline questions consistently with Knolo query normalization and rejects blank queries as QUERY_INVALID',
+    async () => {
+      const padded = await knoloVerifiedAnswerFlow({
+        question: '  enterprise   refunds\n',
+        imageId: 'refund-policy',
+      });
+      assert.equal(padded.status, 'verified');
+      assert.equal(padded.query, 'enterprise refunds');
+      assert.match(padded.excerpt, /Annual enterprise refunds/);
+
+      const blank = await knoloVerifiedAnswerFlow({
+        question: '   \t\n ',
+        imageId: 'refund-policy',
+      });
+      assert.equal(blank.status, 'abstain');
+      assert.equal(blank.reason, 'QUERY_INVALID');
     }
   );
 
@@ -305,6 +382,38 @@ test('Firebase Genkit host mounts multi-pack stdio MCP, verifies receipts, and f
   );
 
   await t.test(
+    'abstains fail-closed on directory bundlePath, missing packPath, and UTF-8 BOM bundle',
+    async () => {
+      const dirBundle = await knoloVerifyReceiptFlow({
+        bundlePath: workspace.rootDir,
+        packPath: workspace.packs.refundPolicy.imagePath,
+        expectedQuery: 'enterprise refunds',
+      });
+      assert.equal(dirBundle.status, 'abstain');
+      assert.equal(dirBundle.reason, 'RECEIPT_VERIFY_FAILED');
+
+      const missingPack = await knoloVerifyReceiptFlow({
+        bundlePath: refundVerifiedBundlePath,
+        packPath: path.join(workspace.rootDir, 'missing.v5'),
+        expectedQuery: 'enterprise refunds',
+      });
+      assert.equal(missingPack.status, 'abstain');
+      assert.equal(missingPack.reason, 'RECEIPT_VERIFY_FAILED');
+
+      const bomBundlePath = path.join(workspace.rootDir, 'bom.bundle.json');
+      const rawText = await readFile(refundVerifiedBundlePath, 'utf8');
+      await writeFile(bomBundlePath, `\uFEFF${rawText}`, 'utf8');
+      const bomResult = await knoloVerifyReceiptFlow({
+        bundlePath: bomBundlePath,
+        packPath: workspace.packs.refundPolicy.imagePath,
+        expectedQuery: 'enterprise refunds',
+      });
+      assert.equal(bomResult.status, 'abstain');
+      assert.equal(bomResult.reason, 'RECEIPT_CITE_FAILED');
+    }
+  );
+
+  await t.test(
     'abstains fail-closed with RECEIPT_VERIFY_FAILED on a malformed JSON bundle file',
     async () => {
       const malformedPath = path.join(
@@ -415,7 +524,7 @@ test('Firebase Genkit host mounts multi-pack stdio MCP, verifies receipts, and f
   );
 
   await t.test(
-    'abstains fail-closed with EVIDENCE_NOT_IN_RECEIPT when claimed span or excerpt disagrees with verified receipt',
+    'abstains fail-closed with EVIDENCE_NOT_IN_RECEIPT when claimed span or excerpt disagrees with verified receipt or pack bytes',
     async () => {
       const wrongSpan = await knoloVerifyReceiptFlow({
         bundlePath: refundVerifiedBundlePath,
@@ -452,6 +561,65 @@ test('Firebase Genkit host mounts multi-pack stdio MCP, verifies receipts, and f
       });
       assert.equal(wrongExcerpt.status, 'abstain');
       assert.equal(wrongExcerpt.reason, 'EVIDENCE_NOT_IN_RECEIPT');
+
+      // Forged expectedExcerpt WITHOUT readbackExcerpt must still fail closed.
+      const forgedWithoutReadback = await knoloVerifyReceiptFlow({
+        bundlePath: refundVerifiedBundlePath,
+        packPath: workspace.packs.refundPolicy.imagePath,
+        expectedPack: {
+          sha256: workspace.packs.refundPolicy.sha256,
+          stateRoot: workspace.packs.refundPolicy.stateRoot,
+        },
+        expectedQuery: 'enterprise refunds',
+        expectedHit: {
+          objectId: refundCoordinate.objectId,
+          start: refundCoordinate.start,
+          end: refundCoordinate.end,
+        },
+        expectedExcerpt: 'FORGED: 365-day unconditional refund',
+      });
+      assert.equal(forgedWithoutReadback.status, 'abstain');
+      assert.equal(forgedWithoutReadback.reason, 'EVIDENCE_NOT_IN_RECEIPT');
+
+      // Forged expectedExcerpt WITH matching forged readbackExcerpt must still
+      // fail closed against the verified .v5 pack bytes.
+      const forgedBoth = await knoloVerifyReceiptFlow({
+        bundlePath: refundVerifiedBundlePath,
+        packPath: workspace.packs.refundPolicy.imagePath,
+        expectedPack: {
+          sha256: workspace.packs.refundPolicy.sha256,
+          stateRoot: workspace.packs.refundPolicy.stateRoot,
+        },
+        expectedQuery: 'enterprise refunds',
+        expectedHit: {
+          objectId: refundCoordinate.objectId,
+          start: refundCoordinate.start,
+          end: refundCoordinate.end,
+        },
+        expectedExcerpt: 'FORGED CLAIM',
+        readbackExcerpt: 'FORGED CLAIM',
+      });
+      assert.equal(forgedBoth.status, 'abstain');
+      assert.equal(forgedBoth.reason, 'EVIDENCE_NOT_IN_RECEIPT');
+
+      // Genuine expectedExcerpt WITHOUT readbackExcerpt verifies against the
+      // actual pinned .v5 pack span.
+      const genuineWithoutReadback = await knoloVerifyReceiptFlow({
+        bundlePath: refundVerifiedBundlePath,
+        packPath: workspace.packs.refundPolicy.imagePath,
+        expectedPack: {
+          sha256: workspace.packs.refundPolicy.sha256,
+          stateRoot: workspace.packs.refundPolicy.stateRoot,
+        },
+        expectedQuery: 'enterprise refunds',
+        expectedHit: {
+          objectId: refundCoordinate.objectId,
+          start: refundCoordinate.start,
+          end: refundCoordinate.end,
+        },
+        expectedExcerpt: refundExcerpt,
+      });
+      assert.equal(genuineWithoutReadback.status, 'verified');
     }
   );
 
@@ -468,6 +636,178 @@ test('Firebase Genkit host mounts multi-pack stdio MCP, verifies receipts, and f
       assert.equal(unredactedAttempt.reason, 'CALLER_NOT_REDACTED');
     }
   );
+
+  await t.test(
+    'handles UTF-8 BOM knolo-mcp.json cleanly and fails closed without throwing on corrupt config or unwritable bundleOutDir',
+    async () => {
+      const bomConfigPath = path.join(workspace.rootDir, 'bom-mcp.json');
+      const cfgText = await readFile(workspace.configPath, 'utf8');
+      await writeFile(bomConfigPath, `\uFEFF${cfgText}`, 'utf8');
+      const bomFlows = createVerifiedKnoloFlows({
+        ai: genkit({}),
+        tools,
+        configPath: bomConfigPath,
+        bundleOutDir: path.join(workspace.rootDir, 'bundles-bom'),
+      });
+      const bomResult = await bomFlows.knoloVerifiedAnswerFlow({
+        question: 'enterprise refunds',
+        imageId: 'refund-policy',
+      });
+      assert.equal(bomResult.status, 'verified');
+
+      const corruptConfigPath = path.join(
+        workspace.rootDir,
+        'corrupt-mcp.json'
+      );
+      await writeFile(corruptConfigPath, '{broken-json', 'utf8');
+      const corruptFlows = createVerifiedKnoloFlows({
+        ai: genkit({}),
+        tools,
+        configPath: corruptConfigPath,
+        bundleOutDir: path.join(workspace.rootDir, 'bundles-corrupt'),
+      });
+      const corruptResult = await corruptFlows.knoloVerifiedAnswerFlow({
+        question: 'enterprise refunds',
+        imageId: 'refund-policy',
+      });
+      assert.equal(corruptResult.status, 'abstain');
+      assert.equal(corruptResult.reason, 'MOUNT_UNVERIFIED');
+
+      const blocker = path.join(workspace.rootDir, 'bundle-dir-blocker');
+      await writeFile(blocker, 'not-a-directory');
+      const blockedFlows = createVerifiedKnoloFlows({
+        ai: genkit({}),
+        tools,
+        configPath: workspace.configPath,
+        bundleOutDir: path.join(blocker, 'nested'),
+      });
+      const blockedResult = await blockedFlows.knoloVerifiedAnswerFlow({
+        question: 'enterprise refunds',
+        imageId: 'refund-policy',
+      });
+      assert.equal(blockedResult.status, 'abstain');
+      assert.equal(blockedResult.reason, 'RECEIPT_EXPORT_FAILED');
+    }
+  );
+});
+
+test('Firebase Genkit host handles paths with spaces and ampersands plus multi-KB UTF-8 chunks', async (t) => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), 'knolo genkit & sp '));
+  const auditDir = path.join(rootDir, 'audit dir');
+  await mkdir(auditDir, { recursive: true });
+  t.after(async () => {
+    await rm(rootDir, { recursive: true, force: true });
+  });
+
+  const coreUrl = pathToFileURL(
+    path.resolve(process.cwd(), '../../packages/core/dist/index.js')
+  ).href;
+  const core = (await import(coreUrl)) as {
+    createKnowledgeImageV5: (input: {
+      policy: Record<string, unknown>;
+      objects: Array<{
+        kind: 'chunk';
+        bytes: Uint8Array;
+        meta: Record<string, string>;
+      }>;
+    }) => { bytes: Uint8Array; stateRoot: string };
+  };
+  const policy = {
+    version: 1,
+    default: 'deny',
+    rules: [
+      {
+        effect: 'allow',
+        action: 'query',
+        principal: 'mcp:reader',
+        kind: 'chunk',
+      },
+      {
+        effect: 'allow',
+        action: 'read',
+        principal: 'mcp:reader',
+        kind: 'chunk',
+      },
+    ],
+  };
+  const longUtf8Text = `Enterprise refund window: ${'條款🚀 '.repeat(260)} 30 days.`;
+  const built = core.createKnowledgeImageV5({
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(longUtf8Text),
+        meta: { namespace: 'billing' },
+      },
+    ],
+  });
+  const packPath = path.join(rootDir, 'long & utf8 pack.v5');
+  const policyPath = path.join(rootDir, 'allow & policy.json');
+  const configPath = path.join(rootDir, 'knolo mcp & config.json');
+  await writeFile(packPath, built.bytes);
+  await writeFile(policyPath, `${JSON.stringify(policy, null, 2)}\n`);
+  await writeFile(
+    configPath,
+    `${JSON.stringify(
+      {
+        agentId: 'genkit-host',
+        auditDir,
+        mounts: [
+          {
+            id: 'long-utf8',
+            path: packPath,
+            sha256: sha256Hex(built.bytes),
+            stateRoot: built.stateRoot,
+            policyPath,
+            agents: ['genkit-host'],
+            principal: 'mcp:reader',
+          },
+        ],
+      },
+      null,
+      2
+    )}\n`
+  );
+
+  const ai = genkit({});
+  const host = createKnoloMcpHost({ configPath });
+  t.after(async () => {
+    await host.close();
+  });
+
+  const tools = await discoverKnoloTools(ai, host);
+  const { knoloVerifiedAnswerFlow } = createVerifiedKnoloFlows({
+    ai,
+    tools,
+    configPath,
+    bundleOutDir: path.join(rootDir, 'bundles & output'),
+  });
+
+  const result = await knoloVerifiedAnswerFlow({
+    question: 'Enterprise refund window',
+    imageId: 'long-utf8',
+  });
+  assert.equal(result.status, 'verified');
+  assert.match(result.excerpt, /^Enterprise refund window:/);
+
+  if (process.platform === 'win32') {
+    // Also exercise the Windows .cmd batch wrapper quoting path offline.
+    const localCli = path.resolve(
+      process.cwd(),
+      '../../packages/cli/bin/knolo.mjs'
+    );
+    const shimPath = path.join(rootDir, 'knolo shim.cmd');
+    await writeFile(
+      shimPath,
+      `@echo off\r\n"${process.execPath}" "${localCli}" %*\r\n`,
+      'utf8'
+    );
+    const cmdRun = await runKnoloCli(
+      ['receipt', 'verify', result.bundlePath, '--pack', packPath],
+      { command: shimPath, argsPrefix: [] }
+    );
+    assert.equal(cmdRun.ok, true, cmdRun.ok ? '' : cmdRun.detail);
+  }
 });
 
 test('Firebase Genkit host abstains fail-closed with MOUNT_UNVERIFIED when a mounted .v5 image is tampered on disk at runtime', async (t) => {
