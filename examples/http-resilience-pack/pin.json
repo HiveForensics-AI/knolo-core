@@ -1,0 +1,11 @@
+{
+  "pack": "http-resilience.v5",
+  "license": "Apache-2.0",
+  "bytes": 8109,
+  "sha256": "sha256-3fecf3f0e42da855ddded9e1ce5b1c04265b3b7806690c304ede82900eaf9578",
+  "stateRoot": "sha256-0fab90ebc903200ba4cbff3e4ae0ad74e0fb53a1cd9d3c38f6a691934ade825c",
+  "commitDigest": "sha256-f4d70059f3da1c50f80dd9528bb6f8056c5160b057a6837b73a9efd15b03eba8",
+  "activeSuperblock": "A",
+  "objectCount": 5,
+  "eventCount": 5
+}
