@@ -89,6 +89,52 @@ for (const phase of ['open', 'write']) {
     }
   });
 }
+for (const phase of ['length-mismatch', 'oversize-header', 'mkdir-failure']) {
+  test(`artifact ${phase} cancels an unconsumed response`, async () => {
+    const { downloadBlobToTemp, MAX_ARTIFACT_BYTES } = await import(
+      '../bin/registry/artifacts.mjs'
+    );
+    const tempDir = mkdtempSync(path.join(tmpdir(), 'knolo-artifact-preflight-'));
+    const blocker = path.join(tempDir, 'existing-file');
+    writeFileSync(blocker, 'keep');
+    let cancelled = false;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([42]));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const response = new Response(body, {
+      headers: {
+        'content-length':
+          phase === 'oversize-header' ? String(MAX_ARTIFACT_BYTES + 1) : '2',
+      },
+    });
+    try {
+      await assert.rejects(
+        downloadBlobToTemp('https://artifact.invalid/pack', {
+          tempDir: phase === 'mkdir-failure' ? blocker : tempDir,
+          expectedSize: phase === 'length-mismatch' ? 1 : 0,
+          fetchImpl: async () => response,
+        }),
+        phase === 'mkdir-failure'
+          ? { code: 'EEXIST' }
+          : phase === 'length-mismatch'
+            ? /Content-Length 2 does not match manifest sizeBytes 1/
+            : /250 MB limit/
+      );
+      assert.equal(cancelled, true);
+      assert.equal(readFileSync(blocker, 'utf8'), 'keep');
+      assert.deepEqual(readdirSync(tempDir), ['existing-file']);
+    } finally {
+      if (!body.locked) await body.cancel();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
 const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );
