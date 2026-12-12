@@ -122,6 +122,7 @@ const SEARCH_STOPWORDS = new Set<string>(KNOLO_SEARCH_STOPWORDS);
 const MIN_SEARCH_TERM_LENGTH = 3;
 
 export type KnoloSearchMatch = 'all' | 'any' | 'partial' | 'none';
+const SEARCH_MATCHES = new Set<unknown>(['all', 'any', 'partial', 'none']);
 export const KNOLO_MCP_EVIDENCE_RECEIPT_VERSION =
   'knolo-mcp-evidence-receipt-v1';
 
@@ -735,6 +736,18 @@ export class KnoloOpenClawService {
           'Knolo receipt hit count does not match the result.'
         );
       }
+    }
+    if (!receiptQueryTextMatchesPlan(receipt)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt query text does not match its plan.'
+      );
+    }
+    if (!receiptMatchAgreesWithResult(receipt)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt match does not agree with its result.'
+      );
     }
     if (
       receipt.durationMs !== undefined &&
@@ -1627,6 +1640,35 @@ function searchMatch(
   const terms = plan.textQuery?.terms.length ?? 0;
   if (hitCount === 0 || terms === 0 || !plan.textQuery) return 'none';
   return plan.textQuery.mode;
+}
+
+// The record digest is not keyed, so it cannot bind the human-readable query
+// and match on its own. These are the same checks verifyKnoloReceiptBundleV1
+// in @knolo/core applies: every term the replayed plan searched for must come
+// from the query text, and match must be the value the replayed result
+// implies. Dropped words, stopwords and OR may be absent from the plan.
+function receiptQueryTextMatchesPlan(receipt: KnoloQueryReceiptV1): boolean {
+  const query: unknown = receipt.query;
+  const terms = receipt.queryResult.plan.textQuery?.terms;
+  if (typeof query !== 'string' || terms === undefined) return true;
+  const raw = foldQueryText(query);
+  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
+  return terms.every(
+    (term) => raw.includes(term.text) || unescaped.includes(term.text)
+  );
+}
+
+function foldQueryText(text: string): string {
+  return text.toLowerCase().replace(/\s+/gu, ' ');
+}
+
+function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
+  if (receipt.match === undefined) return true;
+  if (!SEARCH_MATCHES.has(receipt.match)) return false;
+  const { plan, hits } = receipt.queryResult;
+  if (plan.textQuery) return receipt.match === searchMatch(plan, hits.length);
+  if (receipt.hitCount === undefined) return true;
+  return (receipt.match === 'none') === (receipt.hitCount === 0);
 }
 
 function parseKnoloSearch(query: string): {
