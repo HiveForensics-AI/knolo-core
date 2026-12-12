@@ -6,7 +6,7 @@ workspace server with Node 24 or newer. From the repository root, run
 ```sh
 npm ci
 npm run build --workspace @knolo/core --workspace @knolo/mcp
-npm install --prefix examples/mcporter --no-save --no-package-lock --ignore-scripts mcporter@0.18.0
+npm ci --prefix examples/mcporter
 node examples/mcporter/smoke.mjs
 ```
 
@@ -14,7 +14,8 @@ The smoke uses a temporary directory and the existing
 [fixture builder](../google_adk_python/prepare-fixture.mjs). It checks a refund
 search, an empty search, and a replay of the first receipt. It prints the
 receipt ID and a verified answer pointer, then removes the fixture. After
-installation, it runs without a network connection, model, or API key.
+installation, it runs without a network connection, model, or API key. CI runs
+the same steps in the `mcporter-smoke` job.
 
 For an existing mount, set `KNOLO_MCP_CONFIG` to the absolute path of your
 Knolo config. Replace `support-policy` with your mount ID.
