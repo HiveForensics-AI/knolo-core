@@ -1,3 +1,7 @@
+import {
+  fetchWithValidatedRedirects,
+  isDisallowedRemoteHost,
+} from './url-safety.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, rename, unlink } from 'node:fs/promises';
@@ -11,29 +15,57 @@ export async function downloadBlobToTemp(url, {
   tempDir,
   expectedSize = 0,
   fetchImpl = globalThis.fetch,
+  validateUrl,
 } = {}) {
-  const blobUrl = new URL(url);
-  if (blobUrl.protocol !== 'https:') throw new Error('Blob URL must use HTTPS.');
+  const validateBlobUrl = (candidate, { isRedirect = false } = {}) => {
+    let parsed;
+    try {
+      parsed = candidate instanceof URL ? candidate : new URL(candidate);
+    } catch {
+      throw new Error(isRedirect ? 'Blob redirect URL is invalid.' : 'Blob URL is invalid.');
+    }
+    if (parsed.protocol !== 'https:') {
+      throw new Error(isRedirect ? 'Blob redirect must remain HTTPS.' : 'Blob URL must use HTTPS.');
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error(
+        isRedirect
+          ? 'Blob redirect URL must not include credentials.'
+          : 'Blob URL must not include credentials.'
+      );
+    }
+    if (isDisallowedRemoteHost(parsed.hostname)) {
+      throw new Error(
+        isRedirect
+          ? 'Blob redirect must not target a private or local host.'
+          : 'Blob URL must not target a private or local host.'
+      );
+    }
+    if (typeof validateUrl === 'function') {
+      validateUrl(parsed, { isRedirect });
+    }
+    return parsed;
+  };
+  const blobUrl = validateBlobUrl(url, { isRedirect: false });
   if (typeof fetchImpl !== 'function') throw new Error('This Node runtime does not provide fetch.');
   if (!Number.isSafeInteger(expectedSize) || expectedSize < 0) throw new Error('Manifest sizeBytes is invalid.');
   if (expectedSize > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds Hub’s 250 MB limit.');
 
-  let response;
-  try {
-    response = await fetchImpl(blobUrl, { method: 'GET', redirect: 'follow' });
-  } catch (error) {
-    throw new Error(`Could not download artifact from ${blobUrl.origin}.`, { cause: error });
-  }
+  const response = await fetchWithValidatedRedirects(blobUrl, {
+    fetchImpl,
+    method: 'GET',
+    validateUrl: validateBlobUrl,
+    onFetchError: (error, currentUrl) =>
+      new Error(`Could not download artifact from ${currentUrl.origin}.`, { cause: error }),
+    missingLocationMessage: 'Blob redirect is missing a Location header.',
+    tooManyRedirectsMessage: 'Blob download exceeded maximum redirects.',
+  });
 
   let contentLength;
   try {
     if (!response.ok) {
       const detail = await safeResponseText(response);
       throw new Error(`Artifact download failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`);
-    }
-    if (response.url) {
-      const finalUrl = new URL(response.url);
-      if (finalUrl.protocol !== 'https:') throw new Error('Blob redirect must remain HTTPS.');
     }
 
     contentLength = readContentLength(response);

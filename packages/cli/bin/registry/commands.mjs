@@ -8,7 +8,6 @@ import {
   unlink,
 } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { isIP } from 'node:net';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -41,17 +40,13 @@ import {
   saveCredentials,
   validateToken,
 } from './credentials.mjs';
+import {
+  isLocalOnlyHostname,
+  isPrivateOrLocalIp,
+  sanitizeBlobPutHeaders,
+} from './url-safety.mjs';
 
 const PACK_SHA256_PATTERN = /^[0-9a-f]{64}$/;
-const LOCAL_ONLY_HOSTNAMES = new Set([
-  'localhost',
-  'localhost.localdomain',
-  'ip6-localhost',
-  'ip6-loopback',
-  'broadcasthost',
-  'local',
-  'internal',
-]);
 
 export async function runHubSearch(
   args,
@@ -200,6 +195,15 @@ export async function runHubAdd(
     tempDir,
     expectedSize: manifest.sizeBytes,
     fetchImpl,
+    ...(manifest.visibility === 'private'
+      ? {
+          validateUrl: (candidate) =>
+            assertSignedDownloadUrl(
+              candidate.toString(),
+              typeof rawBody?.url === 'string' ? rawBody.url : ''
+            ),
+        }
+      : {}),
   });
   const stagedFiles = [];
   try {
@@ -406,16 +410,15 @@ export async function runHubPublish(
       flags.private ? assertPrivatePackBlobUrl : assertPublicPackBlobUrl
     )(upload.url, 'reused artifact').toString();
   } else {
-    assertGrantPutUrl(upload.putUrl, 'upload grant', {
-      allowPrivate: Boolean(flags.private),
-    });
+    const validateGrantUrl = (candidate) =>
+      assertGrantPutUrl(candidate.toString(), 'upload grant', {
+        allowPrivate: Boolean(flags.private),
+      });
+    validateGrantUrl(upload.putUrl);
     const uploaded = await putBytes(upload.putUrl, bytes, {
       fetchImpl,
-      headers: {
-        'content-type': 'application/octet-stream',
-        ...(upload.putHeaders || {}),
-        'content-length': String(bytes.length),
-      },
+      headers: sanitizeBlobPutHeaders(upload.putHeaders, bytes.length),
+      validateUrl: validateGrantUrl,
     });
     if (uploaded.pathname !== undefined && uploaded.pathname !== pathname) {
       throw new Error(
@@ -887,6 +890,9 @@ function assertGrantPutUrl(value, label, { allowPrivate = false } = {}) {
   }
   if (url.protocol !== 'https:')
     throw new Error(`Hub ${label} URL must use HTTPS.`);
+  if (url.username || url.password) {
+    throw new Error(`Hub ${label} URL must not include credentials.`);
+  }
   const hostname = url.hostname.toLowerCase();
   if (
     (!allowPrivate &&
@@ -913,6 +919,9 @@ function assertSignedDownloadUrl(value, storedUrl) {
   }
   if (url.protocol !== 'https:')
     throw new Error('Hub signed download URL must use HTTPS.');
+  if (url.username || url.password) {
+    throw new Error('Hub signed download URL must not include credentials.');
+  }
   const hostname = url.hostname.toLowerCase();
   if (isPrivateOrLocalIp(hostname) || isLocalOnlyHostname(hostname)) {
     throw new Error('Hub signed download URL must not be local.');
@@ -964,6 +973,9 @@ function assertPublicBlobUrl(value, label) {
   const hostname = url.hostname.toLowerCase();
   if (url.protocol !== 'https:')
     throw new Error(`Hub ${label} URL must use HTTPS.`);
+  if (url.username || url.password) {
+    throw new Error(`Hub ${label} URL must not include credentials.`);
+  }
   if (
     hostname.includes('.private.') ||
     hostname.startsWith('private.') ||
@@ -1004,6 +1016,9 @@ function assertPrivatePackBlobUrl(value, label) {
   }
   if (url.protocol !== 'https:')
     throw new Error(`Hub ${label} URL must use HTTPS.`);
+  if (url.username || url.password) {
+    throw new Error(`Hub ${label} URL must not include credentials.`);
+  }
   const hostname = url.hostname.toLowerCase();
   if (isPrivateOrLocalIp(hostname) || isLocalOnlyHostname(hostname)) {
     throw new Error(
@@ -1019,103 +1034,6 @@ function assertPrivatePackBlobUrl(value, label) {
     throw new Error(`Hub ${label} URL must be a private Vercel Blob pack URL.`);
   }
   return url;
-}
-
-function isLocalOnlyHostname(hostname) {
-  const normalized = hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  return (
-    LOCAL_ONLY_HOSTNAMES.has(normalized) ||
-    normalized.endsWith('.localhost') ||
-    normalized.endsWith('.local') ||
-    normalized.endsWith('.internal') ||
-    normalized.endsWith('.home.arpa')
-  );
-}
-
-function isPrivateOrLocalIp(hostname) {
-  const normalized = hostname.replace(/^\[|\]$/g, '');
-  const version = isIP(normalized);
-  if (version === 4) return isPrivateIpv4(normalized);
-  if (version !== 6) return false;
-
-  const words = parseIpv6Words(normalized);
-  if (!words) return false;
-  const first = words[0];
-  const allZero = words.every((word) => word === 0);
-  const loopback =
-    words.slice(0, 7).every((word) => word === 0) && words[7] === 1;
-  const uniqueLocal = (first & 0xfe00) === 0xfc00;
-  const linkLocal = (first & 0xffc0) === 0xfe80;
-  const mappedIpv4 =
-    words.slice(0, 5).every((word) => word === 0) && words[5] === 0xffff;
-  const mappedAddress = mappedIpv4
-    ? `${words[6] >> 8}.${words[6] & 0xff}.${words[7] >> 8}.${words[7] & 0xff}`
-    : undefined;
-  return (
-    allZero ||
-    loopback ||
-    uniqueLocal ||
-    linkLocal ||
-    (mappedAddress ? isPrivateIpv4(mappedAddress) : false)
-  );
-}
-
-function isPrivateIpv4(value) {
-  const octets = value.split('.').map(Number);
-  if (
-    octets.length !== 4 ||
-    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
-  )
-    return false;
-  const [first, second] = octets;
-  return (
-    first === 0 ||
-    first === 10 ||
-    first === 127 ||
-    (first === 100 && second >= 64 && second <= 127) ||
-    (first === 169 && second === 254) ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && (second === 0 || second === 168)) ||
-    (first === 198 && (second === 18 || second === 19)) ||
-    first >= 224
-  );
-}
-
-function parseIpv6Words(value) {
-  const sections = value.toLowerCase().split('::');
-  if (sections.length > 2) return undefined;
-  const left = parseIpv6Section(sections[0]);
-  const right = sections.length === 2 ? parseIpv6Section(sections[1]) : [];
-  if (!left || !right) return undefined;
-  const zeroCount = sections.length === 2 ? 8 - left.length - right.length : 0;
-  if (
-    zeroCount < (sections.length === 2 ? 1 : 0) ||
-    left.length + right.length + zeroCount !== 8
-  )
-    return undefined;
-  return [...left, ...new Array(zeroCount).fill(0), ...right];
-}
-
-function parseIpv6Section(section) {
-  if (!section) return [];
-  const words = [];
-  for (const part of section.split(':')) {
-    if (part.includes('.')) {
-      const octets = part.split('.').map(Number);
-      if (
-        octets.length !== 4 ||
-        octets.some(
-          (octet) => !Number.isInteger(octet) || octet < 0 || octet > 255
-        )
-      )
-        return undefined;
-      words.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
-    } else {
-      if (!/^[0-9a-f]{1,4}$/.test(part)) return undefined;
-      words.push(Number.parseInt(part, 16));
-    }
-  }
-  return words;
 }
 
 function extractId(body, keys) {
