@@ -1,0 +1,54 @@
+{
+  "nodes": [
+    {
+      "id": "customMCP_0",
+      "type": "customNode",
+      "position": { "x": 160, "y": 120 },
+      "data": {
+        "id": "customMCP_0",
+        "label": "Custom MCP (Knolo)",
+        "name": "customMCP",
+        "type": "CustomMCP",
+        "category": "Tools (MCP)",
+        "inputs": {
+          "mcpServerConfig": {
+            "command": "npx",
+            "args": [
+              "-y",
+              "@knolo/mcp@0.2.4",
+              "--config",
+              "/absolute/knolo-mcp.json"
+            ]
+          },
+          "mcpActions": []
+        }
+      }
+    },
+    {
+      "id": "toolAgent_0",
+      "type": "customNode",
+      "position": { "x": 520, "y": 120 },
+      "data": {
+        "id": "toolAgent_0",
+        "label": "Tool Agent",
+        "name": "toolAgent",
+        "type": "AgentExecutor",
+        "category": "Agents",
+        "inputs": {
+          "tools": ["{{customMCP_0.data.instance}}"],
+          "model": "",
+          "systemMessage": "Answer from knolo_search results. Include the receipt id and stateRoot. A receipt checks integrity and does not mean a claim is proven."
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "customMCP_0",
+      "sourceHandle": "customMCP_0-output-customMCP-Tool",
+      "target": "toolAgent_0",
+      "targetHandle": "toolAgent_0-input-tools-Tool",
+      "id": "customMCP_0-toolAgent_0"
+    }
+  ]
+}
