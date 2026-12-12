@@ -1757,6 +1757,53 @@ test('knolo_search uses whole words, stopwords, OR, phrases, and partial match',
   }
 });
 
+test('knolo_search ignores sentence punctuation around unquoted terms', async () => {
+  const { config } = await fixture({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('post the ledger entry'),
+        meta: { path: 'skills/ledger.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('use node.js and c++ here'),
+        meta: { path: 'notes/stack.md' },
+      },
+    ],
+  });
+  const { client, service } = await connected(config);
+  try {
+    const single = await call(client, 'knolo_search', { query: 'ledger?' });
+    assert.equal(single.structuredContent.hits.length, 1);
+    assert.match(single.structuredContent.hits[0].excerpt, /ledger entry/);
+    assert.equal(single.structuredContent.receipts[0].match, 'all');
+
+    const question = await call(client, 'knolo_search', {
+      query: 'how do I post to the ledger?',
+    });
+    assert.equal(question.structuredContent.hits.length, 1);
+    assert.equal(question.structuredContent.receipts[0].match, 'all');
+    await service.verifyReceipt(
+      question.structuredContent.receipts[0].receiptId
+    );
+
+    const wrapped = await call(client, 'knolo_search', {
+      query: '(ledger), entry.',
+    });
+    assert.equal(wrapped.structuredContent.receipts[0].match, 'all');
+
+    const inner = await call(client, 'knolo_search', {
+      query: 'node.js, c++?',
+    });
+    assert.equal(inner.structuredContent.hits.length, 1);
+    assert.match(inner.structuredContent.hits[0].excerpt, /node\.js and c\+\+/);
+    assert.equal(inner.structuredContent.receipts[0].match, 'all');
+  } finally {
+    await client.close();
+  }
+});
+
 test('receipts record hit count, duration, and the startup caller', async () => {
   const { config, root } = await fixture();
   const { client, service } = await connected(config);
