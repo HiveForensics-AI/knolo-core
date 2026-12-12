@@ -71,7 +71,11 @@ test('KIP-0028 exchange verification fails closed when expectedKeyringRoot is se
   const pinnedKeyring = {
     keyringRoot: KEYRING_ROOT,
     keys: [
-      { principal: 'agent-a', keyId: 'agent-a-1', publicKey: fx.senderPublicKey },
+      {
+        principal: 'agent-a',
+        keyId: 'agent-a-1',
+        publicKey: fx.senderPublicKey,
+      },
       {
         principal: 'agent-b',
         keyId: 'agent-b-1',
@@ -122,7 +126,7 @@ test('KIP-0028 exchange verification fails closed when expectedKeyringRoot is se
   );
 
   // Unpinned offer verifies against an unpinned keyring, but must fail closed
-  // when the verifier pins keyringRoot.
+  // when the verifier pins keyringRoot (or passes a non-undefined keyringRoot).
   await verifyKnowledgeExchangeOfferWithEd25519(
     unpinnedOffer,
     unpinnedKeyring,
@@ -135,6 +139,28 @@ test('KIP-0028 exchange verification fails closed when expectedKeyringRoot is se
       verifyKnowledgeExchangeOfferWithEd25519(
         unpinnedOffer,
         pinnedKeyring,
+        150,
+        webcrypto,
+        'agent-b'
+      ),
+    /offer keyring root mismatch/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeExchangeOfferWithEd25519(
+        unpinnedOffer,
+        { keyringRoot: null, keys: pinnedKeyring.keys },
+        150,
+        webcrypto,
+        'agent-b'
+      ),
+    /offer keyring root mismatch/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeExchangeOfferWithEd25519(
+        pinnedOffer,
+        unpinnedKeyring,
         150,
         webcrypto,
         'agent-b'
@@ -277,26 +303,120 @@ test('KIP-0028 Ed25519 exchange verifier rejects malformed key timestamps, inver
     'agent-b'
   );
 
-  const malformedKeyEntries = [
-    { revokedAt: Number.NaN },
-    { revokedAt: Number.POSITIVE_INFINITY },
-    { revokedAt: -1 },
-    { revokedAt: 200.5 },
-    { notBefore: Number.NaN },
-    { notBefore: Number.NEGATIVE_INFINITY },
-    { notBefore: -1 },
-    { notBefore: 50.5 },
-    { notAfter: Number.NaN },
-    { notAfter: Number.POSITIVE_INFINITY },
-    { notAfter: -1 },
-    { notAfter: 250.5 },
-    { notBefore: 200, notAfter: 200 },
-    { notBefore: 250, notAfter: 200 },
-    { revokedAt: '999999' },
-    { notAfter: '999999' },
+  const malformedKeyCases = [
+    {
+      label: 'revokedAt=NaN',
+      overrides: { revokedAt: Number.NaN },
+      expected: /keyring revokedAt is malformed/,
+    },
+    {
+      label: 'revokedAt=Infinity',
+      overrides: { revokedAt: Number.POSITIVE_INFINITY },
+      expected: /keyring revokedAt is malformed/,
+    },
+    {
+      label: 'revokedAt=-1',
+      overrides: { revokedAt: -1 },
+      expected: /keyring revokedAt is malformed/,
+    },
+    {
+      label: 'revokedAt=200.5',
+      overrides: { revokedAt: 200.5 },
+      expected: /keyring revokedAt is malformed/,
+    },
+    {
+      label: 'revokedAt=MAX_SAFE_INTEGER+1',
+      overrides: { revokedAt: Number.MAX_SAFE_INTEGER + 1 },
+      expected: /keyring revokedAt is malformed/,
+    },
+    {
+      label: 'revokedAt=string',
+      overrides: { revokedAt: '999999' },
+      expected: /keyring revokedAt is malformed/,
+    },
+    {
+      label: 'revokedAt=null',
+      overrides: { revokedAt: null },
+      expected: /keyring revokedAt is malformed/,
+    },
+    {
+      label: 'revokedAt=bigint',
+      overrides: { revokedAt: 200n },
+      expected: /keyring revokedAt is malformed/,
+    },
+    {
+      label: 'notBefore=NaN',
+      overrides: { notBefore: Number.NaN },
+      expected: /keyring notBefore is malformed/,
+    },
+    {
+      label: 'notBefore=-Infinity',
+      overrides: { notBefore: Number.NEGATIVE_INFINITY },
+      expected: /keyring notBefore is malformed/,
+    },
+    {
+      label: 'notBefore=-1',
+      overrides: { notBefore: -1 },
+      expected: /keyring notBefore is malformed/,
+    },
+    {
+      label: 'notBefore=50.5',
+      overrides: { notBefore: 50.5 },
+      expected: /keyring notBefore is malformed/,
+    },
+    {
+      label: 'notBefore=null',
+      overrides: { notBefore: null },
+      expected: /keyring notBefore is malformed/,
+    },
+    {
+      label: 'notBefore=bigint',
+      overrides: { notBefore: 0n },
+      expected: /keyring notBefore is malformed/,
+    },
+    {
+      label: 'notAfter=NaN',
+      overrides: { notAfter: Number.NaN },
+      expected: /keyring notAfter is malformed/,
+    },
+    {
+      label: 'notAfter=Infinity',
+      overrides: { notAfter: Number.POSITIVE_INFINITY },
+      expected: /keyring notAfter is malformed/,
+    },
+    {
+      label: 'notAfter=-1',
+      overrides: { notAfter: -1 },
+      expected: /keyring notAfter is malformed/,
+    },
+    {
+      label: 'notAfter=250.5',
+      overrides: { notAfter: 250.5 },
+      expected: /keyring notAfter is malformed/,
+    },
+    {
+      label: 'notAfter=string',
+      overrides: { notAfter: '999999' },
+      expected: /keyring notAfter is malformed/,
+    },
+    {
+      label: 'notAfter=null',
+      overrides: { notAfter: null },
+      expected: /keyring notAfter is malformed/,
+    },
+    {
+      label: 'notBefore===notAfter',
+      overrides: { notBefore: 200, notAfter: 200 },
+      expected: /notBefore must be before notAfter/,
+    },
+    {
+      label: 'notBefore>notAfter',
+      overrides: { notBefore: 250, notAfter: 200 },
+      expected: /notBefore must be before notAfter/,
+    },
   ];
 
-  for (const overrides of malformedKeyEntries) {
+  for (const { label, overrides, expected } of malformedKeyCases) {
     const badKeyring = {
       keyringRoot: KEYRING_ROOT,
       keys: [
@@ -320,38 +440,73 @@ test('KIP-0028 Ed25519 exchange verifier rejects malformed key timestamps, inver
           webcrypto,
           'agent-b'
         ),
-      /keyring|validity window|malformed/i,
-      `expected rejection for key overrides ${JSON.stringify(overrides)}`
+      expected,
+      `expected exact rejection for ${label}`
     );
     assert.equal(cache.size, 0);
   }
 
-  // A duplicate (principal, keyId) with a malformed sibling key must remain
-  // ambiguous and fail closed rather than resolving the remaining entry.
-  const duplicateKeyring = {
+  // A duplicate (principal, keyId) with a malformed or revoked sibling key must
+  // remain ambiguous and fail closed rather than resolving the remaining entry.
+  for (const sibling of [
+    {
+      principal: 'agent-a',
+      keyId: 'agent-a-1',
+      publicKey: new Uint8Array(16),
+    },
+    {
+      principal: 'agent-a',
+      keyId: 'agent-a-1',
+      publicKey: fx.senderPublicKey,
+      revokedAt: 100,
+    },
+  ]) {
+    const duplicateKeyring = {
+      keyringRoot: KEYRING_ROOT,
+      keys: [
+        {
+          principal: 'agent-a',
+          keyId: 'agent-a-1',
+          publicKey: fx.senderPublicKey,
+        },
+        sibling,
+      ],
+    };
+    await assert.rejects(
+      () =>
+        verifyKnowledgeExchangeOfferWithEd25519(
+          offer,
+          duplicateKeyring,
+          150,
+          webcrypto,
+          'agent-b'
+        ),
+      /signature verification failed/
+    );
+  }
+
+  // An unrelated principal's malformed entry sharing the same keyId must not
+  // break verification for the targeted principal.
+  const otherPrincipalKeyring = {
     keyringRoot: KEYRING_ROOT,
     keys: [
+      {
+        principal: 'agent-b',
+        keyId: 'agent-a-1',
+        publicKey: null,
+      },
       {
         principal: 'agent-a',
         keyId: 'agent-a-1',
         publicKey: fx.senderPublicKey,
       },
-      {
-        principal: 'agent-a',
-        keyId: 'agent-a-1',
-        publicKey: new Uint8Array(16),
-      },
     ],
   };
-  await assert.rejects(
-    () =>
-      verifyKnowledgeExchangeOfferWithEd25519(
-        offer,
-        duplicateKeyring,
-        150,
-        webcrypto,
-        'agent-b'
-      ),
-    /signature verification failed/
+  await verifyKnowledgeExchangeOfferWithEd25519(
+    offer,
+    otherPrincipalKeyring,
+    150,
+    webcrypto,
+    'agent-b'
   );
 });
