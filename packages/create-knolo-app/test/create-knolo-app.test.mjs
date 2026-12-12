@@ -52,7 +52,11 @@ function npmPack(workdir, destination) {
     );
     throw error;
   }
-  const [result] = JSON.parse(out);
+  // npm 12 keys pack results by package name; earlier releases emit an array.
+  const parsed = JSON.parse(out);
+  const results = Array.isArray(parsed) ? parsed : Object.values(parsed);
+  assert.equal(results.length, 1, 'expected exactly one packed package');
+  const [result] = results;
   return path.join(destination, result.filename);
 }
 
