@@ -2460,6 +2460,43 @@ test('migrate converts an ICP-compatible legacy pack to v4', () => {
   assert.equal(verified.format, 'v4');
 });
 
+for (const version of ['v4', 'v5']) {
+  test(`${version} query snippets preserve Unicode at the length limit`, async (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-snippet-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const core = await import(
+      pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+    );
+    const pack = path.join(cwd, 'knowledge.knolo');
+    const question =
+      version === 'v5' ? 'FROM chunk SEARCH "billing" LIMIT 1' : 'billing';
+    const args = ['query', question, '--pack', pack];
+
+    for (const length of [198, 199, 200]) {
+      const prefix = 'billing '.padEnd(length, 'x');
+      const text = prefix.replace(' ', '   ') + '📚 end';
+      const bytes =
+        version === 'v5'
+          ? core.createKnowledgeImageV5({
+              objects: [
+                {
+                  kind: 'chunk',
+                  bytes: new TextEncoder().encode(text),
+                  meta: { source: 'notes.md' },
+                },
+              ],
+            }).bytes
+          : await core.buildPack([{ id: 'notes.md', text }]);
+      writeFileSync(pack, bytes);
+      const expected = length === 198 ? prefix + '📚' : prefix;
+      const { hits } = JSON.parse(runCli([...args, '--json'], cwd));
+      assert.equal(hits[0].snippet, expected);
+      const output = runCli(args, cwd);
+      assert.equal(output.trimEnd().split('snippet: ').at(-1), expected);
+    }
+  });
+}
+
 test('query returns hit from sample doc', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-'));
   runCli(['init'], cwd);
