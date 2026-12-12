@@ -124,7 +124,7 @@ export async function verifyKnowledgeKeyRotationWithEd25519(
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    const match = keyring.keys.filter((key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId && key.publicKey.length === 32);
+    const match = keyring.keys.filter((key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId && key.publicKey.length === 32 && (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter) && (key.revokedAt === undefined || now < key.revokedAt));
     return match.length === 1 ? match[0].publicKey : undefined;
   };
   const verifySignature = async (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> => {
@@ -149,7 +149,7 @@ export async function applyKnowledgeKeyRotationWithEd25519(
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    const match = keyring.keys.filter((key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId && key.publicKey.length === 32);
+    const match = keyring.keys.filter((key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId && key.publicKey.length === 32 && (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter) && (key.revokedAt === undefined || now < key.revokedAt));
     return match.length === 1 ? match[0].publicKey : undefined;
   };
   const verifySignature = async (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> => {
