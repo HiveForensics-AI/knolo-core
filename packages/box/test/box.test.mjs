@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import {
@@ -1044,6 +1045,58 @@ test('private-only images omit the shared config', async () => {
   }
 });
 
+test('strict verification survives a locale change but still detects source edits', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const output = path.join(home, 'out');
+  const configPath = path.join(home, 'box.json');
+  await mkdir(docs);
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      grokHome: home,
+      output,
+      scopes: { files: { roots: [docs] } },
+    })
+  );
+  // Czech collates "ch" after "g". Check the byte order explicitly as well,
+  // since some Node builds ignore the locale environment variables.
+  const expected = createHash('sha256');
+  for (const name of ['README.md', 'changelog.md', 'guide.md']) {
+    const text = `Contents of ${name}\n`;
+    await writeFile(path.join(docs, name), text);
+    expected.update(`docs/${name}\0${text}\0`);
+  }
+  function run(locale, ...args) {
+    return spawnSync(
+      process.execPath,
+      [binPath, ...args, '--config', configPath],
+      {
+        env: { ...process.env, LC_ALL: locale, LANG: locale },
+        encoding: 'utf8',
+      }
+    );
+  }
+  const build = run('en_US.UTF-8', 'build');
+  assert.equal(build.status, 0, build.stderr);
+  const verify = () => run('cs_CZ.UTF-8', 'verify', '--strict');
+  const fresh = verify();
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.equal(JSON.parse(fresh.stdout).scopes[0].stale, false);
+  const pins = JSON.parse(
+    await readFile(path.join(output, 'pins.json'), 'utf8')
+  );
+  assert.equal(pins.scopes.files.sourceDigest, expected.digest('hex'));
+
+  await writeFile(path.join(docs, 'guide.md'), 'Revised guide\n');
+  const changed = verify();
+  assert.equal(changed.status, 1, changed.stderr);
+  const [scope] = JSON.parse(changed.stdout).scopes;
+  assert.equal(scope.pinMatches, true);
+  assert.equal(scope.stale, true);
+});
+
 test('session and turn caps stay inside the exported limits', () => {
   assert.equal(SESSION_COUNT_CAP, 2000);
   assert.equal(turnTooLarge('a'.repeat(8192)), false);
@@ -1098,6 +1151,21 @@ test('equal instants use the path tie-breaker despite different timestamp spelli
     selectNewestSessions(sessions).map((s) => s.path),
     ['a', 'b', 'z']
   );
+});
+
+test('session caps use UTF-8 order for tied instants and legacy labels', () => {
+  const tied = [
+    { path: 'apple', updatedAt: '2026-12-11T00:00:00Z' },
+    { path: 'Zebra', updatedAt: '2026-12-11T07:00:00+07:00' },
+  ];
+  const legacy = [
+    { path: 'one', updatedAt: 'Zebra' },
+    { path: 'two', updatedAt: 'apple' },
+  ];
+  for (const rows of [tied, legacy]) {
+    assert.deepEqual(selectNewestSessions(rows, 1), [rows[1]]);
+    assert.deepEqual(selectNewestSessions([...rows].reverse(), 1), [rows[1]]);
+  }
 });
 
 test('fractional seconds sort chronologically at the session cap boundary', () => {
