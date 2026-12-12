@@ -14,6 +14,7 @@ import {
 import type { KarVerification } from './verify.js';
 import { verifyKar } from './verify.js';
 import { canonicalize } from './canonicalize.js';
+import { isPlainObject, isStrictJsonValue } from './validate.js';
 import type { KarImageInput } from './v5.js';
 
 /**
@@ -174,14 +175,25 @@ export function verifyKarDossier(input: {
     const reason = error instanceof Error ? error.message : 'Dossier recomputation failed.';
     return { ok: false, code, reason };
   }
+  if (!isPlainObject(input.manifest) || !isStrictJsonValue(input.manifest)) {
+    return { ok: false, code: 'KAR_RESULT_INVALID', reason: 'dossier manifest is not valid JSON', status: actual.status };
+  }
   if (canonicalize(input.manifest) !== canonicalize(actual.manifest)) {
     return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier manifest mismatch', status: actual.status };
+  }
+  if (!isPlainObject(input.certificate) || !isStrictJsonValue(input.certificate)) {
+    return { ok: false, code: 'KAR_RESULT_INVALID', reason: 'dossier certificate is not valid JSON', status: actual.status };
   }
   if (canonicalize(input.certificate) !== canonicalize(actual.certificate)) {
     return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier certificate mismatch', status: actual.status };
   }
-  if (input.evaluation !== undefined && canonicalize(input.evaluation) !== canonicalize(actual.evaluation)) {
-    return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier result mismatch', status: actual.status };
+  if (input.evaluation !== undefined) {
+    if (!isPlainObject(input.evaluation) || !isStrictJsonValue(input.evaluation)) {
+      return { ok: false, code: 'KAR_RESULT_INVALID', reason: 'dossier evaluation is not valid JSON', status: actual.status };
+    }
+    if (canonicalize(input.evaluation) !== canonicalize(actual.evaluation)) {
+      return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier result mismatch', status: actual.status };
+    }
   }
   if (input.evidenceMarkdown !== undefined && input.evidenceMarkdown !== renderKarDossier(actual)) {
     return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier rendering mismatch', status: actual.status };
