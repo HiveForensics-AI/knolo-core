@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -445,4 +446,140 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   );
   assert.equal(eql.hits[0].objectId, earlier.id);
   verifyKnowledgeQueryResultV5(image, eql);
+});
+
+test('V5 EQL resolves mixed-case meta keys across WHERE, JOIN, ORDER BY, and query indexes', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('v4 migration metadata'),
+        meta: { sourceVersion: 4, docType: 'Migration', parentId: 'root-1' },
+      },
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('v3 migration metadata'),
+        meta: { sourceVersion: 3, docType: 'Archive', parentId: 'root-2' },
+      },
+      {
+        kind: 'source',
+        bytes: new TextEncoder().encode('root document'),
+        meta: { docId: 'root-1' },
+      },
+    ],
+  });
+  const index = createKnowledgeQueryIndexV5(image);
+
+  const filtered = queryKnowledgeImageV5(
+    image,
+    'FROM metadata WHERE meta.sourceVersion = 4 AND meta.docType = "migration" LIMIT 10'
+  );
+  assert.equal(filtered.hits.length, 1);
+  verifyKnowledgeQueryResultV5(image, filtered);
+
+  const byDocType = queryKnowledgeImageV5(
+    image,
+    'FROM metadata WHERE meta.docType = "migration" LIMIT 10'
+  );
+  const indexed = queryKnowledgeImageV5(
+    image,
+    'FROM metadata WHERE meta.docType = "migration" LIMIT 10',
+    index
+  );
+  assert.equal(byDocType.hits.length, 1);
+  assert.deepEqual(indexed, byDocType);
+  verifyKnowledgeQueryResultV5(image, indexed);
+
+  const joined = queryKnowledgeImageV5(
+    image,
+    'FROM metadata JOIN source ON meta.parentId = meta.docId LIMIT 10'
+  );
+  assert.equal(joined.hits.length, 1);
+  assert.equal(joined.hits[0].joinedObjectIds?.length, 1);
+  verifyKnowledgeQueryResultV5(image, joined);
+
+  const ordered = queryKnowledgeImageV5(
+    image,
+    'FROM metadata ORDER BY meta.sourceVersion ASC LIMIT 10'
+  );
+  assert.equal(ordered.hits.length, 2);
+  const firstMeta = image.objects.find(
+    (object) => object.id === ordered.hits[0].objectId
+  );
+  const secondMeta = image.objects.find(
+    (object) => object.id === ordered.hits[1].objectId
+  );
+  assert.equal(firstMeta.meta.sourceVersion, 3n);
+  assert.equal(secondMeta.meta.sourceVersion, 4n);
+  verifyKnowledgeQueryResultV5(image, ordered);
+});
+
+test('V5 EQL meta lookup prefers exact lowercase key and falls back deterministically by UTF-8 key order', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('exact wins'),
+        meta: { DocType: 'upper', doctype: 'exact' },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('utf8 tie break'),
+        meta: { docType: 'camel', DocType: 'pascal' },
+      },
+    ],
+  });
+  const exactHit = queryKnowledgeImageV5(
+    image,
+    'FROM chunk WHERE meta.docType = "exact" LIMIT 10'
+  );
+  assert.equal(exactHit.hits.length, 1);
+  const pascalHit = queryKnowledgeImageV5(
+    image,
+    'FROM chunk WHERE meta.docType = "pascal" LIMIT 10'
+  );
+  assert.equal(pascalHit.hits.length, 1);
+  const camelMiss = queryKnowledgeImageV5(
+    image,
+    'FROM chunk WHERE meta.docType = "camel" LIMIT 10'
+  );
+  assert.equal(camelMiss.hits.length, 0);
+});
+
+test('V5 EQL ORDER BY orders mixed scalar types by deterministic UTF-8 key order', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('string rank'),
+        meta: { rank: 'alpha' },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('number rank'),
+        meta: { rank: 7 },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('boolean rank'),
+        meta: { rank: true },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('null rank'),
+        meta: { rank: null },
+      },
+    ],
+  });
+  const ordered = queryKnowledgeImageV5(
+    image,
+    'FROM chunk ORDER BY meta.rank ASC LIMIT 10'
+  );
+  const ranks = ordered.hits.map(
+    (hit) =>
+      image.objects.find((object) => object.id === hit.objectId).meta.rank
+  );
+  // UTF-8 order of scalar keys: "boolean:true" < "null:" < "number:7" < "string:alpha"
+  assert.deepEqual(ranks, [true, null, 7n, 'alpha']);
+  verifyKnowledgeQueryResultV5(image, ordered);
 });
