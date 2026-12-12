@@ -14,10 +14,81 @@ import {
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
+
+for (const phase of ['open', 'write']) {
+  test(`artifact ${phase} failure rejects and cancels a stalled input`, () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), 'knolo-artifact-output-'));
+    const script = `
+      import fs from 'node:fs';
+      import { Writable } from 'node:stream';
+      import { syncBuiltinESMExports } from 'node:module';
+      const [tempDir, moduleUrl, phase] = process.argv.slice(1);
+      const failure = Object.assign(new Error('synthetic disk failure'), { code: 'ENOSPC' });
+      const nativeCreate = fs.createWriteStream;
+      fs.createWriteStream = (target, options) => {
+        if (phase === 'write') {
+          const output = nativeCreate(target, options);
+          const nativeWrite = output._write;
+          output._write = function(chunk, encoding, done) {
+            nativeWrite.call(this, chunk, encoding, error => {
+              setImmediate(() => done(error || failure));
+            });
+          };
+          return output;
+        }
+        const output = new Writable({
+          write(chunk, encoding, done) { setImmediate(() => done(failure)); }
+        });
+        if (phase === 'open') queueMicrotask(() => output.destroy(failure));
+        return output;
+      };
+      syncBuiltinESMExports();
+      const { downloadBlobToTemp } = await import(moduleUrl);
+      let cancelled = false;
+      const body = new ReadableStream({
+        start(controller) {
+          if (phase === 'write') controller.enqueue(new Uint8Array([42]));
+        },
+        cancel() { cancelled = true; }
+      });
+      try {
+        await downloadBlobToTemp('https://artifact.invalid/pack', {
+          tempDir, fetchImpl: async () => new Response(body)
+        });
+        process.exitCode = 2;
+      } catch (error) {
+        console.log(JSON.stringify({ code: error.code, cancelled }));
+      }
+    `;
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          script,
+          tempDir,
+          pathToFileURL(path.resolve('bin/registry/artifacts.mjs')).href,
+          phase,
+        ],
+        { encoding: 'utf8', timeout: 5000 }
+      );
+      assert.equal(result.error, undefined);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        code: 'ENOSPC',
+        cancelled: true,
+      });
+      assert.deepEqual(readdirSync(tempDir), []);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
 const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );
