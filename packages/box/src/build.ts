@@ -264,15 +264,30 @@ export async function verifyBox(
         .join(', ')}.`,
     };
   }
-  const stale = scopes.filter((scope) => scope.stale);
-  if (strict && stale.length > 0) {
+  if (!strict) return { ok: true, strict, scopes };
+  // A scope with no image is still stale once it gains text, the same way
+  // changedScopes (watch, ensure-fresh) decides to rebuild it.
+  const stale: BoxScopeName[] = [];
+  for (const name of SCOPE_NAMES) {
+    const pinned = scopes.find((scope) => scope.id === name);
+    if (pinned) {
+      if (pinned.stale) stale.push(name);
+      continue;
+    }
+    const digest = await readScopeDigest(
+      config,
+      name,
+      undefined,
+      pins.emptyDigests?.[name]
+    );
+    if (digest.blocked || digest.stale) stale.push(name);
+  }
+  if (stale.length > 0) {
     return {
       ok: false,
       strict,
       scopes,
-      reason: `Sources changed since the last build: ${stale
-        .map((scope) => scope.id)
-        .join(', ')}.`,
+      reason: `Sources changed since the last build: ${stale.join(', ')}.`,
     };
   }
   return { ok: true, strict, scopes };
