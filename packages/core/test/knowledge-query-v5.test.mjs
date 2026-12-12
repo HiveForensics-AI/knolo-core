@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -258,6 +259,89 @@ test('V5 EQL equality joins return stable joined identities', () => {
     image.objects.find((object) => object.kind === 'metadata').id,
   ]);
   assert.match(joined.resultRoot, /^sha256-[0-9a-f]{64}$/);
+});
+
+test('V5 joins qualify sources before LIMIT and union matches from the whole image', () => {
+  const row = (kind, label, meta) => ({
+    kind,
+    bytes: new TextEncoder().encode(label),
+    meta,
+  });
+  const source = (rank, zone) =>
+    row('source', String(rank), { ref: 'north', rank, zone, keep: true });
+  const image = createKnowledgeImageV5({
+    objects: [
+      source(4, 'missing'),
+      source(3, 'west'),
+      source(2, 'west'),
+      source(1, 'west'),
+      row('metadata', 'both', { key: ' North ', area: 'west' }),
+      row('metadata', 'first', { key: 'north' }),
+      row('chunk', 'second', { area: 'west' }),
+      row('chunk', 'wrong kind', { key: 'north' }),
+    ],
+  });
+  const expression =
+    'FROM source JOIN metadata ON meta.ref = meta.key ' +
+    'JOIN * ON meta.zone = meta.area WHERE meta.keep = true ' +
+    'ORDER BY meta.rank DESC LIMIT 2';
+  const result = queryKnowledgeImageV5(image, expression);
+  const index = createKnowledgeQueryIndexV5(image);
+  assert.deepEqual(queryKnowledgeImageV5(image, expression, index), result);
+  const ids = image.objects
+    .filter((o) => o.kind === 'metadata' || o.meta.area === 'west')
+    .map((o) => o.id)
+    .sort();
+  assert.deepEqual(
+    result.hits,
+    [3, 2].map((rank) => ({
+      objectId: image.objects.find((o) => Number(o.meta.rank) === rank).id,
+      kind: 'source',
+      joinedObjectIds: ids,
+    }))
+  );
+  assert.notStrictEqual(
+    result.hits[0].joinedObjectIds,
+    result.hits[1].joinedObjectIds
+  );
+  assert.equal(
+    result.resultRoot,
+    'sha256-721fc4e4ab210b689de3a8f9e6cb84536f1dc1dd97163020ca27dfbe81dad9ff'
+  );
+  verifyKnowledgeQueryResultV5(image, result);
+});
+
+test('V5 joins keep scalar types and large integers distinct', () => {
+  const values = [
+    null,
+    'null',
+    false,
+    'false',
+    0n,
+    '0',
+    9007199254740992n,
+    9007199254740993n,
+  ];
+  const image = createKnowledgeImageV5({
+    objects: [...values, undefined, [0]].flatMap((key, i) =>
+      ['source', 'metadata'].map((kind) => ({
+        kind,
+        bytes: new TextEncoder().encode(String(i)),
+        meta: key === undefined ? {} : { key },
+      }))
+    ),
+  });
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM source JOIN metadata ON meta.key = meta.key'
+  );
+  assert.equal(result.hits.length, values.length);
+  for (const key of values) {
+    const id = (kind) =>
+      image.objects.find((o) => o.kind === kind && o.meta.key === key).id;
+    const hit = result.hits.find((h) => h.objectId === id('source'));
+    assert.deepEqual(hit.joinedObjectIds, [id('metadata')]);
+  }
 });
 
 function textPlan(terms, mode = 'all', rank = 'relevance') {
