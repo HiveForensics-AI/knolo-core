@@ -282,19 +282,22 @@ function readerPrincipal(policy) {
     if (typeof rule?.principal === 'string' && rule.principal)
       named.add(rule.principal);
   }
-  if (named.size === 0 && policy.default === 'allow') named.add('mcp:reader');
   const matches = [...named]
     .filter(
       (principal) =>
         allows(policy, principal, 'query') && allows(policy, principal, 'read')
     )
     .sort();
-  if (matches.length === 0) {
-    throw new Error(
-      'Policy allows no principal for query and read. Check --policy and add allow rules for both action "query" and action "read" on kind "chunk" for the same principal (for example "box:reader"). Nothing was written.'
-    );
+  if (matches.length > 0) return matches[0];
+  if (
+    allows(policy, 'mcp:reader', 'query') &&
+    allows(policy, 'mcp:reader', 'read')
+  ) {
+    return 'mcp:reader';
   }
-  return matches[0];
+  throw new Error(
+    'Policy allows no principal for query and read. Check --policy and add allow rules for both action "query" and action "read" on kind "chunk" for the same principal (for example "box:reader"). Nothing was written.'
+  );
 }
 
 function allows(policy, principal, action) {
