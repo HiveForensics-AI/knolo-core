@@ -2859,3 +2859,89 @@ test('a mount without kite is not a KITE target', async () => {
     await rm(other.root, { recursive: true, force: true });
   }
 });
+
+test('mixed-audience mounts restrict status, default verify, and default search to caller-visible mounts', async () => {
+  const shared = await fixture({
+    agentId: 'helper',
+    agents: ['owner', 'helper'],
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          'Shared policy notes explain annual enterprise refunds.'
+        ),
+        meta: { namespace: 'shared' },
+      },
+    ],
+  });
+  const restricted = await fixture({
+    agents: ['owner'],
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          'Restricted memory holds private-vault-token and enterprise refunds.'
+        ),
+        meta: { namespace: 'private' },
+      },
+    ],
+  });
+  const config = {
+    ...shared.config,
+    agentId: 'helper',
+    mounts: [
+      { ...shared.config.mounts[0], id: 'shared-skills' },
+      { ...restricted.config.mounts[0], id: 'private-memory' },
+    ],
+  };
+  const { client } = await connected(config);
+  try {
+    const status = await call(client, 'knolo_status', {});
+    assert.notEqual(status.isError, true, textOf(status));
+    assert.deepEqual(
+      status.structuredContent.mounts.map((mount) => mount.imageId),
+      ['shared-skills']
+    );
+
+    const verified = await call(client, 'knolo_verify', {});
+    assert.notEqual(verified.isError, true, textOf(verified));
+    assert.deepEqual(
+      verified.structuredContent.results.map((entry) => entry.imageId),
+      ['shared-skills']
+    );
+
+    const searched = await call(client, 'knolo_search', {
+      query: 'enterprise refunds',
+    });
+    assert.notEqual(searched.isError, true, textOf(searched));
+    assert.deepEqual(
+      searched.structuredContent.receipts.map((entry) => entry.imageId),
+      ['shared-skills']
+    );
+    assert.equal(searched.structuredContent.hits.length, 1);
+    assert.equal(searched.structuredContent.hits[0].imageId, 'shared-skills');
+
+    const privateSearch = await call(client, 'knolo_search', {
+      query: 'private-vault-token',
+    });
+    assert.notEqual(privateSearch.isError, true, textOf(privateSearch));
+    assert.equal(privateSearch.structuredContent.hits.length, 0);
+
+    const explicitDenied = await call(client, 'knolo_search', {
+      query: 'enterprise',
+      imageIds: ['private-memory'],
+    });
+    assert.equal(explicitDenied.isError, true);
+    assert.match(textOf(explicitDenied), /^ACCESS_DENIED: /);
+
+    const explicitVerifyDenied = await call(client, 'knolo_verify', {
+      imageId: 'private-memory',
+    });
+    assert.equal(explicitVerifyDenied.isError, true);
+    assert.match(textOf(explicitVerifyDenied), /^ACCESS_DENIED: /);
+  } finally {
+    await client.close();
+    await rm(shared.root, { recursive: true, force: true });
+    await rm(restricted.root, { recursive: true, force: true });
+  }
+});

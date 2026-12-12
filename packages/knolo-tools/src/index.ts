@@ -784,20 +784,28 @@ export class KnoloOpenClawService {
     caller: KnoloCaller
   ): MountSnapshot[] {
     assertCaller(caller);
-    const requested =
-      imageIds === undefined
-        ? this.#config.mounts.map((mount) => mount.id)
-        : imageIds;
-    if (!Array.isArray(requested) || !requested.length) {
+    if (imageIds === undefined) {
+      const visible = this.#config.mounts
+        .filter((mount) => mount.agents.includes(caller.agentId))
+        .map((mount) => this.requireMount(mount.id, caller));
+      if (!visible.length) {
+        throw new KnoloPluginError(
+          'ACCESS_DENIED',
+          `Agent ${caller.agentId} cannot access any mounted image.`
+        );
+      }
+      return visible;
+    }
+    if (!Array.isArray(imageIds) || !imageIds.length) {
       throw new KnoloPluginError(
         'QUERY_INVALID',
         'At least one mounted image is required.'
       );
     }
-    if (new Set(requested).size !== requested.length) {
+    if (new Set(imageIds).size !== imageIds.length) {
       throw new KnoloPluginError('QUERY_INVALID', 'Image IDs must be unique.');
     }
-    return requested.map((id) => this.requireMount(id, caller));
+    return imageIds.map((id) => this.requireMount(id, caller));
   }
 
   private requireMount(imageId: string, caller: KnoloCaller): MountSnapshot {
