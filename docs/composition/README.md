@@ -55,7 +55,7 @@ knolo attest create --composition composition/composition.json --subject composi
 knolo attest verify composition/attestation.json --content-only
 ```
 
-`knolo verify-attestation` is the same check as `knolo attest verify`. Both recompute `compositionRoot` when `--composition` is set. A bad signature exits 1 even when the content root matches. `--content-only` checks the content root and ignores the envelope. `compose verify` runs `verifyBoundedExcerpt` on each bundled excerpt file. A nested composition directory may include `host.knolo` for that child only. Signing with `--keyring` stores the root of that keyring file.
+`knolo verify-attestation` is the same check as `knolo attest verify`. Both recompute `compositionRoot` when `--composition` is set. A bad signature exits 1 even when the content root matches. With `--public-key` or `--keyring`, an attestation that has no signature prints `ATTESTATION_UNSIGNED` and exits 1. `--content-only` checks the content root and ignores the envelope. `compose verify` runs `verifyBoundedExcerpt` on each bundled excerpt file. A nested composition directory may include `host.knolo` for that child only. Signing with `--keyring` stores the root of that keyring file.
 
 Hub `attested: true` is a listing flag. It is not an attestation root. See [Hub](hub.md).
 

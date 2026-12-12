@@ -718,6 +718,145 @@ test('mount add reports actionable guidance when no principal allows both query 
   }
 });
 
+test('mount add reads policy and lockfile saved with a UTF-8 byte order mark', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const digestHex = sha256(image.bytes);
+    const cached = cachePath(home, digestHex);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    const policyPath = path.join(cwd, 'policy.json');
+    await writeFile(policyPath, `\uFEFF${JSON.stringify(boxPolicy)}\n`);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `\uFEFF${JSON.stringify({
+        packs: {
+          'hiveforensicsai/refund-notes': {
+            version: '1.0.0',
+            sha256: digestHex,
+            stateRoot: image.stateRoot,
+          },
+        },
+      })}\n`
+    );
+    const report = await runMountCli(
+      [
+        'add',
+        'hiveforensicsai/refund-notes@1.0.0',
+        '--policy',
+        policyPath,
+        '--config',
+        'knolo-mcp.json',
+        '--audit-dir',
+        path.join(home, 'audit'),
+      ],
+      { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+    );
+    assert.equal(report.ok, true);
+    assert.equal(report.sha256, digestHex);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 function forbiddenAdd() {
   throw new Error('add should not run');
 }
+
+test('mount add selects mcp:reader for wildcard allow policies and default-allow policies with a named deny', async () => {
+  const policies = [
+    {
+      version: 1,
+      default: 'deny',
+      rules: [
+        { effect: 'allow', action: 'query', kind: 'chunk' },
+        { effect: 'allow', action: 'read', kind: 'chunk' },
+      ],
+    },
+    {
+      version: 1,
+      default: 'allow',
+      rules: [
+        {
+          effect: 'deny',
+          action: 'query',
+          principal: 'blocked:agent',
+          kind: 'chunk',
+        },
+      ],
+    },
+  ];
+  for (const candidatePolicy of policies) {
+    const { cwd, home } = await layout();
+    try {
+      const image = imageWith(candidatePolicy);
+      const files = await writeImage(cwd, image, candidatePolicy);
+      const report = await runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          'knolo-mcp.json',
+          '--audit-dir',
+          path.join(home, 'audit'),
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd }
+      );
+      assert.equal(report.principal, 'mcp:reader');
+      const config = JSON.parse(
+        await readFile(path.join(cwd, 'knolo-mcp.json'), 'utf8')
+      );
+      assert.equal(config.mounts[0].principal, 'mcp:reader');
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test('mount add still refuses default-allow policy when mcp:reader is explicitly denied and no other principal qualifies', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const denyReaderPolicy = {
+      version: 1,
+      default: 'allow',
+      rules: [
+        {
+          effect: 'deny',
+          action: 'query',
+          principal: 'mcp:reader',
+          kind: 'chunk',
+        },
+      ],
+    };
+    const image = imageWith(denyReaderPolicy);
+    const files = await writeImage(cwd, image, denyReaderPolicy);
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          files.imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          'knolo-mcp.json',
+          '--audit-dir',
+          path.join(home, 'audit'),
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd }
+      ),
+      /Policy allows no principal for query and read/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});

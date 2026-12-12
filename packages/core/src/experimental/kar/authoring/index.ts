@@ -22,6 +22,8 @@ export type { CegDiagnostic, CegSeverity } from './diagnostics.js';
 export type { CegBindingSource, CegConcept, CegEvidenceSelector, CegRelationSource, CegSourceFragment, CegSourceV1 } from './model.js';
 export { canonicalCegSource, interpretCegSource } from './model.js';
 export { parseCegSource } from './parse.js';
+export { openEvidenceCatalog } from './catalog.js';
+export type { EvidenceCatalog, EvidenceObject } from './catalog.js';
 export { CegSourceBuilder, addCegBinding, addCegConcept, addCegEvidence, addCegRelation, createCegSource, emitCegSourceJson, emitCegSourceYaml, mergeCegSources } from './source.js';
 export { lintCegSource } from './lint.js';
 export { compileCegSource, serializeCegBuild } from './compile.js';

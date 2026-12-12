@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -254,4 +255,79 @@ test('an explicit finding override is printed and then reaches the network', asy
   );
   assert.match(printed.join('\n'), /preflight override allow-findings/);
   assert.equal(calls[0], 'https://hub.example.test/api/v1/account');
+});
+
+test('--json keeps the V5 preflight report off stdout so the result parses', async () => {
+  const bytes = v5Image({
+    text: 'The packguide refund note says annual enterprise refunds stay within 30 days.',
+  });
+  const { cwd, homeDir, env } = publishHome();
+  await runHubLogin(['--token', 'kno_PublishToken012345678901234567890'], {
+    env,
+    homeDir,
+    print: () => {},
+  });
+  writeFileSync(path.join(cwd, 'skills.v5'), Buffer.from(bytes));
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const json = (body) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json' },
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  });
+  const printed = [];
+  const warned = [];
+  const result = await runHubPublish(
+    [
+      'skills.v5',
+      '--slug',
+      'refund-notes',
+      '--version',
+      '1.0.0',
+      '--license',
+      'Apache-2.0',
+      '--private',
+      '--json',
+    ],
+    {
+      env,
+      cwd,
+      homeDir,
+      pollIntervalMs: 0,
+      sleep: async () => {},
+      print: (value) => printed.push(String(value)),
+      warn: (value) => warned.push(String(value)),
+      fetchImpl: async (url) => {
+        const href = String(url);
+        if (href.endsWith('/api/v1/account'))
+          return json({ account: { handle: 'acme' } });
+        if (href.endsWith('/api/upload/token'))
+          return json({
+            reused: true,
+            pathname: `sha256/${sha256}.knolo`,
+            visibility: 'private',
+            artifact: {
+              sha256,
+              sizeBytes: bytes.length,
+              visibility: 'private',
+            },
+          });
+        if (href.endsWith('/api/upload/complete'))
+          return json({ reused: true });
+        if (href.endsWith('/api/v1/publish/verify'))
+          return json({ jobId: 'job-json' });
+        if (href.endsWith('/api/v1/publish/jobs/job-json'))
+          return json({ status: 'passed' });
+        if (href.endsWith('/api/v1/publish/drafts'))
+          return json({ id: 'draft-json' });
+        if (href.endsWith('/api/v1/publish/drafts/draft-json/release'))
+          return json({ released: true });
+        throw new Error(`Unexpected Hub request: ${href}`);
+      },
+    }
+  );
+  assert.equal(printed.length, 1);
+  assert.deepEqual(JSON.parse(printed[0]), JSON.parse(JSON.stringify(result)));
+  assert.match(warned.join('\n'), /^preflight ok /m);
 });

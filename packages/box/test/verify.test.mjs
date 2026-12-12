@@ -89,6 +89,26 @@ test('verify fails and names the scope when an image is changed', async () => {
   }
 });
 
+test('build repairs a damaged image even when its sources are unchanged', async (t) => {
+  const { home, config } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const first = await buildBox(config, new Date('2026-12-03T00:00:00Z'));
+  const imagePath = path.join(config.output, 'memory.v5');
+  const original = await readFile(imagePath);
+  const damaged = Buffer.from(original);
+  damaged[damaged.length - 1] ^= 1;
+  await writeFile(imagePath, damaged);
+  assert.equal((await verifyBox(config)).ok, false);
+
+  const repaired = await buildBox(config, new Date('2026-12-04T00:00:00Z'));
+  assert.equal((await verifyBox(config, { strict: true })).ok, true);
+  assert.deepEqual(await readFile(imagePath), original);
+  assert.equal(repaired.scopes.memory.sha256, first.scopes.memory.sha256);
+
+  const reused = await buildBox(config, new Date('2026-12-05T00:00:00Z'));
+  assert.deepEqual(reused.scopes.memory, repaired.scopes.memory);
+});
+
 test('verify fails when nothing has been built', async () => {
   const { home, config, configPath } = await setup();
   try {
@@ -141,6 +161,56 @@ test('verify never triggers an auto-rebuild', async () => {
     const report = await verifyBox(config);
     assert.equal(report.scopes[0].stale, true);
     assert.equal(await readFile(pinsPath, 'utf8'), pinsBefore);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('--strict fails when a scope with no image gains text after the build', async () => {
+  const { home, config, configPath } = await setup();
+  try {
+    const sessionDir = path.join(home, 'sessions', 'one');
+    const filesRoot = path.join(home, 'notes');
+    await mkdir(filesRoot, { recursive: true });
+    const withEmptyScopes = {
+      ...config,
+      scopes: {
+        ...config.scopes,
+        files: { roots: [filesRoot] },
+        transcripts: { roots: [path.join(home, 'sessions')] },
+      },
+    };
+    await writeFile(configPath, JSON.stringify(withEmptyScopes));
+    await buildBox(withEmptyScopes, new Date('2026-12-03T00:00:00.000Z'));
+
+    const fresh = await verifyBox(withEmptyScopes, { strict: true });
+    assert.equal(fresh.ok, true);
+    assert.deepEqual(
+      fresh.scopes.map((scope) => scope.id),
+      ['memory']
+    );
+
+    // files had an empty root, transcripts had a missing root. Both now
+    // have text that no image contains.
+    await writeFile(path.join(filesRoot, 'plan.md'), 'BOX_VERIFY_NEW plan.\n');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(
+      path.join(sessionDir, 'summary.json'),
+      JSON.stringify({ session_summary: 'BOX_VERIFY_NEW session' })
+    );
+
+    const relaxed = await verifyBox(withEmptyScopes);
+    assert.equal(relaxed.ok, true);
+
+    const strict = await verifyBox(withEmptyScopes, { strict: true });
+    assert.equal(strict.ok, false);
+    assert.match(strict.reason, /files/);
+    assert.match(strict.reason, /transcripts/);
+    assert.doesNotMatch(strict.reason, /memory/);
+    assert.equal(
+      (await quietMain(['verify', '--strict', '--config', configPath])).code,
+      1
+    );
   } finally {
     await rm(home, { recursive: true, force: true });
   }

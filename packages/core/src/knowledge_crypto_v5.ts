@@ -80,26 +80,7 @@ export async function verifyKnowledgeAuthorityEnvelopeWithEd25519(
   now: number,
   cryptoLike?: { subtle: SubtleCrypto },
 ): Promise<KnowledgeAuthorityVerificationV1> {
-  const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
-  if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
-  const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    if (algorithm !== 'Ed25519') return undefined;
-    const matches = keyring.keys.filter((key) => key.principal === principal && key.keyId === (keyId ?? key.keyId) && key.publicKey.length === 32 && (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter) && (key.revokedAt === undefined || now < key.revokedAt));
-    if (keyId) return matches.length === 1 ? matches[0].publicKey : undefined;
-    return matches.length === 1 ? matches[0].publicKey : undefined;
-  };
-  const verifySignature = async (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> => {
-    if (algorithm !== 'Ed25519' || key.length !== 32 || signature.length !== 64) return false;
-    try {
-      const keyBytes = key.slice().buffer as ArrayBuffer;
-      const signatureBytes = signature.slice().buffer as ArrayBuffer;
-      const messageBytes = message.slice().buffer as ArrayBuffer;
-      const publicKey = await subtle.importKey('raw', keyBytes, { name: 'Ed25519' }, false, ['verify']);
-      return await subtle.verify({ name: 'Ed25519' }, publicKey, signatureBytes, messageBytes);
-    } catch {
-      return false;
-    }
-  };
+  const { resolveKey, verifySignature } = ed25519AuthorityVerifier(keyring, now, cryptoLike, 'V5 authority');
   return verifyKnowledgeAuthorityEnvelopeV5Async(input, queryResult, policy, authorization, envelope, { now, expectedKeyringRoot: keyring.keyringRoot, resolveKey, verifySignature });
 }
 
@@ -124,7 +105,7 @@ export async function verifyKnowledgeKeyRotationWithEd25519(
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    const match = keyring.keys.filter((key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId && key.publicKey.length === 32);
+    const match = keyring.keys.filter((key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId && key.publicKey.length === 32 && (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter) && (key.revokedAt === undefined || now < key.revokedAt));
     return match.length === 1 ? match[0].publicKey : undefined;
   };
   const verifySignature = async (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> => {
@@ -149,7 +130,7 @@ export async function applyKnowledgeKeyRotationWithEd25519(
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    const match = keyring.keys.filter((key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId && key.publicKey.length === 32);
+    const match = keyring.keys.filter((key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId && key.publicKey.length === 32 && (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter) && (key.revokedAt === undefined || now < key.revokedAt));
     return match.length === 1 ? match[0].publicKey : undefined;
   };
   const verifySignature = async (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> => {
@@ -189,7 +170,7 @@ export async function signKnowledgeRunAuthorityWithEd25519(envelope: KnowledgeRu
 }
 
 export async function verifyKnowledgeRunAuthorityWithEd25519(run: KnowledgeRunV1, envelope: KnowledgeRunAuthorityEnvelopeV1, keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): Promise<KnowledgeRunAuthorityVerificationV1> {
-  const { resolveKey, verifySignature } = ed25519SyncVerifier(keyring, now, cryptoLike);
+  const { resolveKey, verifySignature } = ed25519AuthorityVerifier(keyring, now, cryptoLike, 'V5 run authority');
   return verifyKnowledgeRunAuthorityV5Async(run, envelope, { now, expectedKeyringRoot: keyring.keyringRoot, resolveKey, verifySignature });
 }
 
@@ -289,14 +270,23 @@ async function signExchangePayload(algorithm: string, payload: Uint8Array, priva
   return new Uint8Array(await subtle.sign({ name: 'Ed25519' }, privateKey, payload.buffer as ArrayBuffer));
 }
 
+function isValidExchangeKeyTimestamp(value: number | undefined): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+}
+
 function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { resolveKey: KnowledgeExchangeVerificationOptionsV1['resolveKey']; verifySignature: KnowledgeExchangeVerificationOptionsV1['verifySignature'] } {
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    if (algorithm !== 'Ed25519' || !keyId) return undefined;
-    const matches = keyring.keys.filter((key) => key.principal === principal && key.keyId === keyId && key.publicKey.length === 32);
+    if (algorithm !== 'Ed25519' || !keyId || !Array.isArray(keyring?.keys)) return undefined;
+    const matches = keyring.keys.filter((key) => Boolean(key) && key.principal === principal && key.keyId === keyId);
     if (matches.length !== 1) return undefined;
     const key = matches[0];
+    if (!(key.publicKey instanceof Uint8Array) || key.publicKey.length !== 32) return undefined;
+    if (!isValidExchangeKeyTimestamp(key.revokedAt)) throw new Error('V5 exchange keyring revokedAt is malformed.');
+    if (!isValidExchangeKeyTimestamp(key.notBefore)) throw new Error('V5 exchange keyring notBefore is malformed.');
+    if (!isValidExchangeKeyTimestamp(key.notAfter)) throw new Error('V5 exchange keyring notAfter is malformed.');
+    if (key.notBefore !== undefined && key.notAfter !== undefined && key.notBefore >= key.notAfter) throw new Error('V5 exchange keyring notBefore must be before notAfter.');
     if (key.revokedAt !== undefined && now >= key.revokedAt) throw new Error('V5 exchange key is revoked.');
     if ((key.notBefore !== undefined && now < key.notBefore) || (key.notAfter !== undefined && now >= key.notAfter)) throw new Error('V5 exchange key is outside its validity window.');
     return key.publicKey;
@@ -313,13 +303,40 @@ function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number
   return { resolveKey, verifySignature };
 }
 
-function ed25519SyncVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { subtle: SubtleCrypto; resolveKey: (principal: string, algorithm: string, keyId?: string) => Uint8Array | undefined; verifySignature: KnowledgeSyncMessageAsyncVerificationOptionsV1['verifySignature'] } {
+function assertValidAuthorityKeyTimestamps(key: Ed25519AuthorityKeyV1, label: string): void {
+  if (!isValidExchangeKeyTimestamp(key.revokedAt)) throw new Error(`${label} keyring revokedAt is malformed.`);
+  if (!isValidExchangeKeyTimestamp(key.notBefore)) throw new Error(`${label} keyring notBefore is malformed.`);
+  if (!isValidExchangeKeyTimestamp(key.notAfter)) throw new Error(`${label} keyring notAfter is malformed.`);
+  if (key.notBefore !== undefined && key.notAfter !== undefined && key.notBefore >= key.notAfter) throw new Error(`${label} keyring notBefore must be before notAfter.`);
+}
+
+function ed25519AuthorityVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike: { subtle: SubtleCrypto } | undefined, label: string): { subtle: SubtleCrypto; resolveKey: (principal: string, algorithm: string, keyId?: string) => Uint8Array | undefined; verifySignature: KnowledgeSyncMessageAsyncVerificationOptionsV1['verifySignature'] } {
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
-    if (algorithm !== 'Ed25519') return undefined;
-    const matches = keyring.keys.filter((key) => key.principal === principal && key.keyId === (keyId ?? key.keyId) && key.publicKey.length === 32 && (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter) && (key.revokedAt === undefined || now < key.revokedAt));
-    return matches.length === 1 ? matches[0].publicKey : undefined;
+    if (algorithm !== 'Ed25519' || !Array.isArray(keyring?.keys)) return undefined;
+    if (keyId !== undefined) {
+      const matches = keyring.keys.filter((key) => Boolean(key) && key.principal === principal && key.keyId === keyId);
+      if (matches.length !== 1) return undefined;
+      const key = matches[0];
+      if (!(key.publicKey instanceof Uint8Array) || key.publicKey.length !== 32) return undefined;
+      assertValidAuthorityKeyTimestamps(key, label);
+      if (key.revokedAt !== undefined && now >= key.revokedAt) return undefined;
+      if ((key.notBefore !== undefined && now < key.notBefore) || (key.notAfter !== undefined && now >= key.notAfter)) return undefined;
+      return key.publicKey;
+    }
+    const principalKeys = keyring.keys.filter((key) => Boolean(key) && key.principal === principal);
+    const seenKeyIds = new Set<string>();
+    const active: Uint8Array[] = [];
+    for (const key of principalKeys) {
+      if (typeof key.keyId !== 'string' || key.keyId.length === 0 || seenKeyIds.has(key.keyId)) return undefined;
+      seenKeyIds.add(key.keyId);
+      assertValidAuthorityKeyTimestamps(key, label);
+      if (!(key.publicKey instanceof Uint8Array) || key.publicKey.length !== 32) return undefined;
+      const isActive = (key.revokedAt === undefined || now < key.revokedAt) && (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter);
+      if (isActive) active.push(key.publicKey);
+    }
+    return active.length === 1 ? active[0] : undefined;
   };
   const verifySignature = async (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> => {
     if (algorithm !== 'Ed25519' || key.length !== 32 || signature.length !== 64) return false;
@@ -331,6 +348,10 @@ function ed25519SyncVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cr
     }
   };
   return { subtle, resolveKey, verifySignature };
+}
+
+function ed25519SyncVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { subtle: SubtleCrypto; resolveKey: (principal: string, algorithm: string, keyId?: string) => Uint8Array | undefined; verifySignature: KnowledgeSyncMessageAsyncVerificationOptionsV1['verifySignature'] } {
+  return ed25519AuthorityVerifier(keyring, now, cryptoLike, 'V5 sync');
 }
 
 export type { KnowledgeDelegationV1 };

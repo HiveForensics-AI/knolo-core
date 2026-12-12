@@ -97,6 +97,20 @@ export function scopeMissingRoot(
   );
 }
 
+// True when no configured root exists. An empty scope with at least one
+// readable root records its fingerprint, so text added to that root later is
+// seen even while a sibling root is still missing.
+export function scopeRootsAllMissing(
+  roots: readonly string[],
+  corpus: ScopeCorpus
+): boolean {
+  return roots.every((root) =>
+    corpus.skipped.some(
+      (item) => item.reason === 'missing-root' && item.path === root
+    )
+  );
+}
+
 export function isUnreadableSource(error: unknown): boolean {
   if (error instanceof BoxError && error.code === 'BOX_SECRET') return true;
   const code =
@@ -500,14 +514,35 @@ type SessionSummary = {
 };
 
 async function readSummary(filePath: string): Promise<SessionSummary> {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(
-      await readFile(filePath, 'utf8')
-    ) as SessionSummary;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    parsed = JSON.parse(await readFile(filePath, 'utf8'));
   } catch {
     return {};
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {};
+  }
+  // Keep only string fields. A number or object here (an epoch timestamp, a
+  // hand-edited file) must not reach the session sort or the citation text.
+  const record = parsed as Record<string, unknown>;
+  const summary: SessionSummary = {};
+  for (const key of [
+    'agent_name',
+    'generated_title',
+    'session_summary',
+    'created_at',
+    'updated_at',
+  ] as const) {
+    const value = record[key];
+    if (typeof value === 'string') summary[key] = value;
+  }
+  const info = record.info;
+  if (info && typeof info === 'object' && !Array.isArray(info)) {
+    const cwd = (info as Record<string, unknown>).cwd;
+    if (typeof cwd === 'string') summary.info = { cwd };
+  }
+  return summary;
 }
 
 function textFromContent(content: unknown): string {

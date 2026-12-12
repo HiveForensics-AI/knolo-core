@@ -49,9 +49,11 @@ export async function watchBox(
     options.intervalMs ?? DEFAULT_WATCH_INTERVAL_MS,
     'interval'
   );
+  const signal = options.signal;
+  if (signal?.aborted) return;
+
   const log = options.onLog ?? (() => undefined);
   const now = options.now ?? (() => new Date());
-  const signal = options.signal;
   const output = path.resolve(config.output);
   const roots = watchRoots(config);
   const watchers = new Map<string, FSWatcher>();
@@ -61,6 +63,25 @@ export async function watchBox(
   let running: Promise<void> | undefined;
   let pending = false;
   let closed = false;
+
+  const closeWatchers = (): void => {
+    for (const watcher of watchers.values()) watcher.close();
+    watchers.clear();
+  };
+
+  const onAbort = (): void => {
+    closed = true;
+    if (debounce) {
+      clearTimeout(debounce);
+      debounce = undefined;
+    }
+    if (interval) {
+      clearInterval(interval);
+      interval = undefined;
+    }
+    closeWatchers();
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
 
   const check = (): void => {
     if (closed) return;
@@ -72,6 +93,7 @@ export async function watchBox(
       do {
         pending = false;
         await attachMissing();
+        if (closed) break;
         try {
           const result = await rebuildChanged(config, now());
           if (result) {
@@ -113,6 +135,7 @@ export async function watchBox(
     } catch {
       return;
     }
+    if (closed || recursiveUnsupported || watchers.has(root)) return;
     let watcher: FSWatcher;
     try {
       watcher = watch(root, { recursive: true, persistent: true });
@@ -128,6 +151,10 @@ export async function watchBox(
         return;
       }
       log(`cannot watch ${root}`);
+      return;
+    }
+    if (closed) {
+      watcher.close();
       return;
     }
     watchers.set(root, watcher);
@@ -147,34 +174,41 @@ export async function watchBox(
   };
 
   const attachMissing = async (): Promise<void> => {
-    for (const root of roots) await attach(root);
+    for (const root of roots) {
+      if (closed) return;
+      await attach(root);
+    }
   };
 
-  await attachMissing();
-  log(
-    `watching ${watchers.size} of ${roots.length} root${roots.length === 1 ? '' : 's'}` +
-      (intervalMs > 0 ? `, checking every ${intervalMs} ms` : '')
-  );
-  if (roots.length === 0) {
-    log('no scope has a root; add roots to the box config');
+  try {
+    await attachMissing();
+    if (closed) {
+      closeWatchers();
+      return;
+    }
+    log(
+      `watching ${watchers.size} of ${roots.length} root${roots.length === 1 ? '' : 's'}` +
+        (intervalMs > 0 ? `, checking every ${intervalMs} ms` : '')
+    );
+    if (roots.length === 0) {
+      log('no scope has a root; add roots to the box config');
+    }
+
+    // The first check catches changes made while nothing was watching.
+    check();
+    if (intervalMs > 0 && !closed) interval = setInterval(check, intervalMs);
+
+    await new Promise<void>((resolve) => {
+      if (!signal) return;
+      if (closed || signal.aborted) return resolve();
+      signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    onAbort();
+    await running;
+    closeWatchers();
   }
-
-  // The first check catches changes made while nothing was watching.
-  check();
-  if (intervalMs > 0) interval = setInterval(check, intervalMs);
-
-  await new Promise<void>((resolve) => {
-    if (!signal) return;
-    if (signal.aborted) return resolve();
-    signal.addEventListener('abort', () => resolve(), { once: true });
-  });
-
-  closed = true;
-  if (debounce) clearTimeout(debounce);
-  if (interval) clearInterval(interval);
-  for (const watcher of watchers.values()) watcher.close();
-  watchers.clear();
-  await running;
 }
 
 export function watchRoots(config: BoxConfig): string[] {

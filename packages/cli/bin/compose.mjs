@@ -11,7 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
-import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
+import { KAR_CLI_MAX_IMAGE_BYTES, KAR_CLI_MAX_TEXT_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -281,6 +281,14 @@ async function attestVerify(flags) {
     process.exitCode = 1;
     return;
   }
+  // A key asks for a signature check. The signature is not part of
+  // attestationRoot, so an attestation with no envelope would otherwise
+  // pass that check with nothing checked.
+  if (verdict.signature === 'absent' && !flags['content-only'] && (flags['public-key'] || flags.keyring)) {
+    console.log('ATTESTATION_UNSIGNED');
+    process.exitCode = 1;
+    return;
+  }
   if (verdict.signature === 'content-only') console.log('VERIFIED content-only');
   else console.log('VERIFIED');
 }
@@ -428,7 +436,7 @@ function collectMemberFiles(item, files, bundleMembers, record) {
 
 function loadMemberBytes(dir, bundle, member, overrides) {
   const override = overrides.get(member.alias);
-  if (override) return bytesForKind(member, readBounded(override, KAR_CLI_MAX_IMAGE_BYTES), override);
+  if (override) return loadOverrideMember(member, override);
   const listed = bundle?.members?.find((item) => item.alias === member.alias);
   if (!listed) {
     if (member.kind === 'v5-image' || member.kind === 'v4-pack' || member.kind === 'kar-sidecar') {
@@ -445,14 +453,14 @@ function loadMemberBytes(dir, bundle, member, overrides) {
     return { files };
   }
   if (member.kind === 'composition') {
-    const record = readBoundedJson(safeJoin(dir, listed.path));
+    const record = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const directory = listed.path.split('/').slice(0, -1).join('/');
     const hostPath = directory ? `${directory}/host.knolo` : 'host.knolo';
     const hostFile = (bundle.files ?? []).find((file) => file.path === hostPath);
     return { record, ...(hostFile ? { hostBytes: readBundleFile(dir, bundle, hostPath) } : {}) };
   }
   if (member.kind === 'excerpt') {
-    const excerpt = JSON.parse(readBundleFile(dir, bundle, listed.path).toString('utf8'));
+    const excerpt = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const parentPath = `excerpts/${member.alias}.parent.knolo`;
     const parentFile = (bundle.files ?? []).find((file) => file.path === parentPath);
     return { excerpt, ...(parentFile ? { parentBytes: readBundleFile(dir, bundle, parentPath) } : {}) };
@@ -460,16 +468,24 @@ function loadMemberBytes(dir, bundle, member, overrides) {
   return { bytes: readBundleFile(dir, bundle, listed.path) };
 }
 
-function bytesForKind(member, bytes, file) {
+function loadOverrideMember(member, file) {
   if (member.kind === 'domain-pack') return { files: readDomainFiles(file) };
-  if (member.kind === 'composition') return { record: readBoundedJson(file) };
+  if (member.kind === 'composition') {
+    const directory = resolve(file);
+    const directoryRecord = existsSync(path.join(directory, 'composition.json'));
+    const nestedPath = directoryRecord ? path.join(directory, 'composition.json') : directory;
+    const record = readBoundedJson(nestedPath);
+    const hostFile = directoryRecord ? path.join(directory, 'host.knolo') : undefined;
+    const hostBytes = hostFile && existsSync(hostFile) ? readBounded(hostFile, KAR_CLI_MAX_IMAGE_BYTES) : undefined;
+    return { record, ...(hostBytes ? { hostBytes } : {}) };
+  }
   if (member.kind === 'excerpt') return { excerpt: readBoundedJson(file) };
-  return { bytes };
+  return { bytes: readBounded(file, KAR_CLI_MAX_IMAGE_BYTES) };
 }
 
-function readBundleFile(dir, bundle, relative) {
+function readBundleFile(dir, bundle, relative, maxBytes = KAR_CLI_MAX_IMAGE_BYTES) {
   const file = (bundle.files ?? []).find((item) => item.path === relative);
-  const bytes = readFileSync(safeJoin(dir, relative));
+  const bytes = readBounded(safeJoin(dir, relative), maxBytes);
   if (file && digest(bytes) !== file.sha256) {
     const error = new Error(`${relative} does not match bundle.json.`);
     error.code = 'COMPOSITION_DIGEST_MISMATCH';

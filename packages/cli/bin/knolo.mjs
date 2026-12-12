@@ -749,7 +749,6 @@ function runDfx(args, { cwd = process.cwd() } = {}) {
 async function walkDir(dir) {
   const out = [];
   const entries = await fs.readdir(dir, { withFileTypes: true });
-  entries.sort((a, b) => a.name.localeCompare(b.name));
 
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -790,7 +789,6 @@ async function collectSourceFiles(sources) {
       );
     }
   }
-  files.sort((a, b) => a.absolutePath.localeCompare(b.absolutePath));
   return files;
 }
 
@@ -801,17 +799,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
   if (files.length === 0)
     throw createError('No supported files found (.md, .txt, .json).');
 
-  const docs = files.map((f) => {
-    const rel = path
-      .relative(process.cwd(), f.absolutePath)
-      .replace(/\\/g, '/');
-    return {
-      id: rel,
-      heading: path.basename(rel),
-      namespace: f.sourceName,
-      text: readFileSync(f.absolutePath, 'utf8'),
-    };
-  });
+  const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
@@ -819,7 +807,8 @@ async function buildFromConfig(core, { silent = false } = {}) {
   writeFileSync(outPath, Buffer.from(bytes));
 
   if (!silent) {
-    console.log(`✔ indexed ${files.length} files`);
+    for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
+    console.log(`✔ indexed ${docs.length} files`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }
@@ -848,21 +837,43 @@ async function collectNamedFiles(sourceName, inputPath) {
   if (!stats.isDirectory())
     throw createError(`Source path must be a file or directory: ${inputPath}`);
 
-  return (await walkDir(resolved))
-    .map((absolutePath) => ({ sourceName, absolutePath }))
-    .sort((a, b) => a.absolutePath.localeCompare(b.absolutePath));
+  return (await walkDir(resolved)).map((absolutePath) => ({
+    sourceName,
+    absolutePath,
+  }));
 }
 
+// buildPack rejects a doc whose text is empty or only whitespace, so an empty
+// placeholder file must not reach it. Skip those files and name them.
 function buildDocsFromFiles(files, rootDir) {
-  return files.map((file) => {
+  const docs = [];
+  const skipped = [];
+  // Input order assigns block IDs and breaks ranking ties. Compare the
+  // serialized relative paths once per build, independent of OS and locale.
+  const ordered = files.map((file) => {
     const rel = path.relative(rootDir, file.absolutePath).replace(/\\/g, '/');
-    return {
+    return { file, rel, key: Buffer.from(rel, 'utf8') };
+  });
+  ordered.sort((a, b) => Buffer.compare(a.key, b.key));
+  for (const { file, rel } of ordered) {
+    const text = readFileSync(file.absolutePath, 'utf8');
+    if (!text.trim()) {
+      skipped.push(rel);
+      continue;
+    }
+    docs.push({
       id: rel,
       heading: path.basename(rel),
       namespace: file.sourceName,
-      text: readFileSync(file.absolutePath, 'utf8'),
-    };
-  });
+      text,
+    });
+  }
+  if (docs.length === 0) {
+    throw createError(
+      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, or .json file.`
+    );
+  }
+  return { docs, skipped };
 }
 
 async function cmdIcpInit(args) {
@@ -905,14 +916,15 @@ async function cmdIcpBuildPack(core, args) {
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput
     : path.dirname(resolvedInput);
-  const docs = buildDocsFromFiles(files, rootDir);
+  const { docs, skipped } = buildDocsFromFiles(files, rootDir);
   const bytes = await core.buildPack(docs, { format: 3 });
   const outPath = path.resolve(process.cwd(), flags.out);
 
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, Buffer.from(bytes));
 
-  console.log(`✔ indexed ${files.length} files`);
+  for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
+  console.log(`✔ indexed ${docs.length} files`);
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
   console.log('✔ lexical-only pack build completed');
 }
@@ -1075,6 +1087,14 @@ function parseQueryArgs(args) {
   return { positional, opts };
 }
 
+function querySnippet(text) {
+  const normalized = text.replace(/\s+/gu, ' ');
+  const limit = 200;
+  // Keep the UTF-16 budget without splitting a surrogate pair at the cutoff.
+  const splitPair = normalized.codePointAt(limit - 1) > 0xffff;
+  return normalized.slice(0, splitPair ? limit - 1 : limit);
+}
+
 async function cmdQuery(core, args) {
   const { positional, opts } = parseQueryArgs(args);
   const question = positional.join(' ').trim();
@@ -1122,7 +1142,7 @@ async function cmdQuery(core, args) {
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     source: hit.source || kb.docIds?.[hit.blockId] || 'unknown',
     score: Number(hit.score.toFixed(4)),
-    snippet: hit.text.replace(/\s+/g, ' ').slice(0, 200),
+    snippet: querySnippet(hit.text),
   }));
 
   if (opts.json) {
@@ -1178,10 +1198,7 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   const hits = result.hits.map((hit) => {
     const object = objects.get(hit.objectId);
     const text = object
-      ? new TextDecoder()
-          .decode(object.bytes)
-          .replace(/\s+/gu, ' ')
-          .slice(0, 200)
+      ? querySnippet(new TextDecoder().decode(object.bytes))
       : '';
     const metadata = object?.meta ?? {};
     const source =
@@ -1539,9 +1556,13 @@ async function cmdV5(core, args) {
       `V5 image file not found at ${path.relative(process.cwd(), imagePath)}.`
     );
   if (subcommand === 'compress' || subcommand === 'decompress') {
+    if (subcommand === 'compress' && 'index' in flags)
+      throw createError(
+        'v5 compress does not take --index. Use --attach-index to attach a query index.'
+      );
     if (!flags.out)
       throw createError(
-        `Usage: knolo v5 ${subcommand} <image.v5> --out <file>${subcommand === 'compress' ? ' [--mode fast|balanced|max] [--index]' : ''}`
+        `Usage: knolo v5 ${subcommand} <image.v5> --out <file>${subcommand === 'compress' ? ' [--mode fast|balanced|max] [--attach-index]' : ''}`
       );
     const input = Uint8Array.from(readFileSync(imagePath));
     const result =
