@@ -16,6 +16,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  BoundedFileReadError,
+  readBoundedRegularFile,
+} from '../bin/bounded-read.mjs';
 import { runReceiptCli } from '../bin/receipt.mjs';
 import { cachePath } from '../bin/registry/lockfile.mjs';
 
@@ -1390,8 +1394,106 @@ test('verify and cite fail closed on null packs, inherited prototype pins, non-s
       }),
       /UTF-8/i
     );
+
+    // 6. Directory passed as bundle path fails closed in verify and cite.
+    await assert.rejects(
+      runReceiptCli(['verify', imageDir, '--pack', localImage], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /must be a file no larger than/i
+    );
+    await assert.rejects(
+      runReceiptCli(['cite', imageDir, '--pack', localImage], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      }),
+      /must be a file no larger than/i
+    );
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('readBoundedRegularFile reads from one handle and stops at maxBytes + 1 even if the file grows after stat', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'knolo-cli-bounded-fd-'));
+  try {
+    const exactPath = path.join(root, 'exact.bin');
+    const exactPayload = Buffer.alloc(1024, 0x62);
+    await writeFile(exactPath, exactPayload);
+    const readExact = await readBoundedRegularFile(exactPath, 1024, {
+      notRegularFileMessage: 'not a file',
+      tooLargeMessage: 'too large',
+    });
+    assert.deepEqual(Buffer.from(readExact), exactPayload);
+
+    await assert.rejects(
+      readBoundedRegularFile(exactPath, 1023, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError && error.code === 'TOO_LARGE'
+    );
+
+    const maxBytes = 100 * 1024;
+    const totalStreamBytes = 512 * 1024;
+    let openCalls = 0;
+    let totalBytesRead = 0;
+    let closed = false;
+    await assert.rejects(
+      readBoundedRegularFile(path.join(root, 'growing.json'), maxBytes, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+        openFile: async () => {
+          openCalls += 1;
+          return {
+            async stat() {
+              return { isFile: () => true, size: 16n };
+            },
+            async read(buffer, offset, length) {
+              const remaining = totalStreamBytes - totalBytesRead;
+              const n = Math.min(length, remaining);
+              buffer.fill(0x78, offset, offset + n);
+              totalBytesRead += n;
+              return { bytesRead: n };
+            },
+            async close() {
+              closed = true;
+            },
+          };
+        },
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError && error.code === 'TOO_LARGE'
+    );
+    assert.equal(openCalls, 1);
+    assert.equal(closed, true);
+    assert.ok(
+      totalBytesRead <= maxBytes + 1,
+      `expected bounded read <= ${maxBytes + 1} bytes, got ${totalBytesRead}`
+    );
+
+    await assert.rejects(
+      readBoundedRegularFile(path.join(root, 'dir'), 1024, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+        openFile: async () => {
+          const err = new Error('EISDIR: illegal operation on a directory');
+          err.code = 'EISDIR';
+          throw err;
+        },
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError &&
+        error.code === 'NOT_REGULAR_FILE'
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

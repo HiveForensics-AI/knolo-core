@@ -4,12 +4,15 @@ import {
   mkdir,
   readFile,
   rename,
-  stat,
   unlink,
   writeFile,
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import {
+  BoundedFileReadError,
+  readBoundedRegularFile,
+} from './bounded-read.mjs';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -424,26 +427,19 @@ async function readPolicy(policyPath) {
 }
 
 async function readImage(filePath) {
-  let metadata;
+  const sizeMessage =
+    'Image must be a file no larger than 512 MB. Nothing was written.';
   try {
-    metadata = await stat(filePath, { bigint: true });
+    return await readBoundedRegularFile(filePath, MAX_IMAGE_BYTES, {
+      notRegularFileMessage: sizeMessage,
+      tooLargeMessage: sizeMessage,
+    });
   } catch (error) {
+    if (error instanceof BoundedFileReadError) throw error;
     throw new Error(
       `Could not read image: ${messageOf(error)} Nothing was written.`
     );
   }
-  if (!metadata.isFile() || metadata.size > BigInt(MAX_IMAGE_BYTES)) {
-    throw new Error(
-      'Image must be a file no larger than 512 MB. Nothing was written.'
-    );
-  }
-  const bytes = new Uint8Array(await readFile(filePath));
-  if (bytes.byteLength > MAX_IMAGE_BYTES) {
-    throw new Error(
-      'Image must be a file no larger than 512 MB. Nothing was written.'
-    );
-  }
-  return bytes;
 }
 
 async function assertPresent(filePath, missingMessage) {

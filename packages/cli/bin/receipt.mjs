@@ -3,7 +3,6 @@ import { existsSync } from 'node:fs';
 import {
   mkdir,
   readdir,
-  readFile,
   link,
   rmdir,
   stat,
@@ -12,6 +11,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { readBoundedRegularFile } from './bounded-read.mjs';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -406,25 +406,18 @@ async function citeBundle(args, options) {
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
   const absolute = path.resolve(cwd, bundlePath);
+  const sizeMessage = `Receipt bundle must be a file no larger than ${MAX_JSON_BYTES} bytes.`;
   let raw;
   try {
-    const metadata = await stat(absolute, { bigint: true });
-    if (!metadata.isFile() || metadata.size > BigInt(MAX_JSON_BYTES)) {
-      throw new Error(
-        `Receipt bundle must be a file no larger than ${MAX_JSON_BYTES} bytes.`
-      );
-    }
-    raw = await readFile(absolute);
+    raw = await readBoundedRegularFile(absolute, MAX_JSON_BYTES, {
+      notRegularFileMessage: sizeMessage,
+      tooLargeMessage: sizeMessage,
+    });
   } catch (error) {
     if (error?.code === 'ENOENT') {
       throw new Error(`Receipt bundle was not found: ${absolute}`);
     }
     throw error;
-  }
-  if (raw.byteLength > MAX_JSON_BYTES) {
-    throw new Error(
-      `Receipt bundle must be a file no larger than ${MAX_JSON_BYTES} bytes.`
-    );
   }
   let text;
   try {
@@ -632,40 +625,25 @@ function requiredCore(core) {
 }
 
 async function readImage(filePath) {
-  const metadata = await stat(filePath, { bigint: true });
-  if (!metadata.isFile() || metadata.size > BigInt(MAX_IMAGE_BYTES)) {
-    throw new Error(
-      `Image must be a file no larger than ${MAX_IMAGE_BYTES} bytes.`
-    );
-  }
-  const bytes = await readFile(filePath);
-  if (bytes.byteLength > MAX_IMAGE_BYTES) {
-    throw new Error(
-      `Image must be a file no larger than ${MAX_IMAGE_BYTES} bytes.`
-    );
-  }
-  return bytes;
+  const sizeMessage = `Image must be a file no larger than ${MAX_IMAGE_BYTES} bytes.`;
+  return readBoundedRegularFile(filePath, MAX_IMAGE_BYTES, {
+    notRegularFileMessage: sizeMessage,
+    tooLargeMessage: sizeMessage,
+  });
 }
 
 async function readJson(filePath, label) {
+  const sizeMessage = `${label} must be a file no larger than ${MAX_JSON_BYTES} bytes.`;
   let raw;
   try {
-    const metadata = await stat(filePath, { bigint: true });
-    if (!metadata.isFile() || metadata.size > BigInt(MAX_JSON_BYTES)) {
-      throw new Error(
-        `${label} must be a file no larger than ${MAX_JSON_BYTES} bytes.`
-      );
-    }
-    raw = await readFile(filePath);
+    raw = await readBoundedRegularFile(filePath, MAX_JSON_BYTES, {
+      notRegularFileMessage: sizeMessage,
+      tooLargeMessage: sizeMessage,
+    });
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
-  }
-  if (raw.byteLength > MAX_JSON_BYTES) {
-    throw new Error(
-      `${label} must be a file no larger than ${MAX_JSON_BYTES} bytes.`
-    );
   }
   let text;
   try {
@@ -683,23 +661,16 @@ async function readJson(filePath, label) {
 
 async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
+  const sizeMessage = `knolo.lock.json must be a file no larger than ${MAX_JSON_BYTES} bytes.`;
   let raw;
   try {
-    const metadata = await stat(filePath, { bigint: true });
-    if (!metadata.isFile() || metadata.size > BigInt(MAX_JSON_BYTES)) {
-      throw new Error(
-        `knolo.lock.json must be a file no larger than ${MAX_JSON_BYTES} bytes.`
-      );
-    }
-    raw = await readFile(filePath);
+    raw = await readBoundedRegularFile(filePath, MAX_JSON_BYTES, {
+      notRegularFileMessage: sizeMessage,
+      tooLargeMessage: sizeMessage,
+    });
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
-  }
-  if (raw.byteLength > MAX_JSON_BYTES) {
-    throw new Error(
-      `knolo.lock.json must be a file no larger than ${MAX_JSON_BYTES} bytes.`
-    );
   }
   let text;
   try {
