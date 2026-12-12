@@ -48,10 +48,7 @@ export function loadRelayConfig(configPath: string): RelayConfig {
   const base = path.dirname(absolute);
   const tls = asRecord(record.tls, 'tls');
   const senders = asStringArray(record.senders, 'senders');
-  if (
-    senders.length === 0 ||
-    senders.some((sender) => !KEY_ID.test(sender))
-  ) {
+  if (senders.length === 0 || senders.some((sender) => !KEY_ID.test(sender))) {
     throw new Error('V5 exchange relay senders must list offer key ids.');
   }
   const listen = parseListen(asString(record.listen, 'listen'));
@@ -137,11 +134,11 @@ async function handle(
   );
   const blobMatch = /^\/v1\/blobs\/([0-9a-f]{64})$/.exec(url.pathname);
   if (request.method === 'PUT' && blobMatch) {
-    await storeBlob(config, blobMatch[1], pending, request, response);
+    await storeBlob(config, now(), blobMatch[1], pending, request, response);
     return;
   }
   if (request.method === 'POST' && url.pathname === '/v1/offers') {
-    await storeOffer(config, now(), request, response);
+    await storeOffer(config, now(), pending, request, response);
     return;
   }
   if (request.method === 'GET' && offerMatch) {
@@ -150,11 +147,11 @@ async function handle(
     return;
   }
   if (request.method === 'POST' && decisionMatch) {
-    await storeDecision(config, decisionMatch[1], request, response);
+    await storeDecision(config, now(), decisionMatch[1], request, response);
     return;
   }
   if (request.method === 'GET' && blobMatch) {
-    await sendBlob(config, blobMatch[1], request, response);
+    await sendBlob(config, now(), blobMatch[1], request, response);
     return;
   }
   throw new RelayFailure(404, 'V5 exchange route was not found.', 'not_found');
@@ -162,6 +159,7 @@ async function handle(
 
 async function storeBlob(
   config: RelayConfig,
+  now: number,
   sha256: string,
   pending: Map<string, number>,
   request: IncomingMessage,
@@ -188,25 +186,27 @@ async function storeBlob(
   } else {
     await writeBytesAtomic(file, bytes);
   }
-  pending.set(sha256, Date.now());
+  pending.set(sha256, now);
   sendJson(response, 201, { sha256 });
 }
 
 async function storeOffer(
   config: RelayConfig,
   now: number,
+  pending: Map<string, number>,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
   const bytes = await readBody(request, KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1);
   // Decode checks the CBOR shape. The relay does not check the signature.
   const offer = decodeOffer(bytes);
-  await acceptOffer(config, now, offer, bytes, response);
+  await acceptOffer(config, now, pending, offer, bytes, response);
 }
 
 async function acceptOffer(
   config: RelayConfig,
   now: number,
+  pending: Map<string, number>,
   offer: KnowledgeExchangeOfferV1,
   bytes: Uint8Array,
   response: ServerResponse
@@ -252,11 +252,13 @@ async function acceptOffer(
     );
   }
   await writeBytesAtomic(offerPath(config.storePath, offer.offerId), bytes);
+  pending.delete(offer.sha256);
   sendJson(response, 201, { offerId: offer.offerId });
 }
 
 async function storeDecision(
   config: RelayConfig,
+  now: number,
   offerId: string,
   request: IncomingMessage,
   response: ServerResponse
@@ -268,7 +270,9 @@ async function storeDecision(
   } catch (error) {
     throw new RelayFailure(
       400,
-      error instanceof Error ? error.message : 'V5 exchange decision is malformed.',
+      error instanceof Error
+        ? error.message
+        : 'V5 exchange decision is malformed.',
       'malformed'
     );
   }
@@ -279,11 +283,19 @@ async function storeDecision(
       'binding'
     );
   }
-  if (!existsSync(offerPath(config.storePath, offerId))) {
+  const offer = decodeOffer(await readOfferFile(config.storePath, offerId));
+  if (now >= offer.expiresAt) {
     throw new RelayFailure(
-      404,
-      'V5 exchange object was not found.',
-      'not_found'
+      410,
+      'V5 exchange offer is outside its validity window.',
+      'expired'
+    );
+  }
+  if (now >= decision.expiresAt) {
+    throw new RelayFailure(
+      410,
+      'V5 exchange decision is outside its validity window.',
+      'expired'
     );
   }
   await writeBytesAtomic(
@@ -295,6 +307,7 @@ async function storeDecision(
 
 async function sendBlob(
   config: RelayConfig,
+  now: number,
   sha256: string,
   request: IncomingMessage,
   response: ServerResponse
@@ -315,7 +328,9 @@ async function sendBlob(
   } catch (error) {
     throw new RelayFailure(
       400,
-      error instanceof Error ? error.message : 'V5 exchange decision is malformed.',
+      error instanceof Error
+        ? error.message
+        : 'V5 exchange decision is malformed.',
       'malformed'
     );
   }
@@ -326,7 +341,23 @@ async function sendBlob(
       'rejected'
     );
   }
-  const offer = decodeOffer(await readOfferFile(config.storePath, decision.offerId));
+  const offer = decodeOffer(
+    await readOfferFile(config.storePath, decision.offerId)
+  );
+  if (now >= offer.expiresAt) {
+    throw new RelayFailure(
+      410,
+      'V5 exchange offer is outside its validity window.',
+      'expired'
+    );
+  }
+  if (now >= decision.expiresAt) {
+    throw new RelayFailure(
+      410,
+      'V5 exchange decision is outside its validity window.',
+      'expired'
+    );
+  }
   if (offer.sha256 !== sha256 || offer.offerId !== decision.offerId) {
     throw new RelayFailure(
       400,
@@ -389,10 +420,7 @@ export async function sweepRelay(
     const sha256 = name.slice(0, -'.knolo'.length);
     if (referenced.has(sha256)) continue;
     const uploadedAt = pending?.get(sha256);
-    if (
-      uploadedAt !== undefined &&
-      Date.now() - uploadedAt < UPLOAD_GRACE_MS
-    ) {
+    if (uploadedAt !== undefined && now - uploadedAt < UPLOAD_GRACE_MS) {
       continue;
     }
     const file = path.join(blobsDir, name);
@@ -412,13 +440,18 @@ function decodeOffer(bytes: Uint8Array): KnowledgeExchangeOfferV1 {
   } catch (error) {
     throw new RelayFailure(
       400,
-      error instanceof Error ? error.message : 'V5 exchange offer is malformed.',
+      error instanceof Error
+        ? error.message
+        : 'V5 exchange offer is malformed.',
       'malformed'
     );
   }
 }
 
-function readBody(request: IncomingMessage, limit: number): Promise<Uint8Array> {
+function readBody(
+  request: IncomingMessage,
+  limit: number
+): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
