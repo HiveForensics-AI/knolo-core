@@ -81,7 +81,7 @@ test('LangGraph verified retriever node searches pinned V5 image and records rec
       badConfig.auditDir = path.join(tamperDir, 'audit');
       await assert.rejects(
         () => buildVerifiedRetrieverGraph(badConfig, { topK: 4 }),
-        /IMAGE_INVALID/
+        { code: 'IMAGE_INVALID' }
       );
     } finally {
       await rm(tamperDir, { recursive: true, force: true });
