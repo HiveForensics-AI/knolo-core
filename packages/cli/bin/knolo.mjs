@@ -1077,10 +1077,12 @@ function parseQueryArgs(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json') opts.json = true;
-    else if (arg === '--pack') opts.pack = args[++i];
-    else if (arg === '--k') opts.k = args[++i];
-    else if (arg === '--receipt') opts.receipt = args[++i];
-    else if (arg.startsWith('--'))
+    else if (arg === '--pack' || arg === '--k' || arg === '--receipt') {
+      const value = args[++i];
+      if (!value || value.startsWith('--'))
+        throw createError(`Missing value for ${arg}`);
+      opts[arg.slice(2)] = value;
+    } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for query: ${arg}`);
     else positional.push(arg);
   }
