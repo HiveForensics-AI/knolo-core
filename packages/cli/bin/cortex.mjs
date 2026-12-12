@@ -111,21 +111,28 @@ function required(flags, name) {
   return flags[name];
 }
 
+const VALUE_FLAGS = new Set([
+  '--question',
+  '--graph',
+  '--plan',
+  '--mode',
+  '--policy',
+  '--out',
+  '--top-k',
+  '--created-at',
+  '--image',
+  '--answer',
+]);
+
 function parseFlags(args) {
   const flags = { _: [] };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--question') flags.question = args[++i];
-    else if (arg === '--graph') flags.graph = args[++i];
-    else if (arg === '--plan') flags.plan = args[++i];
-    else if (arg === '--mode') flags.mode = args[++i];
-    else if (arg === '--policy') flags.policy = args[++i];
-    else if (arg === '--out') flags.out = args[++i];
-    else if (arg === '--top-k') flags['top-k'] = args[++i];
-    else if (arg === '--created-at') flags['created-at'] = args[++i];
-    else if (arg === '--image') flags.image = args[++i];
-    else if (arg === '--answer') flags.answer = args[++i];
-    else if (arg.startsWith('--')) throw new Error(`Unknown flag ${arg}.\n${USAGE}`);
+    if (VALUE_FLAGS.has(arg)) {
+      const value = args[++i];
+      if (!value || value.startsWith('--')) throw new Error(`Missing value for ${arg}.\n${USAGE}`);
+      flags[arg.slice(2)] = value;
+    } else if (arg.startsWith('--')) throw new Error(`Unknown flag ${arg}.\n${USAGE}`);
     else flags._.push(arg);
   }
   return flags;
