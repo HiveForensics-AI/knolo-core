@@ -1075,6 +1075,14 @@ function parseQueryArgs(args) {
   return { positional, opts };
 }
 
+function querySnippet(text) {
+  const normalized = text.replace(/\s+/gu, ' ');
+  const limit = 200;
+  // Keep the UTF-16 budget without splitting a surrogate pair at the cutoff.
+  const splitPair = normalized.codePointAt(limit - 1) > 0xffff;
+  return normalized.slice(0, splitPair ? limit - 1 : limit);
+}
+
 async function cmdQuery(core, args) {
   const { positional, opts } = parseQueryArgs(args);
   const question = positional.join(' ').trim();
@@ -1122,7 +1130,7 @@ async function cmdQuery(core, args) {
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     source: hit.source || kb.docIds?.[hit.blockId] || 'unknown',
     score: Number(hit.score.toFixed(4)),
-    snippet: hit.text.replace(/\s+/g, ' ').slice(0, 200),
+    snippet: querySnippet(hit.text),
   }));
 
   if (opts.json) {
@@ -1178,10 +1186,7 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   const hits = result.hits.map((hit) => {
     const object = objects.get(hit.objectId);
     const text = object
-      ? new TextDecoder()
-          .decode(object.bytes)
-          .replace(/\s+/gu, ' ')
-          .slice(0, 200)
+      ? querySnippet(new TextDecoder().decode(object.bytes))
       : '';
     const metadata = object?.meta ?? {};
     const source =
