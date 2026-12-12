@@ -122,7 +122,7 @@ export function guidanceError(body) {
     for (const match of body.matchAll(pattern)) {
       const start = Math.max(0, match.index - 20);
       const prefix = body.slice(start, match.index).toLowerCase();
-      const negated = /\b(?:not|never)\s*$/u.test(prefix);
+      const negated = /(?:\b(?:not|never|cannot)|n['’]t)\s*$/u.test(prefix);
       const tellsYouToDropTheReceipt = /\b(?:cite|include|return)\b/iu.test(
         match[0]
       );
