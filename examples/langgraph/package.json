@@ -1,0 +1,16 @@
+{
+  "name": "langgraph-knolo-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "smoke": "node smoke.mjs",
+    "test": "node --test smoke.mjs"
+  },
+  "dependencies": {
+    "@knolo/core": "file:../../packages/core",
+    "@knolo/langchain": "file:../../packages/langchain",
+    "@knolo/tools": "file:../../packages/knolo-tools",
+    "@langchain/core": "^1.5.4",
+    "@langchain/langgraph": "^1.8.0"
+  }
+}
