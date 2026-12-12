@@ -1556,9 +1556,13 @@ async function cmdV5(core, args) {
       `V5 image file not found at ${path.relative(process.cwd(), imagePath)}.`
     );
   if (subcommand === 'compress' || subcommand === 'decompress') {
+    if (subcommand === 'compress' && 'index' in flags)
+      throw createError(
+        'v5 compress does not take --index. Use --attach-index to attach a query index.'
+      );
     if (!flags.out)
       throw createError(
-        `Usage: knolo v5 ${subcommand} <image.v5> --out <file>${subcommand === 'compress' ? ' [--mode fast|balanced|max] [--index]' : ''}`
+        `Usage: knolo v5 ${subcommand} <image.v5> --out <file>${subcommand === 'compress' ? ' [--mode fast|balanced|max] [--attach-index]' : ''}`
       );
     const input = Uint8Array.from(readFileSync(imagePath));
     const result =

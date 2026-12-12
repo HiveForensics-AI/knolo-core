@@ -2406,6 +2406,51 @@ test('v5 info and health expose verified runtime diagnostics', async () => {
   assert.equal(studio.capabilities.mutateImage, false);
 });
 
+test('v5 compress rejects --index and points to --attach-index', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-compress-index-'));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      { kind: 'metadata', bytes: new TextEncoder().encode('cli v5'), meta: {} },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'knowledge.v5'), image.bytes);
+
+  assert.throws(
+    () => runCli(['v5', 'compress', './knowledge.v5'], cwd),
+    /--attach-index\]/
+  );
+  for (const args of [
+    ['--out', './after.v5', '--index'],
+    ['--index', '--out', './before.v5'],
+  ]) {
+    assert.throws(
+      () => runCli(['v5', 'compress', './knowledge.v5', ...args], cwd),
+      /v5 compress does not take --index\. Use --attach-index/
+    );
+  }
+  assert.equal(existsSync(path.join(cwd, 'after.v5')), false);
+
+  runCli(['v5', 'compress', './knowledge.v5', '--out', './plain.v5'], cwd);
+  runCli(
+    [
+      'v5',
+      'compress',
+      './knowledge.v5',
+      '--out',
+      './indexed.v5',
+      '--attach-index',
+    ],
+    cwd
+  );
+  const plain = JSON.parse(runCli(['v5', 'info', './plain.v5'], cwd));
+  const indexed = JSON.parse(runCli(['v5', 'info', './indexed.v5'], cwd));
+  assert.equal(indexed.image.stateRoot, image.stateRoot);
+  assert.equal(indexed.image.segmentCount, plain.image.segmentCount + 1);
+});
+
 test('v5 query uses the verified EQL contract through both CLI entry points', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-query-'));
   const core = await import(
