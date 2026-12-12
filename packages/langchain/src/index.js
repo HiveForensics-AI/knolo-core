@@ -28,9 +28,12 @@ export class KnoLoRetriever {
       if (!this.packPath) {
         throw new Error('KnoLoRetriever requires either pack or packPath.');
       }
-      this._packPromise = import('@knolo/core/node').then(({ mountPack }) =>
-        mountPack({ src: this.packPath })
-      );
+      this._packPromise = import('@knolo/core/node')
+        .then(({ mountPack }) => mountPack({ src: this.packPath }))
+        .catch((error) => {
+          this._packPromise = null;
+          throw error;
+        });
     }
     this.pack = await this._packPromise;
     return this.pack;
@@ -44,7 +47,11 @@ export class KnoLoRetriever {
       }
       this._imagePromise = import('node:fs/promises')
         .then(({ readFile }) => readFile(this.imagePath))
-        .then((bytes) => mountKnowledgeImageV5(bytes));
+        .then((bytes) => mountKnowledgeImageV5(bytes))
+        .catch((error) => {
+          this._imagePromise = null;
+          throw error;
+        });
     }
     this.image = await this._imagePromise;
     return this.image;
