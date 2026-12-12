@@ -30,6 +30,7 @@ _DATA_START = _HEADER_SIZE + _SUPERBLOCK_SIZE * 2
 _MAX_SEGMENT_SIZE = 512 * 1024 * 1024
 _MAX_SEGMENTS = 1024
 _SHA256_PREFIX = "sha256-"
+_MAX_CBOR_DEPTH = 32
 
 
 def mount_knowledge_image_v5(
@@ -857,9 +858,11 @@ class _CborReader:
         self.data = data
         self.offset = 0
 
-    def read(self) -> Any:
+    def read(self, depth: int = 1) -> Any:
         initial = self._byte()
         major, additional = initial >> 5, initial & 31
+        if major in (4, 5) and depth > _MAX_CBOR_DEPTH:
+            raise InvalidKnowledgeImageError("V5 CBOR nesting exceeds the limit")
         if major == 0:
             return self._length(additional)
         if major == 1:
@@ -875,17 +878,17 @@ class _CborReader:
             length = self._length(additional)
             if length > len(self.data) - self.offset:
                 raise InvalidKnowledgeImageError("truncated V5 CBOR array")
-            return [self.read() for _ in range(length)]
+            return [self.read(depth + 1) for _ in range(length)]
         if major == 5:
             length = self._length(additional)
             if length > len(self.data) - self.offset:
                 raise InvalidKnowledgeImageError("truncated V5 CBOR map")
             result: dict[str, Any] = {}
             for _ in range(length):
-                key = self.read()
+                key = self.read(depth + 1)
                 if not isinstance(key, str) or key in result:
                     raise InvalidKnowledgeImageError("V5 CBOR map keys must be unique text")
-                result[key] = self.read()
+                result[key] = self.read(depth + 1)
             return result
         if major == 7 and additional == 20:
             return False

@@ -175,3 +175,64 @@ def test_old_reader_rejects_flagged_required_segment_with_changed_payload(image_
     mutated[offset + 48] ^= 1
     with pytest.raises(InvalidKnowledgeImageError):
         mount_knowledge_image_v5(bytes(mutated))
+
+
+def _image_with_object_payload(image_bytes: bytes, object_payload: bytes, object_root: str) -> bytes:
+    from knolo.v5 import _cbor_encode, _digest_domain
+
+    def segment(kind: int, payload: bytes) -> bytes:
+        header = bytearray(48)
+        header[0:4] = b"KSEG"
+        header[4] = kind
+        header[5] = 1
+        struct.pack_into("<Q", header, 8, len(payload))
+        header[16:48] = _segment_digest(payload)
+        return bytes(header) + payload
+
+    original = mount_knowledge_image_v5(image_bytes)
+    event_segment = next(item for item in original.segments if item["kind"] == 2)
+    event_payload = image_bytes[event_segment["offset"] + 48 : event_segment["offset"] + event_segment["length"]]
+    commit = {
+        **original.commit,
+        "objectRoot": object_root,
+        "objectSegmentDigest": "sha256-" + _segment_digest(object_payload).hex(),
+    }
+    commit_payload = _cbor_encode(commit)
+    body = segment(1, object_payload) + segment(2, event_payload)
+    commit_offset = 16 + 128 * 2 + len(body)
+    commit_digest = _digest_domain("commit", commit_payload)
+    state_root = _digest_domain("state", bytes.fromhex(commit_digest[7:]))
+    superblock = bytearray(128)
+    superblock[0:8] = b"KNLOSB1\x00"
+    struct.pack_into("<QQQ", superblock, 8, 1, commit_offset, 48 + len(commit_payload))
+    superblock[32:64] = bytes.fromhex(commit_digest[7:])
+    superblock[64:96] = bytes.fromhex(state_root[7:])
+    superblock[96:128] = bytes.fromhex(_digest_domain("superblock", bytes(superblock[:96]))[7:])
+    return image_bytes[:16] + bytes(superblock) + bytes(128) + body + segment(3, commit_payload)
+
+
+def _image_with_nested_meta(image_bytes: bytes, depth: int) -> bytes:
+    from knolo.v5 import _cbor_encode, _digest_domain
+
+    value: object = None
+    for _ in range(depth):
+        value = [value]
+    meta = {"nested": value}
+    body = {"kind": "note", "bytes": b"nested", "meta": meta}
+    object_id = _digest_domain("object", _cbor_encode(body))
+    payload = _cbor_encode([{"id": object_id, **body}])
+    return _image_with_object_payload(image_bytes, payload, _digest_domain("object-root", _cbor_encode([object_id])))
+
+
+def test_v5_cbor_nesting_is_capped_at_32_like_core_and_rust(image_bytes: bytes):
+    # The object list, the object map and the meta map take three levels, so
+    # 29 nested arrays in meta reach depth 32 and 30 reach depth 33.
+    at_limit = mount_knowledge_image_v5(_image_with_nested_meta(image_bytes, 29))
+    assert at_limit.objects[0].kind == "note"
+    with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
+        mount_knowledge_image_v5(_image_with_nested_meta(image_bytes, 30))
+    # A long chain of one-element arrays fails closed instead of raising
+    # RecursionError.
+    deep = b"\x81" * 100_000 + b"\xf6"
+    with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
+        mount_knowledge_image_v5(_image_with_object_payload(image_bytes, deep, "sha256-" + "0" * 64))
