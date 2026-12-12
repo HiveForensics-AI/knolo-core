@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   openSync,
   readdirSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -380,7 +381,14 @@ function diffAgainstBase(file, ref) {
     return diffChange(file, 'Pack is not present at diff-base.');
   }
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-'));
-  const baseFile = path.join(dir, 'base.knolo');
+  try {
+    return compareCommittedPack(file, spec, path.join(dir, 'base.knolo'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function compareCommittedPack(file, spec, baseFile) {
   // Stream the committed bytes straight to the file. A piped stdout is
   // capped by spawnSync maxBuffer (1 MiB), which real packs exceed.
   const fd = openSync(baseFile, 'w');
