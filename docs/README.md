@@ -169,6 +169,9 @@ operational guides for Knolo.
 - [OpenCode](integrations/opencode.md) — a local stdio server for OpenCode.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
+- [Claude Desktop](integrations/claude-desktop.md) — a local stdio server for
+  Claude Desktop. The server does not listen on a port. `@knolo/mcp@0.2.4` is
+  the published command. A missing config or mismatched pin fails closed.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
