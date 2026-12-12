@@ -93,7 +93,7 @@ function validateAnchor(input: unknown): Plan['anchor'] | null {
 
 function validateFrontierMap(input: unknown): Record<string, Frontier> | null {
   if (!isRecord(input)) return null;
-  const map: Record<string, Frontier> = {};
+  const map: Record<string, Frontier> = Object.create(null);
   for (const [symbol, label] of Object.entries(input)) {
     if (symbol.length === 0 || !isFrontier(label)) return null;
     map[symbol] = label;

@@ -15,6 +15,7 @@ import {
   type Status,
 } from './types.js';
 import type { KarVerification } from './verify.js';
+import { isPlainObject, isStrictJsonValue } from './validate.js';
 import type { KarImageInput } from './v5.js';
 
 /**
@@ -199,8 +200,14 @@ export function verifyKarCoverage(input: {
     if (error instanceof KarError) return { ok: false, code: error.code, reason: error.message };
     throw error;
   }
+  if (!isPlainObject(input.manifest) || !isStrictJsonValue(input.manifest)) {
+    return { ok: false, code: 'KAR_RESULT_INVALID', reason: 'coverage manifest is not valid JSON' };
+  }
   if (canonicalize(input.manifest) !== canonicalize(actual.manifest)) {
     return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'coverage manifest mismatch' };
+  }
+  if (!isPlainObject(input.report) || !isStrictJsonValue(input.report)) {
+    return { ok: false, code: 'KAR_RESULT_INVALID', reason: 'coverage report is not valid JSON' };
   }
   if (canonicalize(input.report) !== canonicalize(actual)) {
     return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'coverage report mismatch' };

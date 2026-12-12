@@ -130,7 +130,7 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
     requirements,
   };
   if (row.authority !== undefined) {
-    if (typeof row.authority !== 'number' || !Number.isInteger(row.authority)) return null;
+    if (typeof row.authority !== 'number' || !Number.isSafeInteger(row.authority)) return null;
     binding.authority = row.authority;
   }
   if (row.unauthorized !== undefined) {

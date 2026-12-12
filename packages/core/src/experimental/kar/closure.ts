@@ -154,7 +154,9 @@ export function closeFrontiers(
     for (const state of current) {
       if (state.depth >= plan.depth) continue;
       for (const relation of outgoing.get(state.nodeId) ?? []) {
-        const label = plan.frontierMap[relation.relation];
+        const label = Object.prototype.hasOwnProperty.call(plan.frontierMap, relation.relation)
+          ? plan.frontierMap[relation.relation]
+          : undefined;
         if (!label) continue;
         if (edges + 1 > bounds.maxClosureEdges) return fail();
         edges += 1;
