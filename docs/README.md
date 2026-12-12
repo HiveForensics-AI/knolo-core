@@ -140,6 +140,9 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.4` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
   evidence requirements were met.
+- [Spring AI](../examples/spring-ai/README.md) — a Java `DocumentRetriever`
+  that reads a pinned mount over stdio. The smoke test reads back the excerpt
+  and verifies and cites its query receipt with the workspace CLI.
 - [Haystack](integrations/haystack.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.4` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
