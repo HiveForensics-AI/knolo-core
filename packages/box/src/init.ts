@@ -188,7 +188,7 @@ async function readConfigFile(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
   }
