@@ -1,0 +1,26 @@
+{
+  "wrongModulus": {
+    "decision": "ABSTAIN",
+    "reason": "representation mismatch"
+  },
+  "missingTopics": {
+    "decision": "ABSTAIN",
+    "reason": "missing topic accumulator"
+  },
+  "invalidCircuit": {
+    "decision": "ABSTAIN",
+    "reason": "detached certificate mismatch"
+  },
+  "unboundCertificate": {
+    "decision": "ABSTAIN",
+    "reason": "certificate not bound by pinned notes"
+  },
+  "missingReceipts": {
+    "decision": "ABSTAIN",
+    "reason": "receipt verification incomplete"
+  },
+  "accepted": {
+    "decision": "CERTIFIED_COMPONENT",
+    "reason": "bound certificate checked independently; full benchmark and optimality unproved"
+  }
+}
