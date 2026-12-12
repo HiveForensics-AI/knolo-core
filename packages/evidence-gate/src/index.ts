@@ -290,7 +290,7 @@ function validateRequest(
     );
   if (
     request.policy.asOf !== undefined &&
-    !/^\d{4}-\d{2}-\d{2}(?:T.*)?$/u.test(request.policy.asOf)
+    !isValidIsoDateOrDateTime(request.policy.asOf)
   )
     throw new Error('Evidence Gate asOf must be an ISO date or date-time.');
   if (
@@ -535,4 +535,20 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
     left.length === right.length &&
     left.every((value, index) => value === right[index])
   );
+}
+
+function isValidIsoDateOrDateTime(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/u.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendar.getUTCFullYear() !== year ||
+    calendar.getUTCMonth() + 1 !== month ||
+    calendar.getUTCDate() !== day
+  )
+    return false;
+  return Number.isFinite(Date.parse(value));
 }
