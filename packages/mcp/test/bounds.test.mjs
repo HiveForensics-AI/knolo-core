@@ -17,6 +17,10 @@ import { KnoloPluginError } from '@knolo/tools';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import {
+  BoundedFileReadError,
+  readBoundedRegularFile,
+} from '../dist/bounded-read.js';
+import {
   createKnoloMcp,
   loadKnoloMcpConfigFile,
   openKnoloMcp,
@@ -435,6 +439,88 @@ test('KAR and Cortex tools bound proposition, question, result, dossier, and ans
     } finally {
       await client.close();
     }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('readBoundedRegularFile reads from one descriptor and stops at maxBytes + 1 even if the file grows after stat', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-bounded-fd-'));
+  try {
+    // 1. Exact boundary (size === maxBytes) succeeds; maxBytes + 1 fails.
+    const exactPath = path.join(root, 'exact.bin');
+    const exactPayload = Buffer.alloc(1024, 0x61);
+    await writeFile(exactPath, exactPayload);
+    const readExact = await readBoundedRegularFile(exactPath, 1024, {
+      notRegularFileMessage: 'not a file',
+      tooLargeMessage: 'too large',
+    });
+    assert.deepEqual(Buffer.from(readExact), exactPayload);
+
+    await assert.rejects(
+      readBoundedRegularFile(exactPath, 1023, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError && error.code === 'TOO_LARGE'
+    );
+
+    // 2. Descriptor whose stat() reports a small size but streams 512 KiB
+    // must abort after reading at most maxBytes + 1 bytes and close its handle.
+    const maxBytes = 100 * 1024;
+    const totalStreamBytes = 512 * 1024;
+    let openCalls = 0;
+    let totalBytesRead = 0;
+    let closed = false;
+    await assert.rejects(
+      readBoundedRegularFile(path.join(root, 'growing.json'), maxBytes, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+        openFile: async () => {
+          openCalls += 1;
+          return {
+            async stat() {
+              return { isFile: () => true, size: 16n };
+            },
+            async read(buffer, offset, length) {
+              const remaining = totalStreamBytes - totalBytesRead;
+              const n = Math.min(length, remaining);
+              buffer.fill(0x78, offset, offset + n);
+              totalBytesRead += n;
+              return { bytesRead: n };
+            },
+            async close() {
+              closed = true;
+            },
+          };
+        },
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError && error.code === 'TOO_LARGE'
+    );
+    assert.equal(openCalls, 1);
+    assert.equal(closed, true);
+    assert.ok(
+      totalBytesRead <= maxBytes + 1,
+      `expected bounded read <= ${maxBytes + 1} bytes, got ${totalBytesRead}`
+    );
+
+    // 3. EISDIR from open() maps to NOT_REGULAR_FILE.
+    await assert.rejects(
+      readBoundedRegularFile(path.join(root, 'dir'), 1024, {
+        notRegularFileMessage: 'not a file',
+        tooLargeMessage: 'too large',
+        openFile: async () => {
+          const err = new Error('EISDIR: illegal operation on a directory');
+          err.code = 'EISDIR';
+          throw err;
+        },
+      }),
+      (error) =>
+        error instanceof BoundedFileReadError &&
+        error.code === 'NOT_REGULAR_FILE'
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

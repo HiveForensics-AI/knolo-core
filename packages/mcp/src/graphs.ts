@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
 import { createKarSession, KarError, type KarSession } from '@knolo/core/kar';
 import { KnoloPluginError, type KnoloOpenClawService } from '@knolo/tools';
+import { readBoundedRegularFile } from './bounded-read.js';
 import type { KnoloMcpConfig } from './config.js';
 
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -25,21 +25,10 @@ export async function pinConfiguredGraphs(
     const authorized = service.readAuthorizedMount(mount.id, { agentId });
     let bytes: Uint8Array;
     try {
-      const metadata = await stat(mount.kar.graphPath, { bigint: true });
-      if (!metadata.isFile()) {
-        throw new Error('KAR graph must be a regular file');
-      }
-      if (metadata.size > BigInt(maxGraphBytes)) {
-        throw new Error(
-          `KAR graph must be no larger than ${maxGraphBytes} bytes`
-        );
-      }
-      bytes = new Uint8Array(await readFile(mount.kar.graphPath));
-      if (bytes.byteLength > maxGraphBytes) {
-        throw new Error(
-          `KAR graph must be no larger than ${maxGraphBytes} bytes`
-        );
-      }
+      bytes = await readBoundedRegularFile(mount.kar.graphPath, maxGraphBytes, {
+        notRegularFileMessage: 'KAR graph must be a regular file',
+        tooLargeMessage: `KAR graph must be no larger than ${maxGraphBytes} bytes`,
+      });
     } catch (error) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',

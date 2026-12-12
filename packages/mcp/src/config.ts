@@ -1,4 +1,3 @@
-import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -12,6 +11,10 @@ import {
 } from '@knolo/tools';
 import * as z from 'zod/v4';
 import { MAX_REBUILD_TIMEOUT_MS } from './auto-rebuild.js';
+import {
+  BoundedFileReadError,
+  readBoundedRegularFile,
+} from './bounded-read.js';
 
 export const MAX_CONFIG_BYTES = 1024 * 1024;
 
@@ -237,29 +240,22 @@ export async function loadKnoloMcpConfigFile(
       'Knolo MCP config path must be absolute.'
     );
   }
+  const sizeMessage = `Knolo MCP config must be a file no larger than ${MAX_CONFIG_BYTES} bytes.`;
   let bytes: Uint8Array;
   try {
-    const metadata = await stat(filePath, { bigint: true });
-    if (!metadata.isFile() || metadata.size > BigInt(MAX_CONFIG_BYTES)) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        `Knolo MCP config must be a file no larger than ${MAX_CONFIG_BYTES} bytes.`
-      );
-    }
-    bytes = new Uint8Array(await readFile(filePath));
+    bytes = await readBoundedRegularFile(filePath, MAX_CONFIG_BYTES, {
+      notRegularFileMessage: sizeMessage,
+      tooLargeMessage: sizeMessage,
+    });
   } catch (error) {
-    if (error instanceof KnoloPluginError) throw error;
+    if (error instanceof BoundedFileReadError) {
+      throw new KnoloPluginError('IMAGE_INVALID', error.message);
+    }
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
       `Could not read Knolo MCP config: ${
         error instanceof Error ? error.message : 'unknown error'
       }`
-    );
-  }
-  if (bytes.byteLength > MAX_CONFIG_BYTES) {
-    throw new KnoloPluginError(
-      'IMAGE_INVALID',
-      `Knolo MCP config must be a file no larger than ${MAX_CONFIG_BYTES} bytes.`
     );
   }
   let text: string;
