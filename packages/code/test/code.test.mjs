@@ -218,6 +218,32 @@ test('python signatures omit function bodies', async () => {
   assert.equal(structure.text.includes('def open'), true);
 });
 
+test('python files indented with tabs keep their bodies', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'box.py'),
+    [
+      'class Box:',
+      '\tdef open(self):',
+      '\t\treturn "lid_hinge"',
+      '',
+      'def outer():',
+      '\treturn "outer_value"',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const found = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.kind}:${chunk.name}`)
+    .sort();
+  assert.deepEqual(found, ['class:Box', 'function:outer', 'method:open']);
+  const open = chunks.find((chunk) => chunk.name === 'open');
+  assert.equal(open.text.includes('lid_hinge'), true);
+  const outer = chunks.find((chunk) => chunk.name === 'outer');
+  assert.equal(outer.text.includes('outer_value'), true);
+});
+
 test('python class scope survives blank lines', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

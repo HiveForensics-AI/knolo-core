@@ -335,8 +335,8 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     ) {
       classIndents.pop();
     }
-    const matched = /^( *)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
-    const classMatched = /^( *)class\s+([A-Za-z_]\w*)\b/u.exec(line);
+    const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
+    const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);
     const found = classMatched ?? matched;
     if (!found) {
       index += 1;
@@ -506,7 +506,12 @@ function assertPortablePath(filePath: string): void {
 }
 
 function leadingSpaces(line: string): number {
-  return /^ */u.exec(line)?.[0].length ?? 0;
+  // Python expands a tab to the next multiple of 8 columns.
+  let width = 0;
+  for (const char of /^[ \t]*/u.exec(line)?.[0] ?? '') {
+    width = char === '\t' ? width + 8 - (width % 8) : width + 1;
+  }
+  return width;
 }
 
 function trimTrailing(text: string): string {
