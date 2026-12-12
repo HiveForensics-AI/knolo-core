@@ -1,5 +1,10 @@
 import { readFileSync } from 'node:fs';
-import type { Digest, Ed25519AuthorityKeyringV1 } from '@knolo/core';
+import {
+  exchangeReceiptPayloadV1,
+  type Digest,
+  type Ed25519AuthorityKeyringV1,
+  type KnowledgeExchangeReceiptV1,
+} from '@knolo/core';
 import type { ExchangeConfig } from './config.js';
 
 export type ExchangeIdentity = {
@@ -50,17 +55,23 @@ function readKeyring(filePath: string): Ed25519AuthorityKeyringV1 {
     const publicKey = Buffer.from(asString(key.publicKey), 'base64');
     if (publicKey.length !== 32)
       throw new Error('V5 exchange keyring public key must be 32 bytes.');
+    const notBefore = asOptionalTimestamp(key.notBefore, 'notBefore');
+    const notAfter = asOptionalTimestamp(key.notAfter, 'notAfter');
+    const revokedAt = asOptionalTimestamp(key.revokedAt, 'revokedAt');
+    if (
+      notBefore !== undefined &&
+      notAfter !== undefined &&
+      notBefore >= notAfter
+    ) {
+      throw new Error('V5 exchange keyring notBefore must be before notAfter.');
+    }
     return {
       principal: asString(key.principal),
       keyId: asString(key.keyId),
       publicKey: new Uint8Array(publicKey),
-      ...(typeof key.notBefore === 'number'
-        ? { notBefore: key.notBefore }
-        : {}),
-      ...(typeof key.notAfter === 'number' ? { notAfter: key.notAfter } : {}),
-      ...(typeof key.revokedAt === 'number'
-        ? { revokedAt: key.revokedAt }
-        : {}),
+      ...(notBefore === undefined ? {} : { notBefore }),
+      ...(notAfter === undefined ? {} : { notAfter }),
+      ...(revokedAt === undefined ? {} : { revokedAt }),
     };
   });
   return { ...(keyringRoot === undefined ? {} : { keyringRoot }), keys };
@@ -89,4 +100,84 @@ function asDigest(value: unknown): Digest {
   if (typeof value !== 'string' || !/^sha256-[0-9a-f]{64}$/.test(value))
     throw new Error('V5 exchange keyring root is malformed.');
   return value;
+}
+
+function asOptionalTimestamp(
+  value: unknown,
+  label: string
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`V5 exchange keyring ${label} is malformed.`);
+  }
+  return value;
+}
+
+export async function verifyExchangeReceiptSignature(
+  receipt: KnowledgeExchangeReceiptV1,
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number
+): Promise<void> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error(
+      'WebCrypto SubtleCrypto is unavailable for Ed25519 verification.'
+    );
+  }
+  if (!Number.isSafeInteger(now) || now < 0) {
+    throw new Error('V5 exchange verification timestamp is invalid.');
+  }
+  if (
+    keyring.keyringRoot !== undefined &&
+    receipt.keyringRoot !== keyring.keyringRoot
+  ) {
+    throw new Error('V5 exchange receipt keyring root mismatch.');
+  }
+  if (now < receipt.issuedAt || now >= receipt.expiresAt) {
+    throw new Error('V5 exchange receipt is outside its validity window.');
+  }
+  if (
+    receipt.algorithm !== 'Ed25519' ||
+    !receipt.keyId ||
+    receipt.signature.length !== 64
+  ) {
+    throw new Error('V5 exchange receipt signature is malformed.');
+  }
+  const signer = receipt.role === 'sender' ? receipt.sender : receipt.recipient;
+  const matches = keyring.keys.filter(
+    (key) =>
+      key.principal === signer &&
+      key.keyId === receipt.keyId &&
+      key.publicKey.length === 32
+  );
+  if (matches.length !== 1) {
+    throw new Error('V5 exchange receipt signing key is missing.');
+  }
+  const key = matches[0]!;
+  if (key.revokedAt !== undefined && now >= key.revokedAt) {
+    throw new Error('V5 exchange key is revoked.');
+  }
+  if (
+    (key.notBefore !== undefined && now < key.notBefore) ||
+    (key.notAfter !== undefined && now >= key.notAfter)
+  ) {
+    throw new Error('V5 exchange key is outside its validity window.');
+  }
+  const publicKey = await subtle.importKey(
+    'raw',
+    key.publicKey.slice().buffer as ArrayBuffer,
+    { name: 'Ed25519' },
+    false,
+    ['verify']
+  );
+  const payload = exchangeReceiptPayloadV1(receipt);
+  const ok = await subtle.verify(
+    { name: 'Ed25519' },
+    publicKey,
+    receipt.signature.slice().buffer as ArrayBuffer,
+    payload.slice().buffer as ArrayBuffer
+  );
+  if (!ok) {
+    throw new Error('V5 exchange receipt signature verification failed.');
+  }
 }
