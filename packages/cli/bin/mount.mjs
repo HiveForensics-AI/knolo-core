@@ -364,7 +364,7 @@ async function readPolicy(policyPath) {
     );
   }
   try {
-    const policy = JSON.parse(text);
+    const policy = JSON.parse(text.replace(/^\uFEFF/, ''));
     if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
       throw new Error('policy must be a JSON object');
     }
@@ -435,7 +435,7 @@ async function readLock(cwd) {
   }
   let value;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('knolo.lock.json is invalid JSON. Nothing was written.');
   }

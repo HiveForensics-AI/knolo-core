@@ -718,6 +718,49 @@ test('mount add reports actionable guidance when no principal allows both query 
   }
 });
 
+test('mount add reads policy and lockfile saved with a UTF-8 byte order mark', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const digestHex = sha256(image.bytes);
+    const cached = cachePath(home, digestHex);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    const policyPath = path.join(cwd, 'policy.json');
+    await writeFile(policyPath, `\uFEFF${JSON.stringify(boxPolicy)}\n`);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `\uFEFF${JSON.stringify({
+        packs: {
+          'hiveforensicsai/refund-notes': {
+            version: '1.0.0',
+            sha256: digestHex,
+            stateRoot: image.stateRoot,
+          },
+        },
+      })}\n`
+    );
+    const report = await runMountCli(
+      [
+        'add',
+        'hiveforensicsai/refund-notes@1.0.0',
+        '--policy',
+        policyPath,
+        '--config',
+        'knolo-mcp.json',
+        '--audit-dir',
+        path.join(home, 'audit'),
+      ],
+      { core, cwd, homeDir: home, addPack: forbiddenAdd, print: () => {} }
+    );
+    assert.equal(report.ok, true);
+    assert.equal(report.sha256, digestHex);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 function forbiddenAdd() {
   throw new Error('add should not run');
 }
