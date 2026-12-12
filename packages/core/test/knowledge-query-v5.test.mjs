@@ -527,3 +527,45 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   assert.equal(eql.hits[0].objectId, earlier.id);
   verifyKnowledgeQueryResultV5(image, eql);
 });
+
+test('textQuery matches across CRLF but scores title and body separately', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      ['title', 'Red blue'],
+      ['twice', 'Notes\r\nred\tblue\r\nRED   BLUE'],
+      ['once', 'Notes\nRED\nblue'],
+      ['split', 'red\r\nblue'],
+      ['miss', 'red blueberry'],
+    ].map(([label, text]) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: { label },
+    })),
+  });
+  const plan = textPlan([{ text: ' RED\t Blue ', phrase: true }]);
+  const result = queryKnowledgeImageV5(image, plan);
+  const labels = new Map(image.objects.map((o) => [o.id, o.meta.label]));
+  assert.deepEqual(
+    result.hits.map((hit) => labels.get(hit.objectId)),
+    ['title', 'twice', 'once', 'split']
+  );
+  assert.equal(result.plan.textQuery.terms[0].text, ' RED\t Blue ');
+  verifyKnowledgeQueryResultV5(image, result);
+});
+
+test('normalized duplicates still count as separate terms in partial ranking', () => {
+  const image = createKnowledgeImageV5({
+    objects: ['Notes\nalpha', 'beta beta beta'].map((text) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: {},
+    })),
+  });
+  const terms = ['alpha', ' ALPHA ', 'beta', '\t'];
+  const result = queryKnowledgeImageV5(image, textPlan(terms, 'partial'));
+  assert.equal(result.hits.length, 2);
+  const first = image.objects.find((o) => o.id === result.hits[0].objectId);
+  assert.equal(new TextDecoder().decode(first.bytes), 'Notes\nalpha');
+  assert.equal(queryKnowledgeImageV5(image, textPlan(terms)).hits.length, 0);
+  verifyKnowledgeQueryResultV5(image, result);
+});

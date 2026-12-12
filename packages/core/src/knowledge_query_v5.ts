@@ -237,31 +237,38 @@ export function queryKnowledgeImageV5(
     'query-plan',
     canonicalCbor(plan as unknown as CborValue)
   );
-  const rankByRelevance = plan.textQuery?.rank === 'relevance';
-  const matched = image.objects
-    .filter((object) => candidates === undefined || candidates.has(object.id))
-    .filter((object) => matchesPlan(object, plan))
-    .map((object) => ({
+  // Keep the original terms (including duplicates) in the committed plan.
+  const textQuery = plan.textQuery;
+  const needles = textQuery?.terms.map((term) => normalizeQueryText(term.text));
+  const matches: (RankedMatch & { joinedObjectIds: Digest[] })[] = [];
+  for (const object of image.objects) {
+    if (candidates && !candidates.has(object.id)) continue;
+    if (!matchesFilters(object, plan)) continue;
+    let score: RelevanceScore | undefined;
+    if (textQuery && needles) {
+      if (!needles.length) continue;
+      const raw = decodedLower(object);
+      const { matched } = termHits(raw, needles);
+      if (!matched || (textQuery.mode === 'all' && matched !== needles.length))
+        continue;
+      if (textQuery.rank === 'relevance')
+        score = relevanceScore(object, raw, needles, matched);
+    }
+    const joinedObjectIds = resolveJoins(
+      image.objects,
       object,
-      joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
-      score:
-        rankByRelevance && plan.textQuery
-          ? relevanceScore(object, plan.textQuery.terms)
-          : undefined,
-    }))
-    .filter((entry) => entry.joinedObjectIds !== undefined)
+      plan.joins ?? []
+    );
+    if (joinedObjectIds) matches.push({ object, joinedObjectIds, score });
+  }
+  const hits = matches
     .sort((left, right) => compareRanked(left, right, plan))
     .slice(0, plan.limit)
     .map(({ object, joinedObjectIds }) =>
-      (joinedObjectIds ?? []).length
-        ? {
-            objectId: object.id,
-            kind: object.kind,
-            joinedObjectIds: joinedObjectIds ?? [],
-          }
+      joinedObjectIds.length
+        ? { objectId: object.id, kind: object.kind, joinedObjectIds }
         : { objectId: object.id, kind: object.kind }
     );
-  const hits = matched;
   const resultBody: Record<string, CborValue> = {
     stateRoot: image.stateRoot,
     planRoot,
@@ -448,7 +455,7 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   }
 }
 
-function matchesPlan(
+function matchesFilters(
   object: KnowledgeObjectV1,
   plan: KnowledgeQueryPlanV1
 ): boolean {
@@ -462,7 +469,6 @@ function matchesPlan(
           : object.meta[filter.field.slice(5)];
     if (!isScalar(actual) || !sameScalar(actual, filter.value)) return false;
   }
-  if (plan.textQuery) return matchesTextQuery(object, plan.textQuery);
   if (plan.search !== null) {
     const text = normalizeQueryText(getTextDecoder().decode(object.bytes));
     if (!plan.search.split(' ').every((term) => text.includes(term)))
@@ -471,31 +477,25 @@ function matchesPlan(
   return true;
 }
 
-function matchesTextQuery(
-  object: KnowledgeObjectV1,
-  textQuery: KnowledgeTextQueryV1
-): boolean {
-  if (textQuery.terms.length === 0) return false;
-  const matched = termHits(decodedLower(object), textQuery.terms).matched;
-  return textQuery.mode === 'all'
-    ? matched === textQuery.terms.length
-    : matched > 0;
-}
-
 type RelevanceScore = { matched: number; title: number; body: number };
 type RankedMatch = { object: KnowledgeObjectV1; score?: RelevanceScore };
 
 function relevanceScore(
   object: KnowledgeObjectV1,
-  terms: KnowledgeTextQueryTermV1[]
+  raw: string,
+  needles: string[],
+  matched: number
 ): RelevanceScore {
-  const raw = decodedLower(object);
-  const lines = raw.split(/\r?\n/u);
-  const title = `${pathSegment(object).toLowerCase()}\n${lines[0] ?? ''}`;
+  // Phrases can cross the first newline in the full match, but title and
+  // body occurrences are counted separately. Normalization trims CR in CRLF.
+  const newline = raw.indexOf('\n');
+  const firstLine = newline < 0 ? raw : raw.slice(0, newline);
+  const title = `${pathSegment(object)}\n${firstLine}`;
   return {
-    matched: termHits(raw, terms).matched,
-    title: termHits(title, terms).occurrences,
-    body: termHits(lines.slice(1).join('\n'), terms).occurrences,
+    matched,
+    title: termHits(title, needles).occurrences,
+    body:
+      newline < 0 ? 0 : termHits(raw.slice(newline + 1), needles).occurrences,
   };
 }
 
@@ -541,21 +541,20 @@ function pathSegment(object: KnowledgeObjectV1): string {
 
 function termHits(
   text: string,
-  terms: KnowledgeTextQueryTermV1[]
+  needles: string[]
 ): { matched: number; occurrences: number } {
+  const haystack = normalizeQueryText(text);
   let matched = 0;
   let occurrences = 0;
-  for (const term of terms) {
-    const count = wholeWordCount(text, term.text);
+  for (const needle of needles) {
+    const count = wholeWordCount(haystack, needle);
     if (count > 0) matched += 1;
     occurrences += count;
   }
   return { matched, occurrences };
 }
 
-function wholeWordCount(text: string, term: string): number {
-  const needle = normalizeQueryText(term);
-  const haystack = normalizeQueryText(text);
+function wholeWordCount(haystack: string, needle: string): number {
   if (!needle) return 0;
   let count = 0;
   let from = 0;
