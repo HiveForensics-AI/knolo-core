@@ -14,7 +14,7 @@ import {
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
@@ -30,56 +30,39 @@ const dfxShimSkip =
     ? 'DFX_BIN is execFileSync-ed; a POSIX shim cannot run on Windows.'
     : false;
 
-function shellQuote(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
-}
+// Quote for the shell that actually runs the command line: cmd.exe on win32,
+// POSIX sh everywhere else. Mixing the two breaks as soon as a Windows path
+// with backslashes reaches the shell.
+const shellQuote =
+  process.platform === 'win32'
+    ? (value) => `"${String(value).replace(/"/g, '""')}"`
+    : (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
 
-// The suite builds POSIX shell command lines. Git for Windows ships bash on
-// PATH, but there is no /bin/bash there, so resolve the name instead of the
-// absolute Unix path on win32.
-const posixShell = process.platform === 'win32' ? 'bash' : '/bin/bash';
-
+// Output is captured through pipes instead of POSIX redirection, so the helper
+// works on win32 without Git for Windows bash on PATH.
 function runShellCommand(command, { cwd, env = {} } = {}) {
-  const captureDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-shell-'));
-  const stdoutFile = path.join(captureDir, 'stdout.txt');
-  const stderrFile = path.join(captureDir, 'stderr.txt');
+  const result = spawnSync(command, {
+    cwd,
+    env: { ...process.env, ...env },
+    shell: true,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const stdout = result.stdout ?? '';
+  const stderr = result.stderr ?? '';
 
-  try {
-    try {
-      execSync(
-        `${command} > ${shellQuote(stdoutFile)} 2> ${shellQuote(stderrFile)}`,
-        {
-          cwd,
-          env: { ...process.env, ...env },
-          shell: posixShell,
-          encoding: 'utf8',
-        }
-      );
-    } catch (error) {
-      if (error?.status !== 0) {
-        const stdout = existsSync(stdoutFile)
-          ? readFileSync(stdoutFile, 'utf8')
-          : '';
-        const stderr = existsSync(stderrFile)
-          ? readFileSync(stderrFile, 'utf8')
-          : '';
-        const wrapped = new Error((stderr || stdout || error.message).trim());
-        wrapped.cause = error;
-        wrapped.stdout = stdout;
-        wrapped.stderr = stderr;
-        throw wrapped;
-      }
-    }
-
-    return {
-      stdout: existsSync(stdoutFile) ? readFileSync(stdoutFile, 'utf8') : '',
-      stderr: existsSync(stderrFile) ? readFileSync(stderrFile, 'utf8') : '',
-    };
-  } catch (error) {
-    throw error;
-  } finally {
-    rmSync(captureDir, { recursive: true, force: true });
+  if (result.status !== 0) {
+    const wrapped = new Error(
+      (stderr || stdout || result.error?.message || command).trim()
+    );
+    wrapped.cause = result.error;
+    wrapped.status = result.status;
+    wrapped.stdout = stdout;
+    wrapped.stderr = stderr;
+    throw wrapped;
   }
+
+  return { stdout, stderr };
 }
 
 function runCli(args, cwd, env = {}) {
@@ -144,11 +127,13 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
 
   // Use the basename with cwd=packDir so GNU tar does not read the
   // Windows drive letter in an absolute path as a remote host.
+  // bsdtar on Windows ends every listing line with CRLF, so split on both
+  // endings instead of assuming LF.
   const entries = runShellCommand(`tar -tzf ${shellQuote(path.basename(tarballPath))}`, {
     cwd: packDir,
   })
     .stdout.trim()
-    .split('\n')
+    .split(/\r?\n/)
     .filter(Boolean);
 
   assert.ok(entries.includes('package/bin/knolo.mjs'));

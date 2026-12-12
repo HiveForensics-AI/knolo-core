@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import {
   existsSync,
@@ -21,6 +21,16 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.join(here, '../bin/knolo.mjs');
 const NOW = 1_700_000_000_000;
+
+// The HTTPS fixtures mint a throwaway certificate with the openssl CLI, which
+// a stock Windows install does not ship. Skip instead of failing there.
+const opensslSkip = (() => {
+  if (process.platform !== 'win32') return false;
+  const probe = spawnSync('openssl', ['version'], { encoding: 'utf8' });
+  return probe.error || probe.status !== 0
+    ? 'openssl is not on PATH; the TLS exchange fixtures need it.'
+    : false;
+})();
 
 test('exchange help lists the peer commands', async () => {
   const help = await runCli(['exchange', '--help']);
@@ -96,6 +106,10 @@ test('discover prints a fixture advertisement and does not download', async () =
 });
 
 test('export and import move a verified image without a socket', async (t) => {
+  if (opensslSkip) {
+    t.skip(opensslSkip);
+    return;
+  }
   const root = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-fs-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const tls = writeCert(root);
@@ -219,6 +233,10 @@ test('export and import move a verified image without a socket', async (t) => {
 });
 
 test('a second pull process resumes a truncated transfer', async (t) => {
+  if (opensslSkip) {
+    t.skip(opensslSkip);
+    return;
+  }
   const root = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-resume-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const tls = writeCert(root);
@@ -375,6 +393,10 @@ test('a second pull process resumes a truncated transfer', async (t) => {
 });
 
 test('two processes exchange a verified image without Hub or a lockfile', async (t) => {
+  if (opensslSkip) {
+    t.skip(opensslSkip);
+    return;
+  }
   const root = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-cli-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const tls = writeCert(root);
