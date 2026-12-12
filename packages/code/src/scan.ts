@@ -52,7 +52,8 @@ export function typescriptChunkerId(): string {
 
 export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   const resolved = path.resolve(root);
-  const files = await collectFiles(resolved);
+  const realRoot = await realpath(resolved);
+  const files = await collectFiles(resolved, realRoot);
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
@@ -95,15 +96,16 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   return chunks;
 }
 
-async function collectFiles(root: string): Promise<string[]> {
+async function collectFiles(root: string, realRoot: string): Promise<string[]> {
   const found: string[] = [];
-  await walk(root, root, found);
+  await walk(root, realRoot, root, found);
   found.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   return found;
 }
 
 async function walk(
   root: string,
+  realRoot: string,
   directory: string,
   found: string[]
 ): Promise<void> {
@@ -114,9 +116,17 @@ async function walk(
   for (const entry of entries) {
     const full = path.join(directory, entry.name);
     if (entry.isSymbolicLink()) {
-      const target = await realpath(full);
-      const relative = path.relative(root, target);
-      if (relative.startsWith('..') || path.isAbsolute(relative)) {
+      let target: string;
+      try {
+        target = await realpath(full);
+      } catch {
+        throw new CodeImageError(
+          'CODE_PATH_ESCAPE',
+          `${toPosix(path.relative(root, full))} is a broken symlink.`
+        );
+      }
+      const relative = path.relative(realRoot, target);
+      if (escapesRoot(relative)) {
         throw new CodeImageError(
           'CODE_PATH_ESCAPE',
           `${toPosix(path.relative(root, full))} points outside the root.`
@@ -128,13 +138,13 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
-      await walk(root, full, found);
+      await walk(root, realRoot, full, found);
       continue;
     }
     if (!entry.isFile()) continue;
     if (!isSourceFile(entry.name)) continue;
     const relative = path.relative(root, full);
-    if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    if (escapesRoot(relative)) {
       throw new CodeImageError(
         'CODE_PATH_ESCAPE',
         `${entry.name} points outside the root.`
@@ -142,6 +152,14 @@ async function walk(
     }
     found.push(full);
   }
+}
+
+function escapesRoot(relative: string): boolean {
+  return (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  );
 }
 
 function isSourceFile(name: string): boolean {

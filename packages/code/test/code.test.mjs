@@ -397,3 +397,42 @@ test('plugin validate runs when grok is installed', () => {
   }
   assert.equal(grok.status, 0, grok.stderr || grok.stdout);
 });
+
+test('dotdot-prefixed files and internal symlinks under symlinked roots scan cleanly, while broken symlinks fail closed', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, '..notes.ts'),
+    'export function dotdotHelper() { return 42; }\n'
+  );
+  await writeFile(
+    path.join(dir, 'local.ts'),
+    'export function localOnly() { return 1; }\n'
+  );
+
+  // Legitimate ..-prefixed filename must not be misclassified as a parent escape.
+  const chunks = await code.scanWorkspace(dir);
+  assert.ok(chunks.some((chunk) => chunk.name === 'dotdotHelper'));
+
+  // Internal symlink reached via a symlinked workspace root must not falsely throw CODE_PATH_ESCAPE.
+  const aliasRoot = `${dir}-alias`;
+  try {
+    await symlink(path.join(dir, 'local.ts'), path.join(dir, 'local-link.ts'));
+    await symlink(dir, aliasRoot);
+  } catch (error) {
+    if (error && (error.code === 'EPERM' || error.code === 'EACCES')) return;
+    throw error;
+  }
+  const viaAlias = await code.scanWorkspace(aliasRoot);
+  assert.ok(viaAlias.some((chunk) => chunk.name === 'localOnly'));
+
+  // A dangling symlink must fail closed with CODE_PATH_ESCAPE rather than raw ENOENT.
+  await symlink(
+    path.join(dir, 'missing-target.ts'),
+    path.join(dir, 'broken.ts')
+  );
+  await assert.rejects(code.scanWorkspace(dir), (error) => {
+    assert.equal(error.code, 'CODE_PATH_ESCAPE');
+    return true;
+  });
+});
