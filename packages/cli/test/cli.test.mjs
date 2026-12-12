@@ -200,6 +200,37 @@ test('build produces default pack', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+test('build skips empty source files instead of failing', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-empty-'));
+  runCli(['init'], cwd);
+  writeFileSync(path.join(cwd, 'docs/todo.md'), '');
+  writeFileSync(path.join(cwd, 'docs/blank.txt'), '  \n\n');
+
+  const output = runCli(['build'], cwd);
+  assert.match(output, /indexed 1 files/);
+  assert.match(output, /skipped empty file docs\/blank\.txt/);
+  assert.match(output, /skipped empty file docs\/todo\.md/);
+  assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
+
+  const result = JSON.parse(runCli(['query', 'knolo', '--json'], cwd));
+  assert.deepEqual(
+    result.hits.map((hit) => hit.source),
+    ['docs/hello.md']
+  );
+});
+
+test('build reports when every source file is empty', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-all-empty-'));
+  runCli(['init'], cwd);
+  writeFileSync(path.join(cwd, 'docs/hello.md'), '\n');
+
+  assert.throws(
+    () => runCli(['build'], cwd),
+    /every supported file is empty \(docs\/hello\.md\)/i
+  );
+  assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
+});
+
 test('inspect and verify expose the v4 container', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v4-inspect-'));
   runCli(['init'], cwd);

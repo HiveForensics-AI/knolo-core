@@ -801,17 +801,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
   if (files.length === 0)
     throw createError('No supported files found (.md, .txt, .json).');
 
-  const docs = files.map((f) => {
-    const rel = path
-      .relative(process.cwd(), f.absolutePath)
-      .replace(/\\/g, '/');
-    return {
-      id: rel,
-      heading: path.basename(rel),
-      namespace: f.sourceName,
-      text: readFileSync(f.absolutePath, 'utf8'),
-    };
-  });
+  const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
@@ -819,7 +809,8 @@ async function buildFromConfig(core, { silent = false } = {}) {
   writeFileSync(outPath, Buffer.from(bytes));
 
   if (!silent) {
-    console.log(`✔ indexed ${files.length} files`);
+    for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
+    console.log(`✔ indexed ${docs.length} files`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }
@@ -853,16 +844,31 @@ async function collectNamedFiles(sourceName, inputPath) {
     .sort((a, b) => a.absolutePath.localeCompare(b.absolutePath));
 }
 
+// buildPack rejects a doc whose text is empty or only whitespace, so an empty
+// placeholder file must not reach it. Skip those files and name them.
 function buildDocsFromFiles(files, rootDir) {
-  return files.map((file) => {
+  const docs = [];
+  const skipped = [];
+  for (const file of files) {
     const rel = path.relative(rootDir, file.absolutePath).replace(/\\/g, '/');
-    return {
+    const text = readFileSync(file.absolutePath, 'utf8');
+    if (!text.trim()) {
+      skipped.push(rel);
+      continue;
+    }
+    docs.push({
       id: rel,
       heading: path.basename(rel),
       namespace: file.sourceName,
-      text: readFileSync(file.absolutePath, 'utf8'),
-    };
-  });
+      text,
+    });
+  }
+  if (docs.length === 0) {
+    throw createError(
+      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, or .json file.`
+    );
+  }
+  return { docs, skipped };
 }
 
 async function cmdIcpInit(args) {
@@ -905,14 +911,15 @@ async function cmdIcpBuildPack(core, args) {
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput
     : path.dirname(resolvedInput);
-  const docs = buildDocsFromFiles(files, rootDir);
+  const { docs, skipped } = buildDocsFromFiles(files, rootDir);
   const bytes = await core.buildPack(docs, { format: 3 });
   const outPath = path.resolve(process.cwd(), flags.out);
 
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, Buffer.from(bytes));
 
-  console.log(`✔ indexed ${files.length} files`);
+  for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
+  console.log(`✔ indexed ${docs.length} files`);
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
   console.log('✔ lexical-only pack build completed');
 }
