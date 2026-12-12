@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   authorityEnvelopePayloadV1,
   createKnowledgeImageV5,
+  digestBytes,
   evaluateKnowledgeQueryPolicyV5,
   queryKnowledgeImageV5,
   verifyKnowledgeAuthorityEnvelopeWithEd25519,
@@ -228,4 +229,29 @@ test('V5 Ed25519 authority verifier fails closed on omitted keyringRoot, malform
       ),
     /signature verification failed/i
   );
+});
+
+test('digestBytes rejects non-hex, signed, whitespace, and uppercase digests', () => {
+  const validHex =
+    '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+  const bytes = digestBytes(`sha256-${validHex}`);
+  assert.equal(bytes.length, 32);
+  assert.equal(bytes[0], 0x01);
+  assert.equal(bytes[7], 0xef);
+
+  const invalidDigests = [
+    `sha256-${'0Z'.repeat(32)}`,
+    `sha256-${'-1'.repeat(32)}`,
+    `sha256-${'+1'.repeat(32)}`,
+    `sha256-${'a!'.repeat(32)}`,
+    `sha256-${' 0'.repeat(32)}`,
+    `sha256-${'AA'.repeat(32)}`,
+    `sha256-${'0'.repeat(63)}`,
+    `sha256-${'0'.repeat(65)}`,
+    'md5-' + '0'.repeat(64),
+  ];
+  for (const bad of invalidDigests) {
+    assert.throws(() => digestBytes(bad), /Invalid digest/);
+  }
+  assert.throws(() => digestBytes(null), /Invalid digest/);
 });

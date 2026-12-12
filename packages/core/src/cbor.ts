@@ -22,17 +22,19 @@ export function digestDomain(domain: string, payload: Uint8Array): Digest {
 
 export function digestBytes(digest: Digest): Uint8Array {
   if (
+    typeof digest !== 'string' ||
     !digest.startsWith(SHA256_PREFIX) ||
     digest.length !== SHA256_PREFIX.length + 64
   ) {
     throw new Error(`Invalid digest: ${digest}`);
   }
   const hex = digest.slice(SHA256_PREFIX.length);
+  if (!/^[0-9a-f]{64}$/.test(hex)) {
+    throw new Error(`Invalid digest: ${digest}`);
+  }
   const out = new Uint8Array(32);
   for (let i = 0; i < out.length; i++) {
-    const byte = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    if (!Number.isInteger(byte)) throw new Error(`Invalid digest: ${digest}`);
-    out[i] = byte;
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
 }
