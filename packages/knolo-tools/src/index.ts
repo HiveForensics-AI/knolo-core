@@ -670,8 +670,10 @@ export class KnoloOpenClawService {
     const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
     let receipt: KnoloQueryReceiptV1;
     try {
+      // Windows editors and PowerShell save UTF-8 with a byte order mark, which
+      // readFile keeps and JSON.parse rejects.
       receipt = JSON.parse(
-        await readFile(receiptPath, 'utf8')
+        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
       ) as KnoloQueryReceiptV1;
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
@@ -1347,8 +1349,10 @@ async function loadMount(
   }
   let policy: KnowledgePolicyV1;
   try {
+    // Windows editors and PowerShell save UTF-8 with a byte order mark, which
+    // readFile keeps and JSON.parse rejects.
     policy = JSON.parse(
-      await readFile(config.policyPath, 'utf8')
+      (await readFile(config.policyPath, 'utf8')).replace(/^\uFEFF/, '')
     ) as KnowledgePolicyV1;
     if (knowledgePolicyRootV5(policy) !== image.commit.policyRoot) {
       throw new Error('policy root does not match the image commit');
