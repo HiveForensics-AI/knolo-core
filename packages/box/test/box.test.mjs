@@ -1124,6 +1124,47 @@ test('zoned timestamps precede unparseable labels with a stable legacy fallback'
   );
 });
 
+test('build indexes sessions whose summary.json has non-string fields', async () => {
+  const home = await tempHome();
+  const grok = path.join(home, 'grok');
+  const output = path.join(home, 'out');
+  const summaries = {
+    epoch: { session_summary: 'EPOCH_ONE', updated_at: 1765432100 },
+    epoch2: { session_summary: 'EPOCH_TWO', updated_at: 1765432200 },
+    nested: {
+      agent_name: { name: 'grok' },
+      session_summary: 'NESTED_FIELDS',
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: { seconds: 1765432300 },
+    },
+    zoned: {
+      session_summary: 'ZONED_SESSION',
+      updated_at: '2026-12-11T00:00:00Z',
+    },
+  };
+  for (const [name, summary] of Object.entries(summaries)) {
+    const dir = path.join(grok, 'sessions', name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'summary.json'), JSON.stringify(summary));
+  }
+  const configPath = path.join(home, 'box.json');
+  await writeFile(configPath, JSON.stringify({ grokHome: grok, output }));
+  const config = await loadBoxConfig(configPath, {}, home);
+  const pins = await buildBox(config);
+  assert.ok(pins.scopes.transcripts);
+  const text = await indexedText(output);
+  for (const marker of [
+    'EPOCH_ONE',
+    'EPOCH_TWO',
+    'NESTED_FIELDS',
+    'ZONED_SESSION',
+  ]) {
+    assert.match(text, new RegExp(marker, 'u'));
+  }
+  assert.doesNotMatch(text, /\[object Object\]/u);
+  assert.match(text, /when: 2026-12-01T00:00:00Z/u);
+});
+
 test('cortex verify accepts a valve trace and fails closed on a changed gap or byte', async () => {
   const policy = {
     version: 1,
