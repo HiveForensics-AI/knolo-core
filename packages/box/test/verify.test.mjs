@@ -89,6 +89,26 @@ test('verify fails and names the scope when an image is changed', async () => {
   }
 });
 
+test('build repairs a damaged image even when its sources are unchanged', async (t) => {
+  const { home, config } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const first = await buildBox(config, new Date('2026-12-03T00:00:00Z'));
+  const imagePath = path.join(config.output, 'memory.v5');
+  const original = await readFile(imagePath);
+  const damaged = Buffer.from(original);
+  damaged[damaged.length - 1] ^= 1;
+  await writeFile(imagePath, damaged);
+  assert.equal((await verifyBox(config)).ok, false);
+
+  const repaired = await buildBox(config, new Date('2026-12-04T00:00:00Z'));
+  assert.equal((await verifyBox(config, { strict: true })).ok, true);
+  assert.deepEqual(await readFile(imagePath), original);
+  assert.equal(repaired.scopes.memory.sha256, first.scopes.memory.sha256);
+
+  const reused = await buildBox(config, new Date('2026-12-05T00:00:00Z'));
+  assert.deepEqual(reused.scopes.memory, repaired.scopes.memory);
+});
+
 test('verify fails when nothing has been built', async () => {
   const { home, config, configPath } = await setup();
   try {

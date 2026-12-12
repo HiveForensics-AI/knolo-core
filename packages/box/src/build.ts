@@ -1,12 +1,5 @@
 import { createHash } from 'node:crypto';
-import {
-  access,
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
@@ -124,14 +117,13 @@ async function buildBoxUnlocked(
     }
     const imagePath = path.join(config.output, `${corpus.scope}.v5`);
     const prior = previous.scopes[corpus.scope];
-    if (prior && prior.sourceDigest === corpus.sourceDigest) {
-      try {
-        await access(imagePath);
-        scopes[corpus.scope] = prior;
-        continue;
-      } catch {
-        // The pin matches the source, and the image file is gone. Write it again.
-      }
+    if (
+      prior &&
+      prior.sourceDigest === corpus.sourceDigest &&
+      (await pinMatches(config.output, corpus.scope, prior))
+    ) {
+      scopes[corpus.scope] = prior;
+      continue;
     }
     const image = createKnowledgeImageV5({
       actor: 'knolo-box',
