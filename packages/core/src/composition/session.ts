@@ -75,17 +75,33 @@ export function karCompositionBinder(image: Uint8Array, graph: Uint8Array): KarB
   };
 }
 
+const verifiedSessionMaterial = new WeakMap<
+  ComposedSession,
+  { hostBytes?: Uint8Array; material: Record<string, MemberMaterial> }
+>();
+
 export function openComposedSession(record: unknown, material: CompositionVerifyOptions = {}): ComposedSession {
-  const verified = verifyCompositionRecord(record, material);
+  const ownedOptions = cloneVerifyOptions(material);
+  const verified = verifyCompositionRecord(record, ownedOptions);
   if (!verified.ok) {
     throw new CompositionError(verified.code, `Composition did not verify: ${verified.code}.`, verified.path);
   }
   const parsed = parseCompositionRecord(record);
   const statusByAlias = new Map(verified.members.map((member) => [member.alias, member.status]));
-  return {
+  const scopedMaterial: Record<string, MemberMaterial> = {};
+  const sealedMaterial: Record<string, MemberMaterial> = {};
+  for (const member of parsed.members) {
+    const entry = ownedOptions.members?.[member.alias];
+    if (entry !== undefined) {
+      scopedMaterial[member.alias] = cloneMemberMaterial(entry);
+      sealedMaterial[member.alias] = cloneMemberMaterial(entry);
+    }
+  }
+  const ownedHostBytes = ownedOptions.hostBytes instanceof Uint8Array ? ownedOptions.hostBytes : undefined;
+  const session: ComposedSession = {
     compositionRoot: parsed.compositionRoot,
     host: parsed.host,
-    ...(material.hostBytes ? { hostBytes: material.hostBytes } : {}),
+    ...(ownedHostBytes ? { hostBytes: ownedHostBytes.slice() } : {}),
     availability: parsed.availability,
     record: parsed,
     members: parsed.members.map((member) => ({
@@ -93,8 +109,13 @@ export function openComposedSession(record: unknown, material: CompositionVerify
       kind: member.kind,
       status: statusByAlias.get(member.alias) ?? 'digest-bound',
     })),
-    material: material.members ?? {},
+    material: scopedMaterial,
   };
+  verifiedSessionMaterial.set(session, {
+    ...(ownedHostBytes ? { hostBytes: ownedHostBytes } : {}),
+    material: sealedMaterial,
+  });
+  return session;
 }
 
 export function queryComposedSession(session: ComposedSession, input: ComposedQueryInput): ComposedQueryResult {
@@ -118,9 +139,12 @@ export function evaluateComposedKar(
   if (!member || member.kind !== 'kar-sidecar') {
     throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'Alias is not a KAR sidecar.', input.alias);
   }
-  const graphBytes = bytesOf(session.material[member.alias]);
+  const sealed = verifiedSessionMaterial.get(session);
+  const material = sealed?.material ?? session.material;
+  const hostBytes = sealed ? sealed.hostBytes : session.hostBytes;
+  const graphBytes = bytesOf(material[member.alias]);
   if (!graphBytes) throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'KAR sidecar bytes are missing.', member.alias);
-  const imageBytes = member.bindsTo === 'host' ? session.hostBytes : bytesOf(session.material[member.bindsTo]);
+  const imageBytes = member.bindsTo === 'host' ? hostBytes : bytesOf(material[member.bindsTo]);
   if (!imageBytes) throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR image bytes are missing.', member.alias);
   try {
     const kar = createKarSession({ image: imageBytes, graph: parseGraph(graphBytes, member.alias) });
@@ -141,7 +165,8 @@ function queryMember(
   question: string | undefined,
   input: ComposedQueryInput,
 ): ComposedQueryMemberResult {
-  const bytes = bytesOf(session.material[alias]);
+  const material = verifiedSessionMaterial.get(session)?.material ?? session.material;
+  const bytes = bytesOf(material[alias]);
   if (kind === 'v5-image' && eql && bytes) return queryImage(alias, bytes, eql, input);
   if (kind === 'v4-pack' && question && bytes) return queryPack(alias, bytes, question);
   if (input.requireQueryable) {
@@ -191,6 +216,77 @@ function queryPack(alias: string, bytes: Uint8Array, question: string): Composed
     if (error instanceof CompositionError) throw error;
     throw new CompositionError('COMPOSITION_INVALID', error instanceof Error ? error.message : String(error), alias, error);
   }
+}
+
+function cloneVerifyOptions(options: CompositionVerifyOptions): CompositionVerifyOptions {
+  if (!options || typeof options !== 'object') return {};
+  const cloned: CompositionVerifyOptions = { ...options };
+  if (options.hostBytes instanceof Uint8Array) cloned.hostBytes = options.hostBytes.slice();
+  if (options.members && typeof options.members === 'object') {
+    cloned.members = cloneMaterialRecord(options.members);
+  }
+  if (options.nested && typeof options.nested === 'object') {
+    const nested: NonNullable<CompositionVerifyOptions['nested']> = {};
+    for (const [root, entry] of Object.entries(options.nested)) {
+      if (!entry || typeof entry !== 'object') {
+        nested[root] = entry;
+        continue;
+      }
+      nested[root] = {
+        ...entry,
+        ...(entry.hostBytes instanceof Uint8Array ? { hostBytes: entry.hostBytes.slice() } : {}),
+        ...(entry.members && typeof entry.members === 'object' ? { members: cloneMaterialRecord(entry.members) } : {}),
+      };
+    }
+    cloned.nested = nested;
+  }
+  return cloned;
+}
+
+function cloneMaterialRecord(
+  record: Record<string, MemberMaterial>,
+  seen: Set<object> = new Set(),
+): Record<string, MemberMaterial> {
+  if (seen.has(record)) return {};
+  seen.add(record);
+  const out: Record<string, MemberMaterial> = {};
+  for (const [alias, item] of Object.entries(record)) {
+    out[alias] = cloneMemberMaterial(item, seen);
+  }
+  seen.delete(record);
+  return out;
+}
+
+function cloneMemberMaterial(item: MemberMaterial, seen: Set<object> = new Set()): MemberMaterial {
+  if (!item || typeof item !== 'object') return item;
+  if ('bytes' in item) {
+    return { bytes: item.bytes instanceof Uint8Array ? item.bytes.slice() : item.bytes };
+  }
+  if ('files' in item) {
+    return {
+      files: Array.isArray(item.files)
+        ? item.files.map((file) =>
+            file && typeof file === 'object'
+              ? { ...file, bytes: file.bytes instanceof Uint8Array ? file.bytes.slice() : file.bytes }
+              : file,
+          )
+        : item.files,
+    };
+  }
+  if ('record' in item) {
+    return {
+      ...item,
+      ...(item.hostBytes instanceof Uint8Array ? { hostBytes: item.hostBytes.slice() } : {}),
+      ...(item.members && typeof item.members === 'object' ? { members: cloneMaterialRecord(item.members, seen) } : {}),
+    };
+  }
+  if ('excerpt' in item || 'excerptRoot' in item) {
+    return {
+      ...item,
+      ...(item.parentBytes instanceof Uint8Array ? { parentBytes: item.parentBytes.slice() } : {}),
+    };
+  }
+  return item;
 }
 
 function bytesOf(material: MemberMaterial | undefined): Uint8Array | undefined {

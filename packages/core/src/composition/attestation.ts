@@ -90,7 +90,9 @@ export function withCompositionSignature(attestation: CompositionAttestation, si
     issuedAt,
     expiresAt,
   };
-  if (signature.keyringRoot) envelope.keyringRoot = requireDigest(signature.keyringRoot, 'signature.keyringRoot', 'ATTESTATION_INVALID');
+  if (signature.keyringRoot !== undefined) {
+    envelope.keyringRoot = requireDigest(signature.keyringRoot, 'signature.keyringRoot', 'ATTESTATION_INVALID');
+  }
   const payload = signaturePayload(envelope);
   return {
     ...parsed,
@@ -164,8 +166,10 @@ async function verifyEnvelope(
   attestationRoot: Digest,
   options: { now?: number; publicKey?: Uint8Array; keyring?: KnowledgeAuthorityKeyringV1; verifySignature?: (message: Uint8Array, signature: Uint8Array, publicKey: Uint8Array) => Promise<boolean> | boolean },
 ): Promise<void> {
-  if (!Number.isSafeInteger(options.now)) throw new CompositionError('ATTESTATION_INVALID', 'Signature verification requires now.', 'now');
-  const now = options.now as number;
+  if (typeof options.now !== 'number' || !Number.isSafeInteger(options.now) || options.now < 0) {
+    throw new CompositionError('ATTESTATION_INVALID', 'Signature verification requires a non-negative safe integer now.', 'now');
+  }
+  const now = options.now;
   if (now < signature.issuedAt || now >= signature.expiresAt) {
     throw new CompositionError('ATTESTATION_EXPIRED', 'Attestation signature is outside its validity window.', 'signature');
   }
@@ -174,11 +178,14 @@ async function verifyEnvelope(
   }
   const payload = signaturePayload(signature);
   const bytes = decodeBase64(signature.signature, 'signature.signature');
+  if (bytes.length !== 64) {
+    throw new CompositionError('ATTESTATION_INVALID', 'Ed25519 signatures are 64 bytes.', 'signature.signature');
+  }
   const expectedRoot = rooted(SIGNATURE_DOMAIN, { payload, signature: bytes } as unknown as CborValue);
   if (expectedRoot !== signature.signatureRoot) {
     throw new CompositionError('ATTESTATION_MISMATCH', 'signatureRoot does not match the envelope.', 'signature.signatureRoot');
   }
-  if (signature.keyringRoot) {
+  if (signature.keyringRoot !== undefined) {
     if (!options.keyring || authorityKeyringRootV1(options.keyring) !== signature.keyringRoot) {
       throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'keyringRoot does not match the supplied keyring.', 'signature.keyringRoot');
     }
@@ -186,22 +193,64 @@ async function verifyEnvelope(
   const publicKey = resolvePublicKey(signature, options.publicKey, options.keyring, now);
   const verify = options.verifySignature ?? verifyEd25519;
   const ok = await verify(payload, bytes, publicKey);
-  if (!ok) throw new CompositionError('ATTESTATION_SIGNATURE_INVALID', 'Ed25519 signature did not verify.', 'signature.signature');
+  if (ok !== true) throw new CompositionError('ATTESTATION_SIGNATURE_INVALID', 'Ed25519 signature did not verify.', 'signature.signature');
 }
 
 function resolvePublicKey(signature: AttestationSignature, publicKey: Uint8Array | undefined, keyring: KnowledgeAuthorityKeyringV1 | undefined, now: number): Uint8Array {
-  if (publicKey) {
-    if (publicKey.length !== 32) throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Ed25519 public keys are 32 bytes.', 'publicKey');
-    return publicKey;
+  let explicitKey: Uint8Array | undefined;
+  if (publicKey !== undefined) {
+    if (!(publicKey instanceof Uint8Array) || publicKey.length !== 32) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Ed25519 public keys are 32 bytes.', 'publicKey');
+    }
+    explicitKey = publicKey;
   }
-  if (!keyring) throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Signature verification needs a public key or keyring.', 'signature');
-  const identity = keyring.keys.filter((key) => key.principal === signature.principal && key.keyId === signature.keyId && key.algorithm === 'Ed25519' && key.publicKey.length === 32);
-  const matches = identity.filter((key) => (key.notBefore === undefined || key.notBefore <= now) && (key.notAfter === undefined || now < key.notAfter) && (key.revokedAt === undefined || now < key.revokedAt));
-  if (identity.length > 0 && matches.length === 0) {
-    throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring key is outside its validity window.', 'signature.keyId');
+  let keyringKey: Uint8Array | undefined;
+  if (keyring !== undefined) {
+    if (!keyring || !Array.isArray(keyring.keys)) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring keys must be an array.', 'signature.keyId');
+    }
+    const matches = keyring.keys.filter((key) => Boolean(key) && key.principal === signature.principal && key.keyId === signature.keyId);
+    if (matches.length !== 1) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring does not contain exactly one matching Ed25519 key.', 'signature.keyId');
+    }
+    const key = matches[0];
+    if (key.algorithm !== 'Ed25519' || !(key.publicKey instanceof Uint8Array) || key.publicKey.length !== 32) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring does not contain a valid 32-byte Ed25519 key.', 'signature.keyId');
+    }
+    if (
+      !isValidKeyTimestamp(key.notBefore) ||
+      !isValidKeyTimestamp(key.notAfter) ||
+      !isValidKeyTimestamp(key.revokedAt) ||
+      (key.notBefore !== undefined && key.notAfter !== undefined && key.notBefore >= key.notAfter)
+    ) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring key lifecycle timestamps are malformed.', 'signature.keyId');
+    }
+    if (
+      (key.notBefore !== undefined && now < key.notBefore) ||
+      (key.notAfter !== undefined && now >= key.notAfter) ||
+      (key.revokedAt !== undefined && now >= key.revokedAt)
+    ) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring key is outside its validity window.', 'signature.keyId');
+    }
+    keyringKey = key.publicKey;
   }
-  if (matches.length !== 1) throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Keyring does not contain exactly one matching Ed25519 key.', 'signature.keyId');
-  return matches[0].publicKey;
+  if (explicitKey && keyringKey) {
+    if (!sameBytes(explicitKey, keyringKey)) {
+      throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Supplied publicKey does not match the active keyring key.', 'publicKey');
+    }
+    return keyringKey;
+  }
+  if (explicitKey) return explicitKey;
+  if (keyringKey) return keyringKey;
+  throw new CompositionError('ATTESTATION_KEY_MISMATCH', 'Signature verification needs a public key or keyring.', 'signature');
+}
+
+function isValidKeyTimestamp(value: number | undefined): boolean {
+  return value === undefined || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 
 async function verifyEd25519(message: Uint8Array, signature: Uint8Array, publicKey: Uint8Array): Promise<boolean> {
