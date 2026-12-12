@@ -238,30 +238,37 @@ export function queryKnowledgeImageV5(
     canonicalCbor(plan as unknown as CborValue)
   );
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
-  const matched = image.objects
+  const joins = (plan.joins ?? []).map((join) =>
+    createJoinLookup(image.objects, join)
+  );
+  const hits = image.objects
     .filter((object) => candidates === undefined || candidates.has(object.id))
     .filter((object) => matchesPlan(object, plan))
+    .filter((object) => joins.every((lookup) => lookup(object) !== undefined))
     .map((object) => ({
       object,
-      joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
       score:
         rankByRelevance && plan.textQuery
           ? relevanceScore(object, plan.textQuery.terms)
           : undefined,
     }))
-    .filter((entry) => entry.joinedObjectIds !== undefined)
     .sort((left, right) => compareRanked(left, right, plan))
     .slice(0, plan.limit)
-    .map(({ object, joinedObjectIds }) =>
-      (joinedObjectIds ?? []).length
-        ? {
-            objectId: object.id,
-            kind: object.kind,
-            joinedObjectIds: joinedObjectIds ?? [],
-          }
-        : { objectId: object.id, kind: object.kind }
-    );
-  const hits = matched;
+    .map(({ object }) => {
+      const hit: KnowledgeQueryHitV1 = {
+        objectId: object.id,
+        kind: object.kind,
+      };
+      if (joins.length) {
+        // Only materialize the union for hits that survived ranking and LIMIT.
+        const ids = new Set<Digest>();
+        for (const lookup of joins) {
+          for (const id of lookup(object) ?? []) ids.add(id);
+        }
+        hit.joinedObjectIds = [...ids].sort(compareUtf8Text);
+      }
+      return hit;
+    });
   const resultBody: Record<string, CborValue> = {
     stateRoot: image.stateRoot,
     planRoot,
@@ -571,28 +578,32 @@ function isLetter(char: string): boolean {
   return char !== '' && /\p{L}/u.test(char);
 }
 
-function resolveJoins(
+function createJoinLookup(
   objects: KnowledgeObjectV1[],
-  source: KnowledgeObjectV1,
-  joins: KnowledgeQueryJoinV1[]
-): Digest[] | undefined {
-  if (!joins.length) return [];
-  const joined: Digest[] = [];
-  for (const join of joins) {
+  join: KnowledgeQueryJoinV1
+): (source: KnowledgeObjectV1) => Digest[] | undefined {
+  let groups: Map<KnowledgeQueryScalarV1 | bigint, Digest[]> | undefined;
+  return (source) => {
     const left = queryField(source, join.leftField);
-    const matches = objects
-      .filter(
-        (candidate) =>
-          (join.kind === null || candidate.kind === join.kind) &&
-          isScalar(left) &&
-          sameScalar(queryField(candidate, join.rightField), left)
-      )
-      .map((candidate) => candidate.id)
-      .sort(compareUtf8Text);
-    if (!matches.length) return undefined;
-    joined.push(...matches);
-  }
-  return [...new Set(joined)].sort(compareUtf8Text);
+    if (!isScalar(left)) return undefined;
+    if (!groups) {
+      // Source filters and query indexes do not restrict the right side.
+      groups = new Map();
+      for (const candidate of objects) {
+        if (join.kind !== null && candidate.kind !== join.kind) continue;
+        const right = queryField(candidate, join.rightField);
+        if (!isScalar(right)) continue;
+        // As in sameScalar(right, left), normalize only the actual value.
+        // Both fields come from mounted objects, so integers are already bigint.
+        const key =
+          typeof right === 'string' ? normalizeQueryText(right) : right;
+        const ids = groups.get(key);
+        if (ids) ids.push(candidate.id);
+        else groups.set(key, [candidate.id]);
+      }
+    }
+    return groups.get(left);
+  };
 }
 
 function queryField(object: KnowledgeObjectV1, field: string): unknown {
