@@ -588,6 +588,10 @@ def _read_segment(data: bytes, offset: int) -> dict[str, Any]:
     }
 
 
+_VQF_CODEC_VERSION = 1
+_VQF_OBJECT_SOURCE_SPANS_FLAG = 1
+
+
 def _vuf_read(data: bytes, offset: int) -> tuple[int, int]:
     value = 0
     for index in range(10):
@@ -624,6 +628,12 @@ def _decode_vqf_object_envelope(payload: bytes) -> bytes:
     body = payload[56:]
     if body_length != len(body) or hashlib.sha256(b"knolo:vqf-physical:v1\0" + body).digest() != payload[24:56]:
         raise InvalidKnowledgeImageError("VQF physical body digest mismatch")
+    if len(body) < 2 or body[0] != _VQF_CODEC_VERSION:
+        raise InvalidKnowledgeImageError("unsupported VQF object codec version")
+    codec_flags = body[1]
+    if codec_flags & ~_VQF_OBJECT_SOURCE_SPANS_FLAG:
+        raise InvalidKnowledgeImageError("unsupported VQF object codec flags")
+    source_spans = bool(codec_flags & _VQF_OBJECT_SOURCE_SPANS_FLAG)
     offset = 2
     digest_table, offset = _vuf_field(body, offset)
     string_table, offset = _vuf_field(body, offset)
@@ -651,7 +661,7 @@ def _decode_vqf_object_envelope(payload: bytes) -> bytes:
             raise InvalidKnowledgeImageError("invalid VQF blob ordinal")
         if mode == 0:
             raw = blobs[blob_ordinal]
-        elif mode == 1:
+        elif mode == 1 and source_spans:
             span_offset, offset = _vuf_read(body, offset)
             span_length, offset = _vuf_read(body, offset)
             if span_offset + span_length > len(blobs[blob_ordinal]):
@@ -682,8 +692,9 @@ def _decode_vqf_digests(data: bytes) -> list[str]:
     if count * 32 != len(data) - offset:
         raise InvalidKnowledgeImageError("invalid VQF digest table length")
     values = ["sha256-" + data[offset + i * 32 : offset + (i + 1) * 32].hex() for i in range(count)]
-    if values != sorted(values):
-        raise InvalidKnowledgeImageError("VQF digest table is not sorted")
+    # Strictly increasing, like core and Rust: a duplicate digest is not a canonical table.
+    if any(left >= right for left, right in zip(values, values[1:])):
+        raise InvalidKnowledgeImageError("VQF digest table is not strictly sorted")
     return values
 
 
@@ -693,7 +704,8 @@ def _decode_vqf_strings(data: bytes) -> list[str]:
     for _ in range(count):
         raw, offset = _vuf_field(data, offset)
         values.append(raw.decode("utf-8"))
-    if offset != len(data) or values != sorted(values, key=lambda value: value.encode("utf-8")):
+    encoded = [value.encode("utf-8") for value in values]
+    if offset != len(data) or any(left >= right for left, right in zip(encoded, encoded[1:])):
         raise InvalidKnowledgeImageError("invalid VQF string table")
     return values
 
@@ -722,6 +734,10 @@ def _decode_vqf_event_envelope(payload: bytes) -> bytes:
     body = payload[56:]
     if body_length != len(body) or hashlib.sha256(b"knolo:vqf-physical:v1\0" + body).digest() != payload[24:56]:
         raise InvalidKnowledgeImageError("VQF physical body digest mismatch")
+    if len(body) < 2 or body[0] != _VQF_CODEC_VERSION:
+        raise InvalidKnowledgeImageError("unsupported VQF event codec version")
+    if body[1] != 0:
+        raise InvalidKnowledgeImageError("unsupported VQF event codec flags")
     offset = 2
     digest_table, offset = _vuf_field(body, offset)
     string_table, offset = _vuf_field(body, offset)

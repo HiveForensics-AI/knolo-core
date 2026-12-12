@@ -145,6 +145,155 @@ def test_v5_rejects_unsupported_required_segment_flags(image_bytes: bytes):
         mount_knowledge_image_v5(corrupted)
 
 
+def _vuf(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        out.append(byte | (0x80 if value else 0))
+        if not value:
+            return bytes(out)
+
+
+def _read_vuf(data: bytes, offset: int) -> tuple[int, int]:
+    value = shift = 0
+    while True:
+        byte = data[offset]
+        offset += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, offset
+        shift += 7
+
+
+def _rewrite_vqf_body(image: bytes, kind: int, edit) -> bytes:
+    """Edit the physical VQF body of segment `kind`, repairing the envelope digest, lengths and commit pointer."""
+    offset = 16 + 128 * 2
+    while offset < len(image):
+        (length,) = struct.unpack_from("<Q", image, offset + 8)
+        if image[offset + 4] == kind:
+            envelope = bytearray(image[offset + 48 : offset + 48 + 56])
+            body = edit(image[offset + 48 + 56 : offset + 48 + length])
+            struct.pack_into("<Q", envelope, 16, len(body))
+            envelope[24:56] = hashlib.sha256(b"knolo:vqf-physical:v1\0" + body).digest()
+            header = bytearray(image[offset : offset + 48])
+            struct.pack_into("<Q", header, 8, 56 + len(body))
+            out = bytearray(image[:offset] + bytes(header) + bytes(envelope) + body + image[offset + 48 + length :])
+            delta = len(body) - (length - 56)
+            (commit_offset,) = struct.unpack_from("<Q", out, 16 + 16)
+            if delta and commit_offset > offset:
+                struct.pack_into("<Q", out, 16 + 16, commit_offset + delta)
+                out[16 + 96 : 16 + 128] = hashlib.sha256(b"knolo:superblock:v1\0" + bytes(out[16 : 16 + 96])).digest()
+            return bytes(out)
+        offset += 48 + length
+    raise AssertionError(f"segment {kind} not found")
+
+
+def _set_body_byte(index: int, value: int):
+    return lambda body: body[:index] + bytes([value]) + body[index + 1 :]
+
+
+def _duplicate_last_table_entry(which: str):
+    def edit(body: bytes) -> bytes:
+        digest_length, cursor = _read_vuf(body, 2)
+        digest_table = body[cursor : cursor + digest_length]
+        cursor += digest_length
+        string_length, cursor = _read_vuf(body, cursor)
+        string_table = body[cursor : cursor + string_length]
+        rest = body[cursor + string_length :]
+        if which == "digest":
+            count, start = _read_vuf(digest_table, 0)
+            digest_table = _vuf(count + 1) + digest_table[start:] + digest_table[-32:]
+        else:
+            count, cursor = _read_vuf(string_table, 0)
+            start = cursor
+            for _ in range(count):
+                size, value_start = _read_vuf(string_table, cursor)
+                last = string_table[cursor : value_start + size]
+                cursor = value_start + size
+            string_table = _vuf(count + 1) + string_table[start:] + last
+        return body[:2] + _vuf(len(digest_table)) + digest_table + _vuf(len(string_table)) + string_table + rest
+
+    return edit
+
+
+def _event_vqf_fixture() -> bytes:
+    manifest = json.loads(VQF_MANIFEST_PATH.read_text(encoding="utf-8"))["eventFixture"]
+    return base64.b64decode((VQF_MANIFEST_PATH.parent / manifest["fixture"]).read_text(encoding="utf-8").strip())
+
+
+def test_vqf_body_rewrite_helper_preserves_a_valid_image():
+    data = base64.b64decode(REQUIRED_VQF_FIXTURE_PATH.read_text(encoding="utf-8").strip())
+    assert _rewrite_vqf_body(data, 1, lambda body: body) == data
+    event_data = _event_vqf_fixture()
+    assert _rewrite_vqf_body(event_data, 2, lambda body: body) == event_data
+
+
+@pytest.mark.parametrize(
+    ("kind", "edit", "message"),
+    [
+        (1, _set_body_byte(0, 2), "object codec version"),
+        (1, _set_body_byte(0, 255), "object codec version"),
+        (1, _set_body_byte(1, 0x81), "object codec flags"),
+        (1, _duplicate_last_table_entry("digest"), "digest table is not strictly sorted"),
+        (1, _duplicate_last_table_entry("string"), "invalid VQF string table"),
+        (2, _set_body_byte(0, 2), "event codec version"),
+        (2, _set_body_byte(1, 1), "event codec flags"),
+        (2, _duplicate_last_table_entry("digest"), "digest table is not strictly sorted"),
+    ],
+)
+def test_vqf_reader_rejects_codec_headers_and_tables_that_core_and_rust_reject(kind, edit, message):
+    source = (
+        base64.b64decode(REQUIRED_VQF_FIXTURE_PATH.read_text(encoding="utf-8").strip())
+        if kind == 1
+        else _event_vqf_fixture()
+    )
+    with pytest.raises(InvalidKnowledgeImageError, match=message):
+        mount_knowledge_image_v5(_rewrite_vqf_body(source, kind, edit))
+
+
+def test_vqf_reader_rejects_source_span_byte_mode_without_flag():
+    from knolo.v5 import _cbor_encode, _decode_vqf_object_envelope, _digest_domain
+
+    object_id = _digest_domain("object", _cbor_encode({"kind": "chunk", "bytes": b"ab", "meta": {}}))
+    digest_bytes = bytes.fromhex(object_id.removeprefix("sha256-"))
+    logical = _cbor_encode([{"bytes": b"ab", "id": object_id, "kind": "chunk", "meta": {}}])
+    digest_table = _vuf(1) + digest_bytes
+    string_table = _vuf(1) + _vuf(5) + b"chunk"
+    blobs = _vuf(1) + _vuf(4) + b"abcd"
+    meta_cbor = b"\xa0"
+    objects = (
+        _vuf(1)
+        + _vuf(0)
+        + bytes([1]) + _vuf(0)
+        + bytes([1])
+        + _vuf(0)
+        + _vuf(0)
+        + _vuf(2)
+        + _vuf(len(meta_cbor)) + meta_cbor
+        + _vuf(len(meta_cbor)) + meta_cbor
+    )
+    tail = (
+        _vuf(len(digest_table)) + digest_table
+        + _vuf(len(string_table)) + string_table
+        + blobs
+        + objects
+    )
+
+    def make_envelope(flags: int) -> bytes:
+        body = bytes([1, flags]) + tail
+        return (
+            b"VQF1"
+            + struct.pack("<BBHQQ", 1, 1, 0, len(logical), len(body))
+            + hashlib.sha256(b"knolo:vqf-physical:v1\0" + body).digest()
+            + body
+        )
+
+    assert _decode_vqf_object_envelope(make_envelope(1)) == logical
+    with pytest.raises(InvalidKnowledgeImageError, match="invalid VQF object byte mode"):
+        _decode_vqf_object_envelope(make_envelope(0))
+
+
 def _segment_digest(payload: bytes) -> bytes:
     return hashlib.sha256(b"knolo:segment:v1\x00" + payload).digest()
 
