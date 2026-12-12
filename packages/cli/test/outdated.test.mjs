@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -14,6 +14,23 @@ const cliPath = path.resolve(
 const PIN = 'a'.repeat(64);
 const LATEST = 'b'.repeat(64);
 const OTHER = 'c'.repeat(64);
+
+for (const [padded, canonical] of [
+  ['01.2.3', '1.2.3'],
+  ['1.02.3', '1.2.3'],
+  ['1.2.03', '1.2.3'],
+]) {
+  test(`distinct numeric spelling ${padded} is not a current ${canonical} pin`, () => {
+    const pin = { version: padded, sha256: PIN };
+    assert.equal(classifyPin(pin, pin), 'current');
+    assert.equal(classifyPin(pin, { ...pin, sha256: OTHER }), 'pin-mismatch');
+    for (const sha256 of [PIN, LATEST]) {
+      const latest = { version: canonical, sha256 };
+      assert.equal(classifyPin(pin, latest), 'uncomparable');
+      assert.equal(classifyPin(latest, pin), 'uncomparable');
+    }
+  });
+}
 
 for (const component of [0, 1, 2]) {
   test(`numeric version component ${component} stays ordered beyond Number precision`, () => {
@@ -148,6 +165,22 @@ test('a large patch upgrade reports a nonzero exit without changing the lock', a
   assert.equal(JSON.parse(printed[0]).packs[0].status, 'newer');
   assert.equal(urls.length, 1);
   assert.equal(after, before);
+});
+
+test('different date-version spellings report attention without changing the lock', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-spelling-'));
+  try {
+    const { result, printed, before, after } = await runOutdated(['--json'], {
+      cwd,
+      packs: { 'acme/refund-policy': { version: '2026.12.01', sha256: PIN } },
+      fetchImpl: async () => jsonResponse(infoBody('2026.12.1', LATEST)),
+    });
+    assert.equal(result.exitCode, 1);
+    assert.equal(JSON.parse(printed[0]).packs[0].status, 'uncomparable');
+    assert.equal(after, before);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });
 
 test('the same version with a different digest is a pin mismatch', async () => {

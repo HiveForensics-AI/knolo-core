@@ -127,7 +127,9 @@ export function classifyPin(pinned, latest) {
   const order = compareDottedVersion(pinVersion, latestVersion);
   if (order < 0) return 'newer';
   if (order > 0) return 'ahead';
-  return 'current';
+  // Numeric aliases still name distinct versions, such as 1.02.3 and 1.2.3.
+  // Only the exact version and digest check above can establish a current pin.
+  return 'uncomparable';
 }
 
 function parseDottedVersion(value) {
