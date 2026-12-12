@@ -485,10 +485,15 @@ function applicable(
     }
   }
   if (policy.minAuthority !== undefined) {
+    // V5 images store integer metadata as CBOR integers, which mount as bigint.
+    const authority =
+      typeof meta.authority === 'bigint'
+        ? Number(meta.authority)
+        : meta.authority;
     if (
-      typeof meta.authority !== 'number' ||
-      !Number.isFinite(meta.authority) ||
-      meta.authority < policy.minAuthority
+      typeof authority !== 'number' ||
+      !Number.isFinite(authority) ||
+      authority < policy.minAuthority
     )
       return false;
   }
