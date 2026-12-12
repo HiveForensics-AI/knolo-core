@@ -398,6 +398,14 @@ test('authorization, stale roots, unknown objects, and limits fail closed', asyn
       query: 'refunds',
     });
     assert.match(textOf(denied), /^ACCESS_DENIED: /);
+    const deniedNoMatch = await call(blockedClient.client, 'knolo_search', {
+      query: 'nonexistentterm',
+    });
+    assert.match(textOf(deniedNoMatch), /^ACCESS_DENIED: /);
+    assert.deepEqual(
+      await readdir(blocked.config.auditDir).catch(() => []),
+      []
+    );
   } finally {
     await blockedClient.client.close();
   }
