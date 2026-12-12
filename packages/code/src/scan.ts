@@ -176,6 +176,9 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     scriptKind(filePath)
   );
   const chunks: CodeChunk[] = [];
+  const commonJS =
+    (filePath.endsWith('.cjs') || filePath.endsWith('.js')) &&
+    !ts.isExternalModule(source);
   const visit = (node: ts.Node, insideClass: boolean) => {
     if (ts.isClassDeclaration(node)) {
       const name = nodeName(node.name, 'default');
@@ -232,11 +235,41 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
       chunks.push(nodeChunk(source, filePath, node, kind, name));
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
+    } else if (
+      commonJS &&
+      node.parent === source &&
+      ts.isExpressionStatement(node) &&
+      ts.isBinaryExpression(node.expression) &&
+      node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    ) {
+      const { left, right } = node.expression;
+      const name = commonJSExportName(left);
+      if (name) {
+        chunks.push(nodeChunk(source, filePath, node, exportKind(right), name));
+      }
     }
     ts.forEachChild(node, (child) => visit(child, insideClass));
   };
   visit(source, false);
   return chunks;
+}
+
+function commonJSExportName(target: ts.Expression): string | undefined {
+  if (!ts.isPropertyAccessExpression(target)) return;
+  const owner = target.expression;
+  if (ts.isIdentifier(owner) && owner.text === 'exports')
+    return target.name.text;
+  if (isModuleExports(target)) return 'exports';
+  if (isModuleExports(owner)) return target.name.text;
+}
+
+function isModuleExports(node: ts.Expression): boolean {
+  return (
+    ts.isPropertyAccessExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === 'module' &&
+    node.name.text === 'exports'
+  );
 }
 
 function exportKind(value: ts.Expression | undefined): CodeKind {

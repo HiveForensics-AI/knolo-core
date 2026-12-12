@@ -394,6 +394,87 @@ test('export assignments keep their kind without duplicating declarations', asyn
   );
 });
 
+test('a CommonJS method can be found by symbol and expanded from a verified query', async () => {
+  const dir = await mkdirTemp();
+  const body = [
+    'module.exports.packLabel = function (parcel) {',
+    '  return "postageband:" + parcel.zone;',
+    '};',
+  ].join('\n');
+  await writeFile(path.join(dir, 'send.cjs'), `'use strict';\n${body}\n`);
+  await code.buildCodeImage(dir);
+
+  const structure = await code.codeImageStructure('packLabel', dir);
+  assert.equal(structure.ok, true);
+  assert.match(structure.chunks[0].text, /packLabel = function \(parcel\)/);
+  assert.doesNotMatch(structure.chunks[0].text, /postageband/);
+
+  const query = await code.codeImageQuery({
+    root: dir,
+    query: 'postageband',
+    type: 'function',
+  });
+  assert.equal(query.ok, true);
+  assert.equal(query.receipt.verified, true);
+  assert.deepEqual(
+    query.chunks.map((c) => c.id),
+    ['chunk/send.cjs#L2-L4/function/packLabel']
+  );
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: query.chunks[0].id,
+  });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, body);
+  assert.equal(expanded.receipt.packDigest, query.packDigest);
+});
+
+test('only direct top-level CommonJS assignments add chunks', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'entry.js'), 'module.exports = () => 42;');
+  await writeFile(
+    path.join(dir, 'api.cjs'),
+    [
+      'exports.round = n => Math.round(n);',
+      'module.exports.units = "kg";',
+      'other.exports = 1;',
+      'store.exports.round = 2;',
+      'exports = {};',
+      'exports.total += 1;',
+      'exports[key] = 3;',
+      'if (ready) module.exports.late = 4;',
+      '(exports => { exports.local = 5; })({});',
+    ].join('\n')
+  );
+  await writeFile(
+    path.join(dir, 'data.js'),
+    'module.exports = { active: true };'
+  );
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind !== 'structure').map((c) => c.id),
+    [
+      'chunk/api.cjs#L1-L1/function/round',
+      'chunk/api.cjs#L2-L2/export/units',
+      'chunk/data.js#L1-L1/export/exports',
+      'chunk/entry.js#L1-L1/function/exports',
+    ]
+  );
+});
+
+test('an ES module with a local exports object is not CommonJS', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'esm.js'),
+    'const exports = {};\nexports.local = 1;\nexport default exports;'
+  );
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind !== 'structure').map((c) => c.name),
+    ['default']
+  );
+});
+
 test('jsx files are scanned', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

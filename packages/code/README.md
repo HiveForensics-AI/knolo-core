@@ -65,6 +65,8 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+In `.cjs` and `.js` files without ES module syntax, the scanner recognizes top-level assignments to `module.exports`, `module.exports.name`, and `exports.name`. An arrow or function expression on the right creates a `function` chunk. Other values create an `export` chunk. For example, `exports.round = n => Math.round(n);` on line 1 of `api.cjs` produces `chunk/api.cjs#L1-L1/function/round`. This is a syntax scan. It does not resolve aliases, computed names, or the runtime value of `exports`.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
