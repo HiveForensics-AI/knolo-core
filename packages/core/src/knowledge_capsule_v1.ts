@@ -1,4 +1,5 @@
 import {
+  V5_MAX_CBOR_DEPTH,
   canonicalCbor,
   decodeCanonicalCbor,
   digestBytes,
@@ -122,8 +123,7 @@ export function verifyKnowledgeCapsuleV1(
   expectedStateRoot: Digest
 ): KnowledgeCapsuleV1 {
   if (
-    !capsule ||
-    typeof capsule !== 'object' ||
+    !isPlainRecord(capsule) ||
     capsule.version !== 1 ||
     capsule.kind !== 'exchange-capsule'
   ) {
@@ -144,8 +144,9 @@ export function verifyKnowledgeCapsuleV1(
   const known = new Set(capsule.objectIds);
   const seenObjects = new Set<Digest>();
   let previousObjectId: Digest | undefined;
-  for (const object of capsule.objects) {
-    if (!object || typeof object !== 'object' || Array.isArray(object))
+  for (let i = 0; i < capsule.objects.length; i += 1) {
+    const object = capsule.objects[i];
+    if (!isPlainRecord(object))
       throw new Error('Malformed V5 exchange capsule object.');
     if (!KINDS.has(object.kind))
       throw new Error('Malformed V5 exchange capsule object kind.');
@@ -243,40 +244,96 @@ function validateCommit(commit: KnowledgeCommitV1): void {
 function asObjects(value: CborValue | undefined): KnowledgeCapsuleObjectV1[] {
   if (!Array.isArray(value))
     throw new Error('Malformed V5 exchange capsule objects.');
-  return value.map((entry) => {
-    const record = asRecord(entry);
+  const out: KnowledgeCapsuleObjectV1[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    const record = asRecord(value[i]);
     assertKeys(record, OBJECT_KEYS);
     const kind = asText(record.kind);
     if (!KINDS.has(kind))
       throw new Error('Malformed V5 exchange capsule object kind.');
     if (!(record.bytes instanceof Uint8Array))
       throw new Error('Malformed V5 exchange capsule object bytes.');
-    return {
+    out.push({
       id: asDigest(record.id),
       kind: kind as KnowledgeObjectV1['kind'],
       bytes: record.bytes,
       meta: asMeta(record.meta),
-    };
-  });
+    });
+  }
+  return out;
 }
 
 function asMeta(value: CborValue | undefined): Record<string, unknown> {
   const record = asRecord(value);
+  assertCborValue(record, 1);
   return record;
+}
+
+function assertCborValue(value: unknown, depth: number): void {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string' ||
+    value instanceof Uint8Array
+  ) {
+    return;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value)) {
+      throw new Error('Malformed V5 exchange capsule metadata.');
+    }
+    return;
+  }
+  if (typeof value === 'bigint') {
+    const magnitude = value >= 0n ? value : -1n - value;
+    if (magnitude > 0xffffffffffffffffn) {
+      throw new Error('Malformed V5 exchange capsule metadata.');
+    }
+    return;
+  }
+  if (Array.isArray(value)) {
+    if (depth > V5_MAX_CBOR_DEPTH) {
+      throw new Error('V5 CBOR nesting exceeds the limit.');
+    }
+    for (let i = 0; i < value.length; i += 1) {
+      assertCborValue(value[i], depth + 1);
+    }
+    return;
+  }
+  if (isPlainRecord(value)) {
+    if (depth > V5_MAX_CBOR_DEPTH) {
+      throw new Error('V5 CBOR nesting exceeds the limit.');
+    }
+    for (const entry of Object.values(value)) {
+      assertCborValue(entry, depth + 1);
+    }
+    return;
+  }
+  throw new Error('Malformed V5 exchange capsule metadata.');
 }
 
 function asDigestRecord(value: CborValue | undefined): Record<string, Digest> {
   const record = asRecord(value);
   const views: Record<string, Digest> = {};
-  for (const [key, entry] of Object.entries(record))
-    views[key] = asDigest(entry);
+  for (const [key, entry] of Object.entries(record)) {
+    Object.defineProperty(views, key, {
+      value: asDigest(entry),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
   return views;
 }
 
 function asDigestList(value: CborValue | undefined): Digest[] {
   if (!Array.isArray(value))
     throw new Error('Malformed V5 exchange capsule digest list.');
-  return value.map((entry) => asDigest(entry));
+  const out: Digest[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    out.push(asDigest(value[i]));
+  }
+  return out;
 }
 
 function asDigest(value: CborValue | undefined): Digest {
@@ -304,13 +361,21 @@ function asNumber(value: CborValue | undefined): number {
   return number;
 }
 
-function asRecord(value: CborValue | undefined): Record<string, CborValue> {
+function isPlainRecord(value: unknown): value is Record<string, CborValue> {
   if (
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
     value instanceof Uint8Array
   ) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function asRecord(value: CborValue | undefined): Record<string, CborValue> {
+  if (!isPlainRecord(value)) {
     throw new Error('Malformed V5 exchange capsule map.');
   }
   return value;
