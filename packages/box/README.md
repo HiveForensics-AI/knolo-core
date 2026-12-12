@@ -17,7 +17,7 @@ node packages/box/bin/knolo-box.mjs mcp
 
 ## What gets indexed
 
-The default computer is `$GROK_HOME` or `~/.grok`. Output defaults to `~/.knolo/box/`. Paths in a config file may use `~`, `$GROK_HOME`, and `${GROK_HOME}`.
+The default computer is `$GROK_HOME` or `~/.grok`. Output defaults to `~/.knolo/box/`. Paths in a config file may use `~`, `$GROK_HOME`, and `${GROK_HOME}`. A relative path in a config file is resolved against the directory that holds the file, so `build`, `watch`, and the MCP `ensure-fresh` hook read the same roots from any working directory.
 
 | Scope         | Default roots                                                                                                                                   | Who can read                      |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
