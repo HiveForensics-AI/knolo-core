@@ -123,6 +123,8 @@ operational guides for Knolo.
   `objectId`, and `stateRoot`. A receipt is an integrity check. `SATISFIED`
   means evidence requirements were met. The upstream skills listing is
   separate.
+- [Mistral Vibe](integrations/mistral-vibe.md) — check that the cited
+  passage belongs to the verified query receipt with `/knolo:cite`.
 - [Pydantic AI](integrations/pydantic-ai.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.4` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
