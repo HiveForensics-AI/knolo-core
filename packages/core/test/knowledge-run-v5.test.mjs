@@ -10,6 +10,7 @@ import {
   deserializeKnowledgeRunV1,
   digestDomain,
   failKnowledgeRunV1,
+  knowledgeRunInputRootV1,
   resumeKnowledgeRunV1,
   serializeKnowledgeRunV1,
   startKnowledgeRunV1,
@@ -378,4 +379,108 @@ test('V5 durable run deserialization rejects unknown CBOR keys and accepts valid
     })),
     /resume|checkpoint/i,
   );
+});
+
+test('V5 durable run verifier rejects in-memory extra properties, extra lifecycle payload keys, malformed digests, negative zero, and non-CBOR or overflowing values', () => {
+  const image = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('strict-in-memory'), meta: {} }] });
+  const pending = createKnowledgeRunV1({ agentId: 'strict-agent', imageStateRoot: image.stateRoot, input: { task: 'audit' }, createdAt: 10 });
+  const started = startKnowledgeRunV1(pending, 11);
+  const paused = checkpointKnowledgeRunV1(started, { step: 1, nested: { count: 1 }, bytes: Uint8Array.from([1, 2]) }, 12);
+
+  // 1. Extra unhashed own properties on in-memory run, event, and checkpoint must fail closed.
+  assert.throws(() => verifyKnowledgeRunV1({ ...paused, smuggled: true }), /malformed|fields|durable run/i);
+  assert.throws(() => verifyKnowledgeRunV1({ ...pending, smuggled: undefined }), /malformed|fields|durable run/i);
+  assert.throws(
+    () => verifyKnowledgeRunV1({ ...paused, events: [{ ...paused.events[0], smuggled: true }, paused.events[1]] }),
+    /journal|fields|malformed/i,
+  );
+  assert.throws(
+    () => verifyKnowledgeRunV1({ ...paused, checkpoint: { ...paused.checkpoint, smuggled: true } }),
+    /checkpoint|fields|malformed/i,
+  );
+  // Explicit optional checkpoint: undefined on a pending run remains valid in-memory (treated as omitted).
+  verifyKnowledgeRunV1({ ...pending, checkpoint: undefined });
+
+  // 2. Extra smuggled keys inside fixed-schema lifecycle event payloads must fail closed.
+  const smuggledStart = sealEvent({ at: 11, kind: 'run.started', payload: { smuggled: true }, runId: pending.runId, sequence: 1, version: 1 });
+  assert.throws(
+    () => verifyKnowledgeRunV1(sealRun({ ...pending, status: 'running', sequence: 1, updatedAt: 11, events: [smuggledStart] })),
+    /start|malformed|payload|fields/i,
+  );
+  const cpState = { step: 1 };
+  const cpRoot = digestDomain('run-state', canonicalCbor(cpState));
+  const smuggledCp = sealEvent({ at: 12, kind: 'run.checkpointed', payload: { stateRoot: cpRoot, smuggled: true }, runId: pending.runId, sequence: 2, version: 1 });
+  assert.throws(
+    () => verifyKnowledgeRunV1(sealRun({ ...started, status: 'paused', sequence: 2, updatedAt: 12, events: [...started.events, smuggledCp], checkpoint: { sequence: 2, stateRoot: cpRoot, state: cpState } })),
+    /checkpoint|malformed|fields/i,
+  );
+  const smuggledResume = sealEvent({ at: 13, kind: 'run.resumed', payload: { stateRoot: paused.checkpoint.stateRoot, smuggled: true }, runId: pending.runId, sequence: 3, version: 1 });
+  assert.throws(
+    () => verifyKnowledgeRunV1(sealRun({ ...paused, status: 'running', sequence: 3, updatedAt: 13, events: [...paused.events, smuggledResume] })),
+    /resume|checkpoint|malformed|fields/i,
+  );
+  const smuggledFail = sealEvent({ at: 13, kind: 'run.failed', payload: { error: 'boom', smuggled: true }, runId: pending.runId, sequence: 3, version: 1 });
+  assert.throws(
+    () => verifyKnowledgeRunV1(sealRun({ ...paused, status: 'failed', sequence: 3, updatedAt: 13, events: [...paused.events, smuggledFail] })),
+    /failure|malformed|fields/i,
+  );
+
+  // 3. Non-plain-record input fails closed in createKnowledgeRunV1 and knowledgeRunInputRootV1.
+  assert.throws(() => createKnowledgeRunV1({ agentId: 'a', imageStateRoot: image.stateRoot, input: ['bad'], createdAt: 10 }), /input/i);
+  assert.throws(() => createKnowledgeRunV1({ agentId: 'a', imageStateRoot: image.stateRoot, input: null, createdAt: 10 }), /input/i);
+  assert.throws(() => knowledgeRunInputRootV1(123), /input/i);
+  assert.throws(() => createKnowledgeRunV1(null), /options|malformed/i);
+
+  // 4. Non-canonical / non-hex / uppercase / whitespace / signed digests must fail closed.
+  for (const badDigest of [
+    `sha256-${'0z'.repeat(32)}`,
+    `sha256-${'AA'.repeat(32)}`,
+    `sha256-${' 0'.repeat(32)}`,
+    `sha256-${'-1'.repeat(32)}`,
+  ]) {
+    assert.throws(
+      () => createKnowledgeRunV1({ agentId: 'a', imageStateRoot: badDigest, input: {}, createdAt: 10 }),
+      /image state root|digest|invalid/i,
+    );
+    const badRunId = digestDomain('run-id', canonicalCbor({ agentId: 'a', createdAt: 10, imageStateRoot: badDigest, inputRoot: pending.inputRoot, version: 1 }));
+    const badRun = sealRun({ ...pending, runId: badRunId, agentId: 'a', imageStateRoot: badDigest });
+    assert.throws(() => verifyKnowledgeRunV1(badRun), /malformed|digest|durable run/i);
+    assert.throws(() => deserializeKnowledgeRunV1(canonicalCbor(badRun)), /malformed|digest/i);
+  }
+
+  // 5. Negative zero (-0) in run timestamps fails closed.
+  assert.throws(
+    () => createKnowledgeRunV1({ agentId: 'a', imageStateRoot: image.stateRoot, input: {}, createdAt: -0 }),
+    /time|integer/i,
+  );
+  assert.throws(() => startKnowledgeRunV1(createKnowledgeRunV1({ agentId: 'a', imageStateRoot: image.stateRoot, input: {}, createdAt: 0 }), -0), /time|integer/i);
+
+  // 6. 64-bit CBOR bigint overflow (which wraps in canonicalCbor and collides stateRoot/runRoot) and non-CBOR objects fail closed.
+  assert.throws(() => checkpointKnowledgeRunV1(started, { balance: (1n << 64n) + (1n << 32n) }, 12), /checkpoint|state|cbor|integer|bigint|malformed/i);
+  assert.throws(() => checkpointKnowledgeRunV1(started, { balance: -(1n << 64n) - 1n }, 12), /checkpoint|state|cbor|integer|bigint|malformed/i);
+  assert.throws(() => checkpointKnowledgeRunV1(started, { when: new Date(12345) }, 12), /checkpoint|state|cbor|malformed/i);
+  assert.throws(() => checkpointKnowledgeRunV1(started, { items: new Set([1]) }, 12), /checkpoint|state|cbor|malformed/i);
+  assert.throws(() => completeKnowledgeRunV1(started, { when: new Date(12345) }, 12), /completion|state|cbor|malformed/i);
+  assert.throws(() => createKnowledgeRunV1({ agentId: 'a', imageStateRoot: image.stateRoot, input: { when: new Date(12345) }, createdAt: 10 }), /input|state|cbor|malformed/i);
+  // Boundary 64-bit CBOR bigints (2^64 - 1 and -2^64) remain valid and round-trip cleanly.
+  const maxBigintPaused = checkpointKnowledgeRunV1(started, { maxU64: (1n << 64n) - 1n, minN64: -(1n << 64n) }, 12);
+  assert.deepEqual(deserializeKnowledgeRunV1(serializeKnowledgeRunV1(maxBigintPaused)), maxBigintPaused);
+
+  // 7. Deep cloning isolates verified run checkpoints and completion payloads from post-call caller mutations.
+  const mutableState = { nested: { count: 1 }, raw: Uint8Array.from([9, 8]) };
+  const isolatedPaused = checkpointKnowledgeRunV1(started, mutableState, 12);
+  mutableState.nested.count = 999;
+  mutableState.raw[0] = 0;
+  verifyKnowledgeRunV1(isolatedPaused);
+  assert.equal(isolatedPaused.checkpoint.state.nested.count, 1);
+  assert.equal(isolatedPaused.checkpoint.state.raw[0], 9);
+
+  const mutableResult = { nested: { answer: 'ok' } };
+  const isolatedCompleted = completeKnowledgeRunV1(started, mutableResult, 13);
+  mutableResult.nested.answer = 'mutated';
+  verifyKnowledgeRunV1(isolatedCompleted);
+  assert.equal(isolatedCompleted.events.at(-1).payload.nested.answer, 'ok');
+
+  // 8. Non-Uint8Array deserialization input fails closed.
+  assert.throws(() => deserializeKnowledgeRunV1(Array.from(serializeKnowledgeRunV1(paused))), /bytes|malformed/i);
 });
