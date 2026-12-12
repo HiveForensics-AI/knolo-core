@@ -2708,6 +2708,27 @@ for (const version of ['v4', 'v5']) {
   });
 }
 
+test('query rejects missing flag values before using the default pack', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-flags-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+
+  for (const flag of ['--pack', '--k', '--receipt']) {
+    for (const tail of [[], [''], ['--json']]) {
+      const result = spawnSync(
+        process.execPath,
+        [cliPath, 'query', 'hello', flag, ...tail],
+        { cwd, encoding: 'utf8' }
+      );
+      assert.equal(result.status, 1, flag);
+      assert.equal(result.stderr.trim(), `knolo: Missing value for ${flag}`);
+      assert.equal(result.stdout, '');
+    }
+  }
+  assert.equal(existsSync(path.join(cwd, '--json')), false);
+});
+
 test('query returns hit from sample doc', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-'));
   runCli(['init'], cwd);
