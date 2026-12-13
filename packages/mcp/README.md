@@ -129,6 +129,12 @@ extension. The draft is
 not receive a URL. The server does not listen on a port. Submitting the
 extension is a separate pull request.
 
+Windsurf's Cascade reads MCP servers from
+`~/.codeium/windsurf/mcp_config.json`. The plugin in
+[`plugins/windsurf-knolo`](../../plugins/windsurf-knolo) carries that block plus
+a `.windsurfrules` file. The config path is absolute, and a missing config fails
+closed.
+
 The [awesome-mcp-servers](listings/awesome-mcp-servers.md) line belongs under
 Knowledge & Memory. It names this package as a local TypeScript server and
 pins `@knolo/mcp@0.2.4`. There is no badge, because Knolo is not listed there
