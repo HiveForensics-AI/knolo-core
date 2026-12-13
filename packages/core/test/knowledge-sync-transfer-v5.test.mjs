@@ -5,14 +5,17 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   KnowledgeSyncReplayCacheV1,
+  canonicalCbor,
   createKnowledgeImageV5,
   createKnowledgeSyncRequestV1,
   createKnowledgeSyncResponseV1,
   createKnowledgeSyncSummaryV1,
+  decodeCanonicalCbor,
   deserializeKnowledgeSyncReplayStateV1,
   decodeKnowledgeSyncRequestV1,
   encodeKnowledgeSyncResponseV1,
   exchangeKnowledgeSyncImageOverTransportV5,
+  exchangeKnowledgeSyncOverTransportV5,
   serializeKnowledgeSyncReplayStateV1,
   syncSummaryRootV1,
 } from '../dist/index.js';
@@ -166,4 +169,86 @@ test('V5 sync image transfer rejects forged response summary fields and omitted 
   );
   assert.equal(transportCalled, false);
   assert.equal(unpinnedCache.size, 0);
+});
+
+test('V5 sync replay state rejects extra CBOR keys, duplicate initialEntries, negative/-0 times, and malformed transport payloads', async () => {
+  const idA = 'sha256-' + '1'.repeat(64);
+  const idB = 'sha256-' + '2'.repeat(64);
+  const cache = new KnowledgeSyncReplayCacheV1({ maxEntries: 4 });
+  cache.acceptVerifiedRequest({ requestId: idA, expiresAt: 100 }, 10);
+  const validBytes = serializeKnowledgeSyncReplayStateV1(cache.snapshot());
+
+  // Extra top-level CBOR key must fail closed on deserialize.
+  const extraTop = decodeCanonicalCbor(validBytes);
+  extraTop.unexpected = true;
+  assert.throws(() => deserializeKnowledgeSyncReplayStateV1(canonicalCbor(extraTop)), /replay state fields/i);
+
+  // Extra CBOR key inside an entry must fail closed on deserialize.
+  const extraEntry = decodeCanonicalCbor(validBytes);
+  extraEntry.entries[0].extra = 'tampered';
+  assert.throws(() => deserializeKnowledgeSyncReplayStateV1(canonicalCbor(extraEntry)), /replay state fields/i);
+
+  // In-memory replay state with extra keys must also fail closed on fromState / serialize.
+  assert.throws(
+    () => KnowledgeSyncReplayCacheV1.fromState({ ...cache.snapshot(), unexpected: 1 }),
+    /replay state fields/i
+  );
+  assert.throws(
+    () => serializeKnowledgeSyncReplayStateV1({ ...cache.snapshot(), entries: [{ ...cache.snapshot().entries[0], extra: 1 }] }),
+    /replay state fields/i
+  );
+
+  // Non-Uint8Array bytes input must fail closed.
+  for (const badBytes of [null, undefined, 16, 'not-bytes', {}]) {
+    assert.throws(() => deserializeKnowledgeSyncReplayStateV1(badBytes), /replay state bytes/i);
+  }
+
+  // Constructor must reject duplicate requestIds, non-array/null entries, and -0 expiresAt.
+  assert.throws(
+    () => new KnowledgeSyncReplayCacheV1({ maxEntries: 4 }, [{ requestId: idA, expiresAt: 20 }, { requestId: idA, expiresAt: 30 }]),
+    /Duplicate V5 sync replay state entry/
+  );
+  assert.throws(() => new KnowledgeSyncReplayCacheV1({ maxEntries: 4 }, [null]), /Malformed V5 sync replay state entries/);
+  assert.throws(() => new KnowledgeSyncReplayCacheV1({ maxEntries: 4 }, [{ requestId: idB, expiresAt: -0 }]), /Malformed V5 sync replay state entries/);
+  assert.throws(() => new KnowledgeSyncReplayCacheV1({ maxEntries: 4 }, 'not-an-array'), /Malformed V5 sync replay state entries/);
+
+  // Negative and -0 `now` must fail closed in has() and acceptVerifiedRequest().
+  for (const badNow of [-1, -0]) {
+    assert.throws(() => cache.has(idA, badNow), /non-negative safe integer/i);
+    assert.throws(() => cache.acceptVerifiedRequest({ requestId: idB, expiresAt: 50 }, badNow), /non-negative safe integer/i);
+  }
+  assert.throws(() => cache.acceptVerifiedRequest(null, 10), /Malformed V5 sync request/);
+
+  // Malformed transport return values must fail closed instead of allocating zeroed Uint8Arrays.
+  const fixture = exchangeFixture();
+  for (const badResponse of [null, undefined, 64, 'not-bytes', {}]) {
+    const failedCache = new KnowledgeSyncReplayCacheV1();
+    await assert.rejects(
+      () =>
+        exchangeKnowledgeSyncOverTransportV5(fixture.request, {
+          ...verifyOptions(failedCache),
+          transport: { request: () => badResponse },
+        }),
+      /transport bytes/i
+    );
+    assert.equal(failedCache.size, 0);
+  }
+
+  for (const badTransfer of [
+    null,
+    undefined,
+    { responseBytes: 64, imageBytes: fixture.remote.bytes },
+    { responseBytes: encodeKnowledgeSyncResponseV1(fixture.response), imageBytes: 'not-bytes' },
+  ]) {
+    const failedCache = new KnowledgeSyncReplayCacheV1();
+    await assert.rejects(
+      () =>
+        exchangeKnowledgeSyncImageOverTransportV5(fixture.request, {
+          ...verifyOptions(failedCache),
+          transport: { requestImage: () => badTransfer },
+        }),
+      /transfer response|transport bytes/i
+    );
+    assert.equal(failedCache.size, 0);
+  }
 });

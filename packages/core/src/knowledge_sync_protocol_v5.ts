@@ -58,6 +58,7 @@ export type KnowledgeSyncMessageAsyncVerificationOptionsV1 = Omit<KnowledgeSyncM
 };
 
 export function createKnowledgeSyncRequestV1(input: Omit<KnowledgeSyncRequestV1, 'requestId' | 'signature'>): KnowledgeSyncRequestV1 {
+  if (!isPlainRecord(input)) throw new Error('Malformed V5 sync request.');
   const requestBody = { ...input, signature: new Uint8Array(), requestId: '' };
   validateRequest(requestBody, false, false);
   const requestId = digestDomain('sync-request-id', canonicalCbor({
@@ -74,6 +75,7 @@ export function createKnowledgeSyncRequestV1(input: Omit<KnowledgeSyncRequestV1,
 }
 
 export function createKnowledgeSyncResponseV1(input: Omit<KnowledgeSyncResponseV1, 'requestRoot' | 'signature'> & { request: KnowledgeSyncRequestV1 }): KnowledgeSyncResponseV1 {
+  if (!isPlainRecord(input)) throw new Error('Malformed V5 sync response.');
   const response = { ...input, requestRoot: syncRequestRootV1(input.request), signature: new Uint8Array() };
   delete (response as { request?: KnowledgeSyncRequestV1 }).request;
   validateResponse(response, false);
@@ -119,10 +121,12 @@ export function syncResponsePayloadV1(response: KnowledgeSyncResponseV1): Uint8A
 }
 
 export function syncRequestRootV1(request: KnowledgeSyncRequestV1): Digest {
+  validateRequest(request, true, true);
   return digestDomain('sync-request', canonicalCbor({ payload: syncRequestPayloadV1(request), signature: request.signature } as unknown as CborValue));
 }
 
 export function syncResponseRootV1(response: KnowledgeSyncResponseV1): Digest {
+  validateResponse(response, true);
   return digestDomain('sync-response', canonicalCbor({ payload: syncResponsePayloadV1(response), signature: response.signature } as unknown as CborValue));
 }
 
@@ -163,7 +167,7 @@ export async function verifyKnowledgeSyncResponseV5Async(request: KnowledgeSyncR
 }
 
 function validateRequest(request: KnowledgeSyncRequestV1, requireSignature: boolean, requireRequestId: boolean): void {
-  if (!request || typeof request !== 'object' || request.version !== 1 || request.kind !== 'sync-request' || (requireRequestId && (typeof request.requestId !== 'string' || !request.requestId)) || typeof request.sender !== 'string' || !request.sender || typeof request.algorithm !== 'string' || !request.algorithm || (request.keyId !== undefined && (typeof request.keyId !== 'string' || !request.keyId)) || !(request.nonce instanceof Uint8Array) || request.nonce.length === 0 || request.nonce.length > 64 || (requireSignature && (!(request.signature instanceof Uint8Array) || request.signature.length === 0))) throw new Error('Malformed V5 sync request.');
+  if (!isPlainRecord(request) || request.version !== 1 || request.kind !== 'sync-request' || (requireRequestId && (typeof request.requestId !== 'string' || !request.requestId)) || typeof request.sender !== 'string' || !request.sender || typeof request.algorithm !== 'string' || !request.algorithm || (request.keyId !== undefined && (typeof request.keyId !== 'string' || !request.keyId)) || !(request.nonce instanceof Uint8Array) || request.nonce.length === 0 || request.nonce.length > 64 || (requireSignature && (!(request.signature instanceof Uint8Array) || request.signature.length === 0))) throw new Error('Malformed V5 sync request.');
   validateSummary(request.summary);
   if (requireRequestId) validateDigest(request.requestId);
   if (requireRequestId && request.requestId !== expectedRequestId(request)) throw new Error('V5 sync request ID mismatch.');
@@ -174,7 +178,7 @@ function validateRequest(request: KnowledgeSyncRequestV1, requireSignature: bool
 }
 
 function validateResponse(response: KnowledgeSyncResponseV1, requireSignature: boolean): void {
-  if (!response || typeof response !== 'object' || response.version !== 1 || response.kind !== 'sync-response' || typeof response.requestRoot !== 'string' || !response.requestRoot || typeof response.responder !== 'string' || !response.responder || typeof response.algorithm !== 'string' || !response.algorithm || !['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(response.relation) || (response.keyId !== undefined && (typeof response.keyId !== 'string' || !response.keyId)) || (requireSignature && (!(response.signature instanceof Uint8Array) || response.signature.length === 0))) throw new Error('Malformed V5 sync response.');
+  if (!isPlainRecord(response) || response.version !== 1 || response.kind !== 'sync-response' || typeof response.requestRoot !== 'string' || !response.requestRoot || typeof response.responder !== 'string' || !response.responder || typeof response.algorithm !== 'string' || !response.algorithm || !['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(response.relation) || (response.keyId !== undefined && (typeof response.keyId !== 'string' || !response.keyId)) || (requireSignature && (!(response.signature instanceof Uint8Array) || response.signature.length === 0))) throw new Error('Malformed V5 sync response.');
   validateSummary(response.summary);
   validateDigest(response.requestRoot);
   validateIds(response.objectIds);
@@ -184,7 +188,7 @@ function validateResponse(response: KnowledgeSyncResponseV1, requireSignature: b
 }
 
 function validateSummary(summary: KnowledgeSyncSummaryV1): void {
-  if (!summary || typeof summary !== 'object' || summary.version !== 1 || !Number.isSafeInteger(summary.sequence) || summary.sequence < 1 || !Array.isArray(summary.parents)) throw new Error('Malformed V5 sync summary.');
+  if (!isPlainRecord(summary) || summary.version !== 1 || !Number.isSafeInteger(summary.sequence) || summary.sequence < 1 || !Array.isArray(summary.parents)) throw new Error('Malformed V5 sync summary.');
   try {
     validateDigest(summary.stateRoot);
     validateDigest(summary.commitDigest);
@@ -231,6 +235,12 @@ function expectedRequestId(request: KnowledgeSyncRequestV1): Digest {
     version: 1,
   } as unknown as CborValue));
 }
-function validateWindow(issuedAt: number, expiresAt: number): void { if (!Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt) || issuedAt >= expiresAt) throw new Error('Invalid V5 sync message window.'); }
-function validateMessageTime(issuedAt: number, expiresAt: number, now: number): void { if (!Number.isSafeInteger(now) || issuedAt > now || now >= expiresAt) throw new Error('V5 sync message is outside its validity window.'); }
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+function isNonNegativeSafeInt(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0); }
+function validateWindow(issuedAt: number, expiresAt: number): void { if (!isNonNegativeSafeInt(issuedAt) || !isNonNegativeSafeInt(expiresAt) || issuedAt >= expiresAt) throw new Error('Invalid V5 sync message window.'); }
+function validateMessageTime(issuedAt: number, expiresAt: number, now: number): void { if (!isNonNegativeSafeInt(now) || issuedAt > now || now >= expiresAt) throw new Error('V5 sync message is outside its validity window.'); }
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
