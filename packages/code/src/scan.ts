@@ -399,6 +399,9 @@ function pythonBlockEnd(
   while (cursor < lines.length) {
     const line = lines[cursor] ?? '';
     if (isPythonBlankOrComment(line)) {
+      // A dedented comment does not close the block, but an indented one
+      // still belongs to it, so keep it in the chunk text.
+      if (line.trim() !== '' && leadingSpaces(line) > indent) last = cursor + 1;
       cursor += 1;
       continue;
     }

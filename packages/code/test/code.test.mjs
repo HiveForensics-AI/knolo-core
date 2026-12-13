@@ -315,6 +315,25 @@ test('python line ranges end at the last line of the block', async () => {
   ]);
 });
 
+test('python blocks keep indented trailing comments', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'tail.py'),
+    [
+      'def finish():',
+      '    return 1',
+      '    # orchidstamp',
+      '',
+      'def after():',
+      '    pass',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const finish = chunks.find((chunk) => chunk.name === 'finish');
+  assert.equal(finish.end, 3);
+  assert.match(finish.text, /orchidstamp/u);
+});
+
 test('a helper nested in a Python method is searchable as a function', async () => {
   const dir = await mkdirTemp();
   await writeFile(
