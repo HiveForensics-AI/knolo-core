@@ -424,12 +424,22 @@ function checkQueryText(
   queryResult: KnowledgeQueryResultV1
 ): void {
   const query = receipt.query;
-  const terms = queryResult.plan.textQuery?.terms;
-  if (typeof query !== 'string' || terms === undefined) return;
+  if (typeof query !== 'string') return;
   const raw = foldQueryText(query);
   const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
-  for (const term of terms) {
-    if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
+  const terms = queryResult.plan.textQuery?.terms;
+  if (terms !== undefined) {
+    for (const term of terms) {
+      if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
+        throw new Error('Receipt bundle query text does not match its plan.');
+      }
+    }
+    return;
+  }
+  const search = queryResult.plan.search;
+  if (typeof search === 'string' && search.length > 0) {
+    const needle = foldQueryText(search);
+    if (!raw.includes(needle) && !unescaped.includes(needle)) {
       throw new Error('Receipt bundle query text does not match its plan.');
     }
   }
