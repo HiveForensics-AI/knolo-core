@@ -166,6 +166,91 @@ for (const cancellation of ['pending', 'rejecting']) {
   });
 }
 
+for (const phase of [
+  'no-body-progress',
+  'partial-diagnostic',
+  'long-diagnostic',
+]) {
+  test(`artifact error response ${phase} reports HTTP status without waiting for EOF`, async () => {
+    const { downloadBlobToTemp } =
+      await import('../bin/registry/artifacts.mjs');
+    const tempDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-artifact-http-error-')
+    );
+    let controller;
+    let cancelled = false;
+    const body = new ReadableStream({
+      start(value) {
+        controller = value;
+        if (phase !== 'no-body-progress') {
+          value.enqueue(
+            new TextEncoder().encode(
+              phase === 'long-diagnostic'
+                ? 'retry later '.repeat(800)
+                : 'retry\n later'
+            )
+          );
+        }
+      },
+      cancel() {
+        cancelled = true;
+        // Cancellation itself must not delay the known HTTP failure.
+        if (phase === 'partial-diagnostic') return new Promise(() => {});
+        if (phase === 'long-diagnostic')
+          return Promise.reject(new Error('cancel failed'));
+      },
+    });
+    const operation = downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir,
+      fetchImpl: async () => new Response(body, { status: 503 }),
+    }).then(
+      () => ({ resolved: true }),
+      (error) => ({ error })
+    );
+    let timer;
+    try {
+      const result = await Promise.race([
+        operation,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve({ timedOut: true }), 2500);
+        }),
+      ]);
+      assert.equal(
+        result.timedOut,
+        undefined,
+        'HTTP failure waited for an unfinished error body'
+      );
+      assert.match(
+        result.error?.message ?? 'no failure',
+        /Artifact download failed with HTTP 503/
+      );
+      if (phase !== 'no-body-progress')
+        assert.match(result.error.message, /retry later/);
+      assert.ok(result.error.message.length <= 285, 'diagnostic remains short');
+      assert.equal(cancelled, true);
+      assert.deepEqual(readdirSync(tempDir), []);
+    } finally {
+      clearTimeout(timer);
+      try {
+        controller.close();
+      } catch {}
+      await operation;
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('artifact error response keeps a completed short diagnostic', async () => {
+  const { downloadBlobToTemp } = await import('../bin/registry/artifacts.mjs');
+  await assert.rejects(
+    downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir: tmpdir(),
+      fetchImpl: async () => new Response('retry\n later', { status: 503 }),
+    }),
+    /Artifact download failed with HTTP 503: retry later/
+  );
+});
+
 const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );
