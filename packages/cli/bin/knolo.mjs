@@ -304,13 +304,14 @@ ${describeRegistryListPages('packs')}
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file> | --check <answer.json>]
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 The bundle carries the pack pin, the principal, and the policy JSON. The image stores only the policy root.
 Verify checks the bundle against a local image file or a knolo.lock.json cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds. The object names the bundle file hash and the pack pin. It does not cover an answer sentence.
+--check compares a saved citation with that object before printing. It writes no files.
 A publisher/slug@version argument is not downloaded. Receipt verify does not contact a registry.
 The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven. SATISFIED means evidence requirements were met. This object does not decide a claim.
