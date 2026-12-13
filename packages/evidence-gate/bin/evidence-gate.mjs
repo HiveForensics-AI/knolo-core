@@ -33,7 +33,10 @@ function parseArgs(args) {
       arg === '--out'
     ) {
       const value = args[++i];
-      if (!value) throw new Error(`${arg} requires a value.`);
+      // A following option is not a value: `--out --result` must not write
+      // the result to a file named "--result".
+      if (!value || value.startsWith('--'))
+        throw new Error(`${arg} requires a value.`);
       flags[arg.slice(2)] = value;
     } else if (arg.startsWith('--')) {
       throw new Error(`Unknown option: ${arg}`);
