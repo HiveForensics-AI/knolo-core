@@ -378,10 +378,15 @@ def _compare_scalars(left: Any, right: Any) -> int:
     left_missing, right_missing = not _is_scalar(left), not _is_scalar(right)
     if left_missing or right_missing:
         return 0 if left_missing == right_missing else (1 if left_missing else -1)
-    # EQL sorts booleans and integers separately, even though True == 1 in Python.
-    if left == right and isinstance(left, bool) == isinstance(right, bool):
+    # The TypeScript reader decodes CBOR integers as bigint, which sorts
+    # before the other scalar types. Python bool is a subclass of int.
+    left_integer = isinstance(left, int) and not isinstance(left, bool)
+    right_integer = isinstance(right, int) and not isinstance(right, bool)
+    if left_integer != right_integer:
+        return -1 if left_integer else 1
+    if left == right:
         return 0
-    if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool):
+    if left_integer:
         return -1 if left < right else 1
     if isinstance(left, str) and isinstance(right, str):
         return _compare_utf8(_normalize_query_text(left), _normalize_query_text(right))

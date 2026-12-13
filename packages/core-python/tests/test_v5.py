@@ -139,8 +139,8 @@ def test_v5_query_rejects_invalid_bounds(image_bytes: bytes):
 @pytest.mark.parametrize(
     ("direction", "ranks", "expected"),
     [
-        ("ASC", [1, True, 0, False], [False, True, 0, 1]),
-        ("DESC", [False, 0, True, 1], [1, 0, True, False]),
+        ("ASC", [False, 0, True, 1, None, "a"], [0, 1, False, True, None, "a"]),
+        ("DESC", [None, "a", 1, True, 0, False], ["a", None, True, False, 1, 0]),
     ],
 )
 def test_v5_eql_order_by_distinguishes_booleans_from_integers(image_bytes, direction, ranks, expected):
