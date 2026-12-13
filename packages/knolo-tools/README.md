@@ -10,9 +10,8 @@ Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
-`readAuthorizedMount` returns the mounted image after the caller is allowed,
-the mount principal may query `chunk` objects, and the mount principal may
-read every object kind present in the mounted image. Deny wins, then allow,
+`readAuthorizedMount` returns the mounted image after the caller is allowed
+and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends
 `knolo-mcp-evidence-receipt-v1` in the same audit directory. Those receipt
 ids use the `er_` prefix. Query receipts stay `openclaw-knolo-query-v1` and
@@ -23,8 +22,10 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
-term. Unquoted stopwords and terms shorter than 3 characters are dropped. A
-query that drops every term matches nothing. Each kept term must appear as a
+term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
+searches for `ledger`, while `node.js` and `c++` stay whole. Unquoted
+stopwords and terms shorter than 3 characters are dropped. A query that drops
+every term matches nothing. Each kept term must appear as a
 whole word. The stored plan uses `rank: relevance`. If every term misses and
 at least one term hits, the stored mode is `partial`, so verify replays that
 mode instead of choosing again. `match` on the result and the receipt is
