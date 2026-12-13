@@ -129,7 +129,11 @@ test('tokenizer and token-count constants in code samples are not secrets', () =
     'REFRESH_TOKEN=abc123def456',
     'TOKEN=abc123def456',
   ]) {
-    assert.deepEqual(matchKnowledgePublishSecretsV5(sample), ['env-secret'], sample);
+    assert.deepEqual(
+      matchKnowledgePublishSecretsV5(sample),
+      ['env-secret'],
+      sample
+    );
   }
 });
 
@@ -542,4 +546,35 @@ test('control separators inside chunk text do not hide line-anchored secrets', (
     true
   );
   assert.equal(JSON.stringify(report).includes(secret), false);
+});
+
+test('V5 publish check still flags an env secret whose value starts with a NUL byte', () => {
+  const secretValue = ['sk', 'live', 'abc1234567890'].join('_');
+  const image = createKnowledgeImageV5({
+    actor: 'publish-check-test',
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: encoder.encode(JSON.stringify({ license: 'Apache-2.0' })),
+        meta: { license: 'Apache-2.0' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          `source: notes/env.md\n\nAPI_KEY=\u0000${secretValue}\n`
+        ),
+        meta: { path: 'notes/env.md', scope: 'skills' },
+      },
+    ],
+  });
+  const report = checkKnowledgePublishV5(image.bytes);
+  assert.equal(report.ok, false);
+  assert.equal(
+    report.findings.some(
+      (finding) =>
+        finding.code === 'secret' && finding.detail === 'matched env-secret'
+    ),
+    true
+  );
+  assert.equal(JSON.stringify(report).includes(secretValue), false);
 });

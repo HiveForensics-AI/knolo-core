@@ -274,8 +274,17 @@ function stringField(
 }
 
 function matchSecretsWithControlSeparators(text: string): string[] {
-  // Preserve line-anchored rules on either side of control separators.
-  return matchKnowledgePublishSecretsV5(text.replace(TEXT_CONTROLS, '\n'));
+  // Scan raw text and control-normalized text so neither leading nor inline
+  // control characters (such as a NUL before or inside an assignment) hide a rule.
+  const rawMatches = matchKnowledgePublishSecretsV5(text);
+  if (!TEXT_CONTROLS.test(text)) return rawMatches;
+  const matches = new Set(rawMatches);
+  for (const ruleId of matchKnowledgePublishSecretsV5(
+    text.replace(TEXT_CONTROLS, '\n')
+  )) {
+    matches.add(ruleId);
+  }
+  return [...matches];
 }
 
 function safeReportValue(value: string | undefined): string | undefined {
