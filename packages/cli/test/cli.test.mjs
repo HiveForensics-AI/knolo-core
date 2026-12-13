@@ -268,9 +268,31 @@ function shellQuote(value) {
 }
 
 // The suite builds POSIX shell command lines. Git for Windows ships bash on
-// PATH, but there is no /bin/bash there, so resolve the name instead of the
-// absolute Unix path on win32.
-const posixShell = process.platform === 'win32' ? 'bash' : '/bin/bash';
+// PATH, but there is no /bin/bash there, and System32\bash.exe is the WSL
+// launcher rather than Git Bash, so prefer a non-System32 bash.exe on win32.
+function resolvePosixShell() {
+  if (process.platform !== 'win32') return '/bin/bash';
+  const candidates = [
+    ...String(process.env.PATH || '')
+      .split(path.delimiter)
+      .filter(Boolean)
+      .map((dir) => path.join(dir, 'bash.exe')),
+    'C:\\Program Files\\Git\\bin\\bash.exe',
+    'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+  ];
+  for (const candidate of candidates) {
+    if (
+      candidate.toLowerCase().endsWith('\\system32\\bash.exe') ||
+      !existsSync(candidate)
+    ) {
+      continue;
+    }
+    return candidate;
+  }
+  return 'bash';
+}
+
+const posixShell = resolvePosixShell();
 
 function runShellCommand(command, { cwd, env = {} } = {}) {
   const captureDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-shell-'));
@@ -321,16 +343,35 @@ function runCli(args, cwd, env = {}) {
 }
 
 function npmPack(workdir, destination) {
-  const out = runShellCommand(
-    `npm pack --json --pack-destination ${shellQuote(destination)}`,
-    {
-      cwd: workdir,
-      env: {
-        ...process.env,
-        npm_config_cache: path.join(destination, '.npm-cache'),
-      },
-    }
-  ).stdout;
+  const proc =
+    process.platform === 'win32'
+      ? spawnSync(
+          process.env.ComSpec || 'cmd.exe',
+          ['/d', '/s', '/c', `"npm pack --json --pack-destination "${destination}""`],
+          {
+            cwd: workdir,
+            env: {
+              ...process.env,
+              npm_config_cache: path.join(destination, '.npm-cache'),
+            },
+            windowsVerbatimArguments: true,
+            encoding: 'utf8',
+          }
+        )
+      : spawnSync('npm', ['pack', '--json', '--pack-destination', destination], {
+          cwd: workdir,
+          env: {
+            ...process.env,
+            npm_config_cache: path.join(destination, '.npm-cache'),
+          },
+          encoding: 'utf8',
+        });
+  if (proc.status !== 0) {
+    throw new Error(
+      (proc.stderr || proc.stdout || proc.error?.message || 'npm pack failed').trim()
+    );
+  }
+  const out = proc.stdout;
   // npm 12 keys pack results by package name; earlier releases emit an array.
   const parsed = JSON.parse(out);
   const results = Array.isArray(parsed) ? parsed : Object.values(parsed);
@@ -385,7 +426,7 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
     cwd: packDir,
   })
     .stdout.trim()
-    .split('\n')
+    .split(/\r?\n/)
     .filter(Boolean);
 
   assert.ok(entries.includes('package/bin/knolo.mjs'));

@@ -35,9 +35,22 @@ function tempDir() {
 // absolute bash path instead of relying on PATH.
 function bashPath() {
   if (process.platform !== 'win32') return 'bash';
-  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
-    const candidate = path.join(dir, 'bash.exe');
-    if (existsSync(candidate)) return candidate;
+  const candidates = [
+    ...String(process.env.PATH || '')
+      .split(path.delimiter)
+      .filter(Boolean)
+      .map((dir) => path.join(dir, 'bash.exe')),
+    'C:\\Program Files\\Git\\bin\\bash.exe',
+    'C:\\Program Files\\Git\\usr\\bin\\bash.exe',
+  ];
+  for (const candidate of candidates) {
+    if (
+      candidate.toLowerCase().endsWith('\\system32\\bash.exe') ||
+      !existsSync(candidate)
+    ) {
+      continue;
+    }
+    return candidate;
   }
   return 'bash';
 }
