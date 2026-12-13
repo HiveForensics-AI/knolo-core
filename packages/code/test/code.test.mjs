@@ -315,6 +315,104 @@ test('python line ranges end at the last line of the block', async () => {
   ]);
 });
 
+test('a helper nested in a Python method is searchable as a function', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'orders.py'),
+    [
+      'class Orders:',
+      '    def collect(self):',
+      '        async def lookup():',
+      '            return "orchidstamp"',
+      '        return lookup',
+      '    def close(self):',
+      '        pass',
+    ].join('\n')
+  );
+  await code.buildCodeImage(dir);
+  const search = (type) =>
+    code.codeImageQuery({ root: dir, query: 'orchidstamp', type });
+  const functions = await search('function');
+  assert.equal(functions.ok, true);
+  assert.deepEqual(
+    functions.chunks.map((chunk) => chunk.id),
+    ['chunk/orders.py#L3-L4/function/lookup']
+  );
+  assert.equal(functions.receipt.verified, true);
+  const methods = await search('method');
+  assert.equal(methods.ok, true);
+  assert.deepEqual(
+    methods.chunks.map((chunk) => chunk.name),
+    ['collect']
+  );
+});
+
+test('nested Python classes restore the enclosing function and class scopes', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'factory.py'),
+    [
+      'class Factory:',
+      '    def make(self):',
+      '        class Product:',
+      '            def price(self):',
+      '                return 1',
+      '        def create():',
+      '            return Product()',
+      '        return create',
+      '    def reset(self):',
+      '        pass',
+      'if enabled:',
+      '    def fallback():',
+      '        pass',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind === 'method')
+      .map((chunk) => chunk.name),
+    ['make', 'price', 'reset']
+  );
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind === 'function')
+      .map((chunk) => chunk.name),
+    ['create', 'fallback']
+  );
+});
+
+test('Python comments do not close scopes or truncate block ranges', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'box.py'),
+    [
+      'class Box:',
+      '    def open(self):',
+      '    # Still inside open',
+      '        def read():',
+      '            return 1',
+      '# Still inside Box.open',
+      '        return read()',
+      '    def close(self):',
+      '        pass',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind !== 'structure')
+      .map((chunk) => chunk.id)
+      .sort(),
+    [
+      'chunk/box.py#L1-L9/class/Box',
+      'chunk/box.py#L2-L7/method/open',
+      'chunk/box.py#L4-L5/function/read',
+      'chunk/box.py#L8-L9/method/close',
+    ]
+  );
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

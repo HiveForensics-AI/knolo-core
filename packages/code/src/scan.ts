@@ -321,23 +321,26 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
   );
 }
 
+function isPythonBlankOrComment(line: string): boolean {
+  return /^\s*(?:#|$)/u.test(line);
+}
+
 function scanPython(filePath: string, text: string): CodeChunk[] {
   const lines = text.split(/\r?\n/u);
   const chunks: CodeChunk[] = [];
-  const classIndents: number[] = [];
+  const scopes: Array<{ indent: number; kind: CodeKind }> = [];
   let index = 0;
   while (index < lines.length) {
     const line = lines[index] ?? '';
-    if (line.trim() === '') {
+    if (isPythonBlankOrComment(line)) {
       index += 1;
       continue;
     }
     const indent = leadingSpaces(line);
-    while (
-      classIndents.length > 0 &&
-      indent <= (classIndents[classIndents.length - 1] ?? -1)
-    ) {
-      classIndents.pop();
+    // Only the nearest enclosing definition determines whether a def is a
+    // method. A helper inside a method belongs to the function scope.
+    while (scopes.length && indent <= scopes[scopes.length - 1].indent) {
+      scopes.pop();
     }
     const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
     const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);
@@ -362,7 +365,7 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     const name = sanitizeName(found[2] ?? 'anon');
     const kind: CodeKind = classMatched
       ? 'class'
-      : classIndents.length > 0
+      : scopes.at(-1)?.kind === 'class'
         ? 'method'
         : 'function';
     const body = lines.slice(start, end).join('\n').trim();
@@ -380,7 +383,7 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       text: body,
       signature,
     });
-    if (classMatched) classIndents.push(indent);
+    scopes.push({ indent, kind });
     index += 1;
   }
   return chunks;
@@ -395,7 +398,7 @@ function pythonBlockEnd(
   let last = header + 1;
   while (cursor < lines.length) {
     const line = lines[cursor] ?? '';
-    if (line.trim() === '') {
+    if (isPythonBlankOrComment(line)) {
       cursor += 1;
       continue;
     }
