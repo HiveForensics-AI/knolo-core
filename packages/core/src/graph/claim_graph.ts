@@ -1,6 +1,5 @@
 import { normalize, tokenize } from '../tokenize.js';
 import type { Pack } from '../pack.runtime.js';
-function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 export type ClaimNode = {
   id: string;
@@ -55,29 +54,58 @@ export function canonicalEvidence(evidence?: number[]): number[] {
   );
 }
 
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function setOwnProperty<T>(
+  target: Record<string, T>,
+  key: string,
+  value: T
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function pushOwnList(
+  target: Record<string, string[]>,
+  key: string,
+  value: string
+): void {
+  if (Object.prototype.hasOwnProperty.call(target, key)) {
+    target[key].push(value);
+    return;
+  }
+  setOwnProperty(target, key, [value]);
+}
+
 export function buildGraphIndex(graph: ClaimGraph): ClaimGraph['index'] {
   const labelToId: Record<string, string> = {};
   const out: Record<string, string[]> = {};
   const inbound: Record<string, string[]> = {};
 
   for (const node of graph.nodes) {
-    labelToId[normalizeClaimLabel(node.label)] = node.id;
+    setOwnProperty(labelToId, normalizeClaimLabel(node.label), node.id);
   }
   for (const edge of graph.edges) {
-    (out[edge.from] ||= []).push(edge.id);
-    (inbound[edge.to] ||= []).push(edge.id);
+    pushOwnList(out, edge.from, edge.id);
+    pushOwnList(inbound, edge.to, edge.id);
   }
-  for (const key of Object.keys(out)) out[key].sort();
-  for (const key of Object.keys(inbound)) inbound[key].sort();
+  for (const key of Object.keys(out)) out[key].sort(compareCodeUnits);
+  for (const key of Object.keys(inbound)) inbound[key].sort(compareCodeUnits);
 
   return { labelToId, out, in: inbound };
 }
 
 export function finalizeGraph(graph: ClaimGraph): ClaimGraph {
-  const nodes = [...graph.nodes].sort((a, b) => cmpStr(a.id, b.id));
+  const nodes = [...graph.nodes].sort((a, b) => compareCodeUnits(a.id, b.id));
   const edges = [...graph.edges]
     .map((e) => ({ ...e, evidence: canonicalEvidence(e.evidence) }))
-    .sort((a, b) => cmpStr(a.id, b.id));
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
   const out: ClaimGraph = { version: 1, nodes, edges };
   out.index = buildGraphIndex(out);
   return out;

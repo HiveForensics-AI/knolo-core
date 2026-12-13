@@ -7,6 +7,10 @@ export type GraphQueryExpandOptions = {
   predicates?: string[];
 };
 
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function expandQueryWithGraph(
   pack: Pack,
   queryString: string,
@@ -22,12 +26,14 @@ export function expandQueryWithGraph(
 
   const qSet = new Set(qTokens);
   const candidateNodeIds = new Set<string>();
-  const labelEntries = Object.entries(graph.index?.labelToId ?? {}).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const labelEntries = Object.entries(graph.index?.labelToId ?? {}).sort((a, b) =>
+    compareCodeUnits(a[0], b[0])
+  );
 
   for (const [labelNorm, nodeId] of labelEntries) {
     if (qSet.has(labelNorm)) candidateNodeIds.add(nodeId);
   }
-  for (const token of qTokens.sort()) {
+  for (const token of [...qTokens].sort(compareCodeUnits)) {
     for (const [labelNorm, nodeId] of labelEntries) {
       if (labelNorm.startsWith(token)) candidateNodeIds.add(nodeId);
       if (candidateNodeIds.size >= maxExtraTerms * 4) break;
@@ -39,9 +45,14 @@ export function expandQueryWithGraph(
   const outIdx = graph.index?.out ?? {};
   const extraTerms = new Set<string>();
 
-  const sortedNodeIds = [...candidateNodeIds].sort();
+  const sortedNodeIds = [...candidateNodeIds].sort(compareCodeUnits);
   for (const nodeId of sortedNodeIds) {
-    const edgeIds = [...(outIdx[nodeId] ?? [])].sort();
+    const rawEdgeIds = Object.prototype.hasOwnProperty.call(outIdx, nodeId)
+      ? outIdx[nodeId]
+      : undefined;
+    const edgeIds = Array.isArray(rawEdgeIds)
+      ? [...rawEdgeIds].sort(compareCodeUnits)
+      : [];
     for (const edgeId of edgeIds) {
       const edge = edgeById.get(edgeId);
       if (!edge || !predicates.has(normalize(edge.p))) continue;
@@ -57,5 +68,5 @@ export function expandQueryWithGraph(
   }
 
   if (extraTerms.size === 0) return queryString;
-  return `${queryString} ${[...extraTerms].sort().join(' ')}`.trim();
+  return `${queryString} ${[...extraTerms].sort(compareCodeUnits).join(' ')}`.trim();
 }
