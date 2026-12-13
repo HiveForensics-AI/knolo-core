@@ -7,7 +7,13 @@ const PACK_PATH = path.resolve(process.cwd(), 'dist/knowledge.knolo');
 
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
-  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  const message =
+    body &&
+    typeof body === 'object' &&
+    !Array.isArray(body) &&
+    typeof body.message === 'string'
+      ? body.message.trim()
+      : '';
 
   if (!message) {
     return Response.json({ error: 'message is required' }, { status: 400 });

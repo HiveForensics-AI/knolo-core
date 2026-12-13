@@ -212,6 +212,17 @@ test('scaffolded chat route answers from a pack on disk', async () => {
     const payload = await response.json();
     assert.ok(payload.hits.length > 0);
     assert.match(payload.hits[0].snippet, /Citations/);
+
+    for (const rawBody of ['null', '[]', '"hello"', '42']) {
+      const bad = await POST(
+        new Request('http://localhost/api/chat', {
+          method: 'POST',
+          body: rawBody,
+        })
+      );
+      assert.equal(bad.status, 400);
+      assert.deepEqual(await bad.json(), { error: 'message is required' });
+    }
   } finally {
     process.chdir(previousCwd);
   }
