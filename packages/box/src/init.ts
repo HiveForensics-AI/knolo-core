@@ -116,14 +116,17 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     request.agentId !== undefined ? checkedAgentId(request.agentId) : undefined;
   const skillRoots = [...workflows.roots, ...managed.roots];
   if (request.hubSkills !== undefined) {
+    const denied = new BoxError(
+      'BOX_CONFIG',
+      `hub skills path ${request.hubSkills} resolves to a denied path.`
+    );
+    // Check before mkdir so a denied path is never created. The check after
+    // mkdir still covers a link that changed in between.
+    const planned = await plannedRealpath(request.hubSkills);
+    if (planned !== undefined && !hubSkillsAllowed(planned)) throw denied;
     await mkdir(request.hubSkills, { recursive: true, mode: 0o700 });
     const real = await realpath(request.hubSkills);
-    if (!hubSkillsAllowed(real)) {
-      throw new BoxError(
-        'BOX_CONFIG',
-        `hub skills path ${request.hubSkills} resolves to a denied path.`
-      );
-    }
+    if (!hubSkillsAllowed(real)) throw denied;
     skillRoots.push(real);
   }
   const config: BoxConfig = {
@@ -353,6 +356,25 @@ function hubSkillsAllowed(real: string): boolean {
     return !isDeniedInitPath(rest);
   }
   return !isDeniedInitPath(real);
+}
+
+// The real path `target` will have once mkdir creates its missing tail: the
+// realpath of the nearest existing ancestor plus the missing names. Returns
+// undefined on any error other than ENOENT and leaves that error to mkdir.
+async function plannedRealpath(target: string): Promise<string | undefined> {
+  let current = path.resolve(target);
+  const missing: string[] = [];
+  for (;;) {
+    try {
+      return path.join(await realpath(current), ...missing);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') return undefined;
+      const parent = path.dirname(current);
+      if (parent === current) return undefined;
+      missing.unshift(path.basename(current));
+      current = parent;
+    }
+  }
 }
 
 function checkedAgentId(value: string): string {
