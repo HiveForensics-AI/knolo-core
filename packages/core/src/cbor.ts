@@ -102,6 +102,9 @@ function encodeLength(
   out: number[]
 ): void {
   const n = BigInt(length);
+  if (n < 0n || n > 0xffffffffffffffffn) {
+    throw new Error('V5 CBOR integer exceeds 64-bit range.');
+  }
   if (n < 24n) {
     out.push((major << 5) | Number(n));
   } else if (n <= 0xffn) {
