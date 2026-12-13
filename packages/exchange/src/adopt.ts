@@ -8,6 +8,10 @@ import {
 } from '@knolo/core';
 import { DurableKnowledgeImageStoreV5 } from '@knolo/core/node';
 import type { ExchangeConfig } from './config.js';
+import {
+  loadExchangeIdentity,
+  verifyExchangeReceiptSignature,
+} from './identity.js';
 import { contentCachePath, knoloHome, receiptPath } from './paths.js';
 
 export type ExchangeAdoptResult = {
@@ -32,12 +36,26 @@ export async function adoptExchangeReceipt(
   const receipt = decodeKnowledgeExchangeReceiptV1(
     new Uint8Array(await readFile(receiptPath(homeDir, input.receiptId)))
   );
+  if (receipt.receiptId !== input.receiptId)
+    throw new Error('V5 exchange receipt id mismatch.');
   if (receipt.role !== 'recipient')
     throw new Error('V5 exchange adopt requires a recipient receipt.');
   if (receipt.decision !== 'accept')
     throw new Error('V5 exchange adopt requires an accepted receipt.');
   if (receipt.verification !== 'verified')
     throw new Error('V5 exchange adopt requires a verified receipt.');
+  if (receipt.recipient !== config.identity.principal)
+    throw new Error('V5 exchange adopt receipt recipient mismatch.');
+  if (!config.policy.receive.senders.includes(receipt.sender))
+    throw new Error('V5 exchange adopt sender is not allowed by policy.');
+  if (receipt.sizeBytes > config.policy.receive.maxBytes)
+    throw new Error('V5 exchange adopt artifact exceeds receive maxBytes.');
+  const identity = await loadExchangeIdentity(config);
+  await verifyExchangeReceiptSignature(
+    receipt,
+    identity.keyring,
+    input.now ?? Date.now()
+  );
   const imageBytes = new Uint8Array(
     await readFile(contentCachePath(homeDir, receipt.sha256))
   );

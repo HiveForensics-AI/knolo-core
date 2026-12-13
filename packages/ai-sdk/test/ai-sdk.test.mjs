@@ -879,3 +879,118 @@ test('kite tools appear only when a mount opts in', async () => {
     await rm(built.root, { recursive: true, force: true });
   }
 });
+
+test('mixed-audience mounts scope KAR graph pinning and KITE tools to caller-visible mounts', async () => {
+  const docs = await kiteDocs();
+  const workspace = await graphFixture();
+  const shared = await fixture({
+    agentId: 'helper',
+    agents: ['owner', 'helper'],
+  });
+  const privateMount = {
+    ...workspace.config.mounts[0],
+    id: 'private-evidence',
+    agents: ['owner'],
+    kite: {},
+  };
+  const sharedPlainMount = {
+    ...shared.config.mounts[0],
+    id: 'shared-skills',
+    agents: ['owner', 'helper'],
+  };
+  const sharedEvidenceMount = {
+    ...workspace.config.mounts[0],
+    id: 'shared-evidence',
+    agents: ['owner', 'helper'],
+    kite: {},
+  };
+
+  try {
+    const helperPlainConfig = {
+      agentId: 'helper',
+      auditDir: path.join(workspace.root, 'audit-helper-plain'),
+      mounts: [sharedPlainMount, privateMount],
+    };
+    const mcpPlain = await connected(helperPlainConfig);
+    const plainTools = await knoloTools(helperPlainConfig);
+    try {
+      const listed = await mcpPlain.client.listTools();
+      assert.deepEqual(
+        Object.keys(plainTools).sort(),
+        listed.tools.map((tool) => tool.name).sort()
+      );
+      assert.deepEqual(Object.keys(plainTools).sort(), readToolNames);
+      const search = await plainTools.knolo_search.execute(
+        { query: 'enterprise refunds' },
+        executeOptions
+      );
+      assert.equal(search.hits.length, 1);
+    } finally {
+      await mcpPlain.client.close();
+    }
+
+    const helperBothConfig = {
+      agentId: 'helper',
+      auditDir: path.join(workspace.root, 'audit-helper-both'),
+      mounts: [sharedEvidenceMount, privateMount],
+    };
+    const mcpBoth = await connected(helperBothConfig);
+    const bothTools = await knoloTools(helperBothConfig);
+    try {
+      assert.equal(typeof bothTools.knolo_kar_evaluate, 'object');
+      assert.equal(typeof bothTools.knolo_kite_evaluate, 'object');
+      const allowed = await bothTools.knolo_kar_evaluate.execute(
+        {
+          mountId: 'shared-evidence',
+          proposition: workspace.proposition,
+          plan: workspace.plan,
+        },
+        executeOptions
+      );
+      assert.equal(allowed.status, 'SATISFIED');
+
+      const deniedKar = await call(mcpBoth.client, 'knolo_kar_evaluate', {
+        mountId: 'private-evidence',
+        proposition: workspace.proposition,
+        plan: workspace.plan,
+      });
+      await assertThrowsSame(
+        () =>
+          bothTools.knolo_kar_evaluate.execute(
+            {
+              mountId: 'private-evidence',
+              proposition: workspace.proposition,
+              plan: workspace.plan,
+            },
+            executeOptions
+          ),
+        deniedKar
+      );
+      assert.match(textOf(deniedKar), /^ACCESS_DENIED: /);
+
+      const deniedKite = await call(mcpBoth.client, 'knolo_kite_evaluate', {
+        mountId: 'private-evidence',
+        contract: docs.contract,
+        rules: docs.rules,
+      });
+      await assertThrowsSame(
+        () =>
+          bothTools.knolo_kite_evaluate.execute(
+            {
+              mountId: 'private-evidence',
+              contract: docs.contract,
+              rules: docs.rules,
+            },
+            executeOptions
+          ),
+        deniedKite
+      );
+      assert.match(textOf(deniedKite), /^ACCESS_DENIED: /);
+    } finally {
+      await mcpBoth.client.close();
+    }
+  } finally {
+    await rm(workspace.root, { recursive: true, force: true });
+    await rm(shared.root, { recursive: true, force: true });
+  }
+});

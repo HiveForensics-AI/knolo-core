@@ -10,6 +10,8 @@ const DIGEST_FIELD = 80;
 const FIXED_HEADER = 32 + DIGEST_FIELD * 2;
 const MAX_HEADER = 16 * 1024 * 1024;
 const MAX_SECTION = 512 * 1024 * 1024;
+const REQUIRED_SECTIONS = ['metadata', 'lexicon', 'postings', 'chunks', 'manifest'] as const;
+const KNOWN_SECTIONS = new Set<string>([...REQUIRED_SECTIONS, 'semantic', 'claims']);
 
 type Section = { name: string; schema: number; encoding: 'json' | 'raw'; required: boolean; capabilities: string[]; bytes: Uint8Array };
 type DirectoryEntry = Omit<Section, 'bytes'> & { offset: number; length: number; digest: string };
@@ -76,57 +78,242 @@ export function isPackV4(buf: ArrayBuffer): boolean {
 }
 
 export function inspectPackV4(buf: ArrayBuffer): { format: 4; version: number; flags: number; sections: Array<{ name: string; schema: number; encoding: string; required: boolean; offset: number; length: number; digest: string }>; manifest: PackManifestV4; manifestDigest: string; packDigest: string } {
-  if (!isPackV4(buf)) throw new Error('Not a v4 pack.');
-  const dv = new DataView(buf); const dec = getTextDecoder();
-  const headerLength = dv.getUint32(12, true), manifestLength = dv.getUint32(20, true), directoryLength = dv.getUint32(24, true);
-  const manifest = JSON.parse(dec.decode(new Uint8Array(buf, FIXED_HEADER, manifestLength))) as PackManifestV4;
-  const sections = JSON.parse(dec.decode(new Uint8Array(buf, FIXED_HEADER + manifestLength, directoryLength))) as DirectoryEntry[];
-  return { format: 4, version: dv.getUint16(8, true), flags: dv.getUint16(10, true), sections, manifest, manifestDigest: readAscii(new Uint8Array(buf), 32, DIGEST_FIELD), packDigest: readAscii(new Uint8Array(buf), 32 + DIGEST_FIELD, DIGEST_FIELD) };
+  const container = readVerifiedContainer(buf);
+  return {
+    format: 4,
+    version: container.version,
+    flags: container.flags,
+    sections: container.directory,
+    manifest: container.manifest,
+    manifestDigest: container.manifestDigest,
+    packDigest: container.packDigest,
+  };
 }
 
 export function parsePackV4(buf: ArrayBuffer): Pack {
-  const dv = new DataView(buf); const dec = getTextDecoder();
-  if (dv.getUint16(8, true) !== 4) throw new Error('Unsupported pack format version.');
-  const headerLength = dv.getUint32(12, true), sectionCount = dv.getUint32(16, true), manifestLength = dv.getUint32(20, true), directoryLength = dv.getUint32(24, true);
-  if (headerLength < FIXED_HEADER || headerLength > MAX_HEADER || sectionCount < 1 || sectionCount > 1024 || manifestLength > headerLength || directoryLength > headerLength) throw new Error('Invalid v4 pack header.');
-  const manifestStart = FIXED_HEADER, dirStart = manifestStart + manifestLength;
-  if (dirStart + directoryLength !== headerLength || headerLength > buf.byteLength) throw new Error('Invalid v4 pack header length.');
-  const manifestDigest = readAscii(new Uint8Array(buf), 32, DIGEST_FIELD);
-  if (manifestDigest !== `sha256-${sha256Hex(new Uint8Array(buf, manifestStart, manifestLength))}`) throw new Error('v4 manifest digest mismatch.');
-  let manifest: PackManifestV4; let directory: DirectoryEntry[];
-  try { manifest = JSON.parse(dec.decode(new Uint8Array(buf, manifestStart, manifestLength))); directory = JSON.parse(dec.decode(new Uint8Array(buf, dirStart, directoryLength))); } catch { throw new Error('Invalid v4 pack manifest or section directory.'); }
-  if (manifest.version !== 4 || !Array.isArray(directory) || directory.length !== sectionCount) throw new Error('Invalid v4 pack manifest or section directory.');
-  const sections = new Map<string, Uint8Array>();
-  const ranges: Array<{ start: number; end: number; name: string }> = [];
-  for (const entry of directory) {
-    if (!entry || typeof entry.name !== 'string' || entry.offset < headerLength || entry.length < 0 || entry.length > MAX_SECTION || entry.offset + entry.length > buf.byteLength || sections.has(entry.name)) throw new Error(`Invalid v4 section: ${String(entry?.name ?? '')}.`);
-    const bytes = new Uint8Array(buf, entry.offset, entry.length);
-    ranges.push({ start: entry.offset, end: entry.offset + entry.length, name: entry.name });
-    if (entry.digest !== `sha256-${sha256Hex(bytes)}`) throw new Error(`v4 section digest mismatch: ${entry.name}.`);
-    sections.set(entry.name, bytes);
+  const { sections, manifestDigest, packDigest: storedPackDigest } = readVerifiedContainer(buf);
+  const dec = getTextDecoder();
+  const json = (name: string) => {
+    try {
+      return JSON.parse(dec.decode(sections.get(name)!));
+    } catch {
+      throw new Error(`Invalid v4 ${name} section JSON.`);
+    }
+  };
+  const meta = json('metadata');
+  const entries = json('lexicon');
+  const chunks = json('chunks');
+  if (!isPlainObject(meta) || meta.version !== 4 || !Array.isArray(entries) || !Array.isArray(chunks)) {
+    throw new Error('Invalid v4 required section schema.');
   }
-  ranges.sort((a, b) => a.start - b.start);
-  for (let i = 1; i < ranges.length; i++) if (ranges[i].start < ranges[i - 1].end) throw new Error(`Overlapping v4 sections: ${ranges[i - 1].name} and ${ranges[i].name}.`);
-  const storedPackDigest = readAscii(new Uint8Array(buf), 32 + DIGEST_FIELD, DIGEST_FIELD);
-  const sectionEnd = ranges.reduce((end, range) => Math.max(end, range.end), headerLength);
-  if (storedPackDigest !== `sha256-${sha256Hex(new Uint8Array(buf, headerLength, sectionEnd - headerLength))}`) throw new Error('v4 pack digest mismatch.');
-  for (const required of ['metadata','lexicon','postings','chunks','manifest']) if (!sections.has(required)) throw new Error(`Missing required v4 section: ${required}.`);
-  const json = (name: string) => JSON.parse(dec.decode(sections.get(name)!));
-  const meta = json('metadata'); const entries = json('lexicon'); const chunks = json('chunks');
-  if (!meta || meta.version !== 4 || !Array.isArray(entries) || !Array.isArray(chunks)) throw new Error('Invalid v4 required section schema.');
-  const postingsBytes = sections.get('postings')!; if (postingsBytes.byteLength % 4) throw new Error('Invalid v4 postings section length.');
-  const postings = new Uint32Array(postingsBytes.byteLength / 4); const pdv = new DataView(postingsBytes.buffer, postingsBytes.byteOffset, postingsBytes.byteLength); for (let i=0;i<postings.length;i++) postings[i]=pdv.getUint32(i*4,true);
-  const parsedChunks = chunks as PackChunk[]; const blocks = chunks.map((x: any) => String(x?.text ?? '')); const headings = chunks.map((x: any) => x?.heading ?? null); const docIds = chunks.map((x: any) => x?.docId ?? null); const namespaces = chunks.map((x: any) => x?.namespace ?? null); const blockTokenLens = chunks.map((x: any) => Number(x?.len ?? 0));
-  if (blocks.length !== meta.stats?.blocks || entries.some((x: any) => !Array.isArray(x) || typeof x[0] !== 'string' || !Number.isInteger(x[1]) || x[1] < 1)) throw new Error('Invalid v4 chunk or lexicon schema.');
+  const postingsBytes = sections.get('postings')!;
+  if (postingsBytes.byteLength % 4) throw new Error('Invalid v4 postings section length.');
+  const postings = new Uint32Array(postingsBytes.byteLength / 4);
+  const pdv = new DataView(postingsBytes.buffer, postingsBytes.byteOffset, postingsBytes.byteLength);
+  for (let i = 0; i < postings.length; i++) postings[i] = pdv.getUint32(i * 4, true);
+  if (chunks.some((x: unknown) => !isPlainObject(x) || typeof x.text !== 'string')) {
+    throw new Error('Invalid v4 chunk or lexicon schema.');
+  }
+  const parsedChunks = chunks as PackChunk[];
+  const blocks = parsedChunks.map((x) => x.text);
+  const headings = parsedChunks.map((x) => x.heading ?? null);
+  const docIds = parsedChunks.map((x) => x.docId ?? null);
+  const namespaces = parsedChunks.map((x) => x.namespace ?? null);
+  const blockTokenLens = parsedChunks.map((x) => Number(x.len ?? 0));
+  if (
+    blocks.length !== (meta.stats as { blocks?: unknown } | undefined)?.blocks ||
+    entries.some(
+      (x: unknown) =>
+        !Array.isArray(x) ||
+        x.length !== 2 ||
+        typeof x[0] !== 'string' ||
+        !Number.isSafeInteger(x[1]) ||
+        x[1] < 1
+    )
+  ) {
+    throw new Error('Invalid v4 chunk or lexicon schema.');
+  }
   let semantic: Pack['semantic'];
   if (sections.has('semantic')) {
     const value = json('semantic');
-    if (value?.encoding !== 'int8_l2norm' || !Array.isArray(value.vecs) || !Number.isInteger(value.dims) || value.dims < 1) throw new Error('Invalid v4 semantic section schema.');
-    semantic = { version: 1, modelId: String(value.modelId ?? ''), dims: value.dims, encoding: 'int8_l2norm', perVectorScale: Boolean(value.perVectorScale), vecs: Int8Array.from(value.vecs), scales: Array.isArray(value.scales) ? Uint16Array.from(value.scales) : undefined };
+    if (
+      !isPlainObject(value) ||
+      value.encoding !== 'int8_l2norm' ||
+      !Array.isArray(value.vecs) ||
+      !Number.isSafeInteger(value.dims) ||
+      (value.dims as number) < 1 ||
+      value.vecs.length !== blocks.length * (value.dims as number) ||
+      value.vecs.some((v: unknown) => typeof v !== 'number' || !Number.isInteger(v) || v < -128 || v > 127) ||
+      (value.scales !== undefined &&
+        (!Array.isArray(value.scales) ||
+          value.scales.length !== blocks.length ||
+          value.scales.some((v: unknown) => typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 65535)))
+    ) {
+      throw new Error('Invalid v4 semantic section schema.');
+    }
+    semantic = {
+      version: 1,
+      modelId: String(value.modelId ?? ''),
+      dims: value.dims as number,
+      encoding: 'int8_l2norm',
+      perVectorScale: Boolean(value.perVectorScale),
+      vecs: Int8Array.from(value.vecs as number[]),
+      scales: Array.isArray(value.scales) ? Uint16Array.from(value.scales as number[]) : undefined,
+    };
   }
-  const claimGraph = sections.has('claims') ? (validateClaimGraph(json('claims')) ?? undefined) : undefined;
-  meta.manifestDigest = manifestDigest; meta.packDigest = storedPackDigest;
-  return { meta, lexicon: new Map(entries), postings, blocks, headings, docIds, namespaces, blockTokenLens, chunks: parsedChunks, semantic, claimGraph };
+  let claimGraph: Pack['claimGraph'];
+  if (sections.has('claims')) {
+    const validated = validateClaimGraph(json('claims'));
+    if (!validated) throw new Error('Invalid v4 claims section schema.');
+    claimGraph = validated;
+  }
+  meta.manifestDigest = manifestDigest;
+  meta.packDigest = storedPackDigest;
+  return {
+    meta: meta as Pack['meta'],
+    lexicon: new Map(entries as Array<[string, number]>),
+    postings,
+    blocks,
+    headings,
+    docIds,
+    namespaces,
+    blockTokenLens,
+    chunks: parsedChunks,
+    semantic,
+    claimGraph,
+  };
+}
+
+function readVerifiedContainer(buf: ArrayBuffer): {
+  version: number;
+  flags: number;
+  manifest: PackManifestV4;
+  directory: DirectoryEntry[];
+  sections: Map<string, Uint8Array>;
+  manifestDigest: string;
+  packDigest: string;
+} {
+  if (!isPackV4(buf)) throw new Error('Not a v4 pack.');
+  if (buf.byteLength < FIXED_HEADER) throw new Error('Invalid v4 pack header.');
+  const dv = new DataView(buf);
+  const dec = getTextDecoder();
+  const version = dv.getUint16(8, true);
+  const flags = dv.getUint16(10, true);
+  if (version !== 4) throw new Error('Unsupported pack format version.');
+  const headerLength = dv.getUint32(12, true);
+  const sectionCount = dv.getUint32(16, true);
+  const manifestLength = dv.getUint32(20, true);
+  const directoryLength = dv.getUint32(24, true);
+  if (
+    headerLength < FIXED_HEADER ||
+    headerLength > MAX_HEADER ||
+    sectionCount < 1 ||
+    sectionCount > 1024 ||
+    manifestLength > headerLength ||
+    directoryLength > headerLength
+  ) {
+    throw new Error('Invalid v4 pack header.');
+  }
+  const manifestStart = FIXED_HEADER;
+  const dirStart = manifestStart + manifestLength;
+  if (dirStart + directoryLength !== headerLength || headerLength > buf.byteLength) {
+    throw new Error('Invalid v4 pack header length.');
+  }
+  const raw = new Uint8Array(buf);
+  const headerManifestBytes = new Uint8Array(buf, manifestStart, manifestLength);
+  const manifestDigest = readAscii(raw, 32, DIGEST_FIELD);
+  if (manifestDigest !== `sha256-${sha256Hex(headerManifestBytes)}`) {
+    throw new Error('v4 manifest digest mismatch.');
+  }
+  let manifest: unknown;
+  let directory: unknown;
+  try {
+    manifest = JSON.parse(dec.decode(headerManifestBytes));
+    directory = JSON.parse(dec.decode(new Uint8Array(buf, dirStart, directoryLength)));
+  } catch {
+    throw new Error('Invalid v4 pack manifest or section directory.');
+  }
+  if (
+    !isPlainObject(manifest) ||
+    manifest.version !== 4 ||
+    !Array.isArray(manifest.sources) ||
+    !Array.isArray(directory) ||
+    directory.length !== sectionCount
+  ) {
+    throw new Error('Invalid v4 pack manifest or section directory.');
+  }
+  const sections = new Map<string, Uint8Array>();
+  const ranges: Array<{ start: number; end: number; name: string }> = [];
+  for (const entry of directory) {
+    if (
+      !isPlainObject(entry) ||
+      typeof entry.name !== 'string' ||
+      entry.name.length === 0 ||
+      typeof entry.required !== 'boolean' ||
+      typeof entry.digest !== 'string' ||
+      !Number.isSafeInteger(entry.offset) ||
+      !Number.isSafeInteger(entry.length) ||
+      (entry.offset as number) < headerLength ||
+      (entry.offset as number) > buf.byteLength ||
+      (entry.length as number) < 0 ||
+      (entry.length as number) > MAX_SECTION ||
+      (entry.length as number) > buf.byteLength - (entry.offset as number) ||
+      sections.has(entry.name)
+    ) {
+      throw new Error(`Invalid v4 section: ${String(isPlainObject(entry) ? entry.name ?? '' : '')}.`);
+    }
+    if (entry.required && !KNOWN_SECTIONS.has(entry.name)) {
+      throw new Error(`Unsupported required v4 section: ${entry.name}.`);
+    }
+    const offset = entry.offset as number;
+    const length = entry.length as number;
+    const bytes = new Uint8Array(buf, offset, length);
+    ranges.push({ start: offset, end: offset + length, name: entry.name });
+    if (entry.digest !== `sha256-${sha256Hex(bytes)}`) {
+      throw new Error(`v4 section digest mismatch: ${entry.name}.`);
+    }
+    sections.set(entry.name, bytes);
+  }
+  ranges.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < ranges.length; i++) {
+    if (ranges[i].start < ranges[i - 1].end) {
+      throw new Error(`Overlapping v4 sections: ${ranges[i - 1].name} and ${ranges[i].name}.`);
+    }
+  }
+  const storedPackDigest = readAscii(raw, 32 + DIGEST_FIELD, DIGEST_FIELD);
+  const sectionEnd = ranges.reduce((end, range) => Math.max(end, range.end), headerLength);
+  if (storedPackDigest !== `sha256-${sha256Hex(new Uint8Array(buf, headerLength, sectionEnd - headerLength))}`) {
+    throw new Error('v4 pack digest mismatch.');
+  }
+  for (const required of REQUIRED_SECTIONS) {
+    if (!sections.has(required)) {
+      throw new Error(`Missing required v4 section: ${required}.`);
+    }
+  }
+  if (!bytesEqual(sections.get('manifest')!, headerManifestBytes)) {
+    throw new Error('v4 manifest section mismatch.');
+  }
+  return {
+    version,
+    flags,
+    manifest: manifest as PackManifestV4,
+    directory: directory as DirectoryEntry[],
+    sections,
+    manifestDigest,
+    packDigest: storedPackDigest,
+  };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
 
 function u32Bytes(values: Uint32Array): Uint8Array { const out = new Uint8Array(values.length * 4); const dv = new DataView(out.buffer); for (let i=0;i<values.length;i++) dv.setUint32(i*4, values[i], true); return out; }

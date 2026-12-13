@@ -11,12 +11,19 @@ import { createRebuildRunner } from './rebuild-runner.js';
 import { createImageRefresh, type ImageRefresh } from './refresh.js';
 import { registerKnoloTools } from './tools.js';
 
+function hasCallerKiteMount(config: KnoloMcpConfig): boolean {
+  return config.mounts.some(
+    (mount) => mount.kite !== undefined && mount.agents.includes(config.agentId)
+  );
+}
+
 export function createKnoloMcpServer(options: {
   service: KnoloOpenClawService;
   agentId: string;
   sessionId?: string;
   maxHits: number;
   graphs: ReadonlyMap<string, PinnedKarGraph>;
+  hasKite?: boolean;
   refresh?: ImageRefresh;
   beforeRead?: () => Promise<void>;
 }): McpServer {
@@ -46,6 +53,7 @@ export async function createKnoloMcp(input: unknown): Promise<{
         : { sessionId: config.sessionId }),
       maxHits: config.maxHits,
       graphs,
+      hasKite: hasCallerKiteMount(config),
     }),
   };
 }
@@ -69,7 +77,9 @@ export async function openKnoloMcp(configPath: string): Promise<{
     graphs,
     pluginConfig,
     graphPaths: config.mounts.flatMap((mount) =>
-      mount.kar ? [mount.kar.graphPath] : []
+      mount.kar && mount.agents.includes(config.agentId)
+        ? [mount.kar.graphPath]
+        : []
     ),
   });
   const rebuild = createRebuildRunner();
@@ -97,6 +107,7 @@ export async function openKnoloMcp(configPath: string): Promise<{
         : { sessionId: config.sessionId }),
       maxHits: config.maxHits,
       graphs,
+      hasKite: hasCallerKiteMount(config),
       refresh,
       beforeRead,
     }),

@@ -25,12 +25,21 @@ export function registerKnoloTools(
     sessionId?: string;
     maxHits: number;
     graphs: ReadonlyMap<string, PinnedKarGraph>;
+    hasKite?: boolean;
     refresh?: ImageRefresh;
     beforeRead?: () => Promise<void>;
   }
 ): void {
-  const { service, agentId, sessionId, maxHits, graphs, refresh, beforeRead } =
-    options;
+  const {
+    service,
+    agentId,
+    sessionId,
+    maxHits,
+    graphs,
+    hasKite,
+    refresh,
+    beforeRead,
+  } = options;
   const prepare = async () => {
     if (beforeRead) {
       await beforeRead();
@@ -161,7 +170,7 @@ export function registerKnoloTools(
       refresh,
     });
   }
-  if (service.hasKiteMount()) {
+  if (hasKite ?? service.hasKiteMount()) {
     registerKiteTools(server, {
       service,
       agentId,

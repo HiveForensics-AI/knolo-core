@@ -5,7 +5,11 @@ import {
 } from '@knolo/core';
 import { computeReflexBehaviorRootV1 } from './compiler.js';
 import { validateReflexLogicalGraphV1 } from './graph.js';
-import { type ReflexManifestV1, validateReflexManifestV1 } from './index.js';
+import {
+  REFLEX_SCHEMA_VERSIONS,
+  type ReflexManifestV1,
+  validateReflexManifestV1,
+} from './index.js';
 
 export type ReflexVerificationLimits = {
   maxObjects?: number;
@@ -30,13 +34,24 @@ export function verifyReflexImageV1(
   input: ArrayBufferLike | Uint8Array,
   limits: ReflexVerificationLimits = {}
 ): ReflexVerificationResult {
+  if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
+    throw new Error('Invalid Reflex verification limits.');
+  }
+  const maxObjects = resolveLimit(limits.maxObjects, 10_000, 'maxObjects');
+  const maxAtoms = resolveLimit(limits.maxAtoms, 10_000, 'maxAtoms');
+  const maxBundles = resolveLimit(limits.maxBundles, 2_000, 'maxBundles');
+  const maxProjections = resolveLimit(
+    limits.maxProjections,
+    10_000,
+    'maxProjections'
+  );
+  const maxObjectBytes = resolveLimit(
+    limits.maxObjectBytes,
+    1_048_576,
+    'maxObjectBytes'
+  );
   const reader = openKnowledgeImageV5(input);
   const image = reader.materialize();
-  const maxObjects = limits.maxObjects ?? 10_000;
-  const maxAtoms = limits.maxAtoms ?? 10_000;
-  const maxBundles = limits.maxBundles ?? 2_000;
-  const maxProjections = limits.maxProjections ?? 10_000;
-  const maxObjectBytes = limits.maxObjectBytes ?? 1_048_576;
   if (image.objects.length > maxObjects)
     throw new Error('Reflex object limit exceeded.');
   if (image.objects.some((object) => object.bytes.length > maxObjectBytes)) {
@@ -48,10 +63,20 @@ export function verifyReflexImageV1(
   );
   if (manifests.length !== 1)
     throw new Error('Reflex image must contain exactly one manifest.');
-  const manifestValue = decodeCanonicalCbor(manifests[0].bytes);
+  const manifestObject = manifests[0];
+  if (manifestObject.kind !== 'metadata')
+    throw new Error('Reflex manifest object has an invalid kind.');
+  if (
+    manifestObject.meta.reflex_schema !== undefined &&
+    manifestObject.meta.reflex_schema !== REFLEX_SCHEMA_VERSIONS.manifest
+  ) {
+    throw new Error('Reflex manifest schema metadata mismatch.');
+  }
+  const manifestValue = decodeCanonicalCbor(manifestObject.bytes);
   validateReflexManifestV1(manifestValue);
   validateReferences(
     manifestValue,
+    manifestObject.id,
     objectIds,
     maxAtoms,
     maxBundles,
@@ -62,21 +87,8 @@ export function verifyReflexImageV1(
     throw new Error('Reflex behavior root mismatch.');
   }
   validateObjectRoles(manifestValue, image.objects);
+  validateDeclaredReflexObjects(manifestValue, image.objects);
   validateReflexLogicalGraphV1(manifestValue, image.objects);
-  for (const projectionId of manifestValue.projectionIds) {
-    const projection = image.objects.find(
-      (object) => object.id === projectionId
-    );
-    if (
-      projection?.kind !== 'chunk' ||
-      typeof projection.meta.reflex_atom !== 'string'
-    ) {
-      throw new Error('Reflex projection mapping is invalid.');
-    }
-    if (!manifestValue.atomIds.includes(projection.meta.reflex_atom)) {
-      throw new Error('Reflex projection references an unknown atom.');
-    }
-  }
   return {
     valid: true,
     stateRoot: image.stateRoot,
@@ -87,6 +99,16 @@ export function verifyReflexImageV1(
     bundles: manifestValue.bundleIds.length,
     projections: manifestValue.projectionIds.length,
   };
+}
+
+function resolveLimit(value: unknown, fallback: number, name: string): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(
+      `Reflex verification limit ${name} must be a non-negative safe integer.`
+    );
+  }
+  return value;
 }
 
 function validateObjectRoles(
@@ -118,8 +140,34 @@ function validateObjectRoles(
   }
 }
 
+function validateDeclaredReflexObjects(
+  manifest: ReflexManifestV1,
+  objects: KnowledgeObjectV1[]
+): void {
+  const atomIds = new Set(manifest.atomIds);
+  const bundleIds = new Set(manifest.bundleIds);
+  const projectionIds = new Set(manifest.projectionIds);
+  const sourceIds = new Set(manifest.sourceIds);
+  for (const object of objects) {
+    const role = object.meta.reflex_role;
+    if (role === 'atom' && !atomIds.has(object.id)) {
+      throw new Error('Reflex image contains an undeclared atom object.');
+    }
+    if (role === 'bundle' && !bundleIds.has(object.id)) {
+      throw new Error('Reflex image contains an undeclared bundle object.');
+    }
+    if (role === 'projection' && !projectionIds.has(object.id)) {
+      throw new Error('Reflex image contains an undeclared projection object.');
+    }
+    if (role === 'evidence' && !sourceIds.has(object.id)) {
+      throw new Error('Reflex image contains an undeclared evidence object.');
+    }
+  }
+}
+
 function validateReferences(
   manifest: ReflexManifestV1,
+  manifestId: string,
   objectIds: Set<string>,
   maxAtoms: number,
   maxBundles: number,
@@ -141,5 +189,14 @@ function validateReferences(
   ];
   if (allReferences.some((id) => !objectIds.has(id))) {
     throw new Error('Reflex manifest contains a dangling object reference.');
+  }
+  const seen = new Set<string>([manifestId]);
+  for (const id of allReferences) {
+    if (seen.has(id)) {
+      throw new Error(
+        'Reflex manifest contains overlapping object references.'
+      );
+    }
+    seen.add(id);
   }
 }

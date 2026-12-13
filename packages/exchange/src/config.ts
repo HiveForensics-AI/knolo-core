@@ -28,7 +28,9 @@ const PRINCIPAL = /^[\x21-\x7e]{1,256}$/;
 
 export function loadExchangeConfig(configPath: string): ExchangeConfig {
   const absolute = path.resolve(configPath);
-  const raw = JSON.parse(readFileSync(absolute, 'utf8')) as unknown;
+  const raw = JSON.parse(
+    readFileSync(absolute, 'utf8').replace(/^\uFEFF/, '')
+  ) as unknown;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('V5 exchange config must be a JSON object.');
   }
@@ -67,6 +69,9 @@ export function loadExchangeConfig(configPath: string): ExchangeConfig {
     receive.namespaces,
     'policy.receive.namespaces'
   );
+  if (namespaces.some((namespace) => !namespace.trim())) {
+    throw new Error('V5 exchange policy namespaces are malformed.');
+  }
   const maxBytes = asPositive(receive.maxBytes, 'policy.receive.maxBytes');
   const peers = parsePeers(record.peers);
   return {
@@ -105,14 +110,16 @@ export function peerByName(
   config: ExchangeConfig,
   name: string
 ): { principal: string; keyId: string; url: string } {
-  const peer = config.peers[name];
-  if (!peer) throw new Error(`V5 exchange peer was not configured: ${name}.`);
+  if (!Object.prototype.hasOwnProperty.call(config.peers, name)) {
+    throw new Error(`V5 exchange peer was not configured: ${name}.`);
+  }
+  const peer = config.peers[name]!;
   return peer;
 }
 
 function parsePeers(value: unknown): ExchangeConfig['peers'] {
   const record = asRecord(value, 'peers');
-  const peers: ExchangeConfig['peers'] = {};
+  const peers = Object.create(null) as ExchangeConfig['peers'];
   for (const [name, entry] of Object.entries(record)) {
     if (!PRINCIPAL.test(name))
       throw new Error('V5 exchange peer name is malformed.');
@@ -121,7 +128,7 @@ function parsePeers(value: unknown): ExchangeConfig['peers'] {
     if (principal !== name)
       throw new Error(`V5 exchange peer ${name} must use that principal.`);
     const url = asString(peer.url, `peers.${name}.url`);
-    if (!url.startsWith('https://'))
+    if (!isValidHttpsUrl(url))
       throw new Error(`V5 exchange peer ${name} url must be https.`);
     peers[name] = {
       principal,
@@ -179,4 +186,14 @@ function asPositive(value: unknown, label: string): number {
     throw new Error(`V5 exchange ${label} must be a positive integer.`);
   }
   return value;
+}
+
+function isValidHttpsUrl(value: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === 'https:' && parsed.hostname.length > 0;
 }

@@ -415,7 +415,12 @@ export default {
 - Validates agent registry
 - Generates compact `.knolo` bundle
 
-All builds are deterministic.
+`knolo build` (V4) and `knolo icp build-pack` (V3) sort relative document
+IDs by their UTF-8 bytes with `/` as the path separator. This keeps block
+IDs and the order of tied search hits independent of the build machine's
+locale. Case and Unicode spelling are preserved. Existing packs remain
+readable. A rebuild can change the byte digest if the old locale sorted
+those files differently.
 
 ---
 

@@ -207,8 +207,26 @@ export function candidateObjectIdsForKnowledgeQueryIndexV1(
   };
   if (plan.kind !== null) intersect(index.kindPostings[plan.kind]);
   for (const filter of plan.filters)
-    intersect(index.fieldPostings[indexKey(filter.field, filter.value)]);
+    intersect(filterPostings(index, filter.field, filter.value));
   return candidate ?? new Set(index.objectIds);
+}
+
+function filterPostings(
+  index: KnowledgeQueryIndexV1,
+  field: string,
+  value: unknown
+): Digest[] | undefined {
+  if (
+    (typeof value !== 'number' || !Number.isSafeInteger(value)) &&
+    typeof value !== 'bigint'
+  )
+    return index.fieldPostings[indexKey(field, value)];
+  // Mounted images decode CBOR integers as bigint, while EQL literals parse
+  // as numbers, so an integer can sit under either key.
+  const asNumber = index.fieldPostings[indexKey(field, Number(value))];
+  const asBigint = index.fieldPostings[indexKey(field, BigInt(value))];
+  if (!asNumber || !asBigint) return asNumber ?? asBigint;
+  return [...new Set([...asNumber, ...asBigint])];
 }
 
 function addPosting(

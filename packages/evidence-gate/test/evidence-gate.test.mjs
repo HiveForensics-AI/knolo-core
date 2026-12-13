@@ -188,6 +188,55 @@ test('authority thresholds fail closed for missing and nonnumeric metadata', () 
   ]);
 });
 
+test('temporal metadata bounds fail closed for non-string validFrom and validUntil', () => {
+  const knowledgePolicy = {
+    version: 1,
+    default: 'deny',
+    rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
+  };
+  for (const meta of [
+    { validUntil: 1577836800000 },
+    { validUntil: null },
+    { validUntil: true },
+    { validFrom: 9999999999999 },
+    { validFrom: null },
+  ]) {
+    const image = createKnowledgeImageV5({
+      policy: knowledgePolicy,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: encoder.encode('Refunds are available within 30 days.'),
+          meta,
+        },
+      ],
+    });
+    const result = evaluateEvidenceGateV1({
+      image,
+      policy: {
+        knowledge: knowledgePolicy,
+        asOf: '2026-06-01',
+        onConflict: 'contested',
+        requireEvidenceFor: ['fact'],
+      },
+      principal: 'support-agent',
+      claims: [
+        {
+          id: 'refund-window',
+          text: 'Refunds are available within 30 days.',
+          modality: 'fact',
+          evidence: [ref(image, 0, 'supports')],
+        },
+      ],
+    });
+    assert.equal(result.claims[0].decision, 'unknown');
+    assert.deepEqual(result.claims[0].reasons, [
+      `evidence-not-applicable:${image.objects[0].id}`,
+      'no-applicable-evidence',
+    ]);
+  }
+});
+
 test('zero-length evidence spans are rejected', () => {
   const { image } = fixture();
   assert.throws(
@@ -278,4 +327,37 @@ test('explanation returns verified source text and byte spans', () => {
   assert.equal(explanation.claims[0].evidence[0].text, 'Refunds');
   assert.equal(evidenceSpanTextV1(image.objects[0], 0, 7), 'Refunds');
   assert.equal(DEFAULT_EVIDENCE_GATE_LIMITS_V1.maxClaims, 1000);
+});
+
+test('unparseable or invalid calendar asOf dates are rejected fail-closed', () => {
+  const { image } = fixture();
+  const claims = [
+    {
+      id: 'refund-window',
+      text: 'Refunds are available within 30 days.',
+      modality: 'fact',
+      evidence: [ref(image, 0, 'supports')],
+    },
+  ];
+  for (const badAsOf of [
+    '2026-99-99',
+    '2026-01-01Tnot-a-time',
+    '2026-02-31',
+    '2026-02-29T12:00:00Z',
+  ]) {
+    const req = {
+      ...request(image, claims),
+      policy: { ...request(image, claims).policy, asOf: badAsOf },
+    };
+    assert.throws(
+      () => evaluateEvidenceGateV1(req),
+      /asOf must be an ISO date or date-time/i,
+      `expected rejection for asOf=${badAsOf}`
+    );
+  }
+  const leapReq = {
+    ...request(image, claims),
+    policy: { ...request(image, claims).policy, asOf: '2024-02-29T12:00:00Z' },
+  };
+  assert.equal(evaluateEvidenceGateV1(leapReq).overall, 'supported');
 });

@@ -120,8 +120,11 @@ export const KNOLO_SEARCH_STOPWORDS = [
 ] as const;
 const SEARCH_STOPWORDS = new Set<string>(KNOLO_SEARCH_STOPWORDS);
 const MIN_SEARCH_TERM_LENGTH = 3;
+const SEARCH_LEADING_PUNCTUATION = /^[(\[{'\u2018\u201c]+/u;
+const SEARCH_TRAILING_PUNCTUATION = /[)\]}'\u2019\u201d?!.,;:]+$/u;
 
 export type KnoloSearchMatch = 'all' | 'any' | 'partial' | 'none';
+const SEARCH_MATCHES = new Set<unknown>(['all', 'any', 'partial', 'none']);
 export const KNOLO_MCP_EVIDENCE_RECEIPT_VERSION =
   'knolo-mcp-evidence-receipt-v1';
 
@@ -413,6 +416,12 @@ export class KnoloOpenClawService {
     const receipts: KnoloSearchResult['receipts'] = [];
 
     for (const mount of mounts) {
+      if (!authorizeChunkQuery(mount.policy, mount.config.principal)) {
+        throw new KnoloPluginError(
+          'ACCESS_DENIED',
+          `Knolo policy denies query access to image ${mount.config.id}.`
+        );
+      }
       const started = Date.now();
       let plan = textQueryPlan(query, limit);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
@@ -531,16 +540,25 @@ export class KnoloOpenClawService {
     caller: KnoloCaller
   ): Promise<KnoloGetResult> {
     const mount = this.requireMount(request.imageId, caller);
+    if (!canReadAnyObject(mount.policy, mount.config.principal)) {
+      throw new KnoloPluginError(
+        'ACCESS_DENIED',
+        `Knolo policy denies read access to image ${mount.config.id}.`
+      );
+    }
+    if (
+      typeof request.stateRoot !== 'string' ||
+      !ROOT_PATTERN.test(request.stateRoot)
+    ) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'stateRoot must be a V5 SHA-256 root.'
+      );
+    }
     if (request.stateRoot !== mount.image.stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
         `Image ${request.imageId} is no longer mounted at the requested state root.`
-      );
-    }
-    if (!ROOT_PATTERN.test(request.stateRoot)) {
-      throw new KnoloPluginError(
-        'QUERY_INVALID',
-        'stateRoot must be a V5 SHA-256 root.'
       );
     }
     const result = queryKnowledgeImageV5(
@@ -658,8 +676,10 @@ export class KnoloOpenClawService {
     const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
     let receipt: KnoloQueryReceiptV1;
     try {
+      // Windows editors and PowerShell save UTF-8 with a byte order mark, which
+      // readFile keeps and JSON.parse rejects.
       receipt = JSON.parse(
-        await readFile(receiptPath, 'utf8')
+        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
       ) as KnoloQueryReceiptV1;
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
@@ -722,6 +742,18 @@ export class KnoloOpenClawService {
         );
       }
     }
+    if (!receiptQueryTextMatchesPlan(receipt)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt query text does not match its plan.'
+      );
+    }
+    if (!receiptMatchAgreesWithResult(receipt)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt match does not agree with its result.'
+      );
+    }
     if (
       receipt.durationMs !== undefined &&
       (!Number.isSafeInteger(receipt.durationMs) || receipt.durationMs < 0)
@@ -770,20 +802,28 @@ export class KnoloOpenClawService {
     caller: KnoloCaller
   ): MountSnapshot[] {
     assertCaller(caller);
-    const requested =
-      imageIds === undefined
-        ? this.#config.mounts.map((mount) => mount.id)
-        : imageIds;
-    if (!Array.isArray(requested) || !requested.length) {
+    if (imageIds === undefined) {
+      const visible = this.#config.mounts
+        .filter((mount) => mount.agents.includes(caller.agentId))
+        .map((mount) => this.requireMount(mount.id, caller));
+      if (!visible.length) {
+        throw new KnoloPluginError(
+          'ACCESS_DENIED',
+          `Agent ${caller.agentId} cannot access any mounted image.`
+        );
+      }
+      return visible;
+    }
+    if (!Array.isArray(imageIds) || !imageIds.length) {
       throw new KnoloPluginError(
         'QUERY_INVALID',
         'At least one mounted image is required.'
       );
     }
-    if (new Set(requested).size !== requested.length) {
+    if (new Set(imageIds).size !== imageIds.length) {
       throw new KnoloPluginError('QUERY_INVALID', 'Image IDs must be unique.');
     }
-    return requested.map((id) => this.requireMount(id, caller));
+    return imageIds.map((id) => this.requireMount(id, caller));
   }
 
   private requireMount(imageId: string, caller: KnoloCaller): MountSnapshot {
@@ -1059,6 +1099,7 @@ export class KnoloOpenClawService {
       ...input,
     } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
     const receipt = { ...body, recordDigest: receiptDigest(body) };
+    let temporary: string | undefined;
     try {
       assertCurrent?.();
       await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
@@ -1071,7 +1112,7 @@ export class KnoloOpenClawService {
         assertCurrent
       );
       const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      const temporary = path.join(
+      temporary = path.join(
         this.#config.auditDir,
         `.${receiptId}.${randomUUID()}.tmp`
       );
@@ -1081,11 +1122,14 @@ export class KnoloOpenClawService {
       });
       assertCurrent?.();
       await rename(temporary, target);
+      temporary = undefined;
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
         `Could not persist the Knolo query record: ${safeErrorMessage(error)}`
       );
+    } finally {
+      if (temporary) await unlink(temporary).catch(() => {});
     }
     return receipt;
   }
@@ -1117,6 +1161,7 @@ export class KnoloOpenClawService {
       outcome: input.outcome,
     } satisfies Omit<KnoloEvidenceReceiptV1, 'recordDigest'>;
     const receipt = { ...body, recordDigest: evidenceReceiptDigest(body) };
+    let temporary: string | undefined;
     try {
       assertCurrent?.();
       await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
@@ -1129,7 +1174,7 @@ export class KnoloOpenClawService {
         assertCurrent
       );
       const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      const temporary = path.join(
+      temporary = path.join(
         this.#config.auditDir,
         `.${receiptId}.${randomUUID()}.tmp`
       );
@@ -1137,11 +1182,14 @@ export class KnoloOpenClawService {
       await writeFile(temporary, serialized, { mode: 0o600 });
       assertCurrent?.();
       await rename(temporary, target);
+      temporary = undefined;
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
         `Could not persist the Knolo evidence record: ${safeErrorMessage(error)}`
       );
+    } finally {
+      if (temporary) await unlink(temporary).catch(() => {});
     }
     return receipt;
   }
@@ -1327,8 +1375,10 @@ async function loadMount(
   }
   let policy: KnowledgePolicyV1;
   try {
+    // Windows editors and PowerShell save UTF-8 with a byte order mark, which
+    // readFile keeps and JSON.parse rejects.
     policy = JSON.parse(
-      await readFile(config.policyPath, 'utf8')
+      (await readFile(config.policyPath, 'utf8')).replace(/^\uFEFF/, '')
     ) as KnowledgePolicyV1;
     if (knowledgePolicyRootV5(policy) !== image.commit.policyRoot) {
       throw new Error('policy root does not match the image commit');
@@ -1597,6 +1647,35 @@ function searchMatch(
   return plan.textQuery.mode;
 }
 
+// The record digest is not keyed, so it cannot bind the human-readable query
+// and match on its own. These are the same checks verifyKnoloReceiptBundleV1
+// in @knolo/core applies: every term the replayed plan searched for must come
+// from the query text, and match must be the value the replayed result
+// implies. Dropped words, stopwords and OR may be absent from the plan.
+function receiptQueryTextMatchesPlan(receipt: KnoloQueryReceiptV1): boolean {
+  const query: unknown = receipt.query;
+  const terms = receipt.queryResult.plan.textQuery?.terms;
+  if (typeof query !== 'string' || terms === undefined) return true;
+  const raw = foldQueryText(query);
+  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
+  return terms.every(
+    (term) => raw.includes(term.text) || unescaped.includes(term.text)
+  );
+}
+
+function foldQueryText(text: string): string {
+  return text.toLowerCase().replace(/\s+/gu, ' ');
+}
+
+function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
+  if (receipt.match === undefined) return true;
+  if (!SEARCH_MATCHES.has(receipt.match)) return false;
+  const { plan, hits } = receipt.queryResult;
+  if (plan.textQuery) return receipt.match === searchMatch(plan, hits.length);
+  if (receipt.hitCount === undefined) return true;
+  return (receipt.match === 'none') === (receipt.hitCount === 0);
+}
+
 function parseKnoloSearch(query: string): {
   mode: 'all' | 'any';
   terms: KnowledgeTextQueryTermV1[];
@@ -1630,7 +1709,13 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
   let cursor = 0;
   let word = '';
   const pushWord = (): void => {
-    const text = word.replace(/\s+/gu, ' ').trim();
+    // Sentence punctuation around an unquoted word is not part of the term:
+    // `ledger?` searches for `ledger`. Inner marks stay (`node.js`, `c++`).
+    const text = word
+      .replace(/\s+/gu, ' ')
+      .trim()
+      .replace(SEARCH_LEADING_PUNCTUATION, '')
+      .replace(SEARCH_TRAILING_PUNCTUATION, '');
     word = '';
     if (text) tokens.push({ text, phrase: false });
   };
@@ -1903,6 +1988,26 @@ function canonicalizeJson(value: unknown): unknown {
     return sorted;
   }
   return value;
+}
+
+// Only rule out reads that no object could satisfy. Kind-specific rules are
+// evaluated against the real object after the query.
+function canReadAnyObject(
+  policy: KnowledgePolicyV1,
+  principal: string
+): boolean {
+  const matches = (policy.rules ?? []).filter(
+    (rule) =>
+      rule.action === 'read' &&
+      (rule.principal === undefined || rule.principal === principal)
+  );
+  if (
+    matches.some((rule) => rule.effect === 'deny' && rule.kind === undefined)
+  ) {
+    return false;
+  }
+  if (matches.some((rule) => rule.effect === 'allow')) return true;
+  return policy.default === 'allow';
 }
 
 function authorizeChunkQuery(

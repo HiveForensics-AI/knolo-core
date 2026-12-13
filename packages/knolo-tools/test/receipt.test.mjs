@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -13,6 +17,7 @@ import {
 
 import {
   KNOLO_VERIFIED_ANSWER_VERSION,
+  KnoloOpenClawService,
   buildVerifiedAnswer,
   citeReceiptBundle,
 } from '../dist/index.js';
@@ -101,6 +106,92 @@ function rawBytes(bundle) {
   return new TextEncoder().encode(JSON.stringify(bundle));
 }
 
+for (const kind of ['query', 'evidence']) {
+  for (const failure of ['snapshot rejection', 'rename failure']) {
+    test(`${kind} receipt removes its staging file after ${failure}`, async (t) => {
+      const root = await mkdtemp(
+        path.join(os.tmpdir(), 'knolo-audit-staging-')
+      );
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const image = imageWith('billing note and shipping note');
+      const imagePath = path.join(root, 'pack.knolo');
+      const policyPath = path.join(root, 'policy.json');
+      const auditDir = path.join(root, 'audit');
+      await writeFile(imagePath, image.bytes);
+      await writeFile(policyPath, JSON.stringify(policy));
+      const service = await KnoloOpenClawService.create({
+        auditDir,
+        mounts: [
+          {
+            id: 'skills',
+            path: imagePath,
+            sha256: sha256(image.bytes),
+            stateRoot: image.stateRoot,
+            policyPath,
+            agents: ['mcp'],
+            principal: 'box:reader',
+          },
+        ],
+      });
+      const caller = { agentId: 'mcp' };
+      const first = await service.search({ query: 'billing' }, caller);
+      const originalFiles = await readdir(auditDir);
+      const originalBytes = await readFile(
+        path.join(auditDir, originalFiles[0])
+      );
+      let sawStaging = false;
+      let blocker;
+      const assertCurrent = () => {
+        const staging = readdirSync(auditDir).find((file) =>
+          file.endsWith('.tmp')
+        );
+        if (staging) {
+          sawStaging = true;
+          if (failure === 'snapshot rejection') {
+            throw new Error('synthetic snapshot change after staging');
+          }
+          const receipt = JSON.parse(
+            readFileSync(path.join(auditDir, staging), 'utf8')
+          );
+          blocker = `${receipt.receiptId}.json`;
+          mkdirSync(path.join(auditDir, blocker));
+        }
+      };
+      await assert.rejects(
+        () =>
+          kind === 'query'
+            ? service.search({ query: 'billing' }, caller, assertCurrent)
+            : service.writeEvidenceReceipt(
+                {
+                  imageId: 'skills',
+                  byteSha256: sha256(image.bytes),
+                  stateRoot: image.stateRoot,
+                  caller,
+                  tool: 'knolo_kar_verify',
+                  graphSha256: null,
+                  outcome: { ok: true },
+                },
+                assertCurrent
+              ),
+        { code: 'AUDIT_UNAVAILABLE' }
+      );
+      assert.equal(sawStaging, true);
+      assert.deepEqual(
+        (await readdir(auditDir)).sort(),
+        [...originalFiles, ...(blocker ? [blocker] : [])].sort()
+      );
+      assert.deepEqual(
+        await readFile(path.join(auditDir, originalFiles[0])),
+        originalBytes
+      );
+      const recovered = await service.search({ query: 'billing' }, caller);
+      assert.equal((await readdir(auditDir)).length, 2 + (blocker ? 1 : 0));
+      await service.verifyReceipt(first.receipts[0].receiptId);
+      await service.verifyReceipt(recovered.receipts[0].receiptId);
+    });
+  }
+}
+
 test('citeReceiptBundle returns the core report and a pinned answer', () => {
   const image = imageWith('billing note and shipping note');
   const bundle = queryBundle(image);
@@ -149,4 +240,133 @@ test('bundleSha256 tracks the raw bytes, not the parsed object', () => {
   assert.notEqual(a.bundleSha256, b.bundleSha256);
   assert.equal(a.bundleSha256, `sha256-${sha256(compact)}`);
   assert.equal(b.bundleSha256, `sha256-${sha256(pretty)}`);
+});
+
+test('citeReceiptBundle rejects tampered rawBundle bytes that differ from the verified bundle', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const forged = structuredClone(bundle);
+  forged.receipt.query = 'FROM chunk SEARCH "refunds" LIMIT 5';
+
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, rawBytes(forged)),
+    /do not match/
+  );
+  assert.throws(
+    () => buildVerifiedAnswer(bundle, rawBytes(forged)),
+    /do not match/
+  );
+});
+
+test('citeReceiptBundle rejects rawBundle with injected extra fields or non-JSON bytes', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const withExtra = { ...bundle, extra: 'unverified' };
+
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, rawBytes(withExtra)),
+    /do not match/
+  );
+  assert.throws(
+    () =>
+      citeReceiptBundle(
+        bundle,
+        image.bytes,
+        new TextEncoder().encode('not json')
+      ),
+    /not valid UTF-8 JSON/
+  );
+  assert.throws(
+    () =>
+      citeReceiptBundle(
+        bundle,
+        image.bytes,
+        new Uint8Array([0xff, 0xfe, 0x00])
+      ),
+    /not valid UTF-8 JSON/
+  );
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, undefined),
+    /Uint8Array or ArrayBuffer/
+  );
+  assert.throws(
+    () => citeReceiptBundle(bundle, image.bytes, null),
+    /Uint8Array or ArrayBuffer/
+  );
+});
+
+test('citeReceiptBundle accepts UTF-8 BOM, ArrayBuffer, and sliced Uint8Array views', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const jsonBytes = rawBytes(bundle);
+
+  // UTF-8 BOM prefix (common on Windows): parses cleanly, hashes exact on-disk bytes.
+  const bomBytes = new Uint8Array(3 + jsonBytes.length);
+  bomBytes.set([0xef, 0xbb, 0xbf], 0);
+  bomBytes.set(jsonBytes, 3);
+  const bomCited = citeReceiptBundle(bundle, image.bytes, bomBytes);
+  assert.equal(bomCited.answer.bundleSha256, `sha256-${sha256(bomBytes)}`);
+
+  // Plain ArrayBuffer input.
+  const arrayBuf = jsonBytes.buffer.slice(
+    jsonBytes.byteOffset,
+    jsonBytes.byteOffset + jsonBytes.byteLength
+  );
+  const bufCited = citeReceiptBundle(bundle, image.bytes, arrayBuf);
+  assert.equal(bufCited.answer.bundleSha256, `sha256-${sha256(jsonBytes)}`);
+
+  // Subarray with non-zero byteOffset hashes only the slice.
+  const padded = new Uint8Array(jsonBytes.length + 8);
+  padded.fill(0x20);
+  padded.set(jsonBytes, 4);
+  const view = padded.subarray(4, 4 + jsonBytes.length);
+  const viewCited = citeReceiptBundle(bundle, image.bytes, view);
+  assert.equal(viewCited.answer.bundleSha256, `sha256-${sha256(jsonBytes)}`);
+});
+
+test('buildVerifiedAnswer rejects malformed pack pins and reference', () => {
+  const image = imageWith('billing note');
+
+  const badSha = queryBundle(image);
+  badSha.pack.byteSha256 = 'not-a-sha256';
+  assert.throws(
+    () => buildVerifiedAnswer(badSha, rawBytes(badSha)),
+    /pack pin is invalid/
+  );
+
+  const badRoot = queryBundle(image);
+  badRoot.pack.stateRoot = 'bad-root';
+  assert.throws(
+    () => buildVerifiedAnswer(badRoot, rawBytes(badRoot)),
+    /pack pin is invalid/
+  );
+
+  const badRef = queryBundle(image);
+  badRef.pack.reference = 'not a valid ref';
+  assert.throws(
+    () => buildVerifiedAnswer(badRef, rawBytes(badRef)),
+    /pack reference is invalid/
+  );
+});
+
+test('buildVerifiedAnswer accepts reordered keys and explicit undefined reference', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  bundle.pack.reference = undefined;
+  const reordered = {
+    receipt: bundle.receipt,
+    redacted: bundle.redacted,
+    policy: bundle.policy,
+    principal: bundle.principal,
+    pack: {
+      stateRoot: bundle.pack.stateRoot,
+      byteSha256: bundle.pack.byteSha256,
+    },
+    type: bundle.type,
+    version: bundle.version,
+  };
+  const raw = rawBytes(reordered);
+  const answer = buildVerifiedAnswer(bundle, raw);
+  assert.equal(answer.bundleSha256, `sha256-${sha256(raw)}`);
+  assert.equal('reference' in answer.pack, false);
 });

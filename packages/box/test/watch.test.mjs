@@ -335,3 +335,72 @@ test('the CLI prints one JSON line per rebuild and exits 0 on SIGTERM', async ()
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('watch returns immediately without watching or rebuilding when signal is pre-aborted', async () => {
+  const home = await tempHome();
+  const { config } = await memoryBox(home);
+  const controller = new AbortController();
+  controller.abort();
+  const events = [];
+  const logs = [];
+  try {
+    await watchBox(config, {
+      debounceMs: 100,
+      intervalMs: 50,
+      signal: controller.signal,
+      onRebuild: (event) => events.push(event),
+      onLog: (line) => logs.push(line),
+    });
+    assert.deepEqual(logs, []);
+    assert.deepEqual(events, []);
+    await assert.rejects(readFile(path.join(config.output, 'pins.json')));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('aborting watch while attach is awaiting stat does not leak persistent watchers', async () => {
+  const home = await tempHome();
+  const { configPath } = await memoryBox(home);
+  const lateRoot = path.join(home, 'memory-late');
+  const script = [
+    "import { mkdirSync } from 'node:fs';",
+    "import { loadBoxConfig, watchBox } from './packages/box/dist/index.js';",
+    'const config = await loadBoxConfig(process.argv[1], {}, process.argv[2]);',
+    'const lateRoot = process.argv[3];',
+    'for (const scope of Object.values(config.scopes)) scope.roots = [];',
+    'config.scopes.memory.roots = [lateRoot];',
+    'const controller = new AbortController();',
+    'let armed = false;',
+    'await watchBox(config, {',
+    '  debounceMs: 50,',
+    '  intervalMs: 0,',
+    '  signal: controller.signal,',
+    '  onLog(line) {',
+    '    if (!armed && line.startsWith("watching ")) {',
+    '      armed = true;',
+    '      mkdirSync(lateRoot, { recursive: true });',
+    '      process.nextTick(() => controller.abort());',
+    '    }',
+    '  },',
+    '});',
+  ].join(' ');
+  const child = spawn(
+    process.execPath,
+    ['--input-type=module', '-e', script, configPath, home, lateRoot],
+    { cwd: path.resolve(path.dirname(binPath), '../../..'), stdio: 'pipe' }
+  );
+  let stderr = '';
+  child.stderr.on('data', (chunk) => (stderr += chunk));
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  try {
+    const code = await Promise.race([
+      exited,
+      delay(4_000).then(() => 'TIMEOUT'),
+    ]);
+    assert.equal(code, 0, `child did not exit cleanly: ${stderr}`);
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    await rm(home, { recursive: true, force: true });
+  }
+});

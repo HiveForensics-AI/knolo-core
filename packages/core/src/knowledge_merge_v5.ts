@@ -161,14 +161,25 @@ export function applyKnowledgeSyncMergeV5(
   const conflictingRemoteEventIds = new Set(options.plan.conflicts.filter((conflict) => conflict.kind === 'event-target' && decisions.get(`event-target\0${conflict.key}`) === 'local').flatMap((conflict) => conflict.remote));
   const localOnlyEventIds = new Set(options.plan.localOnlyEventIds);
   const remoteOnlyEventIds = new Set(options.plan.remoteOnlyEventIds);
+  const seenEventIds = new Set<Digest>();
   const preservedEvents = [
     ...localImage.events.filter((event) => localOnlyEventIds.has(event.id) && !conflictingLocalEventIds.has(event.id)),
     ...remoteImage.events.filter((event) => remoteOnlyEventIds.has(event.id) && !conflictingRemoteEventIds.has(event.id)),
-  ];
+  ].filter((event) => {
+    if (seenEventIds.has(event.id)) return false;
+    seenEventIds.add(event.id);
+    return true;
+  });
   const localOnlyObjectIds = new Set(options.plan.localOnlyObjectIds);
   const remoteOnlyObjectIds = new Set(options.plan.remoteOnlyObjectIds);
+  const seenObjectIds = new Set<Digest>();
   const objects: KnowledgeObjectInput[] = [...localImage.objects, ...remoteImage.objects]
-    .filter((object) => localOnlyObjectIds.has(object.id) || remoteOnlyObjectIds.has(object.id))
+    .filter((object) => {
+      if (!localOnlyObjectIds.has(object.id) && !remoteOnlyObjectIds.has(object.id)) return false;
+      if (seenObjectIds.has(object.id)) return false;
+      seenObjectIds.add(object.id);
+      return true;
+    })
     .map((object) => ({ id: object.id, kind: object.kind, bytes: new Uint8Array(object.bytes), meta: { ...object.meta } }));
   const views = resolveViews(localImage, remoteImage, ancestorImage, decisions);
   const commitOverrides = {
@@ -180,6 +191,7 @@ export function applyKnowledgeSyncMergeV5(
   const merged = createKnowledgeImageV5({
     baseImage: ancestorImage,
     parents: [localImage.commitDigest, remoteImage.commitDigest],
+    sequence: Math.max(localImage.commit.sequence, remoteImage.commit.sequence) + 1,
     objects,
     events: [],
     preservedEvents,

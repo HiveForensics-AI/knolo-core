@@ -147,7 +147,9 @@ export async function main(
 async function assertMcpConfig(configPath: string): Promise<void> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(configPath, 'utf8'));
+    parsed = JSON.parse(
+      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
+    );
   } catch {
     throw new BoxError(
       'BOX_CONFIG',

@@ -143,3 +143,38 @@ test('V5 divergent merge planning is deterministic and identifies target conflic
   assert.equal(store.merge(remote, base, { plan, resolution, authorize: () => true }, keyringRoot, keyringRoot, keyringRoot).commit.parents.length, 2);
   assert.throws(() => applyKnowledgeSyncMergeV5(local, remote, base, { plan, resolution: { decisions: [] }, authorize: () => true }, keyringRoot, keyringRoot, keyringRoot), /unresolved/i);
 });
+
+test('V5 merge commits advance sequence past both parents and deduplicate shared objects', () => {
+  const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
+  const shared = { kind: 'chunk', bytes: new TextEncoder().encode('shared addition'), meta: { tag: 'same' } };
+  const local = createKnowledgeImageV5({
+    baseImage: base,
+    sequence: 5,
+    actor: 'local',
+    objects: [shared, { kind: 'chunk', bytes: new TextEncoder().encode('local only'), meta: { branch: 'local' } }],
+  });
+  const remote = createKnowledgeImageV5({
+    baseImage: base,
+    sequence: 3,
+    actor: 'remote',
+    objects: [shared, { kind: 'chunk', bytes: new TextEncoder().encode('remote only'), meta: { branch: 'remote' } }],
+  });
+  const plan = planKnowledgeSyncMergeV5(local, remote, base);
+  const resolution = {
+    decisions: plan.conflicts.map((conflict) => ({ kind: conflict.kind, key: conflict.key, choice: 'local' })),
+  };
+  const merged = applyKnowledgeSyncMergeV5(local, remote, base, {
+    plan,
+    resolution,
+    actor: 'merge-authority',
+    authorize: () => true,
+  });
+  assert.equal(merged.image.commit.sequence, 6);
+  assert.equal(merged.image.objects.length, 4);
+
+  // Both parent branches must see the merge commit as remote-ahead and fast-forward cleanly.
+  assert.equal(compareKnowledgeSyncImagesV5(local, merged.image).relation, 'remote-ahead');
+  assert.equal(compareKnowledgeSyncImagesV5(remote, merged.image).relation, 'remote-ahead');
+  assert.equal(fastForwardKnowledgeImageV5(local, merged.image).image.stateRoot, merged.image.stateRoot);
+  assert.equal(fastForwardKnowledgeImageV5(remote, merged.image).image.stateRoot, merged.image.stateRoot);
+});

@@ -14,6 +14,7 @@ import {
   encodeKnowledgeSyncResponseV1,
   exchangeKnowledgeSyncImageOverTransportV5,
   serializeKnowledgeSyncReplayStateV1,
+  syncSummaryRootV1,
 } from '../dist/index.js';
 import { DurableKnowledgeSyncReplayStoreV5 } from '../dist/node.js';
 
@@ -21,9 +22,9 @@ function exchangeFixture() {
   const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
   const remote = createKnowledgeImageV5({ baseImage: base, actor: 'remote', objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('remote'), meta: {} }] });
   const keyringRoot = 'sha256-' + 'a'.repeat(64);
-  const request = createKnowledgeSyncRequestV1({ version: 1, kind: 'sync-request', sender: 'local', summary: createKnowledgeSyncSummaryV1(base, keyringRoot), wantObjectIds: [], wantEventIds: [], algorithm: 'test', nonce: Uint8Array.from([1, 2, 3]), issuedAt: 100, expiresAt: 300 });
+  const request = createKnowledgeSyncRequestV1({ version: 1, kind: 'sync-request', sender: 'local', summary: createKnowledgeSyncSummaryV1(base, keyringRoot), wantObjectIds: [], wantEventIds: [], algorithm: 'test', keyringRoot, nonce: Uint8Array.from([1, 2, 3]), issuedAt: 100, expiresAt: 300 });
   request.signature = Uint8Array.from([1]);
-  const response = createKnowledgeSyncResponseV1({ request, version: 1, kind: 'sync-response', responder: 'remote', summary: createKnowledgeSyncSummaryV1(remote, keyringRoot), relation: 'remote-ahead', objectIds: remote.objects.map((object) => object.id).sort(), eventIds: remote.events.map((event) => event.id).sort(), algorithm: 'test', issuedAt: 100, expiresAt: 300 });
+  const response = createKnowledgeSyncResponseV1({ request, version: 1, kind: 'sync-response', responder: 'remote', summary: createKnowledgeSyncSummaryV1(remote, keyringRoot), relation: 'remote-ahead', objectIds: remote.objects.map((object) => object.id).sort(), eventIds: remote.events.map((event) => event.id).sort(), algorithm: 'test', keyringRoot, issuedAt: 100, expiresAt: 300 });
   response.signature = Uint8Array.from([2]);
   return { base, remote, request, response, keyringRoot };
 }
@@ -68,4 +69,101 @@ test('V5 replay state is canonical and durably recoverable', () => {
     assert.throws(() => DurableKnowledgeSyncReplayStoreV5.open(path), /CBOR|root|replay|Malformed/i);
     assert.equal(readdirSync(directory).includes('replay.v5.lock'), false);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('V5 sync image transfer rejects forged response summary fields and omitted keyringRoot without replay admission', async () => {
+  const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
+  const remote = createKnowledgeImageV5({ baseImage: base, actor: 'remote', objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('remote'), meta: {} }] });
+  const keyringRoot = 'sha256-' + 'a'.repeat(64);
+  const pinnedRequest = createKnowledgeSyncRequestV1({
+    version: 1,
+    kind: 'sync-request',
+    sender: 'local',
+    summary: createKnowledgeSyncSummaryV1(base, keyringRoot),
+    wantObjectIds: [],
+    wantEventIds: [],
+    algorithm: 'test',
+    keyringRoot,
+    nonce: Uint8Array.from([4, 5, 6]),
+    issuedAt: 100,
+    expiresAt: 300,
+  });
+  pinnedRequest.signature = Uint8Array.from([1]);
+
+  // Forged response summary keeps matching stateRoot but lies about sequence/commitDigest.
+  const realSummary = createKnowledgeSyncSummaryV1(remote, keyringRoot);
+  const forgedSummaryBody = {
+    version: 1,
+    stateRoot: realSummary.stateRoot,
+    commitDigest: 'sha256-' + 'd'.repeat(64),
+    sequence: realSummary.sequence + 99,
+    parents: realSummary.parents,
+    objectRoot: realSummary.objectRoot,
+    eventRoot: realSummary.eventRoot,
+    keyringRoot,
+  };
+  const forgedSummary = { ...forgedSummaryBody, summaryRoot: syncSummaryRootV1(forgedSummaryBody) };
+  const forgedResponse = createKnowledgeSyncResponseV1({
+    request: pinnedRequest,
+    version: 1,
+    kind: 'sync-response',
+    responder: 'remote',
+    summary: forgedSummary,
+    relation: 'remote-ahead',
+    objectIds: remote.objects.map((object) => object.id).sort(),
+    eventIds: remote.events.map((event) => event.id).sort(),
+    algorithm: 'test',
+    keyringRoot,
+    issuedAt: 100,
+    expiresAt: 300,
+  });
+  forgedResponse.signature = Uint8Array.from([2]);
+
+  const forgedCache = new KnowledgeSyncReplayCacheV1();
+  await assert.rejects(
+    () =>
+      exchangeKnowledgeSyncImageOverTransportV5(pinnedRequest, {
+        ...verifyOptions(forgedCache),
+        transport: {
+          requestImage: () => ({
+            responseBytes: encodeKnowledgeSyncResponseV1(forgedResponse),
+            imageBytes: remote.bytes,
+          }),
+        },
+      }),
+    /summary root mismatch/i
+  );
+  assert.equal(forgedCache.size, 0);
+
+  // Omitted keyringRoot on request must fail closed before calling transport or admitting replay.
+  const unpinnedRequest = createKnowledgeSyncRequestV1({
+    version: 1,
+    kind: 'sync-request',
+    sender: 'local',
+    summary: createKnowledgeSyncSummaryV1(base, keyringRoot),
+    wantObjectIds: [],
+    wantEventIds: [],
+    algorithm: 'test',
+    nonce: Uint8Array.from([7, 8, 9]),
+    issuedAt: 100,
+    expiresAt: 300,
+  });
+  unpinnedRequest.signature = Uint8Array.from([1]);
+  const unpinnedCache = new KnowledgeSyncReplayCacheV1();
+  let transportCalled = false;
+  await assert.rejects(
+    () =>
+      exchangeKnowledgeSyncImageOverTransportV5(unpinnedRequest, {
+        ...verifyOptions(unpinnedCache),
+        transport: {
+          requestImage: () => {
+            transportCalled = true;
+            throw new Error('transport should not be invoked');
+          },
+        },
+      }),
+    /keyring root mismatch/i
+  );
+  assert.equal(transportCalled, false);
+  assert.equal(unpinnedCache.size, 0);
 });
