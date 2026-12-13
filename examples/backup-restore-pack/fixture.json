@@ -1,0 +1,27 @@
+{
+  "now": "2026-12-13T12:00:00.000Z",
+  "maxBackupAgeMs": 86400000,
+  "maxDrillAgeMs": 2592000000,
+  "chain": [
+    {
+      "id": "full-01",
+      "type": "full",
+      "parentId": null,
+      "capturedAt": "2026-12-10T12:00:00.000Z",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "id": "incremental-02",
+      "type": "incremental",
+      "parentId": "full-01",
+      "capturedAt": "2026-12-13T06:00:00.000Z",
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "drill": {
+    "backupId": "incremental-02",
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "completedAt": "2026-12-13T08:00:00.000Z",
+    "success": true
+  }
+}
