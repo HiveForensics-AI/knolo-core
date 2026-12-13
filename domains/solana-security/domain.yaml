@@ -1,0 +1,104 @@
+format: ceg-domain-1
+id: solana-security
+version: 1
+description: Source-level review vocabulary for Solana programs (Anchor and native). It flags the constraints an auditor checks for: signer and authority binding, PDA derivation, account ownership, token constraints, arithmetic, account lifecycle, CPI targets and frozen state. A match is a prompt to look, not a proof of a bug.
+conceptKinds:
+  - id: constraint
+    label: Constraint
+  - id: derivation
+    label: Derivation
+  - id: arithmetic
+    label: Arithmetic
+  - id: lifecycle
+    label: Lifecycle
+  - id: external-call
+    label: External call
+  - id: state
+    label: State
+concepts:
+  - name: authority-binding
+    kind: constraint
+    label: Authority binding
+    phrases:
+      - has_one = authority
+      - has_one = validator
+  - name: signer-account
+    kind: constraint
+    label: Signer account
+    phrases:
+      - Signer<'info>
+      - is_signer
+  - name: unchecked-account
+    kind: constraint
+    label: Unchecked account
+    phrases:
+      - UncheckedAccount
+      - AccountInfo<'info>
+  - name: token-constraint
+    kind: constraint
+    label: Token constraint
+    phrases:
+      - token::mint
+      - token::authority
+      - transfer_checked
+  - name: pda-seeds
+    kind: derivation
+    label: PDA seeds
+    phrases:
+      - seeds =
+      - find_program_address
+  - name: program-bump
+    kind: derivation
+    label: Program bump
+    phrases:
+      - bump =
+      - ctx.bumps
+  - name: checked-arithmetic
+    kind: arithmetic
+    label: Checked arithmetic
+    phrases:
+      - checked_add
+      - checked_sub
+      - checked_mul
+  - name: raw-arithmetic
+    kind: arithmetic
+    label: Raw arithmetic
+    phrases:
+      - wrapping_add
+      - unchecked_add
+  - name: account-close
+    kind: lifecycle
+    label: Account close
+    phrases:
+      - close =
+  - name: account-realloc
+    kind: lifecycle
+    label: Account realloc
+    phrases:
+      - init_if_needed
+      - realloc
+  - name: state-guard
+    kind: state
+    label: State guard
+    phrases:
+      - is_active
+      - paused
+  - name: cpi-target
+    kind: external-call
+    label: CPI target
+    phrases:
+      - invoke_signed
+      - invoke(
+  - name: balance-reload
+    kind: external-call
+    label: Balance reload
+    phrases:
+      - reload()
+relations:
+  - binds_to
+  - derives_from
+  - guards
+  - mitigates
+  - must_precede
+  - requires
+  - violates
