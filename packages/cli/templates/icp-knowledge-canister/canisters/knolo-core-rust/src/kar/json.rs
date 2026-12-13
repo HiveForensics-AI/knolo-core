@@ -363,11 +363,17 @@ impl<'a> Parser<'a> {
     }
 
     fn hex4(&mut self) -> Result<u16, String> {
-        let end = self.index + 4;
+        let end = self
+            .index
+            .checked_add(4)
+            .ok_or_else(|| "truncated JSON unicode escape".to_string())?;
         let text = self
             .input
             .get(self.index..end)
             .ok_or_else(|| "truncated JSON unicode escape".to_string())?;
+        if !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err("invalid JSON unicode escape".to_string());
+        }
         let value =
             u16::from_str_radix(text, 16).map_err(|_| "invalid JSON unicode escape".to_string())?;
         self.index = end;
@@ -482,5 +488,13 @@ mod tests {
         let value = Json::String("\u{2028}\u{2029}".into());
         assert_eq!(canonicalize(&value), "\"\u{2028}\u{2029}\"");
         assert_eq!(stringify(&value), "\"\u{2028}\u{2029}\"");
+    }
+
+    #[test]
+    fn rejects_signed_unicode_hex_escapes() {
+        assert!(parse_json(r#""\u+041""#).is_err());
+        assert!(parse_json(r#""\u-041""#).is_err());
+        assert!(parse_json(r#""\u+06b""#).is_err());
+        assert_eq!(parse_json(r#""\u0041""#).unwrap(), Json::String("A".into()));
     }
 }
