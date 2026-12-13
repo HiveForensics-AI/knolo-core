@@ -127,3 +127,26 @@ test('KnoLoRetriever exposes V5 query roots in adapted document metadata', async
   assert.match(docs[0].metadata.v5Query.planRoot, /^sha256-[0-9a-f]{64}$/);
   assert.match(docs[0].metadata.v5Query.resultRoot, /^sha256-[0-9a-f]{64}$/);
 });
+
+test('KnoLoRetriever decodes V5 file URLs and retries after a missing image', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'knolo-langchain-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, '知识 policy #1%.v5');
+  const retriever = new KnoLoRetriever({ imagePath: pathToFileURL(file).href });
+  const search = () => retriever.getRelevantDocuments('adapter evidence');
+  await assert.rejects(search(), { code: 'ENOENT', path: file });
+
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: Buffer.from('V5 adapter evidence'), meta: {} },
+    ],
+  });
+  await writeFile(file, image.bytes);
+  const results = await search();
+  assert.equal(results.length, 1);
+  assert.equal(results[0].metadata.v5Query.stateRoot, image.stateRoot);
+  assert.deepEqual(
+    results,
+    await new KnoLoRetriever({ image }).getRelevantDocuments('adapter evidence')
+  );
+});

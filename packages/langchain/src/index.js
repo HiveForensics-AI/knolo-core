@@ -46,7 +46,14 @@ export class KnoLoRetriever {
         throw new Error('KnoLoRetriever requires either image or imagePath.');
       }
       this._imagePromise = import('node:fs/promises')
-        .then(({ readFile }) => readFile(this.imagePath))
+        .then(({ readFile }) => {
+          const path = this.imagePath;
+          return readFile(
+            typeof path === 'string' && path.startsWith('file://')
+              ? new URL(path)
+              : path
+          );
+        })
         .then((bytes) => mountKnowledgeImageV5(bytes))
         .catch((error) => {
           this._imagePromise = null;
