@@ -67,8 +67,16 @@ export async function adoptExchangeReceipt(
   if (described.stateRoot !== receipt.stateRoot)
     throw new Error('V5 exchange image state root mismatch.');
   if (!(await exists(storePath))) {
+    // open() writes the received image only if the file is still missing once
+    // it holds the store lock. If another writer created the store after the
+    // check above, open() loads that store instead, so confirm it holds the
+    // receipt's image before reporting it as created.
     const created = DurableKnowledgeImageStoreV5.open(storePath, imageBytes);
     try {
+      if (created.stateRoot !== receipt.stateRoot)
+        throw new Error(
+          'V5 exchange adopt store was created by another writer; run adopt again.'
+        );
       return {
         storePath,
         relation: 'created',
