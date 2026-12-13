@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -24,6 +24,8 @@ function scaffold(projectName) {
 
   mkdirSync(destination, { recursive: true });
   cpSync(TEMPLATE_DIR, destination, { recursive: true });
+  // npm omits .gitignore from the tarball. Restore its name in the app.
+  renameSync(path.join(destination, 'gitignore'), path.join(destination, '.gitignore'));
 
   const packageJsonPath = path.join(destination, 'package.json');
   const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8'));

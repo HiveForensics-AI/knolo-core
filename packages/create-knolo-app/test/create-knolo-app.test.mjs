@@ -120,6 +120,12 @@ test(
     );
 
     const target = path.join(cwd, 'my-kb-chat');
+    const ignore = readFileSync(path.join(target, '.gitignore'), 'utf8');
+    const rules = ignore.split(/\r?\n/);
+    for (const rule of ['node_modules/', '.next/', 'dist/', '.env*.local']) {
+      assert.ok(rules.includes(rule), `missing ignore rule: ${rule}`);
+    }
+    assert.equal(existsSync(path.join(target, 'gitignore')), false);
     assert.ok(existsSync(path.join(target, 'knolo.config.json')));
     assert.ok(existsSync(path.join(target, 'docs', 'getting-started.md')));
     assert.ok(existsSync(path.join(target, 'docs', 'citations.md')));
