@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const workspace = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd());
+const RECEIPT_SIGNATURE_VERSION = 'knolo-receipt-bundle-signature-v1';
 
 const input = readInputs();
 const failOnDiff = booleanInput(input['fail-on-diff'], false);
@@ -107,6 +108,7 @@ const receiptKeyring = String(input['receipt-keyring'] ?? '').trim();
 const receiptTrustConfigured = Boolean(receiptTrustedKey || receiptKeyring);
 const requireSignedReceipts =
   requireReceiptSignatures || receiptTrustConfigured;
+let receiptSignatureSupported;
 if (requireSignedReceipts && lines(input['receipt-bundles']).length === 0) {
   rows.push(
     failed(
@@ -135,6 +137,12 @@ collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
     if (Boolean(receiptTrustedKey) === Boolean(receiptKeyring)) {
       throw new Error(
         'Receipt signature verification requires exactly one of receipt-trusted-key or receipt-keyring.'
+      );
+    }
+    receiptSignatureSupported ??= supportsReceiptSignatures();
+    if (!receiptSignatureSupported) {
+      throw new Error(
+        'Signed receipt verification requires a pinned @knolo/cli release with Ed25519 receipt signature support.'
       );
     }
     args.push('--signature', signature, '--require-signature');
@@ -485,6 +493,19 @@ function acceptExact(markers) {
   };
 }
 
+function supportsReceiptSignatures() {
+  const result = knolo(['receipt', 'capabilities']);
+  if (result.status !== 0) return false;
+  try {
+    return (
+      parseJson(result.stdout, 'receipt capabilities output was not JSON')
+        .signature === RECEIPT_SIGNATURE_VERSION
+    );
+  } catch {
+    return false;
+  }
+}
+
 function acceptReceiptBundle({ code, stdout }, requireSignature) {
   if (code !== 0 && (!requireSignature || !stdout.trim())) return { ok: false };
   const json = parseJson(stdout, 'receipt verify output was not JSON');
@@ -507,13 +528,42 @@ function acceptReceiptBundle({ code, stdout }, requireSignature) {
       receiptVerification,
     };
   }
-  if (requireSignature && json.signature?.status !== 'verified') {
+  if (
+    requireSignature &&
+    (json.signature?.status !== 'verified' ||
+      typeof json.signature.keyId !== 'string' ||
+      !json.signature.keyId)
+  ) {
     return {
       ok: false,
       detail: 'receipt verification did not report a verified signature',
+      receiptVerification,
+    };
+  }
+  if (requireSignature && !acceptSignedReceiptChecks(json)) {
+    return {
+      ok: false,
+      detail:
+        'signed receipt verification did not report successful bundle checks',
+      receiptVerification,
     };
   }
   return { ok: true, root: rootOf(json), receiptVerification };
+}
+
+function acceptSignedReceiptChecks(report) {
+  if (report.integrity === 'record-and-pins') {
+    return (
+      report.replay?.status === 'not-replayed' &&
+      report.authorization?.status === 'not-applicable'
+    );
+  }
+  return (
+    report.integrity === 'record-and-replay' &&
+    report.replay?.status === 'verified' &&
+    report.authorization?.status === 'verified' &&
+    ['allow', 'partial', 'deny'].includes(report.authorization.decision)
+  );
 }
 
 function versionAtLeast(actual, minimum) {

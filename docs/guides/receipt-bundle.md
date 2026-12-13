@@ -145,6 +145,9 @@ key validity.
 
 ### Signature format
 
+See the [signature specification](../../spec/receipt-bundle-signature-v1.md)
+for the byte contract and conformance vector.
+
 The signature covers the canonical CBOR array
 `["knolo-receipt-bundle-signature-v1", "Ed25519", keyId, bundleSha256]`.
 The version string separates this signing purpose from other Knolo

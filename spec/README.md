@@ -44,3 +44,6 @@ The TypeScript and Rust implementations must consume the same vectors under
 `conformance/v5/` and reject malformed input fail-closed. KIP-0028 vectors
 live under `conformance/exchange/v1/` and do not change the V5 image fixtures.
 KIP-0029 vectors live under `conformance/capsule/v1/`.
+
+[Portable receipt bundle signatures](receipt-bundle-signature-v1.md) define
+the detached Ed25519 envelope and the verifier's trust contract.

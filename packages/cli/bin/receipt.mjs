@@ -32,6 +32,18 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
+  if (action === 'capabilities' && args.length === 1) {
+    const core = options.core;
+    const report = {
+      signature:
+        typeof core?.signKnoloReceiptBundleV1 === 'function' &&
+        typeof core?.verifyKnoloReceiptBundleSignatureV1 === 'function'
+          ? (core.KNOLO_RECEIPT_BUNDLE_SIGNATURE_VERSION ?? null)
+          : null,
+    };
+    (options.print ?? console.log)(JSON.stringify(report));
+    return report;
+  }
   if (action === 'export') return exportReceipt(args.slice(1), options);
   if (action === 'sign') return signBundle(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
@@ -45,6 +57,7 @@ function usage() {
        knolo receipt sign <bundle.json> --sign-key <private.pem> --key-id <id> --out <signature.json>
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--signature <signature.json> (--trusted-key <key.json> | --keyring <keyring.json>)] [--require-signature]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt capabilities
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.

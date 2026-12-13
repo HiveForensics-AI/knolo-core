@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   canonicalCbor,
@@ -37,6 +38,33 @@ const successorKey = trustedKey('issuer-2', successor.publicKey);
 function keyring(...keys) {
   return { version: KNOLO_RECEIPT_BUNDLE_KEYRING_VERSION, keys };
 }
+
+test('portable receipt signature matches the conformance vector', async () => {
+  const fixture = JSON.parse(
+    await readFile(
+      new URL(
+        '../../../conformance/receipts/v1/signature.fixture.json',
+        import.meta.url
+      ),
+      'utf8'
+    )
+  );
+  const { version, algorithm, keyId, bundleSha256 } = fixture.signature;
+  const encoded = canonicalCbor([version, algorithm, keyId, bundleSha256]);
+  assert.equal(
+    Buffer.from(encoded).toString('hex'),
+    fixture.signaturePayloadHex
+  );
+  assert.deepEqual(
+    await verifyKnoloReceiptBundleSignatureV1(
+      Buffer.from(fixture.bundleHex, 'hex'),
+      fixture.signature,
+      fixture.keyring,
+      { subtle }
+    ),
+    { status: 'verified', keyId }
+  );
+});
 
 test('detached signature commits to the exact bytes and interoperates with Ed25519', async () => {
   const envelope = await signKnoloReceiptBundleV1(
@@ -189,8 +217,10 @@ test('rotation keeps active historical keys and enforces verifier-time revocatio
   assert.equal((await verify(first, 94)).keyId, issuerKey.keyId);
   await assert.rejects(verify(first, 95), /revoked/);
   assert.equal((await verify(second, 95)).keyId, successorKey.keyId);
+  const expiring = keyring({ ...issuerKey, notAfter: 100 });
+  assert.equal((await verify(first, 99, expiring)).keyId, issuerKey.keyId);
   await assert.rejects(
-    verify(first, 100, keyring({ ...issuerKey, notAfter: 100 })),
+    verify(first, 100, expiring),
     /outside its validity window/
   );
 });

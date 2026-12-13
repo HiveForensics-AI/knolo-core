@@ -306,6 +306,7 @@ ${describeRegistryListPages('packs')}
        knolo receipt sign <bundle.json> --sign-key <private.pem> --key-id <id> --out <signature.json>
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--signature <signature.json> (--trusted-key <key.json> | --keyring <keyring.json>)] [--require-signature]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt capabilities
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.

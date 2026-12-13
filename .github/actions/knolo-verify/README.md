@@ -33,7 +33,7 @@ jobs:
           diff-base: origin/main
 ```
 
-`cli-version` is required and must be an exact version. The action installs it with `npm install --global --ignore-scripts`. Node defaults to 20. `receipt-bundles` requires `@knolo/cli` 6.2.11 or later; other inputs can use earlier CLI versions that support their commands.
+`cli-version` is required and must be an exact version. The action installs it with `npm install --global --ignore-scripts`. Node defaults to 20. Unsigned `receipt-bundles` entries require `@knolo/cli` 6.2.11 or later. Other inputs can use earlier CLI versions that support their commands.
 
 Paths are newline-separated. `*` and `**` globs are expanded in the workspace. Pair fields use `=` and do not expand globs. `diff-base` diffs each selected pack against that git ref. The ref must already resolve to a commit in the checkout, so a shallow checkout needs `fetch-depth: 0` or an earlier fetch before `origin/main` can be used. A ref that is not a commit fails the job. A pack that is absent from a resolved ref is `changed`, or `fail` when `fail-on-diff` is true. `fail-on-diff` defaults to `false`, so a diff that reports changes is a `changed` row and does not fail the job until you set it to `true`.
 
@@ -77,8 +77,14 @@ with:
 Provision the trust file through verifier-controlled workflow configuration.
 Use `receipt-keyring` in place of `receipt-trusted-key` for rotation or
 multiple trusted keys. Either trust input requires a signature on every
-receipt entry. A signed row requires exit zero, `ok: true`, and a verified
-signature in the CLI report. The Action's `results` JSON includes the
+receipt entry. Before verifying any signed entry, the Action runs
+`knolo receipt capabilities` and requires
+`signature: "knolo-receipt-bundle-signature-v1"`. Published CLI versions
+through 6.2.11 lack that capability. Signed entries become available to
+the Action when a CLI release includes it.
+
+A signed row requires exit zero, `ok: true`, a verified signature, and
+successful bundle checks. The Action's `results` JSON includes the
 signature, replay, and authorization outcomes in the row's
 `receiptVerification` object when the CLI reports them. See the
 [receipt bundle guide](../../../docs/guides/receipt-bundle.md#sign-and-verify-with-a-trusted-issuer).
