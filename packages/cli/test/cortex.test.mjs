@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -85,6 +85,59 @@ test('cortex runs from a global install where @knolo/core is nested under the CL
     );
     assert.equal(verified.status, 0, verified.stderr);
     assert.match(verified.stdout, /^ok sha256-/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cortex rejects value flags with a missing value instead of reading the next flag', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-flags-'));
+  try {
+    const bytes = await buildPack([{ id: 'alpha', text: 'Alpha inspection of the valve passed on Monday.' }]);
+    const image = path.join(dir, 'knowledge.knolo');
+    writeFileSync(image, bytes);
+    const found = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', 'candidates.json'], dir);
+    assert.equal(found.status, 0, found.stderr);
+
+    const base = {
+      find: ['cortex', 'find', image, '--question', 'valve inspection'],
+      ask: ['cortex', 'ask', image, '--question', 'valve inspection'],
+      verify: ['cortex', 'verify', '--image', image, '--answer', 'candidates.json'],
+    };
+    const cases = [
+      ['find', '--question'],
+      ['find', '--top-k'],
+      ['find', '--policy'],
+      ['find', '--out'],
+      ['ask', '--graph'],
+      ['ask', '--plan'],
+      ['ask', '--mode'],
+      ['ask', '--created-at'],
+      ['verify', '--image'],
+      ['verify', '--answer'],
+      ['verify', '--graph'],
+      ['verify', '--question'],
+    ];
+    for (const [sub, flag] of cases) {
+      for (const tail of [[], [''], ['--out', 'swallowed.json']]) {
+        const result = run([...base[sub], flag, ...tail], dir);
+        const label = `${sub} ${flag} ${JSON.stringify(tail)}`;
+        assert.equal(result.status, 1, label);
+        assert.match(result.stderr, new RegExp(`^knolo: Missing value for ${flag}\\.\\n`), label);
+        assert.equal(result.stdout, '', label);
+      }
+    }
+    for (const name of ['swallowed.json', '--out', '--answer', '--image']) {
+      assert.equal(existsSync(path.join(dir, name)), false, name);
+    }
+
+    const explained = run(['cortex', 'explain', '--answer'], dir);
+    assert.equal(explained.status, 1);
+    assert.match(explained.stderr, /^knolo: Missing value for --answer\./);
+
+    const negative = run([...base.find, '--top-k', '-1'], dir);
+    assert.equal(negative.status, 1);
+    assert.match(negative.stderr, /--top-k must be a positive integer/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
