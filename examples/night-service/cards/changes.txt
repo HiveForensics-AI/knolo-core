@@ -1,0 +1,8 @@
+Nightlink Quay Depot | Calendar changes | Original
+The two entries below are the complete list of exceptions for this example.
+Use 1 to add a service and 2 to remove one. The key is the service ID and service date.
+
+service_date,service_id,exception_type
+20270205,LATE,2
+20270205,EXTRA,1
+END changes
