@@ -176,17 +176,21 @@ export function buildSystemPrompt(
   const placeholders = Array.from(
     source.matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g)
   ).map((m) => m[1]);
-  for (const key of placeholders) {
-    if (!(key in patch)) {
+  // Inherited properties are not prompt patch values.
+  const requireOwnPatchValue = (key: string): void => {
+    if (Reflect.getOwnPropertyDescriptor(patch, key) === undefined) {
       throw new Error(
         `agent ${agent.id} system prompt missing patch value for placeholder: ${key}`
       );
     }
-  }
+  };
+  for (const key of placeholders) requireOwnPatchValue(key);
 
-  return source.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, key) =>
-    String(patch[key])
-  );
+  return source.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, key) => {
+    // An earlier replacement may have changed the patch.
+    requireOwnPatchValue(key);
+    return String(patch[key]);
+  });
 }
 
 export function resolveAgent(
