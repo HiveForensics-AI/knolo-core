@@ -213,12 +213,18 @@ export function computeReflexMRSProblemDigestV1(
   );
 }
 
+/**
+ * Keep every subset that is nondominated on token cost, atom count, and
+ * predicted success. Lookup filters on both token and atom budgets, so a
+ * smaller subset must survive even when a larger one is cheaper or more
+ * likely to succeed.
+ */
 function paretoFrontier(
   subsets: ReflexMRSSubsetV1[]
 ): ReflexMRSFrontierEntryV1[] {
   const unique = new Map<string, ReflexMRSSubsetV1>();
   for (const subset of subsets) {
-    const key = `${numberToken(subset.tokenCost)}\0${numberToken(subset.predictedSuccess)}`;
+    const key = `${numberToken(subset.tokenCost)}\0${subset.selectedAtomIds.length}\0${numberToken(subset.predictedSuccess)}`;
     const previous = unique.get(key);
     if (
       !previous ||
@@ -233,8 +239,10 @@ function paretoFrontier(
           (other) =>
             other !== candidate &&
             other.tokenCost <= candidate.tokenCost &&
+            other.selectedAtomIds.length <= candidate.selectedAtomIds.length &&
             other.predictedSuccess >= candidate.predictedSuccess &&
             (other.tokenCost < candidate.tokenCost ||
+              other.selectedAtomIds.length < candidate.selectedAtomIds.length ||
               other.predictedSuccess > candidate.predictedSuccess)
         )
     )
@@ -276,8 +284,8 @@ function compareEntries(
 ): number {
   return (
     left.tokenCost - right.tokenCost ||
-    right.predictedSuccess - left.predictedSuccess ||
     left.selectedAtomIds.length - right.selectedAtomIds.length ||
+    right.predictedSuccess - left.predictedSuccess ||
     compareIds(left.selectedAtomIds, right.selectedAtomIds)
   );
 }
