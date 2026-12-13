@@ -1,0 +1,25 @@
+{
+  "mcp": {
+    "allowed": ["knolo"]
+  },
+  "mcpServers": {
+    "knolo": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.4",
+        "--config",
+        "/absolute/path/to/knolo-mcp.json"
+      ],
+      "env": {},
+      "timeout": 30000,
+      "trust": false,
+      "includeTools": [
+        "knolo_search",
+        "knolo_get",
+        "knolo_verify",
+        "knolo_status"
+      ]
+    }
+  }
+}

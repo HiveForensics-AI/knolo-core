@@ -129,6 +129,12 @@ extension. The draft is
 not receive a URL. The server does not listen on a port. Submitting the
 extension is a separate pull request.
 
+Gemini CLI reads MCP servers from `~/.gemini/settings.json` and only connects to
+servers named in `mcp.allowed`. The plugin in
+[`plugins/gemini-cli-knolo`](../../plugins/gemini-cli-knolo) sets both, plus a
+`GEMINI.md` file. The config path is absolute, and a missing config fails
+closed.
+
 The [awesome-mcp-servers](listings/awesome-mcp-servers.md) line belongs under
 Knowledge & Memory. It names this package as a local TypeScript server and
 pins `@knolo/mcp@0.2.4`. There is no badge, because Knolo is not listed there
