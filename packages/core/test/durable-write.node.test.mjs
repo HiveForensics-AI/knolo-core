@@ -85,7 +85,18 @@ test('durable writes use unique exclusive temp handles without following predict
 
     const fixedNow = 1700000000000;
     const predictableTmp = `${file}.${process.pid}.${fixedNow}.tmp`;
-    fs.symlinkSync(sentinel, predictableTmp);
+    let createdSymlink = false;
+    try {
+      fs.symlinkSync(sentinel, predictableTmp, 'file');
+      createdSymlink = true;
+    } catch (error) {
+      if (!(process.platform === 'win32' && error?.code === 'EPERM')) {
+        throw error;
+      }
+      // Unprivileged Windows without Developer Mode cannot create file symlinks;
+      // still exercise unique exclusive ('wx') temp handles with a regular decoy file.
+      fs.writeFileSync(predictableTmp, 'decoy');
+    }
 
     const origNow = Date.now;
     const origOpenSync = fs.openSync;
@@ -108,7 +119,11 @@ test('durable writes use unique exclusive temp handles without following predict
     }
 
     assert.equal(fs.readFileSync(sentinel, 'utf8'), 'do-not-touch');
-    assert.equal(fs.lstatSync(predictableTmp).isSymbolicLink(), true);
+    if (createdSymlink) {
+      assert.equal(fs.lstatSync(predictableTmp).isSymbolicLink(), true);
+    } else {
+      assert.equal(fs.readFileSync(predictableTmp, 'utf8'), 'decoy');
+    }
     assert.deepEqual([...fs.readFileSync(file)], [40, 50]);
     assert.equal(openedTempCalls.length, 2);
     assert.equal(openedTempCalls[0].flags, 'wx');
