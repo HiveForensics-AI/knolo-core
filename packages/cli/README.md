@@ -422,6 +422,11 @@ locale. Case and Unicode spelling are preserved. Existing packs remain
 readable. A rebuild can change the byte digest if the old locale sorted
 those files differently.
 
+Direct builds with `--agents` read filenames in UTF-8 byte order and store
+agents in ascending ASCII ID order. Even under `en_US.UTF-8`, rebuilding
+can change the pack digest. For example, `a_b` now follows `a-b` and `a.b`.
+Check the rebuilt digest before updating the pin.
+
 ---
 
 ## 🧠 Agent Features

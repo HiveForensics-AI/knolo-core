@@ -1992,9 +1992,10 @@ function loadAgentsFromDir(agentsDir, core) {
     .filter((name) =>
       ['.json', '.yaml', '.yml'].includes(path.extname(name).toLowerCase())
     )
-    .sort((a, b) => a.localeCompare(b));
+    .map((file) => ({ file, key: Buffer.from(file, 'utf8') }))
+    .sort((a, b) => Buffer.compare(a.key, b.key));
 
-  const loaded = entries.map((file) => {
+  const loaded = entries.map(({ file }) => {
     const full = path.join(path.resolve(agentsDir), file);
     const parsed = parseAgentFileContent(readFileSync(full, 'utf8'), full);
     const agent =
@@ -2013,14 +2014,15 @@ function loadAgentsFromDir(agentsDir, core) {
   for (const [id, files] of dupes.entries()) {
     if (files.length > 1) {
       throw createError(
-        `Duplicate agent id "${id}" found in files: ${files.sort((a, b) => a.localeCompare(b)).join(', ')}`
+        `Duplicate agent id "${id}" found in files: ${files.join(', ')}`
       );
     }
   }
 
+  // Validated agent IDs are ASCII slugs. Their order is part of the pack.
   const agents = loaded
     .map((x) => x.agent)
-    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const registry = { version: 1, agents };
   if (typeof core.validateAgentRegistry === 'function')
     core.validateAgentRegistry(registry);
