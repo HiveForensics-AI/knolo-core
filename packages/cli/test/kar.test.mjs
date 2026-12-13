@@ -418,3 +418,137 @@ test('version, demo, and conformance', () => {
   assert.match(demo.stdout, /operations UNSATISFIED_EVIDENCE_REQUIREMENTS missing-permit/);
   assert.match(demo.stdout, /VERIFIED/);
 });
+
+const BENCHMARK_OVERWRITE_QUOTE = 'The customer shall pay the monthly fee.';
+
+function benchmarkDecisions(to) {
+  return {
+    items: [
+      {
+        evidenceId: 'pay',
+        action: 'label',
+        quote: BENCHMARK_OVERWRITE_QUOTE,
+        relation: 'requires',
+        from: 'agreement',
+        fromKind: 'agreement',
+        to,
+        toKind: 'payment',
+        requirements: ['payment-duty'],
+      },
+    ],
+  };
+}
+
+function benchmarkFixture(t) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kar-benchmark-out-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(dir, 'packet.json'),
+    JSON.stringify({
+      format: 'kar-annotation-packet-1',
+      documentId: 'guide-example',
+      domain: 'contracts',
+      source: { title: 'Guide example', family: 'example', license: 'guide' },
+      blocks: [{ evidenceId: 'pay', heading: 'Payment', text: BENCHMARK_OVERWRITE_QUOTE }],
+    })
+  );
+  writeFileSync(path.join(dir, 'a.json'), JSON.stringify(benchmarkDecisions('pay-fee')));
+  writeFileSync(
+    path.join(dir, 'b.json'),
+    JSON.stringify(benchmarkDecisions('pay-monthly-fee'))
+  );
+  return dir;
+}
+
+function runBenchmarkAnnotate(dir, decisionsFile, out, role, reviewer) {
+  return run(
+    [
+      'kar',
+      'benchmark',
+      'annotate',
+      '--packet',
+      'packet.json',
+      '--decisions',
+      decisionsFile,
+      '--out',
+      out,
+      '--role',
+      role,
+      '--reviewer-id',
+      reviewer,
+    ],
+    dir
+  );
+}
+
+function runBenchmarkAdjudicate(dir, out, role, reviewer) {
+  return run(
+    [
+      'kar',
+      'benchmark',
+      'adjudicate',
+      '--packet',
+      'packet.json',
+      '--a',
+      'pass-a.json',
+      '--b',
+      'pass-b.json',
+      '--decisions',
+      'a.json',
+      '--out',
+      out,
+      '--role',
+      role,
+      '--reviewer-id',
+      reviewer,
+    ],
+    dir
+  );
+}
+
+test('annotate refuses to replace an existing annotation pass', (t) => {
+  const dir = benchmarkFixture(t);
+  const first = runBenchmarkAnnotate(dir, 'a.json', 'pass-a.json', 'human', 'reviewer-a');
+  assert.equal(first.status, 0, first.stderr || first.stdout);
+  const human = readFileSync(path.join(dir, 'pass-a.json'), 'utf8');
+
+  const model = runBenchmarkAnnotate(
+    dir,
+    'b.json',
+    'pass-a.json',
+    'model-assistant',
+    'llama3.1:latest'
+  );
+  assert.notEqual(model.status, 0, model.stdout);
+  assert.match(model.stderr, /Refusing to overwrite pass-a\.json/);
+  assert.equal(readFileSync(path.join(dir, 'pass-a.json'), 'utf8'), human);
+});
+
+test('adjudicate refuses to replace released gold or its own input pass', (t) => {
+  const dir = benchmarkFixture(t);
+  const passA = runBenchmarkAnnotate(dir, 'a.json', 'pass-a.json', 'human', 'reviewer-a');
+  assert.equal(passA.status, 0, passA.stderr || passA.stdout);
+  const passB = runBenchmarkAnnotate(
+    dir,
+    'b.json',
+    'pass-b.json',
+    'domain-expert',
+    'reviewer-b'
+  );
+  assert.equal(passB.status, 0, passB.stderr || passB.stdout);
+  const released = runBenchmarkAdjudicate(dir, 'gold.json', 'human-adjudicator', 'judge-1');
+  assert.equal(released.status, 0, released.stderr || released.stdout);
+  const gold = readFileSync(path.join(dir, 'gold.json'), 'utf8');
+  assert.equal(JSON.parse(gold).releaseGold, true);
+  const inputA = readFileSync(path.join(dir, 'pass-a.json'), 'utf8');
+
+  // A model-assistant run must not turn released human gold into
+  // releaseGold: false, or replace the pass it reads.
+  for (const out of ['gold.json', 'pass-a.json']) {
+    const rerun = runBenchmarkAdjudicate(dir, out, 'model-assistant', 'openchat:latest');
+    assert.notEqual(rerun.status, 0, rerun.stdout);
+    assert.match(rerun.stderr, new RegExp(`Refusing to overwrite ${out}`));
+  }
+  assert.equal(readFileSync(path.join(dir, 'gold.json'), 'utf8'), gold);
+  assert.equal(readFileSync(path.join(dir, 'pass-a.json'), 'utf8'), inputA);
+});

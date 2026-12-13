@@ -13,6 +13,7 @@ This command does not read producer output, Domain Pack hits, or KAR results.
 
 Roles: human, domain-expert, human-adjudicator, model-assistant.
 A model id cannot use a human role.
+An existing --out file is left unchanged.
 `;
 
 const ROLES = ['human', 'domain-expert', 'human-adjudicator', 'model-assistant'];
@@ -318,6 +319,13 @@ function readJson(file) {
   return readBoundedJson(file);
 }
 
+// An annotation pass or a gold file is reviewer work. Never replace one,
+// including an --a or --b input passed again as --out.
 function writeJson(file, value) {
-  writeFileSync(path.resolve(process.cwd(), file), `${JSON.stringify(value, null, 2)}\n`);
+  try {
+    writeFileSync(path.resolve(process.cwd(), file), `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx' });
+  } catch (error) {
+    if (error && error.code === 'EEXIST') throw new Error(`Refusing to overwrite ${file}. Choose a new --out path.`);
+    throw error;
+  }
 }
