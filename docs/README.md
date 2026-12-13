@@ -169,6 +169,7 @@ operational guides for Knolo.
 - [OpenCode](integrations/opencode.md) — a local stdio server for OpenCode.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
+- [Neovim](../examples/neovim/README.md) — search a local image from a scratch buffer with a native Lua stdio client.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
