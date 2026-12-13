@@ -1,0 +1,9 @@
+extensions:
+  knolo:
+    type: stdio
+    name: knolo
+    cmd: npx
+    args: ['-y', '@knolo/mcp@0.2.4']
+    envs:
+      KNOLO_MCP_CONFIG: /absolute/knolo-mcp.json
+    enabled: true
