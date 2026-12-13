@@ -9,7 +9,10 @@ import {
   normalizeMemorySource,
   normalizeMemoryTimestamp,
 } from './engram.js';
-import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
+import {
+  matchesMemoryLabels,
+  validateMemoryLabels as validateMemoryLabelsInHostOrder,
+} from './label.js';
 
 export type MemoryOpV1 =
   | {
@@ -110,12 +113,15 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
 
     if (op.op === 'label') {
       if (tombstones.has(op.id)) continue;
-      const labels = validateMemoryLabels(op.labels);
+      const labels = validateMemoryLabelsInCodeUnitOrder(op.labels);
       const memory = memories.get(op.id);
       if (memory) {
         memories.set(op.id, {
           ...memory,
-          labels: validateMemoryLabels([...memory.labels, ...labels]),
+          labels: validateMemoryLabelsInCodeUnitOrder([
+            ...memory.labels,
+            ...labels,
+          ]),
         });
       } else if (labels.length > 0) {
         const pending = pendingLabels.get(op.id) ?? new Set<string>();
@@ -143,10 +149,10 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
   return [...memories.values()]
     .map((memory) => ({
       ...memory,
-      labels: [...memory.labels].sort((a, b) => a.localeCompare(b)),
-      links: [...memory.links].sort((a, b) => a.id.localeCompare(b.id)),
+      labels: [...memory.labels].sort(compareCodeUnits),
+      links: [...memory.links].sort((a, b) => compareCodeUnits(a.id, b.id)),
     }))
-    .sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id));
+    .sort((a, b) => a.ts - b.ts || compareCodeUnits(a.id, b.id));
 }
 
 function normalizeMemoryLog(log: MemoryLogV1): MemoryLogV1 {
@@ -166,7 +172,8 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
       op: 'remember',
       ts: normalizeMemoryTimestamp(op.ts),
       actor: normalizeMemoryActor(op.actor),
-      memory,
+      // normalizeMemoryInput() validates labels in host-locale order.
+      memory: { ...memory, labels: [...memory.labels].sort(compareCodeUnits) },
     };
   }
 
@@ -185,7 +192,7 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
       ts: normalizeMemoryTimestamp(op.ts),
       actor: normalizeMemoryActor(op.actor),
       id: String(op.id),
-      labels: validateMemoryLabels(op.labels),
+      labels: validateMemoryLabelsInCodeUnitOrder(op.labels),
     };
   }
 
@@ -200,19 +207,38 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
   };
 }
 
+// Order by UTF-16 code units, the same order as Array.prototype.sort() with no
+// comparator. localeCompare() depends on the host's ICU locale, which would let
+// the same input produce different results on different machines.
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+// validateMemoryLabels() in label.ts sorts labels with localeCompare(), so sort
+// its result again: normalized labels are serialized and must not depend on
+// the host locale.
+function validateMemoryLabelsInCodeUnitOrder(
+  labels: Parameters<typeof validateMemoryLabelsInHostOrder>[0]
+): string[] {
+  return [...validateMemoryLabelsInHostOrder(labels)].sort(compareCodeUnits);
+}
+
 function compareMemoryOps(a: MemoryOpV1, b: MemoryOpV1): number {
   const tsA = a.ts;
   const tsB = b.ts;
   if (tsA !== tsB) return tsA - tsB;
 
-  const actorCmp = a.actor.localeCompare(b.actor);
+  const actorCmp = compareCodeUnits(a.actor, b.actor);
   if (actorCmp !== 0) return actorCmp;
 
   const rankA = memoryOpRank(a.op);
   const rankB = memoryOpRank(b.op);
   if (rankA !== rankB) return rankA - rankB;
 
-  return stableSerializeMemoryOp(a).localeCompare(stableSerializeMemoryOp(b));
+  return compareCodeUnits(
+    stableSerializeMemoryOp(a),
+    stableSerializeMemoryOp(b)
+  );
 }
 
 function memoryOpRank(op: MemoryOpV1['op']): number {
@@ -265,8 +291,8 @@ function mergeLabels(
   labels: string[],
   pending?: Set<string>
 ): string[] {
-  if (!pending || pending.size === 0) return [...labels].sort((a, b) => a.localeCompare(b));
-  return validateMemoryLabels([...labels, ...pending]);
+  if (!pending || pending.size === 0) return [...labels].sort(compareCodeUnits);
+  return validateMemoryLabelsInCodeUnitOrder([...labels, ...pending]);
 }
 
 function mergeLinks(
@@ -282,7 +308,7 @@ function mergeLinks(
       }
     }
   }
-  return [...map.values()].sort((a, b) => a.id.localeCompare(b.id));
+  return [...map.values()].sort((a, b) => compareCodeUnits(a.id, b.id));
 }
 
 function createLink(op: Extract<MemoryOpV1, { op: 'link' }>): MemoryLinkV1 {
