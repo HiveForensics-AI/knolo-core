@@ -2101,13 +2101,15 @@ fn decode_cbor(bytes: &[u8], cursor: &mut usize, depth: u32) -> Result<CborValue
             }
 
             let mut values: Vec<(String, CborValue)> = Vec::new();
+            // A linear scan per key makes a map of n keys cost n^2/2 comparisons.
+            let mut seen: HashSet<String> = HashSet::new();
             for _ in 0..len {
                 let key = match decode_cbor(bytes, cursor, depth + 1)? {
                     CborValue::Text(value) => value,
                     _ => return Err(KnoloError::InvalidPack("V5 map key is not text".into())),
                 };
 
-                if values.iter().any(|(name, _)| name == &key) {
+                if !seen.insert(key.clone()) {
                     return Err(KnoloError::InvalidPack("duplicate V5 map key".into()));
                 }
 
