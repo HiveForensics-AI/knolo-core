@@ -113,6 +113,8 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   if (postCount > 128 * 1024 * 1024)
     throw new Error('Legacy postings declaration exceeds safety limit.');
   offset += 4;
+  if (postCount > Math.floor((buf.byteLength - offset) / 4))
+    throw new Error('Invalid or truncated pack: postings exceeds payload.');
   const postings = new Uint32Array(postCount);
   for (let i = 0; i < postCount; i++) {
     postings[i] = dv.getUint32(offset, true);
@@ -257,17 +259,42 @@ function looksLikeSemanticJson(parsed: unknown): boolean {
 function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
   const vectors = sem?.blocks?.vectors;
   const scales = sem?.blocks?.scales;
+  const dims = Number(sem?.dims ?? 0);
+  const vecOffset = Number(vectors?.byteOffset ?? 0);
+  const vecLength = Number(vectors?.length ?? 0);
+  if (
+    !Number.isSafeInteger(dims) ||
+    dims < 0 ||
+    !Number.isSafeInteger(vecOffset) ||
+    !Number.isSafeInteger(vecLength) ||
+    vecOffset < 0 ||
+    vecLength < 0 ||
+    vecOffset > blob.byteLength ||
+    vecLength > blob.byteLength - vecOffset
+  ) {
+    throw new Error('Invalid legacy semantic section bounds.');
+  }
 
   const vecs = new Int8Array(
     blob.buffer,
-    blob.byteOffset + Number(vectors?.byteOffset ?? 0),
-    Number(vectors?.length ?? 0)
+    blob.byteOffset + vecOffset,
+    vecLength
   );
 
   let scaleView: Uint16Array | undefined;
   if (scales) {
     const scaleLen = Number(scales.length ?? 0);
     const scaleOffset = Number(scales.byteOffset ?? 0);
+    if (
+      !Number.isSafeInteger(scaleLen) ||
+      !Number.isSafeInteger(scaleOffset) ||
+      scaleLen < 0 ||
+      scaleOffset < 0 ||
+      scaleOffset > blob.byteLength ||
+      scaleLen > Math.floor((blob.byteLength - scaleOffset) / 2)
+    ) {
+      throw new Error('Invalid legacy semantic section bounds.');
+    }
     const dv = new DataView(
       blob.buffer,
       blob.byteOffset + scaleOffset,
@@ -282,7 +309,7 @@ function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
   return {
     version: 1,
     modelId: String(sem?.modelId ?? ''),
-    dims: Number(sem?.dims ?? 0),
+    dims,
     encoding: 'int8_l2norm',
     perVectorScale: Boolean(sem?.perVectorScale),
     vecs,
