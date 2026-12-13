@@ -61,7 +61,7 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
 
   input.atoms.forEach(validateReflexAtomV1);
   const atoms = uniqueByKey(input.atoms, 'atom');
-  const sourceObjects = (input.sources ?? []).map((source) => ({
+  const sourceCandidates = (input.sources ?? []).map((source) => ({
     kind: 'source' as const,
     bytes: new Uint8Array(source.bytes),
     meta: {
@@ -70,10 +70,17 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
       reflex_role: 'evidence',
     },
   }));
-  const sourceIds = sourceObjects.map((source) =>
-    objectId(source.kind, source.bytes, source.meta)
-  );
-  const sourceSet = new Set(sourceIds);
+  // Sources with the same bytes and metadata are one content-addressed object.
+  // Keep one copy so the manifest never lists the same source ID twice.
+  const sourceObjects: typeof sourceCandidates = [];
+  const sourceSet = new Set<Digest>();
+  for (const source of sourceCandidates) {
+    const id = objectId(source.kind, source.bytes, source.meta);
+    if (sourceSet.has(id)) continue;
+    sourceSet.add(id);
+    sourceObjects.push(source);
+  }
+  const sourceIds = [...sourceSet];
 
   for (const atom of atoms) {
     if (atom.scope.namespace !== input.namespace)
