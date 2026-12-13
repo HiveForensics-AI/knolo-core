@@ -129,6 +129,11 @@ extension. The draft is
 not receive a URL. The server does not listen on a port. Submitting the
 extension is a separate pull request.
 
+Zed keeps MCP servers under `context_servers` in its `settings.json`. The plugin
+in [`plugins/zed-knolo`](../../plugins/zed-knolo) carries that block plus a
+project `.rules` file. Zed does not expand shell variables in its settings, so
+the config path is absolute, and a missing config fails closed.
+
 The [awesome-mcp-servers](listings/awesome-mcp-servers.md) line belongs under
 Knowledge & Memory. It names this package as a local TypeScript server and
 pins `@knolo/mcp@0.2.4`. There is no badge, because Knolo is not listed there
