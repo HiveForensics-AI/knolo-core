@@ -782,3 +782,93 @@ async function waitForFiles(dir, suffix, count) {
   }
   throw new Error(`Timed out waiting for ${suffix} files in ${dir}.`);
 }
+
+test('exchange discover does not fall back to another registry when --registry has no value', async (t) => {
+  const requests = [];
+  const server = createServer((request, response) => {
+    requests.push(request.url);
+    response.setHeader('content-type', 'application/json');
+    response.end(
+      JSON.stringify({
+        publisher: {
+          handle: 'acme',
+          exchange: [
+            {
+              url: 'https://agents.example.com/exchange',
+              keyId: 'agent-a-1',
+              keyringRoot: `sha256-${'ab'.repeat(32)}`,
+            },
+          ],
+        },
+      })
+    );
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const fallback = `http://127.0.0.1:${server.address().port}`;
+
+  const result = await runExchangeCliRaw(['exchange', 'discover', 'acme', '--registry'], {
+    KNOLO_HUB_URL: fallback,
+  });
+
+  assert.notEqual(result.code, 0, result.stdout);
+  assert.match(result.stderr, /Missing value for --registry/);
+  assert.deepEqual(requests, []);
+});
+
+test('exchange value flags fail closed when the value is missing', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-flags-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const cases = [
+    {
+      // A trailing --home used to be dropped, so the import went to the
+      // default home instead of the one the caller named.
+      args: ['exchange', 'import', 'offer-dir', '--config', 'x.json', '--home'],
+      flag: '--home',
+    },
+    {
+      // --to used to swallow --config, and x.json became a positional.
+      args: ['exchange', 'offer', 'image.knolo', '--to', '--config', 'x.json'],
+      flag: '--to',
+    },
+    {
+      // An empty --now used to become Number('') === 0.
+      args: ['exchange', 'inspect', 'r1', '--home', home, '--now', ''],
+      flag: '--now',
+    },
+    {
+      args: ['exchange', 'pull', 'offer-1', '--from', '--home', home],
+      flag: '--from',
+    },
+    { args: ['exchange', 'relay', '--config'], flag: '--config' },
+  ];
+  for (const { args, flag } of cases) {
+    const result = await runExchangeCliRaw(args, { KNOLO_HOME: home });
+    assert.notEqual(result.code, 0, `${args.join(' ')}\n${result.stdout}`);
+    assert.match(
+      result.stderr,
+      new RegExp(`Missing value for ${flag}\\b`),
+      args.join(' ')
+    );
+  }
+  assert.deepEqual(readdirSync(home), []);
+});
+
+function runExchangeCliRaw(args, env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [cliPath, ...args], {
+      cwd: tmpdir(),
+      env: { ...process.env, ...env },
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('exit', (code) => resolve({ code, stdout, stderr }));
+  });
+}
