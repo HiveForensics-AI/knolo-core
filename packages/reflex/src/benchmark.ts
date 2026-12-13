@@ -235,7 +235,21 @@ export function validateReflexBenchmarkSplitPlanV1(
     JSON.stringify(expected.tasks) !== JSON.stringify(value.tasks)
   )
     throw new Error('Reflex benchmark split plan digest mismatch.');
+  // Neither digest covers counts, so bind them to the verified task splits
+  // before validateReflexBenchmarkDatasetV1 or a report reads them.
+  const countKeys = Object.keys(value.counts);
+  if (
+    countKeys.length !== SPLIT_NAMES.length ||
+    SPLIT_NAMES.some((split) => value.counts[split] !== expected.counts[split])
+  )
+    throw new Error('Reflex benchmark split counts do not match task splits.');
 }
+
+const SPLIT_NAMES: ReflexBenchmarkSplitV1[] = [
+  'calibration',
+  'development',
+  'test',
+];
 
 function validateTasks(tasks: ReflexEvaluationTaskV1[]): void {
   if (
