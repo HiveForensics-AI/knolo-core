@@ -466,6 +466,54 @@ test('inspect and verify expose the v4 container', () => {
   assert.equal(verified.verified, true);
 });
 
+for (const command of ['inspect', 'verify']) {
+  test(`${command} rejects --pack instead of opening the default pack`, (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-pack-flag-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    runCli(['init'], cwd);
+    runCli(['build'], cwd);
+    assert.equal(JSON.parse(runCli([command], cwd)).format, 'v4');
+    assert.throws(
+      () => runCli([command, '--pack', 'missing.knolo'], cwd),
+      new RegExp(`Unknown flag for ${command}: --pack`)
+    );
+  });
+}
+
+test('local pack commands reject unused flags and missing values before IO', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-pack-args-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  assert.throws(
+    () => runCli(['explain', 'receipt.json', '--out', 'copy'], cwd),
+    /Unknown flag for explain: --out/
+  );
+  assert.throws(
+    () => runCli(['diff', 'a', 'b', '--to', '4'], cwd),
+    /Unknown flag for diff: --to/
+  );
+  assert.throws(
+    () => runCli(['explain', 'receipt.json', '--pack'], cwd),
+    /Missing value for --pack/
+  );
+});
+
+test('migrate rejects missing values without writing a pack', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-migrate-args-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(path.join(cwd, 'note.txt'), 'alpha legacy text');
+  runCli(['icp', 'build-pack', 'note.txt', '--out', 'legacy.knolo'], cwd);
+  assert.throws(
+    () => runCli(['migrate', 'legacy.knolo', '--out', '--to', '4'], cwd),
+    /Missing value for --out/
+  );
+  assert.equal(existsSync(path.join(cwd, '--to')), false);
+  assert.throws(
+    () => runCli(['migrate', 'legacy.knolo', '--out', 'new.knolo', '--to'], cwd),
+    /Missing value for --to/
+  );
+  assert.equal(existsSync(path.join(cwd, 'new.knolo')), false);
+});
+
 test('hub search maps filters and renders compact pack rows', async () => {
   const { runHubSearch } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
