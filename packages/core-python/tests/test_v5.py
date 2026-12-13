@@ -96,6 +96,25 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+def test_v5_eql_search_normalizes_portable_whitespace(image_bytes: bytes):
+    image = mount_knowledge_image_v5(image_bytes)
+    expected = query_knowledge_image_v5(image, 'FROM metadata SEARCH "hello" LIMIT 10')
+    padded = query_knowledge_image_v5(image, 'FROM metadata SEARCH "\ufeffhello\ufeff" LIMIT 10')
+    assert padded == expected
+
+    with pytest.raises(ValueError, match="SEARCH cannot be empty"):
+        query_knowledge_image_v5(image, 'FROM metadata SEARCH "\ufeff"')
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\x1c", "\x1d", "\x1e", "\x1f"])
+def test_v5_eql_keeps_non_ecmascript_controls_in_search(image_bytes: bytes, separator: str):
+    image = mount_knowledge_image_v5(image_bytes)
+    term = f"hello{separator}hello"
+    result = query_knowledge_image_v5(image, f'FROM metadata SEARCH "{term}"')
+    assert result.plan["search"] == term
+    assert result.hits == ()
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.
