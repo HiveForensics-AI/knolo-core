@@ -609,7 +609,14 @@ async function walk(
       return;
     }
     seen.add(realDirectory);
-    const entries = await readdir(realDirectory, { withFileTypes: true });
+    const entries = await readdir(realDirectory, {
+      withFileTypes: true,
+    }).catch((error: unknown) => {
+      // A subdirectory this account cannot list holds nothing it could
+      // index, so it must not fail every scope. An unreadable root still does.
+      if (realDirectory !== root && isPermissionDenied(error)) return [];
+      throw error;
+    });
     for (const entry of entries) {
       if (isDeniedPath(entry.name)) continue;
       const abs = path.join(realDirectory, entry.name);
@@ -636,6 +643,14 @@ async function walk(
     }
   }
   await descend(root);
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code: unknown }).code)
+      : '';
+  return code === 'EACCES' || code === 'EPERM';
 }
 
 async function resolveAllowedSidecar(
