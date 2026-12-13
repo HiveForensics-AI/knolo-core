@@ -23,6 +23,8 @@ limit defaults to 100 and is capped at 1000. An optional `textQuery` object on
 a plan is not part of this grammar. Plans that omit it keep this substring
 match and object-id order.
 
+See [Text query](#text-query) for `textQuery` and its `matcher`.
+
 KIP-0018 adds bounded equality joins and one-field deterministic ordering while
 preserving the legacy plan and result roots when those clauses are absent.
 Mutation statements, embedded expressions, authority checks, and policy
@@ -49,6 +51,101 @@ filter order. The plan is encoded as canonical CBOR:
 ```text
 knolo:query-plan:v1\0 || canonical_cbor(plan)
 ```
+
+## Text query
+
+A plan may carry a `textQuery` object instead of `search`. It is not part of the EQL
+grammar, and `search` must be `null` when it is present. It is part of the
+canonical plan, so `planRoot` covers every key in it:
+
+```text
+"textQuery": {
+  "mode": "all"|"any"|"partial",
+  "rank": "id"|"relevance",
+  "terms": [{"text": text, "phrase": bool}],
+  "matcher": "legacy-v1"|"unicode-nfkc-v2"      ; optional
+}
+```
+
+Any other key in `textQuery` makes the plan invalid. Only own properties of
+`textQuery` and of each term count: an inherited key, such as a polluted
+`Object.prototype.matcher`, is ignored. When `matcher` is present it
+must be one of the two strings; a JavaScript `matcher: undefined` is rejected
+with the same error instead of reaching the CBOR encoder. An omitted `matcher`
+means `legacy-v1`, and verifiers must not add the field. An omitted `matcher` and
+an explicit `"legacy-v1"` give the same hits but different `planRoot` and
+`resultRoot` values, because the canonical CBOR differs.
+
+Object bytes are decoded as UTF-8 with the platform `TextDecoder` (WHATWG: an
+invalid sequence becomes U+FFFD and a leading BOM is dropped). Each term counts
+the whole-word occurrences of its folded text in the folded object text.
+Occurrences may overlap: the search resumes one UTF-16 code unit after the
+start of each match, so `go go` occurs three times in `go go go go`. Mode `all`
+needs every term to occur, `any` and `partial` need one. With
+`rank: "relevance"` hits sort by matched terms, then title occurrences, then body
+occurrences (all descending), then object id. The title is the folded last
+segment of `meta.path` (split on `/` and `\`), a newline, and the first line of the
+folded text; the body is every later line. Lines split on `\n` or `\r\n` after
+folding. Terms are folded once per query.
+
+`legacy-v1` is the matcher every plan used before `matcher` existed and is frozen as
+recorded: `toLowerCase()`, JavaScript `\s+` collapsed to one space, and a match is
+rejected when the single UTF-16 unit before or after it is `\p{L}`. Its results
+depend on the host's Unicode data.
+
+`unicode-nfkc-v2` uses frozen Unicode 17.0.0 tables in `@knolo/core` and never calls
+`String.prototype.normalize`, `toLowerCase` or a Unicode property regular expression,
+so every host gives the same result:
+
+1. **Stream-Safe.** UAX #15 Stream-Safe Text Format: a U+034F COMBINING
+   GRAPHEME JOINER is inserted before a code point when the run of
+   non-starters (counted in NFKD) would exceed 30. The inserted joiner blocks
+   canonical reordering and composition and is removed after step 2. Text whose
+   runs stay within 30 is unaffected. Past 30 the fold is not guaranteed to be
+   idempotent: `a` + 29 × U+0316 + U+0345 + U+0301 folds to `a` + 29 × U+0316 +
+   U+03B9 + U+0301 (the joiner keeps U+0301 from composing), and folding that
+   again gives `a` + 29 × U+0316 + U+03AF.
+2. **Fold.** `toNFKC_Casefold`: NFD, then each code point maps by `NFKC_Casefold`
+   (DerivedNormalizationProps.txt), then NFC. This applies full case folding
+   (`ß` becomes `ss`, final `ς` becomes `σ`, so `ΟΔΟΣ` matches in `ΟΔΟΣ.ΑΘΗΝΑΣ`),
+   compatibility mappings (`ﬁ`, fullwidth and outlined letters) and removes
+   default-ignorable code points such as U+00AD SOFT HYPHEN, U+034F, U+200B to
+   U+200F, U+2060 and U+FEFF, so `information` matches `infor\u00ADmation` and
+   `infor` does not. Combining marks stay: `cafe` does not match `café`. U+0130
+   (`İ`) folds to `i` + U+0307, so `İstanbul` matches `İSTANBUL` but not `istanbul`;
+   there is no Turkish-specific folding. Folding can lengthen text: U+FDFA
+   folds to 18 UTF-16 code units, the largest expansion in Unicode 17.0, so
+   folded text is at most 18 times the input. The TypeScript core keeps folded
+   object text only for objects that match, and only until they are ranked.
+3. **White space.** Each run of Unicode 17.0 `White_Space` (U+0009 to U+000D,
+   U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
+   U+205F, U+3000) becomes one U+0020, and the ends are trimmed, in the text
+   and in each term.
+4. **Boundaries.** A match is rejected when the whole code point before or
+   after it has General_Category L* or M* in Unicode 17.0. Digits, `_`,
+   punctuation, symbols and unassigned code points are boundaries.
+
+The tables are generated by `packages/core/scripts/generate-unicode17-tables.mjs`
+from UnicodeData.txt, DerivedNormalizationProps.txt and PropList.txt 17.0.0,
+whose SHA-256 values the script pins. A later Unicode version needs a new
+matcher name. Only the TypeScript core executes `textQuery`; the Python and Rust
+cores parse EQL strings only. `conformance/v5/query-v1.fixture.json` holds one EQL
+expression that every runtime replays, so `textQuery` vectors live in
+`packages/core/test/fixtures/text-query-unicode-nfkc-v2.json` and
+`text-query-legacy-v1.json` instead, next to `unicode17-normalization-test.json`
+(parts 0 and 2 to 5 of NormalizationTest.txt 17.0.0 with the pinned fold of
+every column, generated by
+`packages/core/scripts/generate-unicode17-normalization-fixture.mjs`).
+
+Query receipts bind the record version to the matcher. An
+`openclaw-knolo-query-v1` record's plan omits `matcher` (`legacy-v1`). An
+`openclaw-knolo-query-v2` record's plan carries `"matcher": "unicode-nfkc-v2"`.
+A plan with an explicit `"legacy-v1"` executes and verifies as a query result,
+but neither record version accepts it, and @knolo/tools never writes it. The
+core verifier, @knolo/tools, the CLI and the receipt and bundle schemas
+(redacted bundles included) apply the same rule. The receipt check that every
+plan term comes from the human-readable `query` uses this fold and White_Space
+collapse for `unicode-nfkc-v2` records, so it too is host-independent.
 
 ## Result root
 

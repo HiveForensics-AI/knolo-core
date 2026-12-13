@@ -152,6 +152,38 @@ EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.
 
+`textQuery.matcher` selects how words are compared
+(`KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`). A plan without it uses `legacy-v1`,
+which lower-cases the text and the terms with the host's Unicode data and
+reads boundaries one UTF-16 unit at a time. Recorded plans keep that matcher on
+replay, and the field is never added to them. `unicode-nfkc-v2` folds the
+text, the path segment and every term with `toNFKC_Casefold` from frozen
+Unicode 17.0 tables (after the UAX #15 Stream-Safe step), collapses Unicode
+`White_Space`, and treats letters and marks (General_Category L* and M*),
+read as whole code points, as part of a word. Decomposed `cafe\u0301` then
+matches `café`, `cafe` does not, and the result is the same on every
+JavaScript engine. Unknown `textQuery` keys and any other `matcher` value are
+rejected, and only own properties of `textQuery` count. The fold is exported as
+`foldUnicodeNfkcCasefoldV2` and `collapseUnicode17WhiteSpace`, so callers that
+build or check `unicode-nfkc-v2` terms (as @knolo/tools does) never use the
+host's `normalize` or `toLowerCase`. The full rules are in
+[KIP-0007](../../spec/KIP-0007-eql-v1.md#text-query).
+
+Version skew: @knolo/core 6.2.5 and older do not know `matcher`. Their
+`planRoot` still covers the key, but they replay every `textQuery` with
+`legacy-v1`, so for a `unicode-nfkc-v2` plan whose answer differs between
+the two matchers they invert verification: they reject the honest
+`unicode-nfkc-v2` result (`V5 query result root mismatch`) and accept a forged
+result that carries the `legacy-v1` hits under the same plan. They also reject
+a query history that contains a `unicode-nfkc-v2` entry (`V5 query history
+plan root mismatch`) and `openclaw-knolo-query-v2` receipt bundles
+(`Unsupported receipt bundle type`). Verify `unicode-nfkc-v2` results only with
+a core that exports `KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`. Maintainer trade-off:
+plan `version: 2` for `unicode-nfkc-v2` would make 6.2.5 fail closed
+(`Malformed V5 query plan.`) at the cost of a second plan wire format; this
+release keeps `version: 1` and binds the matcher in the receipt record version
+(`openclaw-knolo-query-v2`), which 6.2.5 rejects.
+
 Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
 available in the V5 EQL surface.

@@ -7,9 +7,14 @@ import {
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
 import {
+  textQueryMatcherOfV1,
   verifyKnowledgeQueryResultV5,
   type KnowledgeQueryResultV1,
 } from './knowledge_query_v5.js';
+import {
+  collapseUnicode17WhiteSpace,
+  foldUnicodeNfkcCasefoldV2,
+} from './unicode_nfkc_casefold_v2.js';
 import {
   evaluateKnowledgeQueryPolicyV5,
   type KnowledgeAuthorizationResultV1,
@@ -19,6 +24,13 @@ import { getTextEncoder } from './utils/utf8.js';
 
 export const KNOLO_RECEIPT_BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
+/**
+ * A query record whose plan sets textQuery.matcher to 'unicode-nfkc-v2'.
+ * openclaw-knolo-query-v1 records never carry textQuery.matcher, so their
+ * digest-covered bytes stay the same (docs/guides/receipt-bundle.md).
+ */
+export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2 =
+  'openclaw-knolo-query-v2';
 export const KNOLO_MCP_EVIDENCE_RECEIPT_VERSION =
   'knolo-mcp-evidence-receipt-v1';
 
@@ -71,6 +83,7 @@ export type KnoloReceiptBundleV1 = {
   version: typeof KNOLO_RECEIPT_BUNDLE_VERSION;
   type:
     | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+    | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2
     | typeof KNOLO_MCP_EVIDENCE_RECEIPT_VERSION;
   pack: {
     byteSha256: string;
@@ -127,7 +140,7 @@ export function verifyKnoloReceiptBundleV1(
   if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
     throw new Error('Receipt bundle policy root mismatch.');
   }
-  if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
+  if (isQueryReceiptType(parsed.type)) {
     return verifyQuery(parsed, mounted);
   }
   return verifyEvidence(parsed, mounted);
@@ -143,6 +156,42 @@ type ParsedBundle = {
   receiptByteSha256: string;
   receiptStateRoot: string;
 };
+
+function isQueryReceiptType(
+  type: unknown
+): type is
+  | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+  | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2 {
+  return (
+    type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION ||
+    type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2
+  );
+}
+
+// An openclaw-knolo-query-v1 record predates textQuery.matcher and never
+// carries it. An openclaw-knolo-query-v2 record always carries
+// matcher 'unicode-nfkc-v2'. Any other combination is rejected.
+function assertQueryVersionMatchesPlan(
+  type: KnoloReceiptBundleV1['type'],
+  queryResult: KnowledgeQueryResultV1
+): void {
+  const textQuery: unknown = queryResult?.plan?.textQuery;
+  const hasMatcher =
+    !!textQuery &&
+    typeof textQuery === 'object' &&
+    Object.prototype.hasOwnProperty.call(textQuery, 'matcher');
+  const matcher = hasMatcher
+    ? (textQuery as { matcher?: unknown }).matcher
+    : undefined;
+  const ok =
+    type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2
+      ? matcher === 'unicode-nfkc-v2'
+      : !hasMatcher;
+  if (!ok)
+    throw new Error(
+      'Query receipt version does not match the text query matcher.'
+    );
+}
 
 function verifyQuery(
   bundle: ParsedBundle,
@@ -169,6 +218,7 @@ function verifyQuery(
   if (!query) throw new Error('Query receipt is missing the query text.');
   const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
   const authorization = receipt.authorization as KnowledgeAuthorizationResultV1;
+  assertQueryVersionMatchesPlan(bundle.type, queryResult);
   try {
     verifyKnowledgeQueryResultV5(image, queryResult);
   } catch (error) {
@@ -197,7 +247,7 @@ function verifyQuery(
   return {
     ok: true,
     version: KNOLO_RECEIPT_BUNDLE_VERSION,
-    type: OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
+    type: bundle.type,
     receiptId: stringField(receipt, 'receiptId', 'Query receipt'),
     byteSha256: bundle.pack.byteSha256,
     stateRoot: image.stateRoot,
@@ -276,7 +326,7 @@ function parseBundle(value: unknown): ParsedBundle {
     throw new Error('Unsupported receipt bundle.');
   }
   if (
-    bundle.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION &&
+    !isQueryReceiptType(bundle.type) &&
     bundle.type !== KNOLO_MCP_EVIDENCE_RECEIPT_VERSION
   ) {
     throw new Error('Unsupported receipt bundle type.');
@@ -313,10 +363,7 @@ function parseBundle(value: unknown): ParsedBundle {
     throw new Error('Receipt version does not match the bundle type.');
   }
   const receiptId = stringField(receipt, 'receiptId', 'Receipt');
-  const idPattern =
-    bundle.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
-      ? QUERY_ID
-      : EVIDENCE_ID;
+  const idPattern = isQueryReceiptType(bundle.type) ? QUERY_ID : EVIDENCE_ID;
   if (!idPattern.test(receiptId)) throw new Error('Receipt id is invalid.');
   const createdAt = stringField(receipt, 'createdAt', 'Receipt');
   if (!createdAt) throw new Error('Receipt createdAt is empty.');
@@ -424,19 +471,35 @@ function checkQueryText(
   queryResult: KnowledgeQueryResultV1
 ): void {
   const query = receipt.query;
-  const terms = queryResult.plan.textQuery?.terms;
+  const textQuery = queryResult.plan.textQuery;
+  const terms = textQuery?.terms;
   if (typeof query !== 'string' || terms === undefined) return;
-  const raw = foldQueryText(query);
-  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
+  const texts = [query, query.replace(/\\(["\\])/g, '$1')];
+  const matches =
+    textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2'
+      ? queryTextHasTermV2
+      : queryTextHasTermLegacy;
   for (const term of terms) {
-    if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
+    if (!texts.some((text) => matches(text, term.text))) {
       throw new Error('Receipt bundle query text does not match its plan.');
     }
   }
 }
 
-function foldQueryText(text: string): string {
-  return text.toLowerCase().replace(/\s+/gu, ' ');
+function queryTextHasTermLegacy(text: string, term: string): boolean {
+  return text.toLowerCase().replace(/\s+/gu, ' ').includes(term);
+}
+
+// unicode-nfkc-v2 compares with the frozen Unicode 17.0 fold, never the
+// host's toLowerCase or normalize. The unfolded comparison keeps a recorded
+// query valid when folding it again is not idempotent (more than 30
+// combining marks in a row, see KIP-0007).
+function queryTextHasTermV2(text: string, term: string): boolean {
+  return text.includes(term) || foldTextV2(text).includes(foldTextV2(term));
+}
+
+function foldTextV2(text: string): string {
+  return collapseUnicode17WhiteSpace(foldUnicodeNfkcCasefoldV2(text));
 }
 
 /**

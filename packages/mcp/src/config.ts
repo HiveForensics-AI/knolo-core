@@ -10,6 +10,9 @@ import {
   KnoloPluginError,
   type KnoloPluginConfig,
 } from '@knolo/tools';
+// A namespace import, so an older @knolo/tools without the export still links
+// and the check below can say what it needs.
+import * as knoloTools from '@knolo/tools';
 import * as z from 'zod/v4';
 import { MAX_REBUILD_TIMEOUT_MS } from './auto-rebuild.js';
 
@@ -99,6 +102,7 @@ export const knoloMcpConfigSchema = z
       .min(1)
       .max(1024 * 1024 * 1024)
       .default(DEFAULT_MAX_AUDIT_BYTES),
+    textMatcher: z.enum(['legacy-v1', 'unicode-nfkc-v2']).optional(),
   })
   .strict()
   .superRefine((config, context) => {
@@ -176,10 +180,37 @@ export function parseKnoloMcpConfig(input: unknown): KnoloMcpConfig {
       `Knolo MCP config is invalid: ${detail}`
     );
   }
+  assertTextMatcherSupported(parsed.data.textMatcher);
   return parsed.data;
 }
 
+export const KNOLO_MCP_TEXT_MATCHER_REQUIREMENT =
+  "knolo-mcp.json textMatcher 'unicode-nfkc-v2' needs @knolo/tools newer than 0.2.3 (a release that exports KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2) on an @knolo/core newer than 6.2.5. An older @knolo/tools ignores textMatcher and would search with legacy-v1, so knolo-mcp does not start.";
+
+/**
+ * Refuses unicode-nfkc-v2 unless the installed @knolo/tools reports that it
+ * runs it. @knolo/tools 0.2.3 and older do not know textMatcher and would
+ * silently search with legacy-v1.
+ */
+export function assertTextMatcherSupported(
+  textMatcher: KnoloMcpConfig['textMatcher'],
+  tools: Record<string, unknown> = knoloTools as unknown as Record<
+    string,
+    unknown
+  >
+): void {
+  if (
+    textMatcher === 'unicode-nfkc-v2' &&
+    tools.KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2 !== true
+  )
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      KNOLO_MCP_TEXT_MATCHER_REQUIREMENT
+    );
+}
+
 export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
+  assertTextMatcherSupported(config.textMatcher);
   return {
     ...(config.grokHome ? { grokHome: config.grokHome } : {}),
     mounts: config.mounts.map((mount) => ({
@@ -202,6 +233,7 @@ export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
     maxQueryBytes: config.maxQueryBytes,
     maxAuditRecords: config.maxAuditRecords,
     maxAuditBytes: config.maxAuditBytes,
+    ...(config.textMatcher ? { textMatcher: config.textMatcher } : {}),
   };
 }
 

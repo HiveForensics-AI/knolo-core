@@ -3386,3 +3386,84 @@ test('relative paths in a box config resolve against the config file directory',
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('box.config.json textMatcher survives every rebuild of knolo-mcp.json', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const topics = path.join(grok, 'memory-v2', 'topics');
+    const skillDir = path.join(grok, 'skills', 'menu');
+    await mkdir(topics, { recursive: true });
+    await mkdir(skillDir, { recursive: true });
+    // NFD text, as macOS file names and PDF extraction produce.
+    await writeFile(path.join(topics, 'menu.md'), 'Le cafe\u0301 ouvre.\n');
+    await writeFile(path.join(skillDir, 'SKILL.md'), 'Menu skill.\n');
+    const configPath = path.join(home, 'box.config.json');
+    const output = path.join(home, 'out');
+    const write = (extra) =>
+      writeFile(
+        configPath,
+        JSON.stringify({
+          output,
+          grokHome: grok,
+          agents: ['box', 'helper'],
+          scopes: {
+            files: { roots: [] },
+            skills: { roots: [path.join(grok, 'skills')] },
+            memory: { roots: [path.join(grok, 'memory-v2')] },
+            transcripts: { roots: [] },
+          },
+          ...extra,
+        })
+      );
+    const written = async (name) =>
+      JSON.parse(await readFile(path.join(output, name), 'utf8'));
+
+    await write({ textMatcher: 'unicode-nfkc-v2' });
+    assert.equal(
+      (await loadBoxConfig(configPath, {}, home)).textMatcher,
+      'unicode-nfkc-v2'
+    );
+    assert.equal(await main(['build', '--config', configPath], {}, home), 0);
+    for (const name of ['knolo-mcp.json', 'knolo-mcp-shared.json'])
+      assert.equal((await written(name)).textMatcher, 'unicode-nfkc-v2', name);
+    // A source change and a second build rewrite the file and keep the field.
+    await writeFile(
+      path.join(topics, 'menu.md'),
+      'Le cafe\u0301 ouvre a\u0300 8 h.\n'
+    );
+    assert.equal(await main(['build', '--config', configPath], {}, home), 0);
+    for (const name of ['knolo-mcp.json', 'knolo-mcp-shared.json'])
+      assert.equal((await written(name)).textMatcher, 'unicode-nfkc-v2', name);
+    const service = await openService(output);
+    const result = await service.search(
+      { query: 'caf\u00e9', imageIds: ['memory'] },
+      { agentId: 'box' }
+    );
+    assert.equal(result.hits.length, 1);
+    const receiptId = result.receipts[0].receiptId;
+    await service.verifyReceipt(receiptId);
+    const receipt = JSON.parse(
+      await readFile(path.join(output, 'audit', receiptId + '.json'), 'utf8')
+    );
+    assert.equal(receipt.version, 'openclaw-knolo-query-v2');
+
+    // Without the field the build writes no textMatcher (legacy-v1).
+    await write({});
+    assert.equal(await main(['build', '--config', configPath], {}, home), 0);
+    assert.equal('textMatcher' in (await written('knolo-mcp.json')), false);
+    await write({ textMatcher: 'legacy-v1' });
+    assert.equal(await main(['build', '--config', configPath], {}, home), 0);
+    assert.equal((await written('knolo-mcp.json')).textMatcher, 'legacy-v1');
+    for (const textMatcher of ['unicode-nfkc-v3', null, 2]) {
+      await write({ textMatcher });
+      await assert.rejects(
+        loadBoxConfig(configPath, {}, home),
+        /textMatcher must be 'legacy-v1' or 'unicode-nfkc-v2'/,
+        String(textMatcher)
+      );
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

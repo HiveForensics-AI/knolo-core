@@ -42,8 +42,8 @@ text, then object id. The stopword list is in the
 different matcher: every space-separated term is a substring, in object id
 order.
 
-Every search writes an `openclaw-knolo-query-v1` receipt before it returns
-hits. The receipt records `match`, `hitCount`, `durationMs`, and the plan.
+Every search writes an `openclaw-knolo-query-v1` receipt (`openclaw-knolo-query-v2`
+with `textMatcher: "unicode-nfkc-v2"`) before it returns hits. The receipt records `match`, `hitCount`, `durationMs`, and the plan.
 `hitCount` is the number of allowed hits. `durationMs` times the query and
 the policy check, not the audit write. Verify checks `hitCount` against the
 stored result and does not replay the clock. Older receipts without those
@@ -281,7 +281,8 @@ is an integrity check. It does not mean the claim is true. A mount without
 same `knolo-mcp-evidence-receipt-v1` record, with `graphSha256` set only when
 a graph was supplied.
 
-Query receipts stay `openclaw-knolo-query-v1`. KAR and Cortex tools write
+Query receipts stay `openclaw-knolo-query-v1` unless `textMatcher` is
+`unicode-nfkc-v2`. KAR and Cortex tools write
 `knolo-mcp-evidence-receipt-v1` in `auditDir` before they return a result. An
 unwritable audit directory returns `AUDIT_UNAVAILABLE` and no result.
 
@@ -322,6 +323,34 @@ share that one budget. A removed receipt can no longer be verified and
 returns `NOT_FOUND`. Copy receipts out of `auditDir` before they age out if
 they must stay verifiable. A single receipt larger than `maxAuditBytes`
 returns `AUDIT_UNAVAILABLE` and no result.
+
+### Text matcher
+
+`textMatcher` is an optional top-level field. `"legacy-v1"`, the default,
+keeps `knolo_search` plans and `openclaw-knolo-query-v1` receipts as before.
+`"unicode-nfkc-v2"` folds the object text, the path and the query with
+Unicode 17.0 `NFKC_Casefold` ([KIP-0007](../../spec/KIP-0007-eql-v1.md#text-query)),
+so decomposed text such as `cafe\u0301` from macOS file names, PDF extraction
+or NFD-normalized pipelines matches `café`, and its receipts use
+`openclaw-knolo-query-v2`. It needs @knolo/tools newer than 0.2.3 (a release
+that exports `KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2`) on an @knolo/core newer than
+6.2.5. The server refuses to start otherwise: an older @knolo/tools ignores
+`textMatcher` and would search with `legacy-v1`. With `knolo-box`, set
+`textMatcher` in `box.config.json`, because every `knolo-box build` rewrites
+`knolo-mcp.json`. Version skew: @knolo/core 6.2.5 and older do not know `matcher`. Their
+`planRoot` still covers the key, but they replay every `textQuery` with
+`legacy-v1`, so for a `unicode-nfkc-v2` plan whose answer differs between
+the two matchers they invert verification: they reject the honest
+`unicode-nfkc-v2` result (`V5 query result root mismatch`) and accept a forged
+result that carries the `legacy-v1` hits under the same plan. They also reject
+a query history that contains a `unicode-nfkc-v2` entry (`V5 query history
+plan root mismatch`) and `openclaw-knolo-query-v2` receipt bundles
+(`Unsupported receipt bundle type`). Verify `unicode-nfkc-v2` results only with
+a core that exports `KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`. Maintainer trade-off:
+plan `version: 2` for `unicode-nfkc-v2` would make 6.2.5 fail closed
+(`Malformed V5 query plan.`) at the cost of a second plan wire format; this
+release keeps `version: 1` and binds the matcher in the receipt record version
+(`openclaw-knolo-query-v2`), which 6.2.5 rejects.
 
 Start it with `knolo-mcp --config /absolute/knolo-mcp.json` or
 `KNOLO_MCP_CONFIG`. Logs go to stderr. Stdout is JSON-RPC only.

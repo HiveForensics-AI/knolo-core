@@ -16,6 +16,10 @@ import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
+// Written when the search plan sets textQuery.matcher 'unicode-nfkc-v2'.
+const QUERY_VERSION_V2 = 'openclaw-knolo-query-v2';
+const isQueryVersion = (value) =>
+  value === QUERY_VERSION || value === QUERY_VERSION_V2;
 const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 const EXPORT_MANIFEST_VERSION = 'knolo-receipt-export-manifest-v1';
@@ -158,7 +162,7 @@ async function exportAllReceipts(flags, options) {
       skipped.push({ file: entry.name, reason: 'non-query-receipt' });
       continue;
     }
-    if (record.version !== QUERY_VERSION) {
+    if (!isQueryVersion(record.version)) {
       if (looksLikeQueryFile) {
         throw new Error(
           `Unsupported receipt version in ${entry.name}. Nothing was written.`
@@ -285,7 +289,7 @@ async function buildAndValidateBundle(
     redacted: flags.redact ? { caller: true } : null,
     receipt: flags.redact ? redactReceipt(receipt) : receipt,
   };
-  if (bundle.type !== QUERY_VERSION && bundle.type !== EVIDENCE_VERSION) {
+  if (!isQueryVersion(bundle.type) && bundle.type !== EVIDENCE_VERSION) {
     throw new Error('Unsupported receipt version. Nothing was written.');
   }
   if (mount?.path) {
@@ -550,7 +554,7 @@ async function loadPolicy(flags, mount, cwd) {
 }
 
 function resolvePrincipal(receipt, flags) {
-  if (receipt.version === QUERY_VERSION) {
+  if (isQueryVersion(receipt.version)) {
     const principal = receipt.authorization?.principal;
     if (typeof principal !== 'string' || !principal) {
       throw new Error(

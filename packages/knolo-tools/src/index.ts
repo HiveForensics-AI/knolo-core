@@ -26,8 +26,65 @@ import {
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
 } from '@knolo/core';
+// A namespace import, so an older @knolo/core without the export still links
+// and the check below can name the version it needs.
+import * as knoloCore from '@knolo/core';
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
+/** Written when textMatcher is 'unicode-nfkc-v2'. The plan carries the matcher. */
+export const OPENCLAW_KNOLO_RECEIPT_VERSION_V2 = 'openclaw-knolo-query-v2';
+export const KNOLO_TEXT_MATCHER_CORE_REQUIREMENT =
+  "@knolo/tools textMatcher 'unicode-nfkc-v2' needs @knolo/core newer than 6.2.5 (a release that exports KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 with 'unicode-nfkc-v2' and foldUnicodeNfkcCasefoldV2). Upgrade @knolo/core.";
+/**
+ * The textQuery matchers @knolo/tools can write. Declared here rather than
+ * imported, so this package's public types still compile (skipLibCheck
+ * false) against an @knolo/core that predates the matcher.
+ */
+export type KnoloTextMatcher = 'legacy-v1' | 'unicode-nfkc-v2';
+const CORE_TEXT_QUERY_MATCHERS: readonly unknown[] = (() => {
+  const value: unknown = (knoloCore as unknown as Record<string, unknown>)
+    .KNOWLEDGE_TEXT_QUERY_MATCHERS_V1;
+  return Array.isArray(value) ? value : [];
+})();
+// The frozen Unicode 17.0 fold from @knolo/core. unicode-nfkc-v2 queries and
+// receipt checks use it instead of the host's normalize and toLowerCase.
+const CORE_FOLD_V2: {
+  fold: (text: string) => string;
+  collapse: (text: string) => string;
+} | null = (() => {
+  const core = knoloCore as unknown as Record<string, unknown>;
+  const fold = core.foldUnicodeNfkcCasefoldV2;
+  const collapse = core.collapseUnicode17WhiteSpace;
+  return typeof fold === 'function' && typeof collapse === 'function'
+    ? {
+        fold: fold as (text: string) => string,
+        collapse: collapse as (text: string) => string,
+      }
+    : null;
+})();
+/** True when the installed @knolo/core executes textQuery.matcher 'unicode-nfkc-v2'. */
+export const KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2 =
+  CORE_TEXT_QUERY_MATCHERS.includes('unicode-nfkc-v2') && CORE_FOLD_V2 !== null;
+function coreFoldV2(): NonNullable<typeof CORE_FOLD_V2> {
+  if (!KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2 || CORE_FOLD_V2 === null)
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      KNOLO_TEXT_MATCHER_CORE_REQUIREMENT
+    );
+  return CORE_FOLD_V2;
+}
+// toNFKC_Casefold (Unicode 17.0) with White_Space runs collapsed and trimmed.
+function foldTextV2(text: string): string {
+  const core = coreFoldV2();
+  return core.collapse(core.fold(text));
+}
+function assertCoreSupportsMatcher(matcher: unknown): void {
+  if (matcher === 'unicode-nfkc-v2' && !KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2)
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      KNOLO_TEXT_MATCHER_CORE_REQUIREMENT
+    );
+}
 export const KNOLO_SEARCH_DESCRIPTION =
   'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id.';
 export const KNOLO_KITE_EVALUATE_DESCRIPTION =
@@ -152,6 +209,13 @@ export type KnoloPluginConfig = {
   maxAuditBytes?: number;
   auditDir: string;
   grokHome?: string;
+  /**
+   * The textQuery matcher search() writes into its plans. 'legacy-v1' (the
+   * default) keeps plans and openclaw-knolo-query-v1 receipts byte-for-byte as
+   * before. 'unicode-nfkc-v2' folds text with Unicode 17.0 NFKC_Casefold and
+   * writes openclaw-knolo-query-v2 receipts.
+   */
+  textMatcher?: KnoloTextMatcher;
 };
 
 export type KnoloCaller = {
@@ -231,7 +295,9 @@ export type KnoloStatus = {
 };
 
 export type KnoloQueryReceiptV1 = {
-  version: typeof OPENCLAW_KNOLO_RECEIPT_VERSION;
+  version:
+    | typeof OPENCLAW_KNOLO_RECEIPT_VERSION
+    | typeof OPENCLAW_KNOLO_RECEIPT_VERSION_V2;
   receiptId: string;
   recordDigest: string;
   createdAt: string;
@@ -418,7 +484,12 @@ export class KnoloOpenClawService {
     caller: KnoloCaller,
     assertCurrent?: () => void
   ): Promise<KnoloSearchResult> {
-    const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
+    const matcher = this.#config.textMatcher;
+    const query = normalizeQuery(
+      request.query,
+      this.#config.maxQueryBytes,
+      matcher
+    );
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
     const mounts = this.selectMounts(request.imageIds, caller);
     const hits: KnoloSearchHit[] = [];
@@ -432,7 +503,7 @@ export class KnoloOpenClawService {
         );
       }
       const started = Date.now();
-      let plan = textQueryPlan(query, limit);
+      let plan = textQueryPlan(query, limit, matcher);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
       // Store partial on the plan so a later verify replays the same hits.
       if (
@@ -442,10 +513,10 @@ export class KnoloOpenClawService {
       ) {
         const probe = queryKnowledgeImageV5(
           mount.image,
-          textQueryPlan(query, limit, 'any')
+          textQueryPlan(query, limit, matcher, 'any')
         );
         if (probe.hits.length > 0) {
-          plan = textQueryPlan(query, limit, 'partial');
+          plan = textQueryPlan(query, limit, matcher, 'partial');
           queryResult = queryKnowledgeImageV5(mount.image, plan);
         }
       }
@@ -723,6 +794,14 @@ export class KnoloOpenClawService {
         'Knolo receipt digest mismatch.'
       );
     }
+    const recordedMatcher = receiptTextMatcher(receipt);
+    if (recordedMatcher === null) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt version does not match its text query matcher.'
+      );
+    }
+    assertCoreSupportsMatcher(recordedMatcher);
     verifyKnowledgeQueryResultV5(mount.image, receipt.queryResult);
     const authorization = evaluateKnowledgeQueryPolicyV5(
       mount.image,
@@ -751,7 +830,7 @@ export class KnoloOpenClawService {
         );
       }
     }
-    if (!receiptQueryTextMatchesPlan(receipt)) {
+    if (!receiptQueryTextMatchesPlan(receipt, recordedMatcher)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt query text does not match its plan.'
@@ -1102,7 +1181,10 @@ export class KnoloOpenClawService {
     const createdAt = new Date().toISOString();
     const receiptId = `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
     const body = {
-      version: OPENCLAW_KNOLO_RECEIPT_VERSION,
+      version:
+        input.queryResult.plan.textQuery?.matcher === 'unicode-nfkc-v2'
+          ? OPENCLAW_KNOLO_RECEIPT_VERSION_V2
+          : OPENCLAW_KNOLO_RECEIPT_VERSION,
       receiptId,
       createdAt,
       ...input,
@@ -1333,7 +1415,19 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
       1024 * 1024 * 1024,
       'maxAuditBytes'
     ),
+    textMatcher: normalizeTextMatcher(config.textMatcher),
   };
+}
+
+function normalizeTextMatcher(value: unknown): KnoloTextMatcher {
+  if (value === undefined) return 'legacy-v1';
+  if (value !== 'legacy-v1' && value !== 'unicode-nfkc-v2')
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      "Knolo textMatcher must be 'legacy-v1' or 'unicode-nfkc-v2'."
+    );
+  assertCoreSupportsMatcher(value);
+  return value;
 }
 
 async function loadMount(
@@ -1401,11 +1495,20 @@ async function loadMount(
   return { config, image, policy, byteSha256, size, mtimeNs };
 }
 
-function normalizeQuery(query: string, maxBytes: number): string {
+function normalizeQuery(
+  query: string,
+  maxBytes: number,
+  matcher: KnoloTextMatcher
+): string {
   if (typeof query !== 'string') {
     throw new KnoloPluginError('QUERY_INVALID', 'query must be a string.');
   }
-  const normalized = query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+  // unicode-nfkc-v2 folds with the frozen Unicode 17.0 tables in @knolo/core,
+  // so the plan's terms do not depend on the host's Unicode data.
+  const normalized =
+    matcher === 'unicode-nfkc-v2'
+      ? foldTextV2(query)
+      : query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
   if (!normalized)
     throw new KnoloPluginError('QUERY_INVALID', 'query must not be empty.');
   if (new TextEncoder().encode(normalized).length > maxBytes) {
@@ -1629,9 +1732,10 @@ function escapeEql(value: string): string {
 function textQueryPlan(
   query: string,
   limit: number,
+  matcher: KnoloTextMatcher,
   mode?: KnowledgeTextQueryModeV1
 ): KnowledgeQueryPlanV1 {
-  const parsed = parseKnoloSearch(query);
+  const parsed = parseKnoloSearch(query, matcher);
   return {
     version: 1,
     source: 'knowledge-image-v5',
@@ -1643,6 +1747,11 @@ function textQueryPlan(
       mode: mode ?? parsed.mode,
       terms: parsed.terms,
       rank: 'relevance',
+      // legacy-v1 plans omit the key, so their bytes and planRoot stay as
+      // they were before textQuery.matcher existed.
+      ...(matcher === 'unicode-nfkc-v2'
+        ? { matcher: 'unicode-nfkc-v2' as const }
+        : {}),
     },
   };
 }
@@ -1661,19 +1770,49 @@ function searchMatch(
 // in @knolo/core applies: every term the replayed plan searched for must come
 // from the query text, and match must be the value the replayed result
 // implies. Dropped words, stopwords and OR may be absent from the plan.
-function receiptQueryTextMatchesPlan(receipt: KnoloQueryReceiptV1): boolean {
+// openclaw-knolo-query-v1 records never carry textQuery.matcher;
+// openclaw-knolo-query-v2 records carry 'unicode-nfkc-v2'. Returns the
+// recorded matcher, or null when the version and the plan disagree.
+function receiptTextMatcher(
+  receipt: KnoloQueryReceiptV1
+): KnoloTextMatcher | null {
+  const textQuery: unknown = receipt.queryResult?.plan?.textQuery;
+  const hasMatcher =
+    !!textQuery &&
+    typeof textQuery === 'object' &&
+    Object.prototype.hasOwnProperty.call(textQuery, 'matcher');
+  if (receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION)
+    return hasMatcher ? null : 'legacy-v1';
+  if (
+    receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION_V2 &&
+    hasMatcher &&
+    (textQuery as { matcher?: unknown }).matcher === 'unicode-nfkc-v2'
+  )
+    return 'unicode-nfkc-v2';
+  return null;
+}
+
+function receiptQueryTextMatchesPlan(
+  receipt: KnoloQueryReceiptV1,
+  matcher: KnoloTextMatcher
+): boolean {
   const query: unknown = receipt.query;
   const terms = receipt.queryResult.plan.textQuery?.terms;
   if (typeof query !== 'string' || terms === undefined) return true;
-  const raw = foldQueryText(query);
-  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
-  return terms.every(
-    (term) => raw.includes(term.text) || unescaped.includes(term.text)
-  );
+  const texts = [query, query.replace(/\\(["\\])/g, '$1')];
+  const matches =
+    matcher === 'unicode-nfkc-v2' ? queryTextHasTermV2 : queryTextHasTermLegacy;
+  return terms.every((term) => texts.some((text) => matches(text, term.text)));
 }
 
-function foldQueryText(text: string): string {
-  return text.toLowerCase().replace(/\s+/gu, ' ');
+function queryTextHasTermLegacy(text: string, term: string): boolean {
+  return text.toLowerCase().replace(/\s+/gu, ' ').includes(term);
+}
+
+// Same rule as verifyKnoloReceiptBundleV1 in @knolo/core: the frozen fold,
+// plus the unfolded text for queries whose fold is not idempotent.
+function queryTextHasTermV2(text: string, term: string): boolean {
+  return text.includes(term) || foldTextV2(text).includes(foldTextV2(term));
 }
 
 function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
@@ -1685,11 +1824,16 @@ function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
   return (receipt.match === 'none') === (receipt.hitCount === 0);
 }
 
-function parseKnoloSearch(query: string): {
+function parseKnoloSearch(
+  query: string,
+  matcher: KnoloTextMatcher
+): {
   mode: 'all' | 'any';
   terms: KnowledgeTextQueryTermV1[];
 } {
-  const tokens = tokenizeSearch(query.toLowerCase());
+  // A unicode-nfkc-v2 query is already folded and collapsed by normalizeQuery.
+  const v2 = matcher === 'unicode-nfkc-v2';
+  const tokens = tokenizeSearch(v2 ? query : query.toLowerCase(), v2);
   let mode: 'all' | 'any' = 'all';
   const terms: KnowledgeTextQueryTermV1[] = [];
   const seen = new Set<string>();
@@ -1713,16 +1857,25 @@ function parseKnoloSearch(query: string): {
   return { mode, terms };
 }
 
-function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
+function tokenizeSearch(
+  query: string,
+  v2: boolean
+): KnowledgeTextQueryTermV1[] {
+  // legacy-v1 keeps the host's \s; unicode-nfkc-v2 text is already collapsed
+  // to U+0020 by the frozen fold, so no host Unicode data is consulted.
+  const isSpace = v2
+    ? (char: string) => char === ' '
+    : (char: string) => /\s/u.test(char);
+  const tidy = v2
+    ? (text: string) => coreFoldV2().collapse(text)
+    : (text: string) => text.replace(/\s+/gu, ' ').trim();
   const tokens: KnowledgeTextQueryTermV1[] = [];
   let cursor = 0;
   let word = '';
   const pushWord = (): void => {
     // Sentence punctuation around an unquoted word is not part of the term:
     // `ledger?` searches for `ledger`. Inner marks stay (`node.js`, `c++`).
-    const text = word
-      .replace(/\s+/gu, ' ')
-      .trim()
+    const text = tidy(word)
       .replace(SEARCH_LEADING_PUNCTUATION, '')
       .replace(SEARCH_TRAILING_PUNCTUATION, '');
     word = '';
@@ -1762,11 +1915,11 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
           'Search phrase is missing its closing quote.'
         );
       }
-      const text = phrase.replace(/\s+/gu, ' ').trim();
+      const text = tidy(phrase);
       if (text) tokens.push({ text, phrase: true });
       continue;
     }
-    if (/\s/u.test(char)) {
+    if (isSpace(char)) {
       pushWord();
       cursor += 1;
       continue;

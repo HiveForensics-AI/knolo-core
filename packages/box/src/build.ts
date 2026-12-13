@@ -402,6 +402,7 @@ export function mcpConfig(
     auditDir,
     maxAuditRecords: MAX_AUDIT_RECORDS,
     maxAuditBytes: MAX_AUDIT_BYTES,
+    ...(config.textMatcher ? { textMatcher: config.textMatcher } : {}),
     mounts,
   };
 }

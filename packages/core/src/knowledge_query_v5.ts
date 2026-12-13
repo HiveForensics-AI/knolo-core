@@ -9,6 +9,11 @@ import {
 } from './knowledge_image_v5.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import {
+  collapseUnicode17WhiteSpace,
+  foldUnicodeNfkcCasefoldV2,
+  isUnicode17WordCodePoint,
+} from './unicode_nfkc_casefold_v2.js';
+import {
   candidateObjectIdsForKnowledgeQueryIndexV1,
   verifyKnowledgeQueryIndexV5,
   type KnowledgeQueryIndexV1,
@@ -35,10 +40,26 @@ export type KnowledgeQueryJoinV1 = {
 export type KnowledgeTextQueryModeV1 = 'all' | 'any' | 'partial';
 export type KnowledgeTextQueryRankV1 = 'id' | 'relevance';
 export type KnowledgeTextQueryTermV1 = { text: string; phrase: boolean };
+/**
+ * How a textQuery compares words. A plan without `matcher` uses
+ * `legacy-v1`, the matcher every textQuery plan used before this field
+ * existed. Replay never adds the field, so recorded plan roots stay valid.
+ * `unicode-nfkc-v2` folds the text, the path segment and every term with
+ * toNFKC_Casefold from frozen Unicode 17.0 tables (after the UAX #15
+ * Stream-Safe step), collapses Unicode White_Space and reads word boundaries
+ * as whole code points. See KIP-0007.
+ */
+export const KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 = Object.freeze([
+  'legacy-v1',
+  'unicode-nfkc-v2',
+] as const);
+export type KnowledgeTextQueryMatcherV1 =
+  (typeof KNOWLEDGE_TEXT_QUERY_MATCHERS_V1)[number];
 export type KnowledgeTextQueryV1 = {
   mode: KnowledgeTextQueryModeV1;
   terms: KnowledgeTextQueryTermV1[];
   rank: KnowledgeTextQueryRankV1;
+  matcher?: KnowledgeTextQueryMatcherV1;
 };
 export type KnowledgeQueryPlanV1 = {
   version: 1;
@@ -238,15 +259,19 @@ export function queryKnowledgeImageV5(
     canonicalCbor(plan as unknown as CborValue)
   );
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
+  // Terms are folded once per query, and each object's text once per query.
+  const textQuery = plan.textQuery
+    ? prepareTextQuery(plan.textQuery, rankByRelevance)
+    : undefined;
   const matched = image.objects
     .filter((object) => candidates === undefined || candidates.has(object.id))
-    .filter((object) => matchesPlan(object, plan))
+    .filter((object) => matchesPlan(object, plan, textQuery))
     .map((object) => ({
       object,
       joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
       score:
-        rankByRelevance && plan.textQuery
-          ? relevanceScore(object, plan.textQuery.terms)
+        rankByRelevance && textQuery
+          ? relevanceScore(object, textQuery)
           : undefined,
     }))
     .filter((entry) => entry.joinedObjectIds !== undefined)
@@ -427,30 +452,92 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   if (plan.search !== null)
     throw new Error('V5 query plan cannot set search and textQuery together.');
   const textQuery = plan.textQuery;
+  if (!textQuery || typeof textQuery !== 'object')
+    throw new Error('Malformed V5 text query.');
+  // Own properties only: a key inherited from Object.prototype is not part of
+  // the plan's canonical bytes and must not change how the plan executes.
+  const mode = ownValue(textQuery, 'mode');
+  const rank = ownValue(textQuery, 'rank');
+  const terms = ownValue(textQuery, 'terms');
   if (
-    !textQuery ||
-    (textQuery.mode !== 'all' &&
-      textQuery.mode !== 'any' &&
-      textQuery.mode !== 'partial') ||
-    (textQuery.rank !== 'id' && textQuery.rank !== 'relevance') ||
-    !Array.isArray(textQuery.terms)
+    (mode !== 'all' && mode !== 'any' && mode !== 'partial') ||
+    (rank !== 'id' && rank !== 'relevance') ||
+    !Array.isArray(terms)
   ) {
     throw new Error('Malformed V5 text query.');
   }
-  for (const term of textQuery.terms) {
+  for (const key of Object.keys(textQuery)) {
+    if (!TEXT_QUERY_KEYS.has(key))
+      throw new Error(
+        `Unknown V5 text query key ${describeForError(key)}. Allowed keys: mode, terms, rank, matcher.`
+      );
+  }
+  if (hasOwn(textQuery, 'matcher')) {
+    const matcher: unknown = textQuery.matcher;
     if (
-      !term ||
-      typeof term.text !== 'string' ||
-      term.text.length === 0 ||
-      typeof term.phrase !== 'boolean'
+      typeof matcher !== 'string' ||
+      !(KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 as readonly string[]).includes(matcher)
+    )
+      throw new Error(
+        `Unsupported V5 text query matcher ${describeForError(matcher)}. Use 'legacy-v1' or 'unicode-nfkc-v2', or omit matcher for legacy-v1.`
+      );
+  }
+  for (const term of terms as unknown[]) {
+    const text = term && typeof term === 'object' ? ownValue(term, 'text') : 0;
+    if (
+      typeof text !== 'string' ||
+      text.length === 0 ||
+      typeof ownValue(term as object, 'phrase') !== 'boolean'
     )
       throw new Error('Malformed V5 text query term.');
   }
 }
 
+const hasOwnProperty = Object.prototype.hasOwnProperty;
+
+function hasOwn(value: object, key: string): boolean {
+  return hasOwnProperty.call(value, key);
+}
+
+function ownValue(value: object, key: string): unknown {
+  return hasOwn(value, key)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+/**
+ * The matcher a validated textQuery runs with. Only an own 'matcher' key
+ * counts, so a polluted Object.prototype cannot turn a legacy plan into a
+ * unicode-nfkc-v2 plan.
+ */
+export function textQueryMatcherOfV1(
+  textQuery: KnowledgeTextQueryV1 | undefined
+): KnowledgeTextQueryMatcherV1 {
+  return !!textQuery &&
+    typeof textQuery === 'object' &&
+    hasOwn(textQuery, 'matcher') &&
+    textQuery.matcher === 'unicode-nfkc-v2'
+    ? 'unicode-nfkc-v2'
+    : 'legacy-v1';
+}
+
+const TEXT_QUERY_KEYS = new Set(['mode', 'terms', 'rank', 'matcher']);
+
+// Error messages quote untrusted plan values. Keep them short and printable.
+function describeForError(value: unknown): string {
+  if (typeof value !== 'string')
+    return value === null ? 'null' : `of type ${typeof value}`;
+  const short = value.length > 40 ? `${value.slice(0, 40)}...` : value;
+  return JSON.stringify(short).replace(
+    /[^\x20-\x7e]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
 function matchesPlan(
   object: KnowledgeObjectV1,
-  plan: KnowledgeQueryPlanV1
+  plan: KnowledgeQueryPlanV1,
+  textQuery: PreparedTextQuery | undefined
 ): boolean {
   if (plan.kind !== null && object.kind !== plan.kind) return false;
   for (const filter of plan.filters) {
@@ -462,7 +549,7 @@ function matchesPlan(
           : object.meta[filter.field.slice(5)];
     if (!isScalar(actual) || !sameScalar(actual, filter.value)) return false;
   }
-  if (plan.textQuery) return matchesTextQuery(object, plan.textQuery);
+  if (textQuery) return matchesTextQuery(object, textQuery);
   if (plan.search !== null) {
     const text = normalizeQueryText(getTextDecoder().decode(object.bytes));
     if (!plan.search.split(' ').every((term) => text.includes(term)))
@@ -473,29 +560,36 @@ function matchesPlan(
 
 function matchesTextQuery(
   object: KnowledgeObjectV1,
-  textQuery: KnowledgeTextQueryV1
+  textQuery: PreparedTextQuery
 ): boolean {
   if (textQuery.terms.length === 0) return false;
-  const matched = termHits(decodedLower(object), textQuery.terms).matched;
-  return textQuery.mode === 'all'
-    ? matched === textQuery.terms.length
-    : matched > 0;
+  const matched = termHits(textQuery, textQuery.foldObject(object)).matched;
+  const ok =
+    textQuery.mode === 'all' ? matched === textQuery.terms.length : matched > 0;
+  // Folded text can be much longer than the source (U+FDFA folds to 18
+  // code units), so only a hit keeps it for ranking.
+  if (!ok) textQuery.release(object);
+  return ok;
 }
 
 type RelevanceScore = { matched: number; title: number; body: number };
 type RankedMatch = { object: KnowledgeObjectV1; score?: RelevanceScore };
 
+// The title is the folded last path segment, a newline, and the first line
+// of the folded text. The body is every later line. Lines split on \n or
+// \r\n after folding.
 function relevanceScore(
   object: KnowledgeObjectV1,
-  terms: KnowledgeTextQueryTermV1[]
+  textQuery: PreparedTextQuery
 ): RelevanceScore {
-  const raw = decodedLower(object);
+  const raw = textQuery.foldObject(object);
+  textQuery.release(object);
   const lines = raw.split(/\r?\n/u);
-  const title = `${pathSegment(object).toLowerCase()}\n${lines[0] ?? ''}`;
+  const title = `${textQuery.fold(pathSegment(object))}\n${lines[0] ?? ''}`;
   return {
-    matched: termHits(raw, terms).matched,
-    title: termHits(title, terms).occurrences,
-    body: termHits(lines.slice(1).join('\n'), terms).occurrences,
+    matched: termHits(textQuery, raw).matched,
+    title: termHits(textQuery, title).occurrences,
+    body: termHits(textQuery, lines.slice(1).join('\n')).occurrences,
   };
 }
 
@@ -528,8 +622,8 @@ function compareRanked(
   return compareUtf8Text(left.object.id, right.object.id);
 }
 
-function decodedLower(object: KnowledgeObjectV1): string {
-  return getTextDecoder().decode(object.bytes).toLowerCase();
+function decodeText(object: KnowledgeObjectV1): string {
+  return getTextDecoder().decode(object.bytes);
 }
 
 function pathSegment(object: KnowledgeObjectV1): string {
@@ -539,14 +633,70 @@ function pathSegment(object: KnowledgeObjectV1): string {
   return parts[parts.length - 1] ?? '';
 }
 
+// A textQuery prepared once per query: the matcher is chosen, every term is
+// folded once, and each object's decoded text is folded at most once.
+type PreparedTextQuery = {
+  mode: KnowledgeTextQueryModeV1;
+  terms: KnowledgeTextQueryTermV1[];
+  fold(text: string): string;
+  foldObject(object: KnowledgeObjectV1): string;
+  // Drops the cached folded text of an object that no longer needs it.
+  release(object: KnowledgeObjectV1): void;
+  // Prepares folded text once for all terms (White_Space collapse for v2).
+  haystack(foldedText: string): string;
+  // Counts whole-word occurrences of terms[termIndex] in a prepared haystack.
+  count(haystack: string, termIndex: number): number;
+};
+
+function prepareTextQuery(
+  textQuery: KnowledgeTextQueryV1,
+  keepFolded: boolean
+): PreparedTextQuery {
+  const terms = textQuery.terms;
+  const v2 = textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2';
+  // legacy-v1 is the matcher every textQuery plan used before
+  // textQuery.matcher existed. It must stay byte-for-byte compatible with
+  // recorded plan and result roots.
+  const fold = v2
+    ? foldUnicodeNfkcCasefoldV2
+    : (text: string) => text.toLowerCase();
+  const needles = v2
+    ? terms.map((term) =>
+        collapseUnicode17WhiteSpace(foldUnicodeNfkcCasefoldV2(term.text))
+      )
+    : [];
+  const folded = new Map<KnowledgeObjectV1, string>();
+  return {
+    mode: textQuery.mode,
+    terms,
+    fold,
+    foldObject(object) {
+      let text = folded.get(object);
+      if (text === undefined) {
+        text = fold(decodeText(object));
+        if (keepFolded) folded.set(object, text);
+      }
+      return text;
+    },
+    release(object) {
+      folded.delete(object);
+    },
+    haystack: v2 ? collapseUnicode17WhiteSpace : (text) => text,
+    count: v2
+      ? (haystack, termIndex) => wholeWordCountV2(haystack, needles[termIndex])
+      : (text, termIndex) => wholeWordCount(text, terms[termIndex].text),
+  };
+}
+
 function termHits(
-  text: string,
-  terms: KnowledgeTextQueryTermV1[]
+  textQuery: PreparedTextQuery,
+  text: string
 ): { matched: number; occurrences: number } {
   let matched = 0;
   let occurrences = 0;
-  for (const term of terms) {
-    const count = wholeWordCount(text, term.text);
+  const haystack = textQuery.haystack(text);
+  for (let index = 0; index < textQuery.terms.length; index++) {
+    const count = textQuery.count(haystack, index);
     if (count > 0) matched += 1;
     occurrences += count;
   }
@@ -574,6 +724,45 @@ function wholeWordCount(text: string, term: string): number {
 
 function isLetter(char: string): boolean {
   return char !== '' && /\p{L}/u.test(char);
+}
+
+// haystack is folded text and needle a folded term, both with White_Space
+// collapsed.
+// Matches may overlap: the search resumes one code unit after each match
+// start. A Unicode 17.0 letter or mark (General_Category L* or M*) on either
+// side, read as a whole code point, means the match is inside a longer word.
+// Digits, underscore, punctuation and symbols are boundaries.
+function wholeWordCountV2(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const index = haystack.indexOf(needle, from);
+    if (index < 0) break;
+    const after = index + needle.length;
+    if (
+      !(
+        index > 0 && isUnicode17WordCodePoint(codePointBefore(haystack, index))
+      ) &&
+      !(
+        after < haystack.length &&
+        isUnicode17WordCodePoint(haystack.codePointAt(after) as number)
+      )
+    )
+      count += 1;
+    from = index + 1;
+  }
+  return count;
+}
+
+function codePointBefore(text: string, index: number): number {
+  const low = text.charCodeAt(index - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && index >= 2) {
+    const high = text.charCodeAt(index - 2);
+    if (high >= 0xd800 && high <= 0xdbff)
+      return (high - 0xd800) * 0x400 + (low - 0xdc00) + 0x10000;
+  }
+  return low;
 }
 
 function resolveJoins(

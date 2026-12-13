@@ -306,7 +306,7 @@ ${describeRegistryListPages('packs')}
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
-Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
+Exports an openclaw-knolo-query-v1, openclaw-knolo-query-v2 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 The bundle carries the pack pin, the principal, and the policy JSON. The image stores only the policy root.
 Verify checks the bundle against a local image file or a knolo.lock.json cache entry.

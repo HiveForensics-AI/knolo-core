@@ -20,8 +20,15 @@ export type BoxConfig = {
   agentId?: string;
   sessionId?: string;
   autoRebuild?: boolean;
+  /**
+   * Written into knolo-mcp.json on every build, so a rebuild (build, watch,
+   * autoRebuild) keeps it. Absent means legacy-v1.
+   */
+  textMatcher?: BoxTextMatcher;
   configPath?: string;
 };
+
+export type BoxTextMatcher = 'legacy-v1' | 'unicode-nfkc-v2';
 
 const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
 
@@ -92,6 +99,9 @@ export async function loadBoxConfig(
     )
   );
   const identity = resolveIdentity(record, env);
+  const textMatcher = Object.hasOwn(record, 'textMatcher')
+    ? checkedTextMatcher(record.textMatcher)
+    : undefined;
   const agents =
     record.agents === undefined ? base.agents : agentList(record.agents);
   const scopes = defaultScopes(grokHome);
@@ -125,6 +135,7 @@ export async function loadBoxConfig(
     agentId: identity.agentId,
     ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
     autoRebuild: identity.autoRebuild,
+    ...(textMatcher ? { textMatcher } : {}),
     configPath: path.resolve(configPath),
     scopes,
   };
@@ -189,6 +200,16 @@ function checkedSessionId(value: unknown, label: string): string {
     throw new BoxError('BOX_CONFIG', `${label} must be 1 to 256 characters.`);
   }
   return trimmed;
+}
+
+function checkedTextMatcher(value: unknown): BoxTextMatcher {
+  if (value !== 'legacy-v1' && value !== 'unicode-nfkc-v2') {
+    throw new BoxError(
+      'BOX_CONFIG',
+      "textMatcher must be 'legacy-v1' or 'unicode-nfkc-v2'."
+    );
+  }
+  return value;
 }
 
 function checkedAutoRebuild(value: unknown): boolean {

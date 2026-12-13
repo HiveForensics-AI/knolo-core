@@ -13,7 +13,12 @@ that bundle is in [Verified answer](verified-answer.md).
 ## What travels in the bundle
 
 The envelope version is `knolo-receipt-bundle-v1`. The `type` field is
-`openclaw-knolo-query-v1` or `knolo-mcp-evidence-receipt-v1`.
+`openclaw-knolo-query-v1`, `openclaw-knolo-query-v2` or
+`knolo-mcp-evidence-receipt-v1`. An `openclaw-knolo-query-v2` record is a query
+record whose plan sets `textQuery.matcher` to `unicode-nfkc-v2`; an
+`openclaw-knolo-query-v1` record never carries `textQuery.matcher`. Verify rejects
+a record whose version and matcher disagree, and a verifier that predates
+`openclaw-knolo-query-v2` rejects that type instead of replaying it.
 
 The image commits `policyRoot` and does not store the policy JSON. The bundle
 carries the policy, the principal used for that check, and the pack pin
@@ -109,6 +114,7 @@ replay hash. The schema is
 | Record           | Schema                                                                                                          |
 | ---------------- | --------------------------------------------------------------------------------------------------------------- |
 | Query receipt    | [`openclaw-knolo-query-v1.schema.json`](../../schemas/receipts/openclaw-knolo-query-v1.schema.json)             |
+| Query receipt v2 | [`openclaw-knolo-query-v2.schema.json`](../../schemas/receipts/openclaw-knolo-query-v2.schema.json)             |
 | Evidence receipt | [`knolo-mcp-evidence-receipt-v1.schema.json`](../../schemas/receipts/knolo-mcp-evidence-receipt-v1.schema.json) |
 | Bundle           | [`knolo-receipt-bundle-v1.schema.json`](../../schemas/receipts/knolo-receipt-bundle-v1.schema.json)             |
 | V4 receipt       | [`receipt-v1.schema.json`](../../schemas/receipts/receipt-v1.schema.json)                                       |
@@ -128,7 +134,9 @@ A later addition can put a new optional field on the bundle envelope. This
 verifier rejects unknown envelope fields until it is updated to name that
 field. Old bundles stay valid because they do not carry the new field.
 Unredacted record bytes that the digest covers do not gain or lose fields in
-a minor release.
+a minor release. A new field in the record is a new record version:
+`textQuery.matcher` arrived as `openclaw-knolo-query-v2`, and
+`openclaw-knolo-query-v1` records and their schema are unchanged.
 
 ## Browser
 
