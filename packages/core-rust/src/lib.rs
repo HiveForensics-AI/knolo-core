@@ -645,7 +645,7 @@ fn verify_vqf_object_identity(id: &str, kind: &str, bytes: &[u8], meta: CborValu
         ("kind".into(), CborValue::Text(kind.into())),
         ("meta".into(), meta),
     ]);
-    if digest_domain("object", &encode_cbor(&body)) != id { return Err(KnoloError::InvalidPack("VQF object identity mismatch".into())); }
+    if digest_domain("object", &encode_cbor_checked(&body)?) != id { return Err(KnoloError::InvalidPack("VQF object identity mismatch".into())); }
     Ok(())
 }
 
@@ -703,7 +703,7 @@ fn decode_vqf_object_records(
         records.push(CborValue::Map(record));
     }
     reader.finish()?;
-    Ok(encode_cbor(&CborValue::Array(records)))
+    encode_cbor_checked(&CborValue::Array(records))
 }
 
 #[allow(dead_code)]
@@ -764,7 +764,7 @@ fn decode_vqf_event_body(body: &[u8]) -> Result<Vec<u8>, KnoloError> {
             ("transactionId".into(), CborValue::Text(transaction_id.clone())),
             ("version".into(), CborValue::UInt(version)),
         ];
-        if digest_domain("event", &encode_cbor(&CborValue::Map(identity.clone()))) != id { return Err(KnoloError::InvalidPack("VQF event identity mismatch".into())); }
+        if digest_domain("event", &encode_cbor_checked(&CborValue::Map(identity.clone()))?) != id { return Err(KnoloError::InvalidPack("VQF event identity mismatch".into())); }
         let mut record = match extra { CborValue::Map(entries) => entries, _ => return Err(KnoloError::InvalidPack("invalid VQF event extensions".into())) };
         if record.iter().any(|(key, _)| matches!(key.as_str(), "version" | "id" | "transactionId" | "parents" | "actor" | "actorCounter" | "kind" | "target" | "payload" | "provenance")) { return Err(KnoloError::InvalidPack("VQF event extensions contain a reserved key".into())); }
         record.append(&mut identity);
@@ -772,7 +772,7 @@ fn decode_vqf_event_body(body: &[u8]) -> Result<Vec<u8>, KnoloError> {
         records.push(CborValue::Map(record));
     }
     reader.finish()?;
-    Ok(encode_cbor(&CborValue::Array(records)))
+    encode_cbor_checked(&CborValue::Array(records))
 }
 
 // V5 read-only Knowledge Image support. The implementation intentionally has
@@ -2321,6 +2321,187 @@ mod v5_record_validation_tests {
     fn rejects_object_meta_that_is_not_a_map() {
         for (label, value) in [("text", text("not-a-map")), ("null", CborValue::Null), ("array", CborValue::Array(vec![]))] {
             assert!(mount_knowledge_image(&image(value, |_| {}, |_| {})).is_err(), "{label} meta was accepted");
+        }
+    }
+}
+
+#[cfg(test)]
+mod vqf_nesting_tests {
+    use super::*;
+
+    fn uvarint(mut value: u64, out: &mut Vec<u8>) {
+        loop {
+            let byte = (value & 0x7f) as u8;
+            value >>= 7;
+            if value == 0 { out.push(byte); return; }
+            out.push(byte | 0x80);
+        }
+    }
+
+    fn field(bytes: &[u8], out: &mut Vec<u8>) {
+        uvarint(bytes.len() as u64, out);
+        out.extend_from_slice(bytes);
+    }
+
+    fn raw(digest: &str) -> [u8; 32] { digest_raw(digest).try_into().unwrap() }
+
+    /// `{"x": [[...[null]...]]}` with `levels` arrays. Decoded on its own the deepest
+    /// array sits at depth `levels + 1`, so `levels = 31` is exactly at the V5 limit.
+    fn nested_map(levels: usize) -> CborValue {
+        CborValue::Map(vec![("x".into(), (0..levels).fold(CborValue::Null, |inner, _| CborValue::Array(vec![inner])))])
+    }
+
+    fn digest_table(digests: &[[u8; 32]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        uvarint(digests.len() as u64, &mut out);
+        for digest in digests { out.extend_from_slice(digest); }
+        out
+    }
+
+    /// One VQF object record whose id matches its `{bytes, kind, meta}` identity.
+    fn object_body(meta: &CborValue, extra: &CborValue) -> Vec<u8> {
+        let identity = CborValue::Map(vec![("bytes".into(), CborValue::Bytes(b"alpha beta".to_vec())), ("kind".into(), CborValue::Text("chunk".into())), ("meta".into(), meta.clone())]);
+        let id = encode_cbor_checked(&identity).map(|bytes| raw(&digest_domain("object", &bytes))).unwrap_or([0x11; 32]);
+        let mut body = vec![1, 0];
+        field(&digest_table(&[id]), &mut body);
+        field(&[0], &mut body);
+        uvarint(1, &mut body);
+        field(b"alpha beta", &mut body);
+        uvarint(1, &mut body);
+        uvarint(0, &mut body);
+        body.push(0);
+        field(b"chunk", &mut body);
+        body.push(0);
+        uvarint(0, &mut body);
+        field(&encode_cbor(meta), &mut body);
+        field(&encode_cbor(extra), &mut body);
+        body
+    }
+
+    /// One VQF event record whose id matches its identity map.
+    fn event_body(provenance: &CborValue, extra: &CborValue) -> Vec<u8> {
+        let other = raw(&digest_domain("view", b"target"));
+        let other_text = vqf_digest_string(&other);
+        let identity = CborValue::Map(vec![
+            ("actor".into(), CborValue::Text("rust-test".into())),
+            ("actorCounter".into(), CborValue::UInt(1)),
+            ("kind".into(), CborValue::Text("document.put".into())),
+            ("parents".into(), CborValue::Array(vec![])),
+            ("payload".into(), CborValue::Text(other_text.clone())),
+            ("provenance".into(), provenance.clone()),
+            ("target".into(), CborValue::Text(other_text.clone())),
+            ("transactionId".into(), CborValue::Text(other_text)),
+            ("version".into(), CborValue::UInt(1)),
+        ]);
+        let id = encode_cbor_checked(&identity).map(|bytes| raw(&digest_domain("event", &bytes))).unwrap_or([0x11; 32]);
+        let mut digests = vec![id, other];
+        digests.sort();
+        let id_ordinal = digests.iter().position(|digest| *digest == id).unwrap() as u64;
+        let other_ordinal = 1 - id_ordinal;
+        let mut body = vec![1, 0];
+        field(&digest_table(&digests), &mut body);
+        field(&[0], &mut body);
+        uvarint(1, &mut body);
+        uvarint(1, &mut body);
+        uvarint(id_ordinal, &mut body);
+        uvarint(other_ordinal, &mut body);
+        uvarint(0, &mut body);
+        body.push(0);
+        field(b"rust-test", &mut body);
+        uvarint(1, &mut body);
+        body.push(0);
+        field(b"document.put", &mut body);
+        uvarint(other_ordinal, &mut body);
+        uvarint(other_ordinal, &mut body);
+        field(&encode_cbor(provenance), &mut body);
+        field(&encode_cbor(extra), &mut body);
+        body
+    }
+
+    fn assert_nesting_error(label: &str, decode: impl FnOnce() -> Result<Vec<u8>, KnoloError> + std::panic::UnwindSafe) {
+        match std::panic::catch_unwind(decode) {
+            Ok(Err(KnoloError::InvalidPack(message))) if message == "V5 CBOR nesting exceeds the limit" => {}
+            Ok(other) => panic!("{label}: expected the nesting limit error, got {other:?}"),
+            Err(_) => panic!("{label}: VQF decoder panicked instead of returning an error"),
+        }
+    }
+
+    fn empty() -> CborValue { CborValue::Map(vec![]) }
+
+    #[test]
+    fn accepts_vqf_records_whose_rebuilt_logical_payload_fits_the_limit() {
+        let objects = decode_vqf_object_body(&object_body(&nested_map(29), &nested_map(30))).expect("object record at the limit");
+        parse_objects(&objects).expect("logical object payload parses");
+        let events = decode_vqf_event_body(&event_body(&nested_map(29), &nested_map(30))).expect("event record at the limit");
+        parse_events(&events).expect("logical event payload parses");
+    }
+
+    #[test]
+    fn rejects_vqf_object_meta_too_deep_for_its_identity_without_panicking() {
+        assert_nesting_error("object meta (identity)", || decode_vqf_object_body(&object_body(&nested_map(31), &empty())));
+        assert_nesting_error("object meta (logical payload)", || decode_vqf_object_body(&object_body(&nested_map(30), &empty())));
+    }
+
+    #[test]
+    fn rejects_vqf_object_extension_too_deep_without_panicking() {
+        assert_nesting_error("object extension", || decode_vqf_object_body(&object_body(&empty(), &nested_map(31))));
+    }
+
+    #[test]
+    fn rejects_vqf_event_provenance_too_deep_without_panicking() {
+        assert_nesting_error("event provenance", || decode_vqf_event_body(&event_body(&nested_map(31), &empty())));
+    }
+
+    #[test]
+    fn rejects_vqf_event_extension_too_deep_without_panicking() {
+        assert_nesting_error("event extension", || decode_vqf_event_body(&event_body(&empty(), &nested_map(31))));
+    }
+
+    #[test]
+    fn mount_rejects_vqf_object_segment_with_deep_meta_without_panicking() {
+        let body = object_body(&nested_map(31), &empty());
+        let mut envelope = b"VQF1".to_vec();
+        envelope.extend_from_slice(&[1, 1, 0, 0]);
+        envelope.extend_from_slice(&0u64.to_le_bytes());
+        envelope.extend_from_slice(&(body.len() as u64).to_le_bytes());
+        envelope.extend_from_slice(&digest_raw(&digest_domain("vqf-physical", &body)));
+        envelope.extend_from_slice(&body);
+        let logical_digest = digest_domain("segment", b"logical");
+        let mut object_segment = encode_v5_segment(1, &envelope);
+        object_segment[6..8].copy_from_slice(&1u16.to_le_bytes());
+        object_segment[16..48].copy_from_slice(&digest_raw(&logical_digest));
+        let event_payload = encode_cbor(&CborValue::Array(vec![]));
+        let digest = |label: &str| CborValue::Text(digest_domain("view", label.as_bytes()));
+        let commit_payload = encode_cbor(&CborValue::Map(vec![
+            ("actor".into(), CborValue::Text("rust-test".into())),
+            ("eventRoot".into(), digest("event-root")),
+            ("eventSegmentDigest".into(), CborValue::Text(digest_domain("segment", &event_payload))),
+            ("objectRoot".into(), digest("object-root")),
+            ("objectSegmentDigest".into(), CborValue::Text(logical_digest)),
+            ("parents".into(), CborValue::Array(vec![])),
+            ("policyRoot".into(), digest("policy")),
+            ("runtimeContract".into(), digest("runtime")),
+            ("schemaRoot".into(), digest("schema")),
+            ("sequence".into(), CborValue::UInt(1)),
+            ("transactionRoot".into(), digest("transaction-root")),
+            ("version".into(), CborValue::UInt(1)),
+            ("views".into(), CborValue::Map(vec![("lexical".into(), digest("lexical"))])),
+        ]));
+        let segments = [object_segment, encode_v5_segment(2, &event_payload), encode_v5_segment(3, &commit_payload)];
+        let commit_offset = V5_DATA_START + segments[0].len() + segments[1].len();
+        let mut image = vec![0u8; V5_DATA_START];
+        image[0..8].copy_from_slice(KNOWLEDGE_IMAGE_V5_MAGIC);
+        image[8..10].copy_from_slice(&5u16.to_le_bytes());
+        image[12..14].copy_from_slice(&(V5_SUPERBLOCK_SIZE as u16).to_le_bytes());
+        let commit_digest = digest_domain("commit", &commit_payload);
+        let state = digest_domain("state", &digest_raw(&commit_digest));
+        image[V5_HEADER_SIZE..V5_HEADER_SIZE + V5_SUPERBLOCK_SIZE].copy_from_slice(&encode_v5_superblock(1, commit_offset, segments[2].len(), &commit_digest, &state));
+        for segment in segments { image.extend_from_slice(&segment); }
+
+        match std::panic::catch_unwind(|| mount_knowledge_image(&image)) {
+            Ok(Err(KnoloError::InvalidPack(message))) => assert_eq!(message, "V5 CBOR nesting exceeds the limit"),
+            Ok(Ok(_)) => panic!("deeply nested VQF object meta was accepted"),
+            Err(_) => panic!("mount_knowledge_image panicked on a crafted VQF object segment"),
         }
     }
 }
