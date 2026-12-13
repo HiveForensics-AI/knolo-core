@@ -116,6 +116,20 @@ function asDigest(value: CborValue | undefined, label: string): string {
   return value;
 }
 
+// Own data property, so a `__proto__` posting key cannot replace the prototype.
+function setPostings(
+  postings: Record<string, string[]>,
+  key: string,
+  ids: string[]
+): void {
+  Object.defineProperty(postings, key, {
+    value: ids,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function compareUtf8(left: string, right: string): number {
   return compareBytes(
     encodeString(left, Number.MAX_SAFE_INTEGER),
@@ -165,7 +179,7 @@ function asPostings(
     postingCount.value += ids.length;
     if (postingCount.value > limits.maxPostings)
       throw new RangeError('VQF query-index postings exceed their limit.');
-    out[key] = ids;
+    setPostings(out, key, ids);
   }
   return out;
 }
@@ -298,11 +312,15 @@ function readPostings(
     postingCount.value += ordinals.length;
     if (postingCount.value > limits.maxPostings)
       throw new RangeError('VQF query-index postings exceed their limit.');
-    out[key] = ordinals.map((ordinal) => {
-      if (ordinal >= objectIds.length)
-        throw new RangeError('Invalid VQF query-index object ordinal.');
-      return objectIds[ordinal];
-    });
+    setPostings(
+      out,
+      key,
+      ordinals.map((ordinal) => {
+        if (ordinal >= objectIds.length)
+          throw new RangeError('Invalid VQF query-index object ordinal.');
+        return objectIds[ordinal];
+      })
+    );
     previousKey = key;
   }
   return out;
