@@ -5,6 +5,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -795,9 +796,11 @@ async function collectSourceFiles(sources) {
   return files;
 }
 
-async function buildFromConfig(core, { silent = false } = {}) {
+async function buildFromConfig(
+  core,
+  { silent = false, config = readConfig() } = {}
+) {
   const start = Date.now();
-  const config = readConfig();
   const files = await collectSourceFiles(config.sources);
   if (files.length === 0)
     throw createError('No supported files found (.md, .txt, .json).');
@@ -806,7 +809,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
 
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
-  mkdirSync(path.dirname(outPath), { recursive: true });
+  const createdDir = mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, Buffer.from(bytes));
 
   if (!silent) {
@@ -815,7 +818,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }
-  return { config, outPath };
+  return { config, outPath, createdDir };
 }
 
 async function cmdBuild(core) {
@@ -1792,52 +1795,147 @@ function listDirectoriesRecursively(root) {
   return dirs;
 }
 
-async function cmdDev(core) {
-  await buildFromConfig(core);
-  console.log('Watching for changes... (Ctrl+C to stop)');
+function devName(name) {
+  return process.platform === 'win32' ? name.toLowerCase() : name;
+}
 
-  let timer;
-  const schedule = () => {
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      try {
-        console.log('\n↻ change detected, rebuilding...');
-        await buildFromConfig(core);
-      } catch (error) {
-        console.error(`✖ rebuild failed: ${error.message}`);
-      }
-    }, 250);
-  };
+// A file watch can stay on the old inode after an editor's atomic save.
+// Watch its parent instead. null means the whole directory is a source.
+function devWatchPlan(config) {
+  const dirs = new Map();
+  function addEntry(file) {
+    let dir = path.dirname(file);
+    // Also let a failed rebuild recover when a missing source reappears.
+    while (dir !== file && !existsSync(dir)) {
+      file = dir;
+      dir = path.dirname(file);
+    }
+    if (!dirs.has(dir)) dirs.set(dir, new Set());
+    dirs.get(dir)?.add(devName(path.basename(file)));
+  }
 
-  const closers = [];
-  const configWatcher = watch(
-    path.resolve(process.cwd(), CONFIG_FILE),
-    schedule
-  );
-  closers.push(() => configWatcher.close());
-
-  const config = readConfig();
+  addEntry(path.resolve(CONFIG_FILE));
   for (const source of config.sources) {
-    const resolved = path.resolve(process.cwd(), source.path);
-    if (!existsSync(resolved)) continue;
-    const stats = statSync(resolved);
-    if (stats.isFile()) {
-      const w = watch(resolved, schedule);
-      closers.push(() => w.close());
-    } else if (stats.isDirectory()) {
-      for (const dir of listDirectoriesRecursively(resolved)) {
-        const w = watch(dir, schedule);
-        closers.push(() => w.close());
+    const root = path.resolve(source.path);
+    if (root !== process.cwd()) addEntry(root);
+    if (!lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) continue;
+    // A separate watch on a descendant can block parent renames on Windows.
+    const tree =
+      process.platform === 'win32' ? [root] : listDirectoriesRecursively(root);
+    for (const dir of tree) dirs.set(dir, null);
+  }
+  return dirs;
+}
+
+// Overlapping source roots can share one native recursive watch. An
+// explicitly listed source under a skipped directory still needs its own.
+function hasRecursiveParent(dir, plan) {
+  while (dir !== path.dirname(dir) && !SKIP_DIRS.has(path.basename(dir))) {
+    dir = path.dirname(dir);
+    if (plan.get(dir) === null) return true;
+  }
+  return false;
+}
+
+async function cmdDev(core) {
+  const { config } = await buildFromConfig(core);
+  let watchers = [];
+  let timer;
+  let refresh = false;
+  let stopped = false;
+  let running = false;
+  let pending = false;
+
+  function schedule(rewatch = false) {
+    if (stopped) return;
+    refresh ||= rewatch;
+    if (running) {
+      pending = true;
+      return;
+    }
+    clearTimeout(timer);
+    timer = setTimeout(rebuild, 250);
+  }
+
+  function watchInputs(config) {
+    if (stopped) return;
+    const plan = devWatchPlan(config);
+    const output = path.resolve(config.output.path);
+    const next = [];
+    // Keep the live set until every new watch has opened. Even watching
+    // the config directory can fail, and it must still be possible to retry.
+    try {
+      for (const [dir, entries] of plan) {
+        if (process.platform === 'win32' && hasRecursiveParent(dir, plan))
+          continue;
+        const recursive = !entries && process.platform === 'win32';
+        const watcher = watch(dir, { recursive }, (event, name) => {
+          if (!name) return schedule(true);
+          if (entries && !entries.has(devName(name))) return;
+          if (
+            !entries &&
+            name.split(path.sep).some((part) => SKIP_DIRS.has(part))
+          )
+            return;
+          const changed = path.join(dir, name);
+          if (path.relative(output, changed) === '') return;
+          if (
+            event === 'change' &&
+            !SUPPORTED_EXTENSIONS.has(path.extname(name).toLowerCase())
+          )
+            return;
+          schedule(
+            event === 'rename' || path.relative(CONFIG_FILE, changed) === ''
+          );
+        });
+        // Windows can emit a watcher error when a source folder is removed.
+        watcher.on('error', () => schedule(true));
+        next.push(watcher);
+      }
+    } catch (error) {
+      for (const watcher of next) watcher.close();
+      refresh = true;
+      throw error;
+    }
+    for (const watcher of watchers) watcher.close();
+    watchers = next;
+    refresh = false;
+  }
+
+  async function rebuild() {
+    running = true;
+    try {
+      console.log('\n↻ change detected, rebuilding...');
+      const next = readConfig();
+      if (refresh) watchInputs(next);
+      const { createdDir } = await buildFromConfig(core, { config: next });
+      // Pick up new directories without reacting to our own mkdir.
+      if (createdDir) watchInputs(next);
+    } catch (error) {
+      console.error(`✖ rebuild failed: ${error.message}`);
+    } finally {
+      running = false;
+      if (pending) {
+        pending = false;
+        schedule();
       }
     }
   }
 
-  process.on('SIGINT', () => {
-    for (const close of closers) close();
-    process.exit(0);
+  watchInputs(config);
+  console.log('Watching for changes... (Ctrl+C to stop)');
+  await new Promise((resolve) => {
+    function stop() {
+      stopped = true;
+      clearTimeout(timer);
+      for (const watcher of watchers) watcher.close();
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+      resolve();
+    }
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
   });
-
-  await new Promise(() => {});
 }
 
 function parseScalar(value) {
