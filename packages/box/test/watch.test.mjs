@@ -320,12 +320,13 @@ test('watch follows a removed root that returns after a quiet period without pol
     );
     assert.match(await imageText(config.output, 'memory'), /returned root/);
 
-    const before = watcher.events.length;
     await writeFile(topic, 'WATCH_PHRASE edited returned root.\n');
-    await waitFor(() => watcher.events.length > before, 'returned root edit');
-    assert.match(
-      await imageText(config.output, 'memory'),
-      /edited returned root/
+    await waitFor(
+      async () =>
+        (await imageText(config.output, 'memory')).includes(
+          'edited returned root'
+        ),
+      'returned root edit'
     );
   } finally {
     await watcher.stop();
