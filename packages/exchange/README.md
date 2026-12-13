@@ -29,7 +29,10 @@ downloads from a configured peer or from an `https://` URL, checks the
 SHA-256 and state root, then writes `~/.knolo/cache/sha256/<sha256>.knolo`
 and a receipt under `~/.knolo/exchange/receipts/`. `export` writes `offer.cbor`
 and `<sha256>.knolo` into a directory. `import` checks that directory and
-writes the same cache and receipt. Neither command opens a socket.
+writes the same cache and receipt. Neither command opens a socket. `import`
+reads only regular files. It refuses an `offer.cbor` over the 1 MiB exchange
+wire limit, and an image whose size differs from the signed offer, before it
+reads either one.
 
 `adopt` reads the cached image named by a recipient receipt. It opens a new
 store, or fast-forwards a store that is directly behind that image. `equal`
