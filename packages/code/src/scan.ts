@@ -11,6 +11,8 @@ export const PYTHON_CHUNKER = 'python-scan-v1';
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
   '.tsx',
+  '.mts',
+  '.cts',
   '.js',
   '.jsx',
   '.mjs',
@@ -163,7 +165,7 @@ function escapesRoot(relative: string): boolean {
 }
 
 function isSourceFile(name: string): boolean {
-  if (name.endsWith('.d.ts') || name.endsWith('.min.js')) return false;
+  if (/\.d\.[cm]?ts$/u.test(name) || name.endsWith('.min.js')) return false;
   return SOURCE_EXTENSIONS.has(path.extname(name));
 }
 
@@ -487,7 +489,7 @@ function hasExport(node: ts.Node): boolean {
 
 function scriptKind(filePath: string): ts.ScriptKind {
   if (filePath.endsWith('.tsx')) return ts.ScriptKind.TSX;
-  if (filePath.endsWith('.ts')) return ts.ScriptKind.TS;
+  if (/\.[cm]?ts$/u.test(filePath)) return ts.ScriptKind.TS;
   if (filePath.endsWith('.jsx')) return ts.ScriptKind.JSX;
   return ts.ScriptKind.JS;
 }

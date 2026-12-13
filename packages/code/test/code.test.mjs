@@ -394,6 +394,40 @@ test('export assignments keep their kind without duplicating declarations', asyn
   );
 });
 
+test('TypeScript module files are searchable without declaration files', async () => {
+  const dir = await mkdirTemp();
+  for (const ext of ['mts', 'cts']) {
+    await writeFile(
+      path.join(dir, 'entry.' + ext),
+      'export function route<T>(x: T) { return "orchidroute" + x; }'
+    );
+    await writeFile(
+      path.join(dir, 'entry.d.' + ext),
+      'export declare function route<T>(x: T): string;'
+    );
+  }
+  const pin = await code.buildCodeImage(dir);
+  assert.equal(pin.docs, 4);
+  for (const file of ['entry.mts', 'entry.cts']) {
+    const structure = await code.codeImageStructure(file, dir);
+    assert.equal(structure.ok, true);
+    assert.match(structure.chunks[0].text, /function route<T>/);
+    assert.doesNotMatch(structure.chunks[0].text, /orchidroute/);
+    const result = await code.codeImageQuery({
+      root: dir,
+      query: 'orchidroute',
+      path: file,
+      type: 'function',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.receipt.verified, true);
+    assert.deepEqual(
+      result.chunks.map((c) => c.path),
+      [file]
+    );
+  }
+});
+
 test('jsx files are scanned', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
