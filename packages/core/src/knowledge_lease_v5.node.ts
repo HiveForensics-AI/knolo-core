@@ -270,6 +270,11 @@ function createLeaseFile(
   const recordPath = resolve(
     `${leasePath}.${process.pid}.${record.token}.record`
   );
+  if (dirname(recordPath) !== resolve(dirname(leasePath))) {
+    throw new Error(
+      'V5 writer lease token must stay within the lease directory.'
+    );
+  }
   const recordFd = openSync(recordPath, 'wx');
   try {
     writeLeaseRecord(recordFd, record);
@@ -462,8 +467,15 @@ function validateOptions(options: DurableKnowledgeWriterLeaseOptionsV1): void {
   if (options.ownerId !== undefined && !options.ownerId) {
     throw new Error('V5 writer lease owner ID must not be empty.');
   }
-  if (options.token !== undefined && !options.token) {
-    throw new Error('V5 writer lease token must not be empty.');
+  if (
+    options.token !== undefined &&
+    (typeof options.token !== 'string' ||
+      options.token.length === 0 ||
+      /[\\/\0]/.test(options.token))
+  ) {
+    throw new Error(
+      'V5 writer lease token must be a non-empty filename-safe string.'
+    );
   }
 }
 
