@@ -1125,6 +1125,45 @@ exit 3
   ]);
 });
 
+test('skill install resolves roots beside box.config.json and keeps relative entries', async (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, 'home');
+  const configDir = path.join(home, '.knolo', 'box');
+  const configPath = path.join(configDir, 'box.config.json');
+  const bin = path.join(root, 'bin');
+  const log = path.join(root, 'calls.log');
+  mkdirSync(configDir, { recursive: true });
+  mkdirSync(bin);
+  writeBox(bin, `#!/bin/sh
+printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
+`);
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const packed = run(['skill', 'pack', 'refund-policy', '--out', 'pack'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  const original = JSON.stringify({
+    grokHome: './grok',
+    scopes: { skills: { roots: ['../skills', 'custom', '$GROK_HOME/skills'] } },
+  });
+  writeFileSync(configPath, original);
+  const warnings = [];
+  for (const dir of [undefined, path.join(configDir, 'custom'), path.join(configDir, 'grok', 'skills')]) {
+    await installSkill(undefined, {
+      pack: path.join(root, 'pack'),
+      dir,
+      env: { HOME: home, PATH: bin, KNOLO_BOX_LOG: log },
+      print() {},
+      printError: (line) => warnings.push(line),
+    });
+  }
+  assert.equal(readFileSync(configPath, 'utf8'), original);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(
+    readFileSync(log, 'utf8').trim().split(/\r?\n/),
+    Array(3).fill(`build --config ${configPath}`)
+  );
+});
+
 test('skill install adds the hub skills root before rebuild', async () => {
   const root = tempDir();
   const home = path.join(root, 'home');
