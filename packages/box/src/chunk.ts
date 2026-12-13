@@ -6,12 +6,32 @@ export type TextSlice = {
   text: string;
 };
 
-export function sliceText(text: string, markdown: boolean): TextSlice[] {
+export function sliceText(text: string, markdown: boolean) {
   const lines = text.split(/\r?\n/u);
   const breaks = [0];
+  let hasFencedHeading = false;
   if (markdown) {
-    for (let index = 1; index < lines.length; index += 1) {
-      if (/^#{1,6}\s+\S/u.test(lines[index] ?? '')) breaks.push(index);
+    // A fence can start on line one and span several line windows.
+    let fence: string | undefined;
+    for (const [index, line] of lines.entries()) {
+      const run = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
+      if (run) {
+        const marker = run[1];
+        const rest = line.slice(run[0].length);
+        if (!fence) {
+          // A backtick fence cannot contain a backtick in its info string.
+          if (marker[0] !== '`' || !rest.includes('`')) fence = marker;
+        } else if (
+          marker[0] === fence[0] &&
+          marker.length >= fence.length &&
+          /^[ \t]*$/u.test(rest)
+        ) {
+          fence = undefined;
+        }
+      } else if (index > 0 && /^#{1,6}\s+\S/u.test(line)) {
+        if (fence) hasFencedHeading = true;
+        else breaks.push(index);
+      }
     }
   }
   const slices: TextSlice[] = [];
@@ -29,7 +49,7 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
       });
     }
   }
-  return slices;
+  return { slices, hasFencedHeading };
 }
 
 export function citationHeader(input: {
