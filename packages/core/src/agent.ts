@@ -167,6 +167,17 @@ export function buildSystemPrompt(
   agent: AgentDefinitionV1,
   patch: Record<string, string | number | boolean> = {}
 ): string {
+  // JSON has no undefined, so a null patch means "no patch", like undefined.
+  const values: unknown = patch === null ? {} : patch;
+  // Only a keyed object holds prompt values. Primitives, functions, arrays,
+  // ArrayBuffer views and String objects are rejected: their built-in own
+  // properties ("length", "name", indices) would be read as prompt data.
+  if (!isKeyedObject(values)) {
+    throw new TypeError(
+      `agent ${agent.id} system prompt patch must be a keyed object, not a primitive, a function, an array, an ArrayBuffer view or a String object`
+    );
+  }
+
   const template = agent.systemPrompt;
   if (Array.isArray(template)) {
     return template.join('\n');
@@ -176,12 +187,39 @@ export function buildSystemPrompt(
   const placeholders = Array.from(
     source.matchAll(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g)
   ).map((m) => m[1]);
-  // Inherited properties are not prompt patch values.
-  const requireOwnPatchValue = (key: string): void => {
-    if (Reflect.getOwnPropertyDescriptor(patch, key) === undefined) {
-      throw new Error(
-        `agent ${agent.id} system prompt missing patch value for placeholder: ${key}`
+  const missingPatchValueError = (key: string): Error =>
+    new Error(
+      `agent ${agent.id} system prompt missing patch value for placeholder: ${key}`
+    );
+  // undefined and null carry no value. Other values outside the declared
+  // string | number | boolean would render as "[object Object]", a function's
+  // source text or "Symbol(...)", or throw an error that names no agent.
+  const patchValueText = (key: string, value: unknown): string => {
+    if (value === undefined || value === null) {
+      throw missingPatchValueError(key);
+    }
+    if (
+      typeof value !== 'string' &&
+      typeof value !== 'number' &&
+      typeof value !== 'boolean'
+    ) {
+      throw new TypeError(
+        `agent ${agent.id} system prompt patch value for placeholder ${key} must be a string, number or boolean`
       );
+    }
+    return String(value);
+  };
+  // Inherited properties are not prompt patch values. Data properties are
+  // checked here, before any getter runs; getters are checked when read. Only
+  // a data descriptor has an own "value" key: reading descriptor.get or
+  // descriptor.value directly could find a key inherited from Object.prototype.
+  const requireOwnPatchValue = (key: string): void => {
+    const descriptor = Reflect.getOwnPropertyDescriptor(values, key);
+    if (descriptor === undefined) throw missingPatchValueError(key);
+    if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      patchValueText(key, descriptor.value);
+    } else if (descriptor.get === undefined) {
+      throw missingPatchValueError(key);
     }
   };
   for (const key of placeholders) requireOwnPatchValue(key);
@@ -189,8 +227,30 @@ export function buildSystemPrompt(
   return source.replace(/\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g, (_match, key) => {
     // An earlier replacement may have changed the patch.
     requireOwnPatchValue(key);
-    return String(patch[key]);
+    return patchValueText(key, values[key]);
   });
+}
+
+// A brand check: Object.prototype.toString() reads Symbol.toStringTag, which
+// any object can set, but String.prototype.valueOf() only accepts a String
+// object (or a string).
+function isStringObject(value: object): boolean {
+  try {
+    String.prototype.valueOf.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isKeyedObject(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !ArrayBuffer.isView(value) &&
+    !isStringObject(value)
+  );
 }
 
 export function resolveAgent(
