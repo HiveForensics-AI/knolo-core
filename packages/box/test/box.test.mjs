@@ -2469,6 +2469,60 @@ for (const placeholder of ['$GROK_HOME', '${GROK_HOME}']) {
   });
 }
 
+test('init merge retains implicit roots under a config-relative grokHome', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'project', 'box.json');
+  const skills = path.join(home, 'project', 'workspace', 'skills');
+  await mkdir(skills, { recursive: true });
+  await writeFile(path.join(skills, 'SKILL.md'), 'PROJECT_SKILL');
+  await writeFile(
+    configPath,
+    JSON.stringify({ grokHome: './workspace', output: 'out' })
+  );
+  const before = await loadBoxConfig(configPath, {}, home);
+  await initBox({
+    configPath,
+    roots: [],
+    home,
+    env: {},
+    tolerant: true,
+    merge: true,
+    agentId: 'reader',
+  });
+  const after = await loadBoxConfig(configPath, {}, home);
+  assert.equal(after.agentId, 'reader');
+  assert.deepEqual(after.scopes, before.scopes);
+  const pins = await buildBox(after);
+  assert.ok(pins.scopes.skills);
+  assert.match(await indexedText(after.output), /PROJECT_SKILL/);
+});
+
+test('init merge compares a relative root with its discovered real path', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'box.json');
+  const files = path.join(home, 'notes');
+  await mkdir(files);
+  await writeFile(
+    configPath,
+    JSON.stringify({ scopes: { files: { roots: ['./notes'] } } })
+  );
+  await initBox({
+    configPath,
+    roots: [],
+    files,
+    home,
+    env: {},
+    tolerant: true,
+    merge: true,
+  });
+  const stored = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.deepEqual(stored.scopes.files.roots, ['./notes']);
+  const loaded = await loadBoxConfig(configPath, {}, home);
+  assert.deepEqual(loaded.scopes.files.roots, [files]);
+});
+
 test('init refuses to overwrite unless --force, and --merge keeps existing fields', async () => {
   const home = await tempHome();
   try {
