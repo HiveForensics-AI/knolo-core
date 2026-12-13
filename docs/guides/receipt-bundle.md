@@ -71,6 +71,89 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+## Sign and verify with a trusted issuer
+
+The signer creates a detached Ed25519 signature for the final exported file.
+Use an Ed25519 private key in PEM format and an identifier agreed with the
+verifier. Keep the private key on the signing machine.
+
+```bash
+knolo receipt sign refund.receipt.json \
+  --sign-key issuer-private.pem --key-id release-2026 \
+  --out refund.receipt.sig.json
+```
+
+The verifier provisions the corresponding trusted public key independently
+of the receipt, its signature, and the workflow producing them.
+`--trusted-key` accepts a JSON object with `keyId` and `publicKey`. The
+public key is the raw 32-byte Ed25519 key as 64 lowercase hex characters.
+To prepare that JSON from the issuer's public PEM:
+
+```bash
+node --input-type=module - issuer-public.pem release-2026 > trusted-receipt-key.json <<'JS'
+import { createPublicKey } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+const [file, keyId] = process.argv.slice(2);
+const { x } = createPublicKey(readFileSync(file)).export({ format: 'jwk' });
+console.log(JSON.stringify({ keyId, publicKey: Buffer.from(x, 'base64url').toString('hex') }));
+JS
+```
+
+```bash
+knolo receipt verify refund.receipt.json --pack ./skills.v5 \
+  --signature refund.receipt.sig.json --trusted-key trusted-receipt-key.json \
+  --require-signature
+```
+
+Ordinary `receipt verify` still verifies unsigned v1 receipts. Supplying
+`--signature`, a trust file, or `--require-signature` activates signature
+verification and requires a detached signature and exactly one trust file.
+An invalid or missing signature, an unknown signer, and a revoked key each
+produce a nonzero exit. For example, the signed command above also rejects
+these inputs:
+
+- A copy of the bundle with trailing whitespace added, even if it parses to
+  the same JSON.
+- A trusted key file whose `keyId` differs from `release-2026`.
+- A trusted key file with `"revokedAt": 0` added.
+
+Signed reports include `signature`, `replay`, and `authorization`.
+`signature.status: "verified"` identifies the trusted key that signed the
+bytes. For a query receipt, `replay.status: "verified"` confirms that the
+query result replayed. `authorization.status: "verified"` confirms that the
+recorded decision matches the evaluated policy, including a possible
+`deny`. The command can report a verified signature alongside a failed
+replay or authorization check and exit nonzero. For an evidence receipt,
+the replay status is `not-replayed` and authorization is `not-applicable`.
+A signature establishes issuer authenticity for the signed statement.
+Execution of an evidence tool requires separate evidence.
+
+### Rotation and revocation
+
+Use `--keyring` in place of `--trusted-key` for a JSON object with
+`version: "knolo-receipt-bundle-keyring-v1"` and a `keys` array of trusted
+key objects. Key identifiers and public keys must be unique. Add the new
+key under a new identifier and keep the old key active for as long as
+historical signatures should verify.
+
+Each key can declare `notBefore`, `notAfter`, and `revokedAt` as
+nonnegative Unix milliseconds. The verifier uses its current time.
+`notBefore` is inclusive. At `notAfter` or `revokedAt`, all signatures from
+that key fail, including historical signatures. Removing a key also
+rejects all signatures from it. Receipt timestamps have no effect on
+key validity.
+
+### Signature format
+
+The signature covers the canonical CBOR array
+`["knolo-receipt-bundle-signature-v1", "Ed25519", keyId, bundleSha256]`.
+The version string separates this signing purpose from other Knolo
+signatures. `bundleSha256` is `sha256-` followed by the lowercase SHA-256
+hex digest of the file bytes, including any UTF-8 BOM and line endings.
+The detached JSON envelope contains those four values as `version`,
+`algorithm`, `keyId`, and `bundleSha256`, plus the lowercase hex
+`signature`. Complete export and redaction before signing.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
@@ -106,12 +189,14 @@ replay hash. The schema is
 
 ## Schemas
 
-| Record           | Schema                                                                                                          |
-| ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| Query receipt    | [`openclaw-knolo-query-v1.schema.json`](../../schemas/receipts/openclaw-knolo-query-v1.schema.json)             |
-| Evidence receipt | [`knolo-mcp-evidence-receipt-v1.schema.json`](../../schemas/receipts/knolo-mcp-evidence-receipt-v1.schema.json) |
-| Bundle           | [`knolo-receipt-bundle-v1.schema.json`](../../schemas/receipts/knolo-receipt-bundle-v1.schema.json)             |
-| V4 receipt       | [`receipt-v1.schema.json`](../../schemas/receipts/receipt-v1.schema.json)                                       |
+| Record           | Schema                                                                                                                  |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Query receipt    | [`openclaw-knolo-query-v1.schema.json`](../../schemas/receipts/openclaw-knolo-query-v1.schema.json)                     |
+| Evidence receipt | [`knolo-mcp-evidence-receipt-v1.schema.json`](../../schemas/receipts/knolo-mcp-evidence-receipt-v1.schema.json)         |
+| Bundle           | [`knolo-receipt-bundle-v1.schema.json`](../../schemas/receipts/knolo-receipt-bundle-v1.schema.json)                     |
+| Signature        | [`knolo-receipt-bundle-signature-v1.schema.json`](../../schemas/receipts/knolo-receipt-bundle-signature-v1.schema.json) |
+| Trusted keyring  | [`knolo-receipt-bundle-keyring-v1.schema.json`](../../schemas/receipts/knolo-receipt-bundle-keyring-v1.schema.json)     |
+| V4 receipt       | [`receipt-v1.schema.json`](../../schemas/receipts/receipt-v1.schema.json)                                               |
 
 ## Stability
 

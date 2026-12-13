@@ -98,6 +98,16 @@ export type KnoloReceiptBundleReportV1 = {
   toolReplayed?: false;
 };
 
+export class KnoloReceiptBundleVerificationError extends Error {
+  constructor(
+    readonly phase: 'replay' | 'authorization',
+    message: string
+  ) {
+    super(message);
+    this.name = 'KnoloReceiptBundleVerificationError';
+  }
+}
+
 /**
  * Verify a portable receipt bundle against image bytes.
  * The image hash and stateRoot are the keys. A local receipt id is not.
@@ -172,10 +182,12 @@ function verifyQuery(
   try {
     verifyKnowledgeQueryResultV5(image, queryResult);
   } catch (error) {
-    throw new Error(
+    throw new KnoloReceiptBundleVerificationError(
+      'replay',
       `Receipt bundle query result mismatch: ${messageOf(error)}`
     );
   }
+  checkQueryText(receipt, queryResult);
   let expected: KnowledgeAuthorizationResultV1;
   try {
     expected = evaluateKnowledgeQueryPolicyV5(
@@ -186,12 +198,16 @@ function verifyQuery(
       'query'
     );
   } catch (error) {
-    throw new Error(
+    throw new KnoloReceiptBundleVerificationError(
+      'authorization',
       `Receipt bundle authorization mismatch: ${messageOf(error)}`
     );
   }
   if (JSON.stringify(expected) !== JSON.stringify(authorization)) {
-    throw new Error('Receipt bundle authorization mismatch.');
+    throw new KnoloReceiptBundleVerificationError(
+      'authorization',
+      'Receipt bundle authorization mismatch.'
+    );
   }
   checkQueryExtras(receipt, image, expected, queryResult);
   return {
@@ -361,7 +377,6 @@ function checkQueryExtras(
   authorization: KnowledgeAuthorizationResultV1,
   queryResult: KnowledgeQueryResultV1
 ): void {
-  checkQueryText(receipt, queryResult);
   checkQueryMatch(receipt, queryResult, authorization.allowedHits.length);
   if (receipt.hitCount !== undefined) {
     if (
@@ -430,7 +445,10 @@ function checkQueryText(
   const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
   for (const term of terms) {
     if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
-      throw new Error('Receipt bundle query text does not match its plan.');
+      throw new KnoloReceiptBundleVerificationError(
+        'replay',
+        'Receipt bundle query text does not match its plan.'
+      );
     }
   }
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
@@ -161,6 +161,193 @@ async function outputFixture() {
     runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
   return { cwd, home, exportArgs, run };
 }
+
+test('receipt sign and verify preserve bytes, expose separate outcomes, and fail closed', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    await run([...exportArgs, '--out', 'bundle.json']);
+    const bundleFile = path.join(cwd, 'bundle.json');
+    const exported = await readFile(bundleFile, 'utf8');
+    const raw = '\uFEFF' + exported.replace(/\r?\n/g, '\r\n');
+    await writeFile(bundleFile, raw);
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    const trustedKey = {
+      keyId: 'release-1',
+      publicKey: Buffer.from(
+        publicKey.export({ format: 'jwk' }).x,
+        'base64url'
+      ).toString('hex'),
+    };
+    await writeFile(
+      path.join(cwd, 'signer.pem'),
+      privateKey.export({ type: 'pkcs8', format: 'pem' })
+    );
+    await writeFile(path.join(cwd, 'trusted.json'), JSON.stringify(trustedKey));
+    const signArgs = [
+      'sign',
+      'bundle.json',
+      '--sign-key',
+      'signer.pem',
+      '--key-id',
+      trustedKey.keyId,
+      '--out',
+      'bundle.sig.json',
+    ];
+    const unsigned = ['verify', 'bundle.json', '--pack', 'skills.v5'];
+    const signed = [
+      ...unsigned,
+      '--signature',
+      'bundle.sig.json',
+      '--require-signature',
+    ];
+    const trusted = [...signed, '--trusted-key', 'trusted.json'];
+    const envelope = await run(signArgs);
+    assert.equal(envelope.bundleSha256, 'sha256-' + sha256(Buffer.from(raw)));
+    await assert.rejects(run(signArgs), /Refusing to overwrite/);
+    const report = await run(trusted);
+    assert.deepEqual(report.signature, {
+      status: 'verified',
+      keyId: trustedKey.keyId,
+    });
+    assert.deepEqual(report.replay, { status: 'verified' });
+    assert.deepEqual(report.authorization, {
+      status: 'verified',
+      decision: 'allow',
+    });
+    assert.equal((await run(unsigned)).signature, undefined);
+    await assert.rejects(
+      run([...unsigned, '--require-signature']),
+      /requires --signature/
+    );
+    await assert.rejects(
+      run(signed),
+      /exactly one of --trusted-key or --keyring/
+    );
+    await assert.rejects(
+      run([...trusted, '--keyring', 'ring.json']),
+      /exactly one of/
+    );
+    await assert.rejects(
+      run([
+        'cite',
+        'bundle.json',
+        '--pack',
+        'skills.v5',
+        '--require-signature',
+      ]),
+      /Unknown option/
+    );
+
+    const ring = (key) =>
+      JSON.stringify({
+        version: core.KNOLO_RECEIPT_BUNDLE_KEYRING_VERSION,
+        keys: [key],
+      });
+    const keyringPath = path.join(cwd, 'ring.json');
+    const withRing = [...signed, '--keyring', 'ring.json'];
+    await writeFile(keyringPath, ring(trustedKey));
+    assert.deepEqual((await run(withRing)).signature, report.signature);
+    await writeFile(keyringPath, ring({ ...trustedKey, keyId: 'untrusted' }));
+    await assert.rejects(run(withRing), /not in the trusted keyring/);
+    await writeFile(keyringPath, ring({ ...trustedKey, revokedAt: 0 }));
+    await assert.rejects(run(withRing), /revoked/);
+
+    await writeFile(bundleFile, exported);
+    await assert.rejects(run(trusted), /byte digest mismatch/);
+    assert.equal((await run(unsigned)).ok, true);
+
+    const bundle = JSON.parse(exported);
+    const { caller, recordDigest, ...receipt } = bundle.receipt;
+    const redacted = { ...bundle, redacted: { caller: true }, receipt };
+    const signReplacement = async (value) => {
+      await writeFile(bundleFile, JSON.stringify(value));
+      await rm(path.join(cwd, 'bundle.sig.json'));
+      await run(signArgs);
+    };
+    const assertSignedFailure = async (
+      value,
+      reason,
+      replay,
+      authorization
+    ) => {
+      await signReplacement(value);
+      const output = [];
+      await assert.rejects(
+        runReceiptCli(trusted, {
+          core,
+          cwd,
+          homeDir: home,
+          print: (json) => output.push(JSON.parse(json)),
+        }),
+        reason
+      );
+      assert.equal(output.length, 1);
+      assert.equal(output[0].ok, false);
+      assert.deepEqual(output[0].signature, report.signature);
+      assert.deepEqual(output[0].replay, { status: replay });
+      assert.deepEqual(output[0].authorization, { status: authorization });
+    };
+    await assertSignedFailure(
+      { ...redacted, receipt: { ...receipt, queryResult: {} } },
+      /query result mismatch/,
+      'failed',
+      'unverified'
+    );
+    await assertSignedFailure(
+      {
+        ...redacted,
+        receipt: {
+          ...receipt,
+          authorization: { ...receipt.authorization, decision: 'deny' },
+        },
+      },
+      /authorization mismatch/,
+      'verified',
+      'failed'
+    );
+
+    const signedDenied = {
+      ...redacted,
+      principal: 'box:guest',
+      receipt: {
+        ...receipt,
+        authorization: core.evaluateKnowledgeQueryPolicyV5(
+          core.mountKnowledgeImageV5(
+            await readFile(path.join(cwd, 'skills.v5'))
+          ),
+          receipt.queryResult,
+          policy,
+          'box:guest',
+          'query'
+        ),
+        match: 'none',
+        hitCount: 0,
+        returned: [],
+      },
+    };
+    await signReplacement(signedDenied);
+    assert.deepEqual((await run(trusted)).authorization, {
+      status: 'verified',
+      decision: 'deny',
+    });
+
+    const evidence = evidenceReceipt(imageWith());
+    await signReplacement({
+      ...bundle,
+      type: evidence.version,
+      receipt: evidence,
+    });
+    const evidenceReport = await run(trusted);
+    assert.deepEqual(evidenceReport.signature, report.signature);
+    assert.deepEqual(evidenceReport.replay, { status: 'not-replayed' });
+    assert.deepEqual(evidenceReport.authorization, {
+      status: 'not-applicable',
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 for (const action of ['export', 'cite', 'batch']) {
   test(`${action} preserves a competing output created at publication`, async () => {

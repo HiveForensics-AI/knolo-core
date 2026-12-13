@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-receipt-bundle-signature-v1.schema.json",
+  "title": "Detached Knolo receipt bundle signature",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "algorithm", "keyId", "bundleSha256", "signature"],
+  "properties": {
+    "version": {
+      "const": "knolo-receipt-bundle-signature-v1"
+    },
+    "algorithm": {
+      "const": "Ed25519"
+    },
+    "keyId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+    },
+    "bundleSha256": {
+      "type": "string",
+      "pattern": "^sha256-[a-f0-9]{64}$"
+    },
+    "signature": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{128}$"
+    }
+  }
+}

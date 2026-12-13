@@ -254,6 +254,7 @@ export { queryWithReceipt, verifyReceipt, packDigest } from './receipt.js';
 export {
   KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
   KNOLO_RECEIPT_BUNDLE_VERSION,
+  KnoloReceiptBundleVerificationError,
   OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
   verifyKnoloReceiptBundleV1,
 } from './receipt_bundle.js';
@@ -261,6 +262,17 @@ export type {
   KnoloReceiptBundleReportV1,
   KnoloReceiptBundleV1,
 } from './receipt_bundle.js';
+export {
+  KNOLO_RECEIPT_BUNDLE_KEYRING_VERSION,
+  KNOLO_RECEIPT_BUNDLE_SIGNATURE_VERSION,
+  signKnoloReceiptBundleV1,
+  verifyKnoloReceiptBundleSignatureV1,
+} from './receipt_bundle_signature.js';
+export type {
+  KnoloReceiptBundleKeyringV1,
+  KnoloReceiptBundleSignatureV1,
+  KnoloReceiptBundleTrustedKeyV1,
+} from './receipt_bundle_signature.js';
 export { makeContextPatch } from './patch.js';
 export { buildPack } from './builder.js';
 export { LivePack, createLivePack } from './live.js';
