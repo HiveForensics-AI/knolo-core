@@ -1,0 +1,125 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "df86dcb778abb6e12197aa8cf1dafc3f7c77a245894ccfcbd9a31fc27c868c69",
+    "stateRoot": "sha256-9ee55c98f17ca0b573a267d631505c483a6349889318312bea63a83c06964e64"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_8946b003aefa70e4f975bbc9",
+    "createdAt": "2026-12-13T00:00:00.000Z",
+    "imageId": "skills",
+    "byteSha256": "df86dcb778abb6e12197aa8cf1dafc3f7c77a245894ccfcbd9a31fc27c868c69",
+    "stateRoot": "sha256-9ee55c98f17ca0b573a267d631505c483a6349889318312bea63a83c06964e64",
+    "query": "FROM chunk SEARCH \"137 grace\" LIMIT 5",
+    "match": "all",
+    "hitCount": 4,
+    "durationMs": 0,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-9ee55c98f17ca0b573a267d631505c483a6349889318312bea63a83c06964e64",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": "137 grace",
+        "limit": 5
+      },
+      "planRoot": "sha256-cdc2cc61e0d6c8b663e7b21e9e1df0d01dcd8b6c336e3691e322bd6090d5a5b6",
+      "hits": [
+        {
+          "objectId": "sha256-020048b0b1703638a14bb6eff882fb8f9c40c65237b36bcefab2a5591124c579",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3298f962a25a9a5279dfba3cba151ddece1307b43b730b07e08d99d7f8eb69c0",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9c9f99d59bcbc5ce74c22f572385705166fd239066a25ef667dfde00c46982aa",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ccd3f38fe988ef664a1d4d449bcf9c7056de4ce5ee0c9639c29c175195467af6",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-8435f0eda781a10b7c985f841cb2a4d42b77fad3ba6a1a0b17733b3c5a2287a0"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-9ee55c98f17ca0b573a267d631505c483a6349889318312bea63a83c06964e64",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-cdc2cc61e0d6c8b663e7b21e9e1df0d01dcd8b6c336e3691e322bd6090d5a5b6",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-020048b0b1703638a14bb6eff882fb8f9c40c65237b36bcefab2a5591124c579",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3298f962a25a9a5279dfba3cba151ddece1307b43b730b07e08d99d7f8eb69c0",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-9c9f99d59bcbc5ce74c22f572385705166fd239066a25ef667dfde00c46982aa",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ccd3f38fe988ef664a1d4d449bcf9c7056de4ce5ee0c9639c29c175195467af6",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-0f1988e66c0e03a64bffbfb893a886102326bebd91fcc95be83322d3f6fbcc66"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-020048b0b1703638a14bb6eff882fb8f9c40c65237b36bcefab2a5591124c579",
+        "start": 0,
+        "end": 1667
+      },
+      {
+        "objectId": "sha256-3298f962a25a9a5279dfba3cba151ddece1307b43b730b07e08d99d7f8eb69c0",
+        "start": 0,
+        "end": 446
+      },
+      {
+        "objectId": "sha256-9c9f99d59bcbc5ce74c22f572385705166fd239066a25ef667dfde00c46982aa",
+        "start": 0,
+        "end": 1644
+      },
+      {
+        "objectId": "sha256-ccd3f38fe988ef664a1d4d449bcf9c7056de4ce5ee0c9639c29c175195467af6",
+        "start": 0,
+        "end": 379
+      }
+    ]
+  }
+}
