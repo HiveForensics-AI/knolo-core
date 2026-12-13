@@ -9,7 +9,8 @@ policy document, allowed OpenClaw agents, and Knolo policy principal. Query
 records are written locally and can be replayed against the mounted image.
 `maxAuditRecords` (default 10,000) and `maxAuditBytes` (default 256 MiB) bound
 receipt retention; the oldest Knolo receipts are removed before a new receipt
-is written.
+is written. A `knolo_search` `limit` above `maxHits` (default 8) is lowered to
+`maxHits`, as in `@knolo/mcp`. It is not an error.
 
 The package requires an OpenClaw host compatible with its declared plugin API
 range and Node 24.16 or newer. The plugin never downloads images during an
