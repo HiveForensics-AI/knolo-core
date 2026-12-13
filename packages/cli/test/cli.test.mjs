@@ -3164,6 +3164,52 @@ test('semantic:validate succeeds for matching pack/model and fails on mismatch',
   );
 });
 
+test('semantic:validate checks block coverage and vectors for a matching pack', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sidecar-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const bytes = await core.buildPack(
+    [{ text: 'Alpha policy.' }, { text: 'Beta policy.' }],
+    { format: 4, graph: { enabled: false } }
+  );
+  writeFileSync(path.join(cwd, 'policy.knolo'), new Uint8Array(bytes));
+  const pack = await core.mountPack({ src: bytes });
+  const sidecar = {
+    version: 1,
+    packFingerprint: core.createPackFingerprint(pack),
+    modelId: 'local-model',
+    dimension: 2,
+    metric: 'cosine',
+    createdAt: '2026-12-12T00:00:00Z',
+  };
+  const first = { blockId: 0, vector: [1, 0] };
+  const last = { blockId: 1, vector: [0, 1] };
+  function validate(changes) {
+    writeFileSync(
+      path.join(cwd, 'vectors.json'),
+      core.serializeSidecar({ ...sidecar, blocks: [last, first], ...changes })
+    );
+    return runCli([
+      'semantic:validate', '--pack', 'policy.knolo',
+      '--sidecar', 'vectors.json', '--model', sidecar.modelId,
+    ], cwd);
+  }
+  assert.match(validate({}), /validation passed/);
+  for (const [name, changes, message] of [
+    ['duplicate id', { blocks: [first, first] }, /duplicate blockId 0/i],
+    ['out-of-range id', { blocks: [first, { ...last, blockId: 2 }] }, /invalid blockId/i],
+    ['short vector', { blocks: [first, { ...last, vector: [1] }] }, /vector.*block 1/i],
+    ['non-numeric value', { blocks: [first, { ...last, vector: ['0', 1] }] }, /vector.*block 1/i],
+    ['Float32 overflow', { blocks: [first, { ...last, vector: [1e100, 1] }] }, /vector.*block 1/i],
+    ['fractional dimension', { dimension: 1.5 }, /dimension/i],
+    ['missing blocks', { blocks: null }, /blocks must be an array/i],
+  ]) {
+    await t.test(name, () => assert.throws(() => validate(changes), message));
+  }
+});
+
 test('semantic:inspect and semantic:validate show usage without --sidecar', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-sem-no-sidecar-'));
   for (const args of [

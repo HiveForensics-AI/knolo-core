@@ -1756,12 +1756,33 @@ async function cmdSemanticValidate(core, args) {
   const pack = await mountPackFromBytes(core, packBytes);
   const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
   core.validateSidecarForPack({ sidecar, pack, modelId });
+  if (!Array.isArray(sidecar.blocks))
+    throw createError('Semantic sidecar blocks must be an array.');
   if (sidecar.blocks.length !== pack.blocks.length)
     throw createError(
       `Semantic block count mismatch: sidecar=${sidecar.blocks.length}, pack=${pack.blocks.length}`
     );
-  if (sidecar.dimension <= 0)
-    throw createError('Semantic sidecar dimension must be > 0.');
+  if (!Number.isSafeInteger(sidecar.dimension) || sidecar.dimension < 1)
+    throw createError('Semantic sidecar dimension must be a positive integer.');
+  // Reranking looks up vectors by blockId, independent of their file order.
+  const seen = new Set();
+  for (const [index, block] of sidecar.blocks.entries()) {
+    const id = block?.blockId;
+    if (!Number.isSafeInteger(id) || id < 0 || id >= pack.blocks.length)
+      throw createError(`Semantic sidecar has an invalid blockId at index ${index}.`);
+    if (seen.has(id))
+      throw createError(`Semantic sidecar has a duplicate blockId ${id}.`);
+    seen.add(id);
+    const { vector } = block;
+    if (
+      !Array.isArray(vector) ||
+      vector.length !== sidecar.dimension ||
+      !vector.every((n) => Number.isFinite(n) && Number.isFinite(Math.fround(n)))
+    )
+      throw createError(
+        `Semantic vector for block ${id} must contain ${sidecar.dimension} finite Float32 values.`
+      );
+  }
   console.log('✔ semantic sidecar validation passed');
 }
 
