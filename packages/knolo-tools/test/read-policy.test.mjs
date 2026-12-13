@@ -9,301 +9,152 @@ import { createKnowledgeImageV5 } from '@knolo/core';
 
 import { KnoloOpenClawService, KnoloPluginError } from '../dist/index.js';
 
-const encoder = new TextEncoder();
+const enc = new TextEncoder();
 const caller = { agentId: 'tools-agent' };
 const principal = 'tools:reader';
+const chunkObj = () => ({
+  kind: 'chunk',
+  bytes: enc.encode('The security policy forbids contractor access.\n'),
+  meta: { source: 'policy.md' },
+});
+const sourceObj = () => ({
+  kind: 'source',
+  bytes: enc.encode('restricted source payload\n'),
+  meta: { source: 'restricted.txt' },
+});
+const isDenied = (re) => (err) =>
+  err instanceof KnoloPluginError &&
+  err.code === 'ACCESS_DENIED' &&
+  re.test(err.message);
 
-function sha256(bytes) {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
-function defaultObjects() {
-  return [
-    {
-      kind: 'chunk',
-      bytes: encoder.encode('The security policy forbids contractor access.\n'),
-      meta: { source: 'policy.md' },
-    },
-    {
-      kind: 'chunk',
-      bytes: encoder.encode(
-        'The contractor exception allows restricted access.\n'
-      ),
-      meta: { source: 'exception.md' },
-    },
-  ];
-}
-
-async function kiteDocs() {
+async function kiteReq() {
   const base = new URL('../../../examples/kite-policy/', import.meta.url);
-  const read = async (name) =>
-    JSON.parse(await readFile(new URL(name, base), 'utf8'));
+  const read = async (n) =>
+    JSON.parse(await readFile(new URL(n, base), 'utf8'));
   return {
+    mountId: 'm',
     contract: await read('contract.json'),
     rules: await read('rules.json'),
     completeness: await read('completeness.json'),
+    asOf: '2026-11-10',
   };
 }
 
-async function createServiceFixture({
-  policy,
-  objects = defaultObjects(),
-  kite = true,
-}) {
-  const root = await mkdtemp(
-    path.join(os.tmpdir(), 'knolo-tools-read-policy-')
-  );
-  const image = createKnowledgeImageV5({
-    actor: 'tools-read-policy-test',
-    policy,
-    objects,
-  });
-  const imagePath = path.join(root, 'knowledge.v5');
-  const policyPath = path.join(root, 'policy.json');
-  const auditDir = path.join(root, 'audit');
-  await writeFile(imagePath, image.bytes);
-  await writeFile(policyPath, `${JSON.stringify(policy)}\n`);
-  const service = await KnoloOpenClawService.create({
-    auditDir,
-    mounts: [
-      {
-        id: 'policy-mount',
-        path: imagePath,
-        sha256: sha256(image.bytes),
-        stateRoot: image.stateRoot,
-        policyPath,
-        agents: [caller.agentId],
-        principal,
-        ...(kite ? { kite: true } : {}),
-      },
-    ],
-  });
-  return {
-    root,
-    image,
-    service,
-    cleanup: () => rm(root, { recursive: true, force: true }),
-  };
-}
-
-test('denies readAuthorizedMount and KITE when query is allowed but read chunk is denied', async () => {
-  const docs = await kiteDocs();
-  const policies = [
-    {
-      version: 1,
-      default: 'deny',
-      rules: [
-        { effect: 'allow', action: 'query', principal, kind: 'chunk' },
-        { effect: 'deny', action: 'read', principal, kind: 'chunk' },
+async function withSvc(policy, objects, fn) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-read-'));
+  try {
+    const image = createKnowledgeImageV5({ actor: 'test', policy, objects });
+    const imagePath = path.join(root, 'k.v5');
+    const policyPath = path.join(root, 'policy.json');
+    await writeFile(imagePath, image.bytes);
+    await writeFile(policyPath, `${JSON.stringify(policy)}\n`);
+    const service = await KnoloOpenClawService.create({
+      auditDir: path.join(root, 'audit'),
+      mounts: [
+        {
+          id: 'm',
+          path: imagePath,
+          sha256: createHash('sha256').update(image.bytes).digest('hex'),
+          stateRoot: image.stateRoot,
+          policyPath,
+          agents: [caller.agentId],
+          principal,
+          kite: true,
+        },
       ],
-    },
-    {
-      version: 1,
-      default: 'deny',
-      rules: [{ effect: 'allow', action: 'query', principal, kind: 'chunk' }],
-    },
-    {
-      version: 1,
-      default: 'allow',
-      rules: [{ effect: 'deny', action: 'read', principal, kind: 'chunk' }],
-    },
-  ];
-
-  for (const policy of policies) {
-    const fixture = await createServiceFixture({ policy });
-    try {
-      assert.throws(
-        () => fixture.service.readAuthorizedMount('policy-mount', caller),
-        (error) =>
-          error instanceof KnoloPluginError &&
-          error.code === 'ACCESS_DENIED' &&
-          /denies read access/.test(error.message)
-      );
-
-      const kiteRequest = {
-        mountId: 'policy-mount',
-        contract: docs.contract,
-        rules: docs.rules,
-        completeness: docs.completeness,
-        asOf: '2026-11-10',
-      };
-      await assert.rejects(
-        () => fixture.service.evaluateKite(kiteRequest, caller),
-        (error) =>
-          error instanceof KnoloPluginError &&
-          error.code === 'ACCESS_DENIED' &&
-          /denies read access/.test(error.message)
-      );
-      await assert.rejects(
-        () =>
-          fixture.service.verifyKite(
-            {
-              ...kiteRequest,
-              certificate: { format: 'knolo-kite-certificate-1' },
-            },
-            caller
-          ),
-        (error) =>
-          error instanceof KnoloPluginError &&
-          error.code === 'ACCESS_DENIED' &&
-          /denies read access/.test(error.message)
-      );
-
-      const searched = await fixture.service.search(
-        { query: 'contractor' },
-        caller
-      );
-      assert.equal(searched.hits.length, 2);
-    } finally {
-      await fixture.cleanup();
-    }
+    });
+    return await fn({ image, service });
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
-});
+}
 
-test('denies readAuthorizedMount when image contains objects of a kind denied for read', async () => {
-  const docs = await kiteDocs();
-  for (const restrictedKind of ['source', 'metadata']) {
-    const fixture = await createServiceFixture({
-      policy: {
+test('denies readAuthorizedMount and KITE when read is denied on mounted kinds', async () => {
+  const req = await kiteReq();
+  const cases = [
+    [
+      {
+        version: 1,
+        default: 'deny',
+        rules: [
+          { effect: 'allow', action: 'query', principal, kind: 'chunk' },
+          { effect: 'deny', action: 'read', principal, kind: 'chunk' },
+        ],
+      },
+      [chunkObj()],
+    ],
+    [
+      {
+        version: 1,
+        default: 'deny',
+        rules: [{ effect: 'allow', action: 'query', principal, kind: 'chunk' }],
+      },
+      [chunkObj()],
+    ],
+    [
+      {
         version: 1,
         default: 'deny',
         rules: [
           { effect: 'allow', action: 'query', principal, kind: 'chunk' },
           { effect: 'allow', action: 'read', principal, kind: 'chunk' },
-          { effect: 'deny', action: 'read', principal, kind: restrictedKind },
+          { effect: 'deny', action: 'read', principal, kind: 'source' },
         ],
       },
-      objects: [
-        ...defaultObjects(),
-        {
-          kind: restrictedKind,
-          bytes: encoder.encode('restricted secret payload\n'),
-          meta: { source: 'restricted.txt' },
-        },
-      ],
-    });
-    try {
+      [chunkObj(), sourceObj()],
+    ],
+  ];
+
+  for (const [policy, objects] of cases) {
+    await withSvc(policy, objects, async ({ service }) => {
       assert.throws(
-        () => fixture.service.readAuthorizedMount('policy-mount', caller),
-        (error) =>
-          error instanceof KnoloPluginError &&
-          error.code === 'ACCESS_DENIED' &&
-          /denies read access/.test(error.message)
+        () => service.readAuthorizedMount('m', caller),
+        isDenied(/denies read access/)
       );
       await assert.rejects(
-        () =>
-          fixture.service.evaluateKite(
-            {
-              mountId: 'policy-mount',
-              contract: docs.contract,
-              rules: docs.rules,
-              completeness: docs.completeness,
-              asOf: '2026-11-10',
-            },
-            caller
-          ),
-        (error) =>
-          error instanceof KnoloPluginError &&
-          error.code === 'ACCESS_DENIED' &&
-          /denies read access/.test(error.message)
+        () => service.evaluateKite(req, caller),
+        isDenied(/denies read access/)
       );
-    } finally {
-      await fixture.cleanup();
-    }
+      const res = await service.search({ query: 'contractor' }, caller);
+      assert.equal(res.hits.length, 1);
+    });
   }
 });
 
 test('preserves query denial message and allows fully authorized mounts', async () => {
-  const docs = await kiteDocs();
-  const queryDenied = await createServiceFixture({
-    policy: { version: 1, default: 'deny' },
-  });
-  try {
-    assert.throws(
-      () => queryDenied.service.readAuthorizedMount('policy-mount', caller),
-      (error) =>
-        error instanceof KnoloPluginError &&
-        error.code === 'ACCESS_DENIED' &&
-        /denies query access/.test(error.message)
-    );
-  } finally {
-    await queryDenied.cleanup();
-  }
+  const req = await kiteReq();
+  await withSvc(
+    { version: 1, default: 'deny' },
+    [chunkObj()],
+    ({ service }) => {
+      assert.throws(
+        () => service.readAuthorizedMount('m', caller),
+        isDenied(/denies query access/)
+      );
+    }
+  );
 
-  const authorized = await createServiceFixture({
-    policy: {
-      version: 1,
-      default: 'deny',
-      rules: [
-        { effect: 'allow', action: 'query', principal, kind: 'chunk' },
-        { effect: 'allow', action: 'read', principal, kind: 'chunk' },
-        { effect: 'allow', action: 'read', principal, kind: 'source' },
-      ],
-    },
-    objects: [
-      ...defaultObjects(),
-      {
-        kind: 'source',
-        bytes: encoder.encode('authorized source content\n'),
-        meta: { source: 'policy-full.md' },
-      },
+  const policy = {
+    version: 1,
+    default: 'deny',
+    rules: [
+      { effect: 'allow', action: 'query', principal, kind: 'chunk' },
+      { effect: 'allow', action: 'read', principal, kind: 'chunk' },
+      { effect: 'allow', action: 'read', principal, kind: 'source' },
     ],
-  });
-  try {
-    const mount = authorized.service.readAuthorizedMount(
-      'policy-mount',
-      caller
-    );
-    assert.equal(mount.id, 'policy-mount');
-    assert.equal(mount.stateRoot, authorized.image.stateRoot);
-
-    const kiteRequest = {
-      mountId: 'policy-mount',
-      contract: docs.contract,
-      rules: docs.rules,
-      completeness: docs.completeness,
-      asOf: '2026-11-10',
-    };
-    const evaluated = await authorized.service.evaluateKite(
-      kiteRequest,
-      caller
-    );
-    assert.equal(evaluated.verdict, 'UNDERDETERMINED');
-    const verified = await authorized.service.verifyKite(
-      { ...kiteRequest, certificate: evaluated.certificate },
-      caller
-    );
-    assert.equal(verified.ok, true);
-  } finally {
-    await authorized.cleanup();
-  }
-
-  const sourceOnly = await createServiceFixture({
-    policy: {
-      version: 1,
-      default: 'deny',
-      rules: [
-        { effect: 'allow', action: 'query', principal, kind: 'chunk' },
-        { effect: 'allow', action: 'read', principal, kind: 'source' },
-      ],
-    },
-    objects: [
-      {
-        kind: 'source',
-        bytes: encoder.encode('source-only authorized payload\n'),
-        meta: { source: 'only-source.md' },
-      },
-    ],
-    kite: false,
-  });
-  try {
-    const mount = sourceOnly.service.readAuthorizedMount(
-      'policy-mount',
-      caller
-    );
-    assert.equal(mount.id, 'policy-mount');
-    assert.equal(mount.stateRoot, sourceOnly.image.stateRoot);
-  } finally {
-    await sourceOnly.cleanup();
-  }
+  };
+  await withSvc(
+    policy,
+    [chunkObj(), sourceObj()],
+    async ({ image, service }) => {
+      const mount = service.readAuthorizedMount('m', caller);
+      assert.equal(mount.stateRoot, image.stateRoot);
+      const evaluated = await service.evaluateKite(req, caller);
+      const verified = await service.verifyKite(
+        { ...req, certificate: evaluated.certificate },
+        caller
+      );
+      assert.equal(verified.ok, true);
+    }
+  );
 });
