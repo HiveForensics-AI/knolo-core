@@ -61,4 +61,26 @@ Checks:
 
 `receipt-bundles` contains one `bundle=image` pair per line. Each bundle is checked with `knolo receipt verify <bundle> --pack <image>`. A non-zero exit or a JSON report without `ok: true` fails the row. The image is the local pinned V5 image; this action does not resolve registry references.
 
+To require a trusted Ed25519 signature for each bundle, pin an exact CLI
+release with receipt signature support and use `bundle=image=signature`
+entries:
+
+```yaml
+with:
+  cli-version: '<exact CLI version with receipt signature support>'
+  receipt-bundles: |
+    dist/refund.receipt.json=dist/knowledge.v5=dist/refund.receipt.sig.json
+  require-receipt-signatures: 'true'
+  receipt-trusted-key: ${{ runner.temp }}/trusted-receipt-key.json
+```
+
+Provision the trust file through verifier-controlled workflow configuration.
+Use `receipt-keyring` in place of `receipt-trusted-key` for rotation or
+multiple trusted keys. Either trust input requires a signature on every
+receipt entry. A signed row requires exit zero, `ok: true`, and a verified
+signature in the CLI report. The Action's `results` JSON includes the
+signature, replay, and authorization outcomes in the row's
+`receiptVerification` object when the CLI reports them. See the
+[receipt bundle guide](../../../docs/guides/receipt-bundle.md#sign-and-verify-with-a-trusted-issuer).
+
 `flight-logs` compares the on-disk log with the `flight-log` object. Each line is `image=log` and does not expand globs. Published `@knolo/cli@6.2.5` includes `knolo flight verify-log`, so callers can pass `flight-logs`. A matching log is an integrity check. It does not mean a flight was safe, legal, or compliant. The check is separate from `knolo cortex verify`.

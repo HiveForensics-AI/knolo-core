@@ -98,17 +98,52 @@ collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
   if (graph) args.push('--graph', graph);
   rows.push(check('cortex verify', label([image, answer]), args, acceptCortex));
 });
+const requireReceiptSignatures = booleanInput(
+  input['require-receipt-signatures'],
+  false
+);
+const receiptTrustedKey = String(input['receipt-trusted-key'] ?? '').trim();
+const receiptKeyring = String(input['receipt-keyring'] ?? '').trim();
+const receiptTrustConfigured = Boolean(receiptTrustedKey || receiptKeyring);
+const requireSignedReceipts =
+  requireReceiptSignatures || receiptTrustConfigured;
+if (requireSignedReceipts && lines(input['receipt-bundles']).length === 0) {
+  rows.push(
+    failed(
+      'receipt-bundles',
+      'receipt bundle verify',
+      new Error(
+        'Receipt signature verification requires at least one receipt-bundles entry.'
+      )
+    )
+  );
+}
 collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
   if (!versionAtLeast(input['cli-version'], '6.2.11')) {
     throw new Error('receipt-bundles requires @knolo/cli 6.2.11 or later.');
   }
-  const [bundle, image] = pair(entry, 2, 'receipt-bundles');
+  const [bundle, image, signature] = pair(entry, [2, 3], 'receipt-bundles', {
+    strict: true,
+  });
+  if (requireSignedReceipts && !signature) {
+    throw new Error(
+      'Receipt signature verification requires a bundle=image=signature entry.'
+    );
+  }
+  const args = ['receipt', 'verify', bundle, '--pack', image];
+  if (signature) {
+    if (Boolean(receiptTrustedKey) === Boolean(receiptKeyring)) {
+      throw new Error(
+        'Receipt signature verification requires exactly one of receipt-trusted-key or receipt-keyring.'
+      );
+    }
+    args.push('--signature', signature, '--require-signature');
+    if (receiptKeyring) args.push('--keyring', receiptKeyring);
+    else args.push('--trusted-key', receiptTrustedKey);
+  }
   rows.push(
-    check(
-      'receipt bundle verify',
-      label([bundle, image]),
-      ['receipt', 'verify', bundle, '--pack', image],
-      acceptReceiptBundle
+    check('receipt bundle verify', label([bundle, image]), args, (result) =>
+      acceptReceiptBundle(result, Boolean(signature))
     )
   );
 });
@@ -279,13 +314,13 @@ function globToRegExp(segment) {
   return new RegExp(`${pattern}$`);
 }
 
-function pair(entry, count, label) {
-  const parts = String(entry)
+function pair(entry, count, label, { strict = false } = {}) {
+  const segments = String(entry)
     .split('=')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
+    .map((part) => part.trim());
+  const parts = strict ? segments : segments.filter(Boolean);
   const allowed = Array.isArray(count) ? count : [count];
-  if (!allowed.includes(parts.length)) {
+  if (!allowed.includes(parts.length) || parts.some((part) => !part)) {
     throw new Error(
       `${label} entry must contain ${allowed.join(' or ')} "="-separated paths.`
     );
@@ -344,6 +379,9 @@ function check(name, artifact, args, accept) {
     check: name,
     status: accepted.status ?? (accepted.ok ? 'pass' : 'fail'),
     root: accepted.root ?? extractRoot(stdout) ?? '',
+    ...(accepted.receiptVerification && {
+      receiptVerification: accepted.receiptVerification,
+    }),
     detail:
       accepted.ok || accepted.status === 'changed'
         ? ''
@@ -447,10 +485,18 @@ function acceptExact(markers) {
   };
 }
 
-function acceptReceiptBundle({ code, stdout }) {
-  if (code !== 0) return { ok: false };
+function acceptReceiptBundle({ code, stdout }, requireSignature) {
+  if (code !== 0 && (!requireSignature || !stdout.trim())) return { ok: false };
   const json = parseJson(stdout, 'receipt verify output was not JSON');
-  if (json.ok !== true) {
+  const receiptVerification =
+    requireSignature && json.signature
+      ? {
+          signature: json.signature,
+          replay: json.replay,
+          authorization: json.authorization,
+        }
+      : undefined;
+  if (code !== 0 || json.ok !== true) {
     return {
       ok: false,
       detail:
@@ -458,9 +504,16 @@ function acceptReceiptBundle({ code, stdout }) {
           ? json.message
           : 'receipt verification did not report ok',
       root: rootOf(json),
+      receiptVerification,
     };
   }
-  return { ok: true, root: rootOf(json) };
+  if (requireSignature && json.signature?.status !== 'verified') {
+    return {
+      ok: false,
+      detail: 'receipt verification did not report a verified signature',
+    };
+  }
+  return { ok: true, root: rootOf(json), receiptVerification };
 }
 
 function versionAtLeast(actual, minimum) {
