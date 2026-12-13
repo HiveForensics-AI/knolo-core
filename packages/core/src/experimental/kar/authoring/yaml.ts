@@ -1,3 +1,4 @@
+import { exceedsUtf8Bytes } from './utf8-limit.js';
 import type { CegLimits } from './constants.js';
 import { diagnostic, type CegDiagnostic } from './diagnostics.js';
 
@@ -13,7 +14,7 @@ type Line = { indent: number; text: string; number: number };
  * JSON remains available for the same object model.
  */
 export function parseYamlSubset(text: string, limits: CegLimits): YamlParse {
-  if (text.length > limits.maxSourceBytes) {
+  if (exceedsUtf8Bytes(text, limits.maxSourceBytes)) {
     return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${limits.maxSourceBytes} bytes.`);
   }
   if (text.includes('\0')) return fail('CEG_PARSE', '', 'Source contains a NUL byte.');
