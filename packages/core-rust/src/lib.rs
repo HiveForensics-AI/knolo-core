@@ -355,9 +355,24 @@ fn split_top_level_objects(s: &str) -> Result<Vec<String>, KnoloError> {
     let mut out = Vec::new();
     let mut depth = 0i32;
     let mut start = None;
+    let mut in_string = false;
+    let mut escaped = false;
     let chars: Vec<char> = s.chars().collect();
     for (i, ch) in chars.iter().enumerate() {
-        if *ch == '{' {
+        // Braces inside JSON strings (block text such as code) are not object boundaries.
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if *ch == '\\' {
+                escaped = true;
+            } else if *ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        if *ch == '"' {
+            in_string = true;
+        } else if *ch == '{' {
             if depth == 0 {
                 start = Some(i);
             }
