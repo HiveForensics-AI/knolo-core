@@ -70,6 +70,44 @@ test('sample structure is under 30 percent of the route file', async () => {
   assert.equal(structure.chunks[0].text.includes('return notes'), false);
 });
 
+test('structure prefers the declaration over an earlier type reference', async () => {
+  const dir = await tempSample();
+  await code.buildCodeImage(dir);
+  // routes.ts returns Route[], but types.ts declares the interface.
+  const result = await code.codeImageStructure('Route', dir);
+  assert.equal(result.ok, true);
+  assert.equal(result.chunks[0].path, 'types.ts');
+  assert.match(result.chunks[0].text, /export interface Route/);
+  const byPath = await code.codeImageStructure('types.ts', dir);
+  assert.deepEqual(result, byPath);
+  assert.equal(result.receipt.id, 'structure/types.ts');
+  assert.deepEqual(await code.codeImageStructure('Route', dir), byPath);
+});
+
+test('structure breaks declaration ties by path and retains signature-only lookups', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'api.ts'),
+    'export function render(widget: Widget, theme: ExternalTheme) {}'
+  );
+  await writeFile(path.join(dir, 'z.ts'), 'export class Widget {}');
+  await writeFile(path.join(dir, 'b.ts'), 'export class Widget {}');
+  await code.buildCodeImage(dir);
+
+  const lookup = async (name) => {
+    const result = await code.codeImageStructure(name, dir);
+    assert.equal(result.ok, true);
+    return result.chunks[0].path;
+  };
+  assert.equal(await lookup('Widget'), 'b.ts');
+  assert.equal(await lookup('ExternalTheme'), 'api.ts');
+  assert.equal(await lookup('api.ts'), 'api.ts');
+  assert.equal(
+    (await code.codeImageStructure('Wid', dir)).error,
+    'CODE_NOT_FOUND'
+  );
+});
+
 test('builds are byte-identical and queries replay', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });
