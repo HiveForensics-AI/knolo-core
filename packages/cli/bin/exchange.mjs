@@ -214,7 +214,12 @@ function parse(argv) {
       arg === '--registry' ||
       arg === '--via'
     ) {
-      flags[arg.slice(2)] = argv[++i];
+      // A missing value must not drop the flag or swallow the next one.
+      const value = argv[i + 1];
+      if (!value || value.startsWith('--'))
+        throw new Error(`Missing value for ${arg}`);
+      flags[arg.slice(2)] = value;
+      i += 1;
     } else if (arg.startsWith('--')) {
       throw new Error(`Unknown flag for exchange: ${arg}`);
     } else positional.push(arg);
