@@ -378,7 +378,8 @@ def _compare_scalars(left: Any, right: Any) -> int:
     left_missing, right_missing = not _is_scalar(left), not _is_scalar(right)
     if left_missing or right_missing:
         return 0 if left_missing == right_missing else (1 if left_missing else -1)
-    if left == right:
+    # EQL sorts booleans and integers separately, even though True == 1 in Python.
+    if left == right and isinstance(left, bool) == isinstance(right, bool):
         return 0
     if isinstance(left, (int, float)) and not isinstance(left, bool) and isinstance(right, (int, float)) and not isinstance(right, bool):
         return -1 if left < right else 1
