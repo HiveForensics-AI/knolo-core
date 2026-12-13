@@ -627,6 +627,21 @@ fn decode_vqf_object_bytes(reader: &mut VqfReader<'_>, blobs: &[Vec<u8>], source
     }
 }
 
+/// Records may reuse one blob, string, or digest any number of times, so the
+/// logical payload can be far larger than the body. Each charged byte appears
+/// at least once in the reconstructed CBOR, so an honest declared length is
+/// never exceeded. Stop before keeping or expanding a record that would.
+fn charge_vqf_logical(budget: &mut u64, amount: usize) -> Result<(), KnoloError> {
+    *budget = u64::try_from(amount)
+        .ok()
+        .and_then(|amount| budget.checked_sub(amount))
+        .ok_or_else(|| KnoloError::InvalidPack("VQF records exceed the declared logical length".into()))?;
+    Ok(())
+}
+
+/// A digest ordinal expands to "sha256-" plus 64 hex digits: a 71-byte CBOR text with a 2-byte head.
+const VQF_LOGICAL_DIGEST_BYTES: usize = 73;
+
 #[allow(dead_code)]
 fn decode_vqf_cbor_field(reader: &mut VqfReader<'_>, max_bytes: usize) -> Result<CborValue, KnoloError> {
     let length = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF CBOR field length overflow".into()))?;
@@ -680,10 +695,12 @@ fn decode_vqf_object_records(
     blobs: &[Vec<u8>],
     source_spans: bool,
     max_objects: usize,
+    logical_length: u64,
 ) -> Result<Vec<u8>, KnoloError> {
     let count = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF object count overflow".into()))?;
     if count > max_objects { return Err(KnoloError::InvalidPack("VQF object count exceeds limit".into())); }
     let mut records = Vec::with_capacity(count);
+    let mut logical_budget = logical_length;
     for _ in 0..count {
         let id_ordinal = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF digest ordinal overflow".into()))?;
         let id = vqf_digest_string(digests.get(id_ordinal).ok_or_else(|| KnoloError::InvalidPack("invalid VQF digest ordinal".into()))?);
@@ -695,6 +712,7 @@ fn decode_vqf_object_records(
             if entries.iter().any(|(key, _)| matches!(key.as_str(), "id" | "kind" | "bytes" | "meta")) { return Err(KnoloError::InvalidPack("VQF object extensions contain a reserved key".into())); }
         } else { return Err(KnoloError::InvalidPack("invalid VQF object extensions".into())); }
         verify_vqf_object_identity(&id, &kind, &bytes, meta.clone())?;
+        charge_vqf_logical(&mut logical_budget, VQF_LOGICAL_DIGEST_BYTES.saturating_add(kind.len()).saturating_add(bytes.len()))?;
         let mut record = match extra { CborValue::Map(entries) => entries, _ => unreachable!() };
         record.push(("bytes".into(), CborValue::Bytes(bytes)));
         record.push(("id".into(), CborValue::Text(id)));
@@ -708,6 +726,11 @@ fn decode_vqf_object_records(
 
 #[allow(dead_code)]
 fn decode_vqf_object_body(body: &[u8]) -> Result<Vec<u8>, KnoloError> {
+    decode_vqf_object_body_within(body, V5_MAX_SEGMENT)
+}
+
+/// Decodes an object body whose envelope declares `logical_length` bytes.
+fn decode_vqf_object_body_within(body: &[u8], logical_length: u64) -> Result<Vec<u8>, KnoloError> {
     let mut reader = VqfReader::new(body);
     if reader.byte()? != 1 { return Err(KnoloError::InvalidPack("unsupported VQF object codec version".into())); }
     let flags = reader.byte()?;
@@ -717,11 +740,16 @@ fn decode_vqf_object_body(body: &[u8]) -> Result<Vec<u8>, KnoloError> {
     let string_len = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF string table length overflow".into()))?;
     let string_table = decode_vqf_string_table(reader.bytes(string_len)?, 1_000_000, 512 * 1024 * 1024)?;
     let blobs = decode_vqf_blob_table(&mut reader, 1_000_000, 512 * 1024 * 1024)?;
-    decode_vqf_object_records(&mut reader, &digest_table, &string_table, &blobs, flags & 1 != 0, 1_000_000)
+    decode_vqf_object_records(&mut reader, &digest_table, &string_table, &blobs, flags & 1 != 0, 1_000_000, logical_length)
 }
 
 #[allow(dead_code)]
 fn decode_vqf_event_body(body: &[u8]) -> Result<Vec<u8>, KnoloError> {
+    decode_vqf_event_body_within(body, V5_MAX_SEGMENT)
+}
+
+/// Decodes an event body whose envelope declares `logical_length` bytes.
+fn decode_vqf_event_body_within(body: &[u8], logical_length: u64) -> Result<Vec<u8>, KnoloError> {
     let mut reader = VqfReader::new(body);
     if reader.byte()? != 1 { return Err(KnoloError::InvalidPack("unsupported VQF event codec version".into())); }
     if reader.byte()? != 0 { return Err(KnoloError::InvalidPack("unsupported VQF event codec flags".into())); }
@@ -732,6 +760,7 @@ fn decode_vqf_event_body(body: &[u8]) -> Result<Vec<u8>, KnoloError> {
     let count = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF event count overflow".into()))?;
     if count > 1_000_000 || count > reader.remaining() { return Err(KnoloError::InvalidPack("invalid VQF event count".into())); }
     let mut records = Vec::with_capacity(count);
+    let mut logical_budget = logical_length;
     for _ in 0..count {
         let version = reader.uvarint()?;
         let digest = |reader: &mut VqfReader<'_>| -> Result<String, KnoloError> {
@@ -742,11 +771,14 @@ fn decode_vqf_event_body(body: &[u8]) -> Result<Vec<u8>, KnoloError> {
         let transaction_id = digest(&mut reader)?;
         let parent_count = usize::try_from(reader.uvarint()?).map_err(|_| KnoloError::InvalidPack("VQF parent count overflow".into()))?;
         if parent_count > reader.remaining() { return Err(KnoloError::InvalidPack("truncated VQF event parents".into())); }
+        // id, transactionId, target, payload, and every parent expand to a digest string.
+        charge_vqf_logical(&mut logical_budget, parent_count.saturating_add(4).saturating_mul(VQF_LOGICAL_DIGEST_BYTES))?;
         let mut parents = Vec::with_capacity(parent_count);
         for _ in 0..parent_count { parents.push(digest(&mut reader)?); }
         let actor = decode_vqf_string_value(&mut reader, &strings)?;
         let actor_counter = reader.uvarint()?;
         let kind = decode_vqf_string_value(&mut reader, &strings)?;
+        charge_vqf_logical(&mut logical_budget, actor.len().saturating_add(kind.len()))?;
         let target = digest(&mut reader)?;
         let payload = digest(&mut reader)?;
         let provenance = decode_vqf_cbor_field(&mut reader, 512 * 1024 * 1024)?;
@@ -942,6 +974,7 @@ pub fn inspect_vqf_envelope(bytes: &[u8], expected_codec_kind: u8) -> Result<(u6
     if bytes[4] != 1 || bytes[5] != expected_codec_kind { return Err(KnoloError::InvalidPack("unsupported VQF envelope version or codec".into())); }
     if bytes[6] != 0 || bytes[7] != 0 { return Err(KnoloError::InvalidPack("unsupported VQF envelope flags".into())); }
     let logical = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+    if logical > V5_MAX_SEGMENT { return Err(KnoloError::InvalidPack("VQF logical payload exceeds the segment limit".into())); }
     let body_len = u64::from_le_bytes(bytes[16..24].try_into().unwrap());
     if body_len != (bytes.len() - HEADER) as u64 { return Err(KnoloError::InvalidPack("invalid VQF envelope length".into())); }
     let body = &bytes[HEADER..];
@@ -1916,9 +1949,10 @@ fn parse_v5_image(bytes: &[u8]) -> Result<KnowledgeImage, KnoloError> {
 
     let object_payload = &bytes[object_segment.offset + V5_SEGMENT_HEADER_SIZE..object_segment.offset + object_segment.length];
     let objects = if object_segment.flags & 1 != 0 {
-        let (_, _) = inspect_vqf_envelope(object_payload, 1)?;
+        let (logical_length, _) = inspect_vqf_envelope(object_payload, 1)?;
         let body = &object_payload[56..];
-        let logical = decode_vqf_object_body(body)?;
+        let logical = decode_vqf_object_body_within(body, logical_length)?;
+        if logical.len() as u64 != logical_length { return Err(KnoloError::InvalidPack("VQF object logical payload length mismatch".into())); }
         if digest_domain("segment", &logical) != object_segment.digest { return Err(KnoloError::InvalidPack("VQF object logical segment digest mismatch".into())); }
         parse_objects(&logical)?
     } else {
@@ -1926,9 +1960,10 @@ fn parse_v5_image(bytes: &[u8]) -> Result<KnowledgeImage, KnoloError> {
     };
     let event_payload = &bytes[event_segment.offset + V5_SEGMENT_HEADER_SIZE..event_segment.offset + event_segment.length];
     let event_logical = if event_segment.flags & 1 != 0 {
-        let (_, _) = inspect_vqf_envelope(event_payload, 2)?;
+        let (logical_length, _) = inspect_vqf_envelope(event_payload, 2)?;
         let body = &event_payload[56..];
-        let logical = decode_vqf_event_body(body)?;
+        let logical = decode_vqf_event_body_within(body, logical_length)?;
+        if logical.len() as u64 != logical_length { return Err(KnoloError::InvalidPack("VQF event logical payload length mismatch".into())); }
         if digest_domain("segment", &logical) != event_segment.digest { return Err(KnoloError::InvalidPack("VQF event logical segment digest mismatch".into())); }
         logical
     } else { event_payload.to_vec() };
