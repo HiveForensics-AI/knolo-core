@@ -10,6 +10,8 @@ const api = await import(
 );
 const core = await import('@knolo/core');
 const [command, ...args] = process.argv.slice(2);
+const USAGE =
+  'Usage: reflex <build|inspect|verify|query|compare|evaluate|calibrate> ...';
 
 try {
   if (command === 'build') await build(args);
@@ -19,6 +21,8 @@ try {
   else if (command === 'compare') await compare(args);
   else if (command === 'evaluate') await evaluate(args);
   else if (command === 'calibrate') await calibrate(args);
+  else if (command === '--help' || command === '-h' || command === 'help')
+    console.log(USAGE);
   else usage(1);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
@@ -163,10 +167,7 @@ function requirePaths(args, syntax) {
 function print(value) {
   console.log(JSON.stringify(value, null, 2));
 }
-function usage(
-  code,
-  message = 'Usage: reflex <build|inspect|query|compare|evaluate|calibrate> ...'
-) {
+function usage(code, message = USAGE) {
   console.error(message);
   process.exit(code);
 }
