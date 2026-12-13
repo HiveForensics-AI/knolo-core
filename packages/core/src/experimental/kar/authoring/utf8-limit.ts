@@ -1,5 +1,7 @@
 /** Check the UTF-8 encoded size without allocating a second copy of the source. */
 export function exceedsUtf8Bytes(text: string, limit: number): boolean {
+  if (0 > limit) return true;
+
   let bytes = 0;
   for (let i = 0; i < text.length; i += 1) {
     const unit = text.charCodeAt(i);
