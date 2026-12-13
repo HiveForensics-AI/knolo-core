@@ -3180,3 +3180,57 @@ test('semantic:inspect and semantic:validate show usage without --sidecar', () =
     );
   }
 });
+
+test('knolo v5 rejects missing flag values instead of swallowing the next flag', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-flags-'));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('alpha billing policy'),
+        meta: { source: 'policy.md' },
+      },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'input.v5'), image.bytes);
+
+  assert.throws(
+    () => runCli(['v5', 'compress', './input.v5', '--out', '--attach-index'], cwd),
+    /Missing value for --out/
+  );
+  assert.equal(existsSync(path.join(cwd, '--attach-index')), false);
+
+  assert.throws(
+    () =>
+      runCli(['v5', 'compress', './input.v5', '--out', './out.v5', '--mode'], cwd),
+    /Missing value for --mode/
+  );
+  assert.equal(existsSync(path.join(cwd, 'out.v5')), false);
+
+  assert.throws(
+    () =>
+      runCli(
+        [
+          'v5',
+          'query',
+          './input.v5',
+          'FROM chunk SEARCH "billing" LIMIT 5',
+          '--receipt',
+          '--json',
+        ],
+        cwd
+      ),
+    /Missing value for --receipt/
+  );
+  assert.equal(existsSync(path.join(cwd, '--json')), false);
+
+  for (const flag of ['--image', '--index', '--history', '--run', '--replay']) {
+    assert.throws(
+      () => runCli(['v5', 'info', './input.v5', flag], cwd),
+      new RegExp(`Missing value for ${flag}`)
+    );
+  }
+});
