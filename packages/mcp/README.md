@@ -470,6 +470,10 @@ absolute path of `knolo-mcp.json`. A missing or invalid config fails closed.
 The server does not listen on a port. Publishing the block to Continue Hub is
 a separate account step.
 
+The plugin in [`plugins/continue-knolo`](../../plugins/continue-knolo) ships the
+`mcpServers` entry as YAML plus a `.continue/rules/knolo.md` rule file. The
+config path is absolute, and a missing config fails closed.
+
 ```yaml
 name: Knolo
 version: 0.0.1
