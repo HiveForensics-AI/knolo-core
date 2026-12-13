@@ -493,3 +493,49 @@ test('aborting watch while attach is awaiting stat does not leak persistent watc
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('watch stops cleanly when a watched parent directory is removed', async () => {
+  const home = await tempHome();
+  const { grok, config } = await memoryBox(home);
+  await buildBox(config);
+  const watcher = startWatch(config);
+  try {
+    await waitFor(() => watcher.logs.length >= 1, 'watch start');
+    await delay(150);
+    await rm(grok, { recursive: true, force: true });
+    await delay(250);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test(
+  'watch follows replaced root when configured basename casing differs on case-insensitive hosts',
+  { skip: process.platform !== 'win32' && process.platform !== 'darwin' },
+  async () => {
+    const home = await tempHome();
+    const { grok, memory, topic, config } = await memoryBox(home);
+    config.scopes.memory.roots = [path.join(grok, 'Memory-V2')];
+    await buildBox(config);
+    const watcher = startWatch(config);
+    try {
+      await waitFor(() => watcher.logs.length >= 1, 'watch start');
+      await delay(150);
+      await rm(memory, { recursive: true });
+      await delay(400);
+      await mkdir(path.dirname(topic), { recursive: true });
+      await writeFile(topic, 'WATCH_PHRASE case mismatch returned.\n');
+      await waitFor(
+        async () =>
+          (await imageText(config.output, 'memory')).includes(
+            'case mismatch returned'
+          ),
+        'case-mismatched returned root rebuild'
+      );
+    } finally {
+      await watcher.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+);
