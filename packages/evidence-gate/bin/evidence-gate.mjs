@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import {
   evaluateEvidenceGateV1,
   explainEvidenceGateV1,
@@ -87,7 +87,21 @@ async function main() {
   else writeOrPrint(output.value, output.out);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+// npm starts bins through a link in node_modules/.bin, so argv[1] can name a
+// link to this file. Compare resolved paths, as Node does for the main module.
+function isEntrypoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return (
+      realpathSync(process.argv[1]) ===
+      realpathSync(fileURLToPath(import.meta.url))
+    );
+  } catch {
+    return false;
+  }
+}
+
+if (isEntrypoint())
   main().catch((error) => {
     console.error(
       `evidence-gate: ${error instanceof Error ? error.message : String(error)}`
