@@ -244,6 +244,9 @@ export function expandPath(
     .replaceAll('${GROK_HOME}', grokHome)
     .replaceAll('$GROK_HOME', grokHome);
   if (withHome === '~') return home;
-  if (withHome.startsWith('~/')) return path.join(home, withHome.slice(2));
+  // `~\` is the native spelling of `~/` on Windows.
+  if (withHome.startsWith('~/') || withHome.startsWith(`~${path.sep}`)) {
+    return path.join(home, withHome.slice(2));
+  }
   return withHome;
 }
