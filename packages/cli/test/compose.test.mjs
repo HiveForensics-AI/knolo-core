@@ -31,6 +31,13 @@ test('compose and attest help state the limits', () => {
   assert.doesNotMatch(attest.stdout, /Claim proven/);
 });
 
+test('compose help prints usage and exits zero', () => {
+  const help = run(['compose', 'help'], process.cwd());
+  assert.equal(help.status, 0, help.stderr);
+  assert.equal(help.stderr, '');
+  assert.match(help.stdout, /knolo compose create/);
+});
+
 test('compose create, verify, attest, and refuse overwrite', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-'));
   try {

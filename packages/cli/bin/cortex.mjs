@@ -23,6 +23,10 @@ SATISFIED on a KAR reference means evidence requirements were met. It does not m
 
 export async function runCortexCli(args) {
   const sub = args[0];
+  if (sub === 'help') {
+    console.log(USAGE);
+    return;
+  }
   if (sub === 'find') return writeTrace(await runAsk(parseFlags(args.slice(1)), 'find_relevant'));
   if (sub === 'ask') return writeTrace(await runAsk(parseFlags(args.slice(1)), undefined));
   if (sub === 'explain') return explain(parseFlags(args.slice(1)));

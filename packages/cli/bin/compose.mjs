@@ -45,6 +45,10 @@ export async function runComposeCli(command, args) {
   }
   if (command !== 'compose') throw new Error(`Unknown command ${command}`);
   const sub = args[0];
+  if (sub === 'help') {
+    console.log(COMPOSE_USAGE);
+    return;
+  }
   if (sub === 'create') return composeCreate(parseFlags(args.slice(1)));
   if (sub === 'verify') return composeVerify(parseFlags(args.slice(1)));
   if (sub === 'excerpt') return composeExcerpt(parseFlags(args.slice(1)));

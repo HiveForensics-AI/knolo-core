@@ -21,6 +21,13 @@ test('cortex help says verification is not a truth verdict', () => {
   assert.doesNotMatch(help.stdout, /Claim proven/);
 });
 
+test('cortex help prints usage and exits zero', () => {
+  const help = run(['cortex', 'help'], process.cwd());
+  assert.equal(help.status, 0, help.stderr);
+  assert.equal(help.stderr, '');
+  assert.match(help.stdout, /does not mean the answer is true/);
+});
+
 test('cortex find, explain, verify, and refuse a tampered trace', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-'));
   try {

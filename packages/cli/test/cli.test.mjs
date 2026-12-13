@@ -2861,6 +2861,14 @@ test('icp init copies the bundled scaffold', () => {
   );
 });
 
+test('icp help prints usage and exits zero', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-help-'));
+
+  const output = runCli(['icp', 'help'], cwd);
+
+  assert.match(output, /KnoLo CLI - ICP/);
+});
+
 test('icp build-pack produces a pack from a docs directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-build-pack-'));
   const docsDir = path.join(cwd, 'knowledge');
