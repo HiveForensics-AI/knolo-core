@@ -233,7 +233,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
     }
-    ts.forEachChild(node, (child) => visit(child, insideClass));
+    ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
   return chunks;

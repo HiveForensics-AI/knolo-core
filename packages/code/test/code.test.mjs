@@ -543,3 +543,41 @@ test('dotdot-prefixed files and internal symlinks under symlinked roots scan cle
     return true;
   });
 });
+
+test('object-literal methods and accessors inside class bodies are not indexed as class methods', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'service.ts'),
+    [
+      'export class Service {',
+      '  config = {',
+      '    get flag() {',
+      '      return true;',
+      '    },',
+      '    build() {',
+      '      return 1;',
+      '    },',
+      '  };',
+      '',
+      '  createHandler() {',
+      '    return {',
+      '      get ready() {',
+      '        return true;',
+      '      },',
+      '      set ready(_v: boolean) {},',
+      '      handle() {',
+      '        return 2;',
+      '      },',
+      '    };',
+      '  }',
+      '}',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const methods = chunks
+    .filter((chunk) => chunk.kind === 'method')
+    .map((chunk) => chunk.name);
+  assert.deepEqual(methods, ['createHandler']);
+});
