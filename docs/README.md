@@ -172,6 +172,10 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
+- [Visual Studio Code and GitHub Copilot](integrations/vscode.md) — a local
+  stdio server for VS Code and GitHub Copilot agent mode using `.vscode/mcp.json`.
+  The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
+  command. A missing config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
