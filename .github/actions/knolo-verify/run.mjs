@@ -6,165 +6,189 @@
 import { spawnSync } from 'node:child_process';
 import {
   closeSync,
+  lstatSync,
   mkdtempSync,
   openSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const workspace = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd());
+let workspace = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd());
+let failOnDiff = false;
+let wantSummary = true;
+let attestationArgs = [];
+let rows = [];
 
-const input = readInputs();
-const failOnDiff = booleanInput(input['fail-on-diff'], false);
-const wantSummary = booleanInput(input.summary, true);
-const attestationArgs = splitArgs(String(input['attestation-args'] ?? ''));
-const rows = [];
+function main() {
+  workspace = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd());
+  const input = readInputs();
+  failOnDiff = booleanInput(input['fail-on-diff'], false);
+  wantSummary = booleanInput(input.summary, true);
+  attestationArgs = splitArgs(String(input['attestation-args'] ?? ''));
+  rows = [];
 
-collect('packs', input.packs, (file) => {
-  rows.push(check('pack verify', file, ['verify', file], acceptPack));
-  if (input['diff-base'])
-    rows.push(diffAgainstBase(file, String(input['diff-base'])));
-});
-collect('images', input.images, (file) => {
-  rows.push(check('v5 health', file, ['v5', 'health', file], acceptHealth));
-});
-collect('kar-packages', input['kar-packages'], (file) => {
-  rows.push(
-    check(
-      'kar package verify',
-      file,
-      ['kar', 'package', 'verify', file],
-      acceptMarked('KAR BUNDLE VERIFIED')
-    )
-  );
-});
-collectLiteral('kar-graphs', input['kar-graphs'], (entry) => {
-  const [image, graph] = pair(entry, 2, 'kar-graphs');
-  rows.push(
-    check(
-      'kar graph check',
-      label([image, graph]),
-      ['kar', 'graph', 'check', '--image', image, '--graph', graph],
-      acceptMarked('CEG BOUND')
-    )
-  );
-});
-collect('kar-dossiers', input['kar-dossiers'], (file) => {
-  rows.push(
-    check(
-      'kar dossier verify',
-      file,
-      ['kar', 'dossier', 'verify', file],
-      acceptExact(['VERIFIED'])
-    )
-  );
-});
-collect('kar-coverage', input['kar-coverage'], (file) => {
-  rows.push(
-    check(
-      'kar coverage verify',
-      file,
-      ['kar', 'coverage', 'verify', file],
-      acceptExact(['VERIFIED'])
-    )
-  );
-});
-collect('compositions', input.compositions, (file) => {
-  rows.push(
-    check(
-      'compose verify',
-      file,
-      ['compose', 'verify', file],
-      acceptExact(['VERIFIED', 'VERIFIED digest-bound'])
-    )
-  );
-});
-collect('attestations', input.attestations, (file) => {
-  rows.push(
-    check(
-      'verify-attestation',
-      file,
-      ['verify-attestation', file, ...attestationArgs],
-      acceptExact(['VERIFIED', 'VERIFIED content-only'])
-    )
-  );
-});
-collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
-  const [image, answer, graph] = pair(entry, [2, 3], 'cortex-traces');
-  const args = ['cortex', 'verify', '--image', image, '--answer', answer];
-  if (graph) args.push('--graph', graph);
-  rows.push(check('cortex verify', label([image, answer]), args, acceptCortex));
-});
-collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
-  if (!versionAtLeast(input['cli-version'], '6.2.11')) {
-    throw new Error('receipt-bundles requires @knolo/cli 6.2.11 or later.');
-  }
-  const [bundle, image] = pair(entry, 2, 'receipt-bundles');
-  rows.push(
-    check(
-      'receipt bundle verify',
-      label([bundle, image]),
-      ['receipt', 'verify', bundle, '--pack', image],
-      acceptReceiptBundle
-    )
-  );
-});
-
-collectLiteral('flight-logs', input['flight-logs'], (entry) => {
-  const [image, log] = pair(entry, 2, 'flight-logs');
-  rows.push(
-    check(
-      'flight verify-log',
-      label([image, log]),
-      ['flight', 'verify-log', '--image', image, '--log', log],
-      acceptMarked('FLIGHT LOG VERIFIED')
-    )
-  );
-});
-collectLiteral('diff-pairs', input['diff-pairs'], (entry) => {
-  const [left, right] = pair(entry, 2, 'diff-pairs');
-  rows.push(
-    check(
-      'pack diff',
-      label([left, right]),
-      argsForDiff(left, right),
-      acceptPackDiff
-    )
-  );
-});
-collectLiteral('kar-graph-diffs', input['kar-graph-diffs'], (entry) => {
-  const [before, after] = pair(entry, 2, 'kar-graph-diffs');
-  rows.push(
-    check(
-      'kar graph diff',
-      label([before, after]),
-      ['kar', 'graph', 'diff', before, after],
-      acceptGraphDiff
-    )
-  );
-});
-
-if (rows.length === 0) {
-  rows.push({
-    artifact: '(none)',
-    check: 'selection',
-    status: 'fail',
-    root: '',
-    detail: 'Select at least one artifact.',
+  collect('packs', input.packs, (file) => {
+    rows.push(check('pack verify', file, ['verify', file], acceptPack));
+    if (input['diff-base'])
+      rows.push(diffAgainstBase(file, String(input['diff-base'])));
   });
+  collect('images', input.images, (file) => {
+    rows.push(check('v5 health', file, ['v5', 'health', file], acceptHealth));
+  });
+  collect('kar-packages', input['kar-packages'], (file) => {
+    rows.push(
+      check(
+        'kar package verify',
+        file,
+        ['kar', 'package', 'verify', file],
+        acceptMarked('KAR BUNDLE VERIFIED')
+      )
+    );
+  });
+  collectLiteral('kar-graphs', input['kar-graphs'], (entry) => {
+    const [image, graph] = pair(entry, 2, 'kar-graphs');
+    rows.push(
+      check(
+        'kar graph check',
+        label([image, graph]),
+        ['kar', 'graph', 'check', '--image', image, '--graph', graph],
+        acceptMarked('CEG BOUND')
+      )
+    );
+  });
+  collect('kar-dossiers', input['kar-dossiers'], (file) => {
+    rows.push(
+      check(
+        'kar dossier verify',
+        file,
+        ['kar', 'dossier', 'verify', file],
+        acceptExact(['VERIFIED'])
+      )
+    );
+  });
+  collect('kar-coverage', input['kar-coverage'], (file) => {
+    rows.push(
+      check(
+        'kar coverage verify',
+        file,
+        ['kar', 'coverage', 'verify', file],
+        acceptExact(['VERIFIED'])
+      )
+    );
+  });
+  collect('compositions', input.compositions, (file) => {
+    rows.push(
+      check(
+        'compose verify',
+        file,
+        ['compose', 'verify', file],
+        acceptExact(['VERIFIED', 'VERIFIED digest-bound'])
+      )
+    );
+  });
+  collect('attestations', input.attestations, (file) => {
+    rows.push(
+      check(
+        'verify-attestation',
+        file,
+        ['verify-attestation', file, ...attestationArgs],
+        acceptExact(['VERIFIED', 'VERIFIED content-only'])
+      )
+    );
+  });
+  collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
+    const [image, answer, graph] = pair(entry, [2, 3], 'cortex-traces');
+    const args = ['cortex', 'verify', '--image', image, '--answer', answer];
+    if (graph) args.push('--graph', graph);
+    rows.push(
+      check('cortex verify', label([image, answer]), args, acceptCortex)
+    );
+  });
+  collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
+    if (!versionAtLeast(input['cli-version'], '6.2.11')) {
+      throw new Error('receipt-bundles requires @knolo/cli 6.2.11 or later.');
+    }
+    const [bundle, image] = pair(entry, 2, 'receipt-bundles');
+    rows.push(
+      check(
+        'receipt bundle verify',
+        label([bundle, image]),
+        ['receipt', 'verify', bundle, '--pack', image],
+        acceptReceiptBundle
+      )
+    );
+  });
+
+  collectLiteral('flight-logs', input['flight-logs'], (entry) => {
+    const [image, log] = pair(entry, 2, 'flight-logs');
+    rows.push(
+      check(
+        'flight verify-log',
+        label([image, log]),
+        ['flight', 'verify-log', '--image', image, '--log', log],
+        acceptMarked('FLIGHT LOG VERIFIED')
+      )
+    );
+  });
+  collectLiteral('diff-pairs', input['diff-pairs'], (entry) => {
+    const [left, right] = pair(entry, 2, 'diff-pairs');
+    rows.push(
+      check(
+        'pack diff',
+        label([left, right]),
+        argsForDiff(left, right),
+        acceptPackDiff
+      )
+    );
+  });
+  collectLiteral('kar-graph-diffs', input['kar-graph-diffs'], (entry) => {
+    const [before, after] = pair(entry, 2, 'kar-graph-diffs');
+    rows.push(
+      check(
+        'kar graph diff',
+        label([before, after]),
+        ['kar', 'graph', 'diff', before, after],
+        acceptGraphDiff
+      )
+    );
+  });
+
+  if (rows.length === 0) {
+    rows.push({
+      artifact: '(none)',
+      check: 'selection',
+      status: 'fail',
+      root: '',
+      detail: 'Select at least one artifact.',
+    });
+  }
+
+  const passed = rows.every(
+    (row) => row.status === 'pass' || row.status === 'changed'
+  );
+  const resultsPath = writeResults(rows);
+  writeSummary(rows);
+  setOutput('passed', passed ? 'true' : 'false');
+  setOutput('results', resultsPath);
+  process.exit(passed ? 0 : 1);
 }
 
-const passed = rows.every(
-  (row) => row.status === 'pass' || row.status === 'changed'
-);
-const resultsPath = writeResults(rows);
-writeSummary(rows);
-setOutput('passed', passed ? 'true' : 'false');
-setOutput('results', resultsPath);
-process.exit(passed ? 0 : 1);
+function isDirectExecution() {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(entry) === path.resolve(fileURLToPath(import.meta.url));
+  }
+}
+
+if (isDirectExecution()) main();
 
 function readInputs() {
   const raw = process.env.INPUTS_JSON;
@@ -208,7 +232,7 @@ function collectLiteral(name, value, visit) {
 function collect(name, value, visit) {
   let entries;
   try {
-    entries = lines(value).flatMap(expandPattern);
+    entries = lines(value).flatMap((entry) => expandPattern(entry));
   } catch (error) {
     rows.push(failed(name, name, error));
     return;
@@ -229,51 +253,91 @@ function lines(value) {
     .filter((line) => line.length > 0 && !line.startsWith('#'));
 }
 
-function expandPattern(entry) {
-  if (!/[*?]/.test(entry)) return [path.resolve(workspace, entry)];
-  const absolute = path.resolve(workspace, entry);
-  const segments = absolute.split(path.sep).filter((part) => part.length > 0);
+export function expandPattern(entry, options = {}) {
+  const pathApi = options.pathApi ?? path;
+  const baseWorkspace = options.workspace ?? workspace;
+  const readDir = options.readdir ?? readdirSync;
+  const lstat = options.lstat ?? lstatSync;
+  if (!/[*?]/.test(entry)) return [pathApi.resolve(baseWorkspace, entry)];
+  const absolute = pathApi.resolve(baseWorkspace, entry);
+  const { root } = pathApi.parse(absolute);
+  const segments = absolute
+    .slice(root.length)
+    .split(pathApi.sep)
+    .filter((part) => part.length > 0);
+  const firstWildcard = segments.findIndex(
+    (seg) => seg.includes('*') || seg.includes('?')
+  );
+  if (firstWildcard === -1) return [absolute];
+  const baseDir = pathApi.join(root, ...segments.slice(0, firstWildcard));
   const found = [];
-  walk(path.parse(absolute).root, segments, 0, found);
-  return found.length > 0 ? found.sort() : [absolute];
+  walk(baseDir, segments, firstWildcard, found, pathApi, readDir, lstat);
+  return found.length > 0 ? [...new Set(found)].sort() : [absolute];
 }
 
-function walk(dir, segments, index, found) {
+function walk(dir, segments, index, found, pathApi, readDir, lstat) {
   if (index === segments.length) {
     found.push(dir);
     return;
   }
   const segment = segments[index];
+  const isLast = index === segments.length - 1;
   if (!segment.includes('*') && !segment.includes('?')) {
-    walk(path.join(dir, segment), segments, index + 1, found);
+    const next = pathApi.join(dir, segment);
+    let info;
+    try {
+      info = lstat(next);
+    } catch {
+      return;
+    }
+    if (info.isSymbolicLink()) return;
+    if (!isLast && !info.isDirectory()) return;
+    walk(next, segments, index + 1, found, pathApi, readDir, lstat);
     return;
   }
   let names;
   try {
-    names = readdirSync(dir, { withFileTypes: true });
+    names = readDir(dir, { withFileTypes: true });
   } catch {
     return;
   }
   if (segment === '**') {
-    walk(dir, segments, index + 1, found);
+    walk(dir, segments, index + 1, found, pathApi, readDir, lstat);
     for (const name of names) {
       if (name.isSymbolicLink() || !name.isDirectory()) continue;
-      walk(path.join(dir, name.name), segments, index, found);
+      walk(
+        pathApi.join(dir, name.name),
+        segments,
+        index,
+        found,
+        pathApi,
+        readDir,
+        lstat
+      );
     }
     return;
   }
   const matcher = globToRegExp(segment);
   for (const name of names) {
     if (name.isSymbolicLink() || !matcher.test(name.name)) continue;
-    walk(path.join(dir, name.name), segments, index + 1, found);
+    if (!isLast && !name.isDirectory()) continue;
+    walk(
+      pathApi.join(dir, name.name),
+      segments,
+      index + 1,
+      found,
+      pathApi,
+      readDir,
+      lstat
+    );
   }
 }
 
 function globToRegExp(segment) {
   let pattern = '^';
   for (const char of segment) {
-    if (char === '*') pattern += '[^/]*';
-    else if (char === '?') pattern += '[^/]';
+    if (char === '*') pattern += '[^/\\\\]*';
+    else if (char === '?') pattern += '[^/\\\\]';
     else pattern += char.replace(/[\\^$+.|(){}\[\]]/g, '\\$&');
   }
   return new RegExp(`${pattern}$`);
