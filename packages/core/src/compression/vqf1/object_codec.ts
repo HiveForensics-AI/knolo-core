@@ -407,6 +407,9 @@ export function decodeVqfObjectPayload(
   if (objectCount > reader.remaining)
     throw new Error('Truncated VQF object records.');
   const records: Record<string, CborValue>[] = [];
+  // Shared blobs and source spans let a small body name far more logical bytes
+  // than it stores, so charge each record before copying or hashing it.
+  let logicalLength = cborHeadLength(objectCount);
   let sourceSpanBytesSaved = 0;
   let sourceSpanCount = 0;
   for (let i = 0; i < objectCount; i++) {
@@ -426,6 +429,10 @@ export function decodeVqfObjectPayload(
       const source = blobs[ordinal];
       const offset = reader.readUVarintNumber(source.length);
       const length = reader.readUVarintNumber(source.length - offset);
+      if (length > limits.maxLogicalBytes - logicalLength)
+        throw new RangeError(
+          'VQF reconstructed object payload exceeds its limit.'
+        );
       bytes = source.slice(offset, offset + length);
       sourceSpanBytesSaved += length;
       sourceSpanCount++;
@@ -445,6 +452,11 @@ export function decodeVqfObjectPayload(
       string,
       CborValue
     >;
+    logicalLength += cborLength(record, limits.maxLogicalBytes - logicalLength);
+    if (logicalLength > limits.maxLogicalBytes)
+      throw new RangeError(
+        'VQF reconstructed object payload exceeds its limit.'
+      );
     if (
       digestDomain(
         'object',
@@ -456,9 +468,6 @@ export function decodeVqfObjectPayload(
     records.push(record);
   }
   reader.assertFinished();
-  const logicalLength = cborLength(records, limits.maxLogicalBytes);
-  if (logicalLength > limits.maxLogicalBytes)
-    throw new RangeError('VQF reconstructed object payload exceeds its limit.');
   const logicalPayload = canonicalCbor(records);
   if (logicalPayload.length !== logicalLength)
     throw new Error('VQF object payload length calculation mismatch.');
