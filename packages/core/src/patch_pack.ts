@@ -146,8 +146,21 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
   };
 }
 
+// Order by UTF-16 code units, the same order as Array.prototype.sort() with no
+// comparator. localeCompare() depends on the host's ICU locale, which would let
+// the same input produce different results on different machines.
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function comparePatchOps(a: PatchOpV1, b: PatchOpV1): number {
-  return a.ts - b.ts || a.actor.localeCompare(b.actor) || a.id.localeCompare(b.id) || a.op.localeCompare(b.op) || stableOp(a).localeCompare(stableOp(b));
+  return (
+    a.ts - b.ts ||
+    compareCodeUnits(a.actor, b.actor) ||
+    compareCodeUnits(a.id, b.id) ||
+    compareCodeUnits(a.op, b.op) ||
+    compareCodeUnits(stableOp(a), stableOp(b))
+  );
 }
 
 function stableOp(op: PatchOpV1): string {
