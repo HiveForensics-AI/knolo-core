@@ -30,8 +30,10 @@ export type BoxWatchOptions = {
 /**
  * Watch every scope root and rebuild the changed scopes after a quiet period.
  *
- * The watcher only decides when to check. `rebuildChanged` still decides
- * whether to build, by comparing each scope's source fingerprint with its pin.
+ * Nonrecursive parent watches detect a removed or replaced scope root without
+ * watching sibling trees. The watcher only decides when to check.
+ * `rebuildChanged` still decides whether to build, by comparing each scope's
+ * source fingerprint with its pin.
  * A rebuild therefore uses the same staging and atomic swap as `build` and
  * `ensure-fresh`, and a failed rebuild keeps the previous images and pins.
  * Checks never overlap: a change seen during a rebuild schedules one more
@@ -56,7 +58,16 @@ export async function watchBox(
   const now = options.now ?? (() => new Date());
   const output = path.resolve(config.output);
   const roots = watchRoots(config);
-  const watchers = new Map<string, FSWatcher>();
+  type WatchedDirectory = { watcher: FSWatcher; dev: number; ino: number };
+  const watchers = new Map<string, WatchedDirectory>();
+  const parentWatchers = new Map<string, WatchedDirectory>();
+  const parentNames = new Map<string, Set<string>>();
+  for (const root of roots) {
+    const parent = path.dirname(root);
+    const names = parentNames.get(parent) ?? new Set<string>();
+    names.add(path.basename(root));
+    parentNames.set(parent, names);
+  }
   let recursiveUnsupported = false;
   let debounce: NodeJS.Timeout | undefined;
   let interval: NodeJS.Timeout | undefined;
@@ -65,8 +76,10 @@ export async function watchBox(
   let closed = false;
 
   const closeWatchers = (): void => {
-    for (const watcher of watchers.values()) watcher.close();
+    for (const { watcher } of watchers.values()) watcher.close();
     watchers.clear();
+    for (const { watcher } of parentWatchers.values()) watcher.close();
+    parentWatchers.clear();
   };
 
   const onAbort = (): void => {
@@ -128,19 +141,31 @@ export async function watchBox(
     }, debounceMs);
   };
 
-  const attach = async (root: string): Promise<void> => {
-    if (closed || recursiveUnsupported || watchers.has(root)) return;
+  const attach = async (root: string, names?: Set<string>): Promise<void> => {
+    const handles = names ? parentWatchers : watchers;
+    if (closed || (!names && recursiveUnsupported)) return;
+    const previous = handles.get(root);
+    let info;
     try {
-      if (!(await stat(root)).isDirectory()) return;
+      info = await stat(root);
+      if (!info.isDirectory()) throw new Error('not a directory');
     } catch {
+      previous?.watcher.close();
+      if (handles.get(root) === previous) handles.delete(root);
       return;
     }
-    if (closed || recursiveUnsupported || watchers.has(root)) return;
+    if (closed || (!names && recursiveUnsupported)) return;
+    // fs.watch follows the old directory after a rename on inode-based hosts.
+    // Reattach when the configured path now identifies a different directory.
+    if (previous?.dev === info.dev && previous.ino === info.ino) return;
+    previous?.watcher.close();
+    handles.delete(root);
     let watcher: FSWatcher;
     try {
-      watcher = watch(root, { recursive: true, persistent: true });
+      watcher = watch(root, { recursive: !names, persistent: true });
     } catch (error) {
       if (
+        !names &&
         error &&
         typeof error === 'object' &&
         'code' in error &&
@@ -157,8 +182,15 @@ export async function watchBox(
       watcher.close();
       return;
     }
-    watchers.set(root, watcher);
+    const entry = { watcher, dev: info.dev, ino: info.ino };
+    handles.set(root, entry);
     watcher.on('change', (_event, name) => {
+      // A nonrecursive parent watch observes deletion and recreation of a
+      // configured root, including a root absent for longer than the debounce.
+      if (names) {
+        if (!name || names.has(String(name))) schedule();
+        return;
+      }
       if (name && insideOutput(path.resolve(root, String(name)), output)) {
         return;
       }
@@ -168,12 +200,16 @@ export async function watchBox(
       // The root was removed or became unreadable. Drop this watcher, let the
       // next check mark the scope stale, and attach again once it returns.
       watcher.close();
-      if (watchers.get(root) === watcher) watchers.delete(root);
+      if (handles.get(root) === entry) handles.delete(root);
       schedule();
     });
   };
 
   const attachMissing = async (): Promise<void> => {
+    for (const [parent, names] of parentNames) {
+      if (closed) return;
+      await attach(parent, names);
+    }
     for (const root of roots) {
       if (closed) return;
       await attach(root);
