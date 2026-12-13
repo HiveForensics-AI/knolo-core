@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -114,6 +120,81 @@ test('knolo kite evaluates and verifies the policy example', () => {
     ]);
     assert.equal(rejected.status, 1);
     assert.match(rejected.stderr, /KITE_CERTIFICATE_MISMATCH/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('knolo kite rejects a value flag with a missing value', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kite-flags-'));
+  const runIn = (args) =>
+    spawnSync(process.execPath, [cliPath, 'kite', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+  try {
+    const imagePath = path.join(dir, 'policy.knolo');
+    writeFileSync(
+      imagePath,
+      Buffer.from(
+        createKnowledgeImageV5({
+          actor: 'kite-cli',
+          sequence: 1,
+          objects: [
+            {
+              kind: 'chunk',
+              bytes: Buffer.from(
+                'The security policy forbids contractor access.\n'
+              ),
+              meta: { source: 'policy.md' },
+            },
+          ],
+        }).bytes
+      )
+    );
+    const base = [
+      '--image',
+      imagePath,
+      '--contract',
+      path.join(example, 'contract.json'),
+      '--rules',
+      path.join(example, 'rules.json'),
+    ];
+    const ok = runIn(['evaluate', ...base, '--as-of', '2026-11-10']);
+    assert.equal(ok.status, 0, ok.stderr);
+
+    // --out followed by --json used to write the result to a file named --json.
+    const out = runIn(['evaluate', ...base, '--out', '--json']);
+    assert.equal(out.status, 1);
+    assert.match(out.stderr, /Missing value for --out\./);
+    assert.equal(out.stdout, '');
+    assert.equal(existsSync(path.join(dir, '--json')), false);
+
+    for (const flag of [
+      '--image',
+      '--contract',
+      '--rules',
+      '--completeness',
+      '--changes',
+      '--bounds',
+      '--graph',
+      '--certificate',
+      '--as-of',
+      '--question',
+      '--out',
+    ]) {
+      for (const tail of [[], [''], ['--json']]) {
+        const command = flag === '--certificate' ? 'verify' : 'evaluate';
+        const result = runIn([command, ...base, flag, ...tail]);
+        assert.equal(result.status, 1, `${flag} ${JSON.stringify(tail)}`);
+        assert.match(
+          result.stderr,
+          new RegExp(`Missing value for ${flag}\\.`),
+          `${flag} ${JSON.stringify(tail)}`
+        );
+        assert.equal(result.stdout, '');
+      }
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
