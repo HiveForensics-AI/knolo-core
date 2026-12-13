@@ -133,11 +133,18 @@ export function applyClaimGraphLog(
   return finalizeGraph({ version: 1, nodes: [...nodeById.values()], edges: [...edgeById.values()] });
 }
 
+// Order by UTF-16 code units, the same order as Array.prototype.sort() with no
+// comparator. localeCompare() depends on the host's ICU locale, which would let
+// the same input produce different results on different machines.
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 function compareOps(a: ClaimOp, b: ClaimOp): number {
   if (a.ts !== b.ts) return a.ts - b.ts;
-  const actorCmp = a.actor.localeCompare(b.actor);
+  const actorCmp = compareCodeUnits(a.actor, b.actor);
   if (actorCmp !== 0) return actorCmp;
-  return stableSerializeOp(a).localeCompare(stableSerializeOp(b));
+  return compareCodeUnits(stableSerializeOp(a), stableSerializeOp(b));
 }
 
 function stableSerializeOp(op: ClaimOp): string {
@@ -152,7 +159,7 @@ function stableSerializeOp(op: ClaimOp): string {
 
 function compareStamp(a: [number, string], b: [number, string]): number {
   if (a[0] !== b[0]) return a[0] - b[0];
-  return a[1].localeCompare(b[1]);
+  return compareCodeUnits(a[1], b[1]);
 }
 
 function isPack(input: ClaimGraph | Pack): input is Pack {
