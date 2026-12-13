@@ -75,20 +75,21 @@ def close_frontiers(
         return None
     resolved = indexes if indexes is not None else build_indexes(graph)
     frontiers = empty_frontiers()
-    members = empty_frontiers()
+    # One set per frontier and set-backed seen lists keep each step O(1), so
+    # closure cost grows with the states it visits, not with their square.
+    members: dict[str, set[str]] = {frontier: set() for frontier, _ in empty_frontiers()}
     witnesses: list[Witness] = []
-    witness_keys: list[str] = []
+    witness_keys: set[str] = set()
     admissions: list[Admission] = []
     states: list[_State] = []
-    seen_states: list[str] = []
-    seen_nodes: list[str] = []
+    seen_states: set[str] = set()
+    seen_nodes: set[str] = set()
     edges = 0
     current: list[int] = []
     for node_id in anchors:
         index = len(states)
-        seen_states.append(f"{node_id}\0")
-        if node_id not in seen_nodes:
-            seen_nodes.append(node_id)
+        seen_states.add(f"{node_id}\0")
+        seen_nodes.add(node_id)
         states.append(_State(node_id, "", 0, node_id, None, None))
         current.append(index)
     while current:
@@ -114,8 +115,8 @@ def close_frontiers(
                 if relation.to not in seen_nodes:
                     if len(seen_nodes) + 1 > bounds.max_closure_nodes:
                         return None
-                    seen_nodes.append(relation.to)
-                seen_states.append(key)
+                    seen_nodes.add(relation.to)
+                seen_states.add(key)
                 index = len(states)
                 states.append(
                     _State(
@@ -149,24 +150,16 @@ def close_frontiers(
                 return None
         current = nxt
     if plan.lexical is not None:
-        ids: list[str] = []
-        for evidence_id in plan.lexical.evidence_ids:
-            if evidence_id not in ids:
-                ids.append(evidence_id)
-        ids.sort(key=lambda item: utf16_units(item))
+        ids = list(dict.fromkeys(plan.lexical.evidence_ids))
+        ids.sort(key=utf16_units)
         for evidence_id in ids:
-            bucket = next(
-                (items for frontier, items in members if frontier == plan.lexical.frontier),
-                [],
-            )
+            bucket = members.get(plan.lexical.frontier, set())
             if evidence_id in bucket:
                 continue
             if len(bucket) + 1 > bounds.max_frontier_evidence:
                 return None
-            for frontier, items in members:
-                if frontier == plan.lexical.frontier:
-                    items.append(evidence_id)
-                    break
+            if plan.lexical.frontier in members:
+                bucket.add(evidence_id)
             listed = frontier_list_mut(frontiers, plan.lexical.frontier)
             if listed is not None:
                 listed.append(evidence_id)
@@ -201,9 +194,9 @@ def _admit(
     indexes: Indexes,
     plan: Plan,
     frontiers: list[tuple[str, list[str]]],
-    members: list[tuple[str, list[str]]],
+    members: dict[str, set[str]],
     witnesses: list[Witness],
-    witness_keys: list[str],
+    witness_keys: set[str],
     admissions: list[Admission],
 ) -> bool:
     frontier = states[state_index].frontier
@@ -211,23 +204,18 @@ def _admit(
         return True
     node_id = states[state_index].node_id
     for binding in group(indexes.bindings_by_node, node_id):
-        bucket = next((items for name, items in members if name == frontier), [])
-        already = any(
-            name == frontier and binding.evidence_id in items for name, items in members
-        )
-        if not already:
+        bucket = members.get(frontier, set())
+        if binding.evidence_id not in bucket:
             if len(bucket) + 1 > plan.bounds.max_frontier_evidence:
                 return False
-            for name, items in members:
-                if name == frontier:
-                    items.append(binding.evidence_id)
-                    break
+            if frontier in members:
+                bucket.add(binding.evidence_id)
             listed = frontier_list_mut(frontiers, frontier)
             if listed is not None:
                 listed.append(binding.evidence_id)
         key = f"{frontier}\0{binding.evidence_id}"
         if key not in witness_keys:
-            witness_keys.append(key)
+            witness_keys.add(key)
             witnesses.append(
                 Witness(
                     binding.evidence_id,
