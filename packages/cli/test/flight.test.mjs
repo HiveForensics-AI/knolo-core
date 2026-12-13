@@ -288,3 +288,15 @@ test('an oversized event file is refused', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('parseFlightEvents rejects Object.prototype keys in event.kind cleanly', () => {
+  for (const kind of ['toString', 'constructor', 'valueOf', '__proto__']) {
+    for (const fields of [{}, { state: 'armed' }]) {
+      const result = parseFlightEvents(
+        document([event({ kind, fields, text: '' })])
+      );
+      assert.equal(result.ok, false, kind);
+      assert.equal(result.code, 'FLIGHT_EVENTS_INVALID', kind);
+    }
+  }
+});
