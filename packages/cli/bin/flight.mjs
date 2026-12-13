@@ -307,7 +307,10 @@ function parseEvent(value, index, byteLength) {
   if (typeof value.id !== 'string' || !TOKEN.test(value.id)) {
     return fail('FLIGHT_EVENTS_INVALID', `${pathName}.id must be a short token.`);
   }
-  const fields = KIND_FIELDS[value.kind];
+  const fields =
+    typeof value.kind === 'string' && Object.hasOwn(KIND_FIELDS, value.kind)
+      ? KIND_FIELDS[value.kind]
+      : undefined;
   if (!fields) return fail('FLIGHT_EVENTS_INVALID', `${pathName}.kind is not a phase 1 event kind.`);
   if (!nonNegativeInteger(value.timestampUs) || !nonNegativeInteger(value.byteStart) || !nonNegativeInteger(value.byteEnd)) {
     return fail('FLIGHT_EVENTS_INVALID', `${pathName} timestamps and byte offsets must be non-negative integers.`);
