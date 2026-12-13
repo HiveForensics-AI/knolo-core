@@ -36,30 +36,34 @@ const cliPath = path.resolve(
   '../bin/knolo.mjs'
 );
 
-// The fake knolo-box is a POSIX script. On Windows the CLI resolves the
-// npm-style .cmd shim, so write one that forwards to the same script. The
-// tests set PATH to the shim directory only, so the wrapper embeds an
-// absolute bash path instead of relying on PATH.
-function bashPath() {
-  if (process.platform !== 'win32') return 'bash';
-  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
-    const candidate = path.join(dir, 'bash.exe');
-    if (existsSync(candidate)) return candidate;
-  }
-  return 'bash';
-}
-
+// Write a pure Node.js fake knolo-box so tests never depend on bash or PATH.
+// On Windows the CLI resolves the npm-style .cmd shim; on POSIX /bin/sh execs
+// node directly by absolute path because the tests strip PATH to binDir only.
 function writeBox(binDir, script) {
-  const file = path.join(binDir, 'knolo-box');
-  writeFileSync(file, script);
-  chmodSync(file, 0o755);
+  const scriptFile = path.join(binDir, 'knolo-box.mjs');
+  writeFileSync(scriptFile, script);
   if (process.platform === 'win32') {
     writeFileSync(
       path.join(binDir, 'knolo-box.cmd'),
-      `@"${bashPath()}" "%~dp0knolo-box" %*\r\n`
+      `@"${process.execPath}" "%~dp0knolo-box.mjs" %*\r\n`
     );
+  } else {
+    const shQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+    const file = path.join(binDir, 'knolo-box');
+    writeFileSync(
+      file,
+      `#!/bin/sh\nexec ${shQuote(process.execPath)} ${shQuote(scriptFile)} "$@"\n`
+    );
+    chmodSync(file, 0o755);
   }
-  return file;
+  return scriptFile;
+}
+
+function logBoxScript(logPath, exitCode = 0) {
+  return `import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(logPath)}, \`\${process.argv.slice(2).join(' ')}\\n\`);
+process.exit(${exitCode});
+`;
 }
 
 const receiptBody = [
@@ -429,10 +433,23 @@ test('ignored knowledge names and host wording stay out of the image', (t) => {
   const ignored = run(['skill', 'check', skillDir, '--json'], root);
   assert.equal(ignored.status, 0, ignored.stderr);
   assert.equal(JSON.parse(ignored.stdout).hits, 0);
-  symlinkSync(
-    path.join(skillDir, 'knowledge', 'notes.bin'),
-    path.join(skillDir, 'knowledge', 'link.md')
-  );
+  let linkPath = path.join(skillDir, 'knowledge', 'link.md');
+  try {
+    symlinkSync(
+      path.join(skillDir, 'knowledge', 'notes.bin'),
+      linkPath,
+      'file'
+    );
+  } catch (error) {
+    if (process.platform === 'win32' && error?.code === 'EPERM') {
+      const targetDir = path.join(root, 'symlink-target');
+      mkdirSync(targetDir);
+      linkPath = path.join(skillDir, 'knowledge', 'linked-dir');
+      symlinkSync(targetDir, linkPath, 'junction');
+    } else {
+      throw error;
+    }
+  }
   const linked = run(['skill', 'check', skillDir], root);
   assert.notEqual(linked.status, 0);
   assert.match(linked.stderr, /symlink/);
@@ -447,7 +464,7 @@ description: Refund approval workflows.
 ${receiptBody}
 `
   );
-  rmSync(path.join(skillDir, 'knowledge', 'link.md'));
+  rmSync(linkPath, { recursive: true, force: true });
   writeFileSync(
     path.join(skillDir, 'knowledge', 'policy.md'),
     'Annual enterprise refunds are issued after review.\n'
@@ -1031,13 +1048,7 @@ test('skill install defaults to ~/.knolo/skills and rebuilds once', async (t) =>
     })}\n`
   );
   mkdirSync(bin);
-  const box = writeBox(
-    bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> ${JSON.stringify(log)}
-exit 0
-`
-  );
+  const box = writeBox(bin, logBoxScript(log, 0));
   const warnings = [];
   const installed = await installSkill(undefined, {
     pack: path.join(root, 'pack'),
@@ -1091,13 +1102,7 @@ exit 0
       scopes: { skills: { roots: ['~/.knolo/skills'] } },
     })}\n`
   );
-  writeFileSync(
-    box,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> ${JSON.stringify(log)}
-exit 3
-`
-  );
+  writeFileSync(box, logBoxScript(log, 3));
   rmSync(installed.dir, { recursive: true, force: true });
   const failed = [];
   const kept = await installSkill(undefined, {
@@ -1147,13 +1152,7 @@ test('skill install adds the hub skills root before rebuild', async () => {
     })}\n`
   );
   mkdirSync(bin);
-  const box = writeBox(
-    bin,
-    `#!/bin/sh
-printf '%s\\n' "$*" >> ${JSON.stringify(log)}
-exit 0
-`
-  );
+  writeBox(bin, logBoxScript(log, 0));
   await installSkill(undefined, {
     pack: path.join(root, 'pack'),
     env: { HOME: home, PATH: bin },
@@ -1178,7 +1177,7 @@ test('skill install writes the hub skills root as HOME spells it', async () => {
   const home = path.join(root, 'home');
   const bin = path.join(root, 'bin');
   mkdirSync(realHome);
-  symlinkSync(realHome, home, 'dir');
+  symlinkSync(realHome, home, process.platform === 'win32' ? 'junction' : 'dir');
   assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
   const packed = run(
     ['skill', 'pack', path.join(root, 'refund-policy'), '--out', 'pack', '--json'],
@@ -1192,7 +1191,7 @@ test('skill install writes the hub skills root as HOME spells it', async () => {
     `${JSON.stringify({ scopes: { skills: { roots: ['/keep-me'] } } })}\n`
   );
   mkdirSync(bin);
-  const box = writeBox(bin, '#!/bin/sh\nexit 0\n');
+  writeBox(bin, 'process.exit(0);\n');
   const errors = [];
   const install = (dir) =>
     installSkill(undefined, {
