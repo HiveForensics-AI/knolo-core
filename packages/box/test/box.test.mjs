@@ -3520,3 +3520,59 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('build and status accept UTF-8 BOM in transcript summary.json, chat_history.jsonl, and auto-rebuild.json', async () => {
+  const home = await tempHome();
+  try {
+    const sessionDir = path.join(home, 'sessions', 's1');
+    const output = path.join(home, 'out');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(
+      path.join(sessionDir, 'summary.json'),
+      `﻿${JSON.stringify({
+        agent_name: 'bom-agent',
+        generated_title: 'BOM_SUMMARY_TITLE',
+        session_summary: 'BOM_SUMMARY_BODY',
+        updated_at: '2026-12-10T10:00:00.000Z',
+      })}
+`
+    );
+    await writeFile(
+      path.join(sessionDir, 'chat_history.jsonl'),
+      `﻿${JSON.stringify({ type: 'user', content: 'BOM_FIRST_TURN_PHRASE' })}
+`
+    );
+    const config = {
+      output,
+      grokHome: home,
+      autoRebuild: true,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [path.join(home, 'sessions')] },
+      },
+    };
+    await buildBox(config, new Date('2026-12-10T11:00:00.000Z'));
+    const indexed = await indexedText(output);
+    assert.match(indexed, /BOM_SUMMARY_TITLE/);
+    assert.match(indexed, /BOM_FIRST_TURN_PHRASE/);
+
+    const autoRebuildFile = path.join(output, 'auto-rebuild.json');
+    await writeFile(
+      autoRebuildFile,
+      `﻿${JSON.stringify({
+        version: 1,
+        at: '2026-12-10T11:00:00.000Z',
+        ok: true,
+      })}
+`
+    );
+    const status = await boxStatus(config);
+    assert.equal(status.lastAutoRebuild?.at, '2026-12-10T11:00:00.000Z');
+    assert.equal(status.lastAutoRebuild?.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
