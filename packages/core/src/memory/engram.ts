@@ -49,6 +49,9 @@ export type MemoryProvenanceV1 = {
 export function createMemoryId(
   input: Pick<MemoryEngramV1, 'kind' | 'text' | 'ts' | 'actor'>
 ): string {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Memory id input must be an object.');
+  }
   const payload = [
     normalizeMemoryKind(input.kind),
     normalizeMemoryTextForId(input.text),
@@ -64,6 +67,9 @@ export function normalizeMemoryInput(
 ): MemoryEngramV1 {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new Error('Memory input must be an object.');
+  }
+  if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance)) {
+    throw new Error('Memory provenance must be an object.');
   }
   const kind = normalizeMemoryKind(input.kind);
   if (!kind) {
@@ -99,8 +105,10 @@ export function normalizeMemoryInput(
   };
 }
 
+// Also normalizes link relations (linkMemories and replayed link ops), so the
+// error names both.
 export function normalizeMemoryKind(kind: string): string {
-  return normalize(memoryString(kind, 'kind')).replace(/\s+/g, ' ').trim();
+  return normalize(memoryString(kind, 'kind or link relation')).replace(/\s+/g, ' ').trim();
 }
 
 export function normalizeMemoryText(text: string): string {
@@ -108,7 +116,7 @@ export function normalizeMemoryText(text: string): string {
 }
 
 export function normalizeMemoryNamespace(namespace?: string): string | undefined {
-  const normalized = normalizeMemoryLabel(namespace ?? '');
+  const normalized = normalizeMemoryLabel(memoryString(namespace, 'namespace'));
   return normalized || undefined;
 }
 
