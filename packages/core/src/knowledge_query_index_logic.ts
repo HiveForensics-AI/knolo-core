@@ -249,10 +249,12 @@ function filterPostings(
     return ownPosting(index.fieldPostings, indexKey(field, value));
   // Mounted images decode CBOR integers as bigint, while EQL literals parse
   // as numbers, so an integer can sit under either key.
-  const asNumber = ownPosting(
-    index.fieldPostings,
-    indexKey(field, Number(value))
-  );
+  const asNumber =
+    typeof value === 'number' ||
+    (value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      value <= BigInt(Number.MAX_SAFE_INTEGER))
+      ? ownPosting(index.fieldPostings, indexKey(field, Number(value)))
+      : undefined;
   const asBigint = ownPosting(
     index.fieldPostings,
     indexKey(field, BigInt(value))
@@ -266,12 +268,17 @@ function addPosting(
   key: string,
   id: Digest
 ): void {
-  let list = ownPosting(postings, key);
-  if (!list) {
-    list = [];
-    postings[key] = list;
+  const existing = ownPosting(postings, key);
+  if (existing) {
+    existing.push(id);
+    return;
   }
-  list.push(id);
+  Object.defineProperty(postings, key, {
+    configurable: true,
+    enumerable: true,
+    value: [id],
+    writable: true,
+  });
 }
 function addFieldPosting(
   postings: Record<string, Digest[]>,
@@ -282,7 +289,15 @@ function addFieldPosting(
   addPosting(postings, indexKey(field, value), id);
 }
 function normalizePostings(postings: Record<string, Digest[]>): void {
-  for (const ids of Object.values(postings)) ids.sort(compareUtf8);
+  for (const [key, ids] of Object.entries(postings)) {
+    const sorted = [...new Set(ids)].sort(compareUtf8);
+    Object.defineProperty(postings, key, {
+      configurable: true,
+      enumerable: true,
+      value: sorted,
+      writable: true,
+    });
+  }
 }
 function indexKey(field: string, value: unknown): string {
   return `${field.length}:${field}|${scalarKey(value)}`;
