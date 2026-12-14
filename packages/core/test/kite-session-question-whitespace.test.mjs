@@ -105,7 +105,25 @@ test('the contract question length bound and module surface are unchanged', asyn
     return true;
   });
   assert.equal(createKiteSession(input(long)).contract.question, long);
+  // The 4001-character bound also holds when the long question is passed to the session.
+  await assert.rejects(() => evaluateKiteSession(session, { question: long + '?' }), rejectsMismatch);
+  await assert.rejects(() => evaluateKiteSession(session, { question: '  ' + word + '\n\t' + word + '?? ' }), rejectsMismatch);
   // The shared helper stays internal to the KITE modules.
   assert.equal('collapseKiteQuestion' in kite, false);
   assert.equal('collapseKiteQuestion' in core, false);
+});
+
+test('evaluateKiteSession reads options.question once', async () => {
+  const session = createKiteSession(input());
+  let reads = 0;
+  const options = {
+    get question() {
+      reads += 1;
+      return reads === 1 ? RAW_QUESTION : 'Can contractor B access production?';
+    },
+  };
+  const result = await evaluateKiteSession(session, options);
+  assert.equal(reads, 1);
+  assert.equal(result.question, QUESTION);
+  await assert.rejects(() => evaluateKiteSession(session, { get question() { return 7; } }), rejectsMismatch);
 });

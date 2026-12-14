@@ -71,10 +71,13 @@ export async function evaluateKiteSession(
 ): Promise<KiteSessionResult> {
   // Compare in the contract's own whitespace form, so the question text from
   // the contract file is accepted even when parseKiteContract collapsed it.
+  // Read once, so a getter cannot pass the type check with one value and be
+  // collapsed from another.
+  const rawQuestion = options.question;
   const question =
-    typeof options.question === 'string'
-      ? collapseKiteQuestion(options.question)
-      : (options.question ?? session.contract.question);
+    typeof rawQuestion === 'string'
+      ? collapseKiteQuestion(rawQuestion)
+      : (rawQuestion ?? session.contract.question);
   if (question !== session.contract.question) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
