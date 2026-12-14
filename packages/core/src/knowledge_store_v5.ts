@@ -114,6 +114,14 @@ export class KnowledgeTransactionV5 {
 
   addObject(object: KnowledgeObjectInput): this {
     this.assertOpen();
+    // new Uint8Array(...) would turn a string into empty bytes, a number into
+    // that many zero bytes and a Uint16Array into truncated values, and the
+    // spread would turn an array or string meta into index keys.
+    if (!object || typeof object !== 'object') throw new Error('V5 transaction object must be an object.');
+    if (!(object.bytes instanceof Uint8Array)) throw new Error('V5 transaction object bytes must be a Uint8Array.');
+    if (!object.meta || typeof object.meta !== 'object' || Array.isArray(object.meta)) {
+      throw new Error('V5 transaction object meta must be an object.');
+    }
     this.objects.push({ ...object, bytes: new Uint8Array(object.bytes), meta: { ...object.meta } });
     return this;
   }
