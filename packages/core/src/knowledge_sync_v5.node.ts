@@ -1,6 +1,6 @@
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { durableFilePath, writeFileDurablySync } from './durable_write.node.js';
 import {
   deserializeKnowledgeSyncReplayStateV1,
   KnowledgeSyncReplayCacheV1,
@@ -19,6 +19,7 @@ export class DurableKnowledgeSyncReplayStoreV5 {
   }
 
   static open(filePath: string, options: DurableKnowledgeSyncReplayStoreOptionsV1 = {}): DurableKnowledgeSyncReplayStoreV5 {
+    filePath = durableFilePath(filePath);
     const lockPath = acquireLock(filePath);
     try {
       const state = deserializeKnowledgeSyncReplayStateV1(new Uint8Array(readFileSync(filePath)));
