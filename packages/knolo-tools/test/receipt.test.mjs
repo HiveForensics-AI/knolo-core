@@ -20,6 +20,7 @@ import {
   KnoloOpenClawService,
   buildVerifiedAnswer,
   citeReceiptBundle,
+  citeReceiptBundleForRanges,
 } from '../dist/index.js';
 
 const policy = {
@@ -105,6 +106,58 @@ function queryBundle(image, text = 'billing note') {
 function rawBytes(bundle) {
   return new TextEncoder().encode(JSON.stringify(bundle));
 }
+
+test('a verified billing prefix does not cover the rest of the object', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const raw = rawBytes(bundle);
+  const [prefix] = bundle.receipt.returned;
+  const cite = (ranges) =>
+    citeReceiptBundleForRanges(bundle, image.bytes, raw, ranges);
+  assert.deepEqual(
+    cite([prefix, { ...prefix, start: 1 }]),
+    citeReceiptBundle(bundle, image.bytes, raw)
+  );
+  for (const missing of [
+    { ...prefix, end: 8 },
+    { ...prefix, objectId: 'elsewhere' },
+  ]) {
+    assert.throws(() => cite([prefix, missing]), /outside/);
+  }
+  assert.throws(() => cite([]), /required/);
+  for (const start of [-1, 0.5, 7, 8, NaN, Infinity]) {
+    assert.throws(() => cite([{ ...prefix, start }]), /Invalid citation/);
+  }
+  assert.throws(() => cite(new Array(1)), /Invalid citation/);
+  assert.throws(
+    () =>
+      citeReceiptBundleForRanges(bundle, image.bytes, rawBytes({}), [prefix]),
+    /do not match/
+  );
+  assert.throws(() =>
+    citeReceiptBundleForRanges(bundle, imageWith('other').bytes, raw, [prefix])
+  );
+});
+
+test('ranges use byte offsets and cannot bridge separate excerpts', () => {
+  const image = imageWith('€ billing');
+  const bundle = queryBundle(image);
+  const { recordDigest, ...body } = bundle.receipt;
+  const { objectId } = body.returned[0];
+  body.returned = [
+    { objectId, start: 0, end: 3 },
+    { objectId, start: 4, end: 11 },
+  ];
+  bundle.receipt = {
+    ...body,
+    recordDigest: digestDomain('openclaw-query-receipt', canonicalCbor(body)),
+  };
+  const cite = (ranges) =>
+    citeReceiptBundleForRanges(bundle, image.bytes, rawBytes(bundle), ranges);
+  assert.ok(cite(body.returned).report.ok);
+  assert.throws(() => cite([{ objectId, start: 0, end: 11 }]), /outside/);
+  assert.throws(() => cite([{ objectId, start: 2, end: 9 }]), /outside/);
+});
 
 for (const kind of ['query', 'evidence']) {
   for (const failure of ['snapshot rejection', 'rename failure']) {

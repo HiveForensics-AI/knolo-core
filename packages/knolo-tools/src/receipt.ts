@@ -130,6 +130,59 @@ export function citeReceiptBundle(
   return { report, answer };
 }
 
+/** Half-open byte interval in one evidence object, not JS string offsets. */
+export type KnoloCitationRange = {
+  objectId: string;
+  start: number;
+  end: number;
+};
+
+/**
+ * Cite only when each requested quote fits inside one recorded query excerpt.
+ * This checks declared byte coverage, not the truth or meaning of a quote.
+ * The caller must obtain the required ranges independently of the receipt.
+ */
+export function citeReceiptBundleForRanges(
+  bundle: KnoloReceiptBundleV1,
+  imageBytes: ArrayBufferLike | Uint8Array,
+  rawBundle: ArrayBufferLike | Uint8Array,
+  required: readonly KnoloCitationRange[]
+): KnoloReceiptBundleCitation {
+  if (!Array.isArray(required) || required.length === 0) {
+    throw new Error('At least one citation range is required.');
+  }
+  const citation = citeReceiptBundle(bundle, imageBytes, rawBundle);
+  if (citation.report.type !== 'openclaw-knolo-query-v1') {
+    throw new Error('Citation ranges require a query receipt.');
+  }
+  // Core replay has checked each returned span against the authorized objects.
+  const returned = bundle.receipt.returned as KnoloCitationRange[];
+  for (const range of required) {
+    if (
+      !range ||
+      typeof range.objectId !== 'string' ||
+      !range.objectId ||
+      !Number.isSafeInteger(range.start) ||
+      !Number.isSafeInteger(range.end) ||
+      range.start < 0 ||
+      range.end <= range.start
+    ) {
+      throw new Error('Invalid citation range.');
+    }
+    if (
+      !returned.some(
+        (span) =>
+          span.objectId === range.objectId &&
+          span.start <= range.start &&
+          span.end >= range.end
+      )
+    ) {
+      throw new Error('Citation range is outside the recorded excerpts.');
+    }
+  }
+  return citation;
+}
+
 /**
  * Build the `knolo-verified-answer-v1` object for a bundle whose verification
  * has already succeeded. Pure: it does not re-verify against the image, so

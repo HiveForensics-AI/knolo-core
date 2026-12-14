@@ -37,6 +37,28 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+### Require recorded excerpts before citing
+
+A query can find a whole object while returning only its first seven bytes.
+For a host that already knows the byte offsets of a proposed quote, use
+`citeReceiptBundleForRanges` to check that the receipt lists the relevant bytes.
+
+```ts
+import { citeReceiptBundleForRanges } from '@knolo/tools';
+
+// In "€ billing", the word "billing" starts at UTF-8 byte 4.
+const { answer } = citeReceiptBundleForRanges(bundle, imageBytes, rawBundle, [
+  { objectId, start: 4, end: 11 },
+]);
+```
+
+This runs the same verification and raw-byte binding as `citeReceiptBundle`.
+Each required half-open range must fit within one recorded excerpt on that
+object. Empty lists, empty ranges, missing bytes and non-query receipts throw.
+The answer format is unchanged. Keep the requirements separately for replay.
+The check does not authenticate the author, compare quote text, establish
+that a model read it or prove a claim.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.

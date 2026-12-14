@@ -2031,10 +2031,12 @@ function safeErrorMessage(error: unknown): string {
 
 export {
   citeReceiptBundle,
+  citeReceiptBundleForRanges,
   buildVerifiedAnswer,
   KNOLO_VERIFIED_ANSWER_VERSION,
 } from './receipt.js';
 export type {
   KnoloVerifiedAnswerV1,
+  KnoloCitationRange,
   KnoloReceiptBundleCitation,
 } from './receipt.js';
