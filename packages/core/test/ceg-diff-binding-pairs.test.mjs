@@ -100,11 +100,19 @@ test('an unchanged binding on the slot does not block pairing the edited one', (
   const kept = { requirements: ['a'], authority: 80 };
   const before = sidecar([kept, { requirements: ['b'], authority: 70 }]);
   const after = sidecar([kept, { requirements: ['b'], authority: 60 }]);
-  const diff = changes(diffCegGraphs(before, after));
+  const full = diffCegGraphs(before, after);
+  const diff = changes(full);
   assert.equal(diff.authority.length, 1);
   assert.equal(diff.authority[0].before, 70);
   assert.equal(diff.authority[0].after, 60);
+  assert.deepEqual(diff.validity, []);
   assert.deepEqual(diff.requirements, []);
+  // Only the edited binding is removed and added; the kept one is not.
+  assert.equal(full.bindings.removed.length, 1);
+  assert.equal(full.bindings.added.length, 1);
+  assert.equal(full.bindings.removed[0].authority, 70);
+  assert.equal(full.bindings.added[0].authority, 60);
+  assertPairs(diff.authority[0], full.bindings.removed[0], full.bindings.added[0]);
   const self = diffCegGraphs(before, before);
   assert.deepEqual(changes(self), { authority: [], validity: [], requirements: [] });
   assert.deepEqual(self.bindings, { added: [], removed: [] });
@@ -136,6 +144,7 @@ test('a merge on one slot does not stop a one-to-one edit on another slot', () =
     { concept: 'contract', requirements: ['c'], authority: 45 },
   ]);
   const diff = diffCegGraphs(before, after);
+  assert.equal(diff.ok, true);
   assert.equal(diff.bindings.removed.length, 3);
   assert.equal(diff.bindings.added.length, 2);
   const contractBefore = diff.bindings.removed.filter((binding) => binding.authority === 40);
