@@ -16,6 +16,7 @@ function usage() {
 Usage:
   evidence-gate check --image <image.v5> --request <request.json> [--out <result.json>]
   evidence-gate explain --image <image.v5> --request <request.json> --result <result.json>
+  evidence-gate help | --help | -h
 
 The request JSON contains principal, policy, and structured claims. The image
 is supplied separately and is always verified from its bytes.`);
@@ -24,6 +25,7 @@ is supplied separately and is always verified from its bytes.`);
 function parseArgs(args) {
   const positional = [];
   const flags = {};
+  let help = false;
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i];
     if (
@@ -38,13 +40,15 @@ function parseArgs(args) {
       if (!value || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       flags[arg.slice(2)] = value;
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
     } else if (arg.startsWith('--')) {
       throw new Error(`Unknown option: ${arg}`);
     } else {
       positional.push(arg);
     }
   }
-  return { positional, flags };
+  return { positional, flags, help };
 }
 
 function required(flags, name) {
@@ -68,12 +72,12 @@ function writeOrPrint(value, out) {
 }
 
 export function runEvidenceGate(args) {
-  const { positional, flags } = parseArgs(args);
+  const { positional, flags, help } = parseArgs(args);
   const command = positional[0];
-  if (!command || command === 'help' || command === '--help')
-    return { help: true };
+  if (!command || command === 'help') return { help: true };
   if (command !== 'check' && command !== 'explain')
     throw new Error(`Unknown command: ${command}.`);
+  if (help) return { help: true };
   const image = Uint8Array.from(readFileSync(required(flags, 'image')));
   const request = readRequest(required(flags, 'request'), image);
   if (command === 'check') {
