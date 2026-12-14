@@ -767,7 +767,7 @@ function packManifestFromBody(body, spec) {
 
 function resolveCredentialRegistry(requestedRegistry, storedRegistry) {
   const stored = normalizeRegistryUrl(storedRegistry);
-  if (!requestedRegistry) return stored;
+  if (requestedRegistry === undefined) return stored;
   const requested = normalizeRegistryUrl(requestedRegistry);
   if (requested !== stored) {
     throw new Error(
