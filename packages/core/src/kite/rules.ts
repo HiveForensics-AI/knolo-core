@@ -222,7 +222,9 @@ export function parseSemanticRoot(graph: unknown): string | null {
   if (graph === undefined) return null;
   const value = decodeGraph(graph);
   const record = objectRecord(value, 'graph', 'KITE_GRAPH_INVALID');
-  const root = record.semanticRoot;
+  const root = Object.prototype.hasOwnProperty.call(record, 'semanticRoot')
+    ? record.semanticRoot
+    : undefined;
   if (typeof root !== 'string' || !DIGEST.test(root)) {
     throw new KiteError(
       'KITE_GRAPH_INVALID',
