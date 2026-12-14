@@ -33,7 +33,14 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 const STATE_ROOT = /^sha256-[a-f0-9]{64}$/;
 const PACK_REF = /^[a-z0-9-]+\/[a-z0-9-]+@[^@\s]+$/;
 const MAX_JSON_DEPTH = 64;
+const MAX_RAW_BUNDLE_BYTES = 16 * 1024 * 1024;
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+
+function ownProperty(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
 
 function bytesOf(input: ArrayBufferLike | Uint8Array): Uint8Array {
   if (input instanceof Uint8Array) return input;
@@ -56,6 +63,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseRawBundle(rawBytes: Uint8Array): Record<string, unknown> {
+  if (rawBytes.byteLength > MAX_RAW_BUNDLE_BYTES) {
+    throw new Error(
+      `Raw receipt bundle exceeds ${MAX_RAW_BUNDLE_BYTES} bytes.`
+    );
+  }
   let text: string;
   try {
     text = utf8Decoder.decode(rawBytes);
@@ -141,10 +153,16 @@ export function buildVerifiedAnswer(
   bundle: KnoloReceiptBundleV1,
   rawBundle: ArrayBufferLike | Uint8Array
 ): KnoloVerifiedAnswerV1 {
-  if (!isRecord(bundle) || !isRecord(bundle.pack)) {
+  if (!isRecord(bundle)) {
     throw new Error('Knolo receipt bundle must be an object with a pack.');
   }
-  const { byteSha256, stateRoot, reference } = bundle.pack;
+  const packValue = ownProperty(bundle, 'pack');
+  if (!isRecord(packValue)) {
+    throw new Error('Knolo receipt bundle must be an object with a pack.');
+  }
+  const byteSha256 = ownProperty(packValue, 'byteSha256');
+  const stateRoot = ownProperty(packValue, 'stateRoot');
+  const reference = ownProperty(packValue, 'reference');
   if (
     typeof byteSha256 !== 'string' ||
     !HEX_64.test(byteSha256) ||
