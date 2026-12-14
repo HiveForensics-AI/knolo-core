@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createKnowledgeImageV5 } from '@knolo/core';
-import { BoxError, buildBox } from '../dist/index.js';
+import { BoxError, buildBox, exportBox } from '../dist/index.js';
 import { main } from '../dist/cli.js';
 
 const CLEAN =
@@ -359,6 +359,113 @@ test('build, verify, and export accept UTF-8 BOM-prefixed box config and pins.js
     assert.equal(result.code, 0, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('blocked multi-scope export omits path from every image entry because nothing is written', async () => {
+  const { home, configPath } = await builtBox({
+    memory: 'Private memory entry.\n',
+  });
+  const out = path.join(home, 'export-blocked');
+  try {
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'Apache-2.0',
+      '--scope',
+      'skills',
+      '--scope',
+      'memory',
+    ]);
+    assert.equal(result.code, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, false);
+    assert.equal(report.images.length, 2);
+    for (const image of report.images) {
+      assert.equal(Object.hasOwn(image, 'path'), false);
+    }
+    await assert.rejects(readFile(path.join(out, 'skills.v5')));
+    await assert.rejects(readFile(path.join(out, 'memory.v5')));
+    await assert.rejects(readFile(path.join(out, 'export-report.json')));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('rejects array scopes and malformed scope pin entries in pins.json with BOX_EXPORT', async () => {
+  const { home, output, configPath } = await builtBox();
+  const out = path.join(home, 'export-malformed-pins');
+  const pinsPath = path.join(output, 'pins.json');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  try {
+    await writeFile(pinsPath, JSON.stringify({ version: 1, scopes: [] }));
+    await assert.rejects(
+      () =>
+        exportBox({
+          config,
+          out,
+          license: 'Apache-2.0',
+          scopes: ['skills'],
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_EXPORT' &&
+        /not a box pin file/.test(error.message)
+    );
+
+    for (const badEntry of [
+      null,
+      'corrupt',
+      [],
+      { sha256: 123, stateRoot: 'sha256-abc' },
+      { sha256: 'abc', stateRoot: '' },
+    ]) {
+      await writeFile(
+        pinsPath,
+        JSON.stringify({ version: 1, scopes: { skills: badEntry } })
+      );
+      await assert.rejects(
+        () =>
+          exportBox({
+            config,
+            out,
+            license: 'Apache-2.0',
+            scopes: ['skills'],
+          }),
+        (error) =>
+          error instanceof BoxError &&
+          error.code === 'BOX_EXPORT' &&
+          /pins\.json entry for scope skills is malformed/.test(error.message)
+      );
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('rejects whitespace-only --out directory with BOX_EXPORT', async () => {
+  const { home, configPath } = await builtBox();
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  try {
+    await assert.rejects(
+      () =>
+        exportBox({
+          config,
+          out: '   ',
+          license: 'Apache-2.0',
+          scopes: ['skills'],
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_EXPORT' &&
+        /Missing --out/.test(error.message)
+    );
   } finally {
     await rm(home, { recursive: true, force: true });
   }
