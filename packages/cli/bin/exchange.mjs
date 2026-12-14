@@ -12,6 +12,36 @@ import {
 } from '@knolo/exchange';
 import { registryApiUrl, resolveRegistryUrl } from './registry/config.mjs';
 
+// The options each command reads, besides the global --config and --now, and
+// the positional arguments it takes. Anything else used to be ignored.
+const COMMAND_OPTIONS = Object.assign(Object.create(null), {
+  serve: { flags: ['home'], positional: 0 },
+  relay: { flags: [], positional: 0 },
+  offer: { flags: ['to', 'via', 'ttl'], positional: 1 },
+  pull: { flags: ['from', 'home', 'ttl'], positional: 1 },
+  export: { flags: ['to', 'out', 'ttl'], positional: 1 },
+  import: { flags: ['home'], positional: 1 },
+  adopt: { flags: ['store', 'home'], positional: 1 },
+  discover: { flags: ['registry'], positional: 1 },
+  inspect: { flags: ['home'], positional: 1 },
+});
+
+function assertCommandArguments(command, flags, positional) {
+  // Own entries only: 'constructor' or '__proto__' is an unknown command.
+  if (typeof command !== 'string' || !Object.hasOwn(COMMAND_OPTIONS, command))
+    return;
+  const options = COMMAND_OPTIONS[command];
+  for (const name of Object.keys(flags)) {
+    if (name === 'config' || name === 'now' || options.flags.includes(name))
+      continue;
+    throw new Error(`exchange ${command} does not take --${name}.`);
+  }
+  if (positional.length > options.positional)
+    throw new Error(
+      `exchange ${command} got an unexpected argument: ${positional[options.positional]}.`
+    );
+}
+
 export async function runExchangeCli(argv) {
   const { command, flags, positional } = parse(argv);
   const now =
@@ -32,6 +62,7 @@ export async function runExchangeCli(argv) {
         );
   if (ttlMs !== undefined && !Number.isSafeInteger(now + ttlMs))
     throw new Error('V5 exchange --now plus --ttl exceeds safe integer range.');
+  assertCommandArguments(command, flags, positional);
   if (command === 'relay') {
     if (!flags.config)
       throw new Error('Usage: knolo exchange relay --config <relay.json>');
