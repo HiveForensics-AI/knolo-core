@@ -67,11 +67,30 @@ export function validateReflexLogicalGraphV1(
   };
   for (const [atomId, atom] of atoms) {
     const dependencies: string[] = [];
+    const dependencySet = new Set<string>();
     for (const dependency of atom.requires) {
-      dependencies.push(resolveAtomRelation(atom, dependency));
+      const targetId = resolveAtomRelation(atom, dependency);
+      if (dependencySet.has(targetId)) {
+        throw new Error(`Duplicate Reflex atom dependency: ${atom.key}`);
+      }
+      dependencySet.add(targetId);
+      dependencies.push(targetId);
     }
+    const conflictSet = new Set<string>();
     for (const conflict of atom.conflicts) {
-      resolveAtomRelation(atom, conflict);
+      const targetId = resolveAtomRelation(atom, conflict);
+      if (targetId === atomId) {
+        throw new Error(`Reflex atom cannot conflict with itself: ${atom.key}`);
+      }
+      if (conflictSet.has(targetId)) {
+        throw new Error(`Duplicate Reflex atom conflict: ${atom.key}`);
+      }
+      if (dependencySet.has(targetId)) {
+        throw new Error(
+          `Reflex atom requires and conflicts with the same atom: ${atom.key}`
+        );
+      }
+      conflictSet.add(targetId);
     }
     requires.set(atomId, dependencies);
   }
