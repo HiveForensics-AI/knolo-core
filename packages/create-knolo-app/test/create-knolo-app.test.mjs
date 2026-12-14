@@ -5,6 +5,7 @@ import {
   mkdirSync,
   existsSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -231,5 +232,58 @@ test('scaffolded chat route answers from a pack on disk', async () => {
     }
   } finally {
     process.chdir(previousCwd);
+  }
+});
+
+test('scaffolded chat route keeps surrogate pairs intact when truncating snippets', async () => {
+  const { buildPack } = await import('@knolo/core');
+  const cwd = mkdtempSync(path.join(tmpdir(), 'create-knolo-surrogate-'));
+  mkdirSync(path.join(cwd, 'dist'));
+  const splitBoundary = `boundary\n\t  ${'a'.repeat(210)}🚀 tail`;
+  const fitBoundary = `intact ${'b'.repeat(211)}𠮷 tail`;
+  const bytes = await buildPack([
+    { id: 'split.md', text: splitBoundary },
+    { id: 'fit.md', text: fitBoundary },
+  ]);
+  writeFileSync(path.join(cwd, 'dist', 'knowledge.knolo'), bytes);
+
+  const routeUrl = `${
+    pathToFileURL(
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        '../template/app/api/chat/route.js'
+      )
+    ).href
+  }?surrogate-test=1`;
+  const previousCwd = process.cwd();
+  process.chdir(cwd);
+  try {
+    const { POST } = await import(routeUrl);
+    const splitRes = await POST(
+      new Request('http://localhost/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ message: 'boundary' }),
+      })
+    );
+    assert.equal(splitRes.status, 200);
+    const splitPayload = await splitRes.json();
+    assert.equal(splitPayload.hits[0].snippet, `boundary ${'a'.repeat(210)}`);
+    assert.equal(splitPayload.hits[0].snippet.isWellFormed(), true);
+    assert.equal(splitPayload.answer.isWellFormed(), true);
+
+    const fitRes = await POST(
+      new Request('http://localhost/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ message: 'intact' }),
+      })
+    );
+    assert.equal(fitRes.status, 200);
+    const fitPayload = await fitRes.json();
+    assert.equal(fitPayload.hits[0].snippet.length, 220);
+    assert.equal(fitPayload.hits[0].snippet.endsWith('𠮷'), true);
+    assert.equal(fitPayload.hits[0].snippet.isWellFormed(), true);
+  } finally {
+    process.chdir(previousCwd);
+    rmSync(cwd, { recursive: true, force: true });
   }
 });
