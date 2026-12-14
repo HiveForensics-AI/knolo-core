@@ -1207,11 +1207,9 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
       : '';
     const metadata = object?.meta ?? {};
     const source =
-      typeof metadata.source === 'string'
-        ? metadata.source
-        : typeof metadata.docId === 'string'
-          ? metadata.docId
-          : hit.objectId;
+      [metadata.source, metadata.docId, metadata.path].find(
+        (value) => typeof value === 'string' && value.trim()
+      ) ?? hit.objectId;
     return {
       objectId: hit.objectId,
       kind: hit.kind,

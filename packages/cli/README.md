@@ -330,6 +330,10 @@ knolo v5 query ./dist/knowledge.v5 \
 knolo explain ./query-result.json --pack ./dist/knowledge.v5
 ```
 
+Both V5 query commands display the first nonblank string in `meta.source`,
+`meta.docId` or `meta.path` as the hit's `source`. This shows the relative
+path for Box chunks. If none is present, the source is the object ID.
+
 V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.
