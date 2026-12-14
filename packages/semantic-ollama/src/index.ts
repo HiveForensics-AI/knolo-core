@@ -21,10 +21,15 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private legacyApiUnavailable = false;
 
   constructor(opts: OllamaProviderOptions = {}) {
-    this.modelId = opts.modelId ?? 'qwen3-embedding:4b';
-    this.endpoint = (opts.endpoint ?? 'http://localhost:11434').replace(
-      /\/$/u,
-      ''
+    if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+      throw new Error('Ollama options must be an object.');
+    }
+    this.modelId = validateNonEmptyString(
+      opts.modelId === undefined ? 'qwen3-embedding:4b' : opts.modelId,
+      'modelId'
+    );
+    this.endpoint = normalizeEndpoint(
+      opts.endpoint === undefined ? 'http://localhost:11434' : opts.endpoint
     );
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.batchSize = validatePositiveInteger(opts.batchSize ?? 32, 'batchSize');
@@ -129,8 +134,9 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
         signal: controller.signal,
       });
       if (!res.ok) {
+        const detail = await readErrorBody(res);
         const error = new OllamaHttpError(
-          `Ollama ${pathname} failed (${res.status}): ${await res.text()}`,
+          `Ollama ${pathname} failed (${res.status}): ${detail}`,
           res.status
         );
         throw error;
@@ -208,4 +214,42 @@ function validatePositiveInteger(value: number, name: string): number {
     throw new Error(`Ollama ${name} must be a positive safe integer.`);
   }
   return value;
+}
+
+function validateNonEmptyString(value: string, name: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`Ollama ${name} must be a non-empty string.`);
+  }
+  return value.trim();
+}
+
+function normalizeEndpoint(value: string): string {
+  const err = () => new Error('Ollama endpoint must be a valid http(s) URL.');
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  const hasCtrl = [...trimmed].some(
+    (c) => c.charCodeAt(0) <= 0x1f || c === '\x7f'
+  );
+  if (!trimmed || /[?#]/u.test(trimmed) || hasCtrl) throw err();
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw err();
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.username ||
+    parsed.password
+  ) {
+    throw err();
+  }
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/u, '')}`;
+}
+
+async function readErrorBody(res: Response): Promise<string> {
+  try {
+    return await res.text();
+  } catch {
+    return '(error body unreadable)';
+  }
 }
