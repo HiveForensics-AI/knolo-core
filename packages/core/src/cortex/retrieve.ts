@@ -196,7 +196,7 @@ function hitFromBlock(pack: Pack, blockId: number, score: number): RetrievedHit 
   const hit: RetrievedHit = {
     id: `block:${blockId}`,
     score: roundScore(score),
-    excerpt: text.slice(0, CORTEX_LIMITS.excerptChars),
+    excerpt: truncateExcerpt(text, CORTEX_LIMITS.excerptChars),
     sourceDigest: `sha256-${sha256Hex(getTextEncoder().encode(`${source ?? ''}\n${text}`))}`,
   };
   if (source) hit.source = source;
@@ -209,11 +209,20 @@ function hitFromObject(object: KnowledgeObjectV1, score: number): RetrievedHit {
   const hit: RetrievedHit = {
     id: object.id,
     score: roundScore(score),
-    excerpt: text.slice(0, CORTEX_LIMITS.excerptChars),
+    excerpt: truncateExcerpt(text, CORTEX_LIMITS.excerptChars),
     sourceDigest: `sha256-${sha256Hex(object.bytes)}`,
   };
   if (source) hit.source = source;
   return hit;
+}
+
+function truncateExcerpt(text: string, maxChars: number): string {
+  if (maxChars <= 0) return '';
+  if (text.length <= maxChars) return text;
+  const before = text.charCodeAt(maxChars - 1);
+  const after = text.charCodeAt(maxChars);
+  const splitsPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+  return text.slice(0, splitsPair ? maxChars - 1 : maxChars);
 }
 
 function escapeEql(query: string): string {
