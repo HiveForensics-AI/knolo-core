@@ -493,3 +493,88 @@ test('V5 production sync applies a verified remote-ahead image only after host a
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('V5 host deployment rejects empty peerId, non-string or inherited peer entries, and falsy/negative-zero checkpoints', async () => {
+  const value = fixture();
+  const adapter = new InMemoryKnowledgeSyncHostAdapterV5([
+    { peerId: 'remote', handler: () => responseFor(value) },
+  ]);
+
+  // Empty explicit peerId must fail closed instead of silently falling back to singular auto-selection.
+  await assert.rejects(
+    () =>
+      executeKnowledgeSyncHostDeploymentV5({
+        request: value.request,
+        discovery: adapter,
+        transport: adapter,
+        verification: verification(new KnowledgeSyncReplayCacheV1()),
+        now: 150,
+        peerId: '',
+      }),
+    /peerId/i
+  );
+
+  // Non-string peerId or prototype-inherited peerId returned by discovery must fail closed.
+  for (const badPeers of [
+    [{ peerId: 123 }],
+    [Object.create({ peerId: 'remote' })],
+  ]) {
+    await assert.rejects(
+      () =>
+        executeKnowledgeSyncHostDeploymentV5({
+          request: value.request,
+          discovery: { discover: () => badPeers },
+          transport: adapter,
+          verification: verification(new KnowledgeSyncReplayCacheV1()),
+          now: 150,
+        }),
+      /malformed peers/i
+    );
+  }
+
+  // Falsy non-undefined checkpoints (e.g. null, 0, "") and -0 offset/totalBytes must fail closed.
+  for (const badCheckpoint of [
+    null,
+    0,
+    '',
+    { requestId: value.request.requestId, offset: -0 },
+    { requestId: value.request.requestId, offset: 0, totalBytes: -0 },
+    Object.create({ requestId: value.request.requestId, offset: 0 }),
+  ]) {
+    await assert.rejects(
+      () =>
+        executeKnowledgeSyncHostDeploymentV5({
+          request: value.request,
+          discovery: adapter,
+          transport: adapter,
+          verification: verification(new KnowledgeSyncReplayCacheV1()),
+          now: 150,
+          peerId: 'remote',
+          checkpointStore: {
+            load: () => badCheckpoint,
+            save: () => {},
+          },
+        }),
+      /malformed v5 host transfer checkpoint/i
+    );
+  }
+
+  // Falsy non-undefined checkpoint on KnowledgeSyncTransferErrorV1 must also fail closed.
+  await assert.rejects(
+    () =>
+      executeKnowledgeSyncHostDeploymentV5({
+        request: value.request,
+        discovery: adapter,
+        transport: {
+          requestImage: () => {
+            throw new KnowledgeSyncTransferErrorV1('bad checkpoint', null);
+          },
+        },
+        verification: verification(new KnowledgeSyncReplayCacheV1()),
+        now: 150,
+        peerId: 'remote',
+        maxAttempts: 2,
+      }),
+    /malformed v5 host transfer checkpoint/i
+  );
+});

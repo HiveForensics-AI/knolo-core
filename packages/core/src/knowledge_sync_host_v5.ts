@@ -165,11 +165,20 @@ export class KnowledgeSyncTransferErrorV1 extends Error {
 export async function executeKnowledgeSyncHostDeploymentV5(
   options: KnowledgeSyncHostDeploymentOptionsV1
 ): Promise<KnowledgeSyncHostDeploymentResultV1> {
+  if (!options || typeof options !== 'object') {
+    throw new Error('Malformed V5 host deployment options.');
+  }
   const maxAttempts = options.maxAttempts ?? 3;
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
     throw new Error(
       'V5 host deployment attempt limit must be a positive safe integer.'
     );
+  }
+  if (
+    options.peerId !== undefined &&
+    (typeof options.peerId !== 'string' || !options.peerId)
+  ) {
+    throw new Error('V5 host deployment peerId must be a non-empty string.');
   }
 
   await options.monitor?.({
@@ -206,7 +215,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
     requestId: options.request.requestId,
     peerId: peer.peerId,
   });
-  if (checkpoint) {
+  if (checkpoint !== undefined) {
     checkpoint = validateCheckpoint(checkpoint, options.request.requestId);
   }
   let lastError: unknown;
@@ -252,7 +261,10 @@ export async function executeKnowledgeSyncHostDeploymentV5(
         });
         throw error;
       }
-      if (error instanceof KnowledgeSyncTransferErrorV1 && error.checkpoint) {
+      if (
+        error instanceof KnowledgeSyncTransferErrorV1 &&
+        error.checkpoint !== undefined
+      ) {
         checkpoint = validateCheckpoint(
           error.checkpoint,
           options.request.requestId
@@ -320,13 +332,29 @@ function selectPeer(
   peers: KnowledgeSyncPeerV1[],
   peerId?: string
 ): KnowledgeSyncPeerV1 {
-  if (!Array.isArray(peers) || peers.some((peer) => !peer?.peerId)) {
+  if (
+    !Array.isArray(peers) ||
+    peers.some(
+      (peer) =>
+        !peer ||
+        typeof peer !== 'object' ||
+        Array.isArray(peer) ||
+        !hasOwn(peer, 'peerId') ||
+        typeof peer.peerId !== 'string' ||
+        !peer.peerId
+    )
+  ) {
     throw new Error('V5 host peer discovery returned malformed peers.');
   }
   const unique = [
     ...new Map(peers.map((peer) => [peer.peerId, peer])).values(),
-  ].sort((left, right) => left.peerId.localeCompare(right.peerId));
-  if (peerId) {
+  ].sort((left, right) =>
+    left.peerId < right.peerId ? -1 : left.peerId > right.peerId ? 1 : 0
+  );
+  if (peerId !== undefined) {
+    if (typeof peerId !== 'string' || !peerId) {
+      throw new Error('V5 host deployment peerId must be a non-empty string.');
+    }
     const selected = unique.find((peer) => peer.peerId === peerId);
     if (!selected)
       throw new Error(`V5 host peer was not discovered: ${peerId}.`);
@@ -345,16 +373,40 @@ function validateCheckpoint(
   requestId: Digest
 ): KnowledgeSyncTransferCheckpointV1 {
   if (
+    !checkpoint ||
+    typeof checkpoint !== 'object' ||
+    Array.isArray(checkpoint) ||
+    !hasOwn(checkpoint, 'requestId') ||
+    !hasOwn(checkpoint, 'offset') ||
     checkpoint.requestId !== requestId ||
+    typeof checkpoint.offset !== 'number' ||
     !Number.isSafeInteger(checkpoint.offset) ||
     checkpoint.offset < 0 ||
-    (checkpoint.totalBytes !== undefined &&
-      (!Number.isSafeInteger(checkpoint.totalBytes) ||
-        checkpoint.totalBytes < checkpoint.offset))
+    Object.is(checkpoint.offset, -0)
   ) {
     throw new Error('Malformed V5 host transfer checkpoint.');
   }
-  return { ...checkpoint };
+  const totalBytes = hasOwn(checkpoint, 'totalBytes')
+    ? checkpoint.totalBytes
+    : undefined;
+  if (
+    totalBytes !== undefined &&
+    (typeof totalBytes !== 'number' ||
+      !Number.isSafeInteger(totalBytes) ||
+      Object.is(totalBytes, -0) ||
+      totalBytes < checkpoint.offset)
+  ) {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
+  return {
+    requestId: checkpoint.requestId,
+    offset: checkpoint.offset,
+    ...(totalBytes === undefined ? {} : { totalBytes }),
+  };
+}
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
 }
 
 function isExpiredError(error: unknown): boolean {
