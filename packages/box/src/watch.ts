@@ -58,16 +58,14 @@ export async function watchBox(
   const now = options.now ?? (() => new Date());
   const output = path.resolve(config.output);
   const roots = watchRoots(config);
-  type WatchedDirectory = { watcher: FSWatcher; dev: number; ino: number };
+  type WatchedDirectory = {
+    watcher: FSWatcher;
+    dev: number;
+    ino: number;
+    names?: Set<string>;
+  };
   const watchers = new Map<string, WatchedDirectory>();
   const parentWatchers = new Map<string, WatchedDirectory>();
-  const parentNames = new Map<string, Set<string>>();
-  for (const root of roots) {
-    const parent = path.dirname(root);
-    const names = parentNames.get(parent) ?? new Set<string>();
-    names.add(path.basename(root));
-    parentNames.set(parent, names);
-  }
   let recursiveUnsupported = false;
   let debounce: NodeJS.Timeout | undefined;
   let interval: NodeJS.Timeout | undefined;
@@ -141,7 +139,10 @@ export async function watchBox(
     }, debounceMs);
   };
 
-  const attach = async (root: string, names?: Set<string>): Promise<void> => {
+  const attach = async (
+    root: string,
+    names?: Set<string>
+  ): Promise<'missing' | void> => {
     const handles = names ? parentWatchers : watchers;
     if (closed || (!names && recursiveUnsupported)) return;
     const previous = handles.get(root);
@@ -152,12 +153,15 @@ export async function watchBox(
     } catch {
       previous?.watcher.close();
       if (handles.get(root) === previous) handles.delete(root);
-      return;
+      return 'missing';
     }
     if (closed || (!names && recursiveUnsupported)) return;
     // fs.watch follows the old directory after a rename on inode-based hosts.
     // Reattach when the configured path now identifies a different directory.
-    if (previous?.dev === info.dev && previous.ino === info.ino) return;
+    if (previous?.dev === info.dev && previous.ino === info.ino) {
+      previous.names = names;
+      return;
+    }
     previous?.watcher.close();
     handles.delete(root);
     let watcher: FSWatcher;
@@ -182,13 +186,16 @@ export async function watchBox(
       watcher.close();
       return;
     }
-    const entry = { watcher, dev: info.dev, ino: info.ino };
+    const entry: WatchedDirectory = {
+      watcher,
+      dev: info.dev,
+      ino: info.ino,
+      names,
+    };
     handles.set(root, entry);
     watcher.on('change', (_event, name) => {
-      // A nonrecursive parent watch observes deletion and recreation of a
-      // configured root, including a root absent for longer than the debounce.
-      if (names) {
-        if (!name || names.has(String(name))) schedule();
+      if (entry.names) {
+        if (!name || entry.names.has(String(name))) schedule();
         return;
       }
       if (name && insideOutput(path.resolve(root, String(name)), output)) {
@@ -206,9 +213,35 @@ export async function watchBox(
   };
 
   const attachMissing = async (): Promise<void> => {
-    for (const [parent, names] of parentNames) {
-      if (closed) return;
-      await attach(parent, names);
+    const parentNames = new Map<string, Set<string>>();
+    for (const root of roots) {
+      let child = root;
+      while (!closed) {
+        const parent = path.dirname(child);
+        if (parent === child) break;
+        const names = parentNames.get(parent) ?? new Set<string>();
+        names.add(path.basename(child));
+        if (
+          !parentNames.has(parent) &&
+          (await attach(parent, names)) === 'missing'
+        ) {
+          child = parent;
+          continue;
+        }
+        parentNames.set(parent, names);
+        // The missing child may have appeared before its parent watch was live.
+        if (
+          child !== root &&
+          (await stat(child).catch(() => undefined))?.isDirectory()
+        )
+          schedule();
+        break;
+      }
+    }
+    for (const [parent, entry] of parentWatchers) {
+      if (parentNames.has(parent)) continue;
+      entry.watcher.close();
+      parentWatchers.delete(parent);
     }
     for (const root of roots) {
       if (closed) return;
