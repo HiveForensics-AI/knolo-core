@@ -3581,7 +3581,10 @@ test('build and status accept UTF-8 BOM in transcript summary.json, chat_history
       })}
 `
     );
-    const fresh = await ensureFresh(config, new Date('2026-12-10T11:00:01.000Z'));
+    const fresh = await ensureFresh(
+      config,
+      new Date('2026-12-10T11:00:01.000Z')
+    );
     assert.equal(fresh?.at, '2026-12-10T11:00:00.000Z');
     assert.equal(fresh?.ok, true);
   } finally {
