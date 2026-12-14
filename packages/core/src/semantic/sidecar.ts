@@ -19,10 +19,34 @@ export function serializeSidecar(sidecar: SemanticSidecar): string {
 }
 
 export function parseSidecar(raw: string): SemanticSidecar {
-  const parsed = JSON.parse(raw) as SemanticSidecar;
-  if (parsed.version !== 1) throw new Error(`Unsupported semantic sidecar version: ${parsed.version}`);
-  if (parsed.metric !== 'cosine') throw new Error(`Unsupported semantic metric: ${parsed.metric}`);
-  return parsed;
+  const parsed: unknown = JSON.parse(raw);
+  // null, and any other value that is not an object, has no version: treat it as undefined,
+  // as an array, a number, a string or a boolean already are.
+  const fields: Record<string, unknown> =
+    parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  if (fields.version !== 1) {
+    throw new Error(`Unsupported semantic sidecar version: ${describeField(fields.version)}`);
+  }
+  if (fields.metric !== 'cosine') {
+    throw new Error(`Unsupported semantic metric: ${describeField(fields.metric)}`);
+  }
+  return parsed as SemanticSidecar;
+}
+
+// Same text as String(value). An object that cannot be converted to a primitive
+// (such as {"toString": 1}) makes String throw a TypeError; it is written as JSON instead.
+function describeField(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    try {
+      const json = JSON.stringify(value);
+      if (json !== undefined) return json;
+    } catch {
+      // Fall through.
+    }
+    return Object.prototype.toString.call(value);
+  }
 }
 
 export function validateSidecarForPack(input: {
