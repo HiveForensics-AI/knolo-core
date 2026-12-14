@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { Dirent } from 'node:fs';
 import {
   mkdir,
   readFile,
@@ -361,6 +362,12 @@ export const DEFAULT_MAX_QUERY_BYTES = 4096;
 export const DEFAULT_MAX_AUDIT_RECORDS = 10_000;
 export const DEFAULT_MAX_AUDIT_BYTES = 256 * 1024 * 1024;
 const RECEIPT_FILE_PATTERN = /^(?:qr|er)_[a-f0-9]{24}\.json$/u;
+const RECEIPT_TEMP_PATTERN =
+  /^\.(?:qr|er)_[a-f0-9]{24}\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/u;
+// A receipt write lives for milliseconds, so anything this old lost its writer
+// to a crash, a container stop or a power cut. Recent files are left alone in
+// case another process is mid-write in the same audit directory.
+const STALE_RECEIPT_TEMP_MS = 60 * 60 * 1000;
 const EVIDENCE_TOOLS = new Set<KnoloEvidenceTool>([
   'knolo_kar_evaluate',
   'knolo_kar_verify',
@@ -1499,6 +1506,25 @@ function incompleteUtf8SuffixLength(bytes: Uint8Array): number {
   return continuations < expectedContinuations ? continuations + 1 : 0;
 }
 
+async function pruneStaleReceiptTemps(
+  auditDir: string,
+  entries: Dirent[]
+): Promise<void> {
+  const stale = entries.filter(
+    (entry) => entry.isFile() && RECEIPT_TEMP_PATTERN.test(entry.name)
+  );
+  if (stale.length === 0) return;
+  const now = Date.now();
+  await Promise.all(
+    stale.map(async (entry) => {
+      const target = path.join(auditDir, entry.name);
+      const metadata = await stat(target).catch(() => null);
+      if (!metadata || now - metadata.mtimeMs < STALE_RECEIPT_TEMP_MS) return;
+      await unlink(target).catch(() => {});
+    })
+  );
+}
+
 async function makeAuditSpace(
   auditDir: string,
   maxRecords: number,
@@ -1510,6 +1536,7 @@ async function makeAuditSpace(
     throw new Error('receipt exceeds configured maxAuditBytes');
   }
   const entries = await readdir(auditDir, { withFileTypes: true });
+  await pruneStaleReceiptTemps(auditDir, entries);
   const receipts = await Promise.all(
     entries
       .filter(
