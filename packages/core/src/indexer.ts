@@ -69,16 +69,30 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
     }
   }
 
-  // Flatten postings into a single Uint32Array
-  const postings: number[] = [];
-  for (const [tid, blockMap] of termBlockPositions) {
-    postings.push(tid);
-    for (const [bid, positions] of blockMap) {
-      postings.push(bid + 1, ...positions.map((pos) => pos + 1), 0);
+  // Pre-compute exact postings length so we can fill Uint32Array directly
+  // without intermediate array growth or call-stack overflow from spreading
+  // large position lists into push().
+  let totalLength = 0;
+  for (const blockMap of termBlockPositions.values()) {
+    totalLength += 2; // termId + end-of-term delimiter
+    for (const positions of blockMap.values()) {
+      totalLength += positions.length + 2; // (blockId+1) + positions + end-of-block delimiter
     }
-    postings.push(0); // end of term
+  }
+  const postings = new Uint32Array(totalLength);
+  let offset = 0;
+  for (const [tid, blockMap] of termBlockPositions) {
+    postings[offset++] = tid;
+    for (const [bid, positions] of blockMap) {
+      postings[offset++] = bid + 1;
+      for (let i = 0; i < positions.length; i++) {
+        postings[offset++] = positions[i] + 1;
+      }
+      postings[offset++] = 0;
+    }
+    postings[offset++] = 0; // end of term
   }
   // Convert lexicon to array for serialization
   const lexicon = Array.from(term2id.entries());
-  return { lexicon, postings: new Uint32Array(postings) };
+  return { lexicon, postings };
 }
