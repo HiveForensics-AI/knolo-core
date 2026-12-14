@@ -777,7 +777,8 @@ test('cite exits non-zero and writes nothing when the bundle is tampered', async
 function queryReceiptWithId(
   image,
   receiptId,
-  expression = 'FROM chunk SEARCH "billing" LIMIT 5'
+  expression = 'FROM chunk SEARCH "billing" LIMIT 5',
+  imageId = 'skills'
 ) {
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
@@ -792,7 +793,7 @@ function queryReceiptWithId(
     version: 'openclaw-knolo-query-v1',
     receiptId,
     createdAt: '2026-12-01T00:00:00.000Z',
-    imageId: 'skills',
+    imageId,
     byteSha256: sha256(image.bytes),
     stateRoot: image.stateRoot,
     caller: { agentId: 'mcp', runId: `run-${receiptId.slice(-4)}` },
@@ -963,6 +964,232 @@ test('batch export (--all) exports query receipts, skips mixed record types, hon
       assert.equal(report.ok, true);
       assert.equal(report.redactedCaller, true);
     }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('manifest verification replays an export against multiple local packs and reports each failure', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const auditDir = path.join(cwd, 'audit');
+    const policyPath = path.join(cwd, 'policy.json');
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    await mkdir(auditDir);
+    await writeFile(policyPath, JSON.stringify(policy));
+
+    const skills = imageWith('billing skills guide');
+    const files = imageWith('billing files guide');
+    const localImage = path.join(cwd, 'skills.v5');
+    const filesDigest = sha256(files.bytes);
+    const cachedImage = cachePath(home, filesDigest);
+    const filesPack = 'northwind/billing@1.0.0';
+    await mkdir(path.dirname(cachedImage), { recursive: true });
+    await writeFile(localImage, skills.bytes);
+    await writeFile(cachedImage, files.bytes);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      JSON.stringify({
+        packs: {
+          'northwind/billing': {
+            version: '1.0.0',
+            sha256: filesDigest,
+            stateRoot: files.stateRoot,
+          },
+        },
+      })
+    );
+
+    const mounts = [];
+    for (const [index, { id, image, imagePath }] of [
+      { id: 'skills', image: skills, imagePath: localImage },
+      { id: 'files', image: files, imagePath: cachedImage },
+    ].entries()) {
+      const receipt = queryReceiptWithId(
+        image,
+        `qr_${String(index + 1).padStart(24, '0')}`,
+        undefined,
+        id
+      );
+      await writeFile(
+        path.join(auditDir, `${receipt.receiptId}.json`),
+        JSON.stringify(receipt)
+      );
+      mounts.push({
+        id,
+        path: imagePath,
+        sha256: sha256(image.bytes),
+        stateRoot: image.stateRoot,
+        policyPath,
+        principal: 'box:reader',
+      });
+    }
+    await writeFile(configPath, JSON.stringify({ auditDir, mounts }));
+
+    const manifest = await runReceiptCli(
+      ['export', '--all', '--config', configPath, '--redact', '--out', 'batch'],
+      { core, cwd, homeDir: home, print() {} }
+    );
+    const manifestPath = path.join(cwd, 'batch', 'manifest.json');
+    const runVerify = (...packs) =>
+      spawnSync(
+        process.execPath,
+        [cliPath, 'receipt', 'verify', '--manifest', manifestPath, ...packs],
+        {
+          cwd,
+          env: { ...process.env, HOME: home, USERPROFILE: home },
+          encoding: 'utf8',
+          timeout: 30_000,
+        }
+      );
+    const packArgs = ['--pack', 'skills.v5', '--pack', filesPack];
+    const result = runVerify(...packArgs);
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, true);
+    assert.equal(report.verifiedCount, 2);
+    assert.equal(report.failedCount, 0);
+    assert.deepEqual(
+      report.results.map((entry) => [entry.receiptId, entry.report.integrity]),
+      manifest.entries.map((entry) => [entry.receiptId, 'record-and-replay'])
+    );
+
+    const missingPack = runVerify('--pack', 'skills.v5');
+    assert.equal(missingPack.status, 1);
+    const missingPackReport = JSON.parse(missingPack.stdout);
+    assert.equal(missingPackReport.verifiedCount, 1);
+    assert.equal(missingPackReport.results[0].ok, true);
+    assert.match(
+      missingPackReport.results[1].error,
+      /No supplied --pack matches/
+    );
+
+    const [first, second] = manifest.entries;
+    const firstFile = path.join(cwd, 'batch', first.file);
+    const secondFile = path.join(cwd, 'batch', second.file);
+    const original = await readFile(firstFile);
+    await writeFile(firstFile, Buffer.concat([original, Buffer.from('\n')]));
+    await rm(secondFile);
+    const damaged = runVerify(...packArgs);
+    assert.equal(damaged.status, 1);
+    const damagedReport = JSON.parse(damaged.stdout);
+    assert.equal(damagedReport.ok, false);
+    assert.equal(damagedReport.failedCount, 2);
+    assert.deepEqual(
+      damagedReport.results.map((entry) => entry.file),
+      [first.file, second.file]
+    );
+    assert.match(damagedReport.results[0].error, /manifest hash/);
+    assert.match(damagedReport.results[1].error, /ENOENT/);
+
+    await writeFile(firstFile, original);
+    const changedManifest = structuredClone(manifest);
+    changedManifest.entries[0].principal = 'box:someone-else';
+    await writeFile(manifestPath, JSON.stringify(changedManifest));
+    const wrongMetadata = runVerify(...packArgs);
+    assert.equal(wrongMetadata.status, 1);
+    assert.match(
+      JSON.parse(wrongMetadata.stdout).results[0].error,
+      /principal does not match the manifest entry/
+    );
+
+    const invalidReplay = JSON.parse(original);
+    invalidReplay.receipt.queryResult = {};
+    const invalidBytes = Buffer.from(JSON.stringify(invalidReplay));
+    await writeFile(firstFile, invalidBytes);
+    const matchingHash = structuredClone(manifest);
+    matchingHash.entries[0].bundleSha256 = `sha256-${sha256(invalidBytes)}`;
+    await writeFile(manifestPath, JSON.stringify(matchingHash));
+    const replay = runVerify(...packArgs);
+    assert.equal(replay.status, 1);
+    assert.match(
+      JSON.parse(replay.stdout).results[0].error,
+      /query result mismatch/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('manifest verification rejects invalid indexes and preserves large failure reports', async () => {
+  const { cwd, home, run } = await outputFixture();
+  try {
+    await writeFile(
+      path.join(cwd, 'knolo-mcp.json'),
+      JSON.stringify({
+        auditDir: 'audit',
+        mounts: [
+          { id: 'skills', path: 'skills.v5', policyPath: 'policy.json' },
+        ],
+      })
+    );
+    const manifest = await run([
+      'export',
+      '--all',
+      '--config',
+      'knolo-mcp.json',
+      '--out',
+      'batch',
+    ]);
+    const manifestPath = path.join(cwd, 'batch', 'manifest.json');
+    const verify = () =>
+      run(['verify', '--manifest', manifestPath, '--pack', 'missing.v5']);
+    const [entry] = manifest.entries;
+    for (const [variant, error] of [
+      [
+        { ...manifest, version: 'unknown' },
+        /Unsupported receipt export manifest/,
+      ],
+      [{ ...manifest, entries: [], exportedCount: 0 }, /no receipts to verify/],
+      [{ ...manifest, exportedCount: 2 }, /invalid entries, counts/],
+      [
+        { ...manifest, entries: [entry, entry], exportedCount: 2 },
+        /Duplicate receipt ID/,
+      ],
+      [
+        {
+          ...manifest,
+          entries: [{ ...entry, file: 'different.receipt.json' }],
+        },
+        /Invalid receipt export manifest entry/,
+      ],
+    ]) {
+      await writeFile(manifestPath, JSON.stringify(variant));
+      await assert.rejects(verify(), error);
+    }
+
+    const entries = Array.from({ length: 600 }, (_, index) => {
+      const receiptId = `qr_${String(index + 1).padStart(24, '0')}`;
+      return { ...entry, receiptId, file: `${receiptId}.receipt.json` };
+    });
+    await writeFile(
+      manifestPath,
+      JSON.stringify({ ...manifest, exportedCount: entries.length, entries })
+    );
+    const failed = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'receipt',
+        'verify',
+        '--manifest',
+        manifestPath,
+        '--pack',
+        'skills.v5',
+      ],
+      { cwd, encoding: 'utf8', timeout: 30_000 }
+    );
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.ok(Buffer.byteLength(failed.stdout) > 65_536);
+    const report = JSON.parse(failed.stdout);
+    assert.equal(report.ok, false);
+    assert.equal(report.failedCount, entries.length);
+    assert.deepEqual(
+      report.results.map((result) => result.receiptId),
+      entries.map(({ receiptId }) => receiptId)
+    );
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });

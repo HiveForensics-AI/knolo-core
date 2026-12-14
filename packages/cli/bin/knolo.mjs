@@ -304,6 +304,7 @@ ${describeRegistryListPages('packs')}
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt verify --manifest <manifest.json> --pack <image | publisher/slug@version> [--pack <image | publisher/slug@version> ...]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
@@ -2190,7 +2191,11 @@ async function main() {
       if (command === 'receipt') {
         const core = await loadCore();
         const { runReceiptCli } = await import('./receipt.mjs');
-        return await runReceiptCli(commandArgs, { core });
+        const report = await runReceiptCli(commandArgs, { core });
+        if (report?.action === 'verify-manifest' && report.ok === false) {
+          process.exitCode = 1;
+        }
+        return report;
       }
       if (command === 'search') return await runHubSearch(commandArgs);
       if (command === 'ask') {

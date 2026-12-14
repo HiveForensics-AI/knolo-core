@@ -12,15 +12,19 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import {
+  EXPORT_MANIFEST_VERSION,
+  QUERY_ID,
+  QUERY_VERSION,
+  readReceiptManifest,
+  verifyReceiptManifest,
+} from './receipt-manifest.mjs';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
-const QUERY_VERSION = 'openclaw-knolo-query-v1';
 const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
-const EXPORT_MANIFEST_VERSION = 'knolo-receipt-export-manifest-v1';
 const ANSWER_VERSION = 'knolo-verified-answer-v1';
-const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
 const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
 const HEX_64 = /^[a-f0-9]{64}$/;
@@ -28,6 +32,9 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
+  if (action === 'verify' && args.includes('--manifest')) {
+    return verifyManifest(args.slice(1), options);
+  }
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
@@ -37,11 +44,13 @@ function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt verify --manifest <manifest.json> --pack <image | publisher/slug@version> [--pack <image | publisher/slug@version> ...]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+With --manifest, verify checks each listed bundle against its manifest hash and replays it against the supplied packs.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -370,9 +379,61 @@ async function verifyBundle(args, options) {
   ) {
     throw new Error('Receipt bundle pack reference does not match --pack.');
   }
+  const { bytes } = await readPinnedPack(resolved, core);
+  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  (options.print ?? console.log)(JSON.stringify(report, null, 2));
+  return report;
+}
+
+async function verifyManifest(args, options) {
+  const packSpecs = new Set();
+  let manifestPath;
+  for (let index = 0; index < args.length; index += 2) {
+    const flag = args[index];
+    const value = args[index + 1];
+    if (flag !== '--manifest' && flag !== '--pack') {
+      throw new Error(`Unknown manifest verification option ${flag}.`);
+    }
+    if (!value || value.startsWith('--'))
+      throw new Error(`${flag} requires a value.`);
+    if (flag === '--pack') packSpecs.add(value);
+    else if (manifestPath) throw new Error('Pass exactly one --manifest.');
+    else manifestPath = value;
+  }
+  if (!manifestPath || !packSpecs.size) {
+    throw new Error(
+      'Manifest verification requires --manifest and at least one --pack.'
+    );
+  }
+  if ([...packSpecs].some((spec) => /^https?:\/\//i.test(spec))) {
+    throw new Error('Receipt verify does not contact a registry.');
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const homeDir = options.homeDir ?? homedir();
+  const core = requiredCore(options.core);
+  const absolute = path.resolve(cwd, manifestPath);
+  const manifest = await readReceiptManifest(absolute);
+  const packs = [];
+  for (const spec of packSpecs) {
+    packs.push(
+      await readPinnedPack(await resolvePack(spec, cwd, homeDir), core)
+    );
+  }
+
+  const report = await verifyReceiptManifest({
+    manifest,
+    directory: path.dirname(absolute),
+    packs,
+    verifyBundle: core.verifyKnoloReceiptBundleV1,
+  });
+  (options.print ?? console.log)(JSON.stringify(report, null, 2));
+  return report;
+}
+
+async function readPinnedPack(resolved, core) {
   const bytes = await readImage(resolved.filePath);
-  const sha256 = digest(bytes);
-  if (resolved.sha256 && resolved.sha256 !== sha256) {
+  const byteSha256 = digest(bytes);
+  if (resolved.sha256 && resolved.sha256 !== byteSha256) {
     throw new Error('Image bytes do not match the lockfile pin.');
   }
   if (resolved.stateRoot) {
@@ -386,9 +447,7 @@ async function verifyBundle(args, options) {
       throw new Error('Image stateRoot does not match the lockfile pin.');
     }
   }
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
-  (options.print ?? console.log)(JSON.stringify(report, null, 2));
-  return report;
+  return { bytes, byteSha256, reference: resolved.reference };
 }
 
 async function citeBundle(args, options) {
