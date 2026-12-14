@@ -262,7 +262,9 @@ function stableSerializeMemoryOp(op: MemoryOpV1): string {
       memory.id,
       memory.kind,
       memory.text,
-      memory.labels.join(','),
+      // Labels arrive in host-locale order from label.ts; sort them so the
+      // tie-break key is the same on every host.
+      memory.labels.slice().sort(compareCodeUnits).join(','),
       memory.namespace ?? '',
       memory.source ?? '',
       memory.importance ?? '',
@@ -275,7 +277,11 @@ function stableSerializeMemoryOp(op: MemoryOpV1): string {
   }
 
   if (op.op === 'label') {
-    return ['label', op.id, op.labels.join(',')].join('|');
+    return [
+      'label',
+      op.id,
+      op.labels.slice().sort(compareCodeUnits).join(','),
+    ].join('|');
   }
 
   return [

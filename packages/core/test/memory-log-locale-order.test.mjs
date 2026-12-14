@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   applyMemoryLog,
+  createCortex,
   deserializeMemoryLog,
+  labelMemory,
   mergeMemoryLogs,
   normalizeMemoryInput,
+  remember as rememberMemory,
   serializeMemoryLog,
 } from '../dist/memory/index.js';
 
@@ -403,3 +406,53 @@ test('unlabelled memory log merge, serialization and replay never call localeCom
   applyMemoryLog(log);
   assert.equal(localeCompare.mock.callCount(), 0);
 });
+
+test(
+  'memory log ops built on each host with two or more labels serialize and replay the same way',
+  NEEDS_TWO_COLLATIONS,
+  async () => {
+    // Unlike the tests above, the ops are created inside withHostCollation(),
+    // through remember() and labelMemory(), so their labels arrive in the
+    // order label.ts gives on that host. Both remembers share one id
+    // (createMemoryId() leaves labels out), so the tie-break key decides
+    // which one replay keeps; the two label ops tie the same way.
+    const results = [];
+    for (const locale of HOST_LOCALES) {
+      results.push(
+        await withHostCollation(locale, () => {
+          let cortex = createCortex({ actor: 'sam', now: () => 3 });
+          cortex = rememberMemory(cortex, {
+            kind: 'fact',
+            text: 'same text',
+            labels: ['\u00fe', 'z'],
+          }).cortex;
+          cortex = rememberMemory(cortex, {
+            kind: 'fact',
+            text: 'same text',
+            labels: ['zz'],
+          }).cortex;
+          const id = cortex.memories[0].id;
+          cortex = labelMemory(cortex, id, ['\u00fe', 'x']).cortex;
+          cortex = labelMemory(cortex, id, ['xx']).cortex;
+          const bytes = serializeMemoryLog(cortex.log);
+          return {
+            locale,
+            labels: cortex.memories.map((m) => m.labels),
+            bytes: Array.from(bytes),
+            reserialized: Array.from(
+              serializeMemoryLog(deserializeMemoryLog(bytes))
+            ),
+          };
+        })
+      );
+    }
+    const [first, ...rest] = results;
+    assert.deepEqual(first.reserialized, first.bytes, first.locale);
+    for (const result of rest) {
+      assert.deepEqual(result.reserialized, result.bytes, result.locale);
+      assert.deepEqual(result.labels, first.labels, result.locale);
+      assert.deepEqual(result.bytes, first.bytes, result.locale);
+    }
+    assert.deepEqual(first.labels, [['x', 'xx', 'zz', '\u00fe']]);
+  }
+);
