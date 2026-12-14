@@ -370,3 +370,153 @@ test('buildVerifiedAnswer accepts reordered keys and explicit undefined referenc
   assert.equal(answer.bundleSha256, `sha256-${sha256(raw)}`);
   assert.equal('reference' in answer.pack, false);
 });
+
+test('citeReceiptBundle and buildVerifiedAnswer reject duplicate JSON keys in rawBundle', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const canonicalJson = JSON.stringify(bundle);
+
+  // Duplicate key inside pack (forged byteSha256 shadowed by real byteSha256).
+  const dupPack = canonicalJson.replace(
+    `"byteSha256":"${bundle.pack.byteSha256}"`,
+    `"byteSha256":"${'0'.repeat(64)}","byteSha256":"${bundle.pack.byteSha256}"`
+  );
+  assert.throws(
+    () =>
+      citeReceiptBundle(bundle, image.bytes, new TextEncoder().encode(dupPack)),
+    /duplicate JSON keys/
+  );
+  assert.throws(
+    () => buildVerifiedAnswer(bundle, new TextEncoder().encode(dupPack)),
+    /duplicate JSON keys/
+  );
+
+  // Duplicate key via Unicode escape alias ("\u0062yteSha256" vs "byteSha256").
+  const dupUnicode = canonicalJson.replace(
+    `"byteSha256":"${bundle.pack.byteSha256}"`,
+    `"\\u0062yteSha256":"${'0'.repeat(64)}","byteSha256":"${bundle.pack.byteSha256}"`
+  );
+  assert.throws(
+    () =>
+      citeReceiptBundle(
+        bundle,
+        image.bytes,
+        new TextEncoder().encode(dupUnicode)
+      ),
+    /duplicate JSON keys/
+  );
+
+  // Duplicate key inside nested receipt object.
+  const dupReceipt = canonicalJson.replace(
+    `"query":${JSON.stringify(bundle.receipt.query)}`,
+    `"query":"forged query","query":${JSON.stringify(bundle.receipt.query)}`
+  );
+  assert.throws(
+    () => buildVerifiedAnswer(bundle, new TextEncoder().encode(dupReceipt)),
+    /duplicate JSON keys/
+  );
+});
+
+test('buildVerifiedAnswer rejects oversized rawBundle and deeply nested JSON before parser overflow', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+
+  // Oversized buffer (> 16 MiB) fails closed immediately.
+  const oversized = new Uint8Array(16 * 1024 * 1024 + 1);
+  oversized.fill(0x20);
+  assert.throws(
+    () => buildVerifiedAnswer(bundle, oversized),
+    /maximum byte size/
+  );
+
+  // 20,000 nested arrays would stack-overflow JSON.parse without a pre-parse depth guard.
+  const deepArrays = new TextEncoder().encode(
+    `${'['.repeat(20_000)}${']'.repeat(20_000)}`
+  );
+  assert.throws(
+    () => buildVerifiedAnswer(bundle, deepArrays),
+    /maximum nesting depth/
+  );
+
+  // 70 nested objects exceed MAX_JSON_DEPTH (64).
+  const deepObjects = new TextEncoder().encode(
+    `${'{"a":'.repeat(70)}{}${'}'.repeat(70)}`
+  );
+  assert.throws(
+    () => buildVerifiedAnswer(bundle, deepObjects),
+    /maximum nesting depth/
+  );
+});
+
+test('buildVerifiedAnswer rejects non-plain objects that masquerade as empty records', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+
+  for (const nonPlain of [
+    new Date('2026-12-01T00:00:00.000Z'),
+    new Map([['a', 1]]),
+    new Set(['x']),
+    /billing/u,
+  ]) {
+    const mutated = structuredClone(bundle);
+    mutated.receipt.nonPlain = nonPlain;
+    const rawWithEmptyObject = structuredClone(bundle);
+    rawWithEmptyObject.receipt.nonPlain = {};
+    assert.throws(
+      () => buildVerifiedAnswer(mutated, rawBytes(rawWithEmptyObject)),
+      /do not match/
+    );
+  }
+});
+
+test('buildVerifiedAnswer enforces bundle version, type, receipt object, pack fields, and control-char-free references', () => {
+  const image = imageWith('billing note');
+
+  const wrongVersion = queryBundle(image);
+  wrongVersion.version = 'knolo-receipt-bundle-v2';
+  assert.throws(
+    () => buildVerifiedAnswer(wrongVersion, rawBytes(wrongVersion)),
+    /version is unsupported/
+  );
+
+  const wrongType = queryBundle(image);
+  wrongType.type = 'unknown-receipt-v1';
+  assert.throws(
+    () => buildVerifiedAnswer(wrongType, rawBytes(wrongType)),
+    /type is unsupported/
+  );
+
+  const nonObjectReceipt = queryBundle(image);
+  nonObjectReceipt.receipt = [];
+  assert.throws(
+    () => buildVerifiedAnswer(nonObjectReceipt, rawBytes(nonObjectReceipt)),
+    /receipt must be an object/
+  );
+
+  const extraPackField = queryBundle(image);
+  extraPackField.pack.extra = 'smuggled';
+  assert.throws(
+    () => buildVerifiedAnswer(extraPackField, rawBytes(extraPackField)),
+    /unknown field extra/
+  );
+
+  for (const badRef of [
+    'hiveforensicsai/refund-notes@1.0.0\u0000',
+    'hiveforensicsai/refund-notes@1.0.0\x1b[31m',
+    'hiveforensicsai/refund-notes@1.0.0\u007f',
+  ]) {
+    const ctrlRef = queryBundle(image);
+    ctrlRef.pack.reference = badRef;
+    assert.throws(
+      () => buildVerifiedAnswer(ctrlRef, rawBytes(ctrlRef)),
+      /pack reference is invalid/
+    );
+  }
+
+  // Null-prototype plain object bundle is accepted cleanly.
+  const bundle = queryBundle(image);
+  const raw = rawBytes(bundle);
+  const nullProto = Object.assign(Object.create(null), bundle);
+  const answer = buildVerifiedAnswer(nullProto, raw);
+  assert.equal(answer.bundleSha256, `sha256-${sha256(raw)}`);
+});
