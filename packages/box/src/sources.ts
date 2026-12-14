@@ -184,6 +184,67 @@ function sessionTimestamp(value: string): number {
   return Date.parse(value);
 }
 
+type SourceRoot = { dir: string; label: string };
+
+async function sourceRoots(
+  roots: readonly string[],
+  grokHome: string,
+  skipped: SkippedPath[]
+): Promise<SourceRoot[]> {
+  const resolved = new Set<string>();
+  for (const root of roots) {
+    try {
+      if ((await lstat(root)).isDirectory()) {
+        resolved.add(await realpath(root));
+        continue;
+      }
+    } catch {
+      // Missing and unreadable roots are reported together.
+    }
+    skipped.push({ path: root, reason: 'missing-root' });
+  }
+  const groups = new Map<string, string[]>();
+  const reserved = new Set<string>();
+  for (const dir of resolved) {
+    if (isInsideRoot(grokHome, dir)) {
+      const [prefix] = path.relative(grokHome, dir).split(path.sep);
+      if (prefix) reserved.add(prefix);
+      continue;
+    }
+    const name = path.basename(dir);
+    const group = groups.get(name) ?? [];
+    group.push(dir);
+    groups.set(name, group);
+  }
+  if (
+    groups.size > 0 &&
+    [...resolved].some((dir) => isInsideRoot(dir, grokHome))
+  ) {
+    try {
+      for (const name of await readdir(grokHome)) reserved.add(name);
+    } catch (error) {
+      // An external root may contain the configured home path before it exists.
+      if (!isUnreadableSource(error)) throw error;
+    }
+  }
+  const labels = new Map<string, string>();
+  for (const [name, group] of groups) {
+    if (group.length === 1 && !reserved.has(name)) continue;
+    group.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+    let index = 0;
+    for (const dir of group) {
+      let label;
+      do label = `${name}~${++index}`;
+      while (groups.has(label) || reserved.has(label));
+      labels.set(dir, label);
+    }
+  }
+  return [...resolved].map((dir) => ({
+    dir,
+    label: labels.get(dir) ?? path.basename(dir),
+  }));
+}
+
 async function collectFiles(
   config: BoxConfig,
   scope: 'files' | 'skills' | 'memory'
@@ -192,38 +253,28 @@ async function collectFiles(
   const files: Array<{
     abs: string;
     source: string;
-    root: string;
+    root: SourceRoot;
     key: Buffer;
   }> = [];
   const seenFiles = new Set<string>();
   const seenImages = new Set<string>();
-  for (const root of config.scopes[scope].roots) {
-    let realRoot: string;
-    try {
-      const info = await lstat(root);
-      if (!info.isDirectory()) {
-        skipped.push({ path: root, reason: 'missing-root' });
-        continue;
-      }
-      realRoot = await realpath(root);
-    } catch {
-      skipped.push({ path: root, reason: 'missing-root' });
-      continue;
-    }
-    await walk(realRoot, async (abs) => {
-      if (!wantedFile(scope, realRoot, abs)) return;
+  const roots = await sourceRoots(
+    config.scopes[scope].roots,
+    config.grokHome,
+    skipped
+  );
+  for (const root of roots) {
+    await walk(root.dir, async (abs) => {
+      if (!wantedFile(scope, root.dir, abs)) return;
       if (seenFiles.has(abs)) return;
       seenFiles.add(abs);
       const info = await stat(abs);
+      const source = displayPath(abs, config, root);
       if (info.size > FILE_BYTE_CAP) {
-        skipped.push({
-          path: displayPath(abs, config, realRoot),
-          reason: 'too-large',
-        });
+        skipped.push({ path: source, reason: 'too-large' });
         return;
       }
-      const source = displayPath(abs, config, realRoot);
-      files.push({ abs, source, root: realRoot, key: Buffer.from(source) });
+      files.push({ abs, source, root, key: Buffer.from(source) });
     });
   }
   // The digest depends on order. Sort by the exact bytes fed into the hash.
@@ -272,7 +323,7 @@ async function collectFiles(
 
 async function bundledSkillChunks(
   skillFile: string,
-  scopeRoot: string,
+  scopeRoot: SourceRoot,
   config: BoxConfig,
   digest: Hash,
   skipped: SkippedPath[],
@@ -352,24 +403,17 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
   const found: Array<{
     dir: string;
-    root: string;
+    root: SourceRoot;
     updatedAt: string;
   }> = [];
   const seenSessions = new Set<string>();
-  for (const root of config.scopes.transcripts.roots) {
-    let realRoot: string;
-    try {
-      const info = await lstat(root);
-      if (!info.isDirectory()) {
-        skipped.push({ path: root, reason: 'missing-root' });
-        continue;
-      }
-      realRoot = await realpath(root);
-    } catch {
-      skipped.push({ path: root, reason: 'missing-root' });
-      continue;
-    }
-    await walk(realRoot, async (abs) => {
+  const roots = await sourceRoots(
+    config.scopes.transcripts.roots,
+    config.grokHome,
+    skipped
+  );
+  for (const root of roots) {
+    await walk(root.dir, async (abs) => {
       if (path.basename(abs) !== 'summary.json') return;
       const dir = path.dirname(abs);
       if (seenSessions.has(dir)) return;
@@ -377,7 +421,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
       const summary = await readSummary(abs);
       found.push({
         dir,
-        root: realRoot,
+        root,
         updatedAt: summary.updated_at ?? summary.created_at ?? '',
       });
     });
@@ -640,7 +684,7 @@ async function walk(
 
 async function resolveAllowedSidecar(
   candidatePath: string,
-  scopeRoot: string
+  { dir: scopeRoot }: SourceRoot
 ): Promise<{ realPath: string; size: number } | null> {
   let realPath: string;
   try {
@@ -677,16 +721,12 @@ async function realpathOrSelf(target: string): Promise<string> {
   }
 }
 
-function displayPath(
-  abs: string,
-  config: BoxConfig,
-  scopeRoot: string
-): string {
+function displayPath(abs: string, config: BoxConfig, root: SourceRoot): string {
   if (isInsideRoot(config.grokHome, abs)) {
     return path.relative(config.grokHome, abs).split(path.sep).join('/');
   }
-  const relative = path.relative(scopeRoot, abs).split(path.sep).join('/');
-  return `${path.basename(scopeRoot)}/${relative}`;
+  const relative = path.relative(root.dir, abs).split(path.sep).join('/');
+  return `${root.label}/${relative}`;
 }
 
 function assertNoSecrets(chunks: readonly IndexedChunk[]): void {

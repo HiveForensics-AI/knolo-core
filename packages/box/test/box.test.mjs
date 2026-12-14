@@ -1045,6 +1045,99 @@ test('private-only images omit the shared config', async () => {
   }
 });
 
+test('distinct files with the same external source label have stable citations', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const roots = ['alpha', 'beta'].map((team) => path.join(home, team, 'docs'));
+  for (const [index, root] of roots.entries()) {
+    await mkdir(root, { recursive: true });
+    await writeFile(path.join(root, 'guide.md'), `Guide number ${index}`);
+    await writeFile(path.join(root, 'same.md'), 'Identical instructions');
+  }
+  const config = defaultBoxConfig({}, home);
+  config.output = path.join(home, 'out');
+  config.scopes.files.roots = roots;
+  const first = await buildBox(config);
+  const bytes = await readFile(path.join(config.output, 'files.v5'));
+  const { objects } = mountKnowledgeImageV5(bytes);
+  assert.equal(objects.length, 4);
+  assert.deepEqual(objects.map((object) => object.meta.path).sort(), [
+    'docs~1/guide.md',
+    'docs~1/same.md',
+    'docs~2/guide.md',
+    'docs~2/same.md',
+  ]);
+  for (const object of objects) {
+    const text = Buffer.from(object.bytes).toString('utf8');
+    assert.ok(text.startsWith(`source: ${object.meta.path}\n`));
+    assert.doesNotMatch(text, /alpha|beta/);
+  }
+  config.scopes.files.roots = [...roots].reverse();
+  const reordered = await buildBox(config);
+  assert.deepEqual(reordered.scopes.files, first.scopes.files);
+});
+
+test('home-relative paths keep their names when an external root collides', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const parent = path.join(home, 'workspace');
+  const config = defaultBoxConfig(
+    { GROK_HOME: path.join(parent, 'grok') },
+    home
+  );
+  const local = path.join(config.grokHome, 'docs');
+  const external = path.join(home, 'docs');
+  for (const dir of [local, external]) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'guide.md'), 'Same instructions');
+  }
+  for (const root of [config.grokHome, local, parent]) {
+    config.scopes.files.roots = [external, root];
+    await buildBox(config);
+    const { objects } = mountKnowledgeImageV5(
+      await readFile(path.join(config.output, 'files.v5'))
+    );
+    assert.deepEqual(objects.map((object) => object.meta.path).sort(), [
+      'docs/guide.md',
+      'docs~1/guide.md',
+    ]);
+  }
+});
+
+test('transcript source labels avoid real names and keep each chat with its summary', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = defaultBoxConfig({}, home);
+  config.scopes.transcripts.roots = [
+    path.join(home, 'second', 'sessions'),
+    path.join(home, 'first', 'sessions'),
+    path.join(home, 'sessions~1'),
+  ];
+  for (const root of config.scopes.transcripts.roots) {
+    const session = path.join(root, 'demo');
+    await mkdir(session, { recursive: true });
+    await writeFile(
+      path.join(session, 'summary.json'),
+      JSON.stringify({ session_summary: 'Same title' })
+    );
+    await writeFile(
+      path.join(session, 'chat_history.jsonl'),
+      JSON.stringify({ type: 'user', content: 'Same question' })
+    );
+  }
+  await buildBox(config);
+  const { objects } = mountKnowledgeImageV5(
+    await readFile(path.join(config.output, 'transcripts.v5'))
+  );
+  assert.deepEqual(
+    objects.map((object) => object.meta.path).sort(),
+    ['sessions~1', 'sessions~2', 'sessions~3'].flatMap((name) => [
+      `${name}/demo/chat_history.jsonl`,
+      `${name}/demo/summary.json`,
+    ])
+  );
+});
+
 test('strict verification survives a locale change but still detects source edits', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));
