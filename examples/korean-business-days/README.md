@@ -3,8 +3,10 @@
 A small Knowledge Pack for one question agents get wrong: **when is this due
 in Korea?**
 
-Korean deadlines run on business days, and four of the 22 public holidays in
-2026 move every year because they follow the lunar calendar. An agent that
+Korean deadlines run on business days, and seven of the 22 public holidays in
+2026 move every year because they follow the lunar calendar: the three Seollal
+days (Feb 16-18), Buddha's Birthday (May 24) and the three Chuseok days
+(Sep 24-26). An agent that
 adds "three business days" to a date, or that reuses last year's Chuseok
 date, gives a confident wrong answer. This pack carries the calendar rules,
 the substitute-holiday logic and three worked examples, as a pinned image an
