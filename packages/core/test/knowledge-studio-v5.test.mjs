@@ -57,3 +57,39 @@ test('V5 Studio management verification rejects tampering and stale inputs', () 
     /root mismatch|identity|state root/i,
   );
 });
+
+test('V5 Studio management ignores inherited optional inputs and rejects malformed/extra-field snapshots', () => {
+  const input = fixture();
+  const queryIndex = createKnowledgeQueryIndexV5(input.image);
+
+  // Prototype-inherited optional input fields must not falsely flip capability booleans.
+  const inheritedInput = Object.assign(
+    Object.create({ queryIndex }),
+    { image: input.image },
+  );
+  const inspected = inspectKnowledgeStudioManagementV5(inheritedInput);
+  assert.equal(inspected.capabilities.inspectQueryIndex, false);
+  verifyKnowledgeStudioManagementV5(inheritedInput, inspected);
+
+  // Prototype-inherited snapshot fields, extra keys, invalid managementRoot, and non-CBOR nested values fail closed cleanly.
+  const inheritedSnapshot = Object.create(inspected);
+  assert.throws(
+    () => verifyKnowledgeStudioManagementV5(input, inheritedSnapshot),
+    /malformed v5 studio management snapshot/i,
+  );
+  assert.throws(
+    () => verifyKnowledgeStudioManagementV5(input, { ...inspected, extra: 'injected' }),
+    /malformed v5 studio management snapshot/i,
+  );
+  assert.throws(
+    () => verifyKnowledgeStudioManagementV5(input, { ...inspected, managementRoot: 'not-a-digest' }),
+    /malformed v5 studio management snapshot/i,
+  );
+  assert.throws(
+    () => verifyKnowledgeStudioManagementV5(input, {
+      ...inspected,
+      capabilities: { ...inspected.capabilities, inspectImage: Number.NaN },
+    }),
+    /malformed v5 studio management snapshot/i,
+  );
+});

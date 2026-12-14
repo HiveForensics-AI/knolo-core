@@ -1,5 +1,6 @@
 import {
   canonicalCbor,
+  digestBytes,
   digestDomain,
   type CborValue,
   type Digest,
@@ -9,6 +10,18 @@ import {
   type KnowledgeRuntimeDiagnosticsInputV1,
   type KnowledgeRuntimeDiagnosticsV1,
 } from './knowledge_runtime_diagnostics_v5.js';
+
+const SNAPSHOT_KEYS = [
+  'version',
+  'surface',
+  'valid',
+  'readOnly',
+  'diagnostics',
+  'capabilities',
+  'managementRoot',
+] as const;
+
+const SNAPSHOT_KEY_SET = new Set<string>(SNAPSHOT_KEYS);
 
 export type KnowledgeStudioManagementInputV1 =
   KnowledgeRuntimeDiagnosticsInputV1;
@@ -44,10 +57,10 @@ export function inspectKnowledgeStudioManagementV5(
     capabilities: {
       inspectImage: true,
       verifyImage: true,
-      inspectQueryIndex: input.queryIndex !== undefined,
-      inspectQueryHistory: input.queryHistory !== undefined,
-      inspectRun: input.run !== undefined,
-      inspectReplay: input.replayState !== undefined,
+      inspectQueryIndex: hasOwn(input, 'queryIndex') && input.queryIndex !== undefined,
+      inspectQueryHistory: hasOwn(input, 'queryHistory') && input.queryHistory !== undefined,
+      inspectRun: hasOwn(input, 'run') && input.run !== undefined,
+      inspectReplay: hasOwn(input, 'replayState') && input.replayState !== undefined,
       mutateImage: false,
     },
   };
@@ -59,18 +72,36 @@ export function verifyKnowledgeStudioManagementV5(
   snapshot: KnowledgeStudioManagementV1
 ): void {
   if (
-    !snapshot ||
+    !isPlainRecord(snapshot) ||
+    !hasExactSnapshotKeys(snapshot) ||
     snapshot.version !== 1 ||
     snapshot.surface !== 'studio-management' ||
     snapshot.valid !== true ||
-    snapshot.readOnly !== true
+    snapshot.readOnly !== true ||
+    !isPlainRecord(snapshot.diagnostics) ||
+    !isPlainRecord(snapshot.capabilities) ||
+    typeof snapshot.managementRoot !== 'string'
   ) {
     throw new Error('Malformed V5 Studio management snapshot.');
   }
+  try {
+    digestBytes(snapshot.managementRoot);
+  } catch {
+    throw new Error('Malformed V5 Studio management snapshot.');
+  }
   const expected = inspectKnowledgeStudioManagementV5(input);
+  let snapshotRoot: Digest;
+  let snapshotBytes: Uint8Array;
+  try {
+    snapshotRoot = managementRoot(snapshot);
+    snapshotBytes = canonicalCbor(snapshot as unknown as CborValue);
+  } catch {
+    throw new Error('Malformed V5 Studio management snapshot.');
+  }
+  const expectedBytes = canonicalCbor(expected as unknown as CborValue);
   if (
-    managementRoot(snapshot) !== snapshot.managementRoot ||
-    encodeStudioManagement(expected) !== encodeStudioManagement(snapshot)
+    snapshotRoot !== snapshot.managementRoot ||
+    !bytesEqual(expectedBytes, snapshotBytes)
   ) {
     throw new Error('V5 Studio management root mismatch.');
   }
@@ -89,8 +120,39 @@ function managementRoot(
   );
 }
 
-function encodeStudioManagement(snapshot: KnowledgeStudioManagementV1): string {
-  return Array.from(canonicalCbor(snapshot as unknown as CborValue), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    value instanceof Uint8Array
+  ) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasExactSnapshotKeys(record: Record<string, unknown>): boolean {
+  const keys = Object.keys(record);
+  if (keys.length !== SNAPSHOT_KEYS.length) return false;
+  for (const key of SNAPSHOT_KEYS) {
+    if (!hasOwn(record, key)) return false;
+  }
+  for (const key of keys) {
+    if (!SNAPSHOT_KEY_SET.has(key)) return false;
+  }
+  return true;
+}
+
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
 }
