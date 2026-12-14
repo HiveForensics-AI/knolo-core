@@ -169,14 +169,14 @@ export function emptySource(): CegSourceV1 {
 
 export function mergeProducerFragments(parts: readonly CegSourceFragment[]): { source: CegSourceV1; diagnostics: CegDiagnostic[] } {
   const diagnostics: CegDiagnostic[] = [];
-  const concepts: CegSourceV1['concepts'] = {};
-  const evidence: CegSourceV1['evidence'] = {};
+  const concepts: CegSourceV1['concepts'] = Object.create(null);
+  const evidence: CegSourceV1['evidence'] = Object.create(null);
   const relations: CegRelationSource[] = [];
   const bindings: CegBindingSource[] = [];
   const requirements: string[] = [];
   const relationKeys = new Set<string>();
   const bindingKeys = new Set<string>();
-  const ordered = [...parts].sort((left, right) => compareText(canonicalize(canonicalFragment(left)), canonicalize(canonicalFragment(right))));
+  const ordered = parts.map(canonicalFragment).sort((left, right) => compareText(canonicalize(left), canonicalize(right)));
   for (const part of ordered) {
     for (const name of Object.keys(part.concepts ?? {}).sort(compareText)) {
       const incoming = part.concepts?.[name] ?? {};
@@ -232,7 +232,7 @@ export function mergeProducerFragments(parts: readonly CegSourceFragment[]): { s
       if (!requirements.includes(requirement)) requirements.push(requirement);
     }
   }
-  const source = canonicalCegSource({
+  const source = safeCanonicalSource({
     format: CEG_SOURCE_VERSION,
     concepts,
     evidence,
@@ -442,8 +442,9 @@ function interpretDecisions(value: unknown): { ok: true; decisions: Array<{ id: 
   return { ok: true, decisions };
 }
 
-function canonicalFragment(fragment: CegSourceFragment): CegSourceV1 {
-  return canonicalCegSource({
+function canonicalFragment(raw: CegSourceFragment): CegSourceV1 {
+  const fragment: CegSourceFragment = Object.assign(Object.create(null), raw);
+  return safeCanonicalSource({
     format: CEG_SOURCE_VERSION,
     concepts: fragment.concepts ?? {},
     evidence: fragment.evidence ?? {},
@@ -451,6 +452,28 @@ function canonicalFragment(fragment: CegSourceFragment): CegSourceV1 {
     bindings: fragment.bindings ?? [],
     requirements: fragment.requirements ?? [],
   });
+}
+
+function safeCanonicalSource(source: CegSourceV1): CegSourceV1 {
+  const concepts = splitOwnRecords(source.concepts);
+  const evidence = splitOwnRecords(source.evidence);
+  const canonical = canonicalCegSource({ ...source, concepts: concepts.rest, evidence: evidence.rest });
+  if (concepts.proto) Object.defineProperty(canonical.concepts, '__proto__', { value: canonicalCegSource({ ...emptySource(), concepts: { _: concepts.proto } }).concepts._, enumerable: true, writable: true, configurable: true });
+  if (evidence.proto) Object.defineProperty(canonical.evidence, '__proto__', { value: canonicalCegSource({ ...emptySource(), evidence: { _: evidence.proto } }).evidence._, enumerable: true, writable: true, configurable: true });
+  return canonical;
+}
+
+function splitOwnRecords<T extends object>(record: Record<string, T>): { rest: Record<string, T>; proto?: T } {
+  const rest: Record<string, T> = Object.create(null);
+  let proto: T | undefined;
+  for (const key of Object.keys(record)) {
+    const item = record[key];
+    if (!isRecord(item)) continue;
+    const clean = Object.assign(Object.create(null), item) as T;
+    if (key === '__proto__') proto = clean;
+    else rest[key] = clean;
+  }
+  return { rest, proto };
 }
 
 function bindingKey(binding: CegBindingSource): string {
