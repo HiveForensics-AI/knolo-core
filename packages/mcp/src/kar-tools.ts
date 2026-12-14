@@ -79,12 +79,18 @@ function requireGraph(
 function bindsGraph(answer: unknown): boolean {
   if (!answer || typeof answer !== 'object' || Array.isArray(answer))
     return false;
-  const { karEvaluations, image } = answer as {
-    karEvaluations?: unknown;
-    image?: { knowledgeRoot?: unknown } | null;
-  };
+  const record = answer as Record<string, unknown>;
+  const karEvaluations = Object.hasOwn(record, 'karEvaluations')
+    ? record.karEvaluations
+    : undefined;
   if (Array.isArray(karEvaluations) && karEvaluations.length > 0) return true;
-  return typeof image?.knowledgeRoot === 'string';
+  const image = Object.hasOwn(record, 'image') ? record.image : undefined;
+  if (!image || typeof image !== 'object' || Array.isArray(image)) return false;
+  const imageRecord = image as Record<string, unknown>;
+  return (
+    Object.hasOwn(imageRecord, 'knowledgeRoot') &&
+    typeof imageRecord.knowledgeRoot === 'string'
+  );
 }
 
 function omitted(value: unknown): value is null | undefined {
@@ -99,10 +105,11 @@ function questionOf(
   if (
     answer &&
     typeof answer === 'object' &&
-    'question' in answer &&
-    typeof answer.question === 'string'
+    !Array.isArray(answer) &&
+    Object.hasOwn(answer, 'question') &&
+    typeof (answer as Record<string, unknown>).question === 'string'
   ) {
-    return answer.question;
+    return (answer as Record<string, unknown>).question as string;
   }
   return '';
 }
