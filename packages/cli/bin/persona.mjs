@@ -72,18 +72,36 @@ An opt-out rebuild drops that file and produces a new pin.`;
 const RECEIPT_NOTE =
   'A receipt is an integrity check. It does not mean a claim is proven.';
 
+const SUBCOMMAND_FLAGS = new Map([
+  ['init', new Set(['--dir', '--json'])],
+  ['build', new Set(['--out', '--json'])],
+  ['verify', new Set(['--withdrawn', '--json'])],
+  ['eval', new Set(['--fixtures', '--json'])],
+]);
+
 export async function runPersonaCli(argv) {
-  const { positionals, flags } = parseArgs(argv);
+  const { positionals, flags, seenFlags } = parseArgs(argv);
   const sub = positionals[0] ?? '';
   if (!sub || sub === 'help' || flags.help) {
     console.log(USAGE);
     return;
   }
+  const allowed = SUBCOMMAND_FLAGS.get(sub);
+  if (!allowed) {
+    throw new Error(`Unknown persona command "${sub}".\n${USAGE}`);
+  }
+  for (const flag of seenFlags) {
+    if (!allowed.has(flag)) {
+      throw new Error(`Unknown persona option "${flag}" for ${sub}.\n${USAGE}`);
+    }
+  }
+  if (positionals.length > 2) {
+    throw new Error(`Unexpected persona argument "${positionals[2]}".\n${USAGE}`);
+  }
   if (sub === 'init') return initPersona(positionals[1], flags);
   if (sub === 'build') return buildCommand(positionals[1], flags);
   if (sub === 'verify') return verifyCommand(positionals[1], flags);
-  if (sub === 'eval') return evalCommand(positionals[1], flags);
-  throw new Error(`Unknown persona command "${sub}".\n${USAGE}`);
+  return evalCommand(positionals[1], flags);
 }
 
 /**
@@ -1160,18 +1178,29 @@ async function readUserFile(file, maxBytes) {
 function parseArgs(argv) {
   const positionals = [];
   const flags = { withdrawn: [], json: false, help: false };
+  const seenFlags = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') flags.help = true;
-    else if (arg === '--json') flags.json = true;
-    else if (arg === '--dir') flags.dir = takeValue(argv, ++index, '--dir');
-    else if (arg === '--out') flags.out = takeValue(argv, ++index, '--out');
-    else if (arg === '--fixtures') flags.fixtures = takeValue(argv, ++index, '--fixtures');
-    else if (arg === '--withdrawn') flags.withdrawn.push(takeValue(argv, ++index, '--withdrawn'));
-    else if (arg.startsWith('--')) throw new Error(`Unknown persona option "${arg}".\n${USAGE}`);
+    else if (arg === '--json') {
+      flags.json = true;
+      seenFlags.push('--json');
+    } else if (arg === '--dir') {
+      flags.dir = takeValue(argv, ++index, '--dir');
+      seenFlags.push('--dir');
+    } else if (arg === '--out') {
+      flags.out = takeValue(argv, ++index, '--out');
+      seenFlags.push('--out');
+    } else if (arg === '--fixtures') {
+      flags.fixtures = takeValue(argv, ++index, '--fixtures');
+      seenFlags.push('--fixtures');
+    } else if (arg === '--withdrawn') {
+      flags.withdrawn.push(takeValue(argv, ++index, '--withdrawn'));
+      seenFlags.push('--withdrawn');
+    } else if (arg.startsWith('--')) throw new Error(`Unknown persona option "${arg}".\n${USAGE}`);
     else positionals.push(arg);
   }
-  return { positionals, flags };
+  return { positionals, flags, seenFlags };
 }
 
 function parseChatArgs(argv) {
@@ -1187,6 +1216,9 @@ function parseChatArgs(argv) {
     else if (arg === '--base-url') flags.baseUrl = takeValue(argv, ++index, '--base-url');
     else if (arg.startsWith('--')) throw new Error(`Unknown persona option "${arg}".`);
     else positionals.push(arg);
+  }
+  if (!flags.help && positionals.length > 1) {
+    throw new Error(`Unexpected persona argument "${positionals[1]}".\n${chatUsage()}`);
   }
   flags.image = positionals[0];
   if (!flags.help && !flags.image) throw new Error(`Missing persona image.\n${chatUsage()}`);
