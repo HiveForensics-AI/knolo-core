@@ -34,7 +34,27 @@ export function launchMcp(configPath: string): Promise<number> {
     }
   );
   return new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('exit', (code) => resolve(code ?? 1));
+    // MCP hosts stop the launcher by PID, rather than signalling its whole
+    // process group. Keep the inherited stdio server from outliving it.
+    const interrupt = (): void => {
+      child.kill('SIGINT');
+    };
+    const terminate = (): void => {
+      child.kill('SIGTERM');
+    };
+    const cleanup = (): void => {
+      process.off('SIGINT', interrupt);
+      process.off('SIGTERM', terminate);
+    };
+    process.on('SIGINT', interrupt);
+    process.on('SIGTERM', terminate);
+    child.once('error', (error) => {
+      cleanup();
+      reject(error);
+    });
+    child.once('exit', (code) => {
+      cleanup();
+      resolve(code ?? 1);
+    });
   });
 }
