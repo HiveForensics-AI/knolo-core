@@ -8,10 +8,10 @@ port. A missing config fails closed. A receipt is an integrity check.
 
 This smoke runs the workspace binaries for these published packages:
 
-- `@knolo/cli@6.2.11`
-- `@knolo/box@0.1.2`
-- `@knolo/mcp@0.2.4`
-- `@knolo/core@6.2.5`
+- `@knolo/cli@6.2.12`
+- `@knolo/box@0.1.3`
+- `@knolo/mcp@0.2.5`
+- `@knolo/core@6.2.6`
 
 The offline smoke is `node --test examples/pack-share/smoke.mjs`. It does
 not call the public registry and it does not publish a pack.
@@ -25,7 +25,7 @@ On a Grok computer, install the skill and the MCP server with `--trust`:
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-The published server command is `npx -y @knolo/box@0.1.2 mcp`. `@knolo/box@0.1.2` includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. This checkout
+The published server command is `npx -y @knolo/box@0.1.3 mcp`. `@knolo/box@0.1.3` includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. This checkout
 uses `node packages/box/bin/knolo-box.mjs`. The smoke keeps that process off
 the real home directory.
 
