@@ -34,14 +34,24 @@ function parseJanStdioEntry(entry) {
   if (typeof entry.command !== 'string' || entry.command.length === 0) {
     return null;
   }
-  if (!Array.isArray(entry.args)) return null;
+  if (
+    !Array.isArray(entry.args) ||
+    !entry.args.every((item) => typeof item === 'string')
+  ) {
+    return null;
+  }
   const env = entry.env === undefined ? {} : entry.env;
   if (!env || typeof env !== 'object' || Array.isArray(env)) return null;
+  const headers = entry.headers === undefined ? {} : entry.headers;
+  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) {
+    return null;
+  }
   return {
     transportType: transport ?? null,
     command: entry.command,
     args: entry.args,
     env,
+    headers,
   };
 }
 
@@ -55,9 +65,20 @@ function parseJanActiveStatus(entry) {
 
 // Negative parser checks to ensure our validator enforces Jan's exact rules.
 assert.equal(parseJanStdioEntry({ args: [] }), null);
+assert.equal(parseJanStdioEntry({ command: '', args: [] }), null);
 assert.equal(parseJanStdioEntry({ command: 'npx' }), null);
+assert.equal(parseJanStdioEntry({ command: 'npx', args: [123] }), null);
+assert.equal(parseJanStdioEntry({ command: 'npx', args: [], env: [] }), null);
+assert.equal(
+  parseJanStdioEntry({ command: 'npx', args: [], headers: [] }),
+  null
+);
 assert.equal(
   parseJanStdioEntry({ type: 'http', command: 'npx', args: [] }),
+  null
+);
+assert.equal(
+  parseJanStdioEntry({ type: 'sse', command: 'npx', args: [] }),
   null
 );
 assert.equal(parseJanActiveStatus({}), null);
@@ -154,6 +175,8 @@ try {
   });
   let stdoutBuf = '';
   let stderrBuf = '';
+  let childExited = null;
+  let parseFailure = null;
   const messages = [];
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
@@ -163,11 +186,24 @@ try {
     stdoutBuf = lines.pop() ?? '';
     for (const line of lines) {
       const trimmed = line.trim();
-      if (trimmed.startsWith('{')) messages.push(JSON.parse(trimmed));
+      if (!trimmed.startsWith('{')) continue;
+      try {
+        messages.push(JSON.parse(trimmed));
+      } catch (error) {
+        parseFailure = new Error(
+          `Invalid JSON-RPC line from @knolo/mcp: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
     }
   });
   child.stderr.on('data', (chunk) => {
     stderrBuf += chunk;
+  });
+  child.on('exit', (code, signal) => {
+    childExited = `code=${code} signal=${signal ?? 'none'}`;
+  });
+  child.on('error', (error) => {
+    childExited = error instanceof Error ? error.message : String(error);
   });
 
   const send = (payload) => {
@@ -177,10 +213,24 @@ try {
     new Promise((resolve, reject) => {
       const start = Date.now();
       const timer = setInterval(() => {
+        if (parseFailure) {
+          clearInterval(timer);
+          reject(parseFailure);
+          return;
+        }
         const found = messages.find((msg) => msg.id === id);
         if (found) {
           clearInterval(timer);
           resolve(found);
+          return;
+        }
+        if (childExited !== null) {
+          clearInterval(timer);
+          reject(
+            new Error(
+              `MCP child exited early (${childExited}) while waiting for id=${id}. stderr=${stderrBuf}`
+            )
+          );
           return;
         }
         if (Date.now() - start > timeoutMs) {
