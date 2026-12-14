@@ -63,6 +63,7 @@ export async function openKnoloMcp(configPath: string): Promise<{
   service: KnoloOpenClawService;
   graphs: Map<string, PinnedKarGraph>;
   refresh: ImageRefresh;
+  createServer: () => McpServer;
   server: McpServer;
 }> {
   const config = await loadKnoloMcpConfigFile(configPath);
@@ -94,12 +95,8 @@ export async function openKnoloMcp(configPath: string): Promise<{
     }
     await refresh();
   };
-  return {
-    config,
-    service,
-    graphs,
-    refresh,
-    server: createKnoloMcpServer({
+  const createServer = (): McpServer =>
+    createKnoloMcpServer({
       service,
       agentId: config.agentId,
       ...(config.sessionId === undefined
@@ -110,7 +107,18 @@ export async function openKnoloMcp(configPath: string): Promise<{
       hasKite: hasCallerKiteMount(config),
       refresh,
       beforeRead,
-    }),
+    });
+  let defaultServer: McpServer | undefined;
+  return {
+    config,
+    service,
+    graphs,
+    refresh,
+    createServer,
+    get server(): McpServer {
+      defaultServer ??= createServer();
+      return defaultServer;
+    },
   };
 }
 
