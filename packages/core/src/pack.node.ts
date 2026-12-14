@@ -22,6 +22,12 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
       );
     }
     const res = await fetch(src);
+    if (!res.ok) {
+      const status = res.statusText
+        ? `${res.status} ${res.statusText}`
+        : String(res.status);
+      throw new Error(`Failed to fetch pack: HTTP ${status}.`);
+    }
     return await res.arrayBuffer();
   }
   return toArrayBuffer(src);
