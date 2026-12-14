@@ -422,8 +422,10 @@ export class KnoloOpenClawService {
           `Knolo policy denies query access to image ${mount.config.id}.`
         );
       }
+      const remaining = limit - hits.length;
+      if (remaining === 0) continue;
       const started = Date.now();
-      let plan = textQueryPlan(query, limit);
+      let plan = textQueryPlan(query, remaining);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
       // Store partial on the plan so a later verify replays the same hits.
       if (
@@ -433,10 +435,10 @@ export class KnoloOpenClawService {
       ) {
         const probe = queryKnowledgeImageV5(
           mount.image,
-          textQueryPlan(query, limit, 'any')
+          textQueryPlan(query, remaining, 'any')
         );
         if (probe.hits.length > 0) {
-          plan = textQueryPlan(query, limit, 'partial');
+          plan = textQueryPlan(query, remaining, 'partial');
           queryResult = queryKnowledgeImageV5(mount.image, plan);
         }
       }
