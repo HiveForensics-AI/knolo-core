@@ -1,0 +1,12 @@
+config_version=5
+
+[application]
+config/name="Knolo Cue Check"
+
+[debug]
+file_logging/enable_file_logging=false
+
+[importer_defaults]
+wav={
+"compress/mode": 0
+}
