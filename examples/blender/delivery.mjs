@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
+import { loadKnoloMcpConfigFile } from '@knolo/mcp';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
@@ -21,11 +21,9 @@ async function call(name, args) {
 }
 
 async function delivery() {
-  const { maxHits, maxExcerptBytes = 1600 } = JSON.parse(
-    await readFile(config, 'utf8')
-  );
+  const { maxHits, maxExcerptBytes } = await loadKnoloMcpConfigFile(config);
   // A one-hit server cap hides conflicting delivery rules even with limit: 2.
-  if (maxHits !== undefined && maxHits < 2)
+  if (maxHits < 2)
     throw new Error('Set maxHits to at least 2 to check for conflicts');
   const { results } = await call('knolo_verify', { imageId });
   const pin = results[0];

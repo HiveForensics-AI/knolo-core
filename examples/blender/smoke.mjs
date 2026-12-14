@@ -34,10 +34,11 @@ const mount = {
   sha256: createHash('sha256').update(image.bytes).digest('hex'),
 };
 const auditDir = path.join(root, 'audit');
-async function run(script, options = {}) {
+async function run(script, options = {}, prefix = '') {
   await writeFile(
     config,
-    JSON.stringify({ agentId: 'mcp', auditDir, mounts: [mount], ...options })
+    prefix +
+      JSON.stringify({ agentId: 'mcp', auditDir, mounts: [mount], ...options })
   );
   const output = execFileSync(
     process.env.KNOLO_BLENDER || 'blender',
@@ -89,6 +90,8 @@ try {
     'NEED_CONTEXT'
   );
   assert.equal((await run('smoke.py', { maxHits: 2 })).status, 'MATCH');
+  // Windows editors may write a UTF-8 byte order mark.
+  assert.equal((await run('smoke.py', {}, '\uFEFF')).status, 'MATCH');
   mount.sha256 = '0'.repeat(64);
   assert.equal((await run('preflight.py')).status, 'NEED_CONTEXT');
   console.log(
