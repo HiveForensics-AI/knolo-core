@@ -84,6 +84,11 @@ try {
     (await run('preflight.py', { maxExcerptBytes: bytes.length })).status,
     'NEED_CONTEXT'
   );
+  assert.equal(
+    (await run('preflight.py', { maxHits: 1 })).status,
+    'NEED_CONTEXT'
+  );
+  assert.equal((await run('smoke.py', { maxHits: 2 })).status, 'MATCH');
   mount.sha256 = '0'.repeat(64);
   assert.equal((await run('preflight.py')).status, 'NEED_CONTEXT');
   console.log(

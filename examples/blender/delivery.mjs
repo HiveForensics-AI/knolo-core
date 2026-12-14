@@ -21,6 +21,12 @@ async function call(name, args) {
 }
 
 async function delivery() {
+  const { maxHits, maxExcerptBytes = 1600 } = JSON.parse(
+    await readFile(config, 'utf8')
+  );
+  // A one-hit server cap hides conflicting delivery rules even with limit: 2.
+  if (maxHits !== undefined && maxHits < 2)
+    throw new Error('Set maxHits to at least 2 to check for conflicts');
   const { results } = await call('knolo_verify', { imageId });
   const pin = results[0];
   if (!pin?.valid || pin.imageId !== imageId || pin.stale)
@@ -42,7 +48,6 @@ async function delivery() {
     throw new Error('Unexpected hit');
   const { objectId, stateRoot, receiptId, start, end } = hit;
   // A cap exactly at END could hide a suffix. Allow room for a UTF-8 scalar.
-  const { maxExcerptBytes = 1600 } = JSON.parse(await readFile(config, 'utf8'));
   if (end + 4 > maxExcerptBytes)
     throw new Error('Rule too close to excerpt cap');
   const read = await call('knolo_get', {
