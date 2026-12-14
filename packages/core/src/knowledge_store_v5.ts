@@ -114,20 +114,17 @@ export class KnowledgeTransactionV5 {
 
   addObject(object: KnowledgeObjectInput): this {
     this.assertOpen();
-    // new Uint8Array(...) would turn a string into empty bytes, a number into
-    // that many zero bytes and a Uint16Array into truncated values, and the
-    // spread would turn an array or string meta into index keys.
-    if (!object || typeof object !== 'object') throw new Error('V5 transaction object must be an object.');
-    if (!(object.bytes instanceof Uint8Array)) throw new Error('V5 transaction object bytes must be a Uint8Array.');
-    if (!object.meta || typeof object.meta !== 'object' || Array.isArray(object.meta)) {
-      throw new Error('V5 transaction object meta must be an object.');
-    }
-    this.objects.push({ ...object, bytes: new Uint8Array(object.bytes), meta: { ...object.meta } });
+    this.objects.push(copyTransactionObject(object));
     return this;
   }
 
   addObjects(objects: KnowledgeObjectInput[]): this {
-    for (const object of objects) this.addObject(object);
+    this.assertOpen();
+    // Check and copy every entry before queuing any, so a bad entry leaves the
+    // transaction as it was.
+    const copies: KnowledgeObjectInput[] = [];
+    for (const object of objects) copies.push(copyTransactionObject(object));
+    this.objects.push(...copies);
     return this;
   }
 
@@ -155,4 +152,36 @@ function cloneImage(image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): Kno
   return image instanceof Uint8Array || image instanceof ArrayBuffer || typeof image === 'object' && image !== null && 'bytes' in image
     ? mountKnowledgeImageV5(image instanceof Uint8Array || image instanceof ArrayBuffer ? image : (image as KnowledgeImageV5).bytes)
     : mountKnowledgeImageV5(image as ArrayBufferLike);
+}
+
+const typedArrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;
+
+// Reads the typed array's internal name, so a Uint8Array (or Buffer) from
+// another realm is accepted and a Uint16Array, Uint8ClampedArray, DataView or
+// look-alike object is not.
+function isUint8Array(value: unknown): value is Uint8Array {
+  return ArrayBuffer.isView(value) && typedArrayName?.call(value) === 'Uint8Array';
+}
+
+// An object literal or Object.create(null), also from another realm; a Date,
+// Map, Set, boxed primitive, typed array or class instance would be flattened
+// by the spread copy below.
+function isPlainMeta(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || Object.getPrototypeOf(proto) === null;
+}
+
+// new Uint8Array(...) would turn a string into empty bytes, a number into that
+// many zero bytes and a Uint16Array into truncated values, and the spread would
+// turn a string, array or Date meta into index keys or {}. bytes and meta are
+// read once, so the values copied are the ones checked.
+function copyTransactionObject(object: unknown): KnowledgeObjectInput {
+  if (!object || typeof object !== 'object' || Array.isArray(object)) {
+    throw new Error('V5 transaction object must be an object.');
+  }
+  const { bytes, meta, ...rest } = object as KnowledgeObjectInput;
+  if (!isUint8Array(bytes)) throw new Error('V5 transaction object bytes must be a Uint8Array.');
+  if (!isPlainMeta(meta)) throw new Error('V5 transaction object meta must be a plain object.');
+  return { ...rest, bytes: new Uint8Array(bytes), meta: { ...meta } };
 }
