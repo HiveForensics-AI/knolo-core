@@ -314,14 +314,13 @@ An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
 call that reloads it returns `IMAGE_UNAVAILABLE`.
 
-Receipt retention deletes receipts. Before each receipt is written, the
-server removes the oldest receipt files in `auditDir`, by modification time,
-until the new one fits under both `maxAuditRecords` and `maxAuditBytes`.
-Query receipts (`qr_`) and KAR, Cortex, and KITE evidence receipts (`er_`)
-share that one budget. A removed receipt can no longer be verified and
-returns `NOT_FOUND`. Copy receipts out of `auditDir` before they age out if
-they must stay verifiable. A single receipt larger than `maxAuditBytes`
-returns `AUDIT_UNAVAILABLE` and no result.
+The server reserves space for all receipts from one `knolo_search` together.
+If they exceed `maxAuditRecords` or `maxAuditBytes` even in an empty directory,
+the call returns `AUDIT_UNAVAILABLE` without results or evicting old receipts.
+Otherwise the server removes the oldest receipts by modification time until
+the new ones fit. KAR, Cortex, and KITE evidence receipts (`er_`) share this
+budget with query receipts (`qr_`). A removed receipt returns `NOT_FOUND`.
+Copy receipts out of `auditDir` before they age out if they must stay verifiable.
 
 Start it with `knolo-mcp --config /absolute/knolo-mcp.json` or
 `KNOLO_MCP_CONFIG`. Logs go to stderr. Stdout is JSON-RPC only.
