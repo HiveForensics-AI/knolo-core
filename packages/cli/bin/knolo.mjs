@@ -2195,13 +2195,13 @@ async function main() {
       if (command === 'search') return await runHubSearch(commandArgs);
       if (command === 'ask') {
         const result = await runHubAsk(commandArgs);
-        if (result.exitCode) process.exit(result.exitCode);
+        process.exitCode = result.exitCode;
         return;
       }
       if (command === 'info') return await runHubInfo(commandArgs);
       if (command === 'outdated') {
         const result = await runHubOutdated(commandArgs);
-        if (result.exitCode) process.exit(result.exitCode);
+        process.exitCode = result.exitCode;
         return;
       }
       if (command === 'login') return await runHubLogin(commandArgs);
