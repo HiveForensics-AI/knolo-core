@@ -1,5 +1,11 @@
 # @knolo/mcp
 
+For a downloadable local-server archive, see the
+[MCPB build and installation guide](../../docs/integrations/mcpb.md). It covers
+the self-contained JavaScript bundle, Cherry Studio configuration, offline
+verification, and release checks. A host still needs Node 20 or newer and a
+local pinned-image config.
+
 `@knolo/mcp` is how an agent consumes knowledge another agent shared. It is
 a read-only [MCP](https://modelcontextprotocol.io) server for a pinned Knolo
 V5 Knowledge Image. It exposes `knolo_search`, `knolo_get`, `knolo_verify`,

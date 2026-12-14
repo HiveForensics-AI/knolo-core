@@ -11,19 +11,19 @@ name and the first words of the description both say Knolo.
 
 ## Shared listing copy
 
-| Field | Value |
-| --- | --- |
-| Name | Knolo |
-| Package | `@knolo/mcp@0.2.5` |
-| Registry name | `io.github.HiveForensics-AI/knolo` |
-| Description | Knolo: pinned Knowledge Images with read-only search, KAR evaluation, and Cortex checks. |
-| Transport | stdio. The server does not listen on a port and has no remote URL. |
-| Required config | `KNOLO_MCP_CONFIG`, the absolute path to the knolo-mcp config JSON. It is not a secret. |
-| API key | None |
-| License | Apache-2.0 |
-| Repository | https://github.com/HiveForensics-AI/knolo-core/tree/main/packages/mcp |
-| Logo (400×400) | https://raw.githubusercontent.com/HiveForensics-AI/knolo-core/main/packages/mcp/listings/cline/logo.png |
-| Node | 20 or newer |
+| Field           | Value                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------- |
+| Name            | Knolo                                                                                                   |
+| Package         | `@knolo/mcp@0.2.5`                                                                                      |
+| Registry name   | `io.github.HiveForensics-AI/knolo`                                                                      |
+| Description     | Knolo: pinned Knowledge Images with read-only search, KAR evaluation, and Cortex checks.                |
+| Transport       | stdio. The server does not listen on a port and has no remote URL.                                      |
+| Required config | `KNOLO_MCP_CONFIG`, the absolute path to the knolo-mcp config JSON. It is not a secret.                 |
+| API key         | None                                                                                                    |
+| License         | Apache-2.0                                                                                              |
+| Repository      | https://github.com/HiveForensics-AI/knolo-core/tree/main/packages/mcp                                   |
+| Logo (400×400)  | https://raw.githubusercontent.com/HiveForensics-AI/knolo-core/main/packages/mcp/listings/cline/logo.png |
+| Node            | 20 or newer                                                                                             |
 
 Install command for listings that show one:
 
@@ -46,16 +46,16 @@ Client block for listings that show one:
 
 ## Smithery
 
-Smithery lists a local stdio server as an MCPB bundle. Clients download the
-bundle and run it on their own machine. The URL publish path is for servers
-that expose Streamable HTTP. Knolo does not, so that path does not apply.
+Smithery [retired its CLI, SDKs, API, and managed connection services on
+October 31, 2026](https://www.smithery.ai/future). It remains a public directory
+showing direct server URLs. The former `smithery mcp publish` command is no
+longer a supported submission path. Knolo is a local stdio server and has no
+remote MCP URL to list through that path.
 
-This repository does not build an `.mcpb` bundle yet. Building one is a
-separate change. With a bundle, a Smithery publisher runs:
-
-```sh
-npx smithery mcp publish ./knolo-mcp.mcpb -n <smithery-namespace>/knolo
-```
+For local desktop distribution, this repository now provides an
+[MCPB build and installation guide](../../../docs/integrations/mcpb.md) and
+[Cherry Studio listing notes](cherry-studio/README.md). Confirm the directory's
+current acceptance rules before attempting a Smithery listing.
 
 ## Glama
 
@@ -95,8 +95,8 @@ an optional avatar URL:
 ## Live listings
 
 | Directory | Listing URL | Version |
-| --- | --- | --- |
-| Smithery | Not listed | |
-| Glama | Not listed | |
-| PulseMCP | Not listed | |
-| mcp.so | Not listed | |
+| --------- | ----------- | ------- |
+| Smithery  | Not listed  |         |
+| Glama     | Not listed  |         |
+| PulseMCP  | Not listed  |         |
+| mcp.so    | Not listed  |         |
