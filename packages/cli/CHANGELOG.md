@@ -11,6 +11,10 @@ This file does not publish the package.
 - KITE and persona use the shared Core module loader to recover transient
   dependency import failures. Permanent failures retain the underlying error
   after bounded retries.
+- Concurrent `knolo add` installations coordinate lockfile, cache, and output
+  updates across processes. Pin validation runs again while destinations are
+  locked. Failed commits roll back before releasing locks, and incomplete
+  rollback retains locks and recoverable backups for operator recovery.
 
 ### Changed
 

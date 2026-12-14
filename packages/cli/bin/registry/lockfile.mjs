@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { withInstallLocks } from './install-lock.mjs';
 
 export const LOCKFILE_NAME = 'knolo.lock.json';
 
@@ -58,13 +59,20 @@ export async function upsertLockfile({
   manifest,
   force = false,
 } = {}) {
-  const staged = await stageLockfileUpdate({ cwd, registry, manifest, force });
-  try {
-    await rename(staged.tempPath, staged.path);
-  } finally {
-    await unlink(staged.tempPath).catch(() => {});
-  }
-  return { path: staged.path, entry: staged.entry };
+  return withInstallLocks([lockfilePath(cwd)], async () => {
+    const staged = await stageLockfileUpdate({
+      cwd,
+      registry,
+      manifest,
+      force,
+    });
+    try {
+      await rename(staged.tempPath, staged.path);
+    } finally {
+      await unlink(staged.tempPath).catch(() => {});
+    }
+    return { path: staged.path, entry: staged.entry };
+  });
 }
 
 export async function stageLockfileUpdate({

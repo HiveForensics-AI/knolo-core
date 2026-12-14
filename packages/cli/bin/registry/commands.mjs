@@ -29,9 +29,14 @@ import { getJson, postJson, putBytes } from './http.mjs';
 import { collectRegistryList } from './pages.mjs';
 import {
   cachePath,
+  lockfilePath,
   stageLockfileUpdate,
   validateLockfileUpdate,
 } from './lockfile.mjs';
+import {
+  INSTALL_RECOVERY_REQUIRED,
+  withInstallLocks,
+} from './install-lock.mjs';
 import { validatePackManifest } from './manifest.mjs';
 import { parsePackName, parsePackSpec } from './specs.mjs';
 import {
@@ -244,18 +249,25 @@ export async function runHubAdd(
       stagedFiles.push(stagedOutput);
       outputPath = stagedOutput.targetPath;
     }
-    const stagedLock = await stageLockfileUpdate({
-      cwd,
-      registry,
-      manifest,
-      force: flags.force,
-    });
-    stagedFiles.push({
-      targetPath: stagedLock.path,
-      tempPath: stagedLock.tempPath,
-    });
-    await commitStagedFiles(stagedFiles);
-    const lock = { path: stagedLock.path, entry: stagedLock.entry };
+    const lock = await withInstallLocks(
+      [...stagedFiles.map(({ targetPath }) => targetPath), lockfilePath(cwd)],
+      async () => {
+        // Re-read and validate the current pins while all affected paths are
+        // held through commit or rollback, including the shared cache entry.
+        const stagedLock = await stageLockfileUpdate({
+          cwd,
+          registry,
+          manifest,
+          force: flags.force,
+        });
+        stagedFiles.push({
+          targetPath: stagedLock.path,
+          tempPath: stagedLock.tempPath,
+        });
+        await commitStagedFiles(stagedFiles);
+        return { path: stagedLock.path, entry: stagedLock.entry };
+      }
+    );
     const result = { ...manifest, path: outputPath, lockfile: lock.path };
     if (result.visibility === 'private') delete result.url;
     if (flags.json) print(JSON.stringify(result, null, 2));
@@ -1416,12 +1428,27 @@ async function commitStagedFiles(entries) {
       record.committed = true;
     }
   } catch (error) {
+    const rollbackErrors = [];
     for (const record of [...records].reverse()) {
-      if (record.committed) await unlinkIfPresent(record.targetPath);
-      if (record.hadOriginal && (await pathExists(record.backupPath))) {
-        await unlinkIfPresent(record.targetPath);
-        await rename(record.backupPath, record.targetPath);
+      try {
+        if (record.committed) await unlinkIfPresent(record.targetPath);
+        if (record.hadOriginal && (await pathExists(record.backupPath))) {
+          await unlinkIfPresent(record.targetPath);
+          await rename(record.backupPath, record.targetPath);
+        }
+      } catch (rollbackError) {
+        rollbackErrors.push(rollbackError);
       }
+    }
+    if (rollbackErrors.length) {
+      throw Object.assign(
+        new AggregateError(
+          [error, ...rollbackErrors],
+          `${error.message} Installation rollback also failed. ${rollbackErrors.map((failure) => failure.message).join(' ')} Stop installers and inspect the installation paths and remaining backup files before removing .knolo-add.lock directories.`,
+          { cause: error }
+        ),
+        { code: INSTALL_RECOVERY_REQUIRED }
+      );
     }
     throw error;
   }
