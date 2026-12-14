@@ -406,6 +406,15 @@ test('candidates rank by score, and a score that is not a finite number ranks la
       score
     );
   }
+  // Surrounding white space is ignored, as Number() ignores it: ' 0.05 ' is
+  // ranked as 0.05, above 0.01.
+  assert.deepEqual(
+    top([
+      { agentId: 'z.agent', score: ' 0.05 ' },
+      { agentId: 'a.agent', score: 0.01 },
+    ]),
+    { agentId: 'z.agent', reason: 'top_candidate' }
+  );
   // main coerced these through b.score - a.score ('n/a' and '1abc' as NaN, a
   // tie; null as 0; true as 1) or threw (a symbol or a bigint); they now rank
   // after every finite score.
