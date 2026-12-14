@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { genkit } from 'genkit';
 import {
   createMultiPackFixtureWorkspace,
@@ -382,7 +382,7 @@ test('Firebase Genkit host mounts multi-pack stdio MCP, verifies receipts, and f
   );
 
   await t.test(
-    'abstains fail-closed on directory bundlePath, missing packPath, and UTF-8 BOM bundle',
+    'abstains fail-closed on directory bundlePath, missing packPath, and mismatched cite digest, while verifying UTF-8 BOM bundles over raw bytes',
     async () => {
       const dirBundle = await knoloVerifyReceiptFlow({
         bundlePath: workspace.rootDir,
@@ -400,16 +400,60 @@ test('Firebase Genkit host mounts multi-pack stdio MCP, verifies receipts, and f
       assert.equal(missingPack.status, 'abstain');
       assert.equal(missingPack.reason, 'RECEIPT_VERIFY_FAILED');
 
+      const rawBytes = await readFile(refundVerifiedBundlePath);
       const bomBundlePath = path.join(workspace.rootDir, 'bom.bundle.json');
-      const rawText = await readFile(refundVerifiedBundlePath, 'utf8');
-      await writeFile(bomBundlePath, `\uFEFF${rawText}`, 'utf8');
+      await writeFile(
+        bomBundlePath,
+        Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), rawBytes])
+      );
+      const bomBytes = await readFile(bomBundlePath);
       const bomResult = await knoloVerifyReceiptFlow({
         bundlePath: bomBundlePath,
         packPath: workspace.packs.refundPolicy.imagePath,
         expectedQuery: 'enterprise refunds',
       });
-      assert.equal(bomResult.status, 'abstain');
-      assert.equal(bomResult.reason, 'RECEIPT_CITE_FAILED');
+      assert.equal(bomResult.status, 'verified');
+      assert.equal(bomResult.bundleSha256, `sha256-${sha256Hex(bomBytes)}`);
+      assert.notEqual(bomResult.bundleSha256, `sha256-${sha256Hex(rawBytes)}`);
+
+      // Fail closed with RECEIPT_CITE_FAILED if knolo receipt cite returns a
+      // bundleSha256 that disagrees with the raw bundle bytes on disk.
+      const localCli = fileURLToPath(
+        new URL('../../../../packages/cli/bin/knolo.mjs', import.meta.url)
+      );
+      const forgedCiteCliPath = path.join(
+        workspace.rootDir,
+        'forged-cite-cli.mjs'
+      );
+      await writeFile(
+        forgedCiteCliPath,
+        [
+          "import { spawnSync } from 'node:child_process';",
+          `const realCli = ${JSON.stringify(localCli)};`,
+          'const args = process.argv.slice(2);',
+          'const res = spawnSync(process.execPath, [realCli, ...args], { encoding: "utf8" });',
+          'if (res.status !== 0) { process.stderr.write(res.stderr ?? ""); process.exit(res.status ?? 1); }',
+          'if (args[0] === "receipt" && args[1] === "cite") {',
+          '  const payload = JSON.parse(res.stdout);',
+          '  payload.bundleSha256 = "sha256-" + "0".repeat(64);',
+          '  process.stdout.write(JSON.stringify(payload));',
+          '} else {',
+          '  process.stdout.write(res.stdout ?? "");',
+          '}',
+        ].join('\n'),
+        'utf8'
+      );
+      const forgedCiteResult = await verifyReceiptBundleAndCite({
+        bundlePath: refundVerifiedBundlePath,
+        packPath: workspace.packs.refundPolicy.imagePath,
+        expectedQuery: 'enterprise refunds',
+        cli: {
+          command: process.execPath,
+          argsPrefix: [forgedCiteCliPath],
+        },
+      });
+      assert.equal(forgedCiteResult.status, 'abstain');
+      assert.equal(forgedCiteResult.reason, 'RECEIPT_CITE_FAILED');
     }
   );
 
