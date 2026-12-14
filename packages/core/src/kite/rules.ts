@@ -199,6 +199,22 @@ export function parseAsOf(input: unknown): string | null {
       'asOf'
     );
   }
+  const year = Number(input.slice(0, 4));
+  const month = Number(input.slice(5, 7));
+  const day = Number(input.slice(8, 10));
+  const check = new Date(0);
+  check.setUTCFullYear(year, month - 1, day);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      'asOf must be a valid calendar YYYY-MM-DD date.',
+      'asOf'
+    );
+  }
   return input;
 }
 

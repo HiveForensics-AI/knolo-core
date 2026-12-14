@@ -537,3 +537,25 @@ test('a certificate must state agreement as a boolean', async () => {
       error.path === 'certificate.agrees'
   );
 });
+
+test('evaluateKiteSession rejects impossible calendar dates for asOf and accepts valid leap days', async () => {
+  const packed = image([
+    {
+      text: 'The security policy forbids contractor access.',
+      source: 'policy.md',
+    },
+  ]);
+  const session = createKiteSession({
+    image: packed.bytes,
+    contract: contract(obligations),
+    rules: rules(),
+  });
+  for (const badDate of ['2026-02-31', '2025-02-29', '2026-04-31', '2026-02-30']) {
+    await assert.rejects(
+      () => evaluateKiteSession(session, { asOf: badDate }),
+      (error) => error instanceof KiteError && error.code === 'KITE_RULES_INVALID'
+    );
+  }
+  const leap = await evaluateKiteSession(session, { asOf: '2024-02-29' });
+  assert.equal(leap.asOf, '2024-02-29');
+});
