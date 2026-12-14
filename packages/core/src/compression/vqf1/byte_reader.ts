@@ -57,9 +57,8 @@ export class VqfByteReader {
 
   readBytes(length: number): Uint8Array {
     this.require(length);
-    const result = Uint8Array.from(
-      this.bytes.subarray(this.cursor, this.cursor + length)
-    );
+    const result = new Uint8Array(length);
+    result.set(this.bytes.subarray(this.cursor, this.cursor + length));
     this.cursor += length;
     return result;
   }
@@ -92,10 +91,44 @@ export class VqfByteReader {
   }
 
   readUVarintNumber(maximum = Number.MAX_SAFE_INTEGER): number {
-    const result = readUVarint(this.bytes, this.cursor);
-    const value = u64ToNumber(result.value, maximum);
+    const bytes = this.bytes;
+    const start = this.cursor;
+    if (start >= bytes.length) throw new Error('Truncated VQF varint.');
+    const first = bytes[start];
+    if (first < 0x80) {
+      if (!Number.isSafeInteger(maximum) || maximum < 0) {
+        throw new RangeError('Invalid VQF numeric bound.');
+      }
+      if (first > maximum) {
+        throw new RangeError('VQF integer exceeds the numeric bound.');
+      }
+      this.cursor = start + 1;
+      return first;
+    }
+    let value = first & 0x7f;
+    let multiplier = 128;
+    for (let i = 1; i < 7; i++) {
+      const index = start + i;
+      if (index >= bytes.length) throw new Error('Truncated VQF varint.');
+      const byte = bytes[index];
+      value += (byte & 0x7f) * multiplier;
+      if (byte < 0x80) {
+        if (byte === 0) throw new Error('Non-canonical VQF varint.');
+        if (!Number.isSafeInteger(maximum) || maximum < 0) {
+          throw new RangeError('Invalid VQF numeric bound.');
+        }
+        if (value > maximum) {
+          throw new RangeError('VQF integer exceeds the numeric bound.');
+        }
+        this.cursor = index + 1;
+        return value;
+      }
+      multiplier *= 128;
+    }
+    const result = readUVarint(bytes, start);
+    const parsed = u64ToNumber(result.value, maximum);
     this.cursor = result.nextOffset;
-    return value;
+    return parsed;
   }
 
   assertFinished(): void {
