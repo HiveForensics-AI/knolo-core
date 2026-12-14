@@ -1,4 +1,4 @@
-import { getTextDecoder, getTextEncoder } from '../utils/utf8.js';
+import { getTextEncoder } from '../utils/utf8.js';
 import type { MemoryEngramV1, MemoryLinkV1 } from './engram.js';
 import {
   createMemoryId,
@@ -61,13 +61,29 @@ export function serializeMemoryLog(log: MemoryLogV1): Uint8Array {
 }
 
 export function deserializeMemoryLog(data: Uint8Array): MemoryLogV1 {
-  const dec = getTextDecoder();
-  const parsed = JSON.parse(dec.decode(data));
-  if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.ops)) {
+  if (!(data instanceof Uint8Array)) {
+    throw new Error('Invalid MemoryLog payload');
+  }
+  let parsed: unknown;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid MemoryLog payload');
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    (parsed as { version?: unknown }).version !== 1 ||
+    !Array.isArray((parsed as { ops?: unknown }).ops)
+  ) {
     throw new Error('Invalid MemoryLog payload');
   }
 
-  return normalizeMemoryLog({ version: 1, ops: parsed.ops as MemoryOpV1[] });
+  return normalizeMemoryLog({
+    version: 1,
+    ops: (parsed as { ops: MemoryOpV1[] }).ops,
+  });
 }
 
 export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
@@ -143,10 +159,10 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
   return [...memories.values()]
     .map((memory) => ({
       ...memory,
-      labels: [...memory.labels].sort((a, b) => a.localeCompare(b)),
-      links: [...memory.links].sort((a, b) => a.id.localeCompare(b.id)),
+      labels: [...memory.labels].sort(compareText),
+      links: [...memory.links].sort((a, b) => compareText(a.id, b.id)),
     }))
-    .sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id));
+    .sort((a, b) => a.ts - b.ts || compareText(a.id, b.id));
 }
 
 function normalizeMemoryLog(log: MemoryLogV1): MemoryLogV1 {
@@ -205,14 +221,14 @@ function compareMemoryOps(a: MemoryOpV1, b: MemoryOpV1): number {
   const tsB = b.ts;
   if (tsA !== tsB) return tsA - tsB;
 
-  const actorCmp = a.actor.localeCompare(b.actor);
+  const actorCmp = compareText(a.actor, b.actor);
   if (actorCmp !== 0) return actorCmp;
 
   const rankA = memoryOpRank(a.op);
   const rankB = memoryOpRank(b.op);
   if (rankA !== rankB) return rankA - rankB;
 
-  return stableSerializeMemoryOp(a).localeCompare(stableSerializeMemoryOp(b));
+  return compareText(stableSerializeMemoryOp(a), stableSerializeMemoryOp(b));
 }
 
 function memoryOpRank(op: MemoryOpV1['op']): number {
@@ -265,7 +281,7 @@ function mergeLabels(
   labels: string[],
   pending?: Set<string>
 ): string[] {
-  if (!pending || pending.size === 0) return [...labels].sort((a, b) => a.localeCompare(b));
+  if (!pending || pending.size === 0) return [...labels].sort(compareText);
   return validateMemoryLabels([...labels, ...pending]);
 }
 
@@ -282,7 +298,11 @@ function mergeLinks(
       }
     }
   }
-  return [...map.values()].sort((a, b) => a.id.localeCompare(b.id));
+  return [...map.values()].sort((a, b) => compareText(a.id, b.id));
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function createLink(op: Extract<MemoryOpV1, { op: 'link' }>): MemoryLinkV1 {

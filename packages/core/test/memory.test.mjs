@@ -277,3 +277,27 @@ test('memory adapter emits deterministic claim graph ops', () => {
   assert.ok(graph.edges.some((edge) => edge.p === 'mentions'));
   assert.ok(graph.edges.some((edge) => edge.p === 'references'));
 });
+
+test('deserializeMemoryLog rejects invalid UTF-8 bytes and mergeMemoryLogs uses locale-independent code-unit order', () => {
+  const logA = {
+    version: 1,
+    ops: [{ op: 'forget', ts: 1, actor: 'a', id: 'mem_1' }],
+  };
+  const logB = {
+    version: 1,
+    ops: [{ op: 'forget', ts: 1, actor: 'B', id: 'mem_1' }],
+  };
+  const merged = mergeMemoryLogs(logA, logB);
+  assert.deepEqual(
+    merged.ops.map((op) => op.actor),
+    ['B', 'a']
+  );
+
+  const encoded = serializeMemoryLog(merged);
+  const idx = Buffer.from(encoded).indexOf(Buffer.from('"B"'));
+  assert.ok(idx >= 0);
+  const corrupt = encoded.slice();
+  corrupt[idx + 1] = 0xff;
+  assert.throws(() => deserializeMemoryLog(corrupt), /invalid memorylog payload/i);
+  assert.throws(() => deserializeMemoryLog('{"version":1,"ops":[]}'), /invalid memorylog payload/i);
+});
