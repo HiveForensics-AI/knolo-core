@@ -311,7 +311,7 @@ function matchRegex(rule: DomainRule, evidence: EvidenceObject, cap: number, lim
   }
   let expression: RegExp;
   try {
-    expression = new RegExp(pattern, rule.ignoreCase ? 'gu' : 'g');
+    expression = new RegExp(pattern, rule.ignoreCase ? 'gi' : 'g');
   } catch {
     diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_INVALID', `rules.${rule.id}`, `Rule "${rule.id}" regex did not compile.`));
     return [];
