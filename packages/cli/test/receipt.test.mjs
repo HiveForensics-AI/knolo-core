@@ -953,6 +953,8 @@ test('batch export (--all) exports query receipts, skips mixed record types, hon
       assert.equal(entry.bundleSha256, `sha256-${sha256(raw)}`);
       const bundle = JSON.parse(raw.toString('utf8'));
       assert.equal(bundle.version, 'knolo-receipt-bundle-v1');
+      assert.equal(bundle.pack.reference, 'hiveforensicsai/refund-notes@1.0.0');
+      assert.equal(entry.pack.reference, bundle.pack.reference);
       assert.equal(bundle.redacted.caller, true);
       assert.equal(bundle.receipt.caller, undefined);
       assert.equal(bundle.receipt.recordDigest, undefined);
@@ -966,6 +968,49 @@ test('batch export (--all) exports query receipts, skips mixed record types, hon
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export cannot assign one pack reference to two revisions of an image', async (t) => {
+  const { cwd, home, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const next = imageWith('updated billing note');
+  const receipt = queryReceiptWithId(next, 'qr_111111111111111111111111');
+  await writeFile(
+    path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+    JSON.stringify(receipt)
+  );
+  await writeFile(path.join(cwd, 'updated.v5'), next.bytes);
+  const args = [
+    'export',
+    '--all',
+    '--audit-dir',
+    'audit',
+    '--policy',
+    'policy.json',
+    '--out',
+    'batch',
+  ];
+  await assert.rejects(
+    run([...args, '--pack-ref', 'acme/billing@1.0.0']),
+    /--pack-ref.*Nothing was written/
+  );
+  await assert.rejects(access(path.join(cwd, 'batch')), { code: 'ENOENT' });
+
+  const manifest = await run(args);
+  assert.equal(manifest.exportedCount, 2);
+  for (const entry of manifest.entries) {
+    assert.equal(entry.pack.reference, undefined);
+    const file =
+      entry.receiptId === receipt.receiptId ? 'updated.v5' : 'skills.v5';
+    const report = await run([
+      'verify',
+      path.join('batch', entry.file),
+      '--pack',
+      file,
+    ]);
+    assert.equal(report.ok, true);
   }
 });
 
