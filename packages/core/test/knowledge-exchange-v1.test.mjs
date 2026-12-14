@@ -4,10 +4,12 @@ import test from 'node:test';
 import {
   KnowledgeSyncReplayCacheV1,
   acceptKnowledgeExchangeTransferWithEd25519,
+  canonicalCbor,
   createKnowledgeExchangeDecisionV1,
   createKnowledgeExchangeOfferV1,
   createKnowledgeExchangeReceiptV1,
   createKnowledgeImageV5,
+  decodeCanonicalCbor,
   decodeKnowledgeExchangeDecisionV1,
   decodeKnowledgeExchangeOfferV1,
   decodeKnowledgeExchangeReceiptV1,
@@ -15,11 +17,20 @@ import {
   encodeKnowledgeExchangeDecisionV1,
   encodeKnowledgeExchangeOfferV1,
   encodeKnowledgeExchangeReceiptV1,
+  exchangeDecisionPayloadV1,
+  exchangeDecisionRootV1,
+  exchangeOfferPayloadV1,
+  exchangeOfferRootV1,
+  exchangeReceiptPayloadV1,
+  exchangeReceiptRootV1,
   signKnowledgeExchangeDecisionWithEd25519,
   signKnowledgeExchangeOfferWithEd25519,
   signKnowledgeExchangeReceiptWithEd25519,
+  verifyKnowledgeExchangeDecisionV1,
   verifyKnowledgeExchangeDecisionWithEd25519,
+  verifyKnowledgeExchangeOfferV1,
   verifyKnowledgeExchangeOfferWithEd25519,
+  verifyKnowledgeExchangeReceiptV1,
   verifyKnowledgeExchangeReceiptWithEd25519,
 } from '../dist/index.js';
 import { runExchangeConformance } from '../../../conformance/exchange/v1/run.mjs';
@@ -509,4 +520,426 @@ test('KIP-0028 Ed25519 exchange verifier rejects malformed key timestamps, inver
     webcrypto,
     'agent-b'
   );
+});
+
+test('KIP-0028 decision and receipt verification enforce expectedRecipient', async () => {
+  const fx = await makeExchangeFixture();
+  const offer = await signKnowledgeExchangeOfferWithEd25519(
+    createKnowledgeExchangeOfferV1({
+      sender: 'agent-a',
+      recipient: 'agent-b',
+      artifactKind: 'knowledge-image',
+      sha256: fx.described.sha256,
+      stateRoot: fx.described.stateRoot,
+      sizeBytes: fx.described.sizeBytes,
+      algorithm: 'Ed25519',
+      keyId: 'agent-a-1',
+      keyringRoot: KEYRING_ROOT,
+      nonce: Uint8Array.from([21, 22, 23, 24]),
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    fx.sender.privateKey,
+    webcrypto
+  );
+  const decision = await signKnowledgeExchangeDecisionWithEd25519(
+    createKnowledgeExchangeDecisionV1({
+      offer,
+      decision: 'accept',
+      algorithm: 'Ed25519',
+      keyId: 'agent-b-1',
+      keyringRoot: KEYRING_ROOT,
+      nonce: Uint8Array.from([25, 26, 27, 28]),
+      issuedAt: 120,
+      expiresAt: 300,
+    }),
+    fx.recipient.privateKey,
+    webcrypto
+  );
+  const receipt = await signKnowledgeExchangeReceiptWithEd25519(
+    createKnowledgeExchangeReceiptV1({
+      offer,
+      role: 'recipient',
+      decision: 'accept',
+      verification: 'verified',
+      policy: 'receive',
+      algorithm: 'Ed25519',
+      keyId: 'agent-b-1',
+      keyringRoot: KEYRING_ROOT,
+      nonce: Uint8Array.from([29, 30, 31, 32]),
+      issuedAt: 130,
+      expiresAt: 300,
+    }),
+    fx.recipient.privateKey,
+    webcrypto
+  );
+
+  const baseOptions = {
+    now: 150,
+    expectedKeyringRoot: KEYRING_ROOT,
+    resolveKey: () => fx.recipientPublicKey,
+    verifySignature: () => true,
+  };
+
+  await verifyKnowledgeExchangeDecisionV1(offer, decision, {
+    ...baseOptions,
+    expectedRecipient: 'agent-b',
+  });
+  await verifyKnowledgeExchangeReceiptV1(offer, receipt, {
+    ...baseOptions,
+    expectedRecipient: 'agent-b',
+  });
+
+  await assert.rejects(
+    () =>
+      verifyKnowledgeExchangeDecisionV1(offer, decision, {
+        ...baseOptions,
+        expectedRecipient: 'agent-c',
+      }),
+    /recipient mismatch/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeExchangeReceiptV1(offer, receipt, {
+        ...baseOptions,
+        expectedRecipient: 'agent-c',
+      }),
+    /recipient mismatch/
+  );
+});
+
+test('KIP-0028 exchange receipt rejects unverified acceptances on creation, payload, verification, and wire decode', async () => {
+  const fx = await makeExchangeFixture();
+  const offer = await signKnowledgeExchangeOfferWithEd25519(
+    createKnowledgeExchangeOfferV1({
+      sender: 'agent-a',
+      recipient: 'agent-b',
+      artifactKind: 'knowledge-image',
+      sha256: fx.described.sha256,
+      stateRoot: fx.described.stateRoot,
+      sizeBytes: fx.described.sizeBytes,
+      algorithm: 'Ed25519',
+      keyId: 'agent-a-1',
+      keyringRoot: KEYRING_ROOT,
+      nonce: Uint8Array.from([33, 34, 35, 36]),
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    fx.sender.privateKey,
+    webcrypto
+  );
+
+  const failureCodes = [
+    'digest-mismatch',
+    'state-root-mismatch',
+    'expired',
+    'replay',
+    'unauthorized-recipient',
+    'revoked-key',
+    'policy-denied',
+    'mount-failed',
+    'oversized',
+    'interrupted',
+  ];
+
+  for (const verification of failureCodes) {
+    assert.throws(
+      () =>
+        createKnowledgeExchangeReceiptV1({
+          offer,
+          role: 'recipient',
+          decision: 'accept',
+          verification,
+          policy: 'receive',
+          algorithm: 'Ed25519',
+          keyId: 'agent-b-1',
+          keyringRoot: KEYRING_ROOT,
+          nonce: Uint8Array.from([37, 38, 39, 40]),
+          issuedAt: 120,
+          expiresAt: 300,
+        }),
+      /unverified acceptance/,
+      `expected accept + ${verification} to fail`
+    );
+
+    // Rejections with non-verified failure codes remain valid.
+    const rejectedReceipt = await signKnowledgeExchangeReceiptWithEd25519(
+      createKnowledgeExchangeReceiptV1({
+        offer,
+        role: 'recipient',
+        decision: 'reject',
+        verification,
+        policy: 'denied',
+        algorithm: 'Ed25519',
+        keyId: 'agent-b-1',
+        keyringRoot: KEYRING_ROOT,
+        nonce: Uint8Array.from([41, 42, 43, 44]),
+        issuedAt: 120,
+        expiresAt: 300,
+      }),
+      fx.recipient.privateKey,
+      webcrypto
+    );
+    assert.equal(rejectedReceipt.decision, 'reject');
+
+    // Mutating a signed rejection into an unverified acceptance must fail closed
+    // before signature verification, payload serialization, or wire decode.
+    const forgedAccept = { ...rejectedReceipt, decision: 'accept' };
+    assert.throws(
+      () => exchangeReceiptPayloadV1(forgedAccept),
+      /unverified acceptance/
+    );
+    const wireRecord = decodeCanonicalCbor(
+      encodeKnowledgeExchangeReceiptV1(rejectedReceipt)
+    );
+    wireRecord.decision = 'accept';
+    assert.throws(
+      () => decodeKnowledgeExchangeReceiptV1(canonicalCbor(wireRecord)),
+      /unverified acceptance/
+    );
+    await assert.rejects(
+      () =>
+        verifyKnowledgeExchangeReceiptV1(offer, forgedAccept, {
+          now: 150,
+          expectedKeyringRoot: KEYRING_ROOT,
+          resolveKey: () => fx.recipientPublicKey,
+          verifySignature: () => true,
+        }),
+      /unverified acceptance/
+    );
+  }
+});
+
+test('KIP-0028 payload and root helpers verify derived IDs and require signed messages for roots', async () => {
+  const fx = await makeExchangeFixture();
+  const offerDraft = createKnowledgeExchangeOfferV1({
+    sender: 'agent-a',
+    recipient: 'agent-b',
+    artifactKind: 'knowledge-image',
+    sha256: fx.described.sha256,
+    stateRoot: fx.described.stateRoot,
+    sizeBytes: fx.described.sizeBytes,
+    algorithm: 'Ed25519',
+    keyId: 'agent-a-1',
+    keyringRoot: KEYRING_ROOT,
+    nonce: Uint8Array.from([51, 52, 53, 54]),
+    issuedAt: 100,
+    expiresAt: 300,
+  });
+
+  // Unsigned offer draft produces payload, but root requires a signature.
+  assert.ok(exchangeOfferPayloadV1(offerDraft).length > 0);
+  assert.throws(() => exchangeOfferRootV1(offerDraft), /must be signed/);
+
+  // Forged or mismatched offerId must be rejected before payload signing.
+  assert.throws(
+    () =>
+      exchangeOfferPayloadV1({
+        ...offerDraft,
+        offerId: `sha256-${'ff'.repeat(32)}`,
+      }),
+    /offer ID mismatch/
+  );
+  assert.throws(
+    () => exchangeOfferPayloadV1({ ...offerDraft, offerId: '' }),
+    /Malformed V5 exchange digest/
+  );
+
+  const signedOffer = await signKnowledgeExchangeOfferWithEd25519(
+    offerDraft,
+    fx.sender.privateKey,
+    webcrypto
+  );
+  assert.match(exchangeOfferRootV1(signedOffer), /^sha256-[0-9a-f]{64}$/);
+
+  const decisionDraft = createKnowledgeExchangeDecisionV1({
+    offer: signedOffer,
+    decision: 'accept',
+    algorithm: 'Ed25519',
+    keyId: 'agent-b-1',
+    keyringRoot: KEYRING_ROOT,
+    nonce: Uint8Array.from([55, 56, 57, 58]),
+    issuedAt: 120,
+    expiresAt: 300,
+  });
+  assert.ok(exchangeDecisionPayloadV1(decisionDraft).length > 0);
+  assert.throws(() => exchangeDecisionRootV1(decisionDraft), /must be signed/);
+  assert.throws(
+    () =>
+      exchangeDecisionPayloadV1({
+        ...decisionDraft,
+        decisionId: `sha256-${'ee'.repeat(32)}`,
+      }),
+    /decision ID mismatch/
+  );
+
+  const signedDecision = await signKnowledgeExchangeDecisionWithEd25519(
+    decisionDraft,
+    fx.recipient.privateKey,
+    webcrypto
+  );
+  assert.match(exchangeDecisionRootV1(signedDecision), /^sha256-[0-9a-f]{64}$/);
+
+  const receiptDraft = createKnowledgeExchangeReceiptV1({
+    offer: signedOffer,
+    role: 'recipient',
+    decision: 'accept',
+    verification: 'verified',
+    policy: 'receive',
+    algorithm: 'Ed25519',
+    keyId: 'agent-b-1',
+    keyringRoot: KEYRING_ROOT,
+    nonce: Uint8Array.from([59, 60, 61, 62]),
+    issuedAt: 130,
+    expiresAt: 300,
+  });
+  assert.ok(exchangeReceiptPayloadV1(receiptDraft).length > 0);
+  assert.throws(() => exchangeReceiptRootV1(receiptDraft), /must be signed/);
+  assert.throws(
+    () =>
+      exchangeReceiptPayloadV1({
+        ...receiptDraft,
+        receiptId: `sha256-${'dd'.repeat(32)}`,
+      }),
+    /receipt ID mismatch/
+  );
+
+  const signedReceipt = await signKnowledgeExchangeReceiptWithEd25519(
+    receiptDraft,
+    fx.recipient.privateKey,
+    webcrypto
+  );
+  assert.match(exchangeReceiptRootV1(signedReceipt), /^sha256-[0-9a-f]{64}$/);
+});
+
+test('KIP-0028 exchange validators reject non-string type-coerced fields, non-objects, -0 timestamps, and bad wire inputs', async () => {
+  const fx = await makeExchangeFixture();
+  const baseDraft = {
+    sender: 'agent-a',
+    recipient: 'agent-b',
+    artifactKind: 'knowledge-image',
+    sha256: fx.described.sha256,
+    stateRoot: fx.described.stateRoot,
+    sizeBytes: fx.described.sizeBytes,
+    algorithm: 'Ed25519',
+    keyId: 'agent-a-1',
+    keyringRoot: KEYRING_ROOT,
+    nonce: Uint8Array.from([63, 64, 65, 66]),
+    issuedAt: 100,
+    expiresAt: 300,
+  };
+
+  // Extra fields on the draft must not leak into the returned offer.
+  const created = createKnowledgeExchangeOfferV1({
+    ...baseDraft,
+    unexpected: 'ignored',
+  });
+  assert.equal(Object.hasOwn(created, 'unexpected'), false);
+
+  // Non-string values that RegExp.prototype.test() would coerce to strings must fail closed.
+  for (const [label, overrides, expected] of [
+    ['sender=number', { sender: 12345 }, /Malformed V5 exchange sender/],
+    ['recipient=boolean', { recipient: true }, /Malformed V5 exchange recipient/],
+    ['algorithm=number', { algorithm: 99 }, /Malformed V5 exchange algorithm/],
+    ['namespace=number', { namespace: 42 }, /Malformed V5 exchange namespace/],
+    ['keyId=number', { keyId: 7 }, /Malformed V5 exchange keyId/],
+    ['issuedAt=-0', { issuedAt: -0 }, /Invalid V5 exchange message window/],
+    ['issuedAt=-1', { issuedAt: -1 }, /Invalid V5 exchange message window/],
+  ]) {
+    assert.throws(
+      () => createKnowledgeExchangeOfferV1({ ...baseDraft, ...overrides }),
+      expected,
+      `expected rejection for ${label}`
+    );
+  }
+
+  // Non-string policy must also fail closed instead of coercing to "0".
+  const signedOffer = await signKnowledgeExchangeOfferWithEd25519(
+    created,
+    fx.sender.privateKey,
+    webcrypto
+  );
+  assert.throws(
+    () =>
+      createKnowledgeExchangeReceiptV1({
+        offer: signedOffer,
+        role: 'recipient',
+        decision: 'accept',
+        verification: 'verified',
+        policy: 0,
+        algorithm: 'Ed25519',
+        keyId: 'agent-b-1',
+        keyringRoot: KEYRING_ROOT,
+        nonce: Uint8Array.from([67, 68, 69, 70]),
+        issuedAt: 120,
+        expiresAt: 300,
+      }),
+    /Malformed V5 exchange policy/
+  );
+
+  // Null / non-object messages fail with clean validation errors instead of TypeError.
+  await assert.rejects(
+    () =>
+      verifyKnowledgeExchangeOfferV1(null, {
+        now: 150,
+        resolveKey: () => fx.senderPublicKey,
+        verifySignature: () => true,
+      }),
+    /Malformed V5 exchange offer/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeExchangeDecisionV1(signedOffer, null, {
+        now: 150,
+        resolveKey: () => fx.recipientPublicKey,
+        verifySignature: () => true,
+      }),
+    /Malformed V5 exchange decision/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeExchangeReceiptV1(signedOffer, null, {
+        now: 150,
+        resolveKey: () => fx.recipientPublicKey,
+        verifySignature: () => true,
+      }),
+    /Malformed V5 exchange receipt/
+  );
+
+  // Negative-zero `now` must fail closed during time validation.
+  const zeroOffer = await signKnowledgeExchangeOfferWithEd25519(
+    createKnowledgeExchangeOfferV1({
+      ...baseDraft,
+      issuedAt: 0,
+      expiresAt: 300,
+    }),
+    fx.sender.privateKey,
+    webcrypto
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeExchangeOfferV1(zeroOffer, {
+        now: -0,
+        expectedKeyringRoot: KEYRING_ROOT,
+        resolveKey: () => fx.senderPublicKey,
+        verifySignature: () => true,
+      }),
+    /validity window/
+  );
+
+  // Wire decoders reject non-buffer inputs instead of allocating empty/zeroed Uint8Arrays.
+  for (const badInput of [null, undefined, 16, 'not-bytes', {}]) {
+    assert.throws(
+      () => decodeKnowledgeExchangeOfferV1(badInput),
+      /Malformed V5 exchange wire bytes/
+    );
+    assert.throws(
+      () => decodeKnowledgeExchangeDecisionV1(badInput),
+      /Malformed V5 exchange wire bytes/
+    );
+    assert.throws(
+      () => decodeKnowledgeExchangeReceiptV1(badInput),
+      /Malformed V5 exchange wire bytes/
+    );
+  }
 });

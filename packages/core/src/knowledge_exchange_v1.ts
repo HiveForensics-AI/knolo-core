@@ -139,21 +139,38 @@ export function describeKnowledgeExchangeArtifactV1(imageBytes: Uint8Array): {
 export function createKnowledgeExchangeOfferV1(
   input: KnowledgeExchangeOfferDraftV1
 ): KnowledgeExchangeOfferV1 {
+  if (!isPlainRecord(input)) {
+    throw new Error('Malformed V5 exchange offer.');
+  }
   const offer: KnowledgeExchangeOfferV1 = {
-    ...input,
     version: 1,
     kind: 'exchange-offer',
     offerId: '',
+    sender: input.sender,
+    recipient: input.recipient,
+    artifactKind: input.artifactKind,
+    sha256: input.sha256,
+    stateRoot: input.stateRoot,
+    sizeBytes: input.sizeBytes,
+    ...(input.namespace === undefined ? {} : { namespace: input.namespace }),
+    algorithm: input.algorithm,
+    ...(input.keyId === undefined ? {} : { keyId: input.keyId }),
+    ...(input.keyringRoot === undefined
+      ? {}
+      : { keyringRoot: input.keyringRoot }),
+    nonce: input.nonce,
+    issuedAt: input.issuedAt,
+    expiresAt: input.expiresAt,
     signature: new Uint8Array(),
   };
-  validateOffer(offer, false);
+  validateOffer(offer, false, false);
   return { ...offer, offerId: expectedOfferId(offer) };
 }
 
 export function exchangeOfferPayloadV1(
   offer: KnowledgeExchangeOfferV1
 ): Uint8Array {
-  validateOffer(offer, false);
+  validateOffer(offer, false, true);
   return canonicalCbor({
     algorithm: offer.algorithm,
     artifactKind: offer.artifactKind,
@@ -175,6 +192,7 @@ export function exchangeOfferPayloadV1(
 }
 
 export function exchangeOfferRootV1(offer: KnowledgeExchangeOfferV1): Digest {
+  validateOffer(offer, true, true);
   return digestDomain(
     'exchange-offer',
     canonicalCbor({
@@ -194,7 +212,10 @@ export function createKnowledgeExchangeDecisionV1(input: {
   issuedAt: number;
   expiresAt: number;
 }): KnowledgeExchangeDecisionV1 {
-  validateOffer(input.offer, true);
+  if (!isPlainRecord(input)) {
+    throw new Error('Malformed V5 exchange decision.');
+  }
+  validateOffer(input.offer, true, true);
   const decision: KnowledgeExchangeDecisionV1 = {
     version: 1,
     kind: 'exchange-decision',
@@ -214,14 +235,14 @@ export function createKnowledgeExchangeDecisionV1(input: {
     expiresAt: input.expiresAt,
     signature: new Uint8Array(),
   };
-  validateDecision(decision, false);
+  validateDecision(decision, false, false);
   return { ...decision, decisionId: expectedDecisionId(decision) };
 }
 
 export function exchangeDecisionPayloadV1(
   decision: KnowledgeExchangeDecisionV1
 ): Uint8Array {
-  validateDecision(decision, false);
+  validateDecision(decision, false, true);
   return canonicalCbor({
     algorithm: decision.algorithm,
     decision: decision.decision,
@@ -243,6 +264,7 @@ export function exchangeDecisionPayloadV1(
 export function exchangeDecisionRootV1(
   decision: KnowledgeExchangeDecisionV1
 ): Digest {
+  validateDecision(decision, true, true);
   return digestDomain(
     'exchange-decision',
     canonicalCbor({
@@ -265,9 +287,17 @@ export function createKnowledgeExchangeReceiptV1(input: {
   issuedAt: number;
   expiresAt: number;
 }): KnowledgeExchangeReceiptV1 {
-  validateOffer(input.offer, true);
+  if (!isPlainRecord(input)) {
+    throw new Error('Malformed V5 exchange receipt.');
+  }
+  validateOffer(input.offer, true, true);
   if (input.verification === 'verified' && input.decision !== 'accept') {
     throw new Error('V5 exchange receipt cannot record a verified rejection.');
+  }
+  if (input.decision === 'accept' && input.verification !== 'verified') {
+    throw new Error(
+      'V5 exchange receipt cannot record an unverified acceptance.'
+    );
   }
   const receipt: KnowledgeExchangeReceiptV1 = {
     version: 1,
@@ -293,14 +323,14 @@ export function createKnowledgeExchangeReceiptV1(input: {
     expiresAt: input.expiresAt,
     signature: new Uint8Array(),
   };
-  validateReceipt(receipt, false);
+  validateReceipt(receipt, false, false);
   return { ...receipt, receiptId: expectedReceiptId(receipt) };
 }
 
 export function exchangeReceiptPayloadV1(
   receipt: KnowledgeExchangeReceiptV1
 ): Uint8Array {
-  validateReceipt(receipt, false);
+  validateReceipt(receipt, false, true);
   return canonicalCbor({
     algorithm: receipt.algorithm,
     decision: receipt.decision,
@@ -327,6 +357,7 @@ export function exchangeReceiptPayloadV1(
 export function exchangeReceiptRootV1(
   receipt: KnowledgeExchangeReceiptV1
 ): Digest {
+  validateReceipt(receipt, true, true);
   return digestDomain(
     'exchange-receipt',
     canonicalCbor({
@@ -767,9 +798,11 @@ function expectedReceiptId(receipt: KnowledgeExchangeReceiptV1): Digest {
 
 function validateOffer(
   offer: KnowledgeExchangeOfferV1,
-  requireSignature: boolean
+  requireSignature: boolean,
+  requireId: boolean = requireSignature
 ): void {
   if (
+    !isPlainRecord(offer) ||
     offer.version !== 1 ||
     offer.kind !== 'exchange-offer' ||
     offer.artifactKind !== 'knowledge-image'
@@ -778,54 +811,86 @@ function validateOffer(
   }
   asPrincipalValue(offer.sender, 'sender');
   asPrincipalValue(offer.recipient, 'recipient');
-  if (!SHA256_HEX.test(offer.sha256))
+  if (typeof offer.sha256 !== 'string' || !SHA256_HEX.test(offer.sha256))
     throw new Error('Malformed V5 exchange sha256.');
-  digestBytes(offer.stateRoot);
+  asDigestValue(offer.stateRoot);
   asSizeValue(offer.sizeBytes);
-  if (offer.namespace !== undefined && !NAMESPACE.test(offer.namespace))
+  if (
+    offer.namespace !== undefined &&
+    (typeof offer.namespace !== 'string' || !NAMESPACE.test(offer.namespace))
+  ) {
     throw new Error('Malformed V5 exchange namespace.');
+  }
   asAlgorithmValue(offer.algorithm);
-  if (offer.keyId !== undefined && !KEY_ID.test(offer.keyId))
+  if (
+    offer.keyId !== undefined &&
+    (typeof offer.keyId !== 'string' || !KEY_ID.test(offer.keyId))
+  ) {
     throw new Error('Malformed V5 exchange keyId.');
-  if (offer.keyringRoot !== undefined) digestBytes(offer.keyringRoot);
+  }
+  if (offer.keyringRoot !== undefined) asDigestValue(offer.keyringRoot);
   asNonceValue(offer.nonce);
   validateWindow(offer.issuedAt, offer.expiresAt);
+  if (requireId) {
+    asDigestValue(offer.offerId);
+    if (offer.offerId !== expectedOfferId(offer)) {
+      throw new Error('V5 exchange offer ID mismatch.');
+    }
+  }
   if (!requireSignature) return;
   asSignatureValue(offer.signature);
-  if (offer.offerId !== expectedOfferId(offer))
-    throw new Error('V5 exchange offer ID mismatch.');
 }
 
 function validateDecision(
   decision: KnowledgeExchangeDecisionV1,
-  requireSignature: boolean
+  requireSignature: boolean,
+  requireId: boolean = requireSignature
 ): void {
-  if (decision.version !== 1 || decision.kind !== 'exchange-decision')
+  if (
+    !isPlainRecord(decision) ||
+    decision.version !== 1 ||
+    decision.kind !== 'exchange-decision'
+  ) {
     throw new Error('Malformed V5 exchange decision.');
+  }
   if (decision.decision !== 'accept' && decision.decision !== 'reject')
     throw new Error('Malformed V5 exchange decision.');
-  digestBytes(decision.offerId);
-  digestBytes(decision.offerRoot);
+  asDigestValue(decision.offerId);
+  asDigestValue(decision.offerRoot);
   asPrincipalValue(decision.sender, 'sender');
   asPrincipalValue(decision.recipient, 'recipient');
   asAlgorithmValue(decision.algorithm);
-  if (decision.keyId !== undefined && !KEY_ID.test(decision.keyId))
+  if (
+    decision.keyId !== undefined &&
+    (typeof decision.keyId !== 'string' || !KEY_ID.test(decision.keyId))
+  ) {
     throw new Error('Malformed V5 exchange keyId.');
-  if (decision.keyringRoot !== undefined) digestBytes(decision.keyringRoot);
+  }
+  if (decision.keyringRoot !== undefined) asDigestValue(decision.keyringRoot);
   asNonceValue(decision.nonce);
   validateWindow(decision.issuedAt, decision.expiresAt);
+  if (requireId) {
+    asDigestValue(decision.decisionId);
+    if (decision.decisionId !== expectedDecisionId(decision)) {
+      throw new Error('V5 exchange decision ID mismatch.');
+    }
+  }
   if (!requireSignature) return;
   asSignatureValue(decision.signature);
-  if (decision.decisionId !== expectedDecisionId(decision))
-    throw new Error('V5 exchange decision ID mismatch.');
 }
 
 function validateReceipt(
   receipt: KnowledgeExchangeReceiptV1,
-  requireSignature: boolean
+  requireSignature: boolean,
+  requireId: boolean = requireSignature
 ): void {
-  if (receipt.version !== 1 || receipt.kind !== 'exchange-receipt')
+  if (
+    !isPlainRecord(receipt) ||
+    receipt.version !== 1 ||
+    receipt.kind !== 'exchange-receipt'
+  ) {
     throw new Error('Malformed V5 exchange receipt.');
+  }
   if (receipt.role !== 'sender' && receipt.role !== 'recipient')
     throw new Error('Malformed V5 exchange receipt.');
   if (receipt.decision !== 'accept' && receipt.decision !== 'reject')
@@ -838,31 +903,44 @@ function validateReceipt(
   if (receipt.verification === 'verified' && receipt.decision !== 'accept') {
     throw new Error('V5 exchange receipt cannot record a verified rejection.');
   }
-  digestBytes(receipt.offerId);
-  if (!SHA256_HEX.test(receipt.sha256))
+  if (receipt.decision === 'accept' && receipt.verification !== 'verified') {
+    throw new Error(
+      'V5 exchange receipt cannot record an unverified acceptance.'
+    );
+  }
+  asDigestValue(receipt.offerId);
+  if (typeof receipt.sha256 !== 'string' || !SHA256_HEX.test(receipt.sha256))
     throw new Error('Malformed V5 exchange sha256.');
-  digestBytes(receipt.stateRoot);
+  asDigestValue(receipt.stateRoot);
   asSizeValue(receipt.sizeBytes);
   asPrincipalValue(receipt.sender, 'sender');
   asPrincipalValue(receipt.recipient, 'recipient');
   asPolicyValue(receipt.policy);
   asAlgorithmValue(receipt.algorithm);
-  if (receipt.keyId !== undefined && !KEY_ID.test(receipt.keyId))
+  if (
+    receipt.keyId !== undefined &&
+    (typeof receipt.keyId !== 'string' || !KEY_ID.test(receipt.keyId))
+  ) {
     throw new Error('Malformed V5 exchange keyId.');
-  if (receipt.keyringRoot !== undefined) digestBytes(receipt.keyringRoot);
+  }
+  if (receipt.keyringRoot !== undefined) asDigestValue(receipt.keyringRoot);
   asNonceValue(receipt.nonce);
   validateWindow(receipt.issuedAt, receipt.expiresAt);
+  if (requireId) {
+    asDigestValue(receipt.receiptId);
+    if (receipt.receiptId !== expectedReceiptId(receipt)) {
+      throw new Error('V5 exchange receipt ID mismatch.');
+    }
+  }
   if (!requireSignature) return;
   asSignatureValue(receipt.signature);
-  if (receipt.receiptId !== expectedReceiptId(receipt))
-    throw new Error('V5 exchange receipt ID mismatch.');
 }
 
 function prepareOffer(
   offer: KnowledgeExchangeOfferV1,
   options: KnowledgeExchangeVerificationOptionsV1
 ): PreparedExchange {
-  validateOffer(offer, true);
+  validateOffer(offer, true, true);
   validateMessageTime(offer.issuedAt, offer.expiresAt, options.now);
   if (
     options.expectedRecipient !== undefined &&
@@ -879,8 +957,8 @@ function prepareDecision(
   decision: KnowledgeExchangeDecisionV1,
   options: KnowledgeExchangeVerificationOptionsV1
 ): PreparedExchange {
-  validateOffer(offer, true);
-  validateDecision(decision, true);
+  validateOffer(offer, true, true);
+  validateDecision(decision, true, true);
   if (
     decision.offerId !== offer.offerId ||
     decision.sender !== offer.sender ||
@@ -888,6 +966,12 @@ function prepareDecision(
     decision.offerRoot !== exchangeOfferRootV1(offer)
   ) {
     throw new Error('V5 exchange decision offer binding mismatch.');
+  }
+  if (
+    options.expectedRecipient !== undefined &&
+    decision.recipient !== options.expectedRecipient
+  ) {
+    throw new Error('V5 exchange recipient mismatch.');
   }
   validateMessageTime(decision.issuedAt, decision.expiresAt, options.now);
   assertKeyring(decision.keyringRoot, options.expectedKeyringRoot, 'decision');
@@ -899,8 +983,8 @@ function prepareReceipt(
   receipt: KnowledgeExchangeReceiptV1,
   options: KnowledgeExchangeVerificationOptionsV1
 ): PreparedExchange {
-  validateOffer(offer, true);
-  validateReceipt(receipt, true);
+  validateOffer(offer, true, true);
+  validateReceipt(receipt, true, true);
   if (
     receipt.offerId !== offer.offerId ||
     receipt.sender !== offer.sender ||
@@ -910,6 +994,12 @@ function prepareReceipt(
     receipt.sizeBytes !== offer.sizeBytes
   ) {
     throw new Error('V5 exchange receipt offer binding mismatch.');
+  }
+  if (
+    options.expectedRecipient !== undefined &&
+    receipt.recipient !== options.expectedRecipient
+  ) {
+    throw new Error('V5 exchange recipient mismatch.');
   }
   validateMessageTime(receipt.issuedAt, receipt.expiresAt, options.now);
   assertKeyring(receipt.keyringRoot, options.expectedKeyringRoot, 'receipt');
@@ -949,11 +1039,19 @@ function assertKeyring(
   }
 }
 
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
 function validateWindow(issuedAt: number, expiresAt: number): void {
   if (
-    !Number.isSafeInteger(issuedAt) ||
-    !Number.isSafeInteger(expiresAt) ||
-    issuedAt < 0 ||
+    !isNonNegativeSafeInt(issuedAt) ||
+    !isNonNegativeSafeInt(expiresAt) ||
     issuedAt >= expiresAt
   ) {
     throw new Error('Invalid V5 exchange message window.');
@@ -965,7 +1063,7 @@ function validateMessageTime(
   expiresAt: number,
   now: number
 ): void {
-  if (!Number.isSafeInteger(now) || issuedAt > now || now >= expiresAt) {
+  if (!isNonNegativeSafeInt(now) || issuedAt > now || now >= expiresAt) {
     throw new Error('V5 exchange message is outside its validity window.');
   }
 }
@@ -979,23 +1077,40 @@ function boundedEncode(value: CborValue): Uint8Array {
 }
 
 function decodeBounded(input: ArrayBufferLike | Uint8Array): CborValue {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const bytes =
+    input instanceof Uint8Array
+      ? input
+      : input instanceof ArrayBuffer ||
+          (typeof SharedArrayBuffer !== 'undefined' &&
+            input instanceof SharedArrayBuffer)
+        ? new Uint8Array(input)
+        : (() => {
+            throw new Error('Malformed V5 exchange wire bytes.');
+          })();
   if (bytes.length > KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1) {
     throw new Error('V5 exchange wire message exceeds the size limit.');
   }
   return decodeCanonicalCbor(bytes);
 }
 
-function asRecord(value: CborValue | undefined): Record<string, CborValue> {
+function isPlainRecord(value: unknown): value is Record<string, CborValue> {
   if (
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
     value instanceof Uint8Array
   ) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function asRecord(value: CborValue | undefined): Record<string, CborValue> {
+  if (!isPlainRecord(value)) {
     throw new Error('Malformed V5 exchange wire map.');
   }
-  return value as Record<string, CborValue>;
+  return value;
 }
 
 function assertKeys(
@@ -1043,7 +1158,11 @@ function asVersion(value: CborValue | undefined): 1 {
 
 function asSafeNumber(value: CborValue | undefined): number {
   const number = typeof value === 'bigint' ? Number(value) : value;
-  if (typeof number !== 'number' || !Number.isSafeInteger(number)) {
+  if (
+    typeof number !== 'number' ||
+    !Number.isSafeInteger(number) ||
+    Object.is(number, -0)
+  ) {
     throw new Error('Malformed V5 exchange wire integer.');
   }
   return number;
@@ -1055,8 +1174,8 @@ function asPrincipal(value: CborValue | undefined, label: string): string {
   return text;
 }
 
-function asPrincipalValue(value: string, label: string): void {
-  if (!PRINCIPAL.test(value))
+function asPrincipalValue(value: unknown, label: string): void {
+  if (typeof value !== 'string' || !PRINCIPAL.test(value))
     throw new Error(`Malformed V5 exchange ${label}.`);
 }
 
@@ -1072,6 +1191,13 @@ function asDigest(value: CborValue | undefined): Digest {
   return text;
 }
 
+function asDigestValue(value: unknown): void {
+  if (typeof value !== 'string' || !value) {
+    throw new Error('Malformed V5 exchange digest.');
+  }
+  digestBytes(value);
+}
+
 function asSize(value: CborValue | undefined): number {
   const number = asSafeNumber(value);
   asSizeValue(number);
@@ -1079,7 +1205,7 @@ function asSize(value: CborValue | undefined): number {
 }
 
 function asSizeValue(value: number): void {
-  if (!Number.isSafeInteger(value) || value < 1) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
     throw new Error('Malformed V5 exchange size.');
   }
 }
@@ -1090,8 +1216,8 @@ function asAlgorithm(value: CborValue | undefined): string {
   return text;
 }
 
-function asAlgorithmValue(value: string): void {
-  if (!ALGORITHM.test(value))
+function asAlgorithmValue(value: unknown): void {
+  if (typeof value !== 'string' || !ALGORITHM.test(value))
     throw new Error('Malformed V5 exchange algorithm.');
 }
 
@@ -1155,8 +1281,9 @@ function asPolicy(value: CborValue | undefined): string {
   return text;
 }
 
-function asPolicyValue(value: string): void {
-  if (!POLICY.test(value)) throw new Error('Malformed V5 exchange policy.');
+function asPolicyValue(value: unknown): void {
+  if (typeof value !== 'string' || !POLICY.test(value))
+    throw new Error('Malformed V5 exchange policy.');
 }
 
 function asOptionalLabel(
