@@ -12,8 +12,17 @@ export function evaluateReceivePolicy(
     return { ok: false, code: 'policy-denied' };
   if (!policy.kinds.includes(offer.artifactKind))
     return { ok: false, code: 'policy-denied' };
-  if (offer.sizeBytes > policy.maxBytes)
+  if (
+    typeof offer.sizeBytes !== 'number' ||
+    !Number.isSafeInteger(offer.sizeBytes) ||
+    offer.sizeBytes < 0 ||
+    typeof policy.maxBytes !== 'number' ||
+    !Number.isSafeInteger(policy.maxBytes) ||
+    policy.maxBytes < 1 ||
+    offer.sizeBytes > policy.maxBytes
+  ) {
     return { ok: false, code: 'policy-denied' };
+  }
   if (
     policy.namespaces.length > 0 &&
     (offer.namespace === undefined ||

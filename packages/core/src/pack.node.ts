@@ -11,9 +11,10 @@ export async function mountPack(opts: MountOptions): Promise<Pack> {
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
-    if (isLikelyLocalPath(src)) {
+    const isFileURL = /^file:\//i.test(src);
+    if (isFileURL || isLikelyLocalPath(src)) {
       const { readFile } = await import('node:fs/promises');
-      const filePath = src.startsWith('file://') ? fileURLToPath(src) : src;
+      const filePath = isFileURL ? fileURLToPath(src) : src;
       const data = await readFile(filePath);
       return data.buffer.slice(
         data.byteOffset,
@@ -27,7 +28,6 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
 }
 
 function isLikelyLocalPath(value: string): boolean {
-  if (value.startsWith('file://')) return true;
   if (
     value.startsWith('./') ||
     value.startsWith('../') ||

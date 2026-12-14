@@ -15,7 +15,27 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
-const jsonObject = z.record(z.string(), z.unknown());
+// Zod's z.record() silently skips own "__proto__" keys when building its output
+// object, which would hide tampered fields from KITE validation and hashing.
+const jsonObject = z.preprocess(
+  (value, context) => {
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      Object.prototype.hasOwnProperty.call(value, '__proto__')
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message:
+          'KITE JSON objects must not contain an own __proto__ property.',
+      });
+      return z.NEVER;
+    }
+    return value;
+  },
+  z.record(z.string(), z.unknown())
+);
 
 function omitted(value: unknown): value is null | undefined {
   return value === undefined || value === null;

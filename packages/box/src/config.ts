@@ -69,7 +69,9 @@ export async function loadBoxConfig(
   if (!configPath) return base;
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(configPath, 'utf8'));
+    parsed = JSON.parse(
+      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
+    );
   } catch {
     throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
   }

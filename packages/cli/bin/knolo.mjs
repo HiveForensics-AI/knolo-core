@@ -475,6 +475,7 @@ Examples:
     query: `Usage: knolo icp query <question> --canister <name-or-id> [--k <number>]
 
 Query the canister's search method directly over dfx.
+--k accepts a decimal integer from 1 to 4294967295 (default: 5).
 
 Examples:
   knolo icp query "alpha beta" --canister knolo_knowledge
@@ -697,12 +698,14 @@ function parseFlagArgs(args, { booleanFlags = [] } = {}) {
   return { positional, flags };
 }
 
-function parsePositiveInteger(value, flagName) {
-  const parsed = Number.parseInt(String(value), 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw createError(`${flagName} must be a positive integer.`);
+function parseIcpTopK(value) {
+  const text = value.trim();
+  const topK = Number(text);
+  // The canister's search method takes a Candid nat32.
+  if (!/^\+?\d+$/.test(text) || topK < 1 || topK > 0xffffffff) {
+    throw createError('--k must be a positive integer from 1 to 4294967295.');
   }
-  return parsed;
+  return topK;
 }
 
 function renderDidNat8Vec(bytes) {
@@ -980,7 +983,7 @@ async function cmdIcpQuery(args) {
     );
   }
 
-  const topK = flags.k === undefined ? 5 : parsePositiveInteger(flags.k, '--k');
+  const topK = flags.k === undefined ? 5 : parseIcpTopK(flags.k);
   const didArgs = `(${JSON.stringify(question)}, ${topK} : nat32)\n`;
 
   withArgumentFile('knolo-icp-query-', didArgs, (argumentFile) =>
@@ -1079,10 +1082,12 @@ function parseQueryArgs(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json') opts.json = true;
-    else if (arg === '--pack') opts.pack = args[++i];
-    else if (arg === '--k') opts.k = args[++i];
-    else if (arg === '--receipt') opts.receipt = args[++i];
-    else if (arg.startsWith('--'))
+    else if (arg === '--pack' || arg === '--k' || arg === '--receipt') {
+      const value = args[++i];
+      if (!value || value.startsWith('--'))
+        throw createError(`Missing value for ${arg}`);
+      opts[arg.slice(2)] = value;
+    } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for query: ${arg}`);
     else positional.push(arg);
   }
@@ -1549,15 +1554,19 @@ function cmdV5Diff(core, args) {
   console.log(JSON.stringify(report, null, 2));
 }
 
-function parseV5Args(args) {
+function parseV5Args(args, subcommand) {
   const positional = [];
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--attach-index') flags.attachIndex = true;
     else if (arg === '--json') flags.json = true;
-    else if (arg === '--receipt') flags.receipt = args[++i];
+    else if (subcommand === 'compress' && arg === '--index')
+      throw createError(
+        'v5 compress does not take --index. Use --attach-index to attach a query index.'
+      );
     else if (
+      arg === '--receipt' ||
       arg === '--image' ||
       arg === '--index' ||
       arg === '--history' ||
@@ -1565,9 +1574,12 @@ function parseV5Args(args) {
       arg === '--replay' ||
       arg === '--out' ||
       arg === '--mode'
-    )
-      flags[arg.slice(2)] = args[++i];
-    else if (arg.startsWith('--'))
+    ) {
+      const value = args[++i];
+      if (!value || value.startsWith('--'))
+        throw createError(`Missing value for ${arg}`);
+      flags[arg.slice(2)] = value;
+    } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for v5: ${arg}`);
     else positional.push(arg);
   }
@@ -1588,7 +1600,8 @@ async function cmdV5(core, args) {
   if (!subcommands.includes(subcommand))
     throw createError(`Unknown V5 command: ${subcommand}`);
   const { positional, flags } = parseV5Args(
-    args.slice(subcommands.includes(args[0]) ? 1 : 0)
+    args.slice(subcommands.includes(args[0]) ? 1 : 0),
+    subcommand
   );
   if (subcommand === 'query') {
     const imagePath = path.resolve(

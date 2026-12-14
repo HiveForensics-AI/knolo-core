@@ -96,6 +96,16 @@ async function addMount(args, options) {
   const identity = mountIdentity(loaded.value, flags.agent);
   const id = flags.id ?? resolved.id;
   assertId(id, 'mount id');
+  // Every sha256: reference defaults to the id "pack". Without this check a
+  // second digest mount would silently take the place of the first one.
+  if (loaded.existed && !flags.id && DIGEST_PATTERN.test(ref)) {
+    const current = mountsOf(loaded.value).find((item) => item.id === id);
+    if (current && current.sha256 !== sha256) {
+      throw new Error(
+        `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
+      );
+    }
+  }
   const mount = {
     id,
     path: resolved.filePath,

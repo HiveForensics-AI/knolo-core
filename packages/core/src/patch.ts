@@ -41,9 +41,18 @@ export function makeContextPatch(
 function firstSentence(text: string): string {
   const m = text.match(/^(.{10,200}?[.!?])\s/);
   if (m) return m[1];
-  return text.slice(0, 160);
+  return prefix(text, 160);
 }
 
 function truncate(text: string, maxChars: number): string {
-  return text.length > maxChars ? text.slice(0, maxChars) + '…' : text;
+  return text.length > maxChars ? prefix(text, maxChars) + '…' : text;
+}
+
+// Keep the UTF-16 budget, backing up only if the cut splits a surrogate pair.
+function prefix(text: string, end: number): string {
+  if (text.length <= end) return text;
+  const before = text.charCodeAt(end - 1);
+  const after = text.charCodeAt(end);
+  const splitsPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+  return text.slice(0, splitsPair ? end - 1 : end);
 }

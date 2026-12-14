@@ -14,10 +14,243 @@ import {
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
+
+for (const phase of ['open', 'write']) {
+  test(`artifact ${phase} failure rejects and cancels a stalled input`, () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), 'knolo-artifact-output-'));
+    const script = `
+      import fs from 'node:fs';
+      import { Writable } from 'node:stream';
+      import { syncBuiltinESMExports } from 'node:module';
+      const [tempDir, moduleUrl, phase] = process.argv.slice(1);
+      const failure = Object.assign(new Error('synthetic disk failure'), { code: 'ENOSPC' });
+      const nativeCreate = fs.createWriteStream;
+      fs.createWriteStream = (target, options) => {
+        if (phase === 'write') {
+          const output = nativeCreate(target, options);
+          const nativeWrite = output._write;
+          output._write = function(chunk, encoding, done) {
+            nativeWrite.call(this, chunk, encoding, error => {
+              setImmediate(() => done(error || failure));
+            });
+          };
+          return output;
+        }
+        const output = new Writable({
+          write(chunk, encoding, done) { setImmediate(() => done(failure)); }
+        });
+        if (phase === 'open') queueMicrotask(() => output.destroy(failure));
+        return output;
+      };
+      syncBuiltinESMExports();
+      const { downloadBlobToTemp } = await import(moduleUrl);
+      let cancelled = false;
+      const body = new ReadableStream({
+        start(controller) {
+          if (phase === 'write') controller.enqueue(new Uint8Array([42]));
+        },
+        cancel() { cancelled = true; }
+      });
+      try {
+        await downloadBlobToTemp('https://artifact.invalid/pack', {
+          tempDir, fetchImpl: async () => new Response(body)
+        });
+        process.exitCode = 2;
+      } catch (error) {
+        console.log(JSON.stringify({ code: error.code, cancelled }));
+      }
+    `;
+    try {
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          script,
+          tempDir,
+          pathToFileURL(path.resolve('bin/registry/artifacts.mjs')).href,
+          phase,
+        ],
+        { encoding: 'utf8', timeout: 5000 }
+      );
+      assert.equal(result.error, undefined);
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout), {
+        code: 'ENOSPC',
+        cancelled: true,
+      });
+      assert.deepEqual(readdirSync(tempDir), []);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+for (const phase of ['length-mismatch', 'oversize-header', 'mkdir-failure']) {
+  test(`artifact ${phase} cancels an unconsumed response`, async () => {
+    const { downloadBlobToTemp, MAX_ARTIFACT_BYTES } = await import(
+      '../bin/registry/artifacts.mjs'
+    );
+    const tempDir = mkdtempSync(path.join(tmpdir(), 'knolo-artifact-preflight-'));
+    const blocker = path.join(tempDir, 'existing-file');
+    writeFileSync(blocker, 'keep');
+    let cancelled = false;
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([42]));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const response = new Response(body, {
+      headers: {
+        'content-length':
+          phase === 'oversize-header' ? String(MAX_ARTIFACT_BYTES + 1) : '2',
+      },
+    });
+    try {
+      await assert.rejects(
+        downloadBlobToTemp('https://artifact.invalid/pack', {
+          tempDir: phase === 'mkdir-failure' ? blocker : tempDir,
+          expectedSize: phase === 'length-mismatch' ? 1 : 0,
+          fetchImpl: async () => response,
+        }),
+        phase === 'mkdir-failure'
+          ? { code: 'EEXIST' }
+          : phase === 'length-mismatch'
+            ? /Content-Length 2 does not match manifest sizeBytes 1/
+            : /250 MB limit/
+      );
+      assert.equal(cancelled, true);
+      assert.equal(readFileSync(blocker, 'utf8'), 'keep');
+      assert.deepEqual(readdirSync(tempDir), ['existing-file']);
+    } finally {
+      if (!body.locked) await body.cancel();
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
+for (const cancellation of ['pending', 'rejecting']) {
+  test(`artifact pre-stream error survives ${cancellation} cancellation`, async () => {
+    const { downloadBlobToTemp } = await import('../bin/registry/artifacts.mjs');
+    let cancelled = false;
+    const body = new ReadableStream({
+      cancel() {
+        cancelled = true;
+        return cancellation === 'pending'
+          ? new Promise(() => {})
+          : Promise.reject(new Error('cancellation failed'));
+      },
+    });
+    let failure;
+    const operation = downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir: tmpdir(),
+      expectedSize: 1,
+      fetchImpl: async () =>
+        new Response(body, { headers: { 'content-length': '2' } }),
+    }).catch(error => {
+      failure = error;
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(cancelled, true);
+    assert.match(
+      failure?.message ?? 'download has not rejected',
+      /Content-Length 2 does not match manifest sizeBytes 1/
+    );
+    await operation;
+  });
+}
+
+for (const phase of [
+  'no-body-progress',
+  'partial-diagnostic',
+  'long-diagnostic',
+]) {
+  test(`artifact error response ${phase} reports HTTP status without waiting for EOF`, async () => {
+    const { downloadBlobToTemp } =
+      await import('../bin/registry/artifacts.mjs');
+    const tempDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-artifact-http-error-')
+    );
+    let controller;
+    let cancelled = false;
+    const body = new ReadableStream({
+      start(value) {
+        controller = value;
+        if (phase !== 'no-body-progress') {
+          value.enqueue(
+            new TextEncoder().encode(
+              phase === 'long-diagnostic'
+                ? 'retry later '.repeat(800)
+                : 'retry\n later'
+            )
+          );
+        }
+      },
+      cancel() {
+        cancelled = true;
+        // Cancellation itself must not delay the known HTTP failure.
+        if (phase === 'partial-diagnostic') return new Promise(() => {});
+        if (phase === 'long-diagnostic')
+          return Promise.reject(new Error('cancel failed'));
+      },
+    });
+    const operation = downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir,
+      fetchImpl: async () => new Response(body, { status: 503 }),
+    }).then(
+      () => ({ resolved: true }),
+      (error) => ({ error })
+    );
+    let timer;
+    try {
+      const result = await Promise.race([
+        operation,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve({ timedOut: true }), 2500);
+        }),
+      ]);
+      assert.equal(
+        result.timedOut,
+        undefined,
+        'HTTP failure waited for an unfinished error body'
+      );
+      assert.match(
+        result.error?.message ?? 'no failure',
+        /Artifact download failed with HTTP 503/
+      );
+      if (phase !== 'no-body-progress')
+        assert.match(result.error.message, /retry later/);
+      assert.ok(result.error.message.length <= 285, 'diagnostic remains short');
+      assert.equal(cancelled, true);
+      assert.deepEqual(readdirSync(tempDir), []);
+    } finally {
+      clearTimeout(timer);
+      try {
+        controller.close();
+      } catch {}
+      await operation;
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('artifact error response keeps a completed short diagnostic', async () => {
+  const { downloadBlobToTemp } = await import('../bin/registry/artifacts.mjs');
+  await assert.rejects(
+    downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir: tmpdir(),
+      fetchImpl: async () => new Response('retry\n later', { status: 503 }),
+    }),
+    /Artifact download failed with HTTP 503: retry later/
+  );
+});
+
 const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );
@@ -98,7 +331,11 @@ function npmPack(workdir, destination) {
       },
     }
   ).stdout;
-  const [result] = JSON.parse(out);
+  // npm 12 keys pack results by package name; earlier releases emit an array.
+  const parsed = JSON.parse(out);
+  const results = Array.isArray(parsed) ? parsed : Object.values(parsed);
+  assert.equal(results.length, 1, 'expected exactly one packed package');
+  const [result] = results;
   return path.join(destination, result.filename);
 }
 
@@ -2746,6 +2983,27 @@ for (const version of ['v4', 'v5']) {
   });
 }
 
+test('query rejects missing flag values before using the default pack', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-flags-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  runCli(['build'], cwd);
+
+  for (const flag of ['--pack', '--k', '--receipt']) {
+    for (const tail of [[], [''], ['--json']]) {
+      const result = spawnSync(
+        process.execPath,
+        [cliPath, 'query', 'hello', flag, ...tail],
+        { cwd, encoding: 'utf8' }
+      );
+      assert.equal(result.status, 1, flag);
+      assert.equal(result.stderr.trim(), `knolo: Missing value for ${flag}`);
+      assert.equal(result.stdout, '');
+    }
+  }
+  assert.equal(existsSync(path.join(cwd, '--json')), false);
+});
+
 test('query returns hit from sample doc', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-query-'));
   runCli(['init'], cwd);
@@ -2847,6 +3105,53 @@ test('icp upload shells out through dfx with an argument file', { skip: dfxShimS
   assert.match(args, /canister\ncall\nknolo_knowledge\nset_pack/);
   assert.match(didArgs, /\(vec \{ 1; 2; 3; 255 \}, "sample-pack"\)/);
 });
+
+test('icp query rejects invalid --k before invoking dfx', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-k-invalid-'));
+  const args = ['icp', 'query', 'alpha', '--canister', 'knolo_knowledge', '--k'];
+  const env = { DFX_BIN: path.join(cwd, 'unexpected-dfx') };
+  try {
+    assert.throws(() => runCli(args, cwd, env), /Missing value for --k/);
+    for (const value of ['2.5', '7hits', '1e2', '4294967296', '0', '-1']) {
+      assert.throws(
+        () => runCli([...args, value], cwd, env),
+        /--k must be a positive integer.*4294967295/,
+        `unexpected error for --k ${value}`
+      );
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test(
+  'icp query preserves the default and both positive nat32 boundaries',
+  { skip: dfxShimSkip },
+  () => {
+    const harness = createFakeDfxHarness('knolo-cli-icp-k-valid-');
+    const cwd = path.dirname(harness.argsFile);
+    try {
+      for (const [flags, expected] of [
+        [[], 5],
+        [['--k', '1'], 1],
+        [['--k', ' +007 '], 7],
+        [['--k', '4294967295'], 4294967295],
+      ]) {
+        runCli(
+          ['icp', 'query', 'alpha', '--canister', 'knolo_knowledge', ...flags],
+          cwd,
+          harness.env
+        );
+        assert.equal(
+          readFileSync(harness.didFile, 'utf8').trim(),
+          `("alpha", ${expected} : nat32)`
+        );
+      }
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+);
 
 test('icp query shells out through dfx query with top-k', { skip: dfxShimSkip }, () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-query-'));
@@ -3066,6 +3371,60 @@ test('semantic:inspect and semantic:validate show usage without --sidecar', () =
         /Usage: knolo semantic:(inspect|validate) .*--sidecar <path>/.test(
           error.message
         ) && !/paths\[1\]/.test(error.message)
+    );
+  }
+});
+
+test('knolo v5 rejects missing flag values instead of swallowing the next flag', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-flags-'));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('alpha billing policy'),
+        meta: { source: 'policy.md' },
+      },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'input.v5'), image.bytes);
+
+  assert.throws(
+    () => runCli(['v5', 'compress', './input.v5', '--out', '--attach-index'], cwd),
+    /Missing value for --out/
+  );
+  assert.equal(existsSync(path.join(cwd, '--attach-index')), false);
+
+  assert.throws(
+    () =>
+      runCli(['v5', 'compress', './input.v5', '--out', './out.v5', '--mode'], cwd),
+    /Missing value for --mode/
+  );
+  assert.equal(existsSync(path.join(cwd, 'out.v5')), false);
+
+  assert.throws(
+    () =>
+      runCli(
+        [
+          'v5',
+          'query',
+          './input.v5',
+          'FROM chunk SEARCH "billing" LIMIT 5',
+          '--receipt',
+          '--json',
+        ],
+        cwd
+      ),
+    /Missing value for --receipt/
+  );
+  assert.equal(existsSync(path.join(cwd, '--json')), false);
+
+  for (const flag of ['--image', '--index', '--history', '--run', '--replay']) {
+    assert.throws(
+      () => runCli(['v5', 'info', './input.v5', flag], cwd),
+      new RegExp(`Missing value for ${flag}`)
     );
   }
 });

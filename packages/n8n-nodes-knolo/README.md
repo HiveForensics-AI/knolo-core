@@ -1,7 +1,7 @@
 # n8n-nodes-knolo
 
 `n8n-nodes-knolo` is an n8n community node for read-only Knolo search, get,
-verify, status, KAR, and Cortex. `n8n-nodes-knolo@0.1.1` is on npm and
+verify, status, KAR, and Cortex. `n8n-nodes-knolo@0.1.2` is on npm and
 includes status, KAR, and Cortex. `n8n-nodes-knolo@0.1.0` is search, get,
 and verify. It depends on `@knolo/core` `^6.2.1` and
 `@knolo/tools` `^0.2.1`. The license is Apache-2.0.
