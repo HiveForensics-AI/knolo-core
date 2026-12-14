@@ -49,6 +49,9 @@ export type MemoryProvenanceV1 = {
 export function createMemoryId(
   input: Pick<MemoryEngramV1, 'kind' | 'text' | 'ts' | 'actor'>
 ): string {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Memory id input must be an object.');
+  }
   const payload = [
     normalizeMemoryKind(input.kind),
     normalizeMemoryTextForId(input.text),
@@ -62,6 +65,12 @@ export function normalizeMemoryInput(
   input: MemoryInputV1,
   provenance: MemoryProvenanceV1 = {}
 ): MemoryEngramV1 {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Memory input must be an object.');
+  }
+  if (!provenance || typeof provenance !== 'object' || Array.isArray(provenance)) {
+    throw new Error('Memory provenance must be an object.');
+  }
   const kind = normalizeMemoryKind(input.kind);
   if (!kind) {
     throw new Error('Memory kind must be a non-empty string.');
@@ -96,32 +105,44 @@ export function normalizeMemoryInput(
   };
 }
 
+// Also normalizes link relations (linkMemories and replayed link ops), so the
+// error names both.
 export function normalizeMemoryKind(kind: string): string {
-  return normalize(String(kind ?? '')).replace(/\s+/g, ' ').trim();
+  return normalize(memoryString(kind, 'kind or link relation')).replace(/\s+/g, ' ').trim();
 }
 
 export function normalizeMemoryText(text: string): string {
-  return String(text ?? '').trim();
+  return memoryString(text, 'text').trim();
 }
 
 export function normalizeMemoryNamespace(namespace?: string): string | undefined {
-  const normalized = normalizeMemoryLabel(namespace ?? '');
+  const normalized = normalizeMemoryLabel(memoryString(namespace, 'namespace'));
   return normalized || undefined;
 }
 
 export function normalizeMemorySource(source?: string): string | undefined {
-  const normalized = normalize(String(source ?? '')).replace(/\s+/g, ' ').trim();
+  const normalized = normalize(memoryString(source, 'source')).replace(/\s+/g, ' ').trim();
   return normalized || undefined;
 }
 
 export function normalizeMemoryActor(actor: string): string {
-  return String(actor ?? '').replace(/\s+/g, ' ').trim();
+  return memoryString(actor, 'actor').replace(/\s+/g, ' ').trim();
 }
 
 export function normalizeMemoryTimestamp(ts: number): number {
-  const value = Number(ts);
-  if (!Number.isFinite(value)) {
+  // No coercion: '12', true, null, [] and Date objects are not timestamps.
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) {
     throw new Error('Memory timestamp must be a finite number.');
+  }
+  return ts;
+}
+
+// A missing field stays empty so each caller keeps its own "non-empty" error.
+// Any other non-string is rejected instead of becoming "[object Object]".
+function memoryString(value: unknown, field: string): string {
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') {
+    throw new Error(`Memory ${field} must be a string.`);
   }
   return value;
 }
@@ -137,7 +158,7 @@ function normalizeMemoryRatio(value: number | undefined, name: string): number |
 }
 
 function normalizeMemoryTextForId(text: string): string {
-  return normalize(String(text ?? '')).replace(/\s+/g, ' ').trim();
+  return normalize(memoryString(text, 'text')).replace(/\s+/g, ' ').trim();
 }
 
 function hash64Hex(input: string): string {
