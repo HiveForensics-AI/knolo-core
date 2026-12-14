@@ -141,7 +141,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   };
   const stored =
     request.merge === true && existing
-      ? await mergeConfig(existing, config, request.home)
+      ? await mergeConfig(existing, config, request.home, request.configPath)
       : config;
   await mkdir(path.dirname(request.configPath), {
     recursive: true,
@@ -188,7 +188,7 @@ async function readConfigFile(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text);
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
   }
@@ -241,7 +241,8 @@ function scopesField(
 async function mergeConfig(
   existing: Record<string, unknown>,
   fresh: BoxConfig,
-  home: string
+  home: string,
+  configPath: string
 ): Promise<Record<string, unknown>> {
   const next: Record<string, unknown> = { ...existing };
   const priorScopes =
@@ -251,7 +252,11 @@ async function mergeConfig(
       ? { ...(existing.scopes as Record<string, unknown>) }
       : {};
   const scopes: Record<string, unknown> = { ...priorScopes };
+  // Resolve stored paths exactly as loadBoxConfig does. Discovered roots
+  // are already absolute and keep their original meaning.
+  const configDir = path.dirname(path.resolve(configPath));
   const grokHome = path.resolve(
+    configDir,
     expandPath(
       typeof existing.grokHome === 'string'
         ? existing.grokHome
@@ -274,7 +279,8 @@ async function mergeConfig(
       prior,
       fresh.scopes[name].roots,
       home,
-      grokHome
+      grokHome,
+      configDir
     );
     scopes[name] = entry;
   }
@@ -316,12 +322,13 @@ async function unionRoots(
   existing: readonly string[],
   found: readonly string[],
   home: string,
-  grokHome: string
+  grokHome: string,
+  configDir: string
 ): Promise<string[]> {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const root of [...existing, ...found]) {
-    const key = await rootKey(root, home, grokHome);
+    const key = await rootKey(root, home, grokHome, configDir);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(root);
@@ -332,9 +339,10 @@ async function unionRoots(
 async function rootKey(
   root: string,
   home: string,
-  grokHome: string
+  grokHome: string,
+  configDir: string
 ): Promise<string> {
-  const resolved = path.resolve(expandPath(root, home, grokHome));
+  const resolved = path.resolve(configDir, expandPath(root, home, grokHome));
   try {
     return await realpath(resolved);
   } catch {

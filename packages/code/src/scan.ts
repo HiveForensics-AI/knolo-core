@@ -223,22 +223,26 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     } else if (ts.isVariableStatement(node) && hasExport(node)) {
       for (const declaration of node.declarationList.declarations) {
         const name = nodeName(declaration.name, 'default');
-        const initializer = declaration.initializer;
-        const kind: CodeKind =
-          initializer &&
-          (ts.isArrowFunction(initializer) ||
-            ts.isFunctionExpression(initializer))
-            ? 'function'
-            : 'export';
+        const kind = exportKind(declaration.initializer);
         chunks.push(nodeChunk(source, filePath, node, kind, name));
       }
+    } else if (ts.isExportAssignment(node)) {
+      const name = node.isExportEquals ? 'exports' : 'default';
+      const kind = exportKind(node.expression);
+      chunks.push(nodeChunk(source, filePath, node, kind, name));
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
     }
-    ts.forEachChild(node, (child) => visit(child, insideClass));
+    ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
   return chunks;
+}
+
+function exportKind(value: ts.Expression | undefined): CodeKind {
+  return value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+    ? 'function'
+    : 'export';
 }
 
 function nodeChunk(
@@ -335,8 +339,8 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     ) {
       classIndents.pop();
     }
-    const matched = /^( *)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
-    const classMatched = /^( *)class\s+([A-Za-z_]\w*)\b/u.exec(line);
+    const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
+    const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);
     const found = classMatched ?? matched;
     if (!found) {
       index += 1;
@@ -388,6 +392,7 @@ function pythonBlockEnd(
   indent: number
 ): number {
   let cursor = header + 1;
+  let last = header + 1;
   while (cursor < lines.length) {
     const line = lines[cursor] ?? '';
     if (line.trim() === '') {
@@ -396,8 +401,9 @@ function pythonBlockEnd(
     }
     if (leadingSpaces(line) <= indent) break;
     cursor += 1;
+    last = cursor;
   }
-  return cursor;
+  return last;
 }
 
 function structureChunk(
@@ -504,7 +510,12 @@ function assertPortablePath(filePath: string): void {
 }
 
 function leadingSpaces(line: string): number {
-  return /^ */u.exec(line)?.[0].length ?? 0;
+  // Python expands a tab to the next multiple of 8 columns.
+  let width = 0;
+  for (const char of /^[ \t]*/u.exec(line)?.[0] ?? '') {
+    width = char === '\t' ? width + 8 - (width % 8) : width + 1;
+  }
+  return width;
 }
 
 function trimTrailing(text: string): string {

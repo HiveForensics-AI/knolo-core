@@ -13,7 +13,7 @@ export type OllamaCegProposalRequest = {
 };
 
 export async function proposeCegWithOllama(input: OllamaCegProposalRequest): Promise<{ output: unknown; prompt: string }> {
-  const endpoint = (input.endpoint ?? 'http://127.0.0.1:11434').replace(/\/$/u, '');
+  const endpoint = (input.endpoint ?? 'http://127.0.0.1:11434').replace(/\/+$/u, '');
   const model = input.model ?? 'qwen3:4b';
   const prompt = [
     'Return one JSON object. format must be ceg-model-proposals-1.',
@@ -38,8 +38,20 @@ export async function proposeCegWithOllama(input: OllamaCegProposalRequest): Pro
     }),
   });
   if (!response.ok) throw new Error('CEG_PRODUCER_OUTPUT_INVALID');
-  const body = await response.json() as { message?: { content?: unknown } };
-  const content = body.message?.content;
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error('CEG_PRODUCER_OUTPUT_INVALID');
+  }
+  const message =
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as { message?: unknown }).message
+      : undefined;
+  const content =
+    message && typeof message === 'object' && !Array.isArray(message)
+      ? (message as { content?: unknown }).content
+      : undefined;
   if (typeof content !== 'string') throw new Error('CEG_PRODUCER_OUTPUT_INVALID');
   try {
     return { output: JSON.parse(content), prompt };

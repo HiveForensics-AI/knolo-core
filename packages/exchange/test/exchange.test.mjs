@@ -35,6 +35,7 @@ import {
   importExchangeDirectory,
   inspectExchangeReceipt,
   loadExchangeConfig,
+  peerByName,
   loadRelayConfig,
   publishExchangeOffer,
   pullExchangeOffer,
@@ -1904,4 +1905,84 @@ test('inspect and adopt verify receipt signatures, ids, policy, and reject malfo
       ),
     /revokedAt is malformed/
   );
+});
+
+test('peerByName ignores Object.prototype, parsePeers validates HTTPS URLs, config tolerates BOM, and receive policy rejects invalid sizes', () => {
+  const dir = path.join(fixture.root, 'config-policy-hardening');
+  mkdirSync(dir, { recursive: true });
+  const baseCfg = configDocument(dir, {
+    policy: {
+      receive: {
+        senders: ['alice'],
+        kinds: ['knowledge-image'],
+        maxBytes: 1024,
+        namespaces: ['contracts'],
+      },
+      adopt: 'deny',
+    },
+  });
+
+  // 1. UTF-8 BOM config loads cleanly and peerByName ignores inherited Object.prototype keys.
+  const bomFile = path.join(dir, 'bom-config.json');
+  writeFileSync(bomFile, `\uFEFF${JSON.stringify(baseCfg)}`, 'utf8');
+  const loaded = loadExchangeConfig(bomFile);
+  assert.throws(() => peerByName(loaded, 'toString'), /was not configured/);
+  assert.throws(() => peerByName(loaded, 'constructor'), /was not configured/);
+  assert.throws(() => peerByName(loaded, '__proto__'), /was not configured/);
+
+  // 2. Malformed https:// peer URLs and blank namespace entries fail closed.
+  const badUrlFile = path.join(dir, 'bad-url.json');
+  writeFileSync(
+    badUrlFile,
+    JSON.stringify({
+      ...baseCfg,
+      peers: {
+        alice: { principal: 'alice', keyId: 'k1', url: 'https://' },
+      },
+    })
+  );
+  assert.throws(() => loadExchangeConfig(badUrlFile), /url must be https/);
+
+  const badNsFile = path.join(dir, 'bad-ns.json');
+  writeFileSync(
+    badNsFile,
+    JSON.stringify({
+      ...baseCfg,
+      policy: {
+        ...baseCfg.policy,
+        receive: { ...baseCfg.policy.receive, namespaces: ['   '] },
+      },
+    })
+  );
+  assert.throws(() => loadExchangeConfig(badNsFile), /namespaces/i);
+
+  // 3. Receive policy fails closed on NaN, negative, float, Infinity sizeBytes or invalid maxBytes.
+  const validOffer = {
+    sender: 'alice',
+    artifactKind: 'knowledge-image',
+    sizeBytes: 64,
+    namespace: 'contracts',
+  };
+  assert.equal(
+    evaluateReceivePolicy(loaded.policy.receive, validOffer).ok,
+    true
+  );
+  for (const badSize of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+    assert.equal(
+      evaluateReceivePolicy(loaded.policy.receive, {
+        ...validOffer,
+        sizeBytes: badSize,
+      }).ok,
+      false
+    );
+  }
+  for (const badMax of [Number.NaN, 0, -10, Number.POSITIVE_INFINITY]) {
+    assert.equal(
+      evaluateReceivePolicy(
+        { ...loaded.policy.receive, maxBytes: badMax },
+        validOffer
+      ).ok,
+      false
+    );
+  }
 });

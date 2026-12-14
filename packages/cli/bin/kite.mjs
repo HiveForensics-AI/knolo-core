@@ -176,24 +176,34 @@ function required(value, name) {
   return value;
 }
 
+const VALUE_FLAGS = new Map([
+  ['--image', 'image'],
+  ['--contract', 'contract'],
+  ['--rules', 'rules'],
+  ['--completeness', 'completeness'],
+  ['--changes', 'changes'],
+  ['--bounds', 'bounds'],
+  ['--graph', 'graph'],
+  ['--certificate', 'certificate'],
+  ['--as-of', 'asOf'],
+  ['--question', 'question'],
+  ['--out', 'out'],
+]);
+
 function parseFlags(args) {
   const flags = {};
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--json') flags.json = true;
-    else if (arg === '--image') flags.image = args[++index];
-    else if (arg === '--contract') flags.contract = args[++index];
-    else if (arg === '--rules') flags.rules = args[++index];
-    else if (arg === '--completeness') flags.completeness = args[++index];
-    else if (arg === '--changes') flags.changes = args[++index];
-    else if (arg === '--bounds') flags.bounds = args[++index];
-    else if (arg === '--graph') flags.graph = args[++index];
-    else if (arg === '--certificate') flags.certificate = args[++index];
-    else if (arg === '--as-of') flags.asOf = args[++index];
-    else if (arg === '--question') flags.question = args[++index];
-    else if (arg === '--out') flags.out = args[++index];
-    else throw new Error(`Unknown kite option "${arg}".\n${USAGE}`);
+    else if (VALUE_FLAGS.has(arg)) {
+      // A missing value must not drop the flag or swallow the next one.
+      const value = args[++index];
+      if (!value || value.startsWith('--')) {
+        throw new Error(`Missing value for ${arg}.\n${USAGE}`);
+      }
+      flags[VALUE_FLAGS.get(arg)] = value;
+    } else throw new Error(`Unknown kite option "${arg}".\n${USAGE}`);
   }
   return flags;
 }

@@ -512,12 +512,17 @@ function compareRanked(
   plan: KnowledgeQueryPlanV1
 ): number {
   if (plan.orderBy) {
-    const comparison = compareScalars(
-      queryField(left.object, plan.orderBy.field),
-      queryField(right.object, plan.orderBy.field)
-    );
+    const leftValue = queryField(left.object, plan.orderBy.field);
+    const rightValue = queryField(right.object, plan.orderBy.field);
+    const comparison = compareScalars(leftValue, rightValue);
+    // Missing values sort after present values in both directions, so DESC
+    // only reverses the order of present values.
     if (comparison !== 0)
-      return plan.orderBy.direction === 'desc' ? -comparison : comparison;
+      return plan.orderBy.direction === 'desc' &&
+        isScalar(leftValue) &&
+        isScalar(rightValue)
+        ? -comparison
+        : comparison;
   }
   if (plan.textQuery?.rank === 'relevance' && left.score && right.score) {
     const byMatched = right.score.matched - left.score.matched;
@@ -578,25 +583,26 @@ function isLetter(char: string): boolean {
   return char !== '' && /\p{L}/u.test(char);
 }
 
+function joinKey(value: unknown): KnowledgeQueryScalarV1 | bigint | undefined {
+  if (!isScalar(value)) return undefined;
+  return typeof value === 'string' ? normalizeQueryText(value) : value;
+}
+
 function createJoinLookup(
   objects: KnowledgeObjectV1[],
   join: KnowledgeQueryJoinV1
 ): (source: KnowledgeObjectV1) => Digest[] | undefined {
   let groups: Map<KnowledgeQueryScalarV1 | bigint, Digest[]> | undefined;
   return (source) => {
-    const left = queryField(source, join.leftField);
-    if (!isScalar(left)) return undefined;
+    const left = joinKey(queryField(source, join.leftField));
+    if (left === undefined) return undefined;
     if (!groups) {
       // Source filters and query indexes do not restrict the right side.
       groups = new Map();
       for (const candidate of objects) {
         if (join.kind !== null && candidate.kind !== join.kind) continue;
-        const right = queryField(candidate, join.rightField);
-        if (!isScalar(right)) continue;
-        // As in sameScalar(right, left), normalize only the actual value.
-        // Both fields come from mounted objects, so integers are already bigint.
-        const key =
-          typeof right === 'string' ? normalizeQueryText(right) : right;
+        const key = joinKey(queryField(candidate, join.rightField));
+        if (key === undefined) continue;
         const ids = groups.get(key);
         if (ids) ids.push(candidate.id);
         else groups.set(key, [candidate.id]);

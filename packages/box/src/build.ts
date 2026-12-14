@@ -1,12 +1,5 @@
 import { createHash } from 'node:crypto';
-import {
-  access,
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
@@ -15,7 +8,7 @@ import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
   digestScopeSources,
-  scopeMissingRoot,
+  scopeRootsAllMissing,
   utf8,
 } from './sources.js';
 
@@ -117,21 +110,20 @@ async function buildBoxUnlocked(
   ];
   for (const corpus of corpora) {
     if (corpus.chunks.length === 0) {
-      if (!scopeMissingRoot(config.scopes[corpus.scope].roots, corpus)) {
+      if (!scopeRootsAllMissing(config.scopes[corpus.scope].roots, corpus)) {
         emptyDigests[corpus.scope] = corpus.sourceDigest;
       }
       continue;
     }
     const imagePath = path.join(config.output, `${corpus.scope}.v5`);
     const prior = previous.scopes[corpus.scope];
-    if (prior && prior.sourceDigest === corpus.sourceDigest) {
-      try {
-        await access(imagePath);
-        scopes[corpus.scope] = prior;
-        continue;
-      } catch {
-        // The pin matches the source, and the image file is gone. Write it again.
-      }
+    if (
+      prior &&
+      prior.sourceDigest === corpus.sourceDigest &&
+      (await pinMatches(config.output, corpus.scope, prior))
+    ) {
+      scopes[corpus.scope] = prior;
+      continue;
     }
     const image = createKnowledgeImageV5({
       actor: 'knolo-box',
@@ -264,15 +256,30 @@ export async function verifyBox(
         .join(', ')}.`,
     };
   }
-  const stale = scopes.filter((scope) => scope.stale);
-  if (strict && stale.length > 0) {
+  if (!strict) return { ok: true, strict, scopes };
+  // A scope with no image is still stale once it gains text, the same way
+  // changedScopes (watch, ensure-fresh) decides to rebuild it.
+  const stale: BoxScopeName[] = [];
+  for (const name of SCOPE_NAMES) {
+    const pinned = scopes.find((scope) => scope.id === name);
+    if (pinned) {
+      if (pinned.stale) stale.push(name);
+      continue;
+    }
+    const digest = await readScopeDigest(
+      config,
+      name,
+      undefined,
+      pins.emptyDigests?.[name]
+    );
+    if (digest.blocked || digest.stale) stale.push(name);
+  }
+  if (stale.length > 0) {
     return {
       ok: false,
       strict,
       scopes,
-      reason: `Sources changed since the last build: ${stale
-        .map((scope) => scope.id)
-        .join(', ')}.`,
+      reason: `Sources changed since the last build: ${stale.join(', ')}.`,
     };
   }
   return { ok: true, strict, scopes };
@@ -560,14 +567,15 @@ async function readScopeDigest(
   if (digest.blocked) {
     return { stale: true, sourceDigest: null, blocked: true };
   }
+  // A recorded empty fingerprint already covers a missing root, so compare
+  // against it. Without one, a missing root alone does not mark the scope.
   const unchangedEmpty =
-    !pin &&
-    emptyDigest !== undefined &&
-    digest.sourceDigest === emptyDigest &&
-    !digest.missingRoot;
+    !pin && emptyDigest !== undefined && digest.sourceDigest === emptyDigest;
   const stale = pin
     ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
-    : !unchangedEmpty && digest.sourceDigest !== null && !digest.missingRoot;
+    : !unchangedEmpty &&
+      digest.sourceDigest !== null &&
+      (emptyDigest !== undefined || !digest.missingRoot);
   return {
     stale,
     sourceDigest: digest.sourceDigest,

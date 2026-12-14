@@ -107,6 +107,32 @@ test('ordinary key lines and secret words in prose are not findings', () => {
   assert.equal(report.findings.length, 0);
 });
 
+test('tokenizer and token-count constants in code samples are not secrets', () => {
+  const text = [
+    '```python',
+    'PAD_TOKEN = "<pad>"',
+    'UNK_TOKEN = "<unk>"',
+    'BOS_TOKEN = "<s>"',
+    'EOS_TOKEN = "</s>"',
+    'MASK_TOKEN = "[MASK]"',
+    '    SEP_TOKEN = "[SEP]"',
+    'MAX_TOKEN = 512',
+    '```',
+  ].join('\n');
+  assert.deepEqual(matchKnowledgePublishSecretsV5(text), []);
+  const report = check(image({ text }));
+  assert.equal(report.ok, true);
+  assert.equal(report.findings.length, 0);
+  for (const sample of [
+    'GITHUB_TOKEN=abc123def456',
+    'SLACK_BOT_TOKEN=abc123def456',
+    'REFRESH_TOKEN=abc123def456',
+    'TOKEN=abc123def456',
+  ]) {
+    assert.deepEqual(matchKnowledgePublishSecretsV5(sample), ['env-secret'], sample);
+  }
+});
+
 test('an email or home path in the chunk body is allowed', () => {
   const report = check(
     image({

@@ -336,3 +336,30 @@ test('a stateRoot pin mismatch against pins.json reports actionable remediation 
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('build, verify, and export accept UTF-8 BOM-prefixed box config and pins.json', async () => {
+  const { home, output, configPath } = await builtBox();
+  const out = path.join(home, 'export-bom');
+  try {
+    const rawCfg = await readFile(configPath, 'utf8');
+    await writeFile(configPath, `\uFEFF${rawCfg}`);
+    const pinsPath = path.join(output, 'pins.json');
+    const rawPins = await readFile(pinsPath, 'utf8');
+    await writeFile(pinsPath, `\uFEFF${rawPins}`);
+
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'Apache-2.0',
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

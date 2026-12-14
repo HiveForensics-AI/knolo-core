@@ -103,7 +103,7 @@ export function parseKiteCertificate(input: unknown): KiteCertificate {
     semanticRoot: nullableText(record.semanticRoot, 'certificate.semanticRoot'),
     invarianceRoot: textOf(record.invarianceRoot, 'certificate.invarianceRoot'),
     worldsChecked: countOf(record.worldsChecked, 'certificate.worldsChecked'),
-    agrees: record.agrees === true,
+    agrees: booleanOf(record.agrees, 'certificate.agrees'),
     witness: witnessOf(record.witness),
     variantsChecked: countOf(
       record.variantsChecked,
@@ -177,6 +177,17 @@ function textOf(value: unknown, path: string): string {
 function nullableText(value: unknown, path: string): string | null {
   if (value === null) return null;
   return textOf(value, path);
+}
+
+function booleanOf(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate flag must be a boolean.',
+      path
+    );
+  }
+  return value;
 }
 
 function countOf(value: unknown, path: string): number {

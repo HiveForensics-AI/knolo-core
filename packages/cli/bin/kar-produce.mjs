@@ -99,8 +99,8 @@ async function produceModel(authoring, flags) {
   const image = flags.image ? readBytes(flags.image) : undefined;
   let catalog;
   if (image) {
-    const catalogModule = await loadCatalog();
-    const opened = catalogModule.openEvidenceCatalog(image);
+    const openEvidenceCatalog = authoring.openEvidenceCatalog ?? (await loadCatalog()).openEvidenceCatalog;
+    const opened = openEvidenceCatalog(image);
     if (!opened.ok) return fail(flags, opened.diagnostics);
     catalog = opened.catalog;
   }

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { isHubAddInvocation } from '../bin/registry/commands.mjs';
 import {
   LOCKFILE_NAME,
   readLockfile,
@@ -70,6 +73,55 @@ test('validateLockfileUpdate ignores inherited Object.prototype keys in packs', 
     assert.equal(result.entry.sha256, 'b'.repeat(64));
   } finally {
     delete Object.prototype[protoKey];
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('isHubAddInvocation routes flag-first Hub add invocations without corrupting knolo.config.json', async () => {
+  assert.equal(isHubAddInvocation(['--out', './docs', 'acme/guide@1.0.0']), true);
+  assert.equal(isHubAddInvocation(['--force', 'acme/guide@1.0.0']), true);
+  assert.equal(isHubAddInvocation(['--json', 'acme/guide@1.0.0']), true);
+  assert.equal(isHubAddInvocation(['--out', '--json', 'acme/guide@1.0.0']), true);
+  assert.equal(isHubAddInvocation(['docs', './knowledge-base']), false);
+
+  const cliPath = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '../bin/knolo.mjs'
+  );
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-hub-add-flags-'));
+  try {
+    const init = spawnSync(process.execPath, [cliPath, 'init'], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+    assert.equal(init.status, 0, init.stderr || init.stdout);
+    const beforeConfig = await readFile(path.join(dir, 'knolo.config.json'), 'utf8');
+
+    const bad = spawnSync(
+      process.execPath,
+      [cliPath, 'add', '--out', '--json', 'acme/guide@1.0.0'],
+      { cwd: dir, encoding: 'utf8' }
+    );
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /Missing value for --out/);
+    assert.equal(await readFile(path.join(dir, 'knolo.config.json'), 'utf8'), beforeConfig);
+
+    const flagFirst = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'add',
+        '--out',
+        './docs',
+        '--registry',
+        'http://127.0.0.1:1',
+        'acme/guide@1.0.0',
+      ],
+      { cwd: dir, encoding: 'utf8' }
+    );
+    assert.equal(flagFirst.status, 1);
+    assert.equal(await readFile(path.join(dir, 'knolo.config.json'), 'utf8'), beforeConfig);
+  } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });

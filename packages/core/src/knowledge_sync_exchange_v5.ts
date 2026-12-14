@@ -13,6 +13,9 @@ import {
   type Digest,
 } from './knowledge_image_v5.js';
 import {
+  verifyKnowledgeSyncSummaryV5,
+} from './knowledge_sync_v5.js';
+import {
   verifyKnowledgeSyncRequestV5,
   verifyKnowledgeSyncRequestV5Async,
   verifyKnowledgeSyncResponseV5,
@@ -192,6 +195,7 @@ export async function exchangeKnowledgeSyncImageOverTransportV5(
   await verifyKnowledgeSyncResponseV5Async(request, response, options);
   const image = mountKnowledgeImageV5(imageBytes);
   if (image.stateRoot !== response.summary.stateRoot) throw new Error('V5 sync transfer image state root mismatch.');
+  verifyKnowledgeSyncSummaryV5(image, response.summary);
   if (response.objectIds.some((id) => !image.objects.some((object) => object.id === id)) || response.eventIds.some((id) => !image.events.some((event) => event.id === id))) throw new Error('V5 sync transfer response references missing image records.');
   options.replayCache.acceptVerifiedRequest(request, options.now);
   return { request, response, requestBytes, responseBytes, image, imageBytes };

@@ -127,10 +127,7 @@ export async function verifyExchangeReceiptSignature(
   if (!Number.isSafeInteger(now) || now < 0) {
     throw new Error('V5 exchange verification timestamp is invalid.');
   }
-  if (
-    keyring.keyringRoot !== undefined &&
-    receipt.keyringRoot !== keyring.keyringRoot
-  ) {
+  if (receipt.keyringRoot !== keyring.keyringRoot) {
     throw new Error('V5 exchange receipt keyring root mismatch.');
   }
   if (now < receipt.issuedAt || now >= receipt.expiresAt) {
@@ -154,12 +151,22 @@ export async function verifyExchangeReceiptSignature(
     throw new Error('V5 exchange receipt signing key is missing.');
   }
   const key = matches[0]!;
-  if (key.revokedAt !== undefined && now >= key.revokedAt) {
+  const notBefore = asOptionalTimestamp(key.notBefore, 'notBefore');
+  const notAfter = asOptionalTimestamp(key.notAfter, 'notAfter');
+  const revokedAt = asOptionalTimestamp(key.revokedAt, 'revokedAt');
+  if (
+    notBefore !== undefined &&
+    notAfter !== undefined &&
+    notBefore >= notAfter
+  ) {
+    throw new Error('V5 exchange keyring notBefore must be before notAfter.');
+  }
+  if (revokedAt !== undefined && now >= revokedAt) {
     throw new Error('V5 exchange key is revoked.');
   }
   if (
-    (key.notBefore !== undefined && now < key.notBefore) ||
-    (key.notAfter !== undefined && now >= key.notAfter)
+    (notBefore !== undefined && now < notBefore) ||
+    (notAfter !== undefined && now >= notAfter)
   ) {
     throw new Error('V5 exchange key is outside its validity window.');
   }

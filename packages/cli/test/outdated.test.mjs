@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -160,6 +160,24 @@ test('the same version with a different digest is a pin mismatch', async () => {
   assert.equal(result.exitCode, 1);
   assert.match(printed[0], /pin-mismatch/);
   assert.equal(printed[0].includes('blob.example.test'), false);
+});
+
+test('equivalent dotted versions still require matching digests', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-padded-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const pinned = { version: '1.02.0', sha256: PIN };
+  const { result, printed, before, after } = await runOutdated(['--json'], {
+    cwd,
+    packs: { 'acme/refund-policy': pinned },
+    fetchImpl: async () => jsonResponse(infoBody('1.2.0', OTHER)),
+  });
+  assert.equal(result.exitCode, 1);
+  const [row] = JSON.parse(printed[0]).packs;
+  assert.equal(row.status, 'pin-mismatch');
+  assert.deepEqual(row.pinned, pinned);
+  assert.deepEqual(row.latest, { version: '1.2.0', sha256: OTHER });
+  assert.equal(after, before);
+  assert.equal(classifyPin(pinned, infoBody('1.2.0', PIN).latest), 'current');
 });
 
 test('a yanked latest version is not reported as newer', async () => {

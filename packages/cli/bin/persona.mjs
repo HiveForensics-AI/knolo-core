@@ -308,7 +308,7 @@ async function buildCommand(dirArg, flags) {
     name,
     stateRoot: built.stateRoot,
     sha256: sha256(built.bytes),
-    out: flags.out ?? path.join('dist', `${name}.knolo`),
+    out: flags.out ?? path.relative(process.cwd(), out),
     note: RECEIPT_NOTE,
   };
   if (flags.json) console.log(JSON.stringify(body));

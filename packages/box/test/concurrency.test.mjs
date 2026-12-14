@@ -18,6 +18,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildBox } from '../dist/build.js';
+import { withBuildLock } from '../dist/build-lock.js';
 import { mountKnowledgeImageV5 } from '@knolo/core';
 import { KnoloOpenClawService } from '@knolo/tools';
 
@@ -676,3 +677,383 @@ test('CLI builds and ensure-fresh processes share writer exclusion', async (t) =
     await consistent(config.output);
   }
 });
+
+test('withBuildLock retries transient Windows EPERM during lock handoff', async (t) => {
+  const { config } = await fixture(t);
+  const workerRun = start(t, {
+    config,
+    operation: 'lock',
+    mkdirLockErrors: ['EPERM', 'EPERM'],
+    lockOptions: {
+      platform: 'win32',
+      waitMs: 2000,
+      retryMs: 10,
+      windowsEpermWaitMs: 1000,
+    },
+  });
+  const outcome = await workerRun.result();
+  assert.equal(outcome.error, undefined, JSON.stringify(outcome));
+  assert.equal(outcome.result, 'locked');
+  assert.equal(outcome.mkdirAttempts, 3);
+  assert.ok(!(await readdir(config.output)).includes('.build.lock'));
+});
+
+test('withBuildLock retries transient Windows EPERM interleaved with EEXIST contention', async (t) => {
+  const { config } = await fixture(t);
+  const workerRun = start(t, {
+    config,
+    operation: 'lock',
+    mkdirLockErrors: ['EEXIST', 'EPERM', 'EEXIST', 'EPERM'],
+    lockOptions: {
+      platform: 'win32',
+      waitMs: 2000,
+      retryMs: 10,
+      windowsEpermWaitMs: 1000,
+    },
+  });
+  const outcome = await workerRun.result();
+  assert.equal(outcome.error, undefined, JSON.stringify(outcome));
+  assert.equal(outcome.result, 'locked');
+  assert.equal(outcome.mkdirAttempts, 5);
+  assert.ok(!(await readdir(config.output)).includes('.build.lock'));
+});
+
+test('withBuildLock rethrows persistent Windows EPERM instead of reporting BOX_BUSY', async (t) => {
+  const { config } = await fixture(t);
+  const workerRun = start(t, {
+    config,
+    operation: 'lock',
+    mkdirLockAlways: 'EPERM',
+    lockOptions: {
+      platform: 'win32',
+      waitMs: 5000,
+      retryMs: 10,
+      windowsEpermWaitMs: 60,
+    },
+  });
+  const outcome = await workerRun.result();
+  assert.equal(outcome.error?.code, 'EPERM');
+  assert.ok(outcome.mkdirAttempts >= 2, JSON.stringify(outcome));
+  assert.ok(
+    outcome.elapsedMs < 2500,
+    `expected bounded EPERM failure, took ${outcome.elapsedMs}ms`
+  );
+
+  // Persistent EPERM without prior EEXIST still rethrows EPERM even when waitMs < windowsEpermWaitMs.
+  const shortWaitEperm = start(t, {
+    config,
+    operation: 'lock',
+    mkdirLockAlways: 'EPERM',
+    lockOptions: {
+      platform: 'win32',
+      waitMs: 60,
+      retryMs: 10,
+      windowsEpermWaitMs: 500,
+    },
+  });
+  const shortWaitOutcome = await shortWaitEperm.result();
+  assert.equal(shortWaitOutcome.error?.code, 'EPERM');
+  assert.ok(
+    shortWaitOutcome.mkdirAttempts >= 2,
+    JSON.stringify(shortWaitOutcome)
+  );
+
+  // Sustained EPERM after prior EEXIST still rethrows EPERM once windowsEpermWaitMs expires.
+  const epermAfterEexist = start(t, {
+    config,
+    operation: 'lock',
+    mkdirLockErrors: ['EEXIST'],
+    mkdirLockAlways: 'EPERM',
+    lockOptions: {
+      platform: 'win32',
+      waitMs: 5000,
+      retryMs: 10,
+      windowsEpermWaitMs: 60,
+    },
+  });
+  const epermAfterEexistOutcome = await epermAfterEexist.result();
+  assert.equal(epermAfterEexistOutcome.error?.code, 'EPERM');
+  assert.ok(
+    epermAfterEexistOutcome.mkdirAttempts >= 3,
+    JSON.stringify(epermAfterEexistOutcome)
+  );
+  assert.ok(
+    epermAfterEexistOutcome.elapsedMs < 2500,
+    `expected bounded post-EEXIST EPERM failure, took ${epermAfterEexistOutcome.elapsedMs}ms`
+  );
+
+  // When EEXIST contention exhausts waitMs during a transient Windows handoff EPERM,
+  // report BOX_BUSY so retryable callers (such as watchBox) reschedule instead of dropping work.
+  const busyAtHandoff = start(t, {
+    config,
+    operation: 'lock',
+    mkdirLockErrors: ['EEXIST', 'EEXIST'],
+    mkdirLockAlways: 'EPERM',
+    lockOptions: {
+      platform: 'win32',
+      waitMs: 120,
+      retryMs: 10,
+      windowsEpermWaitMs: 2000,
+    },
+  });
+  const busyAtHandoffOutcome = await busyAtHandoff.result();
+  assert.equal(busyAtHandoffOutcome.error?.code, 'BOX_BUSY');
+  assert.ok(
+    busyAtHandoffOutcome.mkdirAttempts >= 3,
+    JSON.stringify(busyAtHandoffOutcome)
+  );
+
+  // Sustained EEXIST after a transient EPERM still fails closed with BOX_BUSY.
+  const lockPath = path.join(config.output, '.build.lock');
+  await mkdir(lockPath);
+  try {
+    const busyRun = start(t, {
+      config,
+      operation: 'lock',
+      mkdirLockErrors: ['EPERM'],
+      lockOptions: {
+        platform: 'win32',
+        waitMs: 250,
+        retryMs: 10,
+        windowsEpermWaitMs: 150,
+      },
+    });
+    const busyOutcome = await busyRun.result();
+    assert.equal(busyOutcome.error?.code, 'BOX_BUSY');
+    assert.ok(busyOutcome.mkdirAttempts >= 2, JSON.stringify(busyOutcome));
+  } finally {
+    await rm(lockPath, { recursive: true, force: true });
+  }
+});
+
+test('withBuildLock fails immediately on POSIX EPERM without retrying', async (t) => {
+  const { config } = await fixture(t);
+  for (const platform of ['linux', 'darwin']) {
+    const workerRun = start(t, {
+      config,
+      operation: 'lock',
+      mkdirLockErrors: ['EPERM'],
+      lockOptions: {
+        platform,
+        waitMs: 2000,
+        retryMs: 10,
+        windowsEpermWaitMs: 1000,
+      },
+    });
+    const outcome = await workerRun.result();
+    assert.equal(outcome.error?.code, 'EPERM');
+    assert.equal(outcome.mkdirAttempts, 1);
+  }
+});
+
+test('withBuildLock retries transient Windows lock cleanup EBUSY and EPERM', async (t) => {
+  const { config } = await fixture(t);
+  const released = start(t, {
+    config,
+    operation: 'lock',
+    rmdirLockErrors: ['EBUSY', 'EPERM'],
+    lockOptions: {
+      platform: 'win32',
+      retryMs: 10,
+      windowsCleanupWaitMs: 1000,
+    },
+  });
+  const releasedOutcome = await released.result();
+  assert.equal(
+    releasedOutcome.error,
+    undefined,
+    JSON.stringify(releasedOutcome)
+  );
+  assert.equal(releasedOutcome.result, 'locked');
+  assert.equal(releasedOutcome.rmdirAttempts, 3);
+  assert.ok(!(await readdir(config.output)).includes('.build.lock'));
+
+  // Transient cleanup EBUSY after an action error still cleans up the lock and
+  // surfaces the original action error without wrapping into AggregateError.
+  const actionFailed = start(t, {
+    config,
+    operation: 'lock',
+    lockActionFail: 'EIO',
+    rmdirLockErrors: ['EBUSY'],
+    lockOptions: {
+      platform: 'win32',
+      retryMs: 10,
+      windowsCleanupWaitMs: 1000,
+    },
+  });
+  const actionOutcome = await actionFailed.result();
+  assert.equal(actionOutcome.error?.code, 'EIO');
+  assert.equal(actionOutcome.error?.errors, undefined);
+  assert.equal(actionOutcome.rmdirAttempts, 2);
+  assert.ok(!(await readdir(config.output)).includes('.build.lock'));
+
+  // POSIX and non-transient Windows cleanup errors fail immediately.
+  const posixCleanup = start(t, {
+    config,
+    operation: 'lock',
+    rmdirLockErrors: ['EBUSY'],
+    lockOptions: {
+      platform: 'linux',
+      retryMs: 10,
+      windowsCleanupWaitMs: 250,
+    },
+  });
+  const posixOutcome = await posixCleanup.result();
+  assert.equal(posixOutcome.error?.code, 'EBUSY');
+  assert.equal(posixOutcome.rmdirAttempts, 1);
+  await rm(path.join(config.output, '.build.lock'), {
+    recursive: true,
+    force: true,
+  });
+
+  const nonEmptyCleanup = start(t, {
+    config,
+    operation: 'lock',
+    rmdirLockErrors: ['ENOTEMPTY'],
+    lockOptions: {
+      platform: 'win32',
+      retryMs: 10,
+      windowsCleanupWaitMs: 250,
+    },
+  });
+  const nonEmptyOutcome = await nonEmptyCleanup.result();
+  assert.equal(nonEmptyOutcome.error?.code, 'ENOTEMPTY');
+  assert.equal(nonEmptyOutcome.rmdirAttempts, 1);
+  await rm(path.join(config.output, '.build.lock'), {
+    recursive: true,
+    force: true,
+  });
+
+  // Persistent Windows cleanup EBUSY retries until windowsCleanupWaitMs expires,
+  // then rethrows EBUSY on success and AggregateError on action failure.
+  const persistentCleanup = start(t, {
+    config,
+    operation: 'lock',
+    rmdirLockAlways: 'EBUSY',
+    lockOptions: {
+      platform: 'win32',
+      retryMs: 10,
+      windowsCleanupWaitMs: 60,
+    },
+  });
+  const persistentCleanupOutcome = await persistentCleanup.result();
+  assert.equal(persistentCleanupOutcome.error?.code, 'EBUSY');
+  assert.ok(
+    persistentCleanupOutcome.rmdirAttempts >= 2,
+    JSON.stringify(persistentCleanupOutcome)
+  );
+  assert.ok((await readdir(config.output)).includes('.build.lock'));
+  await rm(path.join(config.output, '.build.lock'), {
+    recursive: true,
+    force: true,
+  });
+
+  const persistentActionCleanup = start(t, {
+    config,
+    operation: 'lock',
+    lockActionFail: 'EIO',
+    rmdirLockAlways: 'EBUSY',
+    lockOptions: {
+      platform: 'win32',
+      retryMs: 10,
+      windowsCleanupWaitMs: 60,
+    },
+  });
+  const persistentActionOutcome = await persistentActionCleanup.result();
+  assert.equal(persistentActionOutcome.error?.cause, 'EIO');
+  assert.deepEqual(persistentActionOutcome.error?.errors, ['EIO', 'EBUSY']);
+  assert.ok(
+    persistentActionOutcome.rmdirAttempts >= 2,
+    JSON.stringify(persistentActionOutcome)
+  );
+  assert.ok((await readdir(config.output)).includes('.build.lock'));
+  await rm(path.join(config.output, '.build.lock'), {
+    recursive: true,
+    force: true,
+  });
+
+  // Zero Windows retry windows fail immediately after one attempt.
+  const zeroCleanup = start(t, {
+    config,
+    operation: 'lock',
+    rmdirLockErrors: ['EBUSY'],
+    lockOptions: {
+      platform: 'win32',
+      retryMs: 10,
+      windowsCleanupWaitMs: 0,
+    },
+  });
+  const zeroCleanupOutcome = await zeroCleanup.result();
+  assert.equal(zeroCleanupOutcome.error?.code, 'EBUSY');
+  assert.equal(zeroCleanupOutcome.rmdirAttempts, 1);
+  await rm(path.join(config.output, '.build.lock'), {
+    recursive: true,
+    force: true,
+  });
+
+  const zeroEperm = start(t, {
+    config,
+    operation: 'lock',
+    mkdirLockErrors: ['EPERM'],
+    lockOptions: {
+      platform: 'win32',
+      waitMs: 500,
+      retryMs: 10,
+      windowsEpermWaitMs: 0,
+    },
+  });
+  const zeroEpermOutcome = await zeroEperm.result();
+  assert.equal(zeroEpermOutcome.error?.code, 'EPERM');
+  assert.equal(zeroEpermOutcome.mkdirAttempts, 1);
+});
+
+test('withBuildLock rejects non-finite or out-of-range timing options fail-closed', async (t) => {
+  const { config } = await fixture(t);
+  for (const options of [
+    { waitMs: Number.NaN },
+    { waitMs: Number.POSITIVE_INFINITY },
+    { waitMs: -1 },
+    { retryMs: Number.NaN },
+    { retryMs: 0 },
+    { retryMs: -5 },
+    { windowsEpermWaitMs: Number.NaN },
+    { windowsEpermWaitMs: Number.POSITIVE_INFINITY },
+    { windowsEpermWaitMs: -1 },
+    { windowsCleanupWaitMs: Number.NaN },
+    { windowsCleanupWaitMs: Number.POSITIVE_INFINITY },
+    { windowsCleanupWaitMs: -1 },
+  ]) {
+    let called = false;
+    await assert.rejects(
+      () =>
+        withBuildLock(
+          config.output,
+          async () => {
+            called = true;
+            return 'unexpected';
+          },
+          options
+        ),
+      { name: 'RangeError' }
+    );
+    assert.equal(called, false);
+    assert.ok(!(await readdir(config.output)).includes('.build.lock'));
+  }
+});
+
+if (process.platform === 'win32') {
+  test('buildBox recovers from transient Windows lock EPERM and EBUSY with default options', async (t) => {
+    const { config, note } = await fixture(t);
+    await writeFile(note, 'Recovered Windows lock handoff.\n');
+    const workerRun = start(t, {
+      config,
+      mkdirLockErrors: ['EPERM', 'EPERM'],
+      rmdirLockErrors: ['EBUSY'],
+    });
+    const outcome = await workerRun.result();
+    assert.equal(outcome.error, undefined, JSON.stringify(outcome));
+    assert.equal(outcome.mkdirAttempts, 3);
+    assert.equal(outcome.rmdirAttempts, 2);
+    await consistent(config.output);
+  });
+}

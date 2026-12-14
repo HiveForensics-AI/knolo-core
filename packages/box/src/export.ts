@@ -175,7 +175,12 @@ function isScopeName(value: string): value is BoxScopeName {
 async function readPins(output: string): Promise<BoxPins> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(path.join(output, 'pins.json'), 'utf8'));
+    parsed = JSON.parse(
+      (await readFile(path.join(output, 'pins.json'), 'utf8')).replace(
+        /^\uFEFF/,
+        ''
+      )
+    );
   } catch {
     throw new BoxError(
       'BOX_EXPORT',

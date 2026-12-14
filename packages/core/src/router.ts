@@ -44,11 +44,23 @@ export function isRouteDecisionV1(x: unknown): x is RouteDecisionV1 {
   return true;
 }
 
+// Route decisions usually come from model output, so an agent id such as
+// "constructor" or "__proto__" must not resolve through Object.prototype.
+function isRegisteredAgent(
+  agentRegistry: Record<string, AgentDefinitionV1>,
+  agentId: string
+): boolean {
+  return (
+    Object.prototype.hasOwnProperty.call(agentRegistry, agentId) &&
+    Boolean(agentRegistry[agentId])
+  );
+}
+
 export function validateRouteDecisionV1(
   decision: RouteDecisionV1,
   agentRegistry: Record<string, AgentDefinitionV1>
 ): { ok: true } | { ok: false; error: string } {
-  if (!agentRegistry[decision.selected]) {
+  if (!isRegisteredAgent(agentRegistry, decision.selected)) {
     return {
       ok: false,
       error: `selected agent is not registered: ${decision.selected}`,
@@ -65,7 +77,7 @@ export function validateRouteDecisionV1(
     }
     seen.add(candidate.agentId);
 
-    if (!agentRegistry[candidate.agentId]) {
+    if (!isRegisteredAgent(agentRegistry, candidate.agentId)) {
       return {
         ok: false,
         error: `candidate agent is not registered: ${candidate.agentId}`,
@@ -81,7 +93,7 @@ export function selectAgentIdFromRouteDecisionV1(
   agentRegistry: Record<string, AgentDefinitionV1>,
   opts: { fallbackAgentId?: string } = {}
 ): { agentId: string; reason: 'selected' | 'top_candidate' | 'fallback' } {
-  if (agentRegistry[decision.selected]) {
+  if (isRegisteredAgent(agentRegistry, decision.selected)) {
     return { agentId: decision.selected, reason: 'selected' };
   }
 
@@ -89,16 +101,21 @@ export function selectAgentIdFromRouteDecisionV1(
     (a, b) => b.score - a.score || a.agentId.localeCompare(b.agentId)
   );
   for (const candidate of sortedCandidates) {
-    if (agentRegistry[candidate.agentId]) {
+    if (isRegisteredAgent(agentRegistry, candidate.agentId)) {
       return { agentId: candidate.agentId, reason: 'top_candidate' };
     }
   }
 
-  if (opts.fallbackAgentId && agentRegistry[opts.fallbackAgentId]) {
+  if (
+    opts.fallbackAgentId &&
+    isRegisteredAgent(agentRegistry, opts.fallbackAgentId)
+  ) {
     return { agentId: opts.fallbackAgentId, reason: 'fallback' };
   }
 
-  const defaultAgentId = Object.keys(agentRegistry).sort()[0];
+  const defaultAgentId = Object.keys(agentRegistry)
+    .sort()
+    .find((agentId) => isRegisteredAgent(agentRegistry, agentId));
   if (defaultAgentId) {
     return { agentId: defaultAgentId, reason: 'fallback' };
   }

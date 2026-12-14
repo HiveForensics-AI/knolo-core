@@ -271,13 +271,28 @@ async function attestVerify(flags) {
     }
   }
   const verdict = await api.verifyCompositionAttestation(attestation, {
-    ...(flags.now !== undefined ? { now: Number(flags.now) } : {}),
+    ...(flags.now !== undefined
+      ? {
+          now: parseUnixMs(
+            flags.now,
+            '--now must be a non-negative integer unix millisecond timestamp.'
+          ),
+        }
+      : {}),
     checkSignature: flags['content-only'] ? false : true,
     ...(flags['public-key'] ? { publicKey: loadPublicKey(flags['public-key']) } : {}),
     ...(flags.keyring ? { keyring: loadKeyring(flags.keyring) } : {}),
   });
   if (!verdict.ok) {
     console.log(verdict.code);
+    process.exitCode = 1;
+    return;
+  }
+  // A key asks for a signature check. The signature is not part of
+  // attestationRoot, so an attestation with no envelope would otherwise
+  // pass that check with nothing checked.
+  if (verdict.signature === 'absent' && !flags['content-only'] && (flags['public-key'] || flags.keyring)) {
+    console.log('ATTESTATION_UNSIGNED');
     process.exitCode = 1;
     return;
   }
@@ -560,12 +575,15 @@ async function signAttestation(api, attestation, flags) {
   const key = readBoundedJson(flags['sign-key']);
   const principal = flags.principal ?? key.principal;
   const keyId = flags['key-id'] ?? key.keyId;
-  const issuedAt = Number(flags['issued-at'] ?? key.issuedAt);
-  const expiresAt = Number(flags['expires-at'] ?? key.expiresAt);
+  const issuedAt = parseUnixMs(
+    flags['issued-at'] ?? key.issuedAt,
+    'Signing requires --issued-at and --expires-at as unix milliseconds. The CLI does not read the clock.'
+  );
+  const expiresAt = parseUnixMs(
+    flags['expires-at'] ?? key.expiresAt,
+    'Signing requires --issued-at and --expires-at as unix milliseconds. The CLI does not read the clock.'
+  );
   if (!principal || !keyId) throw new Error('Signing requires --principal and --key-id.');
-  if (!Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt)) {
-    throw new Error('Signing requires --issued-at and --expires-at as unix milliseconds. The CLI does not read the clock.');
-  }
   const privateKey = decodeBase64(key.privateKey ?? key.seed);
   let keyringRoot = typeof key.keyringRoot === 'string' ? key.keyringRoot : undefined;
   if (flags.keyring) {
@@ -673,8 +691,9 @@ function parseFlags(args) {
     }
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      if (!key || key === '_') throw new Error(`Invalid flag ${arg}`);
       const value = args[index + 1];
-      if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
+      if (!value || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
       index += 1;
       if (key === 'member' || key === 'object') {
         flags[key] = flags[key] ?? [];
@@ -685,6 +704,17 @@ function parseFlags(args) {
     flags._.push(arg);
   }
   return flags;
+}
+
+function parseUnixMs(raw, message) {
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 0) throw new Error(message);
+    return raw;
+  }
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) throw new Error(message);
+  const value = Number(raw.trim());
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(message);
+  return value;
 }
 
 function required(flags, name) {

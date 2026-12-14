@@ -218,6 +218,32 @@ test('python signatures omit function bodies', async () => {
   assert.equal(structure.text.includes('def open'), true);
 });
 
+test('python files indented with tabs keep their bodies', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'box.py'),
+    [
+      'class Box:',
+      '\tdef open(self):',
+      '\t\treturn "lid_hinge"',
+      '',
+      'def outer():',
+      '\treturn "outer_value"',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const found = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.kind}:${chunk.name}`)
+    .sort();
+  assert.deepEqual(found, ['class:Box', 'function:outer', 'method:open']);
+  const open = chunks.find((chunk) => chunk.name === 'open');
+  assert.equal(open.text.includes('lid_hinge'), true);
+  const outer = chunks.find((chunk) => chunk.name === 'outer');
+  assert.equal(outer.text.includes('outer_value'), true);
+});
+
 test('python class scope survives blank lines', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
@@ -247,6 +273,45 @@ test('python class scope survives blank lines', async () => {
     'function:outer',
     'method:close',
     'method:open',
+  ]);
+});
+
+test('python line ranges end at the last line of the block', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'app.py'),
+    [
+      'import os',
+      '',
+      '',
+      'def load_config(path):',
+      '    return os.path.join(path, "x")',
+      '',
+      '',
+      'class Store:',
+      '    def get(self, key):',
+      '        return key',
+      '',
+      '    def put(self, key, value):',
+      '        return value',
+      '',
+      '',
+      'def main():',
+      '    return load_config(".")',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const ranges = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.name} L${chunk.start}-L${chunk.end}`)
+    .sort();
+  assert.deepEqual(ranges, [
+    'Store L8-L13',
+    'get L9-L10',
+    'load_config L4-L5',
+    'main L16-L17',
+    'put L12-L13',
   ]);
 });
 
@@ -285,6 +350,48 @@ test('structure signatures omit class and arrow bodies', async () => {
   assert.equal(structure.text.includes('export const add'), true);
   const classChunk = chunks.find((chunk) => chunk.kind === 'class');
   assert.equal(classChunk.text.includes('class-body-marker'), true);
+});
+
+test('a default arrow is searchable without its body in the structure', async () => {
+  const dir = await mkdirTemp();
+  const source = [
+    'export default (label: string) => {',
+    '  return label.trim() + "orchidstamp";',
+    '};',
+  ].join('\n');
+  await writeFile(path.join(dir, 'label.ts'), source);
+  await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('label.ts', dir);
+  assert.equal(structure.ok, true);
+  assert.match(structure.chunks[0].text, /export default \(label: string\) =>/);
+  assert.doesNotMatch(structure.chunks[0].text, /orchidstamp/);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'orchidstamp',
+    type: 'function',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.equal(result.chunks.length, 1);
+  const [hit] = result.chunks;
+  assert.equal(hit.id, 'chunk/label.ts#L1-L3/function/default');
+  assert.equal(hit.text, source);
+});
+
+test('export assignments keep their kind without duplicating declarations', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'a.mjs'), 'export default { color: "red" };');
+  await writeFile(path.join(dir, 'b.ts'), 'export = (n: number) => n * 2;');
+  await writeFile(path.join(dir, 'c.js'), 'export default function run() {}');
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind !== 'structure').map((c) => c.id),
+    [
+      'chunk/a.mjs#L1-L1/export/default',
+      'chunk/b.ts#L1-L1/function/exports',
+      'chunk/c.js#L1-L1/function/run',
+    ]
+  );
 });
 
 test('jsx files are scanned', async () => {
@@ -435,4 +542,42 @@ test('dotdot-prefixed files and internal symlinks under symlinked roots scan cle
     assert.equal(error.code, 'CODE_PATH_ESCAPE');
     return true;
   });
+});
+
+test('object-literal methods and accessors inside class bodies are not indexed as class methods', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'service.ts'),
+    [
+      'export class Service {',
+      '  config = {',
+      '    get flag() {',
+      '      return true;',
+      '    },',
+      '    build() {',
+      '      return 1;',
+      '    },',
+      '  };',
+      '',
+      '  createHandler() {',
+      '    return {',
+      '      get ready() {',
+      '        return true;',
+      '      },',
+      '      set ready(_v: boolean) {},',
+      '      handle() {',
+      '        return 2;',
+      '      },',
+      '    };',
+      '  }',
+      '}',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const methods = chunks
+    .filter((chunk) => chunk.kind === 'method')
+    .map((chunk) => chunk.name);
+  assert.deepEqual(methods, ['createHandler']);
 });

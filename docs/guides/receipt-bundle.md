@@ -38,6 +38,11 @@ authorization principal, so export requires `--principal`. A failed export
 writes nothing. `--out` refuses to overwrite an existing file, like the other
 `knolo` commands; choose a new path or remove the old bundle first.
 
+Output files are published without replacement from complete temporary files.
+The output filesystem must support hard links; publication fails if it does
+not. A concurrent export's file is preserved, including when a batch rolls
+back its own outputs after a conflict.
+
 To batch-export every qualifying `openclaw-knolo-query-v1` receipt from an
 `auditDir` into portable bundles plus a `manifest.json` index before retention
 removes them:
