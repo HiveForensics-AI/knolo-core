@@ -40,6 +40,7 @@ export type KnowledgeRuntimeDiagnosticsV1 = {
 };
 
 export function inspectKnowledgeRuntimeV5(input: KnowledgeRuntimeDiagnosticsInputV1): KnowledgeRuntimeDiagnosticsV1 {
+  if (!input || typeof input !== 'object') throw new Error('Malformed V5 runtime diagnostics input.');
   const image = isImage(input.image) ? input.image : mountKnowledgeImageV5(input.image);
   const imageInspection = inspectKnowledgeImageV5(image.bytes);
   const diagnostics: Omit<KnowledgeRuntimeDiagnosticsV1, 'diagnosticsRoot'> = {
@@ -55,20 +56,20 @@ export function inspectKnowledgeRuntimeV5(input: KnowledgeRuntimeDiagnosticsInpu
       activeSuperblock: imageInspection.activeSuperblock,
     },
   };
-  if (input.queryIndex) {
+  if (input.queryIndex !== undefined) {
     verifyKnowledgeQueryIndexV5(image, input.queryIndex);
     diagnostics.queryIndex = { stateRoot: input.queryIndex.stateRoot, indexRoot: input.queryIndex.indexRoot, objectCount: input.queryIndex.objectIds.length };
   }
-  if (input.queryHistory) {
+  if (input.queryHistory !== undefined) {
     verifyKnowledgeQueryHistoryV5(input.queryHistory);
     diagnostics.queryHistory = { historyRoot: input.queryHistory.historyRoot, entryCount: input.queryHistory.entries.length };
   }
-  if (input.run) {
+  if (input.run !== undefined) {
     verifyKnowledgeRunV1(input.run);
     if (input.run.imageStateRoot !== image.stateRoot) throw new Error('V5 runtime diagnostic run image root mismatch.');
     diagnostics.run = { runId: input.run.runId, runRoot: input.run.runRoot, imageStateRoot: input.run.imageStateRoot, status: input.run.status, sequence: input.run.sequence };
   }
-  if (input.replayState) {
+  if (input.replayState !== undefined) {
     serializeKnowledgeSyncReplayStateV1(input.replayState);
     diagnostics.replay = { cacheRoot: input.replayState.cacheRoot, entryCount: input.replayState.entries.length, maxEntries: input.replayState.maxEntries };
   }
