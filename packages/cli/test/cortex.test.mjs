@@ -142,3 +142,79 @@ test('cortex rejects value flags with a missing value instead of reading the nex
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('cortex rejects cross-subcommand flags, duplicate flags, stray positionals, short flags, and non-decimal --top-k', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-strict-'));
+  try {
+    const bytes = await buildPack([{ id: 'alpha', text: 'Alpha inspection of the valve passed on Monday.' }]);
+    const image = path.join(dir, 'knowledge.knolo');
+    writeFileSync(image, bytes);
+    const found = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', 'candidates.json'], dir);
+    assert.equal(found.status, 0, found.stderr);
+
+    const crossCases = [
+      ['cortex', 'find', image, '--question', 'valve', '--mode', 'evidence_answer'],
+      ['cortex', 'find', image, '--question', 'valve', '--graph', 'g.json'],
+      ['cortex', 'find', image, '--question', 'valve', '--plan', 'p.json'],
+      ['cortex', 'find', image, '--question', 'valve', '--created-at', '2026-01-01'],
+      ['cortex', 'find', image, '--question', 'valve', '--image', image],
+      ['cortex', 'find', image, '--question', 'valve', '--answer', 'candidates.json'],
+      ['cortex', 'ask', image, '--question', 'valve', '--top-k', '5'],
+      ['cortex', 'ask', image, '--question', 'valve', '--image', image],
+      ['cortex', 'ask', image, '--question', 'valve', '--answer', 'candidates.json'],
+      ['cortex', 'explain', 'candidates.json', '--question', 'valve'],
+      ['cortex', 'explain', 'candidates.json', '--out', 'ignored.json'],
+      ['cortex', 'verify', '--image', image, '--answer', 'candidates.json', '--out', 'ignored.json'],
+      ['cortex', 'verify', '--image', image, '--answer', 'candidates.json', '--policy', 'p.json'],
+      ['cortex', 'verify', '--image', image, '--answer', 'candidates.json', '--top-k', '5'],
+      ['cortex', 'verify', '--image', image, '--answer', 'candidates.json', '--mode', 'find_relevant'],
+    ];
+    for (const args of crossCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Unknown flag --.+ for cortex /, args.join(' '));
+    }
+
+    const dupCases = [
+      ['cortex', 'find', image, '--question', 'a', '--question', 'b'],
+      ['cortex', 'ask', image, '--question', 'a', '--out', 'a.json', '--out', 'b.json'],
+      ['cortex', 'explain', '--answer', 'candidates.json', '--answer', 'candidates.json'],
+      ['cortex', 'verify', '--image', image, '--image', image, '--answer', 'candidates.json'],
+    ];
+    for (const args of dupCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Duplicate flag --/, args.join(' '));
+    }
+
+    const extraPosCases = [
+      ['cortex', 'find', image, 'extra.knolo', '--question', 'valve'],
+      ['cortex', 'ask', image, 'extra.knolo', '--question', 'valve'],
+      ['cortex', 'explain', 'candidates.json', 'extra.json'],
+      ['cortex', 'verify', '--image', image, '--answer', 'candidates.json', 'extra.json'],
+    ];
+    for (const args of extraPosCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Unexpected argument/, args.join(' '));
+    }
+
+    const bothExplain = run(['cortex', 'explain', 'candidates.json', '--answer', 'candidates.json'], dir);
+    assert.equal(bothExplain.status, 1);
+    assert.match(bothExplain.stderr, /Cannot combine positional answer path with --answer/);
+
+    const shortFlag = run(['cortex', 'verify', '--image', image, '--answer', 'candidates.json', '-q'], dir);
+    assert.equal(shortFlag.status, 1);
+    assert.match(shortFlag.stderr, /Unknown flag -q/);
+
+    for (const badTopK of ['0', '1e2', '0x10', ' 10 ', '+10', '10.0', '99999999999999999999']) {
+      const res = run(['cortex', 'find', image, '--question', 'valve', '--top-k', badTopK], dir);
+      assert.equal(res.status, 1, badTopK);
+      assert.match(res.stderr, /--top-k must be a positive integer/, badTopK);
+    }
+
+    assert.equal(existsSync(path.join(dir, 'ignored.json')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
