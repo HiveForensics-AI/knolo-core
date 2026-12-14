@@ -72,7 +72,7 @@ function pairBindings(removed: EvidenceBinding[], added: EvidenceBinding[]): Pic
   const validity: Extract<CegDiff, { ok: true }>['validity'] = [];
   const requirements: Extract<CegDiff, { ok: true }>['requirements'] = [];
   for (const before of removed) {
-    const key = `${before.nodeId}\0${before.evidenceId}`;
+    const key = slotKey(before);
     const candidates = addedBySlot.get(key) ?? [];
     if (candidates.length !== 1 || removedBySlot.get(key)?.length !== 1) continue;
     const after = candidates[0];
@@ -111,10 +111,14 @@ function pairBindings(removed: EvidenceBinding[], added: EvidenceBinding[]): Pic
   return { authority, validity, requirements };
 }
 
+function slotKey(binding: EvidenceBinding): string {
+  return `${binding.nodeId}\0${binding.evidenceId}`;
+}
+
 function bindingsBySlot(bindings: EvidenceBinding[]): Map<string, EvidenceBinding[]> {
   const bySlot = new Map<string, EvidenceBinding[]>();
   for (const binding of bindings) {
-    const key = `${binding.nodeId}\0${binding.evidenceId}`;
+    const key = slotKey(binding);
     const list = bySlot.get(key) ?? [];
     list.push(binding);
     bySlot.set(key, list);
