@@ -38,7 +38,7 @@ export function appendKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1, 
 
 export function verifyKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1): void {
   if (!isPlainObject(history) || history.version !== 1 || !Array.isArray(history.entries) || !isDigest(history.historyRoot)) throw new Error('Malformed V5 query history.');
-  let previousAt = -1;
+  let previousAt = 0;
   for (let index = 0; index < history.entries.length; index += 1) {
     if (!(index in history.entries)) throw new Error('Malformed V5 query history entry.');
     const entry = history.entries[index];
@@ -64,6 +64,7 @@ export function deserializeKnowledgeQueryHistoryV1(bytes: Uint8Array): Knowledge
   if (!Array.isArray(entriesValue)) throw new Error('Malformed V5 query history entries.');
   const history: KnowledgeQueryHistoryV1 = { version: asNumber(record.version) as 1, entries: entriesValue.map(asEntry), historyRoot: asDigest(record.historyRoot) };
   verifyKnowledgeQueryHistoryV5(history);
+  if (!bytesEqual(serializeKnowledgeQueryHistoryV1(history), bytes)) throw new Error('Non-canonical V5 query history.');
   return history;
 }
 
@@ -144,3 +145,4 @@ function asNumber(value: CborValue | undefined): number { if (typeof value !== '
 function asDigest(value: CborValue | undefined): Digest { const digest = asString(value); try { digestBytes(digest); return digest; } catch { throw new Error('Malformed V5 query history digest.'); } }
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
 function validateAt(at: number): void { if (!Number.isSafeInteger(at) || Object.is(at, -0) || at < 0) throw new Error('V5 query history time must be a non-negative safe integer.'); }
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean { if (left.length !== right.length) return false; for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false; return true; }
