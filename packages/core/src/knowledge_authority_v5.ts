@@ -179,12 +179,12 @@ function validateDelegation(delegation: KnowledgeDelegationV1, now: number, acti
 
 function verifyPrincipalSignature(principal: string, algorithm: string, keyId: string | undefined, message: Uint8Array, signature: Uint8Array, options: KnowledgeAuthorityVerificationOptionsV1): void {
   const key = options.resolveKey(principal, algorithm, keyId);
-  if (!(key instanceof Uint8Array) || !options.verifySignature(algorithm, key, message, signature)) throw new Error(`V5 authority signature verification failed for ${principal}.`);
+  if (!(key instanceof Uint8Array) || options.verifySignature(algorithm, key, message, signature) !== true) throw new Error(`V5 authority signature verification failed for ${principal}.`);
 }
 
 async function verifyPrincipalSignatureAsync(principal: string, algorithm: string, keyId: string | undefined, message: Uint8Array, signature: Uint8Array, options: KnowledgeAuthorityAsyncVerificationOptionsV1): Promise<void> {
   const key = options.resolveKey(principal, algorithm, keyId);
-  if (!(key instanceof Uint8Array) || !await options.verifySignature(algorithm, key, message, signature)) throw new Error(`V5 authority signature verification failed for ${principal}.`);
+  if (!(key instanceof Uint8Array) || (await options.verifySignature(algorithm, key, message, signature)) !== true) throw new Error(`V5 authority signature verification failed for ${principal}.`);
 }
 
 function delegationRootPayload(delegation: KnowledgeDelegationV1): Digest {
