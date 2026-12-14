@@ -14,6 +14,24 @@ import { registryApiUrl, resolveRegistryUrl } from './registry/config.mjs';
 
 export async function runExchangeCli(argv) {
   const { command, flags, positional } = parse(argv);
+  const now =
+    flags.now === undefined
+      ? Date.now()
+      : parseStrictInteger(
+          flags.now,
+          0,
+          'V5 exchange --now must be a non-negative integer.'
+        );
+  const ttlMs =
+    flags.ttl === undefined
+      ? undefined
+      : parseStrictInteger(
+          flags.ttl,
+          1,
+          'V5 exchange --ttl must be a positive integer.'
+        );
+  if (ttlMs !== undefined && !Number.isSafeInteger(now + ttlMs))
+    throw new Error('V5 exchange --now plus --ttl exceeds safe integer range.');
   if (command === 'relay') {
     if (!flags.config)
       throw new Error('Usage: knolo exchange relay --config <relay.json>');
@@ -32,9 +50,6 @@ export async function runExchangeCli(argv) {
       'Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay> --config <exchange.json>'
     );
   const config = flags.config ? loadExchangeConfig(flags.config) : undefined;
-  const now = flags.now === undefined ? Date.now() : Number(flags.now);
-  if (!Number.isSafeInteger(now))
-    throw new Error('V5 exchange --now must be an integer.');
   if (command === 'serve') {
     const truncateAfter = readTruncateHook();
     const server = await startExchangeServer(config, {
@@ -60,7 +75,7 @@ export async function runExchangeCli(argv) {
       imagePath,
       to: flags.to,
       now,
-      ...(flags.ttl === undefined ? {} : { ttlMs: Number(flags.ttl) }),
+      ...(ttlMs === undefined ? {} : { ttlMs }),
       ...(flags.via === undefined ? {} : { via: flags.via }),
     });
     console.log(published.offerId);
@@ -77,7 +92,7 @@ export async function runExchangeCli(argv) {
       from: flags.from,
       now,
       ...(flags.home ? { homeDir: flags.home } : {}),
-      ...(flags.ttl === undefined ? {} : { ttlMs: Number(flags.ttl) }),
+      ...(ttlMs === undefined ? {} : { ttlMs }),
     });
     console.log(`cache: ${pulled.cachePath}`);
     console.log(`sha256: ${pulled.sha256}`);
@@ -96,7 +111,7 @@ export async function runExchangeCli(argv) {
       to: flags.to,
       outDir: flags.out,
       now,
-      ...(flags.ttl === undefined ? {} : { ttlMs: Number(flags.ttl) }),
+      ...(ttlMs === undefined ? {} : { ttlMs }),
     });
     console.log(`directory: ${exported.directory}`);
     console.log(`offer: ${exported.offerId}`);
@@ -188,13 +203,17 @@ export async function runExchangeCli(argv) {
   );
 }
 
+function parseStrictInteger(raw, min, message) {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) throw new Error(message);
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < min) throw new Error(message);
+  return value;
+}
+
 function readTruncateHook() {
   const raw = process.env.KNOLO_EXCHANGE_TRUNCATE_AFTER;
   if (raw === undefined || raw === '') return undefined;
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 1)
-    throw new Error('V5 exchange truncate hook is invalid.');
-  return value;
+  return parseStrictInteger(raw, 1, 'V5 exchange truncate hook is invalid.');
 }
 
 function parse(argv) {
