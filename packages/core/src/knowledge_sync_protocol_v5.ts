@@ -131,7 +131,7 @@ export function verifyKnowledgeSyncRequestV5(request: KnowledgeSyncRequestV1, op
   validateMessageTime(request.issuedAt, request.expiresAt, options.now);
   if (request.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 sync request keyring root mismatch.');
   const key = options.resolveKey(request.sender, request.algorithm, request.keyId);
-  if (!(key instanceof Uint8Array) || !options.verifySignature(request.algorithm, key, syncRequestPayloadV1(request), request.signature)) throw new Error('V5 sync request signature verification failed.');
+  if (!(key instanceof Uint8Array) || options.verifySignature(request.algorithm, key, syncRequestPayloadV1(request), request.signature) !== true) throw new Error('V5 sync request signature verification failed.');
 }
 
 export async function verifyKnowledgeSyncRequestV5Async(request: KnowledgeSyncRequestV1, options: KnowledgeSyncMessageAsyncVerificationOptionsV1): Promise<void> {
@@ -139,7 +139,7 @@ export async function verifyKnowledgeSyncRequestV5Async(request: KnowledgeSyncRe
   validateMessageTime(request.issuedAt, request.expiresAt, options.now);
   if (request.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 sync request keyring root mismatch.');
   const key = options.resolveKey(request.sender, request.algorithm, request.keyId);
-  if (!(key instanceof Uint8Array) || !await options.verifySignature(request.algorithm, key, syncRequestPayloadV1(request), request.signature)) throw new Error('V5 sync request signature verification failed.');
+  if (!(key instanceof Uint8Array) || (await options.verifySignature(request.algorithm, key, syncRequestPayloadV1(request), request.signature)) !== true) throw new Error('V5 sync request signature verification failed.');
 }
 
 export function verifyKnowledgeSyncResponseV5(request: KnowledgeSyncRequestV1, response: KnowledgeSyncResponseV1, options: KnowledgeSyncMessageVerificationOptionsV1): void {
@@ -149,7 +149,7 @@ export function verifyKnowledgeSyncResponseV5(request: KnowledgeSyncRequestV1, r
   if (response.keyringRoot !== request.keyringRoot) throw new Error('V5 sync response keyring root mismatch.');
   if (response.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 sync response keyring root mismatch.');
   const key = options.resolveKey(response.responder, response.algorithm, response.keyId);
-  if (!(key instanceof Uint8Array) || !options.verifySignature(response.algorithm, key, syncResponsePayloadV1(response), response.signature)) throw new Error('V5 sync response signature verification failed.');
+  if (!(key instanceof Uint8Array) || options.verifySignature(response.algorithm, key, syncResponsePayloadV1(response), response.signature) !== true) throw new Error('V5 sync response signature verification failed.');
 }
 
 export async function verifyKnowledgeSyncResponseV5Async(request: KnowledgeSyncRequestV1, response: KnowledgeSyncResponseV1, options: KnowledgeSyncMessageAsyncVerificationOptionsV1): Promise<void> {
@@ -159,7 +159,7 @@ export async function verifyKnowledgeSyncResponseV5Async(request: KnowledgeSyncR
   if (response.keyringRoot !== request.keyringRoot) throw new Error('V5 sync response keyring root mismatch.');
   if (response.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 sync response keyring root mismatch.');
   const key = options.resolveKey(response.responder, response.algorithm, response.keyId);
-  if (!(key instanceof Uint8Array) || !await options.verifySignature(response.algorithm, key, syncResponsePayloadV1(response), response.signature)) throw new Error('V5 sync response signature verification failed.');
+  if (!(key instanceof Uint8Array) || (await options.verifySignature(response.algorithm, key, syncResponsePayloadV1(response), response.signature)) !== true) throw new Error('V5 sync response signature verification failed.');
 }
 
 function validateRequest(request: KnowledgeSyncRequestV1, requireSignature: boolean, requireRequestId: boolean): void {
