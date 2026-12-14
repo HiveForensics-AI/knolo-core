@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import {
+  encodeKnowledgeExchangeReceiptV1,
   exchangeReceiptPayloadV1,
   type Digest,
   type Ed25519AuthorityKeyringV1,
@@ -127,6 +128,17 @@ export async function verifyExchangeReceiptSignature(
   if (!Number.isSafeInteger(now) || now < 0) {
     throw new Error('V5 exchange verification timestamp is invalid.');
   }
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+    throw new Error('Malformed V5 exchange receipt.');
+  }
+  if (
+    !keyring ||
+    typeof keyring !== 'object' ||
+    Array.isArray(keyring) ||
+    !Array.isArray(keyring.keys)
+  ) {
+    throw new Error('V5 exchange receipt signing key is missing.');
+  }
   if (receipt.keyringRoot !== keyring.keyringRoot) {
     throw new Error('V5 exchange receipt keyring root mismatch.');
   }
@@ -136,21 +148,28 @@ export async function verifyExchangeReceiptSignature(
   if (
     receipt.algorithm !== 'Ed25519' ||
     !receipt.keyId ||
+    !(receipt.signature instanceof Uint8Array) ||
     receipt.signature.length !== 64
   ) {
     throw new Error('V5 exchange receipt signature is malformed.');
   }
+  encodeKnowledgeExchangeReceiptV1(receipt);
   const signer = receipt.role === 'sender' ? receipt.sender : receipt.recipient;
   const matches = keyring.keys.filter(
     (key) =>
+      Boolean(key) &&
+      typeof key === 'object' &&
+      !Array.isArray(key) &&
       key.principal === signer &&
-      key.keyId === receipt.keyId &&
-      key.publicKey.length === 32
+      key.keyId === receipt.keyId
   );
   if (matches.length !== 1) {
     throw new Error('V5 exchange receipt signing key is missing.');
   }
   const key = matches[0]!;
+  if (!(key.publicKey instanceof Uint8Array) || key.publicKey.length !== 32) {
+    throw new Error('V5 exchange receipt signing key is missing.');
+  }
   const notBefore = asOptionalTimestamp(key.notBefore, 'notBefore');
   const notAfter = asOptionalTimestamp(key.notAfter, 'notAfter');
   const revokedAt = asOptionalTimestamp(key.revokedAt, 'revokedAt');
