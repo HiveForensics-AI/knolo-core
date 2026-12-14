@@ -28,7 +28,7 @@ export async function startKnoloMcpCli(
       `agentId ${opened.config.agentId} is not listed in any mount's agents array.`
     );
   }
-  serveStdio(() => opened.server);
+  serveStdio(() => opened.createServer());
   console.error('knolo-mcp: serving stdio');
 }
 
