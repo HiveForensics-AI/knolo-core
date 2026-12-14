@@ -459,6 +459,65 @@ test('redacted export drops the caller and still verifies', async () => {
   }
 });
 
+test('export finds a previous revision mounted under a new id', async (t) => {
+  const { cwd, home, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const previous = imageWith();
+  const current = imageWith('revised billing note');
+  const oldReceipt = queryReceipt(previous);
+  const newReceipt = queryReceiptWithId(current, 'qr_111111111111111111111111');
+  const auditDir = path.join(cwd, 'audit');
+  await writeFile(
+    path.join(auditDir, `${newReceipt.receiptId}.json`),
+    JSON.stringify(newReceipt)
+  );
+  await writeFile(path.join(cwd, 'current.v5'), current.bytes);
+  const mount = (id, file, image) => ({
+    id,
+    path: path.join(cwd, file),
+    sha256: sha256(image.bytes),
+    stateRoot: image.stateRoot,
+    policyPath: path.join(cwd, 'policy.json'),
+    agents: ['mcp'],
+    principal: 'box:reader',
+  });
+  const mounts = [mount('skills', 'current.v5', current)];
+  const save = () =>
+    writeFile(path.join(cwd, 'mcp.json'), JSON.stringify({ auditDir, mounts }));
+  const args = ['--config', 'mcp.json'];
+  await save();
+  await assert.rejects(
+    run(['export', oldReceipt.receiptId, ...args]),
+    /digest does not match/
+  );
+
+  const archive = mount('archive', 'skills.v5', previous);
+  mounts.push({ ...archive, stateRoot: current.stateRoot });
+  await save();
+  await assert.rejects(
+    run(['export', oldReceipt.receiptId, ...args]),
+    /digest does not match/
+  );
+  mounts[1] = archive;
+  await save();
+  const bundle = await run(['export', oldReceipt.receiptId, ...args]);
+  assert.deepEqual(bundle.receipt, oldReceipt);
+  const batch = await run(['export', '--all', ...args, '--out', 'batch']);
+  assert.equal(batch.exportedCount, 2);
+  for (const entry of batch.entries) {
+    const file =
+      entry.receiptId === oldReceipt.receiptId ? 'skills.v5' : 'current.v5';
+    const report = await run([
+      'verify',
+      path.join('batch', entry.file),
+      '--pack',
+      file,
+    ]);
+    assert.equal(report.ok, true);
+  }
+});
+
 test('config mismatch and a missing evidence principal write nothing', async () => {
   const { cwd, home } = await layout();
   try {

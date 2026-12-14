@@ -524,8 +524,18 @@ function resolveAuditDir(flags, config, cwd) {
 
 function findMount(config, receipt) {
   const mounts = Array.isArray(config?.mounts) ? config.mounts : [];
+  const named = mounts.find((mount) => mount && mount.id === receipt.imageId);
+  if (named && named.sha256 !== receipt.byteSha256) {
+    const archived = mounts.find(
+      (mount) =>
+        mount?.path &&
+        mount.sha256 === receipt.byteSha256 &&
+        mount.stateRoot === receipt.stateRoot
+    );
+    if (archived) return archived;
+  }
   return (
-    mounts.find((mount) => mount && mount.id === receipt.imageId) ??
+    named ??
     mounts.find((mount) => mount && mount.sha256 === receipt.byteSha256) ??
     null
   );
