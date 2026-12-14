@@ -10,7 +10,13 @@ import {
 function fixture() {
   return {
     image: createKnowledgeImageV5({
-      objects: [{ kind: 'source', bytes: new TextEncoder().encode('studio'), meta: { owner: 'ops' } }],
+      objects: [
+        {
+          kind: 'source',
+          bytes: new TextEncoder().encode('studio'),
+          meta: { owner: 'ops' },
+        },
+      ],
     }),
   };
 }
@@ -18,7 +24,10 @@ function fixture() {
 test('V5 Studio management snapshot is deterministic and read-only', () => {
   const input = fixture();
   const first = inspectKnowledgeStudioManagementV5(input);
-  const second = inspectKnowledgeStudioManagementV5({ ...input, image: input.image.bytes });
+  const second = inspectKnowledgeStudioManagementV5({
+    ...input,
+    image: input.image.bytes,
+  });
 
   assert.deepEqual(second, first);
   assert.equal(first.surface, 'studio-management');
@@ -44,17 +53,27 @@ test('V5 Studio management verification rejects tampering and stale inputs', () 
   const input = fixture();
   const snapshot = inspectKnowledgeStudioManagementV5(input);
   assert.throws(
-    () => verifyKnowledgeStudioManagementV5(input, { ...snapshot, readOnly: false }),
-    /malformed|root mismatch/i,
+    () =>
+      verifyKnowledgeStudioManagementV5(input, {
+        ...snapshot,
+        readOnly: false,
+      }),
+    /malformed|root mismatch/i
   );
   const other = {
     image: createKnowledgeImageV5({
-      objects: [{ kind: 'source', bytes: new TextEncoder().encode('different'), meta: { owner: 'ops' } }],
+      objects: [
+        {
+          kind: 'source',
+          bytes: new TextEncoder().encode('different'),
+          meta: { owner: 'ops' },
+        },
+      ],
     }),
   };
   assert.throws(
     () => verifyKnowledgeStudioManagementV5(other, snapshot),
-    /root mismatch|identity|state root/i,
+    /root mismatch|identity|state root/i
   );
 });
 
@@ -63,10 +82,9 @@ test('V5 Studio management ignores inherited optional inputs and rejects malform
   const queryIndex = createKnowledgeQueryIndexV5(input.image);
 
   // Prototype-inherited optional input fields must not falsely flip capability booleans.
-  const inheritedInput = Object.assign(
-    Object.create({ queryIndex }),
-    { image: input.image },
-  );
+  const inheritedInput = Object.assign(Object.create({ queryIndex }), {
+    image: input.image,
+  });
   const inspected = inspectKnowledgeStudioManagementV5(inheritedInput);
   assert.equal(inspected.capabilities.inspectQueryIndex, false);
   verifyKnowledgeStudioManagementV5(inheritedInput, inspected);
@@ -75,21 +93,30 @@ test('V5 Studio management ignores inherited optional inputs and rejects malform
   const inheritedSnapshot = Object.create(inspected);
   assert.throws(
     () => verifyKnowledgeStudioManagementV5(input, inheritedSnapshot),
-    /malformed v5 studio management snapshot/i,
+    /malformed v5 studio management snapshot/i
   );
   assert.throws(
-    () => verifyKnowledgeStudioManagementV5(input, { ...inspected, extra: 'injected' }),
-    /malformed v5 studio management snapshot/i,
+    () =>
+      verifyKnowledgeStudioManagementV5(input, {
+        ...inspected,
+        extra: 'injected',
+      }),
+    /malformed v5 studio management snapshot/i
   );
   assert.throws(
-    () => verifyKnowledgeStudioManagementV5(input, { ...inspected, managementRoot: 'not-a-digest' }),
-    /malformed v5 studio management snapshot/i,
+    () =>
+      verifyKnowledgeStudioManagementV5(input, {
+        ...inspected,
+        managementRoot: 'not-a-digest',
+      }),
+    /malformed v5 studio management snapshot/i
   );
   assert.throws(
-    () => verifyKnowledgeStudioManagementV5(input, {
-      ...inspected,
-      capabilities: { ...inspected.capabilities, inspectImage: Number.NaN },
-    }),
-    /malformed v5 studio management snapshot/i,
+    () =>
+      verifyKnowledgeStudioManagementV5(input, {
+        ...inspected,
+        capabilities: { ...inspected.capabilities, inspectImage: Number.NaN },
+      }),
+    /malformed v5 studio management snapshot/i
   );
 });

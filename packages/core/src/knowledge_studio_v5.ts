@@ -57,10 +57,13 @@ export function inspectKnowledgeStudioManagementV5(
     capabilities: {
       inspectImage: true,
       verifyImage: true,
-      inspectQueryIndex: hasOwn(input, 'queryIndex') && input.queryIndex !== undefined,
-      inspectQueryHistory: hasOwn(input, 'queryHistory') && input.queryHistory !== undefined,
+      inspectQueryIndex:
+        hasOwn(input, 'queryIndex') && input.queryIndex !== undefined,
+      inspectQueryHistory:
+        hasOwn(input, 'queryHistory') && input.queryHistory !== undefined,
       inspectRun: hasOwn(input, 'run') && input.run !== undefined,
-      inspectReplay: hasOwn(input, 'replayState') && input.replayState !== undefined,
+      inspectReplay:
+        hasOwn(input, 'replayState') && input.replayState !== undefined,
       mutateImage: false,
     },
   };
