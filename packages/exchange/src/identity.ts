@@ -39,25 +39,66 @@ export async function loadExchangeIdentity(
   return { privateKey, keyring };
 }
 
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function decodeStrictBase64(raw: string, errorMessage: string): Buffer {
+  if (
+    raw.length === 0 ||
+    raw.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)
+  ) {
+    throw new Error(errorMessage);
+  }
+  const bytes = Buffer.from(raw, 'base64');
+  if (bytes.toString('base64') !== raw) {
+    throw new Error(errorMessage);
+  }
+  return bytes;
+}
+
 function readKeyring(filePath: string): Ed25519AuthorityKeyringV1 {
   const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new Error('V5 exchange keyring must be a JSON object.');
   const record = raw as Record<string, unknown>;
-  if (!Array.isArray(record.keys) || record.keys.length === 0)
+  const rawKeys = ownField(record, 'keys');
+  if (!Array.isArray(rawKeys) || rawKeys.length === 0)
     throw new Error('V5 exchange keyring has no keys.');
-  const keyringRoot =
-    record.keyringRoot === undefined ? undefined : asDigest(record.keyringRoot);
-  const keys = record.keys.map((entry) => {
+  const rawRoot = ownField(record, 'keyringRoot');
+  const keyringRoot = rawRoot === undefined ? undefined : asDigest(rawRoot);
+  const seenKeys = new Set<string>();
+  const keys = rawKeys.map((entry) => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry))
       throw new Error('V5 exchange keyring key is malformed.');
     const key = entry as Record<string, unknown>;
-    const publicKey = Buffer.from(asString(key.publicKey), 'base64');
+    const principal = asString(ownField(key, 'principal'));
+    const keyId = asString(ownField(key, 'keyId'));
+    const pair = `${principal}\0${keyId}`;
+    if (seenKeys.has(pair)) {
+      throw new Error(
+        `V5 exchange keyring has duplicate key for ${principal}/${keyId}.`
+      );
+    }
+    seenKeys.add(pair);
+    const publicKey = decodeStrictBase64(
+      asString(ownField(key, 'publicKey')),
+      'V5 exchange keyring public key must be canonical base64.'
+    );
     if (publicKey.length !== 32)
       throw new Error('V5 exchange keyring public key must be 32 bytes.');
-    const notBefore = asOptionalTimestamp(key.notBefore, 'notBefore');
-    const notAfter = asOptionalTimestamp(key.notAfter, 'notAfter');
-    const revokedAt = asOptionalTimestamp(key.revokedAt, 'revokedAt');
+    const notBefore = asOptionalTimestamp(
+      ownField(key, 'notBefore'),
+      'notBefore'
+    );
+    const notAfter = asOptionalTimestamp(ownField(key, 'notAfter'), 'notAfter');
+    const revokedAt = asOptionalTimestamp(
+      ownField(key, 'revokedAt'),
+      'revokedAt'
+    );
     if (
       notBefore !== undefined &&
       notAfter !== undefined &&
@@ -66,8 +107,8 @@ function readKeyring(filePath: string): Ed25519AuthorityKeyringV1 {
       throw new Error('V5 exchange keyring notBefore must be before notAfter.');
     }
     return {
-      principal: asString(key.principal),
-      keyId: asString(key.keyId),
+      principal,
+      keyId,
       publicKey: new Uint8Array(publicKey),
       ...(notBefore === undefined ? {} : { notBefore }),
       ...(notAfter === undefined ? {} : { notAfter }),
@@ -78,12 +119,19 @@ function readKeyring(filePath: string): Ed25519AuthorityKeyringV1 {
 }
 
 function pemToDer(pem: string): ArrayBuffer {
-  const body = pem
-    .replace(/-----BEGIN [^-]+-----/g, '')
-    .replace(/-----END [^-]+-----/g, '')
-    .replace(/\s+/g, '');
+  const match =
+    /^\s*-----BEGIN ([A-Z0-9 ]+)-----\r?\n([\s\S]+?)\r?\n-----END \1-----\s*$/.exec(
+      pem
+    );
+  if (!match) {
+    throw new Error('V5 exchange private key PEM is malformed.');
+  }
+  const body = match[2].replace(/\s+/g, '');
   if (!body) throw new Error('V5 exchange private key PEM is empty.');
-  const bytes = Buffer.from(body, 'base64');
+  const bytes = decodeStrictBase64(
+    body,
+    'V5 exchange private key PEM base64 is malformed.'
+  );
   return bytes.buffer.slice(
     bytes.byteOffset,
     bytes.byteOffset + bytes.byteLength
