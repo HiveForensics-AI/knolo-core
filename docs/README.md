@@ -172,6 +172,11 @@ operational guides for Knolo.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. A missing config fails closed.
+- [Qwen Code](integrations/qwen-code.md) — a local stdio server for Qwen Code,
+  in `settings.json` or by `qwen mcp add`. The repository also installs with
+  `qwen extensions install` on `qwen-code` 0.30.0. The server does not listen on
+  a port. `@knolo/mcp@0.2.4` is the published command. A missing config fails
+  closed.
 - [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
   The server does not listen on a port. `@knolo/mcp@0.2.4` is the published
   command. One process is shared by every chat. A missing config fails closed.
