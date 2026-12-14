@@ -17,6 +17,13 @@ const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
 
+const identifierSchema = z
+  .string()
+  .regex(ID_PATTERN)
+  .refine((value) => value !== '.' && value !== '..', {
+    message: 'Identifier must not be "." or "..".',
+  });
+
 const karMountSchema = z
   .object({
     graphPath: z.string().min(1),
@@ -26,12 +33,12 @@ const karMountSchema = z
 
 const mountSchema = z
   .object({
-    id: z.string().regex(ID_PATTERN),
+    id: identifierSchema,
     path: z.string().min(1),
     sha256: z.string().regex(SHA256_PATTERN),
     stateRoot: z.string().regex(ROOT_PATTERN),
     policyPath: z.string().min(1),
-    agents: z.array(z.string().regex(ID_PATTERN)).min(1),
+    agents: z.array(identifierSchema).min(1),
     principal: z.string().min(1),
     kar: karMountSchema.optional(),
     kite: z.object({}).strict().optional(),
@@ -43,7 +50,7 @@ const mountSchema = z
 
 export const knoloMcpConfigSchema = z
   .object({
-    agentId: z.string().regex(ID_PATTERN).default('mcp'),
+    agentId: identifierSchema.default('mcp'),
     sessionId: z.string().min(1).max(256).optional(),
     autoRebuild: z
       .object({
@@ -109,7 +116,17 @@ export const knoloMcpConfigSchema = z
         message: 'grokHome must be an absolute path.',
       });
     }
+    const seenMountIds = new Set<string>();
     config.mounts.forEach((mount, index) => {
+      if (seenMountIds.has(mount.id)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['mounts', index, 'id'],
+          message: `Duplicate mount id "${mount.id}".`,
+        });
+      } else {
+        seenMountIds.add(mount.id);
+      }
       if (!path.isAbsolute(mount.path)) {
         context.addIssue({
           code: 'custom',
@@ -196,6 +213,12 @@ export function configPathFromArgs(
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--config') {
+      if (fromFlag !== undefined) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          '--config may only be specified once.'
+        );
+      }
       const value = argv[index + 1];
       if (!value || value.startsWith('--')) {
         throw new KnoloPluginError(
