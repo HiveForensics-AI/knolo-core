@@ -11,10 +11,10 @@ model.
 The stdio command Genkit launches is:
 
 ```bash
-npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json
 ```
 
-`@knolo/mcp@0.2.4` is the npm release. The server does not listen on a port.
+`@knolo/mcp@0.2.5` is the npm release. The server does not listen on a port.
 There is no remote URL. A mount without a `kar` block exposes `knolo_search`,
 `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block
 also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and
@@ -52,7 +52,7 @@ returns `status: "abstain"` instead of releasing an answer.
 
 ## Schema compatibility note
 
-`@knolo/mcp@0.2.4` emits JSON Schema draft 2020-12 `$schema` headers on tool
+`@knolo/mcp@0.2.5` emits JSON Schema draft 2020-12 `$schema` headers on tool
 inputs (from Zod v4 / MCP SDK v2), whereas Genkit's default Ajv validator only
 registers draft-07 meta-schemas. `discoverKnoloTools` in
 [`examples/genkit/src/host.ts`](../../examples/genkit/src/host.ts) strips only

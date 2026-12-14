@@ -13,7 +13,7 @@ const utf8SpanDecoder = new TextDecoder('utf-8', {
   ignoreBOM: true,
 });
 
-export const PUBLISHED_CLI_PACKAGE = '@knolo/cli@6.2.11';
+export const PUBLISHED_CLI_PACKAGE = '@knolo/cli@6.2.12';
 export const RECEIPT_INTEGRITY_DISCLAIMER =
   'A receipt is an integrity check. It does not mean a claim is proven.';
 

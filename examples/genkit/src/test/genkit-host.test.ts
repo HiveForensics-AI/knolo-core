@@ -70,13 +70,13 @@ test('parseJsonStringArrayEnv and resolvePublishedNpxCommand handle invalid args
     /KNOLO_CLI_ARGS must be a JSON array of strings/
   );
 
-  const linuxNpx = resolvePublishedNpxCommand('@knolo/mcp@0.2.4', 'linux');
+  const linuxNpx = resolvePublishedNpxCommand('@knolo/mcp@0.2.5', 'linux');
   assert.deepEqual(linuxNpx, {
     command: 'npx',
-    argsPrefix: ['-y', '@knolo/mcp@0.2.4'],
+    argsPrefix: ['-y', '@knolo/mcp@0.2.5'],
   });
-  const winNpx = resolvePublishedNpxCommand('@knolo/cli@6.2.11', 'win32');
-  assert.ok(winNpx.argsPrefix.includes('@knolo/cli@6.2.11'));
+  const winNpx = resolvePublishedNpxCommand('@knolo/cli@6.2.12', 'win32');
+  assert.ok(winNpx.argsPrefix.includes('@knolo/cli@6.2.12'));
   if (process.platform === 'win32') {
     // On standard Node Windows installs, resolves node.exe + npx-cli.js without cmd.exe.
     assert.ok(

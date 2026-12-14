@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createMcpHost, type GenkitMcpHost } from '@genkit-ai/mcp';
 import type { Genkit, ToolAction } from 'genkit';
 
-export const PUBLISHED_MCP_PACKAGE = '@knolo/mcp@0.2.4';
+export const PUBLISHED_MCP_PACKAGE = '@knolo/mcp@0.2.5';
 export const READ_ONLY_KNOLO_TOOLS = [
   'knolo_get',
   'knolo_search',

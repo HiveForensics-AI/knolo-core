@@ -12,7 +12,7 @@ model. A receipt is an integrity check. It does not mean a claim is proven.
 ## What this integration provides
 
 - **`mcp-host.json`**: Published stdio host config for `@genkit-ai/mcp`
-  (`npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json`, no HTTP port).
+  (`npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json`, no HTTP port).
 - **`src/host.ts`**: Fail-closed `KNOLO_MCP_CONFIG` path validation,
   `createKnoloMcpHost` (`@genkit-ai/mcp` `createMcpHost`), read-only tool
   discovery (`knolo_status`, `knolo_verify`, `knolo_search`, `knolo_get`), draft 2020-12 `$schema` normalization for Genkit's Ajv validator, and
@@ -85,7 +85,7 @@ To launch the published stdio server instead of the workspace binary, pass an
 absolute `KNOLO_MCP_CONFIG` path (or copy [`mcp-host.json`](mcp-host.json)):
 
 ```bash
-npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json
 ```
 
 See [docs/integrations/genkit.md](../../docs/integrations/genkit.md) and the
