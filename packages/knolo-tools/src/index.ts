@@ -208,6 +208,8 @@ export type KnoloGetResult = {
   content: string;
   start: number;
   end: number;
+  /** Resume at this byte, or null when the requested interval is complete. */
+  nextStart?: number | null;
   stateRoot: string;
 };
 
@@ -609,6 +611,8 @@ export class KnoloOpenClawService {
       content: excerpt.text,
       start: excerpt.start,
       end: excerpt.end,
+      nextStart:
+        excerpt.end < (request.end ?? object.bytes.length) ? excerpt.end : null,
       stateRoot: mount.image.stateRoot,
     };
   }

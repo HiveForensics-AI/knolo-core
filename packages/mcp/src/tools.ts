@@ -85,7 +85,7 @@ export function registerKnoloTools(
     'knolo_get',
     {
       description:
-        'Read an authorized Knolo evidence object at the state root returned by search.',
+        'Read an authorized Knolo evidence object at the state root returned by search. If nextStart is a number, use it as start with the same end and pin. Null completes the requested range.',
       inputSchema: z.object({
         imageId: z.string().min(1),
         objectId: z.string().min(1),
