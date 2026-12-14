@@ -23,6 +23,7 @@ import {
   verifyKnowledgeSyncRequestV5,
   verifyKnowledgeSyncRequestWithEd25519,
   verifyKnowledgeSyncResponseV5,
+  verifyKnowledgeSyncResponseV5Async,
   verifyKnowledgeSyncResponseWithEd25519,
 } from '../dist/index.js';
 
@@ -394,4 +395,162 @@ test('V5 sync protocol fails closed on omitted keyringRoot when pinned, malforme
     wantObjectIds: pinnedRequest.wantObjectIds,
   };
   assert.throws(() => decodeKnowledgeSyncRequestV1(canonicalCbor(forgedWireRequest)), /request ID mismatch/i);
+});
+
+test('V5 sync protocol rejects negative and -0 timestamps, non-objects, and unsigned messages in root/response checks', async () => {
+  const local = await makeKey();
+  const peer = await makeKey();
+  const image = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
+  const keyringRoot = 'sha256-' + 'a'.repeat(64);
+  const summary = createKnowledgeSyncSummaryV1(image, keyringRoot);
+
+  const baseRequestInput = {
+    version: 1,
+    kind: 'sync-request',
+    sender: 'local',
+    summary,
+    wantObjectIds: [],
+    wantEventIds: [],
+    algorithm: 'Ed25519',
+    keyId: 'local-1',
+    keyringRoot,
+    nonce: Uint8Array.from([11, 12, 13]),
+    issuedAt: 100,
+    expiresAt: 300,
+  };
+
+  // Negative and -0 validity windows must fail closed on request creation.
+  for (const [label, windowOverrides] of [
+    ['negative window', { issuedAt: -10, expiresAt: -5 }],
+    ['negative issuedAt', { issuedAt: -1, expiresAt: 10 }],
+    ['negative zero issuedAt', { issuedAt: -0, expiresAt: 10 }],
+  ]) {
+    assert.throws(
+      () => createKnowledgeSyncRequestV1({ ...baseRequestInput, ...windowOverrides }),
+      /window/i,
+      `expected request rejection for ${label}`
+    );
+  }
+
+  // Non-object inputs fail cleanly.
+  assert.throws(() => createKnowledgeSyncRequestV1(null), /Malformed V5 sync request/);
+  assert.throws(() => createKnowledgeSyncResponseV1(null), /Malformed V5 sync response/);
+
+  // Unsigned requests must not produce a syncRequestRootV1 or bind responses.
+  const unsignedRequest = createKnowledgeSyncRequestV1({ ...baseRequestInput, issuedAt: 0, expiresAt: 300 });
+  assert.throws(() => syncRequestRootV1(unsignedRequest), /Malformed V5 sync request/);
+  assert.throws(
+    () =>
+      createKnowledgeSyncResponseV1({
+        request: unsignedRequest,
+        version: 1,
+        kind: 'sync-response',
+        responder: 'peer',
+        summary,
+        relation: 'equal',
+        objectIds: [],
+        eventIds: [],
+        algorithm: 'Ed25519',
+        keyId: 'peer-1',
+        keyringRoot,
+        issuedAt: 0,
+        expiresAt: 300,
+      }),
+    /Malformed V5 sync request/
+  );
+
+  const signedRequest = await signKnowledgeSyncRequestWithEd25519(unsignedRequest, local.pair.privateKey, webcrypto);
+  const unsignedResponse = createKnowledgeSyncResponseV1({
+    request: signedRequest,
+    version: 1,
+    kind: 'sync-response',
+    responder: 'peer',
+    summary,
+    relation: 'equal',
+    objectIds: [],
+    eventIds: [],
+    algorithm: 'Ed25519',
+    keyId: 'peer-1',
+    keyringRoot,
+    issuedAt: 0,
+    expiresAt: 300,
+  });
+
+  // Unsigned response must not produce a syncResponseRootV1.
+  assert.throws(() => syncResponseRootV1(unsignedResponse), /Malformed V5 sync response/);
+
+  // Negative and -0 response windows must fail closed.
+  for (const [label, windowOverrides] of [
+    ['negative response window', { issuedAt: -20, expiresAt: -5 }],
+    ['negative zero response issuedAt', { issuedAt: -0, expiresAt: 10 }],
+  ]) {
+    assert.throws(
+      () =>
+        createKnowledgeSyncResponseV1({
+          request: signedRequest,
+          version: 1,
+          kind: 'sync-response',
+          responder: 'peer',
+          summary,
+          relation: 'equal',
+          objectIds: [],
+          eventIds: [],
+          algorithm: 'Ed25519',
+          keyId: 'peer-1',
+          keyringRoot,
+          ...windowOverrides,
+        }),
+      /window/i,
+      `expected response rejection for ${label}`
+    );
+  }
+
+  const signedResponse = await signKnowledgeSyncResponseWithEd25519(unsignedResponse, peer.pair.privateKey, webcrypto);
+
+  // Negative and -0 `now` must fail closed during request and response verification.
+  for (const badNow of [-1, -0]) {
+    assert.throws(
+      () =>
+        verifyKnowledgeSyncRequestV5(signedRequest, {
+          now: badNow,
+          expectedKeyringRoot: keyringRoot,
+          resolveKey: () => local.publicKey,
+          verifySignature: () => true,
+        }),
+      /validity window/i
+    );
+    assert.throws(
+      () =>
+        verifyKnowledgeSyncResponseV5(signedRequest, signedResponse, {
+          now: badNow,
+          expectedKeyringRoot: keyringRoot,
+          resolveKey: () => peer.publicKey,
+          verifySignature: () => true,
+        }),
+      /validity window/i
+    );
+  }
+
+  // Response verification must reject an unsigned request (both sync and async paths).
+  const strippedRequest = { ...signedRequest, signature: new Uint8Array() };
+  assert.throws(
+    () =>
+      verifyKnowledgeSyncResponseV5(strippedRequest, signedResponse, {
+        now: 150,
+        expectedKeyringRoot: keyringRoot,
+        resolveKey: () => peer.publicKey,
+        verifySignature: () => true,
+      }),
+    /Malformed V5 sync request/
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeSyncResponseV5Async(strippedRequest, signedResponse, {
+        now: 150,
+        expectedKeyringRoot: keyringRoot,
+        resolveKey: () => peer.publicKey,
+        verifySignature: () => true,
+      }),
+    /Malformed V5 sync request/
+  );
 });
