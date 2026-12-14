@@ -64,20 +64,17 @@ export function diffCegGraphs(beforeInput: unknown, afterInput: unknown): CegDif
 }
 
 function pairBindings(removed: EvidenceBinding[], added: EvidenceBinding[]): Pick<Extract<CegDiff, { ok: true }>, 'authority' | 'validity' | 'requirements'> {
-  const addedBySlot = new Map<string, EvidenceBinding[]>();
-  for (const binding of added) {
-    const key = `${binding.nodeId}\0${binding.evidenceId}`;
-    const list = addedBySlot.get(key) ?? [];
-    list.push(binding);
-    addedBySlot.set(key, list);
-  }
+  const addedBySlot = bindingsBySlot(added);
+  // A slot pairs only one-to-one. Two removed bindings and one added binding on
+  // the same node and evidence are a merge, not a change of either binding.
+  const removedBySlot = bindingsBySlot(removed);
   const authority: Extract<CegDiff, { ok: true }>['authority'] = [];
   const validity: Extract<CegDiff, { ok: true }>['validity'] = [];
   const requirements: Extract<CegDiff, { ok: true }>['requirements'] = [];
   for (const before of removed) {
     const key = `${before.nodeId}\0${before.evidenceId}`;
     const candidates = addedBySlot.get(key) ?? [];
-    if (candidates.length !== 1) continue;
+    if (candidates.length !== 1 || removedBySlot.get(key)?.length !== 1) continue;
     const after = candidates[0];
     if (!after) continue;
     if ((before.authority ?? null) !== (after.authority ?? null)) {
@@ -112,6 +109,17 @@ function pairBindings(removed: EvidenceBinding[], added: EvidenceBinding[]): Pic
     }
   }
   return { authority, validity, requirements };
+}
+
+function bindingsBySlot(bindings: EvidenceBinding[]): Map<string, EvidenceBinding[]> {
+  const bySlot = new Map<string, EvidenceBinding[]>();
+  for (const binding of bindings) {
+    const key = `${binding.nodeId}\0${binding.evidenceId}`;
+    const list = bySlot.get(key) ?? [];
+    list.push(binding);
+    bySlot.set(key, list);
+  }
+  return bySlot;
 }
 
 function graphOf(value: unknown): Graph | null {
