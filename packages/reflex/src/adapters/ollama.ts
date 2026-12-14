@@ -27,7 +27,7 @@ export function createOllamaReflexAdapterV1(
     /\/$/u,
     ''
   );
-  const timeoutMs = options.timeoutMs ?? 120_000;
+  const timeoutMs = validateTimeoutMs(options.timeoutMs ?? 120_000);
   const fetchImpl = options.fetchImpl ?? fetch;
   return {
     modelId: options.modelId,
@@ -88,4 +88,16 @@ export function createOllamaReflexAdapterV1(
       }
     },
   };
+}
+
+/** Largest delay Node's setTimeout honors; larger values fire after 1 ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function validateTimeoutMs(value: unknown): number {
+  if (typeof value !== 'number' || !(value >= 1 && value <= MAX_TIMEOUT_MS)) {
+    throw new Error(
+      `Ollama timeoutMs must be a number from 1 to ${MAX_TIMEOUT_MS}.`
+    );
+  }
+  return value;
 }
