@@ -13,6 +13,14 @@ export async function attachExchangeCapsule(input: {
   now: number;
   expectedRecipient: string;
 }): Promise<KnowledgeCapsuleV1> {
+  // Core skips the recipient check when expectedRecipient is undefined, so a
+  // caller that leaves it out would accept an offer addressed to anyone.
+  if (
+    typeof input.expectedRecipient !== 'string' ||
+    input.expectedRecipient.length === 0
+  ) {
+    throw new Error('V5 exchange capsule requires an expected recipient.');
+  }
   await verifyKnowledgeExchangeOfferWithEd25519(
     input.offer,
     input.keyring,
