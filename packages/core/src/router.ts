@@ -132,8 +132,8 @@ export function validateRouteDecisionV1(
   }
 
   // Read each field at most once, and only when it is needed: a getter could
-  // return a different value each time, and main never read candidates after
-  // an invalid selected id.
+  // return a different value each time. Candidates are not read after an
+  // invalid selected id.
   const fields = decision as { selected?: unknown; candidates?: unknown };
   const selected: unknown = fields.selected;
   const selectedError = agentIdError('selected', selected);
@@ -198,9 +198,9 @@ export function selectAgentIdFromRouteDecisionV1(
   opts: { fallbackAgentId?: string } = {}
 ): { agentId: string; reason: 'selected' | 'top_candidate' | 'fallback' } {
   // Read each field at most once, and only when it is needed: a getter could
-  // return a different value each time, and main returned a registered
-  // selected id before it looked at candidates. A decision that is not an
-  // object has no fields.
+  // return a different value each time. A registered selected id is returned
+  // before candidates are read. A decision that is not an object has no
+  // fields.
   const fields = (
     typeof decision === 'object' &&
     decision !== null &&
@@ -233,20 +233,24 @@ export function selectAgentIdFromRouteDecisionV1(
     if (id === undefined) continue;
     registered.push({ agentId: id, item });
   }
-  // One registered candidate wins whatever its score is, and main never read
-  // that score (sorting one element calls no comparator), so do not read it.
+  // One registered candidate wins whatever its score is, so its score is not
+  // read.
   if (registered.length === 1) {
     return { agentId: registered[0].agentId, reason: 'top_candidate' };
   }
-  // Each score is read once. A missing or non-finite score ranks last: in
-  // b.score - a.score || ..., NaN counts as a tie and the score is ignored.
+  // Each score is read once. A number, or a non-blank string such as '0.9'
+  // (model output often quotes numbers), is ranked by its numeric value; any
+  // other or non-finite score ranks last. In b.score - a.score || ..., NaN
+  // would count as a tie and the score would be ignored.
   const ranked = registered.map(({ agentId, item }) => {
-    const score = item.score;
-    return {
-      agentId,
-      score:
-        typeof score === 'number' && Number.isFinite(score) ? score : -Infinity,
-    };
+    const raw = item.score;
+    const score =
+      typeof raw === 'number'
+        ? raw
+        : typeof raw === 'string' && raw.trim() !== ''
+          ? Number(raw)
+          : Number.NaN;
+    return { agentId, score: Number.isFinite(score) ? score : -Infinity };
   });
   ranked.sort(
     (a, b) =>

@@ -392,9 +392,24 @@ test('candidates rank by score, and a score that is not a finite number ranks la
     ]),
     { agentId: 'm.agent', reason: 'top_candidate' }
   );
-  // main coerced these through b.score - a.score ('0.9' as 0.9, null as 0,
-  // true as 1); they now rank after every finite numeric score.
-  for (const score of ['0.9', null, true, '', Symbol('score'), 1n]) {
+  // A numeric string is ranked by its value, as b.score - a.score did on main.
+  for (const [score, agentId] of [
+    ['0.9', 'z.agent'],
+    [' 0.05 ', 'a.agent'],
+  ]) {
+    assert.deepEqual(
+      top([
+        { agentId: 'z.agent', score },
+        { agentId: 'a.agent', score: 0.1 },
+      ]),
+      { agentId, reason: 'top_candidate' },
+      score
+    );
+  }
+  // main coerced these through b.score - a.score ('n/a' and '1abc' as NaN, a
+  // tie; null as 0; true as 1) or threw (a symbol or a bigint); they now rank
+  // after every finite score.
+  for (const score of ['n/a', '1abc', null, true, Symbol('score'), 1n]) {
     assert.deepEqual(
       top([
         { agentId: 'a.agent', score },
@@ -402,6 +417,17 @@ test('candidates rank by score, and a score that is not a finite number ranks la
       ]),
       { agentId: 'z.agent', reason: 'top_candidate' },
       String(score)
+    );
+  }
+  // main read a blank string as 0; it now ranks after a negative finite score.
+  for (const score of ['', '  ']) {
+    assert.deepEqual(
+      top([
+        { agentId: 'a.agent', score },
+        { agentId: 'z.agent', score: -1 },
+      ]),
+      { agentId: 'z.agent', reason: 'top_candidate' },
+      JSON.stringify(score)
     );
   }
   // With no finite score at all, the id order decides, whatever the input order.
@@ -506,8 +532,8 @@ test('route decision fields are read at most once, and only when needed', () => 
   });
   assert.deepEqual(validateRouteDecisionV1(run.d, ab), { ok: true });
   assert.deepEqual(run.reads, { selected: 1, candidates: 1 });
-  // select: a registered selected id is returned without reading candidates
-  // (as on main), and without a second read of selected.
+  // select: a registered selected id is returned without reading candidates,
+  // and without a second read of selected.
   run = counted({ selected: 'a.agent', candidates: [] });
   assert.deepEqual(select(run.d, ab), {
     agentId: 'a.agent',
@@ -600,8 +626,7 @@ test('route decision fields are read at most once, and only when needed', () => 
   assert.equal(reads.selectScore, 2);
 
   // select, one registered candidate among several: its score cannot change
-  // the result, so no score is read (main sorts one element without calling
-  // the comparator).
+  // the result, so no score is read.
   resetReads();
   assert.deepEqual(
     select(
