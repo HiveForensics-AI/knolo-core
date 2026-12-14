@@ -72,7 +72,9 @@ node packages/box/bin/knolo-box.mjs status --config "$HOME/box.config.json"
 not rebuild the image. The copy keeps the `sha256` and `stateRoot` in
 `pins.json`. Memory and transcripts stay out unless `--allow-private` is
 set, and the report names that choice. A failed check writes nothing and
-exits 1.
+exits 1. An existing symlink at an image or report destination also stops
+the export before any destination is replaced. Existing regular files can
+be replaced through staged, per-file renames.
 
 ```bash
 # Step: export
