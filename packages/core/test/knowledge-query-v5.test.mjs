@@ -145,6 +145,51 @@ test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   verifyKnowledgeQueryResultV5(image, result);
 });
 
+test('V5 query replay avoids a second full image copy', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(image, 'FROM metadata LIMIT 10');
+  let copies = 0;
+  // Count full-size slices on this input and its descendants, without a
+  // timing threshold or any changes to the global Uint8Array prototype.
+  class TrackedBytes extends Uint8Array {
+    slice(...args) {
+      const copy = super.slice(...args);
+      if (copy.byteLength === image.byteLength) copies++;
+      return copy;
+    }
+  }
+
+  verifyKnowledgeQueryResultV5(new TrackedBytes(image), result);
+  assert.ok(copies <= 1, 'query replay copied the image more than once');
+});
+
+test('V5 replay takes a fresh snapshot from the bytes on every call', () => {
+  const first = fixtureImage();
+  const second = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('later'), meta: {} },
+    ],
+  });
+  const query = 'FROM * LIMIT 10';
+  const original = queryKnowledgeImageV5(first, query);
+  const later = queryKnowledgeImageV5(second, query);
+  assert.notEqual(original.stateRoot, later.stateRoot);
+
+  // The wrapper's materialized fields still describe the second image.
+  const input = { ...second, bytes: first };
+  verifyKnowledgeQueryResultV5(input, original);
+  input.bytes = second.bytes;
+  assert.throws(
+    () => verifyKnowledgeQueryResultV5(input, original),
+    /V5 query result state root mismatch/
+  );
+  verifyKnowledgeQueryResultV5(input, later);
+  assert.throws(
+    () => verifyKnowledgeQueryResultV5(input, { ...later, hits: [] }),
+    /V5 query result root mismatch/
+  );
+});
+
 test('V5 EQL rejects unsupported or unbounded expressions', () => {
   assert.throws(
     () => parseKnowledgeQueryV5('SELECT * FROM chunk'),

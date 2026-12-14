@@ -224,6 +224,16 @@ export function queryKnowledgeImageV5(
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
     : mountKnowledgeImageV5(input);
+  return queryMountedImage(image, expression, index);
+}
+
+// Keep this private. Both public entry points mount the input bytes before
+// calling it, so replay can use the same snapshot it checked the root against.
+function queryMountedImage(
+  image: KnowledgeImageV5,
+  expression: string | KnowledgeQueryPlanV1,
+  index?: KnowledgeQueryIndexV1
+): KnowledgeQueryResultV1 {
   const plan =
     typeof expression === 'string'
       ? parseKnowledgeQueryV5(expression)
@@ -294,7 +304,7 @@ export function verifyKnowledgeQueryResultV5(
     : mountKnowledgeImageV5(input);
   if (!result || result.version !== 1 || result.stateRoot !== image.stateRoot)
     throw new Error('V5 query result state root mismatch.');
-  const expected = queryKnowledgeImageV5(image, result.plan);
+  const expected = queryMountedImage(image, result.plan);
   // Undefined values are omitted, matching a missing field. Every other
   // enumerable field stays in the canonical bytes, so an extra field fails.
   const normalizeHits = (hits: readonly object[]): CborValue[] =>
