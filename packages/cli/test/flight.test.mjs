@@ -13,6 +13,7 @@ import {
   MAX_FLIGHT_EVENTS,
   parseFlightEvents,
   renderEventText,
+  runFlightCli,
 } from '../bin/flight.mjs';
 
 const cliPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../bin/knolo.mjs');
@@ -298,5 +299,48 @@ test('parseFlightEvents rejects Object.prototype keys in event.kind cleanly', ()
       assert.equal(result.ok, false, kind);
       assert.equal(result.code, 'FLIGHT_EVENTS_INVALID', kind);
     }
+  }
+});
+
+test('flight CLI rejects unknown flags, cross-subcommand flags, empty values, and extra arguments', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-args-'));
+  try {
+    writeFileSync(path.join(dir, 'events.json'), readFileSync(path.join(fixture, 'events.json')));
+    writeFileSync(path.join(dir, 'sample.log'), readFileSync(path.join(fixture, 'sample.log')));
+    const ingested = run(
+      ['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'ok.knolo'],
+      dir
+    );
+    assert.equal(ingested.status, 0, ingested.stderr);
+
+    const cases = [
+      [['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'bad.knolo', '--bogus', '1'], /Unknown flight option "--bogus"/],
+      [['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'bad.knolo', '--', 'extra'], /Unknown flight option "--"/],
+      [['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'bad.knolo', '--constructor', 'x'], /Unknown flight option "--constructor"/],
+      [['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'bad.knolo', '-x'], /Unknown flight option "-x"/],
+      [['flight', '--image', 'ok.knolo'], /Unknown option "--image" without a flight command/],
+      [['flight', '--json'], /Unknown option "--json" without a flight command/],
+      [['flight', 'help', 'stray'], /Unexpected flight argument "stray"/],
+      [['flight', 'help', '--image', 'ok.knolo'], /Unknown option "--image" for flight help/],
+      [['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'bad.knolo', '--image', 'ok.knolo'], /Unknown option "--image" for flight ingest/],
+      [['flight', 'verify-log', '--image', 'ok.knolo', '--log', 'sample.log', '--out', 'bad.knolo'], /Unknown option "--out" for flight verify-log/],
+      [['flight', 'verify-log', '--image', 'ok.knolo', '--log', 'sample.log', '--events', 'events.json'], /Unknown option "--events" for flight verify-log/],
+      [['flight', 'ingest', '--events', '', '--log', 'sample.log', '--out', 'bad.knolo'], /Missing value for --events/],
+      [['flight', 'ingest', '--events', '   ', '--log', 'sample.log', '--out', 'bad.knolo'], /Missing value for --events/],
+      [['flight', 'verify-log', '--image', '', '--log', 'sample.log'], /Missing value for --image/],
+      [['flight', 'ingest', 'stray', '--events', 'events.json', '--log', 'sample.log', '--out', 'bad.knolo'], /Unexpected flight argument "stray"/],
+      [['flight', 'verify-log', 'stray', '--image', 'ok.knolo', '--log', 'sample.log'], /Unexpected flight argument "stray"/],
+    ];
+    for (const [args, pattern] of cases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, pattern, args.join(' '));
+      assert.equal(res.stdout, '', args.join(' '));
+    }
+    await assert.rejects(() => runFlightCli(['ingest', '--image', 'ok.knolo', '--help']), /Unknown option "--image" for flight ingest/);
+    await assert.rejects(() => runFlightCli(['bogus', '--help']), /Unknown flight command "bogus"/);
+    assert.equal(existsSync(path.join(dir, 'bad.knolo')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
