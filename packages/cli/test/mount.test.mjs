@@ -928,3 +928,76 @@ test('mount add still refuses default-allow policy when mcp:reader is explicitly
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('mount list and remove reject add-only flags instead of ignoring them', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const files = await writeImage(cwd, image);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const opts = {
+      core,
+      cwd,
+      homeDir: home,
+      addPack: forbiddenAdd,
+      print() {},
+    };
+    await runMountCli(
+      [
+        'add',
+        `sha256:${files.digest}`,
+        '--path',
+        files.imagePath,
+        '--policy',
+        files.policyPath,
+        '--config',
+        configPath,
+        '--id',
+        'skills',
+        '--audit-dir',
+        path.join(home, 'audit'),
+      ],
+      opts
+    );
+    await runMountCli(
+      [
+        'add',
+        `sha256:${files.digest}`,
+        '--path',
+        files.imagePath,
+        '--policy',
+        files.policyPath,
+        '--config',
+        configPath,
+        '--id',
+        'files',
+      ],
+      opts
+    );
+    const before = await readFile(configPath, 'utf8');
+
+    for (const extra of [
+      ['--policy', files.policyPath],
+      ['--path', files.imagePath],
+      ['--id', 'skills'],
+      ['--audit-dir', path.join(home, 'audit')],
+      ['--agent', 'other'],
+    ]) {
+      await assert.rejects(
+        runMountCli(['list', '--config', configPath, ...extra], opts),
+        new RegExp(`Unknown option ${extra[0]}`)
+      );
+      await assert.rejects(
+        runMountCli(
+          ['remove', 'files', '--config', configPath, ...extra],
+          opts
+        ),
+        new RegExp(`Unknown option ${extra[0]}`)
+      );
+    }
+    assert.equal(await readFile(configPath, 'utf8'), before);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
