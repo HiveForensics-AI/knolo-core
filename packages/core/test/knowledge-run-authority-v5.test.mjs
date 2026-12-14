@@ -171,3 +171,75 @@ test('V5 run authority fails closed on omitted keyringRoot when pinned, malforme
     );
   }
 });
+
+test('V5 run authority requires strict boolean verification, non-empty keys, own envelope fields, and non-negative timestamps', async () => {
+  const image = createKnowledgeImageV5({
+    objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('authority'), meta: {} }],
+  });
+  const run = createKnowledgeRunV1({
+    agentId: 'agent',
+    imageStateRoot: image.stateRoot,
+    input: { task: 'run' },
+    createdAt: 1,
+  });
+  const keyringRoot = 'sha256-' + 'a'.repeat(64);
+  const envelope = {
+    version: 1,
+    issuer: 'root',
+    subject: 'agent',
+    runId: run.runId,
+    runRoot: run.runRoot,
+    imageStateRoot: run.imageStateRoot,
+    keyringRoot,
+    issuedAt: 10,
+    expiresAt: 30,
+    algorithm: 'test',
+    keyId: 'root-1',
+    signature: Uint8Array.from([1]),
+  };
+  const baseOptions = {
+    now: 20,
+    expectedKeyringRoot: keyringRoot,
+    resolveKey: () => Uint8Array.from([1]),
+    verifySignature: () => true,
+  };
+
+  // Non-boolean truthy return from verifySignature must fail closed in sync and async paths.
+  for (const truthy of ['ok', 1, {}, []]) {
+    assert.throws(
+      () => verifyKnowledgeRunAuthorityV5(run, envelope, { ...baseOptions, verifySignature: () => truthy }),
+      /signature verification failed/i
+    );
+    await assert.rejects(
+      () => verifyKnowledgeRunAuthorityV5Async(run, envelope, { ...baseOptions, verifySignature: async () => truthy }),
+      /signature verification failed/i
+    );
+  }
+
+  // Empty resolved key must fail closed before verifying.
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, envelope, { ...baseOptions, resolveKey: () => new Uint8Array() }),
+    /signature verification failed/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeRunAuthorityV5Async(run, envelope, { ...baseOptions, resolveKey: () => new Uint8Array() }),
+    /signature verification failed/i
+  );
+
+  // Prototype-inherited envelope fields must fail closed.
+  const inheritedEnvelope = Object.create(envelope);
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, inheritedEnvelope, baseOptions),
+    /Malformed or expired/i
+  );
+
+  // Array envelopes and negative timestamps must fail closed.
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, Object.assign([], envelope), baseOptions),
+    /Malformed or expired/i
+  );
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, { ...envelope, issuedAt: -5 }, { ...baseOptions, now: -1 }),
+    /Malformed or expired/i
+  );
+});
