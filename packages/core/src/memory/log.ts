@@ -262,8 +262,8 @@ function stableSerializeMemoryOp(op: MemoryOpV1): string {
       memory.id,
       memory.kind,
       memory.text,
-      // Labels arrive in host-locale order from label.ts; sort them so the
-      // tie-break key is the same on every host.
+      // Ops are compared before they are normalized, so their labels can be
+      // in any order; sort them so the tie-break key is the same on every host.
       memory.labels.slice().sort(compareCodeUnits).join(','),
       memory.namespace ?? '',
       memory.source ?? '',
