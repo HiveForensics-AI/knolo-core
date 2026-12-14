@@ -17,13 +17,25 @@ export function makeContextPatch(
   hits: Hit[],
   opts: { budget?: 'mini' | 'small' | 'full' } = {}
 ): ContextPatch {
-  const budget = opts.budget ?? 'small';
+  const budget = opts.budget === undefined ? 'small' : opts.budget;
   const limits = {
     mini: { snippets: 3, chars: 240 },
     small: { snippets: 6, chars: 420 },
     full: { snippets: 10, chars: 900 },
   } as const;
-  const limit = limits[budget];
+  if (
+    typeof budget !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(limits, budget)
+  ) {
+    const label =
+      typeof budget === 'string'
+        ? budget
+        : budget === null
+          ? 'null'
+          : typeof budget;
+    throw new Error(`Unknown context patch budget: ${label}.`);
+  }
+  const limit = limits[budget as keyof typeof limits];
   const snippets = hits.slice(0, limit.snippets).map((h) => ({
     text: truncate(h.text, limit.chars),
     source: h.source,
