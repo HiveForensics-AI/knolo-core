@@ -124,7 +124,9 @@ export class KnowledgeTransactionV5 {
     // transaction as it was.
     const copies: KnowledgeObjectInput[] = [];
     for (const object of objects) copies.push(copyTransactionObject(object));
-    this.objects.push(...copies);
+    // A loop, not push(...copies): spreading a large batch passes one argument
+    // per entry and can exceed the argument limit.
+    for (const copy of copies) this.objects.push(copy);
     return this;
   }
 
@@ -154,6 +156,7 @@ function cloneImage(image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): Kno
     : mountKnowledgeImageV5(image as ArrayBufferLike);
 }
 
+const objectConstructorSource = Function.prototype.toString.call(Object);
 const typedArrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;
 
 // Reads the typed array's internal name, so a Uint8Array (or Buffer) from
@@ -165,11 +168,19 @@ function isUint8Array(value: unknown): value is Uint8Array {
 
 // An object literal or Object.create(null), also from another realm; a Date,
 // Map, Set, boxed primitive, typed array or class instance would be flattened
-// by the spread copy below.
+// by the spread copy below. So would Object.create(Object.create(null)) with
+// inherited keys, and the Math, JSON, Reflect, Atomics and Intl objects, whose
+// prototype is Object.prototype: the tag rules out the latter, and the own
+// constructor of Object.prototype (matched by its native source, so another
+// realm passes) rules out the former.
 function isPlainMeta(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === null || Object.getPrototypeOf(proto) === null;
+  if (proto === null) return true;
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  const constructor = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
+  return typeof constructor === 'function' && Function.prototype.toString.call(constructor) === objectConstructorSource;
 }
 
 // new Uint8Array(...) would turn a string into empty bytes, a number into that

@@ -78,7 +78,20 @@ test('addObjects queues nothing when any entry is rejected', () => {
   tx.addObject(ok);
   assert.throws(() => tx.addObjects([ok, { kind: 'chunk', bytes: 'bad', meta: {} }]));
   assert.equal(tx.objects.length, 1);
-  assert.deepEqual(tx.commit().objects.map((object) => decoder.decode(object.bytes)).sort(), ['base', 'ok']);
+  // The transaction stays usable after a rejected batch.
+  tx.addObject({ kind: 'chunk', bytes: encoder.encode('later'), meta: {} });
+  assert.equal(tx.objects.length, 2);
+  assert.deepEqual(tx.commit().objects.map((object) => decoder.decode(object.bytes)).sort(), ['base', 'later', 'ok']);
+});
+
+test('addObjects queues a large valid batch', () => {
+  // Spreading the copies into push passes one argument per entry; 200,000
+  // entries threw RangeError: Maximum call stack size exceeded.
+  const batch = Array.from({ length: 200_000 }, () => ({ kind: 'chunk', bytes: new Uint8Array(0), meta: {} }));
+  const tx = store().beginTransaction();
+  assert.equal(tx.addObjects(batch), tx);
+  assert.equal(tx.objects.length, batch.length);
+  tx.rollback();
 });
 
 test('V5 transactions copy the bytes and meta they checked, read once', () => {
@@ -142,4 +155,29 @@ test('a closed transaction still reports that it is closed before checking entri
   tx.rollback();
   assert.throws(() => tx.addObject({ kind: 'chunk', bytes: 'bad', meta: null }), /^Error: V5 transaction is closed\.$/);
   assert.throws(() => tx.addObjects([null]), /^Error: V5 transaction is closed\.$/);
+  // An empty batch checks the transaction too; on main it returned without error.
+  assert.throws(() => tx.addObjects([]), /^Error: V5 transaction is closed\.$/);
+  const open = store().beginTransaction();
+  assert.equal(open.addObjects([]), open);
+  assert.equal(open.objects.length, 0);
+  open.rollback();
+});
+
+test('V5 transactions reject meta whose inherited keys or intrinsic contents the copy would drop', () => {
+  // On main these metas committed {}. Object.create(Object.create(null)) has a
+  // prototype whose own prototype is null, and Math, JSON, Reflect, Atomics and
+  // Intl have Object.prototype as their prototype.
+  const inherited = Object.create(null);
+  inherited.source = 'policy.md';
+  const meta = Object.create(inherited);
+  assert.equal(meta.source, 'policy.md');
+  assert.deepEqual({ ...meta }, {});
+  for (const value of [meta, Object.create(Object.create(null)), Math, JSON, Reflect, Atomics, Intl, vm.runInNewContext('Math')]) {
+    const tx = store().beginTransaction();
+    assert.throws(() => tx.addObject({ kind: 'chunk', bytes: encoder.encode('x'), meta: value }), /^Error: V5 transaction object meta must be a plain object\.$/);
+    assertNothingQueued(tx);
+  }
+  const tx = store().beginTransaction();
+  assert.throws(() => tx.addObjects([{ kind: 'chunk', bytes: encoder.encode('ok'), meta: {} }, { kind: 'chunk', bytes: encoder.encode('x'), meta }]), /^Error: V5 transaction object meta must be a plain object\.$/);
+  assertNothingQueued(tx);
 });
