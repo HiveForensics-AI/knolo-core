@@ -234,6 +234,55 @@ for (const mode of ['hold', 'choosing']) {
 }
 
 test(
+  'recovery also removes dead ticket siblings when its marker was already removed',
+  { timeout: 15_000 },
+  async (t) => {
+    const { config, configPath } = await fixture(t);
+    const [holder] = await workers(t, 'hold', configPath, 1);
+    const acquired = once(holder, 'message');
+    holder.send('go');
+    await acquired;
+    await stop(holder);
+    const marker = (await readdir(config.auditDir)).find((name) =>
+      name.endsWith('.lock')
+    );
+    assert.ok(marker);
+    await fsPromises.unlink(path.join(config.auditDir, marker));
+    const service = await KnoloOpenClawService.create(config);
+    await service.search({ query: 'refunds' }, caller);
+    assert.equal((await retained(config)).count, 1);
+    assert.ok(
+      (await readdir(config.auditDir)).every((name) =>
+        receiptPattern.test(name)
+      )
+    );
+  }
+);
+
+test(
+  'termination between publication and pruning does not block the next retention transaction',
+  { timeout: 15_000 },
+  async (t) => {
+    const { config, configPath } = await fixture(t, { maxAuditRecords: 1 });
+    const service = await KnoloOpenClawService.create(config);
+    await service.search({ query: 'refunds' }, caller);
+    const [writer] = await workers(t, 'publish', configPath, 1);
+    const published = once(writer, 'message');
+    writer.send('go');
+    assert.equal((await published)[0].published, true);
+    assert.equal((await retained(config)).count, 2);
+    await stop(writer);
+    await service.search({ query: 'refunds' }, caller);
+    assert.equal((await retained(config)).count, 1);
+    assert.ok(
+      (await readdir(config.auditDir)).every((name) =>
+        receiptPattern.test(name)
+      )
+    );
+  }
+);
+
+test(
   'an old live ticket cannot be stolen, and timed-out waiters remove their own records',
   { timeout: 15_000 },
   async (t) => {

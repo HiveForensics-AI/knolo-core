@@ -101,9 +101,10 @@ async function ticket(
   name: string,
   host: string
 ): Promise<bigint | null | undefined> {
-  const match = PARTICIPANT.exec(name);
+  const registration = name.replace(/\.(?:ready|preparing)$/u, '');
+  const match = PARTICIPANT.exec(registration);
   if (!match) return undefined;
-  const file = path.join(directory, name);
+  const file = path.join(directory, registration);
   if (match[1] === host && !processExists(Number(match[2]))) {
     // A participant name is unique for one acquisition and is never reused.
     // Concurrent recovery therefore cannot delete a successor's ownership.
@@ -112,6 +113,9 @@ async function ticket(
     await remove(`${file}.preparing`);
     return undefined;
   }
+  // Recovery may itself have been interrupted after removing the marker.
+  // Sweep its dead owner's siblings, but count only registration records.
+  if (name !== registration) return undefined;
   let text: string;
   try {
     if (!(await afterWindowsReadersClose(() => lstat(file))).isFile())
@@ -175,6 +179,7 @@ export async function withAuditDirectoryLock<T>(
     let maximum = 0n;
     for (const peer of await readdir(directory)) {
       checkTime();
+      if (!peer.startsWith('.knolo-audit-')) continue;
       const value = await ticket(directory, peer, host);
       if (value !== undefined && value !== null && value > maximum)
         maximum = value;

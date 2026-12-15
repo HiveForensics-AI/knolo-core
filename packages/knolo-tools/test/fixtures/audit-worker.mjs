@@ -8,10 +8,28 @@ import { syncBuiltinESMExports } from 'node:module';
 const [mode, configPath] = process.argv.slice(2);
 const config = JSON.parse(await readFile(configPath, 'utf8'));
 const service =
-  mode === 'write' ? await KnoloOpenClawService.create(config) : undefined;
+  mode === 'write' || mode === 'publish'
+    ? await KnoloOpenClawService.create(config)
+    : undefined;
 process.send({ ready: true });
 process.once('message', async () => {
   try {
+    if (mode === 'publish') {
+      const original = fsPromises.rename;
+      fsPromises.rename = async (source, destination) => {
+        const result = await original(source, destination);
+        if (
+          /^qr_[a-f0-9]{24}\.json$/u.test(path.basename(String(destination)))
+        ) {
+          process.send({ published: true });
+          await new Promise(() => {
+            setInterval(() => {}, 1_000);
+          });
+        }
+        return result;
+      };
+      syncBuiltinESMExports();
+    }
     if (mode === 'hold' || mode === 'choosing') {
       if (mode === 'choosing') {
         const original = fsPromises.rename;
