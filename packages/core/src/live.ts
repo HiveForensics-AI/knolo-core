@@ -54,9 +54,12 @@ export class LivePack {
   private mutationQueue: Promise<void> = Promise.resolve();
 
   constructor(base: Pack, opts: LivePackOptions = {}) {
+    if (!isRecordObject(opts)) {
+      throw new Error('LivePack options must be an object when provided.');
+    }
     this.base = base;
     this.graph = normalizeLiveGraphOptions(base, opts);
-    this.actor = normalizeLiveActor(opts.actor);
+    this.actor = normalizeLiveActor(ownValue(opts, 'actor'));
     this.baseEntries = extractBaseEntries(base);
     this.baseDocsById = indexBaseEntries(this.baseEntries);
     this.merged = base;
@@ -152,8 +155,7 @@ export class LivePack {
   }
 
   public async serialize(): Promise<Uint8Array> {
-    await this.mutationQueue;
-    const docs = this.collectMergedDocs();
+    const docs = await this.enqueueRead(() => this.collectMergedDocs());
     const buildOpts: Parameters<typeof buildPack>[1] = this.graph.enabled
       ? {
           graph: {
@@ -174,10 +176,14 @@ export class LivePack {
 
   /** Return the append-only mutation stream since this LivePack was created. */
   public async serializePatchPack(): Promise<Uint8Array> {
-    await this.mutationQueue;
+    const ops = await this.enqueueRead(() =>
+      this.patchOps.map((op) =>
+        op.op === 'upsert' ? { ...op, doc: cloneLiveDoc(op.doc) } : { ...op }
+      )
+    );
     const { createPatchPack, serializePatchPack } =
       await import('./patch_pack.js');
-    return serializePatchPack(createPatchPack(this.base, this.patchOps));
+    return serializePatchPack(createPatchPack(this.base, ops));
   }
 
   private recordPatch(input: {
@@ -216,6 +222,18 @@ export class LivePack {
     return run.then(() => this);
   }
 
+  private enqueueRead<T>(task: () => T): Promise<T> {
+    const run = this.mutationQueue.then(
+      () => task(),
+      () => task()
+    );
+    this.mutationQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
   private getMutableDoc(id: string): LiveDoc | undefined {
     const overlay = this.overlay.get(id);
     if (overlay) return overlay;
@@ -240,6 +258,16 @@ export async function createLivePack(
   docs: LiveDoc[] = [],
   opts: LivePackOptions = {}
 ): Promise<LivePack> {
+  if (!Array.isArray(docs)) {
+    throw new Error('createLivePack(...): docs must be an array.');
+  }
+  for (let i = 0; i < docs.length; i += 1) {
+    if (!hasOwn(docs, i)) {
+      throw new Error(
+        `createLivePack(...): docs array must not contain sparse holes (index ${i}).`
+      );
+    }
+  }
   const live = new LivePack(base, opts);
   for (const doc of docs) {
     await live.addDocument(doc);
@@ -258,12 +286,33 @@ function normalizeLiveGraphOptions(
   base: Pack,
   opts: LivePackOptions
 ): NormalizedLivePackOptions['graph'] {
-  const graphRequested = opts.graph?.enabled;
+  const rawGraph = ownValue(opts, 'graph');
+  if (rawGraph !== undefined && !isRecordObject(rawGraph)) {
+    throw new Error('LivePack options.graph must be an object when provided.');
+  }
+  const graphRequested = rawGraph ? ownValue(rawGraph, 'enabled') : undefined;
+  if (graphRequested !== undefined && typeof graphRequested !== 'boolean') {
+    throw new Error(
+      'LivePack options.graph.enabled must be a boolean when provided.'
+    );
+  }
+  const maxEdgesPerDoc = rawGraph
+    ? ownValue(rawGraph, 'maxEdgesPerDoc')
+    : undefined;
+  if (
+    maxEdgesPerDoc !== undefined &&
+    (typeof maxEdgesPerDoc !== 'number' ||
+      !Number.isInteger(maxEdgesPerDoc) ||
+      maxEdgesPerDoc < 1)
+  ) {
+    throw new Error(
+      'LivePack options.graph.maxEdgesPerDoc must be a positive integer when provided.'
+    );
+  }
+
   const inferredEnabled =
     graphRequested ??
-    (opts.graph?.maxEdgesPerDoc !== undefined
-      ? true
-      : Boolean(base.meta.claimGraph));
+    (maxEdgesPerDoc !== undefined ? true : Boolean(base.meta.claimGraph));
 
   if (!inferredEnabled) {
     return { enabled: false };
@@ -271,9 +320,7 @@ function normalizeLiveGraphOptions(
 
   return {
     enabled: true,
-    ...(opts.graph?.maxEdgesPerDoc !== undefined
-      ? { maxEdgesPerDoc: opts.graph.maxEdgesPerDoc }
-      : {}),
+    ...(maxEdgesPerDoc !== undefined ? { maxEdgesPerDoc } : {}),
   };
 }
 
@@ -308,14 +355,25 @@ function normalizeBaseDocId(id: string | null | undefined): string | undefined {
 }
 
 function normalizeLiveDocument(doc: LiveDoc): LiveDoc {
-  if (!doc || typeof doc !== 'object') {
+  if (!isRecordObject(doc)) {
     throw new Error('LivePack expects document objects with stable ids.');
   }
 
-  const id = normalizeLiveId(doc.id, 'LivePack document');
-  const text = normalizeLiveText(doc.text, `LivePack document "${id}"`);
-  const heading = validateOptionalString(doc.heading, 'heading', id);
-  const namespace = validateOptionalString(doc.namespace, 'namespace', id);
+  const id = normalizeLiveId(ownValue(doc, 'id'), 'LivePack document');
+  const text = normalizeLiveText(
+    ownValue(doc, 'text'),
+    `LivePack document "${id}"`
+  );
+  const heading = validateOptionalString(
+    ownValue(doc, 'heading'),
+    'heading',
+    id
+  );
+  const namespace = validateOptionalString(
+    ownValue(doc, 'namespace'),
+    'namespace',
+    id
+  );
 
   return {
     id,
@@ -326,26 +384,29 @@ function normalizeLiveDocument(doc: LiveDoc): LiveDoc {
 }
 
 function normalizeLivePatch(patch: LiveDocumentPatch): LiveDocumentPatch {
-  if (!patch || typeof patch !== 'object') {
+  if (!isRecordObject(patch)) {
     throw new Error(
       'LivePack.updateDocument(...) expects an object with an id.'
     );
   }
 
-  const id = normalizeLiveId(patch.id, 'LivePack.updateDocument(...)');
+  const id = normalizeLiveId(
+    ownValue(patch, 'id'),
+    'LivePack.updateDocument(...)'
+  );
   const out: LiveDocumentPatch = { id };
 
-  if (patch.text !== undefined) {
-    out.text = normalizeLiveText(
-      patch.text,
-      `LivePack.updateDocument("${id}")`
-    );
+  const rawText = ownValue(patch, 'text');
+  if (rawText !== undefined) {
+    out.text = normalizeLiveText(rawText, `LivePack.updateDocument("${id}")`);
   }
-  if (patch.heading !== undefined) {
-    out.heading = validateOptionalString(patch.heading, 'heading', id);
+  const rawHeading = ownValue(patch, 'heading');
+  if (rawHeading !== undefined) {
+    out.heading = validateOptionalString(rawHeading, 'heading', id);
   }
-  if (patch.namespace !== undefined) {
-    out.namespace = validateOptionalString(patch.namespace, 'namespace', id);
+  const rawNamespace = ownValue(patch, 'namespace');
+  if (rawNamespace !== undefined) {
+    out.namespace = validateOptionalString(rawNamespace, 'namespace', id);
   }
   return out;
 }
@@ -534,4 +595,19 @@ function validateOptionalString(
 function compareStrings(left: string, right: string): number {
   if (left === right) return 0;
   return left < right ? -1 : 1;
+}
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOwn(obj: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function ownValue<T extends object, K extends keyof T>(
+  obj: T,
+  key: K
+): T[K] | undefined {
+  return hasOwn(obj, key) ? obj[key] : undefined;
 }
