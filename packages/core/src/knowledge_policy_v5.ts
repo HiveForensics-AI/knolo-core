@@ -9,6 +9,8 @@ import {
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
 import {
+  defineDataV1,
+  jsonTextV1,
   QUERY_PLAN_MALFORMED_V1,
   QUERY_RESULT_MALFORMED_V1,
   snapshotRecordOnceV1,
@@ -67,9 +69,15 @@ export function evaluateKnowledgeQueryPolicyV5(
 
   const allowedHits: KnowledgeQueryHitV1[] = [];
   const deniedHits: KnowledgeQueryHitV1[] = [];
-  for (const hit of queryResult.hits) {
-    if (authorizeHit(hit, policy, principal, action)) allowedHits.push(hit);
-    else deniedHits.push(hit);
+  // queryResult.hits passed the replay: an array of records. The lists are
+  // written by index with defineProperty, so no inherited setter runs.
+  const hits = queryResult.hits;
+  for (let index = 0; index < hits.length; index++) {
+    const hit = hits[index];
+    const list = authorizeHit(hit, policy, principal, action)
+      ? allowedHits
+      : deniedHits;
+    defineDataV1(list, `${list.length}`, hit, true);
   }
   const decision: KnowledgeAuthorizationDecisionV1 =
     deniedHits.length === 0
@@ -123,20 +131,29 @@ export function verifyKnowledgeAuthorizationResultV5(
     result.principal,
     result.action
   );
-  if (JSON.stringify(expected) !== JSON.stringify(result))
+  // Compared as JSON text without toJSON lookups (jsonTextV1), so a polluted
+  // toJSON cannot make two different results serialize alike.
+  if (jsonTextV1(expected) !== jsonTextV1(result))
     throw new Error('V5 authorization result root mismatch.');
 }
 
-// Each rule of the copied policy must be a record before its fields are read:
-// the copy of an array keeps Array.prototype, and a primitive has its own
-// prototype, so their fields could come from a prototype. Same message as
-// main gives these rules when no prototype is polluted. A null rule is left
-// to knowledgePolicyRootV5, as on main. Internal: not exported from the
-// package index.
+// The policy (a snapshot copy) must be a record before any of its fields is
+// read, and its rules an array of records: the copy of an array keeps
+// Array.prototype, and a primitive has its own prototype, so their fields
+// could come from a prototype. The messages are those main gives these
+// values when no prototype is polluted, except that rules of another shape
+// (main: "rules is not iterable" for an object or a number) are reported as
+// an invalid rule, as main reports a string. A null policy and a null rule are
+// left to knowledgePolicyRootV5, which fails on them without reading a
+// prototype, as on main. Internal: not exported from the package index.
 const arrayIsArrayV1 = Array.isArray;
-export function assertPolicyRuleRecords(policy: KnowledgePolicyV1): void {
-  const rules: unknown = policy.rules;
-  if (!arrayIsArrayV1(rules)) return;
+export function assertPolicyRuleRecords(policy: unknown): void {
+  if (policy === null) return;
+  if (typeof policy !== 'object' || arrayIsArrayV1(policy))
+    throw new Error('Unsupported V5 policy.');
+  const rules: unknown = (policy as KnowledgePolicyV1).rules;
+  if (rules === undefined || rules === null) return;
+  if (!arrayIsArrayV1(rules)) throw new Error('Invalid V5 policy rule.');
   for (let index = 0; index < rules.length; index++) {
     const rule: unknown = rules[index];
     if (rule !== null && (typeof rule !== 'object' || arrayIsArrayV1(rule)))

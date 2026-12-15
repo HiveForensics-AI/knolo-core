@@ -7,6 +7,7 @@ import {
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
 import {
+  jsonTextV1,
   snapshotRecordOnceV1,
   textQueryMatcherOfV1,
   verifyKnowledgeQueryResultV5,
@@ -147,8 +148,9 @@ export function verifyKnoloReceiptBundleV1(
   // the policy, the receipt, its query result (plan included) and its
   // authorization that are checked are the ones the caller passed.
   // Every plan inside the bundle is part of this snapshot and gets the bundle
-  // message; a malformed value that is not an accessor (a null plan, for
-  // example) is reported later by the replay with the plan message.
+  // message; a malformed value that is not an accessor (a null query result
+  // or plan, an EQL string as plan, for example) is reported later by the
+  // replay, with the replay's message, for both receipt versions.
   const parsed = parseBundle(
     snapshotRecordOnceV1(
       bundle,
@@ -256,10 +258,12 @@ function verifyQuery(
   if (!query) throw new Error('Query receipt is missing the query text.');
   // The receipt's query result is part of the bundle snapshot: the replay,
   // the authorization, the query-text check and the match check all see this
-  // one copy. A null or primitive query result is rejected by the replay.
+  // one copy. The replay runs first, for both receipt versions, so a query
+  // result or plan that is not a record (null, a primitive, an array, an EQL
+  // string) gets the replay message; after it, the query result and its plan
+  // are records and hits is an array of records.
   const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
   const authorization = receipt.authorization as KnowledgeAuthorizationResultV1;
-  assertQueryVersionMatchesPlan(bundle.type, queryResult);
   try {
     verifyKnowledgeQueryResultV5(image, queryResult);
   } catch (error) {
@@ -267,6 +271,7 @@ function verifyQuery(
       `Receipt bundle query result mismatch: ${messageOf(error)}`
     );
   }
+  assertQueryVersionMatchesPlan(bundle.type, queryResult);
   let expected: KnowledgeAuthorizationResultV1;
   try {
     expected = evaluateKnowledgeQueryPolicyV5(
@@ -281,7 +286,9 @@ function verifyQuery(
       `Receipt bundle authorization mismatch: ${messageOf(error)}`
     );
   }
-  if (JSON.stringify(expected) !== JSON.stringify(authorization)) {
+  // JSON text without toJSON lookups (jsonTextV1): a polluted toJSON cannot
+  // make a different authorization serialize like the expected one.
+  if (jsonTextV1(expected) !== jsonTextV1(authorization)) {
     throw new Error('Receipt bundle authorization mismatch.');
   }
   checkQueryExtras(receipt, image, expected, queryResult);
@@ -393,8 +400,9 @@ function parseBundle(value: unknown): ParsedBundle {
   if (!principal) throw new Error('Receipt bundle principal is empty.');
   const policy = bundle.policy as KnowledgePolicyV1;
   try {
-    if (policy !== null && typeof policy === 'object')
-      assertPolicyRuleRecords(policy);
+    // A record first (an array or a primitive is rejected before any field
+    // is read), then rules that are an array of records.
+    assertPolicyRuleRecords(policy);
     knowledgePolicyRootV5(policy);
   } catch (error) {
     throw new Error(`Receipt bundle policy is invalid: ${messageOf(error)}`);
@@ -518,22 +526,26 @@ function checkQueryText(
   const terms = textQuery?.terms;
   if (typeof query !== 'string' || terms === undefined) return;
   const unescaped = query.replace(/\\(["\\])/g, '$1');
-  const matches =
-    textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2'
-      ? queryTextHasTermV2
-      : queryTextHasTermLegacy;
+  const v2 = textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2';
+  // The recorded query and its unescaped form are folded once each, before
+  // the loop, as on main; each term is folded once inside it.
+  const fold = v2 ? foldTextV2 : foldTextLegacy;
+  const foldedQuery = fold(query);
+  const foldedUnescaped = fold(unescaped);
   // An indexed loop over the replayed plan's terms: no array iterator or
   // array method is looked up.
   for (let index = 0; index < terms.length; index++) {
     const text = terms[index].text;
-    if (!matches(query, text) && !matches(unescaped, text)) {
+    const found = v2
+      ? queryTextHasTermV2(query, unescaped, foldedQuery, foldedUnescaped, text)
+      : foldedQuery.includes(text) || foldedUnescaped.includes(text);
+    if (!found)
       throw new Error('Receipt bundle query text does not match its plan.');
-    }
   }
 }
 
-function queryTextHasTermLegacy(text: string, term: string): boolean {
-  return text.toLowerCase().replace(/\s+/gu, ' ').includes(term);
+function foldTextLegacy(text: string): string {
+  return text.toLowerCase().replace(/\s+/gu, ' ');
 }
 
 // unicode-nfkc-v2 compares with the frozen Unicode 17.0 fold, never the
@@ -550,18 +562,26 @@ function queryTextHasTermLegacy(text: string, term: string): boolean {
 // nothing is rejected. It does not guarantee that the term is a whole word,
 // nor that the mode, the phrase flags or the set of terms are those the query
 // would produce. The result itself is checked by replaying the plan.
-function queryTextHasTermV2(text: string, term: string): boolean {
+function queryTextHasTermV2(
+  query: string,
+  unescaped: string,
+  foldedQuery: string,
+  foldedUnescaped: string,
+  term: string
+): boolean {
   const folded = foldTextV2(term);
   // A term that folds to nothing matches nothing, so it never comes from a
   // query word.
   if (folded === '') return false;
+  if (foldedQuery.includes(folded) || foldedUnescaped.includes(folded))
+    return true;
+  // The plan may hold the word as the caller wrote it, because folding the
+  // folded word again would change it (more than 30 combining marks in a
+  // row). The recorded query is already folded. Only then is the folded form
+  // of the term compared with the recorded text as it is.
   return (
-    foldTextV2(text).includes(folded) ||
-    // The plan may hold the word as the caller wrote it, because folding the
-    // folded word again would change it (more than 30 combining marks in a
-    // row). The recorded query is already folded. Only then is the folded
-    // form of the term compared with the recorded text as it is.
-    (foldTextV2(folded) !== folded && text.includes(folded))
+    foldTextV2(folded) !== folded &&
+    (query.includes(folded) || unescaped.includes(folded))
   );
 }
 
@@ -610,22 +630,10 @@ function evidenceRecordDigest(receipt: Record<string, unknown>): string {
   delete body.recordDigest;
   // Same bytes as the evidence writer: SHA-256 of sorted-key JSON, raw hex.
   return sha256Hex(
-    getTextEncoder().encode(JSON.stringify(canonicalizeJson(body)))
+    // jsonTextV1 with sorted keys: the text JSON.stringify gave for the
+    // sorted copy, without toJSON lookups or writes into new objects.
+    getTextEncoder().encode(jsonTextV1(body, true) as string)
   );
-}
-
-function canonicalizeJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeJson);
-  if (value && typeof value === 'object') {
-    const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(source).sort()) {
-      if (source[key] !== undefined)
-        sorted[key] = canonicalizeJson(source[key]);
-    }
-    return sorted;
-  }
-  return value;
 }
 
 function parseCaller(value: unknown): void {
