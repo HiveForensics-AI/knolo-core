@@ -70,6 +70,7 @@ test('V4 lexical postings helpers validate options and ignore prototype-inherite
   );
   assert.throws(() => reader.read(7, null), TypeError);
   assert.throws(() => reader.read(7, { positions: 'false' }), TypeError);
+  assert.equal(reader.stats().postingListsRead, 0);
 
   Object.defineProperty(Object.prototype, 'offsetBlockIds', {
     value: false,

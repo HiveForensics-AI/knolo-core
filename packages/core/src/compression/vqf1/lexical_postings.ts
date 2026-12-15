@@ -287,8 +287,8 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
   ): Iterable<LexicalPosting> {
     const term = this.terms.get(termId);
     if (!term) throw new Error('Absent V4 posting term.');
-    this.query.postingListsRead++;
     const copyPositions = readBooleanOption(options, 'positions', true);
+    this.query.postingListsRead++;
     const out: LexicalPosting[] = [];
     for (const document of term.documents) {
       this.query.documentsVisited++;
