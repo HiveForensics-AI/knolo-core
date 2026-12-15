@@ -7,6 +7,7 @@ import {
   type Digest,
 } from './knowledge_image_v5.js';
 import {
+  defineDataV1,
   planVersionForTextQueryV1,
   snapshotPlanV1,
   snapshotRecordOnceV1,
@@ -178,7 +179,16 @@ function snapshotHistory(
     )
       throw new Error('V5 query history entry root mismatch.');
     previousAt = entry.at;
-    entries.push({ ...entry, version: 1, plan });
+    // Written by index with defineProperty (no push, no assignment), so no
+    // inherited setter runs. Other own fields of the entry are kept, as on
+    // main (whose append spreads each entry): they come from the snapshot,
+    // and the roots never cover them.
+    defineDataV1(
+      entries,
+      `${index}`,
+      { ...source, ...entry, version: 1, plan },
+      true
+    );
   }
   const snapshot: KnowledgeQueryHistoryV1 = {
     version: 1,
@@ -269,6 +279,9 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
   const filters = plan.filters;
   if (!Array.isArray(filters))
     throw new Error('Malformed V5 query history plan filters.');
+  // One literal with conditional spreads (no assignment), so no inherited
+  // setter runs while the decoded plan is built.
+  const joins = plan.joins;
   const result: KnowledgeQueryPlanV1 = {
     version: asNumber(plan.version) as 1,
     source: asString(plan.source) as 'knowledge-image-v5',
@@ -283,30 +296,40 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
     }),
     search: plan.search === null ? null : asString(plan.search),
     limit: asNumber(plan.limit),
+    ...(plan.orderBy !== undefined ? { orderBy: asOrder(plan.orderBy) } : {}),
+    ...(joins !== undefined
+      ? {
+          joins: asJoinList(joins).map((join) => {
+            const item = asRecord(join);
+            return {
+              kind: item.kind === null ? null : asString(item.kind),
+              leftField: asString(item.leftField),
+              rightField: asString(item.rightField),
+            };
+          }),
+        }
+      : {}),
+    ...(plan.textQuery !== undefined
+      ? { textQuery: asTextQuery(plan.textQuery) }
+      : {}),
   };
-  if (plan.orderBy !== undefined) {
-    const order = asRecord(plan.orderBy);
-    result.orderBy = {
-      field: asString(order.field),
-      direction: asString(order.direction) as 'asc' | 'desc',
-    };
-  }
-  if (plan.joins !== undefined) {
-    if (!Array.isArray(plan.joins))
-      throw new Error('Malformed V5 query history joins.');
-    result.joins = plan.joins.map((join) => {
-      const item = asRecord(join);
-      return {
-        kind: item.kind === null ? null : asString(item.kind),
-        leftField: asString(item.leftField),
-        rightField: asString(item.rightField),
-      };
-    });
-  }
-  if (plan.textQuery !== undefined)
-    result.textQuery = asTextQuery(plan.textQuery);
   validatePlan(result);
   return result;
+}
+function asJoinList(value: CborValue): CborValue[] {
+  if (!Array.isArray(value))
+    throw new Error('Malformed V5 query history joins.');
+  return value;
+}
+function asOrder(value: CborValue): {
+  field: string;
+  direction: 'asc' | 'desc';
+} {
+  const order = asRecord(value);
+  return {
+    field: asString(order.field),
+    direction: asString(order.direction) as 'asc' | 'desc',
+  };
 }
 function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
   const textQuery = asRecord(value as CborValue);
@@ -344,7 +367,9 @@ function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
       throw new Error('Malformed V5 query history text query term.');
     const text = asString(item.text);
     if (!text) throw new Error('Malformed V5 query history text query term.');
-    termList[index] = { phrase: item.phrase, text };
+    // defineProperty, not assignment: an inherited setter on
+    // Array.prototype is not run.
+    defineDataV1(termList, `${index}`, { phrase: item.phrase, text }, true);
   }
   return {
     mode,
@@ -427,25 +452,10 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
 // plan with a matcher must not carry other keys in textQuery or its terms, and
 // unicode-nfkc-v2 terms must be well-formed UTF-16. A plan without a matcher is
 // accepted with extra keys, as before matcher existed.
-// An array (or a textQuery that is one) is encoded by canonical CBOR as an
-// array, without its own text and phrase properties, so a recorded term would
-// not be the term that was validated. queryKnowledgeImageV5 accepts such a
-// term, as on main; history does not record it.
-function hasArrayTerm(value: Record<string, unknown>): boolean {
-  const terms = hasOwnPropertyV1(value, 'terms') ? value.terms : undefined;
-  if (!arrayIsArray(terms)) return false;
-  // An indexed loop over the length: the caller controls the array's methods.
-  for (let index = 0; index < terms.length; index++) {
-    if (arrayIsArray(terms[index])) return true;
-  }
-  return false;
-}
+// A term that is an array is rejected by textQueryViolationV1 on the
+// snapshot (its copy has no own text or phrase), as it is by the query.
 function isHistoryTextQuery(value: unknown): boolean {
-  return (
-    isPlainRecord(value) &&
-    textQueryViolationV1(value) === undefined &&
-    !hasArrayTerm(value)
-  );
+  return isPlainRecord(value) && textQueryViolationV1(value) === undefined;
 }
 // Whether value has an own key that is not in allowed (indexed loops only).
 function hasKeyOutside(value: object, allowed: readonly string[]): boolean {
