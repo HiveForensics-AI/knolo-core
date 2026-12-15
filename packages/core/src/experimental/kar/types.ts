@@ -9,10 +9,10 @@ export const KAR_VERSION = 'kar-1-research-1' as const;
 /** Marks this entrypoint as experimental. It is not part of the certificate. */
 export const KAR_API = 'experimental' as const;
 
-export const FRONTIERS = ['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'] as const;
+export const FRONTIERS = Object.freeze(['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'] as const);
 export type Frontier = (typeof FRONTIERS)[number];
 
-export const PROFILES = ['minimum-cover', 'minimum-cover-redundancy-v1', 'exp1-lexicographic'] as const;
+export const PROFILES = Object.freeze(['minimum-cover', 'minimum-cover-redundancy-v1', 'exp1-lexicographic'] as const);
 export type Profile = (typeof PROFILES)[number];
 
 export type Status =
@@ -160,7 +160,7 @@ export class KarError extends Error {
     super(message);
     this.name = 'KarError';
     this.code = code;
-    this.errors = errors;
+    this.errors = Array.isArray(errors) ? errors.map((issue) => ({ ...issue })) : [];
   }
 }
 
