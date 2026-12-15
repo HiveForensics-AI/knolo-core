@@ -103,6 +103,10 @@ export const DEFAULT_EVIDENCE_GATE_LIMITS_V1: EvidenceGateLimitsV1 = {
 export function evaluateEvidenceGateV1(
   request: EvidenceGateRequestV1
 ): EvidenceGateResultV1 {
+  if (!isPlainRecord(request))
+    throw new Error('Evidence Gate request must be an object.');
+  if (!isPlainRecord(request.policy))
+    throw new Error('Evidence Gate policy must be an object.');
   const image = resolveImage(request.image);
   const limits = normalizeLimits(request.limits);
   validateRequest(request, image, limits);
@@ -162,7 +166,11 @@ export function verifyEvidenceGateV1(
   result: EvidenceGateResultV1,
   request: EvidenceGateRequestV1
 ): void {
-  if (!result || result.version !== 'evidence-gate-v1')
+  if (
+    !isPlainRecord(result) ||
+    !hasOwn(result, 'version') ||
+    result.version !== 'evidence-gate-v1'
+  )
     throw new Error('Unsupported Evidence Gate result version.');
   const expected = evaluateEvidenceGateV1(request);
   if (
@@ -245,15 +253,38 @@ function isImage(
   );
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 function normalizeLimits(
   input: Partial<EvidenceGateLimitsV1> | undefined
 ): EvidenceGateLimitsV1 {
-  const limits = { ...DEFAULT_EVIDENCE_GATE_LIMITS_V1, ...(input ?? {}) };
-  for (const [key, value] of Object.entries(limits)) {
-    if (!Number.isSafeInteger(value) || value <= 0)
+  if (input === undefined) return { ...DEFAULT_EVIDENCE_GATE_LIMITS_V1 };
+  if (!isPlainRecord(input))
+    throw new Error('Evidence Gate limits must be an object.');
+  const allowed = new Set<keyof EvidenceGateLimitsV1>([
+    'maxClaims',
+    'maxEvidencePerClaim',
+    'maxClaimTextBytes',
+  ]);
+  for (const key of Object.keys(input)) {
+    if (!allowed.has(key as keyof EvidenceGateLimitsV1))
+      throw new Error(`Unknown Evidence Gate limit: ${key}.`);
+  }
+  const limits: EvidenceGateLimitsV1 = { ...DEFAULT_EVIDENCE_GATE_LIMITS_V1 };
+  for (const key of allowed) {
+    if (!hasOwn(input, key) || input[key] === undefined) continue;
+    const value = input[key];
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0)
       throw new Error(
         `Evidence Gate limit ${key} must be a positive safe integer.`
       );
+    limits[key] = value;
   }
   return limits;
 }
@@ -263,7 +294,7 @@ function validateRequest(
   image: KnowledgeImageV5,
   limits: EvidenceGateLimitsV1
 ): void {
-  if (!request.principal || typeof request.principal !== 'string')
+  if (typeof request.principal !== 'string' || !request.principal.trim())
     throw new Error('Evidence Gate principal must be non-empty.');
   if (
     !Array.isArray(request.claims) ||
@@ -280,13 +311,15 @@ function validateRequest(
     throw new Error('Evidence Gate onConflict must be contested or abstain.');
   if (
     !Array.isArray(request.policy.requireEvidenceFor) ||
+    new Set(request.policy.requireEvidenceFor).size !==
+      request.policy.requireEvidenceFor.length ||
     request.policy.requireEvidenceFor.some(
       (modality) =>
         !['fact', 'instruction', 'condition', 'calculation'].includes(modality)
     )
   )
     throw new Error(
-      'Evidence Gate requireEvidenceFor contains an unsupported modality.'
+      'Evidence Gate requireEvidenceFor contains an unsupported or duplicate modality.'
     );
   if (
     request.policy.asOf !== undefined &&
@@ -295,7 +328,8 @@ function validateRequest(
     throw new Error('Evidence Gate asOf must be an ISO date or date-time.');
   if (
     request.policy.minAuthority !== undefined &&
-    (!Number.isFinite(request.policy.minAuthority) ||
+    (typeof request.policy.minAuthority !== 'number' ||
+      !Number.isFinite(request.policy.minAuthority) ||
       request.policy.minAuthority < 0)
   )
     throw new Error(
@@ -303,6 +337,8 @@ function validateRequest(
     );
   const ids = new Set<string>();
   for (const claim of request.claims) {
+    if (!isPlainRecord(claim))
+      throw new Error('Evidence Gate claim must be an object.');
     if (!claim.id || typeof claim.id !== 'string' || ids.has(claim.id))
       throw new Error(
         `Evidence Gate claim id must be unique and non-empty: ${claim.id}.`
@@ -466,29 +502,27 @@ function applicable(
   object: KnowledgeObjectV1,
   policy: EvidenceGatePolicyV1
 ): boolean {
-  const meta =
-    object.meta && typeof object.meta === 'object'
-      ? (object.meta as Record<string, unknown>)
-      : {};
+  const meta = isPlainRecord(object.meta) ? object.meta : {};
   if (policy.asOf) {
     const asOf = Date.parse(policy.asOf);
     if (!Number.isFinite(asOf)) return false;
-    if (meta.validFrom !== undefined) {
-      if (typeof meta.validFrom !== 'string') return false;
+    if (hasOwn(meta, 'validFrom') && meta.validFrom !== undefined) {
+      if (!isValidIsoDateOrDateTime(meta.validFrom)) return false;
       const validFrom = Date.parse(meta.validFrom);
       if (!Number.isFinite(validFrom) || validFrom > asOf) return false;
     }
-    if (meta.validUntil !== undefined) {
-      if (typeof meta.validUntil !== 'string') return false;
+    if (hasOwn(meta, 'validUntil') && meta.validUntil !== undefined) {
+      if (!isValidIsoDateOrDateTime(meta.validUntil)) return false;
       const validUntil = Date.parse(meta.validUntil);
       if (!Number.isFinite(validUntil) || validUntil < asOf) return false;
     }
   }
   if (policy.minAuthority !== undefined) {
+    const authority = hasOwn(meta, 'authority') ? meta.authority : undefined;
     if (
-      typeof meta.authority !== 'number' ||
-      !Number.isFinite(meta.authority) ||
-      meta.authority < policy.minAuthority
+      typeof authority !== 'number' ||
+      !Number.isFinite(authority) ||
+      authority < policy.minAuthority
     )
       return false;
   }
@@ -539,7 +573,8 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   );
 }
 
-function isValidIsoDateOrDateTime(value: string): boolean {
+function isValidIsoDateOrDateTime(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
   const match = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/u.exec(value);
   if (!match) return false;
   const year = Number(match[1]);
