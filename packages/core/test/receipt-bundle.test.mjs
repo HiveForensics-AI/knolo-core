@@ -601,3 +601,27 @@ test('returned spans reject unknown fields and omitted hitCount still enforces m
     /match does not agree with its result/
   );
 });
+
+test('query receipt bundle verifies when JSON keys are canonically sorted', () => {
+  const image = imageWith('billing note');
+  const bundle = queryBundle(image);
+  const sortedFull = stable(bundle);
+  assert.notEqual(
+    JSON.stringify(sortedFull.receipt.authorization),
+    JSON.stringify(bundle.receipt.authorization)
+  );
+  assert.equal(verifyKnoloReceiptBundleV1(sortedFull, image.bytes).ok, true);
+
+  const sortedRedacted = stable(redact(bundle));
+  assert.equal(
+    verifyKnoloReceiptBundleV1(sortedRedacted, image.bytes).ok,
+    true
+  );
+
+  const tampered = structuredClone(sortedRedacted);
+  tampered.receipt.authorization.extra = true;
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(tampered, image.bytes),
+    /Receipt bundle authorization mismatch/
+  );
+});
