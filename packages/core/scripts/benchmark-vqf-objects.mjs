@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -12,10 +12,21 @@ import {
 
 const script = fileURLToPath(import.meta.url);
 const root = path.resolve(path.dirname(script), '../../..');
-if (process.argv.length !== 4 || process.argv[2] !== '--output') {
+const outputArg = process.argv[3];
+if (
+  process.argv.length !== 4 ||
+  process.argv[2] !== '--output' ||
+  !outputArg ||
+  !outputArg.trim() ||
+  outputArg.startsWith('-')
+) {
   throw new Error(
     'Usage: node packages/core/scripts/benchmark-vqf-objects.mjs --output new-report.json'
   );
+}
+const outputPath = path.resolve(outputArg);
+if (existsSync(outputPath)) {
+  throw new Error(`Output report already exists: ${outputArg}`);
 }
 const hash = (bytes) =>
   `sha256-${createHash('sha256').update(bytes).digest('hex')}`;
@@ -115,9 +126,8 @@ const report = {
     'Three warmups and 100 sequential encode/decode samples per fixture/mode. Decode includes canonical re-encoding validation.',
   cases,
 };
-writeFileSync(
-  path.resolve(process.argv[3]),
-  JSON.stringify(report, null, 2) + '\n',
-  { flag: 'wx' }
-);
-console.log(`Saved ${process.argv[3]}`);
+mkdirSync(path.dirname(outputPath), { recursive: true });
+writeFileSync(outputPath, JSON.stringify(report, null, 2) + '\n', {
+  flag: 'wx',
+});
+console.log(`Saved ${outputArg}`);
