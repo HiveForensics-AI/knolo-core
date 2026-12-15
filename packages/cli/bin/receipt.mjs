@@ -592,7 +592,25 @@ function requiredCore(core) {
   return core;
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
+
+function decodeUtf8OrThrow(bytes, label, filePath) {
+  try {
+    return FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(`${label} is not valid UTF-8: ${filePath}`);
+  }
+}
+
 async function readImage(filePath) {
+  const metadata = await stat(filePath);
+  if (!metadata.isFile()) {
+    throw new Error(`Image must be a regular file: ${filePath}`);
+  }
+  if (metadata.size > MAX_IMAGE_BYTES) {
+    throw new Error(`Image is larger than ${MAX_IMAGE_BYTES} bytes.`);
+  }
   const bytes = await readFile(filePath);
   if (bytes.byteLength > MAX_IMAGE_BYTES) {
     throw new Error(`Image is larger than ${MAX_IMAGE_BYTES} bytes.`);
@@ -601,14 +619,22 @@ async function readImage(filePath) {
 }
 
 async function readJson(filePath, label) {
-  let text;
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath);
+    if (!metadata.isFile()) {
+      throw new Error(`${label} must be a regular file: ${filePath}`);
+    }
+    if (metadata.size > MAX_JSON_BYTES) {
+      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+    }
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, label, filePath);
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
     return JSON.parse(text.replace(/^\uFEFF/, ''));
@@ -619,21 +645,30 @@ async function readJson(filePath, label) {
 
 async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
-  let text;
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error('knolo.lock.json must be a regular file within size limits.');
+    }
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, 'knolo.lock.json', filePath);
   let value;
   try {
     value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('knolo.lock.json is invalid JSON.');
   }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('knolo.lock.json must be a JSON object.');
+  }
   const packs =
-    value?.packs &&
+    Object.hasOwn(value, 'packs') &&
+    value.packs &&
     typeof value.packs === 'object' &&
     !Array.isArray(value.packs)
       ? value.packs
