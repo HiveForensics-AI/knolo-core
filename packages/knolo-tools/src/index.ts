@@ -503,7 +503,7 @@ export class KnoloOpenClawService {
         );
       }
       const started = Date.now();
-      let plan = textQueryPlan(query, limit, matcher);
+      let plan = textQueryPlan(query, limit, matcher, undefined, request.query);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
       // Store partial on the plan so a later verify replays the same hits.
       if (
@@ -513,10 +513,10 @@ export class KnoloOpenClawService {
       ) {
         const probe = queryKnowledgeImageV5(
           mount.image,
-          textQueryPlan(query, limit, matcher, 'any')
+          textQueryPlan(query, limit, matcher, 'any', request.query)
         );
         if (probe.hits.length > 0) {
-          plan = textQueryPlan(query, limit, matcher, 'partial');
+          plan = textQueryPlan(query, limit, matcher, 'partial', request.query);
           queryResult = queryKnowledgeImageV5(mount.image, plan);
         }
       }
@@ -1733,9 +1733,10 @@ function textQueryPlan(
   query: string,
   limit: number,
   matcher: KnoloTextMatcher,
-  mode?: KnowledgeTextQueryModeV1
+  mode?: KnowledgeTextQueryModeV1,
+  source?: string
 ): KnowledgeQueryPlanV1 {
-  const parsed = parseKnoloSearch(query, matcher);
+  const parsed = parseKnoloSearch(query, matcher, source);
   return {
     // unicode-nfkc-v2 plans use plan version 2, which cores up to 6.2.5 reject.
     version: matcher === 'unicode-nfkc-v2' ? 2 : 1,
@@ -1813,7 +1814,13 @@ function queryTextHasTermLegacy(text: string, term: string): boolean {
 // Same rule as verifyKnoloReceiptBundleV1 in @knolo/core: the frozen fold,
 // plus the unfolded text for queries whose fold is not idempotent.
 function queryTextHasTermV2(text: string, term: string): boolean {
-  return text.includes(term) || foldTextV2(text).includes(foldTextV2(term));
+  return (
+    text.includes(term) ||
+    foldTextV2(text).includes(foldTextV2(term)) ||
+    // A plan term may be the word as the caller wrote it, when the
+    // recorded query is already folded and folding is not idempotent.
+    text.includes(foldTextV2(term))
+  );
 }
 
 function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
@@ -1827,7 +1834,8 @@ function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
 
 function parseKnoloSearch(
   query: string,
-  matcher: KnoloTextMatcher
+  matcher: KnoloTextMatcher,
+  source?: string
 ): {
   mode: 'all' | 'any';
   terms: KnowledgeTextQueryTermV1[];
@@ -1835,10 +1843,15 @@ function parseKnoloSearch(
   // A unicode-nfkc-v2 query is already folded and collapsed by normalizeQuery.
   const v2 = matcher === 'unicode-nfkc-v2';
   const tokens = tokenizeSearch(v2 ? query : query.toLowerCase(), v2);
+  // The core folds every plan term once more. A folded token that folding
+  // changes again (possible past 30 combining marks) is replaced by the word
+  // as the caller wrote it, when folding that word gives the same token, so
+  // the core folds it once, like the object text.
+  const unfolded = v2 ? tokenizeSearch(source ?? query, v2, false) : tokens;
   let mode: 'all' | 'any' = 'all';
   const terms: KnowledgeTextQueryTermV1[] = [];
   const seen = new Set<string>();
-  for (const token of tokens) {
+  for (const [position, token] of tokens.entries()) {
     if (!token.phrase && token.text === 'or') {
       mode = 'any';
       continue;
@@ -1853,14 +1866,40 @@ function parseKnoloSearch(
     const key = `${token.phrase ? '1' : '0'}\0${token.text}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    terms.push(token);
+    terms.push(v2 ? stableTermV2(token, unfolded, position) : token);
   }
   return { mode, terms };
 }
 
+// With a matcher, the core folds each term itself, so a unicode-nfkc-v2 plan
+// stores the folded query word only if folding it again leaves it unchanged.
+// Otherwise it stores the word as the caller wrote it, when folding that word
+// gives the same folded word. If no candidate fits, the folded word stays.
+function stableTermV2(
+  token: KnowledgeTextQueryTermV1,
+  unfolded: KnowledgeTextQueryTermV1[],
+  position: number
+): KnowledgeTextQueryTermV1 {
+  const fold = (text: string): string => {
+    const core = coreFoldV2();
+    return core.collapse(core.fold(text));
+  };
+  if (fold(token.text) === token.text) return token;
+  const candidates: KnowledgeTextQueryTermV1[] = [];
+  const same = unfolded[position];
+  if (same !== undefined && same.phrase === token.phrase) candidates.push(same);
+  for (const candidate of unfolded)
+    if (candidate.phrase === token.phrase && !candidates.includes(candidate))
+      candidates.push(candidate);
+  for (const candidate of candidates)
+    if (fold(candidate.text) === token.text) return candidate;
+  return token;
+}
+
 function tokenizeSearch(
   query: string,
-  v2: boolean
+  v2: boolean,
+  foldWords = true
 ): KnowledgeTextQueryTermV1[] {
   // legacy-v1 keeps the host's \s; unicode-nfkc-v2 text is already collapsed
   // to U+0020 by the frozen fold, so no host Unicode data is consulted.
@@ -1868,7 +1907,9 @@ function tokenizeSearch(
     ? (char: string) => char === ' '
     : (char: string) => /\s/u.test(char);
   const tidy = v2
-    ? (text: string) => coreFoldV2().collapse(text)
+    ? foldWords
+      ? (text: string) => coreFoldV2().collapse(text)
+      : (text: string) => text.trim()
     : (text: string) => text.replace(/\s+/gu, ' ').trim();
   const tokens: KnowledgeTextQueryTermV1[] = [];
   let cursor = 0;

@@ -495,7 +495,13 @@ function queryTextHasTermLegacy(text: string, term: string): boolean {
 // query valid when folding it again is not idempotent (more than 30
 // combining marks in a row, see KIP-0007).
 function queryTextHasTermV2(text: string, term: string): boolean {
-  return text.includes(term) || foldTextV2(text).includes(foldTextV2(term));
+  return (
+    text.includes(term) ||
+    foldTextV2(text).includes(foldTextV2(term)) ||
+    // A plan term may be the word as the caller wrote it, when the
+    // recorded query is already folded and folding is not idempotent.
+    text.includes(foldTextV2(term))
+  );
 }
 
 function foldTextV2(text: string): string {

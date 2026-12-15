@@ -124,8 +124,8 @@ so every host gives the same result:
    there is no Turkish-specific folding. Folding can lengthen text: U+FDFA
    folds to 18 UTF-16 code units, the largest expansion in Unicode 17.0, so
    folded text is at most 18 times the input. The TypeScript core does not keep
-   folded object text from one object to the next, so memory stays bounded by
-   the largest object.
+   folded object text from one object to the next, so the folded text it
+   holds at any time is bounded by the largest object.
 3. **White space.** Each run of Unicode 17.0 `White_Space` (U+0009 to U+000D,
    U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
    U+205F, U+3000) becomes one U+0020, and the ends are trimmed, in the text

@@ -447,29 +447,68 @@ function compareUtf8Text(left: string, right: string): number {
 }
 
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
-  if (
-    !plan ||
-    (plan.version !== 1 && plan.version !== 2) ||
-    plan.source !== 'knowledge-image-v5'
-  )
+  if (!plan || typeof plan !== 'object')
     throw new Error('Malformed V5 query plan.');
-  if (plan.textQuery !== undefined) {
+  // Read version and textQuery through their own descriptors. An own
+  // accessor is never run: it could return a legacy textQuery now and a
+  // matcher textQuery later.
+  const versionDescriptor = Object.getOwnPropertyDescriptor(plan, 'version');
+  const textQueryDescriptor = Object.getOwnPropertyDescriptor(
+    plan,
+    'textQuery'
+  );
+  if (
+    (versionDescriptor !== undefined && !('value' in versionDescriptor)) ||
+    (textQueryDescriptor !== undefined && !('value' in textQueryDescriptor))
+  )
+    throw new Error(
+      'V5 query plan version and textQuery must not be accessors.'
+    );
+  const version =
+    versionDescriptor !== undefined ? versionDescriptor.value : plan.version;
+  if ((version !== 1 && version !== 2) || plan.source !== 'knowledge-image-v5')
+    throw new Error('Malformed V5 query plan.');
+  const textQuery = (
+    textQueryDescriptor !== undefined
+      ? textQueryDescriptor.value
+      : plan.textQuery
+  ) as KnowledgeTextQueryV1 | undefined;
+  if (textQuery !== undefined) {
     if (plan.search !== null)
       throw new Error(
         'V5 query plan cannot set search and textQuery together.'
       );
-    const violation = textQueryViolationV1(plan.textQuery);
+    const violation = textQueryViolationV1(textQuery);
     if (violation !== undefined) throw new Error(violation);
   }
+  // With a matcher, planRoot must commit the version and the textQuery that
+  // run: a non-enumerable property is not encoded, and an accessor can
+  // return another value later. Plans without a matcher keep the earlier
+  // reads.
+  if (
+    (version === 2 || textQueryHasMatcher(textQuery)) &&
+    (!isPlainObject(plan) ||
+      !isEnumerableData(plan, 'version') ||
+      !isEnumerableData(plan, 'textQuery'))
+  )
+    throw new Error(
+      'V5 query plan with a textQuery matcher must be a plain object whose version and textQuery are enumerable data properties.'
+    );
   // A unicode-nfkc-v2 plan uses version 2, and only such a plan does. Cores
   // up to 6.2.5 accept only version 1, so they reject a unicode-nfkc-v2 plan
   // instead of replaying it with legacy-v1 and accepting legacy hits.
-  if (plan.version !== planVersionForTextQueryV1(plan.textQuery))
+  if (version !== planVersionForTextQueryV1(textQuery))
     throw new Error(
-      plan.version === 1
+      version === 1
         ? "V5 query plan version must be 2 when textQuery.matcher is 'unicode-nfkc-v2'."
         : "V5 query plan version 2 requires textQuery.matcher 'unicode-nfkc-v2'."
     );
+}
+
+function textQueryHasMatcher(textQuery: unknown): boolean {
+  return (
+    !!textQuery && typeof textQuery === 'object' && hasOwn(textQuery, 'matcher')
+  );
 }
 
 /**
@@ -521,8 +560,8 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
   // A plan without matcher is validated as before textQuery.matcher existed,
   // where other keys were ignored. Once matcher is set, the key set is strict,
   // so a misspelt key cannot be silently ignored by a unicode-nfkc-v2 plan.
-  for (const key of hasMatcher ? Object.keys(textQuery) : []) {
-    if (!TEXT_QUERY_KEYS.has(key))
+  for (const key of hasMatcher ? Reflect.ownKeys(textQuery) : []) {
+    if (typeof key !== 'string' || !TEXT_QUERY_KEYS.has(key))
       return `Unknown V5 text query key ${describeForError(key)}. Allowed keys: mode, terms, rank, matcher.`;
   }
   let isV2 = false;
@@ -551,11 +590,27 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
   // Read by index, as the matcher does, not through the iterator: an own
   // Symbol.iterator could otherwise show other terms to validation.
   for (let index = 0; index < termList.length; index++) {
-    const term: unknown = termList[index];
+    let term: unknown;
+    if (hasMatcher) {
+      // Check the descriptor before reading: a getter at this index could
+      // replace itself with a data property while it runs, so validation
+      // would see another term than execution.
+      const descriptor = Object.getOwnPropertyDescriptor(
+        termList,
+        String(index)
+      );
+      if (
+        descriptor === undefined ||
+        descriptor.enumerable !== true ||
+        !('value' in descriptor)
+      )
+        return 'V5 text query terms with a matcher must be a plain array of enumerable data properties.';
+      term = descriptor.value;
+    } else {
+      term = termList[index];
+    }
     if (!term || typeof term !== 'object')
       return 'Malformed V5 text query term.';
-    if (hasMatcher && !isEnumerableData(termList, String(index)))
-      return 'V5 text query terms with a matcher must be a plain array without an own iterator.';
     if (
       hasMatcher &&
       (!isPlainObject(term) ||
@@ -572,7 +627,7 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
       return 'Malformed V5 text query term.';
     if (
       hasMatcher &&
-      Object.keys(term).some((key) => key !== 'text' && key !== 'phrase')
+      Reflect.ownKeys(term).some((key) => key !== 'text' && key !== 'phrase')
     )
       return 'V5 text query terms with a matcher allow only text and phrase.';
     // A lone surrogate could match half of a supplementary character, and
@@ -750,9 +805,9 @@ function pathSegment(object: KnowledgeObjectV1): string {
 }
 
 // A textQuery prepared once per query: the matcher is chosen and every term
-// is folded once. Folded object text is not kept between objects, so memory
-// stays bounded by the largest object even when folded text is much longer
-// than its source.
+// is folded once. Folded object text is not kept from one object to the next,
+// so the folded text held at any time is bounded by the largest object, even
+// when folded text is much longer than its source.
 type PreparedTextQuery = {
   mode: KnowledgeTextQueryModeV1;
   terms: KnowledgeTextQueryTermV1[];
@@ -771,7 +826,15 @@ function prepareTextQuery(textQuery: KnowledgeTextQueryV1): PreparedTextQuery {
     // the same terms that validation and canonical CBOR read by index.
     terms = [];
     for (let index = 0; index < textQuery.terms.length; index++) {
-      const term = textQuery.terms[index] as KnowledgeTextQueryTermV1;
+      const descriptor = Object.getOwnPropertyDescriptor(
+        textQuery.terms,
+        String(index)
+      );
+      const term = (
+        descriptor !== undefined && 'value' in descriptor
+          ? descriptor.value
+          : textQuery.terms[index]
+      ) as KnowledgeTextQueryTermV1;
       terms.push({ text: term.text, phrase: term.phrase });
     }
   }
