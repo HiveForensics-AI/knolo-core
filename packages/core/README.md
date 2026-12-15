@@ -409,7 +409,7 @@ const live = await applyPatchPack(base, patch);
 const snapshot = await live.serialize();
 ```
 
-`LivePack.serializePatchPack()` exports the mutations made since the overlay was created. Each upsert is a complete document replacement and each remove is a tombstone; replay rejects a patch whose base fingerprint does not match.
+`LivePack.serializePatchPack()` exports the overlay's mutation history. After `applyPatchPack`, the imported operations keep their actors and timestamps, including removals of already absent documents. New edits sort after those operations when the saved patch is merged with the original. If the clock has reached `Number.MAX_VALUE`, an edit fails without changing the overlay. Each upsert is a complete document replacement and each remove is a tombstone. Replay rejects a patch whose base fingerprint does not match.
 
 For the rollout notes and constraints, see [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
 

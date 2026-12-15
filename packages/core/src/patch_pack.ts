@@ -2,7 +2,7 @@ import { createPackFingerprint } from './semantic/sidecar.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import type { BuildInputDoc } from './builder.js';
 import type { Pack } from './pack.runtime.js';
-import { createLivePack, type LivePack } from './live.js';
+import { createLivePack, restorePatchHistory, type LivePack } from './live.js';
 
 /** A complete replacement for one stable-id document in a patch stream. */
 export type PatchUpsertV1 = {
@@ -100,6 +100,8 @@ export async function applyPatchPack(base: Pack, patch: PatchPack): Promise<Live
       }
     }
   }
+  // Local mutations rebuild the view but do not retain the original clock or no-op removals.
+  live[restorePatchHistory](normalized.ops);
   return live;
 }
 
