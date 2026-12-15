@@ -35,7 +35,7 @@ function imageOf(documents) {
 
 function plan(terms, { matcher = V2, mode = 'any', limit = 10 } = {}) {
   return {
-    version: 1,
+    version: matcher === V2 ? 2 : 1,
     source: 'knowledge-image-v5',
     kind: 'chunk',
     filters: [],
@@ -186,7 +186,7 @@ test('unicode-nfkc-v2 applies the UAX #15 Stream-Safe step', () => {
   assert.equal(fold('\u0301'.repeat(40)), '\u0301'.repeat(40));
 });
 
-test('unicode-nfkc-v2 folds hostile combining runs in linear time', () => {
+test('unicode-nfkc-v2 folds hostile combining runs within fixed time ceilings', () => {
   const fold = foldUnicodeNfkcCasefoldV2;
   const hostile = (units) => 'a' + '\u0301\u0316'.repeat(units / 2);
   fold(hostile(1024));
@@ -205,12 +205,14 @@ test('unicode-nfkc-v2 folds hostile combining runs in linear time', () => {
   // 128 KiB of this input (Node 24, ICU 78.3).
   assert.ok(t64 < 300, '64 KiB took ' + t64.toFixed(1) + ' ms');
   assert.ok(t128 < 600, '128 KiB took ' + t128.toFixed(1) + ' ms');
-  // Doubling the input must not quadruple the time.
-  assert.ok(t128 < t64 * 3.5 + 20, t64.toFixed(1) + ' -> ' + t128.toFixed(1));
-  // The same holds when default-ignorables join the runs after Stream-Safe.
-  const joined = 'a' + ('\u0301'.repeat(25) + '\u200D').repeat(2600);
+  // Absolute ceilings only: a wall-clock ratio of two short runs flakes under
+  // parallel node --test and shared CI runners (19.1 -> 98.8 ms was observed).
+  // The same ceilings still reject a quadratic normalize on this input (~4.5 s
+  // for 128 KiB under Node 24 / ICU 78).
+  // Alternating CCC 230 then 220 so canonicalOrder cannot stay O(n) by luck.
+  const joined = 'a' + ('\u0301\u0316'.repeat(12) + '\u200D').repeat(2600);
   const tj = time(joined);
-  assert.ok(tj < 300, 'joined runs took ' + tj.toFixed(1) + ' ms');
+  assert.ok(tj < 600, 'joined runs took ' + tj.toFixed(1) + ' ms');
 });
 
 test('unicode-nfkc-v2 treats every Unicode White_Space run as one space', () => {

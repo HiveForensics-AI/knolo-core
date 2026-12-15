@@ -10,10 +10,13 @@ import {
   collapseUnicode17WhiteSpace,
   createKnowledgeImageV5,
   createKnowledgeQueryHistoryV5,
+  decodeCanonicalCbor,
   deserializeKnowledgeQueryHistoryV1,
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   foldUnicodeNfkcCasefoldV2,
+  isUnicode17WhiteSpace,
+  isUnicode17WordCodePoint,
   mountKnowledgeImageV5,
   queryKnowledgeImageV5,
   serializeKnowledgeQueryHistoryV1,
@@ -24,6 +27,13 @@ import {
 } from '../dist/index.js';
 
 const V2 = 'unicode-nfkc-v2';
+// unicode-nfkc-v2 plans use plan version 2; other plans use 1.
+const versionOf = (textQuery) =>
+  textQuery !== null &&
+  typeof textQuery === 'object' &&
+  Object.getOwnPropertyDescriptor(textQuery, 'matcher')?.value === V2
+    ? 2
+    : 1;
 const encoder = new TextEncoder();
 const fixture = (name) =>
   JSON.parse(readFileSync(new URL('./fixtures/' + name, import.meta.url)));
@@ -45,7 +55,7 @@ function imageOf(texts, policy) {
 
 function plan(terms, { matcher = V2, mode = 'any' } = {}) {
   return {
-    version: 1,
+    version: matcher === V2 ? 2 : 1,
     source: 'knowledge-image-v5',
     kind: 'chunk',
     filters: [],
@@ -343,4 +353,648 @@ test('unicode-nfkc-v2 query and receipt checks never call host normalize or toLo
       /query text does not match its plan/
     );
   });
+});
+
+test('in-memory history validation matches asTextQuery on polluted prototypes and null textQuery', () => {
+  const image = imageOf({ a: 'cafe' });
+  const base = queryKnowledgeImageV5(image, {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: null,
+    filters: [],
+    search: null,
+    limit: 10,
+    textQuery: {
+      mode: 'any',
+      rank: 'id',
+      terms: [{ text: 'cafe', phrase: false }],
+    },
+  });
+  const historyBytes = serializeKnowledgeQueryHistoryV1(
+    appendKnowledgeQueryHistoryV5(createKnowledgeQueryHistoryV5(), base, 1)
+  );
+  Object.prototype.matcher = 'unsupported-v3';
+  try {
+    assert.doesNotThrow(() => deserializeKnowledgeQueryHistoryV1(historyBytes));
+    assert.doesNotThrow(() =>
+      verifyKnowledgeQueryHistoryV5(
+        deserializeKnowledgeQueryHistoryV1(historyBytes)
+      )
+    );
+  } finally {
+    delete Object.prototype.matcher;
+  }
+  const withPlan = (textQuery) => ({
+    ...base,
+    plan: { ...base.plan, textQuery },
+  });
+  assert.throws(
+    () =>
+      appendKnowledgeQueryHistoryV5(
+        createKnowledgeQueryHistoryV5(),
+        withPlan({
+          mode: 'any',
+          rank: 'id',
+          terms: [{ text: 'cafe', phrase: false }],
+          matcher: undefined,
+        }),
+        1
+      ),
+    /Malformed V5 query history text query/
+  );
+  assert.throws(
+    () =>
+      appendKnowledgeQueryHistoryV5(
+        createKnowledgeQueryHistoryV5(),
+        withPlan(null),
+        1
+      ),
+    /Malformed V5 query history text query/
+  );
+});
+
+test('legacy plans still accept extra textQuery keys; matcher plans and lone surrogates do not', () => {
+  const image = imageOf({ a: 'cafe', b: '\u{10400}' });
+  const plan = (textQuery) => ({
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: null,
+    filters: [],
+    search: null,
+    limit: 10,
+    textQuery,
+  });
+  assert.equal(
+    queryKnowledgeImageV5(
+      image,
+      plan({
+        mode: 'any',
+        rank: 'id',
+        terms: [{ text: 'cafe', phrase: false }],
+        custom: true,
+      })
+    ).hits.length,
+    1
+  );
+  assert.throws(
+    () =>
+      queryKnowledgeImageV5(
+        image,
+        plan({
+          mode: 'any',
+          rank: 'id',
+          matcher: 'unicode-nfkc-v2',
+          terms: [{ text: 'cafe', phrase: false }],
+          custom: true,
+        })
+      ),
+    /Unknown V5 text query key/
+  );
+  assert.throws(
+    () =>
+      queryKnowledgeImageV5(
+        image,
+        plan({
+          mode: 'any',
+          rank: 'id',
+          matcher: 'unicode-nfkc-v2',
+          terms: [{ text: '\uDC00', phrase: false }],
+        })
+      ),
+    /well-formed UTF-16/
+  );
+  const ne = {
+    mode: 'any',
+    rank: 'id',
+    terms: [{ text: 'cafe', phrase: false }],
+  };
+  Object.defineProperty(ne, 'matcher', {
+    value: 'unicode-nfkc-v2',
+    enumerable: false,
+  });
+  assert.throws(
+    () => queryKnowledgeImageV5(image, plan(ne)),
+    /enumerable data property/
+  );
+});
+
+test('query history rejects what queryKnowledgeImageV5 rejects: matcher descriptor, lone surrogates and extra term keys', () => {
+  const image = imageOf({ a: 'cafe' });
+  const good = queryKnowledgeImageV5(image, plan(['cafe']));
+  const terms = (text) => [{ text, phrase: false }];
+  const withTextQuery = (textQuery) => ({
+    ...good,
+    plan: { ...good.plan, version: versionOf(textQuery), textQuery },
+  });
+  const rejectedByBoth = (textQuery, queryMessage, label) => {
+    assert.throws(
+      () =>
+        queryKnowledgeImageV5(image, {
+          ...good.plan,
+          version: versionOf(textQuery),
+          textQuery,
+        }),
+      queryMessage,
+      'query: ' + label
+    );
+    assert.throws(
+      () =>
+        appendKnowledgeQueryHistoryV5(
+          createKnowledgeQueryHistoryV5(),
+          withTextQuery(textQuery),
+          1
+        ),
+      /Malformed V5 query history text query\./,
+      'append: ' + label
+    );
+    const valid = appendKnowledgeQueryHistoryV5(
+      createKnowledgeQueryHistoryV5(),
+      good,
+      1
+    );
+    assert.throws(
+      () =>
+        verifyKnowledgeQueryHistoryV5({
+          ...valid,
+          entries: [
+            {
+              ...valid.entries[0],
+              plan: { ...good.plan, version: versionOf(textQuery), textQuery },
+            },
+          ],
+        }),
+      /Malformed V5 query history text query\./,
+      'verify: ' + label
+    );
+  };
+
+  // M1: the matcher must be an own enumerable data property.
+  const base = () => ({ mode: 'any', rank: 'relevance', terms: terms('cafe') });
+  const hidden = base();
+  Object.defineProperty(hidden, 'matcher', { value: V2, enumerable: false });
+  rejectedByBoth(hidden, /enumerable data property/, 'non-enumerable matcher');
+  const getter = base();
+  Object.defineProperty(getter, 'matcher', {
+    get: () => V2,
+    enumerable: true,
+  });
+  rejectedByBoth(getter, /enumerable data property/, 'accessor matcher');
+  const hiddenGetter = base();
+  Object.defineProperty(hiddenGetter, 'matcher', {
+    get: () => V2,
+    enumerable: false,
+  });
+  rejectedByBoth(
+    hiddenGetter,
+    /enumerable data property/,
+    'non-enumerable accessor matcher'
+  );
+
+  // M2: unicode-nfkc-v2 terms must be well-formed UTF-16.
+  for (const text of ['\uDC00', '\uD801', 'a\uD800', '\uDC28b'])
+    rejectedByBoth(
+      { ...base(), terms: terms(text), matcher: V2 },
+      /well-formed UTF-16/,
+      'lone surrogate ' + hex(text)
+    );
+  // A well-formed pair is fine, and legacy-v1 keeps accepting lone
+  // surrogates, as on main.
+  for (const textQuery of [
+    { ...base(), terms: terms('\u{10400}'), matcher: V2 },
+    { ...base(), terms: terms('\uDC00'), matcher: 'legacy-v1' },
+  ]) {
+    const result = queryKnowledgeImageV5(image, {
+      ...good.plan,
+      version: versionOf(textQuery),
+      textQuery,
+    });
+    const history = appendKnowledgeQueryHistoryV5(
+      createKnowledgeQueryHistoryV5(),
+      result,
+      1
+    );
+    assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(history));
+  }
+
+  // M3: an extra key in a term is rejected in memory and on deserialization.
+  rejectedByBoth(
+    {
+      ...base(),
+      terms: [{ text: 'cafe', phrase: false, extra: true }],
+      matcher: V2,
+    },
+    /terms with a matcher allow only text and phrase/,
+    'extra term key'
+  );
+  const bytes = serializeKnowledgeQueryHistoryV1(
+    appendKnowledgeQueryHistoryV5(createKnowledgeQueryHistoryV5(), good, 1)
+  );
+  assert.doesNotThrow(() =>
+    deserializeKnowledgeQueryHistoryV1(
+      canonicalCbor(decodeCanonicalCbor(bytes))
+    )
+  );
+  const tampered = decodeCanonicalCbor(bytes);
+  tampered.entries[0].plan.textQuery.terms[0].extra = true;
+  assert.throws(
+    () => deserializeKnowledgeQueryHistoryV1(canonicalCbor(tampered)),
+    /Malformed V5 query history text query term\./
+  );
+});
+
+test('query history does not record an array as a term or as textQuery, as before; without a matcher the query accepts it as on main', () => {
+  const image = imageOf({ a: 'cafe' });
+  const good = queryKnowledgeImageV5(image, plan(['cafe']));
+  const planRootOf = (p) => digestDomain('query-plan', canonicalCbor(p));
+  const append = (p) =>
+    appendKnowledgeQueryHistoryV5(
+      createKnowledgeQueryHistoryV5(),
+      { ...good, plan: p, planRoot: planRootOf(p) },
+      1
+    );
+  for (const matcher of [null, 'legacy-v1', V2]) {
+    const arrayTerm = Object.assign([], { text: 'cafe', phrase: false });
+    const textQuery = {
+      mode: 'any',
+      rank: 'relevance',
+      terms: [arrayTerm],
+      ...(matcher === null ? {} : { matcher }),
+    };
+    const p = { ...good.plan, version: versionOf(textQuery), textQuery };
+    if (matcher === null) {
+      // Without a matcher the query path is unchanged from main and runs the term.
+      assert.equal(
+        queryKnowledgeImageV5(image, p).hits.length,
+        1,
+        String(matcher)
+      );
+    } else {
+      // With a matcher, an array term is not committed by planRoot, so the
+      // query rejects it.
+      assert.throws(
+        () => queryKnowledgeImageV5(image, p),
+        /terms with a matcher must be plain objects/,
+        String(matcher)
+      );
+    }
+    assert.throws(
+      () => append(p),
+      /Malformed V5 query history text query\./,
+      'array term, matcher ' + matcher
+    );
+    const valid = append(good.plan);
+    assert.throws(
+      () =>
+        verifyKnowledgeQueryHistoryV5({
+          ...valid,
+          entries: [{ ...valid.entries[0], plan: p, planRoot: planRootOf(p) }],
+        }),
+      /Malformed V5 query history text query\./,
+      'verify array term, matcher ' + matcher
+    );
+  }
+  // The terms array may carry its own methods; the check does not call them.
+  for (const matcher of [null, 'legacy-v1', V2]) {
+    const arrayTerm = () => Object.assign([], { text: 'cafe', phrase: false });
+    const valid = append(good.plan);
+    for (const [label, override, hasArrayTerm] of [
+      ['some returns false', () => false, true],
+      ['some is not callable', null, true],
+      ['some is not callable', null, false],
+    ]) {
+      const terms = hasArrayTerm
+        ? [arrayTerm()]
+        : [{ text: 'cafe', phrase: false }];
+      terms.some = override;
+      const textQuery = {
+        mode: 'any',
+        rank: 'relevance',
+        terms,
+        ...(matcher === null ? {} : { matcher }),
+      };
+      const p = { ...good.plan, version: versionOf(textQuery), textQuery };
+      const name =
+        label + ', array term ' + hasArrayTerm + ', matcher ' + matcher;
+      if (hasArrayTerm) {
+        assert.throws(
+          () => append(p),
+          /Malformed V5 query history text query\./,
+          'append: ' + name
+        );
+        assert.throws(
+          () =>
+            verifyKnowledgeQueryHistoryV5({
+              ...valid,
+              entries: [
+                { ...valid.entries[0], plan: p, planRoot: planRootOf(p) },
+              ],
+            }),
+          /Malformed V5 query history text query\./,
+          'verify: ' + name
+        );
+      } else {
+        const history = append(p);
+        assert.doesNotThrow(
+          () => verifyKnowledgeQueryHistoryV5(history),
+          'append: ' + name
+        );
+        assert.doesNotThrow(
+          () =>
+            verifyKnowledgeQueryHistoryV5({
+              ...history,
+              entries: [
+                { ...history.entries[0], plan: p, planRoot: planRootOf(p) },
+              ],
+            }),
+          'verify: ' + name
+        );
+      }
+    }
+  }
+  for (const matcher of [null, 'legacy-v1', V2]) {
+    const arrayTextQuery = Object.assign([], {
+      mode: 'any',
+      rank: 'relevance',
+      terms: [{ text: 'cafe', phrase: false }],
+      ...(matcher === null ? {} : { matcher }),
+    });
+    assert.throws(
+      () =>
+        append({
+          ...good.plan,
+          version: versionOf(arrayTextQuery),
+          textQuery: arrayTextQuery,
+        }),
+      /Malformed V5 query history text query\./,
+      'append array textQuery, matcher ' + matcher
+    );
+    const validHistory = append(good.plan);
+    assert.throws(
+      () =>
+        verifyKnowledgeQueryHistoryV5({
+          ...validHistory,
+          entries: [
+            {
+              ...validHistory.entries[0],
+              plan: {
+                ...good.plan,
+                version: versionOf(arrayTextQuery),
+                textQuery: arrayTextQuery,
+              },
+            },
+          ],
+        }),
+      /Malformed V5 query history text query\./,
+      'verify array textQuery, matcher ' + matcher
+    );
+  }
+  // Other objects with text and phrase are records for canonical CBOR and
+  // stay accepted, as on main.
+  for (const term of [
+    Object.assign(Object.create(null), { text: 'cafe', phrase: false }),
+    Object.assign(new Date(0), { text: 'cafe', phrase: false }),
+  ]) {
+    const history = append({
+      ...good.plan,
+      version: 1,
+      textQuery: { mode: 'any', rank: 'relevance', terms: [term] },
+    });
+    assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(history));
+  }
+});
+
+test('deserialized history keeps the legacy rules for extra keys without a matcher and with legacy-v1', () => {
+  const image = imageOf({ a: 'cafe' });
+  const roundTrip = (textQuery) => {
+    const result = queryKnowledgeImageV5(image, {
+      version: 1,
+      source: 'knowledge-image-v5',
+      kind: 'chunk',
+      filters: [],
+      search: null,
+      limit: 10,
+      textQuery,
+    });
+    const history = appendKnowledgeQueryHistoryV5(
+      createKnowledgeQueryHistoryV5(),
+      result,
+      1
+    );
+    return {
+      history,
+      bytes: serializeKnowledgeQueryHistoryV1(history),
+    };
+  };
+  const term = () => [{ text: 'cafe', phrase: false }];
+
+  // No matcher: an extra term key is dropped on deserialization, as on main,
+  // and the recorded roots still verify.
+  {
+    const { history, bytes } = roundTrip({
+      mode: 'any',
+      rank: 'relevance',
+      terms: term(),
+    });
+    const back = deserializeKnowledgeQueryHistoryV1(bytes);
+    assert.equal(back.historyRoot, history.historyRoot);
+    const tampered = decodeCanonicalCbor(bytes);
+    tampered.entries[0].plan.textQuery.terms[0].extra = true;
+    const decoded = deserializeKnowledgeQueryHistoryV1(canonicalCbor(tampered));
+    assert.deepEqual(decoded.entries[0].plan.textQuery.terms, term());
+    assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(decoded));
+  }
+
+  // No matcher: an extra textQuery key is dropped on deserialization, as on
+  // main, and the recorded roots still verify.
+  {
+    const { bytes } = roundTrip({
+      mode: 'any',
+      rank: 'relevance',
+      terms: term(),
+    });
+    const tampered = decodeCanonicalCbor(bytes);
+    tampered.entries[0].plan.textQuery.custom = 1;
+    const decoded = deserializeKnowledgeQueryHistoryV1(canonicalCbor(tampered));
+    assert.deepEqual(decoded.entries[0].plan.textQuery, {
+      mode: 'any',
+      rank: 'relevance',
+      terms: term(),
+    });
+    assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(decoded));
+  }
+
+  // Explicit legacy-v1: an extra term key is rejected, as for v2.
+  {
+    const { history, bytes } = roundTrip({
+      mode: 'any',
+      rank: 'relevance',
+      terms: term(),
+      matcher: 'legacy-v1',
+    });
+    const back = deserializeKnowledgeQueryHistoryV1(bytes);
+    assert.equal(back.historyRoot, history.historyRoot);
+    assert.equal(back.entries[0].plan.textQuery.matcher, 'legacy-v1');
+    const tampered = decodeCanonicalCbor(bytes);
+    tampered.entries[0].plan.textQuery.terms[0].extra = true;
+    assert.throws(
+      () => deserializeKnowledgeQueryHistoryV1(canonicalCbor(tampered)),
+      /Malformed V5 query history text query term\./
+    );
+  }
+});
+
+test('isUnicode17WordCodePoint and isUnicode17WhiteSpace reject non-code-points', () => {
+  for (const bad of [Number.NaN, 65.5, -1, 0x110000, Infinity, -Infinity]) {
+    assert.equal(isUnicode17WordCodePoint(bad), false, String(bad));
+    assert.equal(isUnicode17WhiteSpace(bad), false, String(bad));
+  }
+  assert.equal(isUnicode17WordCodePoint(0x61), true);
+  assert.equal(isUnicode17WhiteSpace(0x20), true);
+});
+
+test('unicode-nfkc-v2 matches the pinned fold of every code point where it differs from the host mapping', () => {
+  // Independent of the host's ICU: the code points where the fold is not host
+  // NFKC + toLowerCase, with the exact expected fold of each. Recorded once on
+  // a Unicode 17.0 host; the ICU test below recomputes them there.
+  // scripts/generate-unicode17-fold-deviations-fixture.mjs recomputes them
+  // from the UCD 17.0.0 files without importing this implementation.
+  const pinned = fixture('unicode17-fold-host-deviations.json');
+  const failures = [];
+  for (const group of ['fullCaseFolding', 'uppercaseFolding', 'other'])
+    for (const [cp, expected] of pinned[group]) {
+      const actual = hex(foldUnicodeNfkcCasefoldV2(decodeHex(cp)));
+      if (actual !== expected)
+        failures.push({ group, cp: 'U+' + cp, expected, actual });
+    }
+  assert.deepEqual(failures, []);
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(pinned).map(([group, rows]) => [
+        group,
+        Array.isArray(rows) ? rows.length : rows,
+      ])
+    ),
+    { unicode: '17.0', fullCaseFolding: 76, uppercaseFolding: 172, other: 7 }
+  );
+  // Without ICU: ASCII folds like toLowerCase on every host, and the fold of
+  // every code point is its own fold (idempotent below 31 marks).
+  const notAscii = [];
+  const notIdempotent = [];
+  let notIdempotentCount = 0;
+  for (let cp = 0; cp <= 0x10ffff; cp++) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const c = String.fromCodePoint(cp);
+    const f = foldUnicodeNfkcCasefoldV2(c);
+    if (cp < 0x80 && f !== c.toLowerCase())
+      notAscii.push('U+' + cp.toString(16).toUpperCase());
+    if (foldUnicodeNfkcCasefoldV2(f) !== f) {
+      notIdempotentCount += 1;
+      if (notIdempotent.length < 20)
+        notIdempotent.push('U+' + cp.toString(16).toUpperCase());
+    }
+  }
+  assert.deepEqual(notAscii, []);
+  assert.deepEqual(notIdempotent, [], notIdempotentCount + ' failures');
+});
+
+test('unicode-nfkc-v2 agrees with the host ICU on every code point, except the pinned deviations', (t) => {
+  // An oracle that does not come from this implementation or its tables: the
+  // host's ICU normalization and lowercase mapping. It is only exact when the
+  // host also implements Unicode 17.0, so other hosts skip this test and rely
+  // on the pinned fold above.
+  if (process.versions.unicode !== '17.0') {
+    t.skip('host ICU implements Unicode ' + process.versions.unicode);
+    return;
+  }
+  const fold = foldUnicodeNfkcCasefoldV2;
+  const host = (s) =>
+    s
+      .normalize('NFKC')
+      .toLowerCase()
+      .normalize('NFKC')
+      .replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  const broken = [];
+  let brokenCount = 0;
+  const note = (label) => {
+    brokenCount += 1;
+    if (broken.length < 20) broken.push(label);
+  };
+  // Full case folding differs from toLowerCase (for example U+00DF to "ss",
+  // 76 code points), the 172 Cherokee letters (86 capitals and 86 small
+  // letters) fold to the capitals, and seven more: U+037A (NFKC gives U+0345,
+  // which folds to iota), U+1E9E (capital sharp s to "ss") and the five
+  // mathematical final sigmas (folded to sigma).
+  // Each deviation is compared with the pinned fixture as it is found, so a
+  // broken fold cannot make the lists grow: only the first 20 differences of
+  // each group are kept, with their total.
+  const pinned = fixture('unicode17-fold-host-deviations.json');
+  const groups = ['fullCaseFolding', 'uppercaseFolding', 'other'];
+  const pinnedRows = Object.fromEntries(
+    groups.map((group) => [group, new Map(pinned[group])])
+  );
+  const seen = Object.fromEntries(groups.map((group) => [group, new Set()]));
+  const differences = Object.fromEntries(groups.map((group) => [group, []]));
+  const differenceCount = Object.fromEntries(groups.map((group) => [group, 0]));
+  const differ = (group, text) => {
+    differenceCount[group] += 1;
+    if (differences[group].length < 20) differences[group].push(text);
+  };
+  for (let cp = 0; cp <= 0x10ffff; cp++) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const c = String.fromCodePoint(cp);
+    const f = fold(c);
+    // Canonical and compatibility equivalents fold alike, the result is NFC
+    // and folding it again changes nothing.
+    const label = cp.toString(16).toUpperCase();
+    if (fold(c.normalize('NFD')) !== f) note(label + ' NFD');
+    if (fold(c.normalize('NFKD')) !== f) note(label + ' NFKD');
+    if (fold(c.normalize('NFKC')) !== f) note(label + ' NFKC');
+    if (f.normalize('NFC') !== f) note(label + ' not NFC');
+    if (fold(f) !== f) note(label + ' not idempotent');
+    const expected = host(c);
+    if (f === expected) continue;
+    const folded = hex(f);
+    const group =
+      f === host(c.toUpperCase())
+        ? 'fullCaseFolding'
+        : f === expected.toUpperCase().normalize('NFKC')
+          ? 'uppercaseFolding'
+          : 'other';
+    // Only pinned labels are recorded, so seen stays bounded by the fixture.
+    if (!pinnedRows[group].has(label))
+      differ(group, 'U+' + label + ' unexpected, folds to ' + folded);
+    else {
+      seen[group].add(label);
+      if (pinnedRows[group].get(label) !== folded)
+        differ(
+          group,
+          'U+' +
+            label +
+            ' folds to ' +
+            folded +
+            ', expected ' +
+            pinnedRows[group].get(label)
+        );
+    }
+  }
+  // Pinned deviations that were not found.
+  for (const group of groups)
+    for (const [label] of pinned[group])
+      if (!seen[group].has(label)) differ(group, 'U+' + label + ' missing');
+  assert.deepEqual(broken, [], brokenCount + ' failures');
+  for (const group of groups)
+    assert.deepEqual(
+      differences[group],
+      [],
+      group + ': ' + differenceCount[group] + ' differences'
+    );
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(pinned).map(([group, rows]) => [
+        group,
+        Array.isArray(rows) ? rows.length : rows,
+      ])
+    ),
+    { unicode: '17.0', fullCaseFolding: 76, uppercaseFolding: 172, other: 7 }
+  );
 });

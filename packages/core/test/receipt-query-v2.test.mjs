@@ -56,7 +56,7 @@ function sha256(bytes) {
 // with a correct record digest, so only the version binding can reject it.
 function bundle({ version = V2, matcher = 'unicode-nfkc-v2' } = {}) {
   const plan = {
-    version: 1,
+    version: matcher === 'unicode-nfkc-v2' ? 2 : 1,
     source: 'knowledge-image-v5',
     kind: 'chunk',
     filters: [],

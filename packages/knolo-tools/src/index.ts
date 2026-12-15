@@ -1737,7 +1737,8 @@ function textQueryPlan(
 ): KnowledgeQueryPlanV1 {
   const parsed = parseKnoloSearch(query, matcher);
   return {
-    version: 1,
+    // unicode-nfkc-v2 plans use plan version 2, which cores up to 6.2.5 reject.
+    version: matcher === 'unicode-nfkc-v2' ? 2 : 1,
     source: 'knowledge-image-v5',
     kind: 'chunk',
     filters: [],

@@ -21,7 +21,8 @@ const [mode, distArg] = process.argv.slice(2);
 
 function textPlan(terms, matcher) {
   return {
-    version: 1,
+    // unicode-nfkc-v2 plans use plan version 2.
+    version: matcher === 'unicode-nfkc-v2' ? 2 : 1,
     source: 'knowledge-image-v5',
     kind: 'chunk',
     filters: [],

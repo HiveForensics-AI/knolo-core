@@ -62,7 +62,8 @@ export type KnowledgeTextQueryV1 = {
   matcher?: KnowledgeTextQueryMatcherV1;
 };
 export type KnowledgeQueryPlanV1 = {
-  version: 1;
+  /** 1, except for a plan whose textQuery matcher is 'unicode-nfkc-v2', which uses 2. */
+  version: 1 | 2;
   source: 'knowledge-image-v5';
   kind: string | null;
   filters: KnowledgeQueryFilterV1[];
@@ -259,9 +260,9 @@ export function queryKnowledgeImageV5(
     canonicalCbor(plan as unknown as CborValue)
   );
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
-  // Terms are folded once per query, and each object's text once per query.
+  // Terms are folded once per query.
   const textQuery = plan.textQuery
-    ? prepareTextQuery(plan.textQuery, rankByRelevance)
+    ? prepareTextQuery(plan.textQuery)
     : undefined;
   const matched = image.objects
     .filter((object) => candidates === undefined || candidates.has(object.id))
@@ -446,14 +447,65 @@ function compareUtf8Text(left: string, right: string): number {
 }
 
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
-  if (!plan || plan.version !== 1 || plan.source !== 'knowledge-image-v5')
+  if (
+    !plan ||
+    (plan.version !== 1 && plan.version !== 2) ||
+    plan.source !== 'knowledge-image-v5'
+  )
     throw new Error('Malformed V5 query plan.');
-  if (plan.textQuery === undefined) return;
-  if (plan.search !== null)
-    throw new Error('V5 query plan cannot set search and textQuery together.');
-  const textQuery = plan.textQuery;
+  if (plan.textQuery !== undefined) {
+    if (plan.search !== null)
+      throw new Error(
+        'V5 query plan cannot set search and textQuery together.'
+      );
+    const violation = textQueryViolationV1(plan.textQuery);
+    if (violation !== undefined) throw new Error(violation);
+  }
+  // A unicode-nfkc-v2 plan uses version 2, and only such a plan does. Cores
+  // up to 6.2.5 accept only version 1, so they reject a unicode-nfkc-v2 plan
+  // instead of replaying it with legacy-v1 and accepting legacy hits.
+  if (plan.version !== planVersionForTextQueryV1(plan.textQuery))
+    throw new Error(
+      plan.version === 1
+        ? "V5 query plan version must be 2 when textQuery.matcher is 'unicode-nfkc-v2'."
+        : "V5 query plan version 2 requires textQuery.matcher 'unicode-nfkc-v2'."
+    );
+}
+
+/**
+ * The plan version a textQuery requires: 2 when its matcher is
+ * 'unicode-nfkc-v2', otherwise 1.
+ */
+export function planVersionForTextQueryV1(
+  textQuery: KnowledgeTextQueryV1 | undefined
+): 1 | 2 {
+  return textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2' ? 2 : 1;
+}
+
+/**
+ * The error message for the first rule a textQuery breaks, or undefined when
+ * it is valid. One implementation for queryKnowledgeImageV5 and for query
+ * history validation, so a plan the query rejects cannot be recorded.
+ * Internal: not exported from the package index.
+ */
+export function textQueryViolationV1(textQuery: unknown): string | undefined {
   if (!textQuery || typeof textQuery !== 'object')
-    throw new Error('Malformed V5 text query.');
+    return 'Malformed V5 text query.';
+  // A plan with a matcher is held to its canonical representation: textQuery
+  // and its terms are plain objects (an array is encoded by canonical CBOR as
+  // an array, without its named properties, so planRoot would not bind them),
+  // and mode, rank, terms, text and phrase are enumerable data properties
+  // (planRoot skips non-enumerable properties and reads accessors).
+  const hasMatcher = hasOwn(textQuery, 'matcher');
+  if (hasMatcher && !isPlainObject(textQuery))
+    return 'V5 text query with a matcher must be a plain object.';
+  if (
+    hasMatcher &&
+    !(['mode', 'rank', 'terms'] as const).every((key) =>
+      isEnumerableData(textQuery, key)
+    )
+  )
+    return 'V5 text query mode, rank and terms must be enumerable data properties when a matcher is set.';
   // Own properties only: a key inherited from Object.prototype is not part of
   // the plan's canonical bytes and must not change how the plan executes.
   const mode = ownValue(textQuery, 'mode');
@@ -464,34 +516,98 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
     (rank !== 'id' && rank !== 'relevance') ||
     !Array.isArray(terms)
   ) {
-    throw new Error('Malformed V5 text query.');
+    return 'Malformed V5 text query.';
   }
-  for (const key of Object.keys(textQuery)) {
+  // A plan without matcher is validated as before textQuery.matcher existed,
+  // where other keys were ignored. Once matcher is set, the key set is strict,
+  // so a misspelt key cannot be silently ignored by a unicode-nfkc-v2 plan.
+  for (const key of hasMatcher ? Object.keys(textQuery) : []) {
     if (!TEXT_QUERY_KEYS.has(key))
-      throw new Error(
-        `Unknown V5 text query key ${describeForError(key)}. Allowed keys: mode, terms, rank, matcher.`
-      );
+      return `Unknown V5 text query key ${describeForError(key)}. Allowed keys: mode, terms, rank, matcher.`;
   }
-  if (hasOwn(textQuery, 'matcher')) {
-    const matcher: unknown = textQuery.matcher;
+  let isV2 = false;
+  if (hasMatcher) {
+    // planRoot hashes the enumerable own properties, and reads an accessor
+    // when it does, so the matcher a plan runs with must be an enumerable
+    // data property: a non-enumerable one is not hashed, and an accessor can
+    // return another value later.
+    const descriptor = Object.getOwnPropertyDescriptor(textQuery, 'matcher');
+    if (!descriptor || !descriptor.enumerable || !('value' in descriptor))
+      return 'V5 text query matcher must be an enumerable data property.';
+    const matcher: unknown = descriptor.value;
     if (
       typeof matcher !== 'string' ||
       !(KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 as readonly string[]).includes(matcher)
     )
-      throw new Error(
-        `Unsupported V5 text query matcher ${describeForError(matcher)}. Use 'legacy-v1' or 'unicode-nfkc-v2', or omit matcher for legacy-v1.`
-      );
+      return `Unsupported V5 text query matcher ${describeForError(matcher)}. Use 'legacy-v1' or 'unicode-nfkc-v2', or omit matcher for legacy-v1.`;
+    isV2 = matcher === 'unicode-nfkc-v2';
   }
-  for (const term of terms as unknown[]) {
-    const text = term && typeof term === 'object' ? ownValue(term, 'text') : 0;
+  const termList = terms as unknown[];
+  // Canonical CBOR encodes an array through its iterator and its indexed
+  // properties, so a terms array with its own iterator, a foreign prototype
+  // or holes would be committed differently from the terms that run.
+  if (hasMatcher && !isPlainArray(termList))
+    return 'V5 text query terms with a matcher must be a plain array without an own iterator.';
+  // Read by index, as the matcher does, not through the iterator: an own
+  // Symbol.iterator could otherwise show other terms to validation.
+  for (let index = 0; index < termList.length; index++) {
+    const term: unknown = termList[index];
+    if (!term || typeof term !== 'object')
+      return 'Malformed V5 text query term.';
+    if (hasMatcher && !isEnumerableData(termList, String(index)))
+      return 'V5 text query terms with a matcher must be a plain array without an own iterator.';
+    if (
+      hasMatcher &&
+      (!isPlainObject(term) ||
+        !isEnumerableData(term, 'text') ||
+        !isEnumerableData(term, 'phrase'))
+    )
+      return 'V5 text query terms with a matcher must be plain objects whose text and phrase are enumerable data properties.';
+    const text = ownValue(term, 'text');
     if (
       typeof text !== 'string' ||
       text.length === 0 ||
-      typeof ownValue(term as object, 'phrase') !== 'boolean'
+      typeof ownValue(term, 'phrase') !== 'boolean'
     )
-      throw new Error('Malformed V5 text query term.');
+      return 'Malformed V5 text query term.';
+    if (
+      hasMatcher &&
+      Object.keys(term).some((key) => key !== 'text' && key !== 'phrase')
+    )
+      return 'V5 text query terms with a matcher allow only text and phrase.';
+    // A lone surrogate could match half of a supplementary character, and
+    // CBOR would hash it as U+FFFD instead of the term that ran.
+    if (isV2 && LONE_SURROGATE.test(text))
+      return 'unicode-nfkc-v2 text query terms must be well-formed UTF-16.';
   }
+  return undefined;
 }
+
+function isPlainObject(value: object): boolean {
+  if (Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isPlainArray(value: unknown[]): boolean {
+  return (
+    Array.isArray(value) &&
+    Object.getPrototypeOf(value) === Array.prototype &&
+    !Object.prototype.hasOwnProperty.call(value, Symbol.iterator)
+  );
+}
+
+function isEnumerableData(value: object, key: string): boolean {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key);
+  return (
+    descriptor !== undefined &&
+    descriptor.enumerable === true &&
+    'value' in descriptor
+  );
+}
+
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 
@@ -506,17 +622,21 @@ function ownValue(value: object, key: string): unknown {
 }
 
 /**
- * The matcher a validated textQuery runs with. Only an own 'matcher' key
- * counts, so a polluted Object.prototype cannot turn a legacy plan into a
- * unicode-nfkc-v2 plan.
+ * The matcher a validated textQuery runs with. Call it only on a textQuery
+ * that passed validation: it does not validate, and it returns 'legacy-v1'
+ * for anything that is not 'unicode-nfkc-v2'. Like validation, it counts only
+ * an own 'matcher' that is an enumerable data property, so a polluted
+ * Object.prototype cannot turn a legacy plan into a unicode-nfkc-v2 plan.
  */
 export function textQueryMatcherOfV1(
   textQuery: KnowledgeTextQueryV1 | undefined
 ): KnowledgeTextQueryMatcherV1 {
-  return !!textQuery &&
-    typeof textQuery === 'object' &&
-    hasOwn(textQuery, 'matcher') &&
-    textQuery.matcher === 'unicode-nfkc-v2'
+  if (!textQuery || typeof textQuery !== 'object') return 'legacy-v1';
+  const descriptor = Object.getOwnPropertyDescriptor(textQuery, 'matcher');
+  return descriptor !== undefined &&
+    descriptor.enumerable &&
+    'value' in descriptor &&
+    descriptor.value === 'unicode-nfkc-v2'
     ? 'unicode-nfkc-v2'
     : 'legacy-v1';
 }
@@ -566,9 +686,6 @@ function matchesTextQuery(
   const matched = termHits(textQuery, textQuery.foldObject(object)).matched;
   const ok =
     textQuery.mode === 'all' ? matched === textQuery.terms.length : matched > 0;
-  // Folded text can be much longer than the source (U+FDFA folds to 18
-  // code units), so only a hit keeps it for ranking.
-  if (!ok) textQuery.release(object);
   return ok;
 }
 
@@ -583,7 +700,6 @@ function relevanceScore(
   textQuery: PreparedTextQuery
 ): RelevanceScore {
   const raw = textQuery.foldObject(object);
-  textQuery.release(object);
   const lines = raw.split(/\r?\n/u);
   const title = `${textQuery.fold(pathSegment(object))}\n${lines[0] ?? ''}`;
   return {
@@ -633,26 +749,32 @@ function pathSegment(object: KnowledgeObjectV1): string {
   return parts[parts.length - 1] ?? '';
 }
 
-// A textQuery prepared once per query: the matcher is chosen, every term is
-// folded once, and each object's decoded text is folded at most once.
+// A textQuery prepared once per query: the matcher is chosen and every term
+// is folded once. Folded object text is not kept between objects, so memory
+// stays bounded by the largest object even when folded text is much longer
+// than its source.
 type PreparedTextQuery = {
   mode: KnowledgeTextQueryModeV1;
   terms: KnowledgeTextQueryTermV1[];
   fold(text: string): string;
   foldObject(object: KnowledgeObjectV1): string;
-  // Drops the cached folded text of an object that no longer needs it.
-  release(object: KnowledgeObjectV1): void;
   // Prepares folded text once for all terms (White_Space collapse for v2).
   haystack(foldedText: string): string;
   // Counts whole-word occurrences of terms[termIndex] in a prepared haystack.
   count(haystack: string, termIndex: number): number;
 };
 
-function prepareTextQuery(
-  textQuery: KnowledgeTextQueryV1,
-  keepFolded: boolean
-): PreparedTextQuery {
-  const terms = textQuery.terms;
+function prepareTextQuery(textQuery: KnowledgeTextQueryV1): PreparedTextQuery {
+  let terms = textQuery.terms;
+  if (hasOwn(textQuery, 'matcher')) {
+    // With a matcher, copy by index into a plain array, so execution reads
+    // the same terms that validation and canonical CBOR read by index.
+    terms = [];
+    for (let index = 0; index < textQuery.terms.length; index++) {
+      const term = textQuery.terms[index] as KnowledgeTextQueryTermV1;
+      terms.push({ text: term.text, phrase: term.phrase });
+    }
+  }
   const v2 = textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2';
   // legacy-v1 is the matcher every textQuery plan used before
   // textQuery.matcher existed. It must stay byte-for-byte compatible with
@@ -665,21 +787,12 @@ function prepareTextQuery(
         collapseUnicode17WhiteSpace(foldUnicodeNfkcCasefoldV2(term.text))
       )
     : [];
-  const folded = new Map<KnowledgeObjectV1, string>();
   return {
     mode: textQuery.mode,
     terms,
     fold,
     foldObject(object) {
-      let text = folded.get(object);
-      if (text === undefined) {
-        text = fold(decodeText(object));
-        if (keepFolded) folded.set(object, text);
-      }
-      return text;
-    },
-    release(object) {
-      folded.delete(object);
+      return fold(decodeText(object));
     },
     haystack: v2 ? collapseUnicode17WhiteSpace : (text) => text,
     count: v2

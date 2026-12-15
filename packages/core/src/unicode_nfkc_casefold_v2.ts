@@ -157,8 +157,14 @@ function combiningClass(t: Tables, cp: number): number {
   return row < 0 ? 0 : t.ccc[row * 3 + 2];
 }
 
+// NaN or a fraction would fall through both comparisons of findRange.
+function isCodePoint(cp: number): boolean {
+  return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff;
+}
+
 /** True when cp is a letter or a mark (General_Category L* or M*) in Unicode 17.0. */
 export function isUnicode17WordCodePoint(cp: number): boolean {
+  if (!isCodePoint(cp)) return false;
   if (cp < 0x80)
     return (cp >= 0x41 && cp <= 0x5a) || (cp >= 0x61 && cp <= 0x7a);
   return findRange(load().word, 2, cp) >= 0;
@@ -166,6 +172,7 @@ export function isUnicode17WordCodePoint(cp: number): boolean {
 
 /** True when cp has the White_Space property in Unicode 17.0. */
 export function isUnicode17WhiteSpace(cp: number): boolean {
+  if (!isCodePoint(cp)) return false;
   if (cp < 0x80) return cp === 0x20 || (cp >= 0x09 && cp <= 0x0d);
   return findRange(load().whiteSpace, 2, cp) >= 0;
 }
@@ -257,7 +264,11 @@ function compose(t: Tables, first: number, second: number): number | undefined {
  *    removal of default-ignorables such as U+00AD, U+034F, U+2060, U+FEFF);
  * 3. NFC. A CGJ inserted in step 1 blocks reordering and composition and is
  *    then removed.
- * Text whose non-starter runs stay within 30 gets exactly toNFKC_Casefold.
+ * For text whose non-starter runs stay within 30, the result is
+ * toNFKC_Casefold except where canonical reordering moves a mark across
+ * U+0345, because step 2 applies the mapping after NFD while Unicode's
+ * toNFKC_Casefold (R5) has no NFD step. unicode-nfkc-v2 is this algorithm,
+ * as specified in KIP-0007.
  */
 export function foldUnicodeNfkcCasefoldV2(text: string): string {
   // ASCII-only text needs only A-Z to a-z.
@@ -288,9 +299,7 @@ export function foldUnicodeNfkcCasefoldV2(text: string): string {
       continue;
     }
     const start =
-      i > copyFrom &&
-      text.charCodeAt(i - 1) <= 0xffff &&
-      (t.bmp[text.charCodeAt(i - 1)] & UNSTABLE) === 0
+      i > copyFrom && (t.bmp[text.charCodeAt(i - 1)] & UNSTABLE) === 0
         ? i - 1
         : i;
     let end = i + (cp > 0xffff ? 2 : 1);

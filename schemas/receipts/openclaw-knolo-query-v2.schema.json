@@ -110,7 +110,7 @@
         "textQuery"
       ],
       "properties": {
-        "version": { "const": 1 },
+        "version": { "const": 2 },
         "source": { "const": "knowledge-image-v5" },
         "kind": { "type": ["string", "null"] },
         "filters": {

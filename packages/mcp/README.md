@@ -337,20 +337,12 @@ that exports `KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2`) on an @knolo/core newer than
 6.2.5. The server refuses to start otherwise: an older @knolo/tools ignores
 `textMatcher` and would search with `legacy-v1`. With `knolo-box`, set
 `textMatcher` in `box.config.json`, because every `knolo-box build` rewrites
-`knolo-mcp.json`. Version skew: @knolo/core 6.2.5 and older do not know `matcher`. Their
-`planRoot` still covers the key, but they replay every `textQuery` with
-`legacy-v1`, so for a `unicode-nfkc-v2` plan whose answer differs between
-the two matchers they invert verification: they reject the honest
-`unicode-nfkc-v2` result (`V5 query result root mismatch`) and accept a forged
-result that carries the `legacy-v1` hits under the same plan. They also reject
-a query history that contains a `unicode-nfkc-v2` entry (`V5 query history
-plan root mismatch`) and `openclaw-knolo-query-v2` receipt bundles
-(`Unsupported receipt bundle type`). Verify `unicode-nfkc-v2` results only with
-a core that exports `KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`. Maintainer trade-off:
-plan `version: 2` for `unicode-nfkc-v2` would make 6.2.5 fail closed
-(`Malformed V5 query plan.`) at the cost of a second plan wire format; this
-release keeps `version: 1` and binds the matcher in the receipt record version
-(`openclaw-knolo-query-v2`), which 6.2.5 rejects.
+`knolo-mcp.json`. Version skew: @knolo/core 6.2.5 and older do not know `matcher` and accept
+only plan `version: 1`. A `unicode-nfkc-v2` plan has `version: 2`, so they
+reject it before replaying it (`Malformed V5 query plan.`) instead of
+replaying it with `legacy-v1`. They also reject a query history that contains
+a `unicode-nfkc-v2` entry (`Malformed V5 query history plan.`) and
+`openclaw-knolo-query-v2` receipt bundles (`Unsupported receipt bundle type`).
 
 Start it with `knolo-mcp --config /absolute/knolo-mcp.json` or
 `KNOLO_MCP_CONFIG`. Logs go to stderr. Stdout is JSON-RPC only.

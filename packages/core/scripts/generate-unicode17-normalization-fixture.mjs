@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SHA256 =
   '5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db';
@@ -42,7 +42,7 @@ if (digest !== SHA256) {
   process.exit(1);
 }
 const { foldUnicodeNfkcCasefoldV2: fold } = await import(
-  join(here, '..', 'dist', 'unicode_nfkc_casefold_v2.js')
+  pathToFileURL(join(here, '..', 'dist', 'unicode_nfkc_casefold_v2.js')).href
 );
 const decode = (hex) =>
   String.fromCodePoint(

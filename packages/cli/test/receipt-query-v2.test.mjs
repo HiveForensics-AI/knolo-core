@@ -33,7 +33,7 @@ const policy = {
 
 function receipt(image, version) {
   const plan = {
-    version: 1,
+    version: 2,
     source: 'knowledge-image-v5',
     kind: 'chunk',
     filters: [],

@@ -31,7 +31,7 @@ function imageOf(documents) {
 
 function plan(terms, { matcher, mode = 'all', limit = 10 } = {}) {
   return {
-    version: 1,
+    version: matcher === V2 ? 2 : 1,
     source: 'knowledge-image-v5',
     kind: 'chunk',
     filters: [],
@@ -111,6 +111,7 @@ test('a forged textQuery result is rejected under both matchers', () => {
   const recorded = legacy.results.cafe;
   const v2Answer = queryKnowledgeImageV5(legacyImage, {
     ...recorded.plan,
+    version: 2,
     textQuery: { ...recorded.plan.textQuery, matcher: V2 },
   });
   assert.equal(v2Answer.hits.length, 1);
