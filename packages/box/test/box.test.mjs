@@ -11,6 +11,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   stat,
   symlink,
@@ -810,6 +811,70 @@ test('a missing source root is stale while the pin still matches', async () => {
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('rebuildChanged follows moved sources without replacing an unchanged image', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configAt = (name) => {
+    const config = defaultBoxConfig({ GROK_HOME: path.join(home, name) }, home);
+    config.scopes.files.roots = [path.join(config.grokHome, 'notes')];
+    return config;
+  };
+  const original = configAt('original');
+  const moved = configAt('moved');
+  const [root] = original.scopes.files.roots;
+  await mkdir(root, { recursive: true });
+  await writeFile(path.join(root, 'guide.txt'), 'Marigold ledger.');
+  const pins = await buildBox(original, new Date('2026-11-01T00:00:00Z'));
+  await rename(original.grokHome, moved.grokHome);
+
+  const result = await box.rebuildChanged(moved);
+  assert.deepEqual(result?.scopes, ['files']);
+  assert.equal(result.ok, true);
+  for (const name of ['knolo-mcp.json', 'knolo-mcp-shared.json']) {
+    const raw = JSON.parse(
+      await readFile(path.join(moved.output, name), 'utf8')
+    );
+    assert.equal(raw.grokHome, moved.grokHome);
+    assert.deepEqual(raw.mounts[0].sourceRoots, moved.scopes.files.roots);
+    assert.equal(raw.mounts[0].builtAt, pins.scopes.files.builtAt);
+    assert.equal(raw.mounts[0].sha256, pins.scopes.files.sha256);
+  }
+  const service = await openService(moved.output);
+  const caller = { agentId: 'box' };
+  assert.equal((await service.statusWithFreshness(caller))[0].stale, false);
+  assert.equal((await boxStatus(moved))[0].stale, false);
+  assert.equal(await box.rebuildChanged(moved), null);
+  await writeFile(
+    path.join(moved.scopes.files.roots[0], 'guide.txt'),
+    'Revised.'
+  );
+  assert.equal((await service.statusWithFreshness(caller))[0].stale, true);
+});
+
+test('auto-rebuild refreshes a moved files root with the same relative labels', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = defaultBoxConfig({}, home);
+  config.autoRebuild = true;
+  const before = path.join(home, 'before', 'notes');
+  const after = path.join(home, 'after', 'notes');
+  config.scopes.files.roots = [before];
+  await mkdir(before, { recursive: true });
+  await writeFile(path.join(before, 'guide.txt'), 'Delivery notes.');
+  const pins = await buildBox(config, new Date('2026-11-01T00:00:00Z'));
+  await mkdir(path.dirname(after));
+  await rename(before, after);
+  config.scopes.files.roots = [after];
+
+  const [status] = await boxStatus(config);
+  assert.equal(status.lastAutoRebuild?.ok, true);
+  assert.equal(status.builtAt, pins.scopes.files.builtAt);
+  const service = await openService(config.output);
+  const [mount] = await service.statusWithFreshness({ agentId: 'box' });
+  assert.equal(mount.stale, false);
+  assert.equal(await box.rebuildChanged(config), null);
 });
 
 test('a grokHome reached through a symlink labels sources like the real path', async () => {

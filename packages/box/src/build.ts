@@ -313,7 +313,7 @@ async function ensureFreshUnlocked(
 export type BoxRebuild = BoxAutoRebuild & { scopes: BoxScopeName[] };
 
 /**
- * Rebuild when at least one scope's source fingerprint differs from its pin.
+ * Rebuild when a source fingerprint or a published source location changes.
  * Returns null and writes nothing when every scope is fresh. Otherwise it
  * records the attempt in `auto-rebuild.json`, so `knolo-box status` reports
  * it as `lastAutoRebuild`, and returns the scopes that had changed. A failed
@@ -583,8 +583,21 @@ async function readScopeDigest(
   };
 }
 
+async function publishedLocations(output: string) {
+  try {
+    const raw = await readFile(path.join(output, 'knolo-mcp.json'), 'utf8');
+    const value = JSON.parse(raw) as ReturnType<typeof mcpConfig>;
+    if (typeof value?.grokHome === 'string' && Array.isArray(value.mounts)) {
+      return value;
+    }
+  } catch {
+    // A missing or unreadable config is not evidence of a source move.
+  }
+}
+
 async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
   const pins = await readPins(config.output);
+  const published = await publishedLocations(config.output);
   const changed: BoxScopeName[] = [];
   for (const name of SCOPE_NAMES) {
     const digest = await readScopeDigest(
@@ -593,7 +606,23 @@ async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
       pins.scopes[name],
       pins.emptyDigests?.[name]
     );
-    if (digest.blocked || digest.stale) changed.push(name);
+    if (digest.blocked || digest.stale) {
+      changed.push(name);
+      continue;
+    }
+    const pin = pins.scopes[name];
+    if (!pin || !published) continue;
+    const mount = published.mounts.find((item) => item?.id === name);
+    if (mount?.sha256 !== pin.sha256 || !Array.isArray(mount.sourceRoots))
+      continue;
+    const roots = config.scopes[name].roots;
+    if (
+      published.grokHome !== config.grokHome ||
+      mount.sourceRoots.length !== roots.length ||
+      roots.some((root, i) => path.resolve(root) !== mount.sourceRoots[i])
+    ) {
+      changed.push(name);
+    }
   }
   return changed;
 }
