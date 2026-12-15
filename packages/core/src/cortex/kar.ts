@@ -44,9 +44,31 @@ export function evaluateCortexKar(session: CortexSession, proposition: string): 
   }
 }
 
+function isPlainPlanObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof WeakMap ||
+    value instanceof WeakSet ||
+    value instanceof Error ||
+    value instanceof Promise ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
+    value instanceof Number ||
+    value instanceof String ||
+    value instanceof Boolean
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function planDigestOf(plan: unknown): string {
-  if (plan === undefined) {
-    throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan is required.', 'plan');
+  if (!isPlainPlanObject(plan)) {
+    throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must be a JSON object.', 'plan');
   }
   try {
     return digest(plan);

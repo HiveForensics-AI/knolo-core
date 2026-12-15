@@ -94,9 +94,22 @@ test('evaluateCortexKar validates session object, own bindings, proposition type
   assert.equal(res.proposition, 'alpha');
 });
 
-test('planDigestOf rejects undefined instead of hashing null', () => {
-  assert.throws(
-    () => planDigestOf(undefined),
-    (err) => err instanceof CortexError && err.code === 'CORTEX_KAR_UNBOUND'
-  );
+test('planDigestOf rejects undefined, null, primitives, functions, symbols, arrays, and built-in non-records', () => {
+  for (const bad of [
+    undefined,
+    null,
+    'plan',
+    42,
+    true,
+    () => {},
+    Symbol('plan'),
+    [],
+    new Date(),
+    new Map(),
+  ]) {
+    assert.throws(
+      () => planDigestOf(bad),
+      (err) => err instanceof CortexError && err.code === 'CORTEX_KAR_UNBOUND'
+    );
+  }
 });
