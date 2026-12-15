@@ -17,10 +17,26 @@ import {
 import { canonicalCbor, digestDomain } from '@knolo/core';
 
 const args = process.argv.slice(2);
-const dryRun = args.includes('--dry-run') || process.env.REFLEX_DRY_RUN === '1';
+let dryRun = process.env.REFLEX_DRY_RUN === '1';
+let positionalOutputPath;
+for (const arg of args) {
+  if (arg === '--dry-run') {
+    dryRun = true;
+    continue;
+  }
+  if (arg.startsWith('-')) {
+    throw new Error(`Unknown benchmark option: ${arg}`);
+  }
+  if (!arg.trim()) {
+    throw new Error('Benchmark output path must be non-empty.');
+  }
+  if (positionalOutputPath !== undefined) {
+    throw new Error(`Unexpected extra benchmark argument: ${arg}`);
+  }
+  positionalOutputPath = arg;
+}
 const outputPath =
-  args.find((value) => value !== '--dry-run') ??
-  '/tmp/knolo-reflex-gemma4-e2b-benchmark.json';
+  positionalOutputPath ?? '/tmp/knolo-reflex-gemma4-e2b-benchmark.json';
 const modelIds = (
   process.env.REFLEX_MODELS ??
   process.env.REFLEX_MODEL ??
@@ -316,13 +332,13 @@ await fs.writeFile(outputPath, JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report, null, 2));
 
 function buildMRSConfig(session) {
-  const defaultContribution = Number(
-    process.env.REFLEX_MRS_DEFAULT_CONTRIBUTION ?? '1'
+  const defaultContribution = parseNumber(
+    process.env.REFLEX_MRS_DEFAULT_CONTRIBUTION,
+    1
   );
-  if (!Number.isFinite(defaultContribution))
-    throw new Error('REFLEX_MRS_DEFAULT_CONTRIBUTION must be finite.');
+  const successThreshold = parseNumber(process.env.REFLEX_MRS_THRESHOLD, 0.7);
   return {
-    successThreshold: Number(process.env.REFLEX_MRS_THRESHOLD ?? '0.7'),
+    successThreshold,
     contributionByAtomKey: Object.fromEntries(
       [...session.atoms.values()].map((atom) => [atom.key, defaultContribution])
     ),
@@ -378,7 +394,7 @@ function summarize(observations) {
   const latencies = answered
     .map((observation) => observation.latencyMs)
     .filter((value) => value !== null);
-  const byFamily = {};
+  const byFamily = Object.create(null);
   for (const observation of observations) {
     const family = (byFamily[observation.task.family] ??= {
       total: 0,
@@ -526,15 +542,21 @@ function stableStringify(value) {
 }
 
 function parseInteger(value, fallback) {
-  const parsed = value === undefined ? fallback : Number(value);
-  if (!Number.isInteger(parsed) || parsed < 0)
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || !value.trim())
+    throw new Error('Benchmark integer configuration must be non-negative.');
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || Object.is(parsed, -0) || parsed < 0)
     throw new Error('Benchmark integer configuration must be non-negative.');
   return parsed;
 }
 
 function parseNumber(value, fallback) {
-  const parsed = value === undefined ? fallback : Number(value);
-  if (!Number.isFinite(parsed))
+  if (value === undefined) return fallback;
+  if (typeof value !== 'string' || !value.trim())
+    throw new Error('Benchmark numeric configuration must be finite.');
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || Object.is(parsed, -0))
     throw new Error('Benchmark numeric configuration must be finite.');
   return parsed;
 }
