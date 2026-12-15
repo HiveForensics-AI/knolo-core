@@ -16,7 +16,18 @@ function isNonEmptyString(value: unknown): value is string {
 }
 
 function isNonEmptyStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(isNonEmptyString);
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, index) ||
+      !isNonEmptyString(value[index])
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function evaluateReceivePolicy(
@@ -41,7 +52,7 @@ export function evaluateReceivePolicy(
   if (!isNonEmptyStringArray(senders) || !isNonEmptyStringArray(kinds)) {
     return { ok: false, code: 'policy-denied' };
   }
-  if (!Array.isArray(namespaces) || !namespaces.every(isNonEmptyString)) {
+  if (!isNonEmptyStringArray(namespaces)) {
     return { ok: false, code: 'policy-denied' };
   }
   if (!isNonEmptyString(sender) || !senders.includes(sender)) {
@@ -53,6 +64,7 @@ export function evaluateReceivePolicy(
   if (
     typeof sizeBytes !== 'number' ||
     !Number.isSafeInteger(sizeBytes) ||
+    Object.is(sizeBytes, -0) ||
     sizeBytes < 0 ||
     typeof maxBytes !== 'number' ||
     !Number.isSafeInteger(maxBytes) ||
