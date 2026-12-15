@@ -443,13 +443,20 @@ def _compare_claim(actual: KarEvaluation, claimed_json: str, proposition: str) -
         )
     if claimed_value.as_object() is None or claimed_value.get("certificate") is None:
         return KarVerification(True, "VERIFIED", "", actual.status)
+    api_json = claimed_value.get("api")
+    if api_json is not None and api_json != Json.string(KAR_API):
+        return _mismatch(actual, "api mismatch")
+    version_json = claimed_value.get("version")
+    if version_json is not None and version_json != Json.string(KAR_VERSION):
+        return _mismatch(actual, "version mismatch")
     flag = claimed_value.get("experimental")
     if flag is not None and flag != Json.bool(True):
         return _mismatch(actual, "experimental flag mismatch")
     proposition_json = claimed_value.get("proposition")
-    if proposition_json is not None and proposition_json.as_str() not in (None, proposition):
-        if proposition_json.kind == "string" and proposition_json.as_str() != proposition:
-            return _mismatch(actual, "proposition mismatch")
+    if proposition_json is not None and (
+        proposition_json.kind != "string" or proposition_json.as_str() != proposition
+    ):
+        return _mismatch(actual, "proposition mismatch")
     for field, reason in (
         ("plan", "plan mismatch"),
         ("image", "image identity mismatch"),
@@ -476,20 +483,26 @@ def _mismatch(actual: KarEvaluation, reason: str) -> KarVerification:
 
 
 def _certificate_of(value: Json) -> Json | None:
+    if value.as_object() is None:
+        return None
     certificate = value.get("certificate")
-    if certificate is not None and certificate.as_object() is not None:
-        return _certificate_of(certificate)
-    version = value.get("version")
-    status = value.get("status")
+    if certificate is not None:
+        if certificate.as_object() is None or certificate.get("certificate") is not None:
+            return None
+        target = certificate
+    else:
+        target = value
+    version = target.get("version")
+    status = target.get("status")
     if version is None or version.as_str() != KAR_VERSION or status is None or status.as_str() not in _STATUSES:
         return None
-    if _string_array(value.get("evidenceIds")) is None:
+    if _string_array(target.get("evidenceIds")) is None:
         return None
-    choices = value.get("choices")
-    witnesses = value.get("witnesses")
-    frontiers = value.get("frontiers")
-    decision = value.get("decision")
-    roots = value.get("roots")
+    choices = target.get("choices")
+    witnesses = target.get("witnesses")
+    frontiers = target.get("frontiers")
+    decision = target.get("decision")
+    roots = target.get("roots")
     if (
         choices is None
         or choices.kind != "array"
@@ -510,7 +523,7 @@ def _certificate_of(value: Json) -> Json | None:
         root = roots.get(name)
         if root is None or root.as_str() is None or not is_root(root.as_str() or ""):
             return None
-    return value
+    return target
 
 
 def _string_array(value: Json | None) -> bool | None:
