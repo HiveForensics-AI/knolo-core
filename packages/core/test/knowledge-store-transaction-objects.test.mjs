@@ -127,7 +127,7 @@ test('valid transaction objects commit exactly as before', () => {
   tx.addObject({ kind: 'chunk', bytes: view, meta });
   tx.addObject({ kind: 'chunk', bytes: Buffer.from('buffer bytes'), meta: {} });
   tx.addObjects([
-    { kind: 'chunk', bytes: otherRealm, meta: { realm: 'other' } },
+    { kind: 'chunk', bytes: otherRealm, meta: vm.runInNewContext("({ realm: 'other' })") },
     { kind: 'chunk', bytes: new Uint8Array(0), meta: Object.create(null) },
   ]);
   view[0] = 0;
@@ -194,6 +194,13 @@ test('a meta inheriting source from a null-prototyped object with its own constr
   const meta = Object.create(proto);
   assert.deepEqual({ ...meta }, {});
   rejectMeta(meta);
+});
+
+test('a batch whose last entry inherits source from a forged null-proto prototype with constructor: Object queues nothing', () => {
+  const proto = Object.create(null);
+  Object.defineProperty(proto, 'constructor', { value: Object });
+  proto.source = 'policy.md';
+  const meta = Object.create(proto);
   const tx = store().beginTransaction();
   assert.throws(() => tx.addObjects([{ kind: 'chunk', bytes: encoder.encode('ok'), meta: {} }, { kind: 'chunk', bytes: encoder.encode('x'), meta }]), PLAIN_META_ERROR);
   assertNothingQueued(tx);
@@ -306,9 +313,159 @@ test('a null-prototype meta is accepted', () => {
   assert.deepEqual(committedMeta(meta), { source: 'null.md' });
 });
 
-test('a plain meta from another realm is rejected', () => {
-  // Its prototype is the Object.prototype of that realm, not this one.
+// Errors thrown while the meta is checked or copied are reported as the
+// plain-object error, and the thrown value is kept as its cause.
+function rejectMetaWithCause(meta, cause) {
+  const tx = store().beginTransaction();
+  assert.throws(
+    () => tx.addObject({ kind: 'chunk', bytes: encoder.encode('x'), meta }),
+    (error) => {
+      assert.match(error.message, /^V5 transaction object meta must be a plain object\.$/);
+      assert.equal(error.cause, cause);
+      return true;
+    }
+  );
+  assertNothingQueued(tx);
+}
+
+test('a plain meta from another realm is accepted', () => {
+  // Its prototype is the Object.prototype of that realm, whose own prototype is null.
   const meta = vm.runInNewContext("({ source: 'vm.md' })");
   assert.equal(Object.getPrototypeOf(meta) === Object.prototype, false);
-  rejectMeta(meta);
+  assert.deepEqual(committedMeta(meta), { source: 'vm.md' });
+});
+
+test('a null-prototype meta from another realm is accepted', () => {
+  const meta = vm.runInNewContext("Object.assign(Object.create(null), { source: 'vm-null.md' })");
+  assert.equal(Object.getPrototypeOf(meta), null);
+  assert.deepEqual(committedMeta(meta), { source: 'vm-null.md' });
+});
+
+test('a meta whose custom null-prototype prototype has no enumerable key is accepted', () => {
+  const meta = Object.create(Object.create(null));
+  meta.own = 'own.md';
+  assert.deepEqual(committedMeta(meta), { own: 'own.md' });
+});
+
+test('a meta whose prototype is a null-prototype object with only a non-enumerable key is accepted', () => {
+  const proto = Object.create(null);
+  Object.defineProperty(proto, 'hidden', { value: 'policy.md' });
+  assert.deepEqual(committedMeta(Object.create(proto)), {});
+});
+
+test('a meta whose custom prototype is two levels above null is rejected', () => {
+  rejectMeta(Object.create(Object.create(Object.create(null))));
+});
+
+test('a meta inheriting an enumerable symbol from a null-prototyped object is rejected', () => {
+  const proto = Object.create(null);
+  proto[Symbol.for('source')] = 'policy.md';
+  rejectMeta(Object.create(proto));
+});
+
+test('a meta Proxy whose getOwnPropertyDescriptor trap throws during the copy gives the plain-object error', () => {
+  const cause = new Error('descriptor trap');
+  const meta = new Proxy({ source: 'a.md' }, {
+    getOwnPropertyDescriptor() {
+      throw cause;
+    },
+  });
+  rejectMetaWithCause(meta, cause);
+});
+
+test('a meta Proxy prototype whose ownKeys trap throws during the check gives the plain-object error', () => {
+  const cause = new Error('prototype ownKeys trap');
+  const proto = new Proxy(Object.create(null), {
+    ownKeys() {
+      throw cause;
+    },
+  });
+  rejectMetaWithCause(Object.create(proto), cause);
+});
+
+test('a meta Proxy prototype whose getOwnPropertyDescriptor trap throws during the check gives the plain-object error', () => {
+  const cause = new Error('prototype descriptor trap');
+  const target = Object.create(null);
+  target.source = 'policy.md';
+  const proto = new Proxy(target, {
+    getOwnPropertyDescriptor() {
+      throw cause;
+    },
+  });
+  rejectMetaWithCause(Object.create(proto), cause);
+});
+
+test('the error of a meta Proxy whose getPrototypeOf trap throws keeps that error as its cause', () => {
+  const cause = new Error('getPrototypeOf trap');
+  const meta = new Proxy({ source: 'a.md' }, {
+    getPrototypeOf() {
+      throw cause;
+    },
+  });
+  rejectMetaWithCause(meta, cause);
+});
+
+test('the error of a meta whose enumerable getter throws keeps that error as its cause', () => {
+  const cause = new Error('getter');
+  const meta = {
+    get source() {
+      throw cause;
+    },
+  };
+  rejectMetaWithCause(meta, cause);
+});
+
+test('a batch whose last entry has a meta Proxy that throws during the copy queues nothing', () => {
+  const meta = new Proxy({ source: 'a.md' }, {
+    ownKeys() {
+      throw new Error('ownKeys trap');
+    },
+  });
+  const tx = store().beginTransaction();
+  assert.throws(() => tx.addObjects([{ kind: 'chunk', bytes: encoder.encode('ok'), meta: {} }, { kind: 'chunk', bytes: encoder.encode('x'), meta }]), PLAIN_META_ERROR);
+  assertNothingQueued(tx);
+});
+
+test('an enumerable meta getter cannot change the bytes that get committed', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const meta = {
+    get source() {
+      bytes[0] = 90;
+      return 'policy.md';
+    },
+  };
+  const tx = store().beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes, meta });
+  assert.deepEqual(Array.from(tx.objects[0].bytes), [65, 66, 67]);
+  const committed = tx.commit().objects.find((object) => decoder.decode(object.bytes) !== 'base');
+  assert.deepEqual(Array.from(committed.bytes), [65, 66, 67]);
+  assert.equal(committed.meta.source, 'policy.md');
+});
+
+test('an enumerable meta getter cannot detach the buffer of the bytes that get committed', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const meta = {
+    get source() {
+      structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+      return 'policy.md';
+    },
+  };
+  const tx = store().beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes, meta });
+  assert.equal(bytes.byteLength, 0);
+  assert.deepEqual(Array.from(tx.objects[0].bytes), [65, 66, 67]);
+});
+
+test('addObjects copies the bytes before an enumerable meta getter of the same entry runs', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const meta = {
+    get source() {
+      bytes[0] = 90;
+      return 'policy.md';
+    },
+  };
+  const tx = store().beginTransaction();
+  tx.addObjects([{ kind: 'chunk', bytes: encoder.encode('ok'), meta: {} }, { kind: 'chunk', bytes, meta }]);
+  assert.deepEqual(Array.from(tx.objects[1].bytes), [65, 66, 67]);
+  tx.rollback();
 });

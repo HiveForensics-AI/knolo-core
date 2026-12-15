@@ -165,16 +165,40 @@ function isUint8Array(value: unknown): value is Uint8Array {
   return ArrayBuffer.isView(value) && typedArrayName?.call(value) === 'Uint8Array';
 }
 
-// Accepts a meta whose prototype is Object.prototype or null, the two
-// prototypes of object literals and Object.create(null). Anything else is
-// rejected: a Date, Map, Set, RegExp, boxed primitive, typed array or class
-// instance, an object with a custom prototype, and a plain object from another
-// realm, whose Object.prototype is a different object. Only the prototype link
-// is read, so no getter or Symbol.toStringTag runs.
+const META_PLAIN_ERROR = 'V5 transaction object meta must be a plain object.';
+
+// The plain-object error, keeping the value a Proxy trap or getter threw as its
+// cause. The cause is defined the way the other error classes of this package
+// do it, because the ES2021 lib has no Error options.
+function metaPlainError(cause?: unknown): Error {
+  const error = new Error(META_PLAIN_ERROR);
+  if (arguments.length > 0) Object.defineProperty(error, 'cause', { value: cause });
+  return error;
+}
+
+// A prototype-based check, not an internal brand check. It accepts a non-array
+// object when { ...meta } loses no enumerable key that meta has, inherited ones
+// included:
+// - its prototype is null or this realm's Object.prototype; or
+// - its prototype's own prototype is null (a null-prototype prototype, or
+//   Object.prototype of another realm) and that prototype has no enumerable own
+//   key, string or symbol.
+// Only prototype links, own keys and their descriptors are read, never
+// constructor or Symbol.toStringTag properties, though Proxy traps may run.
+// It does not look at internal slots: an exotic object whose prototype was
+// changed to an accepted one (a Date whose prototype is Object.prototype, for
+// one) passes, and so does a Proxy reporting an accepted prototype. Their
+// internal data is not copied, as on main. It assumes Object.prototype has no
+// enumerable key of its own.
 function isPlainMeta(meta: unknown): meta is Record<string, unknown> {
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return false;
   const proto = Object.getPrototypeOf(meta);
-  return proto === Object.prototype || proto === null;
+  if (proto === null || proto === Object.prototype) return true;
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  for (const key of Reflect.ownKeys(proto)) {
+    if (Object.getOwnPropertyDescriptor(proto, key)?.enumerable) return false;
+  }
+  return true;
 }
 
 // new Uint8Array(...) would turn a string into empty bytes, a number into that
@@ -187,14 +211,25 @@ function copyTransactionObject(object: unknown): KnowledgeObjectInput {
   }
   const { bytes, meta, ...rest } = object as KnowledgeObjectInput;
   if (!isUint8Array(bytes)) throw new Error('V5 transaction object bytes must be a Uint8Array.');
-  // One try covers the meta check and its copy: a Proxy trap or getter that
-  // throws there gives the same error as a rejected meta.
+  // A Proxy trap that throws while the meta is checked is reported as the
+  // plain-object error, with the thrown value as its cause.
+  let plain: boolean;
+  try {
+    plain = isPlainMeta(meta);
+  } catch (cause) {
+    throw metaPlainError(cause);
+  }
+  if (!plain) throw metaPlainError();
+  // The bytes are copied before the meta is spread, so an enumerable meta
+  // getter cannot change the bytes that get committed.
+  const bytesCopy = new Uint8Array(bytes);
+  // A Proxy trap or an enumerable getter that throws during the spread is
+  // reported the same way, also with the thrown value as its cause.
   let metaCopy: Record<string, unknown>;
   try {
-    if (!isPlainMeta(meta)) throw new Error('rejected');
     metaCopy = { ...meta };
-  } catch {
-    throw new Error('V5 transaction object meta must be a plain object.');
+  } catch (cause) {
+    throw metaPlainError(cause);
   }
-  return { ...rest, bytes: new Uint8Array(bytes), meta: metaCopy };
+  return { ...rest, bytes: bytesCopy, meta: metaCopy };
 }
