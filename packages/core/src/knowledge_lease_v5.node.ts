@@ -460,12 +460,28 @@ function readLeaseRecord(
 }
 
 function validateOptions(options: DurableKnowledgeWriterLeaseOptionsV1): void {
-  if (!options || typeof options !== 'object') {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('V5 writer lease options are required.');
   }
   validateTtl(options.ttlMs);
-  if (options.ownerId !== undefined && !options.ownerId) {
-    throw new Error('V5 writer lease owner ID must not be empty.');
+  if (
+    options.ownerId !== undefined &&
+    (typeof options.ownerId !== 'string' || !options.ownerId)
+  ) {
+    throw new Error('V5 writer lease owner ID must be a non-empty string.');
+  }
+  if (options.now !== undefined && typeof options.now !== 'function') {
+    throw new Error('V5 writer lease clock must be a function.');
+  }
+  if (
+    options.publication !== undefined &&
+    options.publication !== 'auto' &&
+    options.publication !== 'symlink' &&
+    options.publication !== 'hardlink'
+  ) {
+    throw new Error(
+      'V5 writer lease publication must be auto, symlink, or hardlink.'
+    );
   }
   if (
     options.token !== undefined &&
@@ -486,7 +502,7 @@ function validateTtl(ttlMs: number): void {
 }
 
 function validateNow(now: number): number {
-  if (!Number.isSafeInteger(now) || now < 0) {
+  if (!Number.isSafeInteger(now) || Object.is(now, -0) || now < 0) {
     throw new Error(
       'V5 writer lease clock must return a non-negative safe integer.'
     );
