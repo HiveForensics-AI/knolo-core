@@ -728,17 +728,14 @@ async function listKnowledge(dir) {
 
 async function defaultQuery(files) {
   const text = (await readFile(files[0].full)).toString('utf8');
-  const words = text
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word.length >= 3)
-    .slice(0, 3);
-  if (words.length === 0) {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+  if (!words) {
     throw new Error(
       'SKILL_CHECK: pass --query. The first knowledge file has no words.'
     );
   }
-  return words.join(' ');
+  const preferred = words.filter((word) => word.length >= 3);
+  return (preferred.length ? preferred : words).slice(0, 3).join(' ');
 }
 
 function assertQuery(query) {
