@@ -141,13 +141,22 @@ function inspectCoverage(...args) {
 
 test('kar graph inspect --plan warns about missing-permit only for the gap plan', () => {
   const met = inspectCoverage('--plan', 'met.json');
-  const gap = inspectCoverage('--plan', 'gap.json');
+  const gap = inspectCoverage('--plan', 'gap.json', '--image', 'knowledge.knolo');
+  assert.match(gap, /^image binding\s+bound$/m);
   assert.doesNotMatch(met, /CEG_PLAN_REQUIREMENT_UNBOUND|missing-permit/);
   assert.match(gap, /^warning\s+CEG_PLAN_REQUIREMENT_UNBOUND\s+plans\[0\]\.F_S\.missing-permit\s+Requirement "missing-permit" is never bound\.$/m);
   for (const output of [met, gap]) {
     assert.match(output, /^mapped relations\s+requires$/m);
     assert.match(output, /^unmapped relations\s+\(none\)$/m);
   }
+
+  const stale = run([
+    'kar', 'graph', 'inspect', 'knowledge.kar.json',
+    '--plan', 'gap.json', '--image', path.join(manual, 'knowledge.knolo'),
+  ], path.join(repo, 'examples/kar-coverage'));
+  assert.equal(stale.status, 1, stale.stderr || stale.stdout);
+  assert.match(stale.stdout, /^image binding\s+CEG_STALE_IMAGE$/m);
+  assert.match(stale.stdout, /CEG_PLAN_REQUIREMENT_UNBOUND.*missing-permit/);
 });
 
 test('kar graph inspect lists unmapped relations only when a plan is supplied', () => {
@@ -155,6 +164,8 @@ test('kar graph inspect lists unmapped relations only when a plan is supplied', 
   const output = inspectCoverage('--plan', path.join(manual, 'plan.json'));
   assert.match(output, /^mapped relations\s+\(none\)$/m);
   assert.match(output, /^unmapped relations\s+requires$/m);
+  assert.match(output, /^warning\s+CEG_PLAN_EMPTY_FRONTIER\s+plans\[0\]\.F_S\s/m);
+  assert.match(output, /^warning\s+CEG_PLAN_UNMAPPED_RELATION\s+requires\s/m);
 });
 
 test('kar graph inspect --plan preserves the JSON readiness report', () => {
