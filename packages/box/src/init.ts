@@ -33,7 +33,8 @@ export const TRANSCRIPT_CANDIDATES = [
   'sand-data/sessions',
 ] as const;
 
-const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
+const AGENT_ID = /^(?!\.\.?$)[a-zA-Z0-9_.-]+$/u;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 export type InitRequest = {
   configPath: string;
@@ -172,9 +173,9 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
 async function readConfigFile(
   configPath: string
 ): Promise<Record<string, unknown> | undefined> {
-  let text: string;
+  let bytes: Buffer;
   try {
-    text = await readFile(configPath, 'utf8');
+    bytes = await readFile(configPath);
   } catch (error) {
     if (
       error &&
@@ -184,6 +185,12 @@ async function readConfigFile(
     ) {
       return undefined;
     }
+    throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
+  }
+  let text: string;
+  try {
+    text = FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
     throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
   }
   let parsed: unknown;
@@ -198,12 +205,16 @@ async function readConfigFile(
   return parsed as Record<string, unknown>;
 }
 
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 function stringField(
   stored: BoxConfig | Record<string, unknown>,
   key: string,
   fallback: string
 ): string {
-  const value = (stored as Record<string, unknown>)[key];
+  const value = ownField(stored as Record<string, unknown>, key);
   return typeof value === 'string' ? value : fallback;
 }
 
@@ -211,7 +222,7 @@ function agentsField(
   stored: BoxConfig | Record<string, unknown>,
   fallback: string[]
 ): string[] {
-  const value = (stored as Record<string, unknown>).agents;
+  const value = ownField(stored as Record<string, unknown>, 'agents');
   if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
     return fallback;
   }
@@ -222,15 +233,15 @@ function scopesField(
   stored: BoxConfig | Record<string, unknown>,
   fallback: BoxConfig['scopes']
 ): BoxConfig['scopes'] {
-  const value = (stored as Record<string, unknown>).scopes;
+  const value = ownField(stored as Record<string, unknown>, 'scopes');
   if (!value || typeof value !== 'object' || Array.isArray(value))
     return fallback;
   const record = value as Record<string, unknown>;
   const scopes = { ...fallback };
   for (const name of ['files', 'skills', 'memory', 'transcripts'] as const) {
-    const entry = record[name];
+    const entry = ownField(record, name);
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const roots = (entry as { roots?: unknown }).roots;
+    const roots = ownField(entry as Record<string, unknown>, 'roots');
     if (!Array.isArray(roots) || roots.some((item) => typeof item !== 'string'))
       continue;
     scopes[name] = { roots: roots as string[] };
@@ -245,28 +256,26 @@ async function mergeConfig(
   configPath: string
 ): Promise<Record<string, unknown>> {
   const next: Record<string, unknown> = { ...existing };
+  const rawScopes = ownField(existing, 'scopes');
   const priorScopes =
-    existing.scopes &&
-    typeof existing.scopes === 'object' &&
-    !Array.isArray(existing.scopes)
-      ? { ...(existing.scopes as Record<string, unknown>) }
+    rawScopes && typeof rawScopes === 'object' && !Array.isArray(rawScopes)
+      ? { ...(rawScopes as Record<string, unknown>) }
       : {};
   const scopes: Record<string, unknown> = { ...priorScopes };
   // Resolve stored paths exactly as loadBoxConfig does. Discovered roots
   // are already absolute and keep their original meaning.
   const configDir = path.dirname(path.resolve(configPath));
+  const rawGrokHome = ownField(existing, 'grokHome');
   const grokHome = path.resolve(
     configDir,
     expandPath(
-      typeof existing.grokHome === 'string'
-        ? existing.grokHome
-        : fresh.grokHome,
+      typeof rawGrokHome === 'string' ? rawGrokHome : fresh.grokHome,
       home,
       fresh.grokHome
     )
   );
   for (const name of ['files', 'skills', 'memory', 'transcripts'] as const) {
-    const priorEntry = scopes[name];
+    const priorEntry = ownField(scopes, name);
     const entry =
       priorEntry && typeof priorEntry === 'object' && !Array.isArray(priorEntry)
         ? { ...(priorEntry as Record<string, unknown>) }
@@ -285,9 +294,16 @@ async function mergeConfig(
     scopes[name] = entry;
   }
   next.scopes = scopes;
-  if (typeof next.output !== 'string') next.output = fresh.output;
-  if (typeof next.grokHome !== 'string') next.grokHome = fresh.grokHome;
-  if (!Array.isArray(next.agents)) next.agents = fresh.agents;
+  if (typeof ownField(next, 'output') !== 'string') next.output = fresh.output;
+  if (typeof ownField(next, 'grokHome') !== 'string')
+    next.grokHome = fresh.grokHome;
+  const existingAgents = ownField(next, 'agents');
+  if (
+    !Array.isArray(existingAgents) ||
+    existingAgents.some((item) => typeof item !== 'string')
+  ) {
+    next.agents = fresh.agents;
+  }
   if (fresh.agentId !== undefined) next.agentId = fresh.agentId;
   if (fresh.autoRebuild === true) next.autoRebuild = true;
   return next;
@@ -296,7 +312,7 @@ async function mergeConfig(
 function explicitRoots(entry: unknown): string[] | undefined {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry))
     return undefined;
-  const roots = (entry as { roots?: unknown }).roots;
+  const roots = ownField(entry as Record<string, unknown>, 'roots');
   if (!Array.isArray(roots)) return undefined;
   return roots.filter(
     (item): item is string => typeof item === 'string' && item.length > 0
