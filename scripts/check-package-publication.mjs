@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkArchives } from './check-package-archives.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const npmPackages = [
@@ -147,10 +148,10 @@ function checkRustPackage({ manifest, expected }) {
   console.log(`Crate publication source check passed: ${manifest}.`);
 }
 
-for (const packageInfo of npmPackages) {
-  checkNpmPackage(packageInfo);
+if (process.argv.includes('--archives')) {
+  checkArchives(npmPackages, rustPackages);
+} else {
+  for (const packageInfo of npmPackages) checkNpmPackage(packageInfo);
+  for (const packageInfo of rustPackages) checkRustPackage(packageInfo);
+  console.log('Package publication checks passed.');
 }
-
-for (const packageInfo of rustPackages) checkRustPackage(packageInfo);
-
-console.log('Package publication checks passed.');

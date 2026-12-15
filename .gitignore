@@ -12,6 +12,7 @@ scripts/*
 !scripts/run-node-tests.mjs
 !scripts/check-package-publication.mjs
 !scripts/check-package-archives.sh
+!scripts/check-package-archives.mjs
 !scripts/check-reflex-dataset.mjs
 !scripts/generate-reflex-test-dataset.mjs
 !scripts/convert-clinc-oos.mjs
