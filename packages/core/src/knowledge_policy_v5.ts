@@ -44,14 +44,21 @@ export function evaluateKnowledgeQueryPolicyV5(
     throw new Error('V5 authorization principal must be non-empty.');
   if (action !== 'query' && action !== 'read')
     throw new Error('Unsupported V5 authorization action.');
-  verifyKnowledgeQueryResultV5(image, queryResult);
-  // Read the verified result once more, from one snapshot: the hits that are
+  // One snapshot of the result, taken before verification: the hits that are
   // authorized and the planRoot that is committed are the ones that were
-  // verified, even if the caller object changes afterwards.
+  // verified. The caller object is not read again.
   queryResult = snapshotRecordOnceV1(
     queryResult,
-    'V5 query result must be a plain object whose own keys are data properties and whose accessors are rejected.'
+    'V5 query result must be a plain object whose own keys are data properties and whose accessors are rejected.',
+    0
   ) as KnowledgeQueryResultV1;
+  verifyKnowledgeQueryResultV5(image, queryResult);
+  // One snapshot of the policy: the policyRoot that is checked and the rules
+  // that are applied come from the same copy.
+  policy = snapshotRecordOnceV1(
+    policy,
+    'V5 policy must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
+  ) as KnowledgePolicyV1;
   const policyRoot = knowledgePolicyRootV5(policy);
   if (policyRoot !== image.commit.policyRoot)
     throw new Error('V5 policy root does not match the committed image.');
@@ -101,6 +108,12 @@ export function verifyKnowledgeAuthorizationResultV5(
   policy: KnowledgePolicyV1,
   result: KnowledgeAuthorizationResultV1
 ): void {
+  // One snapshot of the authorization result: principal, action and the
+  // compared content come from the same copy.
+  result = snapshotRecordOnceV1(
+    result,
+    'V5 authorization result must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
+  ) as KnowledgeAuthorizationResultV1;
   const expected = evaluateKnowledgeQueryPolicyV5(
     input,
     queryResult,

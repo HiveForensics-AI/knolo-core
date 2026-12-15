@@ -121,7 +121,15 @@ export function verifyKnoloReceiptBundleV1(
   bundle: unknown,
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
-  const parsed = parseBundle(bundle);
+  // One snapshot of the whole bundle, taken before any other read: the pack,
+  // the policy, the receipt, its query result (plan included) and its
+  // authorization that are checked are the ones the caller passed.
+  const parsed = parseBundle(
+    snapshotRecordOnceV1(
+      bundle,
+      'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
+    )
+  );
   const bytes = asBytes(image);
   const byteSha256 = sha256Hex(bytes);
   if (

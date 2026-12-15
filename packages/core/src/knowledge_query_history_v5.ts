@@ -109,8 +109,7 @@ function snapshotHistory(
   const top = snapshotRecordOnceV1(history, malformed, 1, {
     role: 'history',
     planMalformed: 'Malformed V5 query history plan.',
-  }) as unknown as
-    KnowledgeQueryHistoryV1 | undefined;
+  }) as unknown as KnowledgeQueryHistoryV1 | undefined;
   if (!top || typeof top !== 'object') throw new Error(malformed);
   const version = top.version;
   const entriesInput = top.entries;
@@ -375,8 +374,11 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
     )
       throw new Error('Malformed V5 query history filter.');
   if (
-    plan.orderBy &&
-    (typeof plan.orderBy.field !== 'string' ||
+    plan.orderBy !== undefined &&
+    plan.orderBy !== null &&
+    (typeof plan.orderBy !== 'object' ||
+      Array.isArray(plan.orderBy) ||
+      typeof plan.orderBy.field !== 'string' ||
       (plan.orderBy.direction !== 'asc' && plan.orderBy.direction !== 'desc'))
   )
     throw new Error('Malformed V5 query history ordering.');

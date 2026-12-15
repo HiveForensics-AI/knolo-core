@@ -289,14 +289,10 @@ test('r5 M4: inherited and hidden fields are never read; hidden known fields are
   const hidden = planOf(null);
   Object.defineProperty(hidden, 'limit', { enumerable: false });
   rejects(() => queryKnowledgeImageV5(image, hidden), 'hidden limit');
-  // Hidden unknown key: kept, not encoded, still visible to extra-key checks.
+  // Hidden unknown key: rejected too, since a direct read could still see it.
   const hiddenExtra = planOf(null, {});
   Object.defineProperty(hiddenExtra, 'extra', { value: 1, enumerable: false });
-  const plain = queryKnowledgeImageV5(image, planOf(null));
-  assert.equal(
-    queryKnowledgeImageV5(image, hiddenExtra).planRoot,
-    plain.planRoot
-  );
+  rejects(() => queryKnowledgeImageV5(image, hiddenExtra), 'hidden extra');
   const withMatcher = planOf(V2);
   Object.defineProperty(withMatcher.textQuery, 'extra', {
     value: 1,
