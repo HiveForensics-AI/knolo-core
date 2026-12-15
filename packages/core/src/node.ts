@@ -5,6 +5,7 @@ export {
   DurableKnowledgeTransactionV5,
 } from './knowledge_store_v5.node.js';
 export type { DurableKnowledgeImageStoreOptionsV5 } from './knowledge_store_v5.node.js';
+export type { DurableKnowledgeStoreOptionsV5 } from './durable_store_lock.node.js';
 export {
   DurableKnowledgeWriterLeaseV5,
   recoverStaleWriterLeaseV5,
@@ -20,6 +21,7 @@ export {
   DurableKnowledgeQueryIndexStoreV5,
 } from './knowledge_query_v5.node.js';
 export { DurableKnowledgeSyncReplayStoreV5 } from './knowledge_sync_v5.node.js';
+export type { DurableKnowledgeSyncReplayStoreOptionsV1 } from './knowledge_sync_v5.node.js';
 export { createKnowledgeStudioServiceV5 } from './knowledge_studio_v5.node.js';
 export type {
   KnowledgeStudioServiceOptionsV1,
