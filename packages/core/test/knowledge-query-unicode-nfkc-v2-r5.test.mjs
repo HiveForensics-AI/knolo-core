@@ -568,3 +568,99 @@ test('r5 M1: an array plan or an array result is rejected by the snapshot with i
     /V5 query result must be a plain object/
   );
 });
+
+test('r5 m1 (Gemini): a falsy, non-null joins value is rejected by the history', () => {
+  for (const joins of ['', 0, false]) {
+    const result = queryKnowledgeImageV5(image, planOf(null, { joins }));
+    assert.throws(
+      () => historyOf(result),
+      /Malformed V5 query history joins\./,
+      JSON.stringify(joins)
+    );
+  }
+  const ok = queryKnowledgeImageV5(image, planOf(null, { joins: null }));
+  assert.doesNotThrow(() => historyOf(ok));
+});
+
+test('r5 B2: policy evaluation authorizes the hits it verified, not a later read', () => {
+  const policyImage = createKnowledgeImageV5({
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('A cafe. cafeteria'),
+        meta: { name: 'a', path: 'a.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encoder.encode('secret cafe'),
+        meta: { name: 'b', path: 'b.md' },
+      },
+    ],
+  });
+  const result = queryKnowledgeImageV5(policyImage, planOf(null));
+  const base = evaluateKnowledgeQueryPolicyV5(
+    policyImage,
+    result,
+    policy,
+    'box:reader'
+  );
+  assert.equal(base.allowedHits.length, result.hits.length);
+  assert.equal(result.hits.length > 0, true);
+  let reads = 0;
+  const trapped = new Proxy(
+    { ...result },
+    {
+      get(target, key, receiver) {
+        if (key === 'hits') {
+          reads++;
+          return [];
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    }
+  );
+  const evaluated = evaluateKnowledgeQueryPolicyV5(
+    policyImage,
+    trapped,
+    policy,
+    'box:reader'
+  );
+  assert.equal(evaluated.allowedHits.length, base.allowedHits.length);
+  assert.equal(evaluated.authorizationRoot, base.authorizationRoot);
+  assert.equal(reads, 0);
+});
+
+test('r5 B2: the receipt query-text check sees the plan that was replayed', () => {
+  const good = bundle([term('cafe')], 'cafe');
+  assert.doesNotThrow(() =>
+    verifyKnoloReceiptBundleV1(good, receiptImage.bytes)
+  );
+  let reads = 0;
+  const real = good.receipt.queryResult;
+  const trapped = new Proxy(
+    { ...real },
+    {
+      get(target, key, receiver) {
+        if (key === 'plan') {
+          reads++;
+          return {
+            ...real.plan,
+            textQuery: {
+              ...real.plan.textQuery,
+              terms: [{ text: 'tea', phrase: false }],
+            },
+          };
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    }
+  );
+  const forged = bundle([term('cafe')], 'tea');
+  forged.receipt.queryResult = trapped;
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(forged, receiptImage.bytes),
+    /query text does not match its plan/
+  );
+  assert.equal(reads, 0);
+});

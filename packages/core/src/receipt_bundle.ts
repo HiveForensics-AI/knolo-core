@@ -7,6 +7,7 @@ import {
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
 import {
+  snapshotRecordOnceV1,
   textQueryMatcherOfV1,
   verifyKnowledgeQueryResultV5,
   type KnowledgeQueryResultV1,
@@ -216,7 +217,13 @@ function verifyQuery(
   }
   const query = stringField(receipt, 'query', 'Query receipt');
   if (!query) throw new Error('Query receipt is missing the query text.');
-  const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
+  // One read of the receipt's query result, from one snapshot: the replay,
+  // the authorization, the query-text check and the match check all see the
+  // same plan and hits.
+  const queryResult = snapshotRecordOnceV1(
+    receipt.queryResult,
+    'Receipt bundle query result is not a plain object of data properties.'
+  ) as KnowledgeQueryResultV1;
   const authorization = receipt.authorization as KnowledgeAuthorizationResultV1;
   assertQueryVersionMatchesPlan(bundle.type, queryResult);
   try {
