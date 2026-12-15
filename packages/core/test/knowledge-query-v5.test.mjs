@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -98,6 +99,27 @@ test('V5 query verification rejects an extra hit field', () => {
   assert.throws(
     () => verifyKnowledgeQueryResultV5(image, extra),
     /V5 query result root mismatch/
+  );
+});
+
+test('V5 EQL normalizes metadata field prefixes in joins, filters and ordering', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: Uint8Array.of(1), meta: { ref: 'a', rank: 2 } },
+      { kind: 'chunk', bytes: Uint8Array.of(2), meta: { ref: 'a', rank: 1 } },
+      { kind: 'source', bytes: Uint8Array.of(3), meta: { key: 'a' } },
+    ],
+  });
+  const expression =
+    'FROM chunk JOIN source ON META.Ref = Meta.KEY WHERE mEtA.ref = "a" ORDER BY META.Rank';
+  const expected = queryKnowledgeImageV5(image, expression.toLowerCase());
+  assert.equal(expected.hits.length, 2);
+  const index = createKnowledgeQueryIndexV5(image);
+  assert.deepEqual(queryKnowledgeImageV5(image, expression), expected);
+  assert.deepEqual(queryKnowledgeImageV5(image, expression, index), expected);
+  assert.throws(
+    () => parseKnowledgeQueryV5('FROM chunk WHERE META. = 1'),
+    /Unsupported V5 EQL field/
   );
 });
 
