@@ -37,16 +37,29 @@ export function verifyReflexImageV1(
   if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
     throw new Error('Invalid Reflex verification limits.');
   }
-  const maxObjects = resolveLimit(limits.maxObjects, 10_000, 'maxObjects');
-  const maxAtoms = resolveLimit(limits.maxAtoms, 10_000, 'maxAtoms');
-  const maxBundles = resolveLimit(limits.maxBundles, 2_000, 'maxBundles');
+  const limitRecord = limits as Record<string, unknown>;
+  const maxObjects = resolveLimit(
+    ownLimit(limitRecord, 'maxObjects'),
+    10_000,
+    'maxObjects'
+  );
+  const maxAtoms = resolveLimit(
+    ownLimit(limitRecord, 'maxAtoms'),
+    10_000,
+    'maxAtoms'
+  );
+  const maxBundles = resolveLimit(
+    ownLimit(limitRecord, 'maxBundles'),
+    2_000,
+    'maxBundles'
+  );
   const maxProjections = resolveLimit(
-    limits.maxProjections,
+    ownLimit(limitRecord, 'maxProjections'),
     10_000,
     'maxProjections'
   );
   const maxObjectBytes = resolveLimit(
-    limits.maxObjectBytes,
+    ownLimit(limitRecord, 'maxObjectBytes'),
     1_048_576,
     'maxObjectBytes'
   );
@@ -101,9 +114,20 @@ export function verifyReflexImageV1(
   };
 }
 
+function ownLimit(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 function resolveLimit(value: unknown, fallback: number, name: string): number {
   if (value === undefined) return fallback;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    Object.is(value, -0)
+  ) {
     throw new Error(
       `Reflex verification limit ${name} must be a non-negative safe integer.`
     );
