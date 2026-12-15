@@ -125,5 +125,16 @@ test('evaluateKiteSession reads options.question once', async () => {
   const result = await evaluateKiteSession(session, options);
   assert.equal(reads, 1);
   assert.equal(result.question, QUESTION);
-  await assert.rejects(() => evaluateKiteSession(session, { get question() { return 7; } }), rejectsMismatch);
+  let badReads = 0;
+  await assert.rejects(
+    () =>
+      evaluateKiteSession(session, {
+        get question() {
+          badReads += 1;
+          return 7;
+        },
+      }),
+    rejectsMismatch
+  );
+  assert.equal(badReads, 1);
 });
