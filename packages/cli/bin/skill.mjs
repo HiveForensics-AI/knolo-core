@@ -297,6 +297,7 @@ async function publishSkillDirectory(packArg, flags) {
     const existing = await readVerifiedPack(dest);
     if (
       existing.manifest.skillSha256 !== pack.manifest.skillSha256 ||
+      existing.manifest.policySha256 !== pack.manifest.policySha256 ||
       !sameImage(existing.manifest.image, pack.manifest.image)
     ) {
       throw new Error(
