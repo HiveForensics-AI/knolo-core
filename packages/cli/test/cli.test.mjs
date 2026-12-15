@@ -2755,6 +2755,42 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(explained.contract, 'v5-knowledge-image');
 });
 
+test('query receipts never replace an input pack or a previous result', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-query-output-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import('../../core/dist/index.js');
+  const pack = await core.buildPack([{ id: 'policy', text: 'billing policy' }]);
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: Buffer.from('billing policy'), meta: {} },
+    ],
+  });
+  const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
+  const input = path.join(cwd, 'knowledge.knolo');
+  const previous = path.join(cwd, 'result.json');
+  writeFileSync(previous, 'previous result');
+  for (const [bytes, args] of [
+    [pack, ['query', 'billing', '--pack', './knowledge.knolo']],
+    [image.bytes, ['query', expression, '--pack', './knowledge.knolo']],
+    [image.bytes, ['v5', 'query', './knowledge.knolo', expression]],
+    [image.bytes, ['v5', 'query', '--image', './knowledge.knolo', expression]],
+  ]) {
+    writeFileSync(input, bytes);
+    for (const target of [input, previous]) {
+      const result = spawnSync(
+        process.execPath,
+        [cliPath, ...args, '--receipt', target, '--json'],
+        { cwd, encoding: 'utf8' }
+      );
+      assert.equal(result.status, 1, result.stderr || result.stdout);
+      assert.match(result.stderr, /Refusing to overwrite .*--receipt/);
+      assert.equal(result.stdout, '');
+      assert.deepEqual(readFileSync(input), Buffer.from(bytes));
+      assert.equal(readFileSync(previous, 'utf8'), 'previous result');
+    }
+  }
+});
+
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-verify-'));
   const core = await import(
