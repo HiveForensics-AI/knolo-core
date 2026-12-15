@@ -10,6 +10,7 @@ import { parsePackName } from './specs.mjs';
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)$/;
+const VERSION_INVALID_CHARS = /[\s@/\\\u0000-\u001f\u007f]/;
 
 export async function runHubOutdated(
   args,
@@ -67,10 +68,13 @@ export async function runHubOutdated(
 }
 
 function resolveOutdatedRegistry(lockRegistry, requested, env) {
-  const locked =
-    typeof lockRegistry === 'string'
-      ? normalizeRegistryUrl(lockRegistry)
-      : undefined;
+  let locked;
+  if (lockRegistry !== undefined) {
+    if (typeof lockRegistry !== 'string' || !lockRegistry.trim()) {
+      throw new Error('Lockfile registry must be a non-empty HTTP(S) URL.');
+    }
+    locked = normalizeRegistryUrl(lockRegistry);
+  }
   const flag =
     requested === undefined ? undefined : normalizeRegistryUrl(requested);
   if (locked && flag && locked !== flag) {
@@ -87,7 +91,13 @@ function pinFromEntry(name, entry) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
     throw new Error(`Lockfile entry ${name} needs a version and sha256.`);
   }
-  if (typeof entry.version !== 'string' || !SHA256_PATTERN.test(entry.sha256)) {
+  if (
+    typeof entry.version !== 'string' ||
+    !entry.version ||
+    VERSION_INVALID_CHARS.test(entry.version) ||
+    typeof entry.sha256 !== 'string' ||
+    !SHA256_PATTERN.test(entry.sha256)
+  ) {
     throw new Error(`Lockfile entry ${name} needs a version and sha256.`);
   }
   return {
@@ -99,15 +109,34 @@ function pinFromEntry(name, entry) {
 }
 
 function latestFromBody(name, body) {
-  const latest = body?.latest;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error(`Registry returned an invalid latest version for ${name}.`);
+  }
+  if (
+    body.name !== undefined &&
+    (typeof body.name !== 'string' || body.name !== name)
+  ) {
+    throw new Error(
+      `Registry returned pack metadata for ${String(body.name)} instead of ${name}.`
+    );
+  }
+  const latest = body.latest;
   if (!latest || typeof latest !== 'object' || Array.isArray(latest)) {
     throw new Error(`Registry returned an invalid latest version for ${name}.`);
   }
   if (
     typeof latest.version !== 'string' ||
+    !latest.version ||
+    VERSION_INVALID_CHARS.test(latest.version) ||
+    typeof latest.sha256 !== 'string' ||
     !SHA256_PATTERN.test(latest.sha256)
   ) {
     throw new Error(`Registry returned an invalid latest version for ${name}.`);
+  }
+  if (latest.yanked !== undefined && typeof latest.yanked !== 'boolean') {
+    throw new Error(
+      `Registry returned an invalid yanked flag for ${name}.`
+    );
   }
   return {
     version: latest.version,
@@ -173,8 +202,11 @@ function parseOutdatedArgs(args) {
       continue;
     }
     if (arg === '--registry') {
+      if (flags.registry !== undefined) {
+        throw new Error(`Duplicate flag for outdated: ${arg}`);
+      }
       const value = args[index + 1];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
       flags.registry = value;
       index += 1;
