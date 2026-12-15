@@ -96,27 +96,9 @@ def query(
     if not term_ids:
         return []
 
-    candidates, dfs = _scan_postings(pack, term_ids)
-    if not candidates:
-        return []
-
-    namespace_filters = _normalize_filter_values(resolved.namespace)
-    source_filters = _normalize_filter_values(resolved.source)
-    if namespace_filters:
-        candidates = {
-            block_id: tf_map
-            for block_id, tf_map in candidates.items()
-            if _matches_filter(pack.namespaces, block_id, namespace_filters)
-        }
-    if not candidates:
-        return []
-
-    if source_filters:
-        candidates = {
-            block_id: tf_map
-            for block_id, tf_map in candidates.items()
-            if _matches_filter(pack.doc_ids, block_id, source_filters)
-        }
+    candidates, dfs = _scan_postings(
+        pack, term_ids, namespace=resolved.namespace, source=resolved.source
+    )
     if not candidates:
         return []
 
@@ -181,7 +163,15 @@ def _validate_query_options(options: QueryOptions) -> None:
         raise ValueError("query(...): min_score must be a finite number >= 0")
 
 
-def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, int]], dict[int, int]]:
+def _scan_postings(
+    pack: Pack,
+    term_ids: set[int],
+    *,
+    namespace: FilterInput = None,
+    source: FilterInput = None,
+) -> tuple[dict[int, dict[int, int]], dict[int, int]]:
+    namespace_filters: set[str] | None = None
+    source_filters: set[str] | None = None
     candidates: dict[int, dict[int, int]] = {}
     dfs: dict[int, int] = {}
     uses_offset_block_ids = pack.meta.version >= 3
@@ -219,10 +209,28 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
                     break
                 tf += 1
 
+            # BM25 uses pack-wide document frequencies even for a filtered query.
             term_df += 1
-            if relevant and 0 <= block_id < len(pack.blocks):
-                tf_map = candidates.setdefault(block_id, {})
-                tf_map[term_id] = tf_map.get(term_id, 0) + tf
+            if not relevant or not 0 <= block_id < len(pack.blocks):
+                continue
+
+            tf_map = candidates.get(block_id)
+            if tf_map is None:
+                # Do not consume filters when no requested term has a posting.
+                if namespace_filters is None:
+                    namespace_filters = _normalize_filter_values(namespace)
+                    source_filters = _normalize_filter_values(source)
+                if namespace_filters and not _matches_filter(
+                    pack.namespaces, block_id, namespace_filters
+                ):
+                    continue
+                if source_filters and not _matches_filter(
+                    pack.doc_ids, block_id, source_filters
+                ):
+                    continue
+                tf_map = {}
+                candidates[block_id] = tf_map
+            tf_map[term_id] = tf_map.get(term_id, 0) + tf
 
         if relevant:
             dfs[term_id] = term_df
@@ -245,13 +253,11 @@ def _resolve_avg_block_len(pack: Pack) -> float:
     if isinstance(avg, (int, float)) and math.isfinite(avg) and avg > 0:
         return float(avg)
 
-    lengths = [
-        _resolve_block_len(pack, index)
-        for index in range(len(pack.blocks))
-    ]
-    if not lengths:
+    block_count = len(pack.blocks)
+    if not block_count:
         return 1.0
-    return max(sum(lengths) / len(lengths), 1.0)
+    total = sum(_resolve_block_len(pack, index) for index in range(block_count))
+    return max(total / block_count, 1.0)
 
 
 def _normalize_filter_values(value: FilterInput) -> set[str]:
