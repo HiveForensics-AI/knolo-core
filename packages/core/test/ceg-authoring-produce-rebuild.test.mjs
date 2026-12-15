@@ -89,6 +89,47 @@ test('produceCegSource validates returned CegSourceV1 instead of crashing or ret
     delete Object.prototype.format;
   }
 
+  // Explicit wrong format must fail closed with CEG_SOURCE_INVALID instead of silently falling through to fragment merge
+  const wrongFormatRes = await produceCegSource({
+    id: 'wrong-format-producer',
+    version: '1.0.0',
+    async produce() {
+      return { format: 'ceg-source-999', concepts: { alpha: {} } };
+    },
+  });
+  assert.equal(
+    wrongFormatRes.diagnostics.some(
+      (d) => d.severity === 'error' && d.code === 'CEG_SOURCE_INVALID'
+    ),
+    true
+  );
+
+  // Malformed fragments must return structured diagnostics instead of throwing or spreading strings into characters
+  const badBindingsFrag = await produceCegSource({
+    id: 'bad-bindings-producer',
+    version: '1.0.0',
+    async produce() {
+      return { concepts: { alpha: {} }, bindings: 42 };
+    },
+  });
+  assert.equal(
+    badBindingsFrag.diagnostics.some((d) => d.severity === 'error'),
+    true
+  );
+
+  const badReqFrag = await produceCegSource({
+    id: 'bad-req-producer',
+    version: '1.0.0',
+    async produce() {
+      return { concepts: { alpha: {} }, requirements: 'abc' };
+    },
+  });
+  assert.equal(
+    badReqFrag.diagnostics.some((d) => d.severity === 'error'),
+    true
+  );
+  assert.deepEqual(badReqFrag.source.requirements, []);
+
   // Valid CegSourceV1 still returns canonical source with no error diagnostics
   const okRes = await produceCegSource({
     id: 'ok-producer',

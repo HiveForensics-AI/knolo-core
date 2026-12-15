@@ -15,7 +15,6 @@ import { diffCegGraphs } from './diff.js';
 import { diagnostic } from './diagnostics.js';
 import { canonicalCegSource, interpretCegSource, type CegSourceFragment, type CegSourceV1 } from './model.js';
 import type { DomainPackV1 } from './domain.js';
-import { mergeCegSources } from './source.js';
 
 export { CEG_BUILD_FORMAT, CEG_COMPILER_ID, CEG_COMPILER_PRODUCER, CEG_IMPORT_MAP_FORMAT, CEG_LIMITS, CEG_SOURCE_VERSION, KAR_DISTRIBUTION_FORMAT } from './constants.js';
 export type { CegLimits } from './constants.js';
@@ -108,7 +107,7 @@ export async function produceCegSource(
   producer: CegProducer,
   input: CegProducerInput = {},
 ): Promise<{ source: CegSourceV1; diagnostics: CegCompilation['diagnostics'] }> {
-  if (!producer || typeof producer !== 'object' || typeof producer.produce !== 'function') {
+  if (!producer || typeof producer !== 'object' || Array.isArray(producer) || typeof producer.produce !== 'function') {
     throw new TypeError('CEG producer must be an object with a produce function.');
   }
   const produced = await producer.produce(input);
@@ -118,14 +117,14 @@ export async function produceCegSource(
       diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'source', 'Producer must return a CEG source or fragment object.')],
     };
   }
-  if (hasOwn(produced, 'format') && (produced as Record<string, unknown>).format === CEG_SOURCE_VERSION) {
-    const interpreted = interpretCegSource(produced, CEG_LIMITS);
-    if (!interpreted.ok) {
-      return { source: emptyCegSource(), diagnostics: interpreted.diagnostics };
-    }
-    return { source: canonicalCegSource(interpreted.source), diagnostics: [] };
+  const candidate = hasOwn(produced, 'format')
+    ? produced
+    : { format: CEG_SOURCE_VERSION, ...(produced as Record<string, unknown>) };
+  const interpreted = interpretCegSource(candidate, CEG_LIMITS);
+  if (!interpreted.ok) {
+    return { source: emptyCegSource(), diagnostics: interpreted.diagnostics };
   }
-  return mergeCegSources([produced]);
+  return { source: canonicalCegSource(interpreted.source), diagnostics: [] };
 }
 
 export function rebuildCegSource(input: {
