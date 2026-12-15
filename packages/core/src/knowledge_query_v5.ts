@@ -473,14 +473,14 @@ function compareUtf8Text(left: string, right: string): number {
 // - Any accessor is rejected, without being called (descriptor check).
 // - Every value is read once, from its descriptor, and copied recursively, so
 //   the copy shares no object with the caller.
-// - Inherited properties are never read. A record whose prototype is neither
+// - The built-ins used to inspect inputs are captured when the module loads.
+//   Inherited properties are never read. A record whose prototype is neither
 //   Object.prototype nor null is rejected, so a field inherited from a custom
 //   prototype never reaches the copy. A field inherited from Object.prototype
 //   (prototype pollution) is not an own key, so it is absent from the
 //   null-prototype copy and treated as missing.
-// - A non-enumerable own known field is rejected. Other non-enumerable own
-//   string keys are kept, non-enumerable, in the copy: they are not encoded by
-//   canonical CBOR, but the extra-key checks still see them.
+// - Any non-enumerable own string key is rejected, on every record: it is not
+//   encoded by canonical CBOR, but it can be read directly.
 // - Nesting deeper than the canonical CBOR limit is rejected.
 // A Proxy can change what its traps report; it is outside these rules and only
 // a thrown trap is turned into the malformed error.
@@ -489,7 +489,7 @@ export function snapshotPlanV1(
   malformed: string
 ): KnowledgeQueryPlanV1 {
   try {
-    if (!plan || typeof plan !== 'object' || !isPlainObject(plan as object))
+    if (!plan || typeof plan !== 'object' || !isPlainSnapshotObjectV1(plan))
       throw new Error(malformed);
     return snapshotValueV1(
       plan,
@@ -504,7 +504,6 @@ export function snapshotPlanV1(
     throw new Error(malformed);
   }
 }
-
 
 // Intrinsics captured at module load, so later changes to built-ins or to
 // Object.prototype / Array.prototype do not change how inputs are inspected.
@@ -521,6 +520,13 @@ const numberIsSafeInteger = Number.isSafeInteger;
 const dateGetTime = Date.prototype.getTime;
 const mapGet = Map.prototype.get;
 const setHas = Set.prototype.has;
+const setAdd = Set.prototype.add;
+const setDelete = Set.prototype.delete;
+const objectFreeze = Object.freeze;
+const functionHasInstance = objectGetOwnPropertyDescriptor(
+  Function.prototype,
+  Symbol.hasInstance
+)?.value as (this: unknown, value: unknown) => boolean;
 const weakMapHas = WeakMap.prototype.has;
 const weakSetHas = WeakSet.prototype.has;
 const regexpExec = RegExp.prototype.exec;
@@ -538,6 +544,12 @@ const objectPrototype = Object.prototype;
 const arrayPrototype = Array.prototype;
 // Largest number of containers copied into one snapshot.
 const SNAPSHOT_MAX_NODES_V1 = 1_000_000;
+
+function isPlainSnapshotObjectV1(value: object): boolean {
+  if (arrayIsArray(value)) return false;
+  const proto = objectGetPrototypeOf(value);
+  return proto === objectPrototype || proto === null;
+}
 
 function hasOwnV1(value: object, key: PropertyKey): boolean {
   return objectHasOwn.call(value, key) as boolean;
@@ -580,7 +592,8 @@ function brandCheckFailsV1(check: () => unknown): boolean {
 // primitives, typed arrays, ...) whose prototype was changed to
 // Object.prototype or null. They are not plain records.
 function isExoticObjectV1(value: object): boolean {
-  if (arrayBufferIsView(value) || value instanceof ArrayBuffer) return true;
+  if (arrayBufferIsView(value) || functionHasInstance.call(ArrayBuffer, value))
+    return true;
   if (!brandCheckFailsV1(() => dateGetTime.call(value))) return true;
   if (!brandCheckFailsV1(() => mapGet.call(value as Map<unknown, unknown>, 0)))
     return true;
@@ -600,9 +613,7 @@ function isExoticObjectV1(value: object): boolean {
     return true;
   if (!brandCheckFailsV1(() => regexpExec.call(value as RegExp, '')))
     return true;
-  if (
-    !brandCheckFailsV1(() => promiseThen.call(value as Promise<unknown>))
-  )
+  if (!brandCheckFailsV1(() => promiseThen.call(value as Promise<unknown>)))
     return true;
   if (
     !brandCheckFailsV1(() => errorToString.call(value)) &&
@@ -639,11 +650,19 @@ class SnapshotErrorV1 extends Error {
   readonly [SNAPSHOT_ERROR_V1] = true;
 }
 function isSnapshotErrorV1(error: unknown): error is SnapshotErrorV1 {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { [SNAPSHOT_ERROR_V1]?: unknown })[SNAPSHOT_ERROR_V1] === true
-  );
+  // Read the brand from the descriptor: a thrown object with a getter or a
+  // Proxy trap on the brand is not run, and is not a snapshot error.
+  if (typeof error !== 'object' || error === null) return false;
+  try {
+    const descriptor = objectGetOwnPropertyDescriptor(error, SNAPSHOT_ERROR_V1);
+    return (
+      descriptor !== undefined &&
+      hasOwnV1(descriptor, 'value') &&
+      descriptor.value === true
+    );
+  } catch {
+    return false;
+  }
 }
 
 // Where the snapshot is, so that a plan inside a query result or a history
@@ -667,18 +686,26 @@ function snapshotValueV1(
     return value;
   }
   if (depth > V5_MAX_CBOR_DEPTH) throw new SnapshotErrorV1(malformed);
-  if (path.has(value)) throw new SnapshotErrorV1(malformed);
+  if (setHas.call(path, value)) throw new SnapshotErrorV1(malformed);
   budget.nodes += 1;
-  if (budget.nodes > SNAPSHOT_MAX_NODES_V1) throw new SnapshotErrorV1(malformed);
-  path.add(value);
+  if (budget.nodes > SNAPSHOT_MAX_NODES_V1)
+    throw new SnapshotErrorV1(malformed);
+  setAdd.call(path, value);
   try {
     if (arrayIsArray(value))
-      return snapshotArrayV1(value, malformed, depth, path, budget, ctx);
-    if (!isPlainObject(value) || isExoticObjectV1(value))
+      return snapshotArrayV1(
+        value as unknown[],
+        malformed,
+        depth,
+        path,
+        budget,
+        ctx
+      );
+    if (!isPlainSnapshotObjectV1(value) || isExoticObjectV1(value))
       throw new SnapshotErrorV1(malformed);
     return snapshotRecordV1(value, malformed, depth, path, budget, ctx);
   } finally {
-    path.delete(value);
+    setDelete.call(path, value);
   }
 }
 
@@ -754,13 +781,10 @@ function snapshotArrayV1(
   if (objectGetPrototypeOf(value) !== arrayPrototype)
     throw new SnapshotErrorV1(malformed);
   const lengthDescriptor = objectGetOwnPropertyDescriptor(value, 'length');
-  if (!isDataDescriptorV1(lengthDescriptor)) throw new SnapshotErrorV1(malformed);
+  if (!isDataDescriptorV1(lengthDescriptor))
+    throw new SnapshotErrorV1(malformed);
   const length: unknown = lengthDescriptor.value;
-  if (
-    typeof length !== 'number' ||
-    !numberIsSafeInteger(length) ||
-    length < 0
-  )
+  if (typeof length !== 'number' || !numberIsSafeInteger(length) || length < 0)
     throw new SnapshotErrorV1(malformed);
   const keys = reflectOwnKeys(value);
   // "length" plus exactly the indices 0..length-1: no holes, no other own key.
@@ -768,10 +792,7 @@ function snapshotArrayV1(
   const out: unknown[] = [];
   for (let index = 0; index < length; index++) {
     const descriptor = objectGetOwnPropertyDescriptor(value, String(index));
-    if (
-      !isDataDescriptorV1(descriptor) ||
-      descriptor.enumerable !== true
-    )
+    if (!isDataDescriptorV1(descriptor) || descriptor.enumerable !== true)
       throw new SnapshotErrorV1(malformed);
     // defineDataV1, not push: an inherited setter on Array.prototype is not run.
     defineDataV1(
@@ -800,12 +821,19 @@ export function snapshotRecordOnceV1(
   envelope?: { role: 'result' | 'history'; planMalformed: string }
 ): unknown {
   try {
-    if (!value || typeof value !== 'object' || !isPlainObject(value as object))
+    if (!value || typeof value !== 'object' || !isPlainSnapshotObjectV1(value))
       throw new Error(malformed);
-    return snapshotValueV1(value, malformed, depth, new Set(), { nodes: 0 }, {
-      role: envelope?.role ?? 'plain',
-      planMalformed: envelope?.planMalformed,
-    });
+    return snapshotValueV1(
+      value,
+      malformed,
+      depth,
+      new Set(),
+      { nodes: 0 },
+      {
+        role: envelope?.role ?? 'plain',
+        planMalformed: envelope?.planMalformed,
+      }
+    );
   } catch (error) {
     if (isSnapshotErrorV1(error)) throw new Error(error.message);
     throw new Error(malformed);
@@ -906,7 +934,7 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
     // data property: a non-enumerable one is not hashed, and an accessor can
     // return another value later.
     const descriptor = Object.getOwnPropertyDescriptor(textQuery, 'matcher');
-    if (!descriptor || !descriptor.enumerable || !('value' in descriptor))
+    if (!descriptor || !descriptor.enumerable || !hasOwnV1(descriptor, 'value'))
       return 'V5 text query matcher must be an enumerable data property.';
     const matcher: unknown = descriptor.value;
     if (
@@ -937,7 +965,7 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
       if (
         descriptor === undefined ||
         descriptor.enumerable !== true ||
-        !('value' in descriptor)
+        !hasOwnV1(descriptor, 'value')
       )
         return 'V5 text query terms with a matcher must be a plain array of enumerable data properties.';
       term = descriptor.value;
@@ -992,7 +1020,7 @@ function isEnumerableData(value: object, key: string): boolean {
   return (
     descriptor !== undefined &&
     descriptor.enumerable === true &&
-    'value' in descriptor
+    hasOwnV1(descriptor, 'value')
   );
 }
 
@@ -1025,7 +1053,7 @@ export function textQueryMatcherOfV1(
   const descriptor = Object.getOwnPropertyDescriptor(textQuery, 'matcher');
   return descriptor !== undefined &&
     descriptor.enumerable &&
-    'value' in descriptor &&
+    hasOwnV1(descriptor, 'value') &&
     descriptor.value === 'unicode-nfkc-v2'
     ? 'unicode-nfkc-v2'
     : 'legacy-v1';
@@ -1166,7 +1194,7 @@ function prepareTextQuery(textQuery: KnowledgeTextQueryV1): PreparedTextQuery {
         String(index)
       );
       const term = (
-        descriptor !== undefined && 'value' in descriptor
+        descriptor !== undefined && hasOwnV1(descriptor, 'value')
           ? descriptor.value
           : textQuery.terms[index]
       ) as KnowledgeTextQueryTermV1;

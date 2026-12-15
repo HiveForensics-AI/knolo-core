@@ -646,7 +646,8 @@ function rejectFields(
   label: string
 ): void {
   for (const field of fields) {
-    if (field in value) throw new Error(`${label} still contains ${field}.`);
+    if (Object.prototype.hasOwnProperty.call(value, field))
+      throw new Error(`${label} still contains ${field}.`);
   }
 }
 
