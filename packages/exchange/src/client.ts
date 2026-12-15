@@ -156,7 +156,8 @@ export async function pullExchangeOffer(
 ): Promise<ExchangePullResult> {
   const identity = await loadExchangeIdentity(config);
   const homeDir = input.homeDir ?? knoloHome();
-  const peerUrl = resolvePeerUrl(config, input.from);
+  const peerTarget = resolvePeerTarget(config, input.from);
+  const peerUrl = peerTarget.url;
   await assertOfferUnused(homeDir, input.offerId);
   try {
     const fetched = await httpsJson(
@@ -167,6 +168,14 @@ export async function pullExchangeOffer(
     const offer = decodeKnowledgeExchangeOfferV1(fetched.body);
     if (offer.offerId !== input.offerId)
       throw new Error('V5 exchange offer ID mismatch.');
+    if (
+      peerTarget.expectedSender !== undefined &&
+      offer.sender !== peerTarget.expectedSender
+    ) {
+      throw new Error(
+        'V5 exchange offer sender does not match configured peer.'
+      );
+    }
     await verifyKnowledgeExchangeOfferWithEd25519(
       offer,
       identity.keyring,
@@ -391,6 +400,8 @@ async function downloadBlob(
   await new Promise<void>((resolve, reject) => {
     let settled = false;
     let limited = false;
+    let ended = false;
+    let abortActive: ((error: Error) => void) | undefined;
     const fail = (error: Error) => {
       if (settled) return;
       settled = true;
@@ -417,11 +428,12 @@ async function downloadBlob(
         agent: false,
       },
       (response) => {
-        if ((response.statusCode ?? 0) >= 400) {
+        const status = response.statusCode ?? 0;
+        if (status >= 400) {
           void readLimitedBody(response, undefined, () => {
             limited = true;
           }).then(
-            (body) => fail(httpFailure(response.statusCode ?? 0, body)),
+            (body) => fail(httpFailure(status, body)),
             (error: unknown) => {
               limited = true;
               fail(
@@ -433,33 +445,130 @@ async function downloadBlob(
           );
           return;
         }
-        const offset = response.statusCode === 206 ? existing : 0;
-        const writer = createWriteAt(
-          partial,
-          offset,
-          response.statusCode !== 206
-        );
+        if (status !== 200 && status !== 206) {
+          limited = true;
+          response.destroy();
+          req.destroy();
+          fail(
+            new Error(`V5 exchange unexpected blob response status ${status}.`)
+          );
+          return;
+        }
+        let offset = 0;
+        let maxReceived = offer.sizeBytes;
+        try {
+          if (status === 206) {
+            const range = parseContentRange(
+              response.headers['content-range'],
+              existing,
+              offer.sizeBytes
+            );
+            offset = range.start;
+            maxReceived = range.end + 1;
+          }
+          assertExactContentLength(
+            response.headers['content-length'],
+            maxReceived - offset
+          );
+        } catch (error) {
+          limited = true;
+          response.destroy();
+          req.destroy();
+          fail(
+            error instanceof Error
+              ? error
+              : new Error('V5 exchange transfer interrupted.')
+          );
+          return;
+        }
+        const staging =
+          status === 200 && existing > 0
+            ? `${partial}.${Buffer.from(randomNonce()).toString('hex')}.tmp`
+            : undefined;
+        const targetFile = staging ?? partial;
+        const replaceTarget = staging === undefined && status !== 206;
         let received = offset;
+        let aborted = false;
+        let cleanupPromise: Promise<void> | undefined;
+        const cleanupStaging = () =>
+          (cleanupPromise ??=
+            staging === undefined
+              ? Promise.resolve()
+              : rm(staging, { force: true }).catch(() => undefined));
+        const writer = createWriteAt(
+          targetFile,
+          offset,
+          replaceTarget,
+          (error) => abortTransfer(error)
+        );
+        const abortTransfer = (error: Error) => {
+          if (aborted || settled) return;
+          aborted = true;
+          limited = true;
+          writer.abort();
+          response.destroy();
+          req.destroy();
+          void writer
+            .done()
+            .catch(() => undefined)
+            .then(cleanupStaging)
+            .then(() => fail(error));
+        };
+        abortActive = abortTransfer;
         response.on('data', (chunk: Buffer) => {
-          if (received + chunk.length > offer.sizeBytes) {
-            response.destroy();
-            fail(new Error('V5 exchange transfer interrupted.'));
+          if (aborted || settled) return;
+          if (received + chunk.length > maxReceived) {
+            abortTransfer(new Error('V5 exchange transfer interrupted.'));
             return;
           }
           received += chunk.length;
           writer.write(chunk);
         });
         response.on('end', () => {
-          void writer.done().then(succeed, fail);
+          if (aborted || settled) return;
+          ended = true;
+          if (!response.complete || received !== maxReceived) {
+            abortTransfer(new Error('V5 exchange transfer interrupted.'));
+            return;
+          }
+          void (async () => {
+            try {
+              await writer.done();
+              if (aborted || settled) {
+                await cleanupStaging();
+                return;
+              }
+              if (staging !== undefined) {
+                if (!response.complete || received !== offer.sizeBytes) {
+                  throw new Error('V5 exchange transfer interrupted.');
+                }
+                await rename(staging, partial);
+              }
+              succeed();
+            } catch (error) {
+              await cleanupStaging();
+              fail(
+                error instanceof Error
+                  ? error
+                  : new Error('V5 exchange transfer interrupted.')
+              );
+            }
+          })();
         });
-        response.on('error', () =>
-          fail(new Error('V5 exchange transfer interrupted.'))
-        );
+        response.on('close', () => {
+          if (!ended && !settled && !aborted) {
+            abortTransfer(new Error('V5 exchange transfer interrupted.'));
+          }
+        });
+        response.on('error', () => {
+          if (ended || settled || aborted) return;
+          abortTransfer(new Error('V5 exchange transfer interrupted.'));
+        });
       }
     );
     req.on('error', () => {
-      if (limited) return;
-      fail(new Error('V5 exchange transfer interrupted.'));
+      if (limited || ended) return;
+      (abortActive ?? fail)(new Error('V5 exchange transfer interrupted.'));
     });
     req.end();
   });
@@ -478,29 +587,120 @@ async function downloadBlob(
 function createWriteAt(
   file: string,
   offset: number,
-  replace: boolean
-): { write: (chunk: Buffer) => void; done: () => Promise<void> } {
+  replace: boolean,
+  onError?: (error: Error) => void
+): {
+  write: (chunk: Buffer) => void;
+  abort: () => void;
+  done: () => Promise<void>;
+} {
   let position = offset;
-  let chain = replace
-    ? truncate(file, 0)
-        .catch(() => undefined)
-        .then(() => undefined)
-    : Promise.resolve();
+  let aborted = false;
+  let needsTruncate = replace;
+  let writeError: Error | undefined;
+  let chain = Promise.resolve();
   return {
     write(chunk: Buffer) {
+      if (aborted || writeError || chunk.length === 0) return;
       const start = position;
       position += chunk.length;
-      chain = chain.then(async () => {
-        const handle = await open(file, 'r+').catch(() => open(file, 'w+'));
-        try {
-          await handle.write(chunk, 0, chunk.length, start);
-        } finally {
-          await handle.close();
-        }
-      });
+      chain = chain
+        .then(async () => {
+          if (aborted || writeError) return;
+          if (needsTruncate) {
+            needsTruncate = false;
+            try {
+              await truncate(file, 0);
+            } catch (error) {
+              if (!isNotFound(error)) throw error;
+            }
+          }
+          if (aborted || writeError) return;
+          const handle = await open(file, 'r+').catch((error: unknown) => {
+            if (isNotFound(error)) return open(file, 'w+');
+            throw error;
+          });
+          try {
+            let written = 0;
+            while (written < chunk.length) {
+              if (aborted || writeError) return;
+              const { bytesWritten } = await handle.write(
+                chunk,
+                written,
+                chunk.length - written,
+                start + written
+              );
+              if (bytesWritten <= 0) {
+                throw new Error('V5 exchange transfer interrupted.');
+              }
+              written += bytesWritten;
+            }
+          } finally {
+            await handle.close();
+          }
+        })
+        .catch((error: unknown) => {
+          const err =
+            error instanceof Error
+              ? error
+              : new Error('V5 exchange transfer interrupted.');
+          if (!writeError) {
+            writeError = err;
+            onError?.(err);
+          }
+        });
     },
-    done: () => chain,
+    abort() {
+      aborted = true;
+    },
+    done: async () => {
+      await chain;
+      if (writeError) throw writeError;
+    },
   };
+}
+
+function parseContentRange(
+  header: string | string[] | undefined,
+  expectedStart: number,
+  expectedTotal: number
+): { start: number; end: number; total: number } {
+  if (typeof header !== 'string') {
+    throw new Error('V5 exchange response has invalid content-range.');
+  }
+  const match = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(header.trim());
+  if (!match) {
+    throw new Error('V5 exchange response has invalid content-range.');
+  }
+  const start = Number(match[1]);
+  const end = Number(match[2]);
+  const total = Number(match[3]);
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    !Number.isSafeInteger(total) ||
+    start !== expectedStart ||
+    total !== expectedTotal ||
+    end < start ||
+    end >= total
+  ) {
+    throw new Error('V5 exchange response has invalid content-range.');
+  }
+  return { start, end, total };
+}
+
+function assertExactContentLength(
+  header: string | string[] | undefined,
+  expectedBytes: number
+): void {
+  if (header === undefined) return;
+  if (typeof header !== 'string' || !/^\d+$/.test(header.trim())) {
+    throw new Error('V5 exchange transfer interrupted.');
+  }
+  const length = Number(header.trim());
+  if (!Number.isSafeInteger(length) || length !== expectedBytes) {
+    throw new Error('V5 exchange transfer interrupted.');
+  }
 }
 
 async function readMatchingCache(
@@ -659,11 +859,20 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-function resolvePeerUrl(config: ExchangeConfig, from: string): string {
+function resolvePeerTarget(
+  config: ExchangeConfig,
+  from: string
+): { url: string; expectedSender?: string } {
   if (from.includes('://')) {
-    return requireHttpsBase(from, 'V5 exchange peer url must be https.');
+    return {
+      url: requireHttpsBase(from, 'V5 exchange peer url must be https.'),
+    };
   }
-  return peerByName(config, from).url;
+  const peer = peerByName(config, from);
+  return {
+    url: requireHttpsBase(peer.url, 'V5 exchange peer url must be https.'),
+    expectedSender: peer.principal,
+  };
 }
 
 function requireHttpsBase(value: string, message: string): string {
@@ -673,8 +882,19 @@ function requireHttpsBase(value: string, message: string): string {
   } catch {
     throw new Error(message);
   }
-  if (parsed.protocol !== 'https:') throw new Error(message);
-  return value.replace(/\/$/, '');
+  if (
+    parsed.protocol !== 'https:' ||
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    parsed.href.includes('?') ||
+    parsed.href.includes('#')
+  ) {
+    throw new Error(message);
+  }
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
 }
 
 function httpFailure(status: number, body: Uint8Array): Error {

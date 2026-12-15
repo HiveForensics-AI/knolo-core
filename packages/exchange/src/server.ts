@@ -1,10 +1,11 @@
 import { createServer } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import {
+  KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
   createKnowledgeExchangeReceiptV1,
   decodeKnowledgeExchangeDecisionV1,
   decodeKnowledgeExchangeOfferV1,
@@ -53,6 +54,7 @@ export async function startExchangeServer(
   const identity = await loadExchangeIdentity(config);
   const now = options.now ?? (() => Date.now());
   const homeDir = options.homeDir ?? knoloHome();
+  const activeDecisions = new Set<string>();
   const cert = readFileSync(config.tls.certPath);
   const key = readFileSync(config.tls.keyPath);
   const server = createServer({ cert, key }, (request, response) => {
@@ -62,14 +64,20 @@ export async function startExchangeServer(
       homeDir,
       now,
       options.truncateAfter,
+      activeDecisions,
       request,
       response
     ).catch((error: unknown) => {
       const failure = asFailure(error);
-      sendJson(response, failure.status, {
-        error: failure.message,
-        code: failure.code,
-      });
+      sendJson(
+        response,
+        failure.status,
+        {
+          error: failure.message,
+          code: failure.code,
+        },
+        failure.status === 413
+      );
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -98,6 +106,7 @@ async function handle(
   homeDir: string,
   now: () => number,
   truncateAfter: number | undefined,
+  activeDecisions: Set<string>,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
@@ -109,7 +118,7 @@ async function handle(
   const blobMatch = /^\/v1\/blobs\/([0-9a-f]{64})$/.exec(url.pathname);
   if (request.method === 'POST' && url.pathname === '/v1/offers') {
     assertAdmin(config, request);
-    const body = await readBody(request, 1024 * 1024);
+    const body = await readBody(request, KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1);
     const offer = decodeKnowledgeExchangeOfferV1(body);
     await verifyKnowledgeExchangeOfferWithEd25519(
       offer,
@@ -146,7 +155,7 @@ async function handle(
       decisionMatch[1],
       currentNow
     );
-    const body = await readBody(request, 1024 * 1024);
+    const body = await readBody(request, KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1);
     const decision = decodeKnowledgeExchangeDecisionV1(body);
     await verifyDecision(identity, offer, decision, currentNow);
     if (decision.offerId !== offer.offerId)
@@ -155,6 +164,12 @@ async function handle(
         'V5 exchange decision offer binding mismatch.',
         'binding'
       );
+    if (
+      existsSync(servedPath(config.storePath, decision.decisionId)) ||
+      activeDecisions.has(decision.decisionId)
+    ) {
+      throw new HttpFailure(409, 'V5 exchange replay detected.', 'replay');
+    }
     await writeBytesAtomic(
       decisionPath(config.storePath, decision.decisionId),
       body
@@ -169,6 +184,7 @@ async function handle(
       homeDir,
       now,
       truncateAfter,
+      activeDecisions,
       blobMatch[1],
       request,
       response
@@ -184,6 +200,7 @@ async function sendBlob(
   homeDir: string,
   now: () => number,
   truncateAfter: number | undefined,
+  activeDecisions: Set<string>,
   sha256: string,
   request: IncomingMessage,
   response: ServerResponse
@@ -219,44 +236,62 @@ async function sendBlob(
       'V5 exchange artifact digest mismatch.',
       'digest-mismatch'
     );
-  if (existsSync(servedPath(config.storePath, decision.decisionId)))
+  const served = servedPath(config.storePath, decision.decisionId);
+  if (existsSync(served) || activeDecisions.has(decision.decisionId))
     throw new HttpFailure(409, 'V5 exchange replay detected.', 'replay');
-  const bytes = new Uint8Array(
-    await readFile(blobPath(config.storePath, sha256))
-  );
-  if (bytes.length !== offer.sizeBytes)
-    throw new HttpFailure(
-      400,
-      'V5 exchange artifact size mismatch.',
-      'size-mismatch'
-    );
-  if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
-    throw new HttpFailure(
-      400,
-      'V5 exchange artifact digest mismatch.',
-      'digest-mismatch'
-    );
+  const range = parseRange(request.headers.range, offer.sizeBytes);
+  const full = range.start === 0 && range.end === offer.sizeBytes - 1;
+  const sliceLength = range.end - range.start + 1;
+  const truncated = truncateAfter !== undefined && sliceLength > truncateAfter;
+  const willServe = full && !truncated;
+  if (willServe) {
+    activeDecisions.add(decision.decisionId);
   }
-  const range = parseRange(request.headers.range, bytes.length);
-  const slice = bytes.subarray(range.start, range.end + 1);
-  const full = range.start === 0 && range.end === bytes.length - 1;
-  const truncated = truncateAfter !== undefined && slice.length > truncateAfter;
-  const payload = truncated ? slice.subarray(0, truncateAfter) : slice;
-  if (full && !truncated) {
-    await writeSenderReceipt(
-      config,
-      identity,
-      homeDir,
-      () => currentNow,
-      offer,
-      decision
+  try {
+    const bytes = new Uint8Array(
+      await readFile(blobPath(config.storePath, sha256))
     );
+    if (bytes.length !== offer.sizeBytes)
+      throw new HttpFailure(
+        400,
+        'V5 exchange artifact size mismatch.',
+        'size-mismatch'
+      );
+    if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
+      throw new HttpFailure(
+        400,
+        'V5 exchange artifact digest mismatch.',
+        'digest-mismatch'
+      );
+    }
+    const slice = bytes.subarray(range.start, range.end + 1);
+    const payload = truncated ? slice.subarray(0, truncateAfter) : slice;
+    if (
+      existsSync(served) ||
+      (!willServe && activeDecisions.has(decision.decisionId))
+    ) {
+      throw new HttpFailure(409, 'V5 exchange replay detected.', 'replay');
+    }
+    if (willServe) {
+      await writeSenderReceipt(
+        config,
+        identity,
+        homeDir,
+        () => currentNow,
+        offer,
+        decision
+      );
+    }
+    response.writeHead(
+      willServe ? 200 : 206,
+      contentHeaders(willServe, bytes.length, range, payload.length)
+    );
+    response.end(Buffer.from(payload));
+  } finally {
+    if (willServe) {
+      activeDecisions.delete(decision.decisionId);
+    }
   }
-  response.writeHead(
-    full && !truncated ? 200 : 206,
-    contentHeaders(full && !truncated, bytes.length, range, payload.length)
-  );
-  response.end(Buffer.from(payload));
 }
 
 async function loadVerifiedStoredOffer(
@@ -383,12 +418,24 @@ async function writeSenderReceipt(
 }
 
 function assertAdmin(config: ExchangeConfig, request: IncomingMessage): void {
+  if (config.adminToken !== undefined) {
+    const header = request.headers.authorization;
+    if (
+      typeof header === 'string' &&
+      bearerTokenMatches(header, config.adminToken)
+    ) {
+      return;
+    }
+    throw new HttpFailure(
+      401,
+      'V5 exchange offer publication requires admin authorization.',
+      'unauthenticated'
+    );
+  }
   const remote = request.socket.remoteAddress;
   const loopback =
     remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
   if (loopback) return;
-  const header = request.headers.authorization;
-  if (config.adminToken && header === `Bearer ${config.adminToken}`) return;
   throw new HttpFailure(
     401,
     'V5 exchange offer publication is local.',
@@ -396,20 +443,28 @@ function assertAdmin(config: ExchangeConfig, request: IncomingMessage): void {
   );
 }
 
+function bearerTokenMatches(header: string, token: string): boolean {
+  if (token.trim().length === 0) return false;
+  const expected = createHash('sha256').update(`Bearer ${token}`).digest();
+  const actual = createHash('sha256').update(header).digest();
+  return timingSafeEqual(actual, expected);
+}
+
 function parseRange(
   header: string | string[] | undefined,
   size: number
 ): { start: number; end: number } {
   if (header === undefined) return { start: 0, end: size - 1 };
-  const value = Array.isArray(header) ? header[0] : header;
-  const match = /^bytes=(\d+)-(\d*)$/.exec(value);
+  if (Array.isArray(header))
+    throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
+  const match = /^bytes=(\d+)-(\d*)$/.exec(header);
   if (!match)
     throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
   const start = Number(match[1]);
   const end = match[2] ? Number(match[2]) : size - 1;
   if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
     start < 0 ||
     end < start ||
     end >= size
@@ -429,6 +484,7 @@ function contentHeaders(
     'content-type': 'application/octet-stream',
     'content-length': String(length),
     'accept-ranges': 'bytes',
+    'cache-control': 'no-store',
     ...(full
       ? {}
       : {
@@ -437,44 +493,128 @@ function contentHeaders(
   };
 }
 
+const OVERSIZED_LINGER_MS = 500;
+
 function readBody(
   request: IncomingMessage,
   limit: number
 ): Promise<Uint8Array> {
+  const contentLength = request.headers['content-length'];
+  if (contentLength !== undefined) {
+    if (Array.isArray(contentLength) || !/^\d+$/.test(contentLength.trim())) {
+      request.resume();
+      return Promise.reject(
+        new HttpFailure(
+          400,
+          'V5 exchange content-length is malformed.',
+          'invalid_body'
+        )
+      );
+    }
+    const declared = Number(contentLength.trim());
+    if (!Number.isSafeInteger(declared) || declared > limit) {
+      request.resume();
+      return Promise.reject(
+        new HttpFailure(
+          413,
+          'V5 exchange body exceeds the size limit.',
+          'oversized'
+        )
+      );
+    }
+  }
+  if (request.destroyed || request.readableAborted) {
+    return Promise.reject(
+      new HttpFailure(
+        400,
+        'V5 exchange request body was truncated.',
+        'invalid_body'
+      )
+    );
+  }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let settled = false;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      chunks.length = 0;
+      reject(error);
+    };
     request.on('data', (chunk: Buffer) => {
+      if (settled) return;
       size += chunk.length;
       if (size > limit) {
-        reject(
+        fail(
           new HttpFailure(
             413,
             'V5 exchange body exceeds the size limit.',
             'oversized'
           )
         );
-        request.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    request.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
-    request.on('error', reject);
+    request.on('end', () => {
+      if (settled) return;
+      if (!request.complete) {
+        fail(
+          new HttpFailure(
+            400,
+            'V5 exchange request body was truncated.',
+            'invalid_body'
+          )
+        );
+        return;
+      }
+      settled = true;
+      resolve(new Uint8Array(Buffer.concat(chunks)));
+    });
+    request.on('close', () => {
+      if (!settled) {
+        fail(
+          new HttpFailure(
+            400,
+            'V5 exchange request body was truncated.',
+            'invalid_body'
+          )
+        );
+      }
+    });
+    request.on('error', (error: Error) => fail(error));
   });
 }
 
 function sendJson(
   response: ServerResponse,
   status: number,
-  body: unknown
+  body: unknown,
+  closeConnection = false
 ): void {
+  if (response.headersSent || response.destroyed || response.writableEnded) {
+    return;
+  }
   const bytes = Buffer.from(JSON.stringify(body));
   response.writeHead(status, {
     'content-type': 'application/json',
     'content-length': String(bytes.length),
     'cache-control': 'no-store',
+    ...(closeConnection ? { connection: 'close' } : {}),
   });
+  if (closeConnection) {
+    const socket = response.socket;
+    response.end(bytes, () => {
+      if (!socket || socket.destroyed) return;
+      const timer = setTimeout(() => {
+        if (!socket.destroyed) socket.destroy();
+      }, OVERSIZED_LINGER_MS);
+      timer.unref();
+      socket.once('close', () => clearTimeout(timer));
+    });
+    return;
+  }
   response.end(bytes);
 }
 
