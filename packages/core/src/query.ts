@@ -665,12 +665,12 @@ function rerankLexicalHitsWithSemantic(
   const blendedScores = new Map<number, number>();
   for (let i = 0; i < topN; i++) {
     const hit = rerankSlice[i];
+    const score = normSem[i] < (opts.minSemanticScore ?? 0)
+      ? normLex[i]
+      : opts.blend.enabled ? wLex * normLex[i] + wSem * normSem[i] : semScores[i];
     semanticScores.set(hit.blockId, normSem[i]);
-    blendedScores.set(hit.blockId, opts.blend.enabled ? wLex * normLex[i] + wSem * normSem[i] : semScores[i]);
-    reranked[i] = {
-      blockId: hit.blockId,
-      score: blendedScores.get(hit.blockId) ?? hit.score,
-    };
+    blendedScores.set(hit.blockId, score);
+    reranked[i] = { blockId: hit.blockId, score };
   }
   reranked.sort((a, b) => b.score - a.score || a.blockId - b.blockId);
 
