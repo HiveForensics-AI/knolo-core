@@ -1045,6 +1045,43 @@ test('private-only images omit the shared config', async () => {
   }
 });
 
+test('Markdown heading spacing keeps order numbers with the preceding text', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const notes = path.join(home, 'notes');
+  await mkdir(notes);
+  const config = defaultBoxConfig({}, home);
+  config.scopes.files.roots = [notes];
+  const text =
+    'Track shipment\n#\u00a042 for pickup\n   ##\tReturns\nReturn policy';
+  await writeFile(path.join(notes, 'orders.md'), text);
+  const first = await buildBox(config);
+  const service = await openService(config.output);
+  const result = await service.search(
+    { query: 'shipment pickup', imageIds: ['files'] },
+    { agentId: 'box' }
+  );
+  assert.deepEqual(
+    result.hits.map((hit) => hit.match),
+    ['all']
+  );
+  assert.match(
+    result.hits[0].excerpt,
+    /locator: lines 1-2\n\nTrack shipment\n#\u00a042 for pickup$/
+  );
+  assert.match(
+    await indexedText(config.output),
+    /locator: lines 3-4\n\n##\tReturns/
+  );
+
+  const legacy = createHash('sha256')
+    .update(`notes/orders.md\0${text}\0`)
+    .digest('hex');
+  assert.notEqual(first.scopes.files.sourceDigest, legacy);
+  const again = await buildBox(config, new Date('2026-11-07T00:00:00Z'));
+  assert.deepEqual(again.scopes.files, first.scopes.files);
+});
+
 test('strict verification survives a locale change but still detects source edits', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));
