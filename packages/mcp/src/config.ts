@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -205,6 +205,9 @@ export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
   };
 }
 
+const MAX_MCP_CONFIG_BYTES = 1024 * 1024;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export function configPathFromArgs(
   argv: readonly string[],
   env: NodeJS.ProcessEnv
@@ -232,8 +235,14 @@ export function configPathFromArgs(
     }
     throw new KnoloPluginError('QUERY_INVALID', `Unknown argument ${arg}.`);
   }
-  const selected = fromFlag ?? env.KNOLO_MCP_CONFIG;
-  if (typeof selected !== 'string' || !selected) {
+  const envConfig =
+    env &&
+    typeof env === 'object' &&
+    Object.prototype.hasOwnProperty.call(env, 'KNOLO_MCP_CONFIG')
+      ? env.KNOLO_MCP_CONFIG
+      : undefined;
+  const selected = fromFlag ?? envConfig;
+  if (typeof selected !== 'string' || !selected.trim()) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Set --config or KNOLO_MCP_CONFIG to an absolute config path.'
@@ -257,10 +266,18 @@ export async function loadKnoloMcpConfigFile(
       'Knolo MCP config path must be absolute.'
     );
   }
-  let text: string;
+  let bytes: Uint8Array;
   try {
-    text = await readFile(filePath, 'utf8');
+    const info = await stat(filePath);
+    if (info.size > MAX_MCP_CONFIG_BYTES) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo MCP config exceeds the maximum size limit (${MAX_MCP_CONFIG_BYTES} bytes).`
+      );
+    }
+    bytes = new Uint8Array(await readFile(filePath));
   } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
       `Could not read Knolo MCP config: ${
@@ -268,11 +285,18 @@ export async function loadKnoloMcpConfigFile(
       }`
     );
   }
+  let text: string;
+  try {
+    text = FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Knolo MCP config is not valid UTF-8.'
+    );
+  }
   let parsed: unknown;
   try {
-    // Windows editors and PowerShell save UTF-8 with a byte order mark, which
-    // readFile keeps and JSON.parse rejects.
-    parsed = JSON.parse(text.replace(/^﻿/, ''));
+    parsed = JSON.parse(text);
   } catch {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
