@@ -285,8 +285,41 @@ export function applyHardConstraints(
   }
 }
 
+function foldSigma(term: string): string {
+  return term.includes('ς') ? term.replace(/ς/g, 'σ') : term;
+}
+
+function lexicalTerms(text: string): string[] {
+  return tokenize(text).map(({ term }) => foldSigma(term));
+}
+
+// Existing packs can index both lowercase forms of Σ under different IDs.
+function queryLexicon(lexicon: Pack['lexicon']) {
+  let sigmaIds: Map<string, number> | undefined;
+  const variants = new Map<number, number[]>();
+  function lookup(term: string): number | undefined {
+    if (!term.includes('σ')) return lexicon.get(term);
+    if (!sigmaIds) {
+      sigmaIds = new Map();
+      for (const [key, id] of lexicon) {
+        if (!key.includes('ς')) continue;
+        const folded = foldSigma(key);
+        const primary = sigmaIds.get(folded) ?? lexicon.get(folded) ?? id;
+        sigmaIds.set(folded, primary);
+        if (id === primary) continue;
+        const ids = variants.get(primary) ?? [primary];
+        ids.push(id);
+        variants.set(primary, ids);
+      }
+    }
+    return sigmaIds.get(term) ?? lexicon.get(term);
+  }
+  return { lookup, variants };
+}
+
 function harvestTermPostings(
   postings: LexicalPostingsReader,
+  variants: Map<number, number[]>,
   idWeights: Map<number, number>,
   candidates: Map<number, Candidate>,
   dfs: Map<number, number>,
@@ -300,20 +333,28 @@ function harvestTermPostings(
   const collectPositions = cfg.collectPositions !== false;
   const createCandidates = cfg.createCandidates !== false;
   for (const [tid, weight] of requested) {
-    dfs.set(tid, postings.documentFrequency(tid));
-    for (const posting of postings.read(tid, { positions: collectPositions })) {
-      const bid = posting.blockId;
-      if (bid < 0) continue;
-      let entry = candidates.get(bid);
-      if (!entry && createCandidates) {
-        entry = { tf: new Map(), pos: new Map() };
-        candidates.set(bid, entry);
+    const ids = variants.get(tid);
+    const documents = ids && new Set<number>();
+    for (const id of ids ?? [tid]) {
+      for (const posting of postings.read(id, { positions: collectPositions })) {
+        const bid = posting.blockId;
+        if (bid < 0) continue;
+        documents?.add(bid);
+        let entry = candidates.get(bid);
+        if (!entry && createCandidates) {
+          entry = { tf: new Map(), pos: new Map() };
+          candidates.set(bid, entry);
+        }
+        if (!entry) continue;
+        const prevTf = entry.tf.get(tid) ?? 0;
+        entry.tf.set(tid, prevTf + posting.termFrequency * weight);
+        if (collectPositions) {
+          const previous = entry.pos.get(tid);
+          entry.pos.set(tid, previous ? previous.concat(posting.positions) : posting.positions);
+        }
       }
-      if (!entry) continue;
-      const prevTf = entry.tf.get(tid) ?? 0;
-      entry.tf.set(tid, prevTf + posting.termFrequency * weight);
-      if (collectPositions) entry.pos.set(tid, posting.positions);
     }
+    dfs.set(tid, documents?.size ?? postings.documentFrequency(tid));
   }
 }
 
@@ -355,16 +396,10 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
       : q;
 
   // --- Query parsing
-  const normTokens = tokenize(graphQuery).map((t) => t.term);
-
-  // Normalize quoted phrases from q
-  const quotedRaw = parsePhrases(q);
-  const quoted = quotedRaw.map((seq) => seq.map((t) => normalize(t)).flatMap((s) => s.split(/\s+/)).filter(Boolean));
-
-  // Normalize requirePhrases the same way
-  const extraReq = (opts.requirePhrases ?? [])
-    .map((s) => tokenize(s).map((t) => t.term))
-    .filter((arr) => arr.length > 0);
+  const { lookup, variants } = queryLexicon(pack.lexicon);
+  const normTokens = lexicalTerms(graphQuery);
+  const quoted = parsePhrases(q).map((seq) => lexicalTerms(seq.join(' ')));
+  const extraReq = (opts.requirePhrases ?? []).map(lexicalTerms).filter((arr) => arr.length > 0);
 
   const requiredPhrases: string[][] = [...quoted, ...extraReq];
 
@@ -373,7 +408,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   // --- Term ids for the free (unquoted) tokens in q
   const termIds = normTokens
-    .map((t) => pack.lexicon.get(t))
+    .map(lookup)
     .filter((id): id is number => id !== undefined);
 
   // If there are no free tokens but there ARE required phrases, we'll fill candidates from phrases later.
@@ -398,7 +433,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     idWeights: Map<number, number>,
     cfg: { collectPositions?: boolean; createCandidates?: boolean } = { collectPositions: true, createCandidates: true }
   ) {
-    harvestTermPostings(postings, idWeights, candidates, dfs, cfg);
+    harvestTermPostings(postings, variants, idWeights, candidates, dfs, cfg);
   }
 
   // 1) Scan using tokens from q (if any)
@@ -413,7 +448,8 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     const queryTerms = new Set(normTokens);
     for (const chunk of pack.chunks) {
       const positionsByTerm = new Map<string, number[]>();
-      for (const { term, pos } of tokenize(chunk.fieldedText ?? chunk.text)) {
+      for (const { term: raw, pos } of tokenize(chunk.fieldedText ?? chunk.text)) {
+        const term = foldSigma(raw);
         if (!queryTerms.has(term)) continue;
         const positions = positionsByTerm.get(term);
         if (positions) positions.push(pos);
@@ -427,7 +463,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
       for (const term of queryTerms) {
         const positions = positionsByTerm.get(term);
         if (!positions) continue;
-        const tid = pack.lexicon.get(term);
+        const tid = lookup(term);
         if (tid === undefined) continue;
         if (!entry.tf.has(tid)) entry.tf.set(tid, positions.length);
         if (!entry.pos.has(tid)) entry.pos.set(tid, positions);
@@ -444,7 +480,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     const phraseTokenIds = new Set<number>();
     for (const seq of requiredPhrases) {
       for (const t of seq) {
-        const id = pack.lexicon.get(t);
+        const id = lookup(t);
         if (id !== undefined) phraseTokenIds.add(id);
       }
     }
@@ -474,7 +510,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     const qUniqueCount = new Set(normTokens).size || 1;
     for (const [bid, data] of candidates) {
       const h = pack.headings[bid] ?? "";
-      const hTerms = tokenize(h || "").map((t) => t.term);
+      const hTerms = lexicalTerms(h);
       const overlap = new Set(hTerms.filter((t) => qset.has(t))).size;
       data.headingScore = overlap / qUniqueCount;
     }
@@ -494,7 +530,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   });
 
   if (expansionOpts.enabled && prelim.length > 0) {
-    const expansionWeights = deriveExpansionTerms(pack, prelim, termSet, requiredPhrases, expansionOpts);
+    const expansionWeights = deriveExpansionTerms(pack, lookup, prelim, termSet, requiredPhrases, expansionOpts);
     if (expansionWeights.size > 0) {
       scanForTermIds(expansionWeights, { collectPositions: false, createCandidates: true });
       applyHardConstraints(pack, candidates, {
@@ -737,6 +773,7 @@ function clamp01(v: number): number {
 
 function deriveExpansionTerms(
   pack: Pack,
+  lookup: (term: string) => number | undefined,
   prelim: Array<{ blockId: number; score: number }>,
   baseTermSet: Set<number>,
   requiredPhrases: string[][],
@@ -747,7 +784,7 @@ function deriveExpansionTerms(
   const forbidden = new Set(baseTermSet);
   for (const seq of requiredPhrases) {
     for (const term of seq) {
-      const tid = pack.lexicon.get(term);
+      const tid = lookup(term);
       if (tid !== undefined) forbidden.add(tid);
     }
   }
@@ -762,9 +799,9 @@ function deriveExpansionTerms(
     const docWeight = Math.max(item.score / bestScore, 0.2);
     const localTfs = new Map<number, number>();
 
-    for (const tok of tokenize(text)) {
-      if (tok.term.length < opts.minTermLength) continue;
-      const tid = pack.lexicon.get(tok.term);
+    for (const term of lexicalTerms(text)) {
+      if (term.length < opts.minTermLength) continue;
+      const tid = lookup(term);
       if (tid === undefined || forbidden.has(tid)) continue;
       localTfs.set(tid, (localTfs.get(tid) ?? 0) + 1);
     }
@@ -784,8 +821,8 @@ function deriveExpansionTerms(
 /** Ordered phrase check using the SAME tokenizer/normalizer path as the index. */
 function containsPhrase(text: string, seq: string[]): boolean {
   if (seq.length === 0) return false;
-  const seqNorm = tokenize(seq.join(" ")).map((t) => t.term);
-  const toks = tokenize(text).map((t) => t.term);
+  const seqNorm = lexicalTerms(seq.join(' '));
+  const toks = lexicalTerms(text);
   outer: for (let i = 0; i <= toks.length - seqNorm.length; i++) {
     for (let j = 0; j < seqNorm.length; j++) {
       if (toks[i + j] !== seqNorm[j]) continue outer;
