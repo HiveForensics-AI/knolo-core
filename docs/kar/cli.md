@@ -76,7 +76,7 @@ knolo kar explain \
   --query "Can this enterprise customer cancel?"
 ```
 
-Passing only some of those inputs is an error.
+`--result` accepts a full evaluation or its standalone `certificate`. With all four inputs, the CLI checks the saved result against them before explaining the evidence. A mismatch exits non-zero without printing an explanation. Passing only some of those inputs is an error.
 
 ## Inspect
 

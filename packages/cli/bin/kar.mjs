@@ -88,13 +88,19 @@ async function evaluateCommand(kar, flags) {
   console.log(kar.renderKarEvaluation(result));
 }
 
+function verificationInputs(flags) {
+  return {
+    image: readBytes(required(flags, 'image')),
+    graph: readJson(required(flags, 'graph')),
+    plan: readJson(required(flags, 'plan')),
+    proposition: required(flags, 'query'),
+  };
+}
+
 async function verifyCommand(kar, flags) {
-  const image = readBytes(required(flags, 'image'));
-  const graph = readJson(required(flags, 'graph'));
-  const plan = readJson(required(flags, 'plan'));
-  const query = required(flags, 'query');
+  const inputs = verificationInputs(flags);
   const result = readJson(required(flags, 'result'));
-  const verdict = kar.verifyKar({ image, graph, proposition: query, plan, result });
+  const verdict = kar.verifyKar({ ...inputs, result });
   if (!verdict.ok) {
     console.log(verdict.code);
     console.log(verdict.reason);
@@ -110,9 +116,16 @@ async function explainCommand(kar, flags) {
   if (wantsResolution && !(flags.image && flags.graph && flags.plan && flags.query)) {
     throw new Error('Resolving evidence text requires --image, --graph, --plan, and --query together. Certificate-only explanation uses --result alone.');
   }
-  const explanation = wantsResolution
-    ? kar.explainKarResult(openSession(kar, flags, true).session, result)
-    : kar.explainKarCertificate(result);
+  let explanation;
+  if (wantsResolution) {
+    const inputs = verificationInputs(flags);
+    const verdict = kar.verifyKar({ ...inputs, result });
+    if (!verdict.ok) throw new Error(`${verdict.code}: ${verdict.reason}`);
+    const session = kar.createKarSession(inputs);
+    explanation = kar.explainKarResult(session, kar.evaluateKar(session, inputs));
+  } else {
+    explanation = kar.explainKarCertificate(result);
+  }
   if (flags.json) {
     console.log(JSON.stringify(explanation, null, 2));
     return;
