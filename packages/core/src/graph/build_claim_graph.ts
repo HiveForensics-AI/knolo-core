@@ -25,7 +25,7 @@ export function buildClaimGraph(
   for (let i = 0; i < docs.length; i++) {
     const doc = docs[i];
     const docLabel = normalizeLabel(doc.id || doc.heading || `doc_${i}`);
-    const local: ClaimEdge[] = [];
+    const local = new Map<string, ClaimEdge>();
 
     for (const m of doc.text.matchAll(MD_LINK_RE)) {
       addEdge(local, nodeById, normalizeLabel(m[1]), 'ref', normalizeLabel(m[2]), [i]);
@@ -54,8 +54,8 @@ export function buildClaimGraph(
       addEdge(local, nodeById, subject, 'is', objectSnippet, [i]);
     }
 
-    local.sort((a, b) => a.id.localeCompare(b.id));
-    for (const edge of local.slice(0, maxEdgesPerDoc)) {
+    const edges = [...local.values()].sort((a, b) => a.id.localeCompare(b.id));
+    for (const edge of edges.slice(0, maxEdgesPerDoc)) {
       const existing = edgeById.get(edge.id);
       if (existing) {
         existing.evidence = canonicalEvidence([...(existing.evidence ?? []), ...(edge.evidence ?? [])]);
@@ -69,7 +69,7 @@ export function buildClaimGraph(
 }
 
 function addEdge(
-  local: ClaimEdge[],
+  local: Map<string, ClaimEdge>,
   nodeById: Map<string, ClaimNode>,
   fromLabel: string,
   p: string,
@@ -81,7 +81,7 @@ function addEdge(
   const toId = ensureNode(nodeById, toLabel);
   const edgeEvidence = canonicalEvidence(evidence);
   const id = computeEdgeId(fromId, p, toId, edgeEvidence);
-  local.push({ id, from: fromId, p, to: toId, evidence: edgeEvidence });
+  if (!local.has(id)) local.set(id, { id, from: fromId, p, to: toId, evidence: edgeEvidence });
 }
 
 function ensureNode(nodeById: Map<string, ClaimNode>, label: string): string {

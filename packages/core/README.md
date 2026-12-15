@@ -839,7 +839,7 @@ Types:
 - Node labels are normalized and deterministically truncated.
 - Evidence arrays are sorted + unique.
 - Node/edge arrays are sorted by ID in final graph.
-- Extraction is bounded with `maxEdgesPerDoc`.
+- `maxEdgesPerDoc` counts distinct edge IDs per document. Repeating a link leaves room for other edges.
 - Query expansion is bounded with `maxExtraTerms` and stable ordering.
 
 ## Pack format note
