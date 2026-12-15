@@ -518,9 +518,22 @@ function objectRecord(
 function decodeGraph(graph: unknown): unknown {
   if (typeof graph === 'string') return parseJson(graph, 'graph');
   if (graph instanceof Uint8Array) {
-    return parseJson(new TextDecoder().decode(graph), 'graph');
+    return parseJson(decodeGraphBytes(graph), 'graph');
   }
   return graph;
+}
+
+function decodeGraphBytes(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (error) {
+    throw new KiteError(
+      'KITE_GRAPH_INVALID',
+      'Graph bytes are not valid UTF-8.',
+      'graph',
+      error
+    );
+  }
 }
 
 function parseJson(text: string, path: string): unknown {
