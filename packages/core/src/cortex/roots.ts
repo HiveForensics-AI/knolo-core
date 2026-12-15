@@ -46,10 +46,29 @@ function assertString(value: unknown, path: string): string {
 }
 
 function assertFiniteNumber(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || Object.is(value, -0)) {
     throw new CortexError('CORTEX_TRACE_INVALID', `${path} must be a finite number.`, path);
   }
   return value;
+}
+
+function canonicalImageIdentity(value: unknown, path: string): CortexImageIdentity {
+  const record = assertRecord(value, path);
+  const kind = ownField(record, 'kind');
+  if (kind !== 'v4-pack' && kind !== 'v5-image') {
+    throw new CortexError('CORTEX_TRACE_INVALID', `${path}.kind must be v4-pack or v5-image.`, `${path}.kind`);
+  }
+  const stateRoot = assertString(ownField(record, 'stateRoot'), `${path}.stateRoot`);
+  const out: CortexImageIdentity = { kind, stateRoot };
+  const commitDigest = ownField(record, 'commitDigest');
+  if (commitDigest !== undefined) {
+    out.commitDigest = assertString(commitDigest, `${path}.commitDigest`);
+  }
+  const knowledgeRoot = ownField(record, 'knowledgeRoot');
+  if (knowledgeRoot !== undefined) {
+    out.knowledgeRoot = assertString(knowledgeRoot, `${path}.knowledgeRoot`);
+  }
+  return out;
 }
 
 export function cortexQuestionDigest(question: string): string {
@@ -133,7 +152,7 @@ export function cortexTraceRoot(input: {
   const answerRoot = assertString(ownField(record, 'answerRoot'), 'trace.answerRoot');
   const evidenceRoot = assertString(ownField(record, 'evidenceRoot'), 'trace.evidenceRoot');
   const questionDigest = assertString(ownField(record, 'questionDigest'), 'trace.questionDigest');
-  const image = assertRecord(ownField(record, 'image'), 'trace.image');
+  const image = canonicalImageIdentity(ownField(record, 'image'), 'trace.image');
   const policy = assertRecord(ownField(record, 'policy'), 'trace.policy');
   const rounds = assertDenseArray(ownField(record, 'rounds'), 'trace.rounds');
   const selectedIds = assertDenseArray(ownField(record, 'selectedIds'), 'trace.selectedIds').map((id, index) =>
@@ -164,7 +183,7 @@ export function sealCortexTrace(
   const record = assertRecord(input, 'trace');
   const question = assertString(ownField(record, 'question'), 'trace.question');
   const questionDigest = assertString(ownField(record, 'questionDigest'), 'trace.questionDigest');
-  const image = assertRecord(ownField(record, 'image'), 'trace.image') as unknown as CortexImageIdentity;
+  const image = canonicalImageIdentity(ownField(record, 'image'), 'trace.image');
   const policy = assertRecord(ownField(record, 'policy'), 'trace.policy') as unknown as CortexPolicyV1;
   const rounds = assertDenseArray(ownField(record, 'rounds'), 'trace.rounds') as readonly CortexRoundV1[];
   const selectedEvidence = assertDenseArray(
