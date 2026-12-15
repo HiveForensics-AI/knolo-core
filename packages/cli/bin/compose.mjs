@@ -460,14 +460,14 @@ function loadMemberBytes(dir, bundle, member, overrides) {
     return { files };
   }
   if (member.kind === 'composition') {
-    const record = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
+    const record = JSON.parse(decodeBundleUtf8(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES), listed.path));
     const directory = listed.path.split('/').slice(0, -1).join('/');
     const hostPath = directory ? `${directory}/host.knolo` : 'host.knolo';
     const hostFile = (bundle.files ?? []).find((file) => file.path === hostPath);
     return { record, ...(hostFile ? { hostBytes: readBundleFile(dir, bundle, hostPath) } : {}) };
   }
   if (member.kind === 'excerpt') {
-    const excerpt = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
+    const excerpt = JSON.parse(decodeBundleUtf8(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES), listed.path));
     const parentPath = `excerpts/${member.alias}.parent.knolo`;
     const parentFile = (bundle.files ?? []).find((file) => file.path === parentPath);
     return { excerpt, ...(parentFile ? { parentBytes: readBundleFile(dir, bundle, parentPath) } : {}) };
@@ -501,11 +501,24 @@ function readBundleFile(dir, bundle, relative, maxBytes = KAR_CLI_MAX_IMAGE_BYTE
   return bytes;
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const CACHE_DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
+const STRICT_BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+function decodeBundleUtf8(bytes, label) {
+  try {
+    return FATAL_UTF8_DECODER.decode(bytes);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(`COMPOSITION_INPUT_NOT_UTF8: ${label} is not valid UTF-8.`, { cause: error });
+  }
+}
+
 function cacheFile(sha) {
-  if (typeof sha !== 'string' || !sha.startsWith('sha256-')) return undefined;
+  if (typeof sha !== 'string' || !CACHE_DIGEST_PATTERN.test(sha)) return undefined;
   const file = path.join(homedir(), '.knolo', 'cache', 'sha256', `${sha.slice('sha256-'.length)}.knolo`);
   if (!existsSync(file)) return undefined;
-  const bytes = readFileSync(file);
+  const bytes = readBounded(file, KAR_CLI_MAX_IMAGE_BYTES);
   return digest(bytes) === sha ? bytes : undefined;
 }
 
@@ -624,13 +637,32 @@ function loadPublicKey(file) {
   return decodeBase64(encoded);
 }
 
+function parsePublicKeyBytes(raw) {
+  if (typeof raw === 'string') return decodeBase64(raw);
+  if (
+    Array.isArray(raw) &&
+    raw.length > 0 &&
+    raw.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
+  ) {
+    return Uint8Array.from(raw);
+  }
+  throw new Error('Keyring key publicKey must be valid base64 or bytes.');
+}
+
 function loadKeyring(file) {
   const json = readBoundedJson(file);
-  if (!json || !Array.isArray(json.keys)) throw new Error('Keyring must contain keys.');
+  if (!json || typeof json !== 'object' || Array.isArray(json) || !Array.isArray(json.keys)) {
+    throw new Error('Keyring must contain keys.');
+  }
   return {
     version: json.version,
     sequence: json.sequence,
-    keys: json.keys.map((key) => ({ ...key, publicKey: typeof key.publicKey === 'string' ? decodeBase64(key.publicKey) : Uint8Array.from(key.publicKey) })),
+    keys: json.keys.map((key) => {
+      if (!key || typeof key !== 'object' || Array.isArray(key)) {
+        throw new Error('Keyring entries must be objects.');
+      }
+      return { ...key, publicKey: parsePublicKeyBytes(key.publicKey) };
+    }),
     rotations: json.rotations ?? [],
   };
 }
@@ -650,8 +682,12 @@ function digest(bytes) {
 }
 
 function decodeBase64(value) {
-  if (typeof value !== 'string' || value.length === 0) throw new Error('Expected base64.');
-  return new Uint8Array(Buffer.from(value, 'base64'));
+  if (typeof value !== 'string' || value.length === 0) throw new Error('Expected valid base64.');
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length % 4 !== 0 || !STRICT_BASE64_PATTERN.test(trimmed)) {
+    throw new Error('Expected valid base64.');
+  }
+  return new Uint8Array(Buffer.from(trimmed, 'base64'));
 }
 
 function safeJoin(root, relative) {
