@@ -108,6 +108,8 @@ type BuildInputDoc = {
 };
 ```
 
+In the V4 manifest, a document without an `id` gets `block-N`, where `N` is its zero-based position. If an explicit ID already uses that name, the builder tries `block-N-1`, `block-N-2`, and so on until the name is free. These generated names appear only in the manifest. The document's `hit.source` stays unset.
+
 ### API
 
 ```ts

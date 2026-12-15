@@ -23,8 +23,18 @@ export type PackManifestV4 = {
 
 export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   const enc = getTextEncoder();
+  const explicitIds = new Set<string>();
+  for (const doc of docs) {
+    if (doc.id !== undefined) explicitIds.add(doc.id);
+  }
+  function generatedSourceId(index: number): string {
+    const base = `block-${index}`;
+    let id = base;
+    for (let suffix = 1; explicitIds.has(id); suffix++) id = `${base}-${suffix}`;
+    return id;
+  }
   const manifest: PackManifestV4 = { version: 4, sources: docs.map((doc, i) => ({
-    id: doc.id ?? `block-${i}`,
+    id: doc.id ?? generatedSourceId(i),
     digest: `sha256-${sha256Hex(enc.encode(doc.text))}`,
     mediaType: 'text/plain',
     ...(doc.namespace ? { namespace: doc.namespace } : {}),
