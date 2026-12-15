@@ -95,9 +95,6 @@ export function verifyKnowledgeQueryHistoryV5(
   snapshotHistory(history);
 }
 
-// One read of every field, then only the copy is used: each entry plan is a
-// snapshot (see snapshotPlanV1), so the roots that are checked are the roots
-// of the plans that are returned, serialized or appended to.
 // Every field of the history and of each entry is read once, through its
 // descriptor, and an accessor, a symbol key or a non-plain object is rejected
 // without being called. Each entry plan is a snapshot (see snapshotPlanV1), so

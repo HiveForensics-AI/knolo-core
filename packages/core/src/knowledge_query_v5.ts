@@ -472,10 +472,14 @@ function compareUtf8Text(left: string, right: string): number {
 // - Any accessor is rejected, without being called (descriptor check).
 // - Every value is read once, from its descriptor, and copied recursively, so
 //   the copy shares no object with the caller.
-// - Inherited properties are never read: a field that only exists on a
-//   prototype is absent from the copy.
-// - Non-enumerable own string keys are kept, non-enumerable, in the copy: they
-//   are not encoded by canonical CBOR, but the extra-key checks still see them.
+// - Inherited properties are never read. A record whose prototype is neither
+//   Object.prototype nor null is rejected, so a field inherited from a custom
+//   prototype never reaches the copy. A field inherited from Object.prototype
+//   (prototype pollution) is not an own key, so it is absent from the
+//   null-prototype copy and treated as missing.
+// - A non-enumerable own known field is rejected. Other non-enumerable own
+//   string keys are kept, non-enumerable, in the copy: they are not encoded by
+//   canonical CBOR, but the extra-key checks still see them.
 // - Nesting deeper than the canonical CBOR limit is rejected.
 // A Proxy can change what its traps report; it is outside these rules and only
 // a thrown trap is turned into the malformed error.
