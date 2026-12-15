@@ -101,7 +101,11 @@ test('watch rebuilds a changed scope once after a burst of writes', async () => 
   const before = JSON.parse(
     await readFile(path.join(config.output, 'pins.json'), 'utf8')
   );
-  const watcher = startWatch(config, { debounceMs: 300 });
+  // The burst has to finish inside one quiet period. A 20ms gap between
+  // writes was enough, on a slow runner, for the 300ms debounce to fire
+  // twice and rebuild the scope twice.
+  const debounceMs = 500;
+  const watcher = startWatch(config, { debounceMs });
   try {
     await waitFor(
       () => watcher.logs.some((line) => line.startsWith('watching 1 of 1')),
@@ -113,10 +117,9 @@ test('watch rebuilds a changed scope once after a burst of writes', async () => 
 
     for (let index = 0; index < 5; index += 1) {
       await writeFile(topic, `WATCH_PHRASE edit number ${index}.\n`);
-      await delay(20);
     }
     await waitFor(() => watcher.events.length >= 1, 'rebuild');
-    await delay(600);
+    await delay(debounceMs + 400);
     assert.equal(watcher.events.length, 1, 'one rebuild for the burst');
     const [event] = watcher.events;
     assert.equal(event.ok, true);
