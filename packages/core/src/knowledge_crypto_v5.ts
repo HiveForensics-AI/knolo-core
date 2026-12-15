@@ -84,6 +84,17 @@ export async function verifyKnowledgeAuthorityEnvelopeWithEd25519(
   return verifyKnowledgeAuthorityEnvelopeV5Async(input, queryResult, policy, authorization, envelope, { now, expectedKeyringRoot: keyring.keyringRoot, resolveKey, verifySignature });
 }
 
+function assertValidNow(now: number): void {
+  if (
+    typeof now !== 'number' ||
+    !Number.isSafeInteger(now) ||
+    now < 0 ||
+    Object.is(now, -0)
+  ) {
+    throw new Error('V5 Ed25519 verification now must be a non-negative safe integer.');
+  }
+}
+
 export async function signKnowledgeKeyRotationWithEd25519(
   record: UnsignedKnowledgeKeyRotationV1,
   privateKey: CryptoKey,
@@ -92,7 +103,7 @@ export async function signKnowledgeKeyRotationWithEd25519(
   if (record.algorithm !== 'Ed25519') throw new Error('V5 key rotation algorithm must be Ed25519 for this adapter.');
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 signing.');
-  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, keyRotationPayloadV1({ ...record, signature: new Uint8Array([0]) }).buffer as ArrayBuffer);
+  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, keyRotationPayloadV1({ ...record, signature: new Uint8Array([0]) }).slice().buffer as ArrayBuffer);
   return { ...record, signature: new Uint8Array(signature) };
 }
 
@@ -102,6 +113,7 @@ export async function verifyKnowledgeKeyRotationWithEd25519(
   now: number,
   cryptoLike?: { subtle: SubtleCrypto },
 ): Promise<KnowledgeAuthorityKeyringV1> {
+  assertValidNow(now);
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
@@ -127,6 +139,7 @@ export async function applyKnowledgeKeyRotationWithEd25519(
   now: number,
   cryptoLike?: { subtle: SubtleCrypto },
 ): Promise<KnowledgeAuthorityKeyringV1> {
+  assertValidNow(now);
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 verification.');
   const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
@@ -149,7 +162,7 @@ export async function signKnowledgeSyncRequestWithEd25519(request: KnowledgeSync
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 signing.');
   if (request.algorithm !== 'Ed25519') throw new Error('V5 sync request algorithm must be Ed25519 for this adapter.');
-  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, syncRequestPayloadV1(request).buffer as ArrayBuffer);
+  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, syncRequestPayloadV1(request).slice().buffer as ArrayBuffer);
   return { ...request, signature: new Uint8Array(signature) };
 }
 
@@ -157,7 +170,7 @@ export async function signKnowledgeSyncResponseWithEd25519(response: KnowledgeSy
   const subtle = cryptoLike?.subtle ?? globalThis.crypto?.subtle;
   if (!subtle) throw new Error('WebCrypto SubtleCrypto is unavailable for Ed25519 signing.');
   if (response.algorithm !== 'Ed25519') throw new Error('V5 sync response algorithm must be Ed25519 for this adapter.');
-  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, syncResponsePayloadV1(response).buffer as ArrayBuffer);
+  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, syncResponsePayloadV1(response).slice().buffer as ArrayBuffer);
   return { ...response, signature: new Uint8Array(signature) };
 }
 
