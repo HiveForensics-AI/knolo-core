@@ -1,6 +1,7 @@
 import { createHash, type Hash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import {
   matchKnowledgePublishSecretsV5,
   openKnowledgeImageV5,
@@ -236,8 +237,19 @@ async function collectFiles(
     digest.update('\0');
     digest.update(text);
     digest.update('\0');
-    const markdown = file.abs.endsWith('.txt') === false;
-    for (const slice of sliceText(text, markdown)) {
+    const extension = path.extname(file.abs);
+    const markdown = extension.toLowerCase() !== '.txt';
+    const slices = sliceText(text, markdown);
+    // Older boxes split mixed-case text files at Markdown headings. When
+    // upgrading, refresh a pin only if those earlier chunks would differ.
+    if (
+      !markdown &&
+      extension !== '.txt' &&
+      !isDeepStrictEqual(slices, sliceText(text, true))
+    ) {
+      digest.update('\0box:plain-text-v1\0');
+    }
+    for (const slice of slices) {
       chunks.push({
         scope,
         source: file.source,
