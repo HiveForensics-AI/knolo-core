@@ -216,9 +216,12 @@ function copyTransactionObject(object: unknown): KnowledgeObjectInput {
   }
   const { bytes, meta, ...rest } = object as KnowledgeObjectInput;
   if (!isUint8Array(bytes)) throw new Error('V5 transaction object bytes must be a Uint8Array.');
-  // The bytes are copied before the meta is checked or spread, so no Proxy trap
-  // or getter that runs on the meta can change or detach the bytes that get
-  // committed. A detached Uint8Array fails here, before the meta is looked at.
+  // Copy this entry's bytes before its meta is checked or spread, so no Proxy
+  // trap or getter that runs on this entry's meta can change or detach this
+  // entry's source buffer before it is copied. This is per entry: in a batch,
+  // a getter or trap in one entry's meta can still change a later entry's
+  // source buffer before that later entry is copied, as on main. A detached
+  // Uint8Array fails here, before the meta is looked at.
   const bytesCopy = new Uint8Array(bytes);
   // A Proxy trap that throws while the meta is checked is reported as the
   // plain-object error, with the thrown value as its cause.

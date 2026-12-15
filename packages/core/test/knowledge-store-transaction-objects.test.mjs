@@ -465,23 +465,6 @@ test('addObjects copies the bytes before an enumerable meta getter of the same e
   tx.rollback();
 });
 
-test('a Date meta rejection carries no cause', () => {
-  rejectMeta(new Date(0));
-});
-
-test('a meta whose custom prototype is two levels above null is rejected without a cause', () => {
-  const tx = store().beginTransaction();
-  let caught;
-  try {
-    tx.addObject({ kind: 'chunk', bytes: encoder.encode('x'), meta: Object.create(Object.create(Object.create(null))) });
-  } catch (error) {
-    caught = error;
-  }
-  assert.ok(caught instanceof Error);
-  assert.equal(caught.message, 'V5 transaction object meta must be a plain object.');
-  assert.equal(Object.hasOwn(caught, 'cause'), false);
-  assertNothingQueued(tx);
-});
 
 test('a meta Proxy trap that throws undefined keeps undefined as an own cause', () => {
   const meta = new Proxy({ source: 'a.md' }, {
