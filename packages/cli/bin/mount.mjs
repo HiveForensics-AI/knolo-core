@@ -271,7 +271,8 @@ async function defaultAddPack(ref, options) {
     cwd: options.cwd ?? process.cwd(),
     homeDir: options.homeDir ?? homedir(),
     env: options.env ?? process.env,
-    print: options.print ?? console.log,
+    // Keep stdout a single mount report, just as on a cache hit.
+    print: () => {},
   });
 }
 
