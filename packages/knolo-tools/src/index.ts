@@ -371,6 +371,15 @@ const EVIDENCE_TOOLS = new Set<KnoloEvidenceTool>([
 const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
+
+function isSafeIdentifier(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    ID_PATTERN.test(value) &&
+    value !== '.' &&
+    value !== '..'
+  );
+}
 // A byte range can start at an in-band U+FEFF, which is part of the evidence.
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -1042,7 +1051,7 @@ export class KnoloOpenClawService {
       throw new KnoloPluginError('QUERY_INVALID', 'Unknown evidence tool.');
     }
     if (
-      !ID_PATTERN.test(input.imageId) ||
+      !isSafeIdentifier(input.imageId) ||
       !SHA256_PATTERN.test(input.byteSha256) ||
       !ROOT_PATTERN.test(input.stateRoot)
     ) {
@@ -1210,7 +1219,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
   }
   const ids = new Set<string>();
   const mounts = config.mounts.map((mount) => {
-    if (!mount || !ID_PATTERN.test(mount.id) || ids.has(mount.id)) {
+    if (!mount || !isSafeIdentifier(mount.id) || ids.has(mount.id)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo mount IDs must be unique and safe.'
