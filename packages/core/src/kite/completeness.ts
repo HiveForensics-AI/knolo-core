@@ -1,15 +1,119 @@
+import { KiteError } from './errors.js';
 import type { KiteCompleteness, KiteCompletenessRule } from './types.js';
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function assertDenseArray<T>(
+  value: unknown,
+  path: string,
+  message: string
+): readonly T[] {
+  if (!Array.isArray(value)) {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    if (!hasOwn(value, i)) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `Sparse array element at ${path}[${i}] is not allowed.`,
+        `${path}[${i}]`
+      );
+    }
+  }
+  return value as readonly T[];
+}
+
+function assertRule(raw: unknown, index: number): KiteCompletenessRule {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      'Completeness rule must be an object.',
+      `completeness.${index}`
+    );
+  }
+  const record = raw as Record<string, unknown>;
+  const id = hasOwn(record, 'id') ? record.id : undefined;
+  const collection = hasOwn(record, 'collection')
+    ? record.collection
+    : undefined;
+  const obligationId = hasOwn(record, 'obligationId')
+    ? record.obligationId
+    : undefined;
+  if (
+    typeof id !== 'string' ||
+    typeof collection !== 'string' ||
+    typeof obligationId !== 'string'
+  ) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      'Completeness rule must have own string id, collection, and obligationId.',
+      `completeness.${index}`
+    );
+  }
+  return { id, collection, obligationId };
+}
+
+function signedCollectionsById(completeness: KiteCompleteness): Map<string, Set<string>> {
+  if (!completeness || typeof completeness !== 'object' || Array.isArray(completeness)) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      'Completeness must be an object.',
+      'completeness'
+    );
+  }
+  const declarations = assertDenseArray<unknown>(
+    hasOwn(completeness, 'declarations') ? completeness.declarations : undefined,
+    'completeness.declarations',
+    'Completeness declarations must be an array.'
+  );
+  const byId = new Map<string, Set<string>>();
+  for (const item of declarations) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const record = item as Record<string, unknown>;
+    if (!hasOwn(record, 'signed') || record.signed !== true) continue;
+    const id = hasOwn(record, 'id') ? record.id : undefined;
+    const collection = hasOwn(record, 'collection')
+      ? record.collection
+      : undefined;
+    if (typeof id !== 'string' || typeof collection !== 'string') continue;
+    let collections = byId.get(id);
+    if (!collections) {
+      collections = new Set<string>();
+      byId.set(id, collections);
+    }
+    collections.add(collection);
+  }
+  return byId;
+}
+
+function isRuleSigned(
+  rule: KiteCompletenessRule,
+  signedById: ReadonlyMap<string, ReadonlySet<string>>
+): boolean {
+  const collections = signedById.get(rule.id);
+  return collections !== undefined && collections.has(rule.collection);
+}
 
 export function coveredObligationIds(
   rules: readonly KiteCompletenessRule[],
   completeness: KiteCompleteness,
   unmet: ReadonlySet<string>
 ): string[] {
-  const signed = new Set(completeness.declarations.map((item) => item.id));
-  return rules
-    .filter((rule) => unmet.has(rule.obligationId) && signed.has(rule.id))
-    .map((rule) => rule.obligationId)
-    .sort();
+  const checkedRules = assertDenseArray<unknown>(
+    rules,
+    'rules.completeness',
+    'Completeness rules must be an array.'
+  ).map(assertRule);
+  const signedById = signedCollectionsById(completeness);
+  return [
+    ...new Set(
+      checkedRules
+        .filter((rule) => unmet.has(rule.obligationId) && isRuleSigned(rule, signedById))
+        .map((rule) => rule.obligationId)
+    ),
+  ].sort();
 }
 
 export function openRequirementIds(
@@ -17,19 +121,52 @@ export function openRequirementIds(
   met: ReadonlySet<string>,
   covered: ReadonlySet<string>
 ): string[] {
-  return requireIds.filter((id) => !met.has(id) && !covered.has(id));
+  const checked = assertDenseArray<unknown>(
+    requireIds,
+    'rules.require',
+    'Require ids must be an array.'
+  );
+  const out: string[] = [];
+  for (let i = 0; i < checked.length; i += 1) {
+    const id = checked[i];
+    if (typeof id !== 'string') {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'Require id must be a string.',
+        `rules.require.${i}`
+      );
+    }
+    if (!met.has(id) && !covered.has(id)) out.push(id);
+  }
+  return out;
 }
 
 export function completenessGapIds(
   rules: readonly KiteCompletenessRule[],
   completeness: KiteCompleteness
 ): string[] {
-  const signed = new Set(completeness.declarations.map((item) => item.id));
-  return rules.filter((rule) => !signed.has(rule.id)).map((rule) => rule.id);
+  const checkedRules = assertDenseArray<unknown>(
+    rules,
+    'rules.completeness',
+    'Completeness rules must be an array.'
+  ).map(assertRule);
+  const signedById = signedCollectionsById(completeness);
+  return [
+    ...new Set(
+      checkedRules
+        .filter((rule) => !isRuleSigned(rule, signedById))
+        .map((rule) => rule.id)
+    ),
+  ];
 }
 
 export function negativeCollections(
   rules: readonly KiteCompletenessRule[]
 ): string[] {
-  return [...new Set(rules.map((rule) => rule.collection))].sort();
+  const checkedRules = assertDenseArray<unknown>(
+    rules,
+    'rules.completeness',
+    'Completeness rules must be an array.'
+  ).map(assertRule);
+  return [...new Set(checkedRules.map((rule) => rule.collection))].sort();
 }
