@@ -462,8 +462,12 @@ test('r6 Gemini M2: non-enumerable own fields are rejected on results, histories
 
 // ---- orderBy ---------------------------------------------------------------
 
-test("r6 Gemini M3: falsy orderBy ('', 0, false) is rejected by the history", () => {
-  for (const orderBy of ['', 0, false, 'x', []]) {
+test("r6 Gemini M3, r7: falsy orderBy ('', 0, false) is ignored by the history as by the query; a truthy malformed one is rejected", () => {
+  for (const orderBy of ['', 0, false]) {
+    const result = queryKnowledgeImageV5(image, planOf({ orderBy }));
+    assert.doesNotThrow(() => historyOf(result), JSON.stringify(orderBy));
+  }
+  for (const orderBy of ['x', []]) {
     const result = queryKnowledgeImageV5(image, planOf({ orderBy }));
     assert.throws(
       () => historyOf(result),
@@ -507,26 +511,36 @@ test('r6 M3: an accessor hidden by Object.prototype.value pollution is still rej
   }
 });
 
-test('r6 M4: Date and Map whose prototype was changed are rejected', () => {
-  for (const make of [
+test('r6 M4, r7: built-ins are rejected with their own prototype; with a replaced prototype only their own data properties are copied', () => {
+  const makers = [
     () => new Date(),
     () => new Map(),
     () => new Set(),
     () => /x/,
-  ]) {
+  ];
+  for (const make of makers) {
+    const p = planOf();
+    p.extra = make();
+    rejects(() => queryKnowledgeImageV5(image, p), 'own prototype');
+  }
+  // r7: portable JavaScript cannot tell these from records once their
+  // prototype is replaced without running their methods. They are copied as
+  // records of their own data properties, as main encodes them.
+  for (const make of makers.slice(0, 3)) {
     for (const proto of [null, Object.prototype]) {
       const exotic = make();
       Object.setPrototypeOf(exotic, proto);
-      const p = planOf();
-      p.extra = exotic;
-      rejects(
-        () => queryKnowledgeImageV5(image, p),
-        Object.prototype.toString.call(exotic) +
-          ' proto ' +
-          (proto === null ? 'null' : 'object')
-      );
+      const copy = snapshotPlanV1(planOf({ extra: exotic }), 'bad').extra;
+      assert.deepEqual(Object.keys(copy), []);
+      assert.equal(Object.getPrototypeOf(copy), null);
     }
   }
+  // A RegExp keeps its own non-enumerable lastIndex, so it is rejected.
+  const regexp = Object.setPrototypeOf(/x/, null);
+  rejects(
+    () => queryKnowledgeImageV5(image, planOf({ extra: regexp })),
+    'regexp'
+  );
   const typed = new Uint8Array(2);
   Object.setPrototypeOf(typed, Object.prototype);
   rejects(

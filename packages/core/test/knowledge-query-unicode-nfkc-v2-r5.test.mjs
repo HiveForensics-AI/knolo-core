@@ -315,9 +315,11 @@ test('r5 m4: depth is bounded and cycles are rejected', () => {
     () => queryKnowledgeImageV5(image, planOf(null, { extra: deep })),
     'deep'
   );
+  // r7: the canonical CBOR depth limit is applied where main applies it,
+  // when the plan is encoded, with main's message.
   assert.throws(
     () => queryKnowledgeImageV5(image, planOf(null, { extra: deep })),
-    /accessors are rejected/
+    /V5 CBOR nesting exceeds the limit\./
   );
   const cyclic = {};
   cyclic.self = cyclic;
@@ -555,7 +557,8 @@ test('r5 m2: a whitespace-only term never matches a recorded query', () => {
 });
 
 test('r5 M1: an array plan or an array result is rejected by the snapshot with its own message', () => {
-  const message = /must be a plain object whose own keys are data properties/;
+  const message =
+    /must be a plain object whose own keys are enumerable data properties/;
   for (const bad of [[], Object.assign([], planOf(null)), new Date()]) {
     assert.throws(() => queryKnowledgeImageV5(image, bad), message);
   }
@@ -565,14 +568,10 @@ test('r5 M1: an array plan or an array result is rejected by the snapshot with i
   );
 });
 
-test('r5 m1 (Gemini): a falsy, non-null joins value is rejected by the history', () => {
+test('r5 m1 (Gemini), r7: a falsy joins value is ignored by the history, as by the query and on main', () => {
   for (const joins of ['', 0, false]) {
     const result = queryKnowledgeImageV5(image, planOf(null, { joins }));
-    assert.throws(
-      () => historyOf(result),
-      /Malformed V5 query history joins\./,
-      JSON.stringify(joins)
-    );
+    assert.doesNotThrow(() => historyOf(result), JSON.stringify(joins));
   }
   const ok = queryKnowledgeImageV5(image, planOf(null, { joins: null }));
   assert.doesNotThrow(() => historyOf(ok));
