@@ -1,0 +1,3 @@
+Synthetic collection note for CASE-DEMO-001.
+Two demonstration text files were exported from a prepared fixture directory.
+No device, user account, disk image or real incident was acquired.

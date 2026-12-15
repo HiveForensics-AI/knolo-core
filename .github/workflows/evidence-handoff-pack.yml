@@ -1,0 +1,54 @@
+name: evidence handoff pack
+
+on:
+  push:
+    paths:
+      - 'examples/evidence-handoff-pack/**'
+      - '.github/workflows/evidence-handoff-pack.yml'
+      - 'packages/core/**'
+      - 'packages/box/**'
+      - 'packages/cli/**'
+      - 'packages/knolo-tools/**'
+      - 'packages/mcp/**'
+      - 'package.json'
+      - 'package-lock.json'
+  pull_request:
+    paths:
+      - 'examples/evidence-handoff-pack/**'
+      - '.github/workflows/evidence-handoff-pack.yml'
+      - 'packages/core/**'
+      - 'packages/box/**'
+      - 'packages/cli/**'
+      - 'packages/knolo-tools/**'
+      - 'packages/mcp/**'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Evidence handoff on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install pinned example dependencies
+        run: npm ci --workspace @knolo/core --workspace @knolo/box --workspace @knolo/cli --workspace @knolo/tools --workspace @knolo/mcp
+      - name: Build Box and MCP
+        run: |
+          npm run build --workspace @knolo/box
+          npm run build --workspace @knolo/mcp
+      - name: Verify handoff cases and the offline workflow
+        run: node --test examples/evidence-handoff-pack/assess.test.mjs examples/evidence-handoff-pack/smoke.test.mjs
+      - name: Check example formatting
+        run: npx --no-install prettier --check "examples/evidence-handoff-pack/*.mjs" "examples/evidence-handoff-pack/*.cjs" "examples/evidence-handoff-pack/*.md" "examples/evidence-handoff-pack/skills/*/SKILL.md" .github/workflows/evidence-handoff-pack.yml
