@@ -71,8 +71,83 @@ export function verifyKnowledgeAuthorizationResultV5(
   policy: KnowledgePolicyV1,
   result: KnowledgeAuthorizationResultV1,
 ): void {
-  const expected = evaluateKnowledgeQueryPolicyV5(input, queryResult, policy, result.principal, result.action);
-  if (JSON.stringify(expected) !== JSON.stringify(result)) throw new Error('V5 authorization result root mismatch.');
+  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+    throw new Error('V5 authorization result root mismatch.');
+  }
+  const record = result as unknown as Record<string, unknown>;
+  const principal = Object.prototype.hasOwnProperty.call(record, 'principal')
+    ? record.principal
+    : undefined;
+  const action = Object.prototype.hasOwnProperty.call(record, 'action')
+    ? record.action
+    : undefined;
+  const expected = evaluateKnowledgeQueryPolicyV5(
+    input,
+    queryResult,
+    policy,
+    principal as string,
+    action as KnowledgePolicyActionV1,
+  );
+  if (!sameAuthorizationResult(expected, record)) {
+    throw new Error('V5 authorization result root mismatch.');
+  }
+}
+
+const AUTHORIZATION_KEYS = [
+  'version',
+  'stateRoot',
+  'policyRoot',
+  'planRoot',
+  'principal',
+  'action',
+  'decision',
+  'allowedHits',
+  'deniedHits',
+  'authorizationRoot',
+] as const;
+
+function sameAuthorizationResult(
+  expected: KnowledgeAuthorizationResultV1,
+  actual: Record<string, unknown>,
+): boolean {
+  const keys = Object.keys(actual);
+  if (keys.length !== AUTHORIZATION_KEYS.length) return false;
+  for (const key of AUTHORIZATION_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(actual, key)) return false;
+  }
+  return (
+    actual.version === expected.version &&
+    actual.stateRoot === expected.stateRoot &&
+    actual.policyRoot === expected.policyRoot &&
+    actual.planRoot === expected.planRoot &&
+    actual.principal === expected.principal &&
+    actual.action === expected.action &&
+    actual.decision === expected.decision &&
+    actual.authorizationRoot === expected.authorizationRoot &&
+    sameHits(expected.allowedHits, actual.allowedHits) &&
+    sameHits(expected.deniedHits, actual.deniedHits)
+  );
+}
+
+function sameHits(expected: KnowledgeQueryHitV1[], actual: unknown): boolean {
+  if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+  for (let i = 0; i < expected.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(actual, i)) return false;
+    const item = actual[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const rec = item as Record<string, unknown>;
+    const itemKeys = Object.keys(rec);
+    if (
+      itemKeys.length !== 2 ||
+      !Object.prototype.hasOwnProperty.call(rec, 'objectId') ||
+      !Object.prototype.hasOwnProperty.call(rec, 'kind') ||
+      rec.objectId !== expected[i].objectId ||
+      rec.kind !== expected[i].kind
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function authorizeHit(hit: KnowledgeQueryHitV1, policy: KnowledgePolicyV1, principal: string, action: KnowledgePolicyActionV1): boolean {
