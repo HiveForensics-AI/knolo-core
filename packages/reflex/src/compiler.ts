@@ -47,21 +47,79 @@ export type ReflexBuildResult = {
   manifest: ReflexManifestV1;
 };
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
   if (
     !input ||
+    typeof input !== 'object' ||
+    Array.isArray(input) ||
+    !own(input, 'namespace') ||
     typeof input.namespace !== 'string' ||
     !input.namespace.trim()
   ) {
     throw new Error('Reflex build namespace is required.');
   }
-  if (!Array.isArray(input.atoms) || !Array.isArray(input.bundles)) {
+  if (
+    !own(input, 'atoms') ||
+    !Array.isArray(input.atoms) ||
+    !own(input, 'bundles') ||
+    !Array.isArray(input.bundles)
+  ) {
     throw new Error('Reflex build atoms and bundles are required.');
   }
+  if (
+    own(input, 'actor') &&
+    input.actor !== undefined &&
+    (typeof input.actor !== 'string' || !input.actor.trim())
+  ) {
+    throw new Error('Reflex build actor must be a non-empty string.');
+  }
+  for (let i = 0; i < input.atoms.length; i += 1) {
+    if (!own(input.atoms, i)) {
+      throw new Error('Reflex build atoms must not be sparse.');
+    }
+    validateReflexAtomV1(input.atoms[i]);
+  }
+  for (let i = 0; i < input.bundles.length; i += 1) {
+    if (!own(input.bundles, i)) {
+      throw new Error('Reflex build bundles must not be sparse.');
+    }
+  }
+  const rawSources = own(input, 'sources') ? input.sources : undefined;
+  if (rawSources !== undefined) {
+    if (!Array.isArray(rawSources)) {
+      throw new Error('Reflex build sources must be an array.');
+    }
+    for (let i = 0; i < rawSources.length; i += 1) {
+      if (!own(rawSources, i)) {
+        throw new Error('Reflex build sources must not be sparse.');
+      }
+      const source = rawSources[i];
+      if (
+        !source ||
+        typeof source !== 'object' ||
+        Array.isArray(source) ||
+        !(source.bytes instanceof Uint8Array)
+      ) {
+        throw new Error('Reflex build source bytes must be a Uint8Array.');
+      }
+      if (
+        own(source, 'meta') &&
+        source.meta !== undefined &&
+        (!source.meta ||
+          typeof source.meta !== 'object' ||
+          Array.isArray(source.meta))
+      ) {
+        throw new Error('Reflex build source meta must be an object.');
+      }
+    }
+  }
 
-  input.atoms.forEach(validateReflexAtomV1);
   const atoms = uniqueByKey(input.atoms, 'atom');
-  const sourceObjects = (input.sources ?? []).map((source) => ({
+  const sourceObjects = (rawSources ?? []).map((source) => ({
     kind: 'source' as const,
     bytes: new Uint8Array(source.bytes),
     meta: {
