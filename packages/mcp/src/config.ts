@@ -167,6 +167,15 @@ export const knoloMcpConfigSchema = z
 export type KnoloMcpConfig = z.infer<typeof knoloMcpConfigSchema>;
 
 export function parseKnoloMcpConfig(input: unknown): KnoloMcpConfig {
+  // zod reads each known key with an ordinary read, so it would also read an
+  // inherited textMatcher (from a polluted Object.prototype) or call an
+  // accessor. textMatcher is therefore taken only from an own data property
+  // of the input: an accessor is rejected before zod runs, and a textMatcher
+  // that the input does not own is removed from zod's output.
+  const ownsTextMatcher =
+    input !== null &&
+    typeof input === 'object' &&
+    ownConfigField(input, 'textMatcher') !== undefined;
   const parsed = knoloMcpConfigSchema.safeParse(input);
   if (!parsed.success) {
     const detail = parsed.error.issues
@@ -180,8 +189,35 @@ export function parseKnoloMcpConfig(input: unknown): KnoloMcpConfig {
       `Knolo MCP config is invalid: ${detail}`
     );
   }
-  assertTextMatcherSupported(parsed.data.textMatcher);
+  if (!ownsTextMatcher) delete parsed.data.textMatcher;
+  assertTextMatcherSupported(
+    ownConfigField(parsed.data, 'textMatcher') as KnoloMcpConfig['textMatcher']
+  );
   return parsed.data;
+}
+
+// Captured when the module loads.
+const reflectGetOwnPropertyDescriptorV1 = Reflect.getOwnPropertyDescriptor;
+const hasOwnPropertyV1 = Function.prototype.call.bind(
+  Object.prototype.hasOwnProperty
+) as (value: object, key: PropertyKey) => boolean;
+
+// An optional config field that knoloPluginConfig copies only when it is set,
+// read once from its own descriptor: undefined when it is missing (an
+// inherited value from a polluted Object.prototype is not a setting); an
+// accessor is rejected without being called.
+function ownConfigField(
+  config: object,
+  key: 'textMatcher' | 'grokHome'
+): unknown {
+  const descriptor = reflectGetOwnPropertyDescriptorV1(config, key);
+  if (descriptor === undefined) return undefined;
+  if (!hasOwnPropertyV1(descriptor, 'value'))
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `Knolo MCP config ${key} must be a data property, not an accessor.`
+    );
+  return descriptor.value;
 }
 
 export const KNOLO_MCP_TEXT_MATCHER_REQUIREMENT =
@@ -210,11 +246,18 @@ export function assertTextMatcherSupported(
 }
 
 export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
-  // Read once: the matcher that is checked is the matcher that is returned.
-  const textMatcher = config.textMatcher;
+  // Read once each, from own descriptors: the matcher that is checked is the
+  // matcher that is returned, and an inherited textMatcher or grokHome is not
+  // copied.
+  const textMatcher = ownConfigField(
+    config,
+    'textMatcher'
+  ) as KnoloMcpConfig['textMatcher'];
+  const grokHome = ownConfigField(config, 'grokHome') as
+    KnoloMcpConfig['grokHome'] | undefined;
   assertTextMatcherSupported(textMatcher);
   return {
-    ...(config.grokHome ? { grokHome: config.grokHome } : {}),
+    ...(grokHome ? { grokHome } : {}),
     mounts: config.mounts.map((mount) => ({
       id: mount.id,
       path: mount.path,

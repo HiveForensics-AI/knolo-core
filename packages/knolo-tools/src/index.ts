@@ -834,9 +834,9 @@ export class KnoloOpenClawService {
       mount.config.principal,
       'query'
     );
-    if (
-      JSON.stringify(authorization) !== JSON.stringify(receipt.authorization)
-    ) {
+    // JSON text without toJSON lookups: a polluted toJSON cannot make a
+    // different recorded authorization serialize like the expected one.
+    if (jsonTextOf(authorization) !== jsonTextOf(receipt.authorization)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt authorization mismatch.'
@@ -1439,8 +1439,22 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
       1024 * 1024 * 1024,
       'maxAuditBytes'
     ),
-    textMatcher: normalizeTextMatcher(config.textMatcher),
+    textMatcher: normalizeTextMatcher(ownTextMatcherField(config)),
   };
+}
+
+// config.textMatcher, read once from its own descriptor: undefined (legacy-v1)
+// when it is missing, even if a polluted Object.prototype has one; an accessor
+// is rejected without being called.
+function ownTextMatcherField(config: object): unknown {
+  const descriptor = reflectGetOwnPropertyDescriptorV1(config, 'textMatcher');
+  if (descriptor === undefined) return undefined;
+  if (!hasOwnPropertyV1(descriptor, 'value'))
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo textMatcher must be a data property, not an accessor.'
+    );
+  return descriptor.value;
 }
 
 function normalizeTextMatcher(value: unknown): KnoloTextMatcher {
@@ -1840,18 +1854,25 @@ function receiptQueryTextMatchesPlan(
   const terms = receipt.queryResult.plan.textQuery?.terms;
   if (typeof query !== 'string' || terms === undefined) return true;
   const unescaped = query.replace(/\\(["\\])/g, '$1');
-  const matches =
-    matcher === 'unicode-nfkc-v2' ? queryTextHasTermV2 : queryTextHasTermLegacy;
+  const v2 = matcher === 'unicode-nfkc-v2';
+  // The recorded query and its unescaped form are folded once each, before
+  // the loop; each term is folded once inside it.
+  const fold = v2 ? foldTextV2 : foldTextLegacy;
+  const foldedQuery = fold(query);
+  const foldedUnescaped = fold(unescaped);
   // An indexed loop over the replayed terms: no array iterator or method.
   for (let index = 0; index < terms.length; index++) {
     const text = terms[index].text;
-    if (!matches(query, text) && !matches(unescaped, text)) return false;
+    const found = v2
+      ? queryTextHasTermV2(query, unescaped, foldedQuery, foldedUnescaped, text)
+      : foldedQuery.includes(text) || foldedUnescaped.includes(text);
+    if (!found) return false;
   }
   return true;
 }
 
-function queryTextHasTermLegacy(text: string, term: string): boolean {
-  return text.toLowerCase().replace(/\s+/gu, ' ').includes(term);
+function foldTextLegacy(text: string): string {
+  return text.toLowerCase().replace(/\s+/gu, ' ');
 }
 
 // Same rule as verifyKnoloReceiptBundleV1 in @knolo/core: the fold of the term
@@ -1860,18 +1881,26 @@ function queryTextHasTermLegacy(text: string, term: string): boolean {
 // It is a necessary consistency check on substrings, not a proof that the
 // plan was derived from the query: it does not check whole words, the mode,
 // the phrase flags or the set of terms.
-function queryTextHasTermV2(text: string, term: string): boolean {
+function queryTextHasTermV2(
+  query: string,
+  unescaped: string,
+  foldedQuery: string,
+  foldedUnescaped: string,
+  term: string
+): boolean {
   const folded = foldTextV2(term);
   // A term that folds to nothing matches nothing, so it never comes from a
   // query word.
   if (folded === '') return false;
+  if (foldedQuery.includes(folded) || foldedUnescaped.includes(folded))
+    return true;
+  // The plan may hold the word as the caller wrote it, because folding the
+  // folded word again would change it (more than 30 combining marks in a
+  // row). The recorded query is already folded. Only then is the folded form
+  // of the term compared with the recorded text as it is.
   return (
-    foldTextV2(text).includes(folded) ||
-    // The plan may hold the word as the caller wrote it, because folding the
-    // folded word again would change it (more than 30 combining marks in a
-    // row). The recorded query is already folded. Only then is the folded
-    // form of the term compared with the recorded text as it is.
-    (foldTextV2(folded) !== folded && text.includes(folded))
+    foldTextV2(folded) !== folded &&
+    (query.includes(folded) || unescaped.includes(folded))
   );
 }
 
@@ -2309,6 +2338,59 @@ function ownRecordField(value: unknown, key: string): unknown {
   return descriptor !== undefined && hasOwnPropertyV1(descriptor, 'value')
     ? descriptor.value
     : undefined;
+}
+
+const reflectOwnKeysV1 = Reflect.ownKeys;
+const jsonStringifyV1 = JSON.stringify;
+
+// The JSON text JSON.stringify gives for JSON-shaped data (records, arrays,
+// JSON primitives), read only through own data descriptors and without any
+// toJSON lookup, so a polluted Object.prototype.toJSON or
+// Array.prototype.toJSON cannot make two values serialize alike. Same
+// function as jsonTextV1 in @knolo/core (internal there). An accessor is
+// rejected without being called.
+function jsonTextOf(value: unknown): string | undefined {
+  if (value === null) return 'null';
+  const type = typeof value;
+  if (type === 'string' || type === 'number')
+    return jsonStringifyV1(value) as string;
+  if (type === 'boolean') return value ? 'true' : 'false';
+  if (type === 'bigint')
+    throw new TypeError('Do not know how to serialize a BigInt');
+  if (type !== 'object') return undefined;
+  const source = value as object;
+  const own = (key: string): unknown => {
+    const descriptor = reflectGetOwnPropertyDescriptorV1(source, key);
+    if (descriptor === undefined) return undefined;
+    if (!hasOwnPropertyV1(descriptor, 'value'))
+      throw new TypeError('JSON input must not hold an accessor.');
+    return descriptor.value;
+  };
+  if (arrayIsArrayV1(source)) {
+    const length = own('length') as number;
+    let text = '[';
+    for (let index = 0; index < length; index++) {
+      const item = jsonTextOf(own(`${index}`));
+      text += (index > 0 ? ',' : '') + (item === undefined ? 'null' : item);
+    }
+    return text + ']';
+  }
+  const keys = reflectOwnKeysV1(source);
+  let text = '{';
+  let first = true;
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index];
+    if (typeof key !== 'string') continue;
+    const descriptor = reflectGetOwnPropertyDescriptorV1(source, key);
+    if (descriptor === undefined || descriptor.enumerable !== true) continue;
+    if (!hasOwnPropertyV1(descriptor, 'value'))
+      throw new TypeError('JSON input must not hold an accessor.');
+    const item = jsonTextOf(descriptor.value);
+    if (item === undefined) continue;
+    text += (first ? '' : ',') + (jsonStringifyV1(key) as string) + ':' + item;
+    first = false;
+  }
+  return text + '}';
 }
 
 // A UTF-16 code unit in D800-DFFF that is not part of a surrogate pair.
