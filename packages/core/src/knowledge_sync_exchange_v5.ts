@@ -62,9 +62,10 @@ export class KnowledgeSyncReplayCacheV1 {
   has(requestId: Digest, now: number): boolean {
     validateNow(now);
     validateDigest(requestId);
-    const next = this.entriesAt(now);
-    if (next.size !== this.entries.size) this.commit(next);
-    return next.has(requestId);
+    // Membership reads remain usable through detached cache handles. Expired
+    // entries are reclaimed by the next admission, before capacity is checked.
+    const expiresAt = this.entries.get(requestId);
+    return expiresAt !== undefined && expiresAt > now;
   }
 
   /** Record a request only after its authenticated exchange has succeeded. */

@@ -14,6 +14,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { KnowledgeSyncReplayCacheV1 } from '../dist/index.js';
 import {
   kinds,
   mutate,
@@ -204,4 +205,59 @@ test('V5 keyring rechecks ownership after asynchronous signature verification', 
   finish(true);
   await assert.rejects(pending, /ownership was lost/i);
   assert.deepEqual(readFileSync(f.file), before);
+});
+
+test('V5 replay membership reads check expiry without committing state', () => {
+  const changes = [];
+  const cache = new KnowledgeSyncReplayCacheV1({
+    maxEntries: 1,
+    onChange: (state) => changes.push(state),
+  });
+  const first = `sha256-${'1'.repeat(64)}`;
+  const next = `sha256-${'2'.repeat(64)}`;
+  cache.acceptVerifiedRequest({ requestId: first, expiresAt: 10 }, 0);
+  const before = cache.snapshot();
+  assert.equal(cache.has(first, 9), true);
+  assert.equal(cache.has(first, 10), false);
+  assert.deepEqual(cache.snapshot(), before);
+  assert.equal(changes.length, 1);
+  cache.acceptVerifiedRequest({ requestId: next, expiresAt: 20 }, 10);
+  assert.equal(cache.size, 1);
+  assert.equal(cache.has(next, 10), true);
+  assert.deepEqual(cache.snapshot().entries, [
+    { requestId: next, expiresAt: 20 },
+  ]);
+  assert.equal(changes.length, 2);
+});
+
+test('V5 detached replay cache keeps membership reads local and rejects mutations', (t) => {
+  const f = fixture(t);
+  const store = f.open('replay', { lease: { ttlMs: 100, now: () => 0 } });
+  const cache = store.replayCache;
+  const expired = `sha256-${'1'.repeat(64)}`;
+  const live = `sha256-${'2'.repeat(64)}`;
+  const next = `sha256-${'3'.repeat(64)}`;
+  cache.acceptVerifiedRequest({ requestId: expired, expiresAt: 10 }, 0);
+  cache.acceptVerifiedRequest({ requestId: live, expiresAt: 100 }, 0);
+  const detached = cache.snapshot();
+  store.close();
+  const successor = f.open('replay', { lease: { ttlMs: 100, now: () => 10 } });
+  successor.replayCache.acceptVerifiedRequest(
+    { requestId: next, expiresAt: 100 },
+    10
+  );
+  const committed = readFileSync(f.file);
+  assert.equal(cache.has(expired, 10), false);
+  assert.equal(cache.has(live, 10), true);
+  assert.equal(cache.has(next, 10), false);
+  assert.deepEqual(cache.snapshot(), detached);
+  assert.throws(
+    () => cache.acceptVerifiedRequest({ requestId: next, expiresAt: 100 }, 10),
+    /closed/i
+  );
+  assert.throws(() => cache.clear(), /closed/i);
+  assert.deepEqual(readFileSync(f.file), committed);
+  successor.close();
+  const reopened = f.open('replay');
+  assert.equal(reopened.replayCache.has(next, 10), true);
 });

@@ -43,6 +43,12 @@ immediately before publishing staged state. See the
 [coordination guide](../docs/V5_COORDINATION.md) for the required host quiescence
 and clock assumptions. Omitting the lease retains the exclusive PID lock.
 
+Replay membership reads are side-effect free: `has(requestId, now)` checks the
+recorded deadline without changing state or invoking persistence. Expired entries
+remain visible in snapshots and size until an admission prunes them, before
+capacity is checked. A retained cache can therefore answer membership reads
+after its durable store closes while its mutation callbacks reject writes.
+
 ## Scope boundary
 
 This KIP does not implement sockets, peer discovery, partial segment transfer,

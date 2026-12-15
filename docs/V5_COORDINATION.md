@@ -93,6 +93,10 @@ successor's lease. Keyring rotation checks ownership after asynchronous
 signature verification; replay-cache persistence retains the ownership guard
 even when a caller keeps the cache handle after closing its store. Read-only
 operations on that detached cache still inspect only its in-memory snapshot.
+`has(requestId, now)` checks expiry without pruning or persisting. Its snapshot
+and size can therefore include expired entries until a subsequent admission
+prunes them. Admissions prune before checking capacity; a detached cache still
+rejects admissions and explicit clearing.
 
 These checks use the existing local lease contract. Checking the lease and
 renaming the data are separate filesystem operations. Recovery therefore
