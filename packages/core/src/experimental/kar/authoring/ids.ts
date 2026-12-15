@@ -24,6 +24,13 @@ function assertString(value: unknown, label: string): string {
   return value;
 }
 
+function assertNonEmptyString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.length === 0) {
+    throw new TypeError(`${label} must be a non-empty string.`);
+  }
+  return value;
+}
+
 function assertNullableString(value: unknown, label: string): string | null {
   if (value !== null && typeof value !== 'string') {
     throw new TypeError(`${label} must be a string or null.`);
@@ -31,8 +38,12 @@ function assertNullableString(value: unknown, label: string): string | null {
   return value;
 }
 
+function compareUtf16(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function cegNodeId(name: string): string {
-  return digest({ domain: CEG_NODE_DOMAIN, name: assertString(name, 'name') });
+  return digest({ domain: CEG_NODE_DOMAIN, name: assertNonEmptyString(name, 'name') });
 }
 
 export function cegRelationId(from: string, relation: string, to: string): string {
@@ -58,25 +69,32 @@ export function cegBindingId(parts: {
     throw new TypeError('CEG binding id parts must be an object.');
   }
   const record = parts as unknown as Record<string, unknown>;
-  const nodeId = assertString(ownField(record, 'nodeId'), 'nodeId');
-  const evidenceId = assertString(ownField(record, 'evidenceId'), 'evidenceId');
+  const nodeId = assertNonEmptyString(ownField(record, 'nodeId'), 'nodeId');
+  const evidenceId = assertNonEmptyString(ownField(record, 'evidenceId'), 'evidenceId');
   const rawReqs = ownField(record, 'requirements');
   if (!Array.isArray(rawReqs)) {
     throw new TypeError('requirements must be an array.');
   }
   const requirements: string[] = [];
+  const seen = new Set<string>();
   for (let i = 0; i < rawReqs.length; i += 1) {
     if (!hasOwn(rawReqs, i)) {
       throw new TypeError(`requirements[${i}] must not be a sparse hole.`);
     }
-    requirements.push(assertString(rawReqs[i], `requirements[${i}]`));
+    const req = assertNonEmptyString(rawReqs[i], `requirements[${i}]`);
+    if (seen.has(req)) {
+      throw new TypeError(`Duplicate requirement "${req}" in CEG binding id.`);
+    }
+    seen.add(req);
+    requirements.push(req);
   }
+  requirements.sort(compareUtf16);
   const authority = ownField(record, 'authority');
   if (
     authority !== null &&
-    (typeof authority !== 'number' || !Number.isFinite(authority) || Object.is(authority, -0))
+    (typeof authority !== 'number' || !Number.isSafeInteger(authority) || Object.is(authority, -0))
   ) {
-    throw new TypeError('authority must be a finite number (not -0) or null.');
+    throw new TypeError('authority must be a safe integer (not -0) or null.');
   }
   const unauthorized = ownField(record, 'unauthorized');
   if (unauthorized !== null && unauthorized !== true) {
