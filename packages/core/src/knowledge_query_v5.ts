@@ -106,7 +106,7 @@ export function parseKnowledgeQueryV5(
   const tokens = lex(expression);
   let cursor = 0;
   expectWord(tokens, cursor++, 'FROM');
-  const kindToken = tokens[cursor++];
+  const kindToken = tokenAtV1(tokens, cursor++);
   if (!kindToken || kindToken.type !== 'word')
     throw new Error('V5 EQL FROM requires an object kind or *.');
   const kind =
@@ -116,9 +116,9 @@ export function parseKnowledgeQueryV5(
 
   const filters: KnowledgeQueryFilterV1[] = [];
   const joins: KnowledgeQueryJoinV1[] = [];
-  while (isWord(tokens[cursor], 'JOIN')) {
+  while (isWord(tokenAtV1(tokens, cursor), 'JOIN')) {
     cursor++;
-    const joinKindToken = tokens[cursor++];
+    const joinKindToken = tokenAtV1(tokens, cursor++);
     if (!joinKindToken || joinKindToken.type !== 'word')
       throw new Error('V5 EQL JOIN requires an object kind or *.');
     const joinKind =
@@ -127,10 +127,10 @@ export function parseKnowledgeQueryV5(
         : normalizeQueryText(joinKindToken.value);
     if (joinKind !== null && !joinKind)
       throw new Error('V5 EQL JOIN object kind cannot be empty.');
-    if (!isWord(tokens[cursor], 'ON'))
+    if (!isWord(tokenAtV1(tokens, cursor), 'ON'))
       throw new Error('V5 EQL JOIN requires ON.');
     cursor++;
-    const leftField = tokens[cursor++];
+    const leftField = tokenAtV1(tokens, cursor++);
     if (
       !leftField ||
       leftField.type !== 'word' ||
@@ -139,10 +139,10 @@ export function parseKnowledgeQueryV5(
       throw new Error(
         `Unsupported V5 EQL join field: ${leftField?.value ?? ''}.`
       );
-    const operator = tokens[cursor++];
+    const operator = tokenAtV1(tokens, cursor++);
     if (!operator || operator.type !== 'equals')
       throw new Error('V5 EQL JOIN currently supports only equality (=).');
-    const rightField = tokens[cursor++];
+    const rightField = tokenAtV1(tokens, cursor++);
     if (
       !rightField ||
       rightField.type !== 'word' ||
@@ -151,7 +151,7 @@ export function parseKnowledgeQueryV5(
       throw new Error(
         `Unsupported V5 EQL join field: ${rightField?.value ?? ''}.`
       );
-    joins.push({
+    appendV1(joins, {
       kind: joinKind,
       leftField: normalizeField(leftField.value),
       rightField: normalizeField(rightField.value),
@@ -159,21 +159,21 @@ export function parseKnowledgeQueryV5(
     if (joins.length > 4)
       throw new Error('V5 EQL JOIN is limited to 4 clauses.');
   }
-  if (isWord(tokens[cursor], 'WHERE')) {
+  if (isWord(tokenAtV1(tokens, cursor), 'WHERE')) {
     cursor++;
     while (true) {
-      const field = tokens[cursor++];
+      const field = tokenAtV1(tokens, cursor++);
       if (!field || field.type !== 'word' || !isSupportedField(field.value))
         throw new Error(`Unsupported V5 EQL field: ${field?.value ?? ''}.`);
-      const operator = tokens[cursor++];
+      const operator = tokenAtV1(tokens, cursor++);
       if (!operator || operator.type !== 'equals')
         throw new Error('V5 EQL WHERE currently supports only equality (=).');
-      filters.push({
+      appendV1(filters, {
         field: normalizeField(field.value),
         op: '=',
-        value: parseLiteral(tokens[cursor++]),
+        value: parseLiteral(tokenAtV1(tokens, cursor++)),
       });
-      if (isWord(tokens[cursor], 'AND')) {
+      if (isWord(tokenAtV1(tokens, cursor), 'AND')) {
         cursor++;
         continue;
       }
@@ -182,9 +182,9 @@ export function parseKnowledgeQueryV5(
   }
 
   let search: string | null = null;
-  if (isWord(tokens[cursor], 'SEARCH')) {
+  if (isWord(tokenAtV1(tokens, cursor), 'SEARCH')) {
     cursor++;
-    const token = tokens[cursor++];
+    const token = tokenAtV1(tokens, cursor++);
     if (!token || token.type !== 'string')
       throw new Error('V5 EQL SEARCH requires a quoted string.');
     search = normalizeQueryText(token.value);
@@ -192,26 +192,29 @@ export function parseKnowledgeQueryV5(
   }
 
   let orderBy: KnowledgeQueryOrderV1 | undefined;
-  if (isWord(tokens[cursor], 'ORDER')) {
+  if (isWord(tokenAtV1(tokens, cursor), 'ORDER')) {
     cursor++;
-    if (!isWord(tokens[cursor], 'BY'))
+    if (!isWord(tokenAtV1(tokens, cursor), 'BY'))
       throw new Error('V5 EQL ORDER requires BY.');
     cursor++;
-    const field = tokens[cursor++];
+    const field = tokenAtV1(tokens, cursor++);
     if (!field || field.type !== 'word' || !isSupportedField(field.value))
       throw new Error(`Unsupported V5 EQL order field: ${field?.value ?? ''}.`);
     let direction: KnowledgeQueryOrderV1['direction'] = 'asc';
-    if (isWord(tokens[cursor], 'ASC') || isWord(tokens[cursor], 'DESC'))
-      direction = tokens[
-        cursor++
-      ].value.toLowerCase() as KnowledgeQueryOrderV1['direction'];
+    if (
+      isWord(tokenAtV1(tokens, cursor), 'ASC') ||
+      isWord(tokenAtV1(tokens, cursor), 'DESC')
+    )
+      direction = (
+        tokenAtV1(tokens, cursor++) as Token
+      ).value.toLowerCase() as KnowledgeQueryOrderV1['direction'];
     orderBy = { field: normalizeField(field.value), direction };
   }
 
   let limit = DEFAULT_LIMIT;
-  if (isWord(tokens[cursor], 'LIMIT')) {
+  if (isWord(tokenAtV1(tokens, cursor), 'LIMIT')) {
     cursor++;
-    const token = tokens[cursor++];
+    const token = tokenAtV1(tokens, cursor++);
     if (!token || token.type !== 'word' || !/^\d+$/.test(token.value))
       throw new Error('V5 EQL LIMIT requires a positive integer.');
     limit = Number(token.value);
@@ -219,7 +222,9 @@ export function parseKnowledgeQueryV5(
       throw new Error(`V5 EQL LIMIT must be between 1 and ${MAX_LIMIT}.`);
   }
   if (cursor !== tokens.length)
-    throw new Error(`Unexpected V5 EQL token: ${tokens[cursor]?.value ?? ''}.`);
+    throw new Error(
+      `Unexpected V5 EQL token: ${tokenAtV1(tokens, cursor)?.value ?? ''}.`
+    );
 
   filters.sort(
     (left, right) =>
@@ -274,6 +279,8 @@ export function queryKnowledgeImageV5(
     'query-plan',
     canonicalCbor(plan as unknown as CborValue)
   );
+  // A falsy joins is ignored, as on main (checked above: otherwise an array).
+  const joins: KnowledgeQueryJoinV1[] = plan.joins ? plan.joins : [];
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
   // Terms are folded once per query.
   const textQuery = plan.textQuery
@@ -284,7 +291,7 @@ export function queryKnowledgeImageV5(
     .filter((object) => matchesPlan(object, plan, textQuery))
     .map((object) => ({
       object,
-      joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
+      joinedObjectIds: resolveJoins(image.objects, object, joins),
       score:
         rankByRelevance && textQuery
           ? relevanceScore(object, textQuery)
@@ -303,13 +310,17 @@ export function queryKnowledgeImageV5(
         : { objectId: object.id, kind: object.kind }
     );
   const hits = matched;
+  // Built as one literal (no assignment), so no inherited setter runs.
   const resultBody: Record<string, CborValue> = {
     stateRoot: image.stateRoot,
     planRoot,
     objectIds: hits.map((hit) => hit.objectId),
+    ...(joins.length
+      ? {
+          joinedObjectIds: hits.map((hit) => hit.joinedObjectIds ?? []),
+        }
+      : {}),
   };
-  if (plan.joins?.length)
-    resultBody.joinedObjectIds = hits.map((hit) => hit.joinedObjectIds ?? []);
   const resultRoot = digestDomain(
     'query-result',
     canonicalCbor({
@@ -346,22 +357,24 @@ export function verifyKnowledgeQueryResultV5(
     snapshot.stateRoot !== image.stateRoot
   )
     throw new Error('V5 query result state root mismatch.');
-  const expected = queryKnowledgeImageV5(image, snapshot.plan);
-  // Undefined values are omitted, matching a missing field. Every other
-  // enumerable field stays in the canonical bytes, so an extra field fails.
-  const normalizeHits = (hits: readonly object[]): CborValue[] =>
-    hits.map((hit) => {
-      const normalized: { [key: string]: CborValue } = {};
-      for (const [key, value] of Object.entries(hit)) {
-        if (value !== undefined) normalized[key] = value as CborValue;
-      }
-      return normalized;
-    });
-  const expectedHits = canonicalCbor(normalizeHits(expected.hits));
-  const actualHits = canonicalCbor(normalizeHits(snapshot.hits));
-  const hitsMatch =
-    expectedHits.length === actualHits.length &&
-    expectedHits.every((byte, index) => byte === actualHits[index]);
+  // A result holds the plan object that ran, never an EQL string: a plan
+  // that is not a record is rejected before it is replayed, so no field is
+  // read from String.prototype or another prototype.
+  const plan: unknown = snapshot.plan;
+  if (!isRecordValueV1(plan)) throw new Error(QUERY_PLAN_MALFORMED_V1);
+  const expected = queryKnowledgeImageV5(image, plan as KnowledgeQueryPlanV1);
+  // hits must be an array of records before a hit field is read.
+  const hits: unknown = snapshot.hits;
+  let hitsMatch = arrayIsArray(hits);
+  for (let index = 0; hitsMatch && index < (hits as unknown[]).length; index++)
+    if (!isRecordValueV1((hits as unknown[])[index])) hitsMatch = false;
+  if (hitsMatch) {
+    const expectedHits = canonicalCbor(normalizeHitsV1(expected.hits));
+    const actualHits = canonicalCbor(normalizeHitsV1(hits as object[]));
+    hitsMatch =
+      expectedHits.length === actualHits.length &&
+      expectedHits.every((byte, index) => byte === actualHits[index]);
+  }
   if (
     expected.planRoot !== snapshot.planRoot ||
     expected.resultRoot !== snapshot.resultRoot ||
@@ -371,31 +384,66 @@ export function verifyKnowledgeQueryResultV5(
   }
 }
 
+// Undefined values are omitted, matching a missing field. Every other own
+// field stays in the canonical bytes, so an extra field fails. The copies are
+// null-prototype records written with defineProperty and arrays written by
+// index the same way, so no inherited setter can drop a field.
+function normalizeHitsV1(hits: readonly object[]): CborValue[] {
+  const out: CborValue[] = [];
+  for (let index = 0; index < hits.length; index++) {
+    const hit = hits[index];
+    const normalized = objectCreate(null) as { [key: string]: CborValue };
+    const keys = reflectOwnKeys(hit);
+    for (let at = 0; at < keys.length; at++) {
+      const key = keys[at];
+      if (typeof key !== 'string') continue;
+      const value = dataValueV1(reflectGetOwnPropertyDescriptor(hit, key));
+      if (value !== undefined) defineDataV1(normalized, key, value, true);
+    }
+    defineDataV1(out, `${index}`, normalized, true);
+  }
+  return out;
+}
+
 type Token = { type: 'word' | 'string' | 'equals'; value: string };
+
+// The parser reads its token list and the EQL string only inside their
+// length, and appends with defineProperty: a polluted index on
+// Array.prototype or String.prototype is never read, and an inherited setter
+// never runs.
+function tokenAtV1(tokens: readonly Token[], index: number): Token | undefined {
+  return index < tokens.length ? tokens[index] : undefined;
+}
+function charAtV1(text: string, index: number): string | undefined {
+  return index < text.length ? text[index] : undefined;
+}
+function appendV1<T>(list: T[], value: T): void {
+  defineDataV1(list, `${list.length}`, value, true);
+}
 
 function lex(expression: string): Token[] {
   const tokens: Token[] = [];
   let cursor = 0;
   while (cursor < expression.length) {
-    while (/\s/u.test(expression[cursor] ?? '')) cursor++;
+    while (/\s/u.test(charAtV1(expression, cursor) ?? '')) cursor++;
     if (cursor >= expression.length) break;
-    if (expression[cursor] === '=') {
-      tokens.push({ type: 'equals', value: '=' });
+    if (charAtV1(expression, cursor) === '=') {
+      appendV1(tokens, { type: 'equals', value: '=' });
       cursor++;
       continue;
     }
-    if (expression[cursor] === '"') {
+    if (charAtV1(expression, cursor) === '"') {
       cursor++;
       let value = '';
       let closed = false;
       while (cursor < expression.length) {
-        const char = expression[cursor++];
+        const char = charAtV1(expression, cursor++);
         if (char === '"') {
           closed = true;
           break;
         }
         if (char === '\\') {
-          const escaped = expression[cursor++];
+          const escaped = charAtV1(expression, cursor++);
           if (escaped !== '"' && escaped !== '\\')
             throw new Error(
               'V5 EQL only supports escaped quotes and backslashes.'
@@ -406,26 +454,26 @@ function lex(expression: string): Token[] {
         }
       }
       if (!closed) throw new Error('Unterminated V5 EQL string literal.');
-      tokens.push({ type: 'string', value });
+      appendV1(tokens, { type: 'string', value });
       continue;
     }
     const start = cursor;
     while (
       cursor < expression.length &&
-      !/\s/u.test(expression[cursor] ?? '') &&
-      expression[cursor] !== '='
+      !/\s/u.test(charAtV1(expression, cursor) ?? '') &&
+      charAtV1(expression, cursor) !== '='
     )
       cursor++;
     const value = expression.slice(start, cursor);
     if (!/^[A-Za-z0-9_.*-]+$/u.test(value))
       throw new Error(`Invalid V5 EQL token: ${value}.`);
-    tokens.push({ type: 'word', value });
+    appendV1(tokens, { type: 'word', value });
   }
   return tokens;
 }
 
 function expectWord(tokens: Token[], index: number, expected: string): void {
-  if (!isWord(tokens[index], expected))
+  if (!isWord(tokenAtV1(tokens, index), expected))
     throw new Error(`V5 EQL query must start with ${expected}.`);
 }
 function isWord(token: Token | undefined, expected: string): boolean {
@@ -501,27 +549,42 @@ function compareUtf8Text(left: string, right: string): number {
 // - Errors raised by the snapshot are recognised by identity (a
 //   module-private WeakMap); anything else thrown while inspecting (a Proxy
 //   trap, for example) becomes the malformed error without being read.
+// - An object is inspected once, on the first path that reaches it (own keys
+//   in order). When it is reached under a "plan" key of a result or entry and
+//   also elsewhere, the error message for a fault inside it is the message of
+//   that first path, so it can depend on key order; whether the input is
+//   accepted does not.
 // What it does not claim:
 // - Portable JavaScript has no side-effect-free way to tell every object with
 //   internal slots from a plain record once its prototype has been replaced
 //   by Object.prototype or null (an ArrayBuffer, a Map, a Promise...). Such an
 //   object is read like a record: only its own data properties are copied,
 //   its internal slots are never read and none of its methods runs.
-// - Proxies are not detected. For a Proxy, the getPrototypeOf, ownKeys and
-//   getOwnPropertyDescriptor traps run (getPrototypeOf and ownKeys once per
-//   object, getOwnPropertyDescriptor at most once per key); no get, has, set
-//   or defineProperty trap runs. The engine itself reads what a trap returns
-//   (the fields of a returned descriptor object, the length and indices of a
-//   returned key list) with ordinary property reads, so a trap can make it
-//   run more caller code; the snapshot cannot prevent that. A Proxy whose
-//   target is a typed array or DataView is not recognised as a view
-//   (ArrayBuffer.isView does not look through a Proxy): it is checked by the
-//   prototype its trap reports and, if that is accepted, copied as a record
-//   of its own data properties.
+// - Proxies are not detected. What is bounded is the snapshot's own calls:
+//   Reflect.getPrototypeOf and Reflect.ownKeys at most once per inspected
+//   object, Reflect.getOwnPropertyDescriptor at most once per inspected key
+//   (an object reached twice is inspected once), and no [[Get]], [[Set]],
+//   [[HasProperty]], [[DefineOwnProperty]] or [[Delete]] on a caller object.
+//   The number of traps the engine runs for those calls is not bounded: the
+//   engine looks each trap up on the handler with an ordinary read (which
+//   can hit a getter on the handler or on Object.prototype), forwards to the
+//   target when a trap is missing (a Proxy target runs its own traps),
+//   inspects the target again to check trap invariants, and reads what a trap
+//   returns (the fields of a descriptor object, the length and indices of a
+//   key list) with ordinary reads. So for a Proxy, more caller code can run
+//   and inherited fields can be read by the engine; the snapshot cannot
+//   prevent that. A Proxy whose target is a typed array or DataView is not
+//   recognised as a view (ArrayBuffer.isView does not look through a Proxy):
+//   it is checked by the prototype its trap reports and, if that is accepted,
+//   copied as a record of its own data properties.
 // - Resource limits: at most SNAPSHOT_MAX_VISITS_V1 object references and
-//   SNAPSHOT_MAX_DEPTH_V1 nested objects. The canonical CBOR depth limit is
-//   not applied here: it stays where main applies it, when a value is
-//   encoded, so every envelope keeps the depth budget it has on main.
+//   SNAPSHOT_MAX_DEPTH_V1 nested objects on any path. The traversal is
+//   recursive (two to three frames per level), so an input within the limit
+//   can still fail with the malformed error where the JavaScript call stack
+//   is smaller. The canonical CBOR depth limit is not applied here: it stays
+//   where main applies it, when a value is encoded. The snapshot walks every
+//   field of an envelope, including fields that are never encoded, so such a
+//   field deeper than SNAPSHOT_MAX_DEPTH_V1 is rejected here.
 export function snapshotPlanV1(
   plan: KnowledgeQueryPlanV1,
   malformed: string
@@ -591,8 +654,9 @@ function isDataDescriptorV1(
 }
 
 // Define an own data property without consulting inherited setters, getters
-// or "enumerable" on Object.prototype.
-function defineDataV1(
+// or "enumerable" on Object.prototype. Internal: not exported from the package
+// index.
+export function defineDataV1(
   target: object,
   key: string,
   value: unknown,
@@ -604,6 +668,101 @@ function defineDataV1(
   descriptor.writable = true;
   descriptor.configurable = true;
   objectDefineProperty(target, key, descriptor);
+}
+
+const jsonStringifyV1 = JSON.stringify;
+
+/**
+ * The JSON text JSON.stringify gives for data made of records, arrays and
+ * JSON primitives, read only through own data descriptors with intrinsics
+ * captured at load. Unlike JSON.stringify, it never looks up toJSON (on
+ * Object.prototype, Array.prototype or BigInt.prototype), so a polluted
+ * prototype cannot make two different values serialize alike. With sortKeys,
+ * record keys are sorted by UTF-16 code units, as Array.prototype.sort does
+ * for strings. An accessor is rejected without being called. Internal: not
+ * exported from the package index.
+ */
+export function jsonTextV1(
+  value: unknown,
+  sortKeys = false
+): string | undefined {
+  if (value === null) return 'null';
+  const type = typeof value;
+  if (type === 'string' || type === 'number')
+    return jsonStringifyV1(value) as string;
+  if (type === 'boolean') return value ? 'true' : 'false';
+  if (type === 'bigint')
+    throw new TypeError('Do not know how to serialize a BigInt');
+  if (type !== 'object') return undefined;
+  const source = value as object;
+  if (arrayIsArray(source)) {
+    const length = dataValueV1(
+      reflectGetOwnPropertyDescriptor(source, 'length')
+    ) as number;
+    let text = '[';
+    for (let index = 0; index < length; index++) {
+      const item = jsonTextV1(ownDataV1(source, `${index}`), sortKeys);
+      text += (index > 0 ? ',' : '') + (item === undefined ? 'null' : item);
+    }
+    return text + ']';
+  }
+  // Each enumerable own string key with its value, from one descriptor read
+  // per key; with sortKeys, kept in UTF-16 code unit order (the default sort
+  // of strings) by insertion.
+  const keys: string[] = [];
+  const values: unknown[] = [];
+  const ownKeys = reflectOwnKeys(source);
+  for (let index = 0; index < ownKeys.length; index++) {
+    const key = ownKeys[index];
+    if (typeof key !== 'string') continue;
+    const descriptor = reflectGetOwnPropertyDescriptor(source, key);
+    if (descriptor === undefined || descriptor.enumerable !== true) continue;
+    if (!isDataDescriptorV1(descriptor))
+      throw new TypeError('JSON input must not hold an accessor.');
+    let at = keys.length;
+    if (sortKeys) while (at > 0 && keys[at - 1] > key) at--;
+    for (let move = keys.length; move > at; move--) {
+      defineDataV1(keys, `${move}`, keys[move - 1], true);
+      defineDataV1(values, `${move}`, values[move - 1], true);
+    }
+    defineDataV1(keys, `${at}`, key, true);
+    defineDataV1(values, `${at}`, descriptor.value, true);
+  }
+  let order = keys;
+  if (sortKeys) {
+    // JSON.stringify of the sorted copy lists the keys in the copy's own-key
+    // order, which puts integer-like keys first, in numeric order. A
+    // null-prototype object built in sorted order gives that same order.
+    const sorted = objectCreate(null) as Record<string, unknown>;
+    for (let index = 0; index < keys.length; index++)
+      defineDataV1(sorted, keys[index], values[index], true);
+    order = reflectOwnKeys(sorted) as string[];
+    for (let index = 0; index < order.length; index++)
+      defineDataV1(values, `${index}`, sorted[order[index]], true);
+  }
+  let text = '{';
+  let first = true;
+  for (let index = 0; index < order.length; index++) {
+    const item = jsonTextV1(values[index], sortKeys);
+    if (item === undefined) continue;
+    text +=
+      (first ? '' : ',') +
+      (jsonStringifyV1(order[index]) as string) +
+      ':' +
+      item;
+    first = false;
+  }
+  return text + '}';
+}
+
+// An own property for jsonTextV1: its value when it is a data property,
+// undefined when it is missing; an accessor is rejected, not called.
+function ownDataV1(source: object, key: string): unknown {
+  const descriptor = reflectGetOwnPropertyDescriptor(source, key);
+  if (descriptor === undefined) return undefined;
+  if (!isDataDescriptorV1(descriptor))
+    throw new TypeError('JSON input must not hold an accessor.');
+  return descriptor.value;
 }
 
 // Errors raised by the snapshot itself are null-prototype objects registered
@@ -871,6 +1030,58 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
           ? "V5 query plan version 2 requires a textQuery with matcher 'unicode-nfkc-v2'; a plan without textQuery uses version 1."
           : "V5 query plan version 2 requires textQuery.matcher 'unicode-nfkc-v2'."
     );
+  // The shape of every other field that execution reads, checked on the
+  // snapshot before it runs: a field is read only from a record (a
+  // null-prototype copy), an index only from an array, a string method only
+  // on a string, and a value used as a key or a number is never an object. So
+  // no plan value can make execution read a field from Array.prototype,
+  // String.prototype, Number.prototype or another prototype. As on main, a
+  // falsy orderBy or joins is ignored.
+  const search = plan.search;
+  if (search !== null && typeof search !== 'string')
+    throw new Error('Malformed V5 query plan.');
+  if (isObjectValueV1(plan.kind) || isObjectValueV1(plan.limit))
+    throw new Error('Malformed V5 query plan.');
+  const filters = plan.filters;
+  if (!arrayIsArray(filters)) throw new Error('Malformed V5 query plan.');
+  for (let index = 0; index < filters.length; index++) {
+    const filter: unknown = filters[index];
+    if (
+      !isRecordValueV1(filter) ||
+      typeof filter.field !== 'string' ||
+      isObjectValueV1(filter.value)
+    )
+      throw new Error('Malformed V5 query plan.');
+  }
+  const orderBy: unknown = plan.orderBy;
+  if (
+    orderBy &&
+    (!isRecordValueV1(orderBy) || typeof orderBy.field !== 'string')
+  )
+    throw new Error('Malformed V5 query plan.');
+  const joins: unknown = plan.joins;
+  if (joins) {
+    if (!arrayIsArray(joins)) throw new Error('Malformed V5 query plan.');
+    for (let index = 0; index < joins.length; index++) {
+      const join: unknown = joins[index];
+      if (
+        !isRecordValueV1(join) ||
+        typeof join.leftField !== 'string' ||
+        typeof join.rightField !== 'string' ||
+        isObjectValueV1(join.kind)
+      )
+        throw new Error('Malformed V5 query plan.');
+    }
+  }
+}
+
+function isObjectValueV1(value: unknown): value is object {
+  return value !== null && typeof value === 'object';
+}
+
+// A record of a snapshot: a null-prototype copy, never an array.
+function isRecordValueV1(value: unknown): value is Record<string, unknown> {
+  return isObjectValueV1(value) && !arrayIsArray(value);
 }
 
 /**
@@ -892,28 +1103,39 @@ export function planVersionForTextQueryV1(
 export function textQueryViolationV1(textQuery: unknown): string | undefined {
   if (!textQuery || typeof textQuery !== 'object')
     return 'Malformed V5 text query.';
+  // Each own property the rules use is acquired once, through one
+  // getOwnPropertyDescriptor call: matcher, mode, rank and terms here, the
+  // length and each index of terms, then text and phrase of each term. Every
+  // check below reads the descriptor it already holds; a getter never runs.
+  const matcherDescriptor = reflectGetOwnPropertyDescriptor(
+    textQuery,
+    'matcher'
+  );
+  const hasMatcher = matcherDescriptor !== undefined;
   // A plan with a matcher is held to its canonical representation: textQuery
   // and its terms are plain objects (an array is encoded by canonical CBOR as
   // an array, without its named properties, so planRoot would not bind them),
   // and mode, rank, terms, text and phrase are enumerable data properties
   // (planRoot skips non-enumerable properties and reads accessors).
-  const hasMatcher = hasOwn(textQuery, 'matcher');
   if (hasMatcher && !isPlainObject(textQuery))
     return 'V5 text query with a matcher must be a plain object.';
+  const modeDescriptor = reflectGetOwnPropertyDescriptor(textQuery, 'mode');
+  const rankDescriptor = reflectGetOwnPropertyDescriptor(textQuery, 'rank');
+  const termsDescriptor = reflectGetOwnPropertyDescriptor(textQuery, 'terms');
   if (
     hasMatcher &&
     !(
-      isEnumerableData(textQuery, 'mode') &&
-      isEnumerableData(textQuery, 'rank') &&
-      isEnumerableData(textQuery, 'terms')
+      isEnumerableDataDescriptorV1(modeDescriptor) &&
+      isEnumerableDataDescriptorV1(rankDescriptor) &&
+      isEnumerableDataDescriptorV1(termsDescriptor)
     )
   )
     return 'V5 text query mode, rank and terms must be enumerable data properties when a matcher is set.';
   // Own properties only: a key inherited from Object.prototype is not part of
   // the plan's canonical bytes and must not change how the plan executes.
-  const mode = ownValue(textQuery, 'mode');
-  const rank = ownValue(textQuery, 'rank');
-  const terms = ownValue(textQuery, 'terms');
+  const mode = dataValueV1(modeDescriptor);
+  const rank = dataValueV1(rankDescriptor);
+  const terms = dataValueV1(termsDescriptor);
   if (
     (mode !== 'all' && mode !== 'any' && mode !== 'partial') ||
     (rank !== 'id' && rank !== 'relevance') ||
@@ -936,10 +1158,9 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
     // when it does, so the matcher a plan runs with must be an enumerable
     // data property: a non-enumerable one is not hashed, and an accessor can
     // return another value later.
-    const descriptor = reflectGetOwnPropertyDescriptor(textQuery, 'matcher');
-    if (!descriptor || !descriptor.enumerable || !hasOwnV1(descriptor, 'value'))
+    if (!isEnumerableDataDescriptorV1(matcherDescriptor))
       return 'V5 text query matcher must be an enumerable data property.';
-    const matcher: unknown = descriptor.value;
+    const matcher: unknown = matcherDescriptor.value;
     if (matcher !== 'legacy-v1' && matcher !== 'unicode-nfkc-v2')
       return `Unsupported V5 text query matcher ${describeForError(matcher)}. Use 'legacy-v1' or 'unicode-nfkc-v2', or omit matcher for legacy-v1.`;
     isV2 = matcher === 'unicode-nfkc-v2';
@@ -955,40 +1176,40 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
   // length and every index are read from own data descriptors, with or
   // without a matcher: a getter is never called, and a hole or an inherited
   // index (Array.prototype[0]) is not a term.
-  const termCount = ownValue(termList, 'length');
+  const termCount = dataValueV1(
+    reflectGetOwnPropertyDescriptor(termList, 'length')
+  );
   if (typeof termCount !== 'number' || !numberIsSafeInteger(termCount))
     return 'Malformed V5 text query.';
   for (let index = 0; index < termCount; index++) {
-    let term: unknown;
-    if (hasMatcher) {
-      // Check the descriptor before reading: a getter at this index could
-      // replace itself with a data property while it runs, so validation
-      // would see another term than execution.
-      const descriptor = reflectGetOwnPropertyDescriptor(termList, `${index}`);
-      if (
-        descriptor === undefined ||
-        descriptor.enumerable !== true ||
-        !hasOwnV1(descriptor, 'value')
-      )
-        return 'V5 text query terms with a matcher must be a plain array of enumerable data properties.';
-      term = descriptor.value;
-    } else {
-      term = ownValue(termList, `${index}`);
-    }
+    // One descriptor per index, checked before its value is used: a getter
+    // at this index is never called.
+    const termDescriptor = reflectGetOwnPropertyDescriptor(
+      termList,
+      `${index}`
+    );
+    if (hasMatcher && !isEnumerableDataDescriptorV1(termDescriptor))
+      return 'V5 text query terms with a matcher must be a plain array of enumerable data properties.';
+    const term = dataValueV1(termDescriptor);
     if (!term || typeof term !== 'object')
       return 'Malformed V5 text query term.';
+    if (hasMatcher && !isPlainObject(term))
+      return 'V5 text query terms with a matcher must be plain objects whose text and phrase are enumerable data properties.';
+    const textDescriptor = reflectGetOwnPropertyDescriptor(term, 'text');
+    const phraseDescriptor = reflectGetOwnPropertyDescriptor(term, 'phrase');
     if (
       hasMatcher &&
-      (!isPlainObject(term) ||
-        !isEnumerableData(term, 'text') ||
-        !isEnumerableData(term, 'phrase'))
+      !(
+        isEnumerableDataDescriptorV1(textDescriptor) &&
+        isEnumerableDataDescriptorV1(phraseDescriptor)
+      )
     )
       return 'V5 text query terms with a matcher must be plain objects whose text and phrase are enumerable data properties.';
-    const text = ownValue(term, 'text');
+    const text = dataValueV1(textDescriptor);
     if (
       typeof text !== 'string' ||
       text.length === 0 ||
-      typeof ownValue(term, 'phrase') !== 'boolean'
+      typeof dataValueV1(phraseDescriptor) !== 'boolean'
     )
       return 'Malformed V5 text query term.';
     if (hasMatcher && hasOtherKeyV1(term, 'text', 'phrase'))
@@ -999,6 +1220,18 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
       return 'unicode-nfkc-v2 text query terms must be well-formed UTF-16.';
   }
   return undefined;
+}
+
+// The value of a data descriptor; undefined for a missing key or an accessor
+// (which is never called).
+function dataValueV1(descriptor: PropertyDescriptor | undefined): unknown {
+  return isDataDescriptorV1(descriptor) ? descriptor.value : undefined;
+}
+
+function isEnumerableDataDescriptorV1(
+  descriptor: PropertyDescriptor | undefined
+): descriptor is PropertyDescriptor & { value: unknown } {
+  return isDataDescriptorV1(descriptor) && descriptor.enumerable === true;
 }
 
 function isPlainObject(value: object): boolean {
@@ -1051,27 +1284,7 @@ function hasLoneSurrogateV1(text: string): boolean {
   return false;
 }
 
-function isEnumerableData(value: object, key: string): boolean {
-  const descriptor = reflectGetOwnPropertyDescriptor(value, key);
-  return (
-    descriptor !== undefined &&
-    descriptor.enumerable === true &&
-    hasOwnV1(descriptor, 'value')
-  );
-}
-
 const symbolIterator = Symbol.iterator;
-
-function hasOwn(value: object, key: string): boolean {
-  return hasOwnV1(value, key);
-}
-
-// The value of an own data property, read from its descriptor; undefined for
-// a missing key or an accessor (which is never called).
-function ownValue(value: object, key: string): unknown {
-  const descriptor = reflectGetOwnPropertyDescriptor(value, key);
-  return isDataDescriptorV1(descriptor) ? descriptor.value : undefined;
-}
 
 /**
  * The matcher a validated textQuery runs with. Call it only on a textQuery
@@ -1215,24 +1428,10 @@ type PreparedTextQuery = {
 };
 
 function prepareTextQuery(textQuery: KnowledgeTextQueryV1): PreparedTextQuery {
-  let terms = textQuery.terms;
-  if (hasOwn(textQuery, 'matcher')) {
-    // With a matcher, copy by index into a plain array, so execution reads
-    // the same terms that validation and canonical CBOR read by index.
-    terms = [];
-    for (let index = 0; index < textQuery.terms.length; index++) {
-      const descriptor = reflectGetOwnPropertyDescriptor(
-        textQuery.terms,
-        `${index}`
-      );
-      const term = (
-        descriptor !== undefined && hasOwnV1(descriptor, 'value')
-          ? descriptor.value
-          : textQuery.terms[index]
-      ) as KnowledgeTextQueryTermV1;
-      terms.push({ text: term.text, phrase: term.phrase });
-    }
-  }
+  // textQuery belongs to the plan snapshot and passed textQueryViolationV1:
+  // terms is a fresh array whose indices are own data properties, and each
+  // term is a null-prototype record with own text and phrase.
+  const terms = textQuery.terms;
   const v2 = textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2';
   // legacy-v1 is the matcher every textQuery plan used before
   // textQuery.matcher existed. It must stay byte-for-byte compatible with
@@ -1358,7 +1557,8 @@ function resolveJoins(
       .map((candidate) => candidate.id)
       .sort(compareUtf8Text);
     if (!matches.length) return undefined;
-    joined.push(...matches);
+    for (let index = 0; index < matches.length; index++)
+      appendV1(joined, matches[index]);
   }
   return [...new Set(joined)].sort(compareUtf8Text);
 }
