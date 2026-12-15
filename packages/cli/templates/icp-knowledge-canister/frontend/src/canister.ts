@@ -3,7 +3,13 @@ import type { ActorMethod, ActorSubclass } from '@dfinity/agent';
 import { IDL } from '@dfinity/candid';
 import type { InterfaceFactory } from '@dfinity/candid/lib/cjs/idl';
 
-import { resolveCanisterId, resolveNetwork, resolveReplicaHost } from './canisterConfig';
+import {
+  IC_REPLICA_HOST,
+  LOCAL_REPLICA_HOST,
+  resolveCanisterId,
+  resolveNetwork,
+  resolveReplicaHost,
+} from './canisterConfig';
 
 export type Opt<T> = [] | [T];
 
@@ -68,12 +74,27 @@ function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function nonEmptyEnv(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
 export function getClientConfig(locationLike: Pick<Location, 'hostname'> = window.location) {
   const network = resolveNetwork(
-    import.meta.env.VITE_DFX_NETWORK ?? __KNOLO_DFX_NETWORK__,
+    nonEmptyEnv(import.meta.env.VITE_DFX_NETWORK) ?? nonEmptyEnv(__KNOLO_DFX_NETWORK__),
     locationLike.hostname
-  );
-  const host = resolveReplicaHost(locationLike.hostname, import.meta.env.VITE_IC_HOST);
+  ).toLowerCase();
+  const explicitHost = nonEmptyEnv(import.meta.env.VITE_IC_HOST);
+  const host =
+    explicitHost ??
+    (network === 'ic'
+      ? IC_REPLICA_HOST
+      : network === 'local'
+        ? LOCAL_REPLICA_HOST
+        : resolveReplicaHost(locationLike.hostname, undefined));
   const canisterId = resolveCanisterId(
     import.meta.env.VITE_KNOLO_CANISTER_ID,
     __KNOLO_CANISTER_ID__
@@ -104,7 +125,7 @@ async function createKnoloActor(): Promise<ActorSubclass<KnoloService>> {
   }
 
   const agent = new HttpAgent({ host: config.host });
-  if (config.network !== 'ic') {
+  if (config.network.toLowerCase() !== 'ic') {
     await agent.fetchRootKey().catch((error: unknown) => {
       throw new Error(
         `Unable to fetch the local replica root key from ${config.host}: ${formatError(error)}`
