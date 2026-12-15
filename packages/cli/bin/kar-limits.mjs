@@ -27,8 +27,21 @@ export function readBounded(file, maxBytes) {
   return readFileSync(resolved);
 }
 
+// Fatal, like the other CLI readers: an invalid byte must fail the command, not
+// become U+FFFD in a graph, plan or composition that is then hashed or built.
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export function readBoundedText(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
-  return new TextDecoder().decode(readBounded(file, maxBytes));
+  const bytes = readBounded(file, maxBytes);
+  try {
+    return UTF8_DECODER.decode(bytes);
+  } catch (error) {
+    // A fatal decode throws a TypeError for invalid UTF-8; anything else is not an encoding error.
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(`KAR_INPUT_NOT_UTF8: ${file} is not valid UTF-8.`, {
+      cause: error,
+    });
+  }
 }
 
 export function readBoundedJson(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
