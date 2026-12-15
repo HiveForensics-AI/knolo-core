@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
-  jsonTextV1,
   snapshotPlanV1,
   snapshotRecordOnceV1,
   textQueryViolationV1,
@@ -29,8 +28,8 @@ import {
 } from '../dist/index.js';
 
 // Round 9: one test per round 8 review finding, plus the r9 sweep. "A" is
-// the first review, "B" the second. Negative tests also check that no
-// polluted prototype field was read and no inherited setter ran.
+// the first review, "B" the second. Threat model: caller values may be
+// hostile; the built-ins are not polluted, as on main.
 
 const V2 = 'unicode-nfkc-v2';
 const MALFORMED = 'Malformed';
@@ -83,17 +82,6 @@ const nest = (depth) => {
 };
 const historyOf = (result) =>
   appendKnowledgeQueryHistoryV5(createKnowledgeQueryHistoryV5(), result, 1);
-// Defines a property on a built-in prototype for the duration of fn.
-function withPolluted(target, key, descriptor, fn) {
-  const saved = Object.getOwnPropertyDescriptor(target, key);
-  Object.defineProperty(target, key, { configurable: true, ...descriptor });
-  try {
-    return fn();
-  } finally {
-    if (saved) Object.defineProperty(target, key, saved);
-    else delete target[key];
-  }
-}
 
 const nestOn = (depth, leaf) => {
   let value = leaf;
@@ -159,29 +147,12 @@ const resultFor = (plan) => ({
   hits: [],
   resultRoot: image.stateRoot,
 });
-// Defines several properties on a prototype for the duration of fn.
-function withManyPolluted(target, entries, fn) {
-  if (entries.length === 0) return fn();
-  const [[key, descriptor], ...rest] = entries;
-  return withPolluted(target, key, descriptor, () =>
-    withManyPolluted(target, rest, fn)
-  );
-}
 
 // A plan without textQuery.
 const barePlan = () => {
   const { textQuery: _unused, ...rest } = planOf();
   return rest;
 };
-const counter = () => {
-  const box = { calls: 0 };
-  box.get = function () {
-    box.calls++;
-    return undefined;
-  };
-  return box;
-};
-const getterOf = (box) => ({ get: box.get });
 const RESULT_MESSAGE =
   'V5 query result must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.';
 const legacyPlan = (terms) => ({
@@ -217,62 +188,30 @@ const legacyBundleOf = (plan, query) => {
   };
 };
 
-test('r9 A-B1 / B-B2: a bundle policy that is not a record is rejected before any field is read', () => {
+test('r9 A-B1 / B-B2: a bundle policy that is not a record is rejected with the bundle message', () => {
   const bundle = bundleOf(false);
-  for (const [bad, proto] of [
-    [[], Array.prototype],
-    [1, Number.prototype],
-    ['x', String.prototype],
-    [true, Boolean.prototype],
-  ]) {
-    const box = counter();
-    withManyPolluted(
-      proto,
-      [
-        ['rules', getterOf(box)],
-        ['version', getterOf(box)],
-        ['default', getterOf(box)],
-      ],
-      () =>
-        assert.throws(
-          () =>
-            verifyKnoloReceiptBundleV1({ ...bundle, policy: bad }, image.bytes),
-          /^Error: Receipt bundle policy is invalid: Unsupported V5 policy\.$/,
-          JSON.stringify(bad)
-        )
+  for (const bad of [[], 1, 'x', true])
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1({ ...bundle, policy: bad }, image.bytes),
+      /^Error: Receipt bundle policy is invalid: Unsupported V5 policy\.$/,
+      JSON.stringify(bad)
     );
-    assert.equal(box.calls, 0, JSON.stringify(bad));
-  }
-  // null keeps the message of main (a TypeError on null, no prototype read).
+  // null keeps the message of main (a TypeError on null).
   assert.throws(
     () => verifyKnoloReceiptBundleV1({ ...bundle, policy: null }, image.bytes),
     /Receipt bundle policy is invalid: /
   );
-  // rules of another shape: an invalid rule, without reading the prototype.
-  for (const [rules, proto] of [
-    ['ab', String.prototype],
-    [5, Number.prototype],
-    [{}, Object.prototype],
-  ]) {
-    const box = counter();
-    withManyPolluted(
-      proto,
-      [
-        ['effect', getterOf(box)],
-        ['action', getterOf(box)],
-      ],
+  // rules of another shape: an invalid rule.
+  for (const rules of ['ab', 5, {}])
+    assert.throws(
       () =>
-        assert.throws(
-          () =>
-            verifyKnoloReceiptBundleV1(
-              { ...bundle, policy: { ...policy, rules } },
-              image.bytes
-            ),
-          /Receipt bundle policy is invalid: Invalid V5 policy rule\./
-        )
+        verifyKnoloReceiptBundleV1(
+          { ...bundle, policy: { ...policy, rules } },
+          image.bytes
+        ),
+      /Receipt bundle policy is invalid: Invalid V5 policy rule\./,
+      JSON.stringify(rules)
     );
-    assert.equal(box.calls, 0, JSON.stringify(rules));
-  }
   assert.equal(verifyKnoloReceiptBundleV1(bundle, image.bytes).ok, true);
 });
 
@@ -294,48 +233,28 @@ test('r9 B-B1: a result whose plan is an EQL string is rejected by the replay, p
     { message: PLAN_MESSAGE }
   );
   const bundle = bundleOf(false);
-  const box = counter();
-  withPolluted(String.prototype, 'textQuery', getterOf(box), () =>
-    assert.throws(
-      () =>
-        verifyKnoloReceiptBundleV1(
-          {
-            ...bundle,
-            receipt: {
-              ...bundle.receipt,
-              query: 'anything',
-              queryResult: forged,
-            },
+  assert.throws(
+    () =>
+      verifyKnoloReceiptBundleV1(
+        {
+          ...bundle,
+          receipt: {
+            ...bundle.receipt,
+            query: 'anything',
+            queryResult: forged,
           },
-          image.bytes
-        ),
-      /^Error: Receipt bundle query result mismatch: V5 query plan must be/
-    )
+        },
+        image.bytes
+      ),
+    /^Error: Receipt bundle query result mismatch: V5 query plan must be/
   );
-  assert.equal(box.calls, 0);
   // A plain record plan still replays.
   assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, valid));
 });
 
 test('r9 B-m1: hits must be an array of records before a hit is read', () => {
   const valid = queryKnowledgeImageV5(image, planOf());
-  const box = counter();
-  withManyPolluted(
-    Number.prototype,
-    [
-      ['map', getterOf(box)],
-      ['length', getterOf(box)],
-    ],
-    () =>
-      assert.throws(
-        () => verifyKnowledgeQueryResultV5(image, { ...valid, hits: 1 }),
-        {
-          message: 'V5 query result root mismatch.',
-        }
-      )
-  );
-  assert.equal(box.calls, 0);
-  for (const hits of [[null], [[]], ['x'], 'x', {}])
+  for (const hits of [1, [null], [[]], ['x'], 'x', {}])
     assert.throws(
       () => verifyKnowledgeQueryResultV5(image, { ...valid, hits }),
       { message: 'V5 query result root mismatch.' },
@@ -421,18 +340,6 @@ test('r9 A-M1: the snapshot calls the outer Proxy traps at most once per key; ne
   assert.ok(innerCalls >= 2);
 });
 
-test('r9 A-M2: looking a trap up on a handler is an engine read (documented); the copy is unchanged', () => {
-  const box = counter();
-  let copy;
-  withPolluted(Object.prototype, 'getPrototypeOf', getterOf(box), () => {
-    copy = snapshotRecordOnceV1({ proxy: new Proxy({ a: 1 }, {}) }, MALFORMED);
-  });
-  assert.equal(copy.proxy.a, 1);
-  assert.equal(Object.getPrototypeOf(copy.proxy), null);
-  // The getter ran during the engine's trap lookup, not in snapshot code.
-  assert.ok(box.calls >= 1);
-});
-
 test('r9 A-M3: textQueryViolationV1 acquires each own property once', () => {
   const counts = new Map();
   const tracked = (target, label) =>
@@ -468,61 +375,6 @@ test('r9 A-M3: textQueryViolationV1 acquires each own property once', () => {
       'term.phrase',
     ])
       assert.equal(counts.get(key), 1, withMatcher + ' ' + key);
-  }
-});
-
-test('r9 A-M4: history decoding and verification write no element through an inherited setter', () => {
-  const result = queryKnowledgeImageV5(image, planOf());
-  const history = historyOf(result);
-  const bytes = serializeKnowledgeQueryHistoryV1(history);
-  // The setter behaves like an ordinary write (it defines the element), so
-  // the generic CBOR decoder, which is out of scope, still works; it counts
-  // only the writes of history terms and entries.
-  let calls = 0;
-  let decoded;
-  withPolluted(
-    Array.prototype,
-    '0',
-    {
-      set(value) {
-        // Writes made by the history code itself, not by the generic CBOR
-        // decoder (out of scope).
-        const caller = (new Error().stack ?? '').split('\n')[2] ?? '';
-        if (/at (asTextQuery|snapshotHistory) /.test(caller)) calls++;
-        Object.defineProperty(this, '0', {
-          value,
-          writable: true,
-          enumerable: true,
-          configurable: true,
-        });
-      },
-    },
-    () => {
-      decoded = deserializeKnowledgeQueryHistoryV1(bytes);
-      verifyKnowledgeQueryHistoryV5(history);
-    }
-  );
-  assert.equal(calls, 0);
-  assert.equal(Object.hasOwn(decoded.entries, '0'), true);
-  assert.equal(
-    Object.hasOwn(decoded.entries[0].plan.textQuery.terms, '0'),
-    true
-  );
-  // Gemini m3: a replaced Array.prototype.push cannot empty the entries.
-  const empty = createKnowledgeQueryHistoryV5();
-  const savedPush = Array.prototype.push;
-  Array.prototype.push = () => 0;
-  try {
-    assert.throws(
-      () =>
-        verifyKnowledgeQueryHistoryV5({
-          ...history,
-          historyRoot: empty.historyRoot,
-        }),
-      /V5 query history (plan )?root mismatch\./
-    );
-  } finally {
-    Array.prototype.push = savedPush;
   }
 });
 
@@ -619,66 +471,32 @@ test('r9 B-m2: hasArrayTerm is gone and an array term is rejected by query and h
   assert.throws(() => historyOf(resultFor(plan)));
 });
 
-test('r9 sweep: the query checks the shape of every plan field it reads, without reading a prototype', () => {
+test('r9 sweep: the query checks the shape of every plan field it reads', () => {
   const cases = [
-    ['search', 5, Number.prototype, ['split']],
-    ['search', true, Boolean.prototype, ['split']],
-    ['filters', 'x', String.prototype, ['field', 'value']],
-    ['filters', [[]], Array.prototype, ['field', 'value']],
-    [
-      'filters',
-      [{ field: 5, op: '=', value: 'a' }],
-      Number.prototype,
-      ['slice'],
-    ],
-    ['orderBy', 'x', String.prototype, ['field', 'direction']],
-    ['orderBy', [], Array.prototype, ['field', 'direction']],
-    ['orderBy', { field: 5, direction: 'asc' }, Number.prototype, ['slice']],
-    ['joins', 'x', String.prototype, ['leftField', 'rightField', 'kind']],
-    [
-      'joins',
-      [{ kind: null, leftField: 5, rightField: 'name' }],
-      Number.prototype,
-      ['slice'],
-    ],
-    ['limit', [], Array.prototype, [Symbol.toPrimitive]],
-    ['kind', [], Array.prototype, [Symbol.toPrimitive]],
+    ['search', 5],
+    ['search', true],
+    ['filters', 'x'],
+    ['filters', [[]]],
+    ['filters', [{ field: 5, op: '=', value: 'a' }]],
+    ['orderBy', 'x'],
+    ['orderBy', []],
+    ['orderBy', { field: 5, direction: 'asc' }],
+    ['joins', 'x'],
+    ['joins', [{ kind: null, leftField: 5, rightField: 'name' }]],
+    ['limit', []],
+    ['kind', []],
   ];
-  for (const [key, value, proto, names] of cases) {
-    const box = counter();
-    withManyPolluted(
-      proto,
-      names.map((name) => [name, getterOf(box)]),
-      () =>
-        assert.throws(
-          () =>
-            queryKnowledgeImageV5(image, {
-              ...barePlan(),
-              [key]: value,
-            }),
-          { message: 'Malformed V5 query plan.' },
-          key + ' ' + JSON.stringify(value)
-        )
+  for (const [key, value] of cases)
+    assert.throws(
+      () => queryKnowledgeImageV5(image, { ...barePlan(), [key]: value }),
+      { message: 'Malformed V5 query plan.' },
+      key + ' ' + JSON.stringify(value)
     );
-    assert.equal(box.calls, 0, key + ' ' + JSON.stringify(value));
-  }
-  // Falsy joins (0, '', false) read nothing from Number/String/Boolean.
-  // (String.prototype.length is not configurable; a string has its own.)
-  for (const [joins, proto] of [
-    [0, Number.prototype],
-    [false, Boolean.prototype],
-  ]) {
-    const box = counter();
-    withPolluted(proto, 'length', getterOf(box), () =>
-      assert.doesNotThrow(() =>
-        queryKnowledgeImageV5(image, {
-          ...barePlan(),
-          joins,
-        })
-      )
+  // Falsy joins (0, false) mean no join, as on main.
+  for (const joins of [0, false])
+    assert.doesNotThrow(() =>
+      queryKnowledgeImageV5(image, { ...barePlan(), joins })
     );
-    assert.equal(box.calls, 0, JSON.stringify(joins));
-  }
   // Canonical plans are unaffected.
   assert.doesNotThrow(() =>
     queryKnowledgeImageV5(image, {
@@ -688,177 +506,4 @@ test('r9 sweep: the query checks the shape of every plan field it reads, without
       joins: [{ kind: null, leftField: 'name', rightField: 'name' }],
     })
   );
-});
-
-test('r9 sweep: the EQL parser reads no inherited index and runs no inherited setter', () => {
-  const expression = 'FROM chunk WHERE meta.name = "a" LIMIT 5 ';
-  const expected = parseKnowledgeQueryV5(expression);
-  let calls = 0;
-  const counting = {
-    get() {
-      calls++;
-      return undefined;
-    },
-    set() {
-      calls++;
-    },
-  };
-  let parsed;
-  withManyPolluted(
-    Array.prototype,
-    ['0', '1', '6', '7'].map((key) => [key, counting]),
-    () =>
-      withManyPolluted(
-        String.prototype,
-        [String(expression.length), String(expression.length + 1)].map(
-          (key) => [key, counting]
-        ),
-        () => {
-          parsed = parseKnowledgeQueryV5(expression);
-        }
-      )
-  );
-  assert.equal(calls, 0);
-  assert.deepEqual(parsed, expected);
-});
-
-test('r9 sweep: authorization results are compared without toJSON', () => {
-  const result = queryKnowledgeImageV5(image, planOf());
-  const authorization = evaluateKnowledgeQueryPolicyV5(
-    image,
-    result,
-    policy,
-    'box:reader',
-    'query'
-  );
-  const forged = { ...authorization, allowedHits: [], deniedHits: [] };
-  withPolluted(
-    Array.prototype,
-    'toJSON',
-    { value: () => [], writable: true },
-    () => {
-      assert.throws(
-        () =>
-          verifyKnowledgeAuthorizationResultV5(image, result, policy, forged),
-        /V5 authorization result root mismatch\./
-      );
-      const bundle = bundleOf(false);
-      assert.throws(
-        () =>
-          verifyKnoloReceiptBundleV1(
-            {
-              ...bundle,
-              receipt: {
-                ...bundle.receipt,
-                authorization: {
-                  ...bundle.receipt.authorization,
-                  allowedHits: [],
-                  deniedHits: [],
-                },
-              },
-            },
-            image.bytes
-          ),
-        /Receipt bundle authorization mismatch\./
-      );
-    }
-  );
-  assert.doesNotThrow(() =>
-    verifyKnowledgeAuthorizationResultV5(image, result, policy, authorization)
-  );
-});
-
-test('r9 sweep: hit normalization and policy lists run no inherited setter', () => {
-  const result = queryKnowledgeImageV5(image, planOf());
-  assert.ok(result.hits.length > 0);
-  // A forged kind must not be dropped by a setter on Object.prototype.
-  const forged = {
-    ...result,
-    hits: result.hits.map((hit) => ({ ...hit, kind: 'forged' })),
-  };
-  // Setters that behave like ordinary writes and count the writes under
-  // test: the image code (out of scope) keeps working.
-  const ordinary = (key, count) => ({
-    set(value) {
-      if (count(value)) calls++;
-      Object.defineProperty(this, key, {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
-    },
-  });
-  let calls = 0;
-  withPolluted(
-    Object.prototype,
-    'kind',
-    ordinary('kind', (value) => value === 'forged'),
-    () =>
-      assert.throws(() => verifyKnowledgeQueryResultV5(image, forged), {
-        message: 'V5 query result root mismatch.',
-      })
-  );
-  assert.equal(calls, 0);
-  calls = 0;
-  let authorization;
-  withPolluted(
-    Array.prototype,
-    '0',
-    ordinary('0', (value) => Boolean(value && value.objectId)),
-    () => {
-      authorization = evaluateKnowledgeQueryPolicyV5(
-        image,
-        result,
-        policy,
-        'box:reader',
-        'query'
-      );
-    }
-  );
-  assert.equal(calls, 0);
-  assert.equal(authorization.allowedHits.length, result.hits.length);
-});
-
-test('r9 sweep: jsonTextV1 gives the JSON.stringify text for JSON data', () => {
-  let seed = 7;
-  const random = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
-  };
-  const make = (depth) => {
-    const pick = random();
-    if (depth > 3 || pick < 0.3)
-      return [null, true, false, 0, -1.5, 'a"\\\n\u2028', undefined, NaN][
-        Math.floor(random() * 8)
-      ];
-    if (pick < 0.6)
-      return Array.from({ length: Math.floor(random() * 4) }, () =>
-        make(depth + 1)
-      );
-    const record = {};
-    for (const key of ['b', 'a', '10', '2', 'é', 'Z'])
-      if (random() < 0.5) record[key] = make(depth + 1);
-    return record;
-  };
-  const sorted = (value) => {
-    if (Array.isArray(value)) return value.map(sorted);
-    if (value && typeof value === 'object') {
-      const out = {};
-      for (const key of Object.keys(value).sort())
-        if (value[key] !== undefined) out[key] = sorted(value[key]);
-      return out;
-    }
-    return value;
-  };
-  for (let index = 0; index < 500; index++) {
-    const value = make(0);
-    assert.equal(jsonTextV1(value), JSON.stringify(value));
-    assert.equal(jsonTextV1(value, true), JSON.stringify(sorted(value)));
-    const nullProto = snapshotRecordOnceV1(
-      { value: value === undefined ? null : value },
-      MALFORMED
-    );
-    assert.equal(jsonTextV1(nullProto), JSON.stringify(nullProto));
-  }
 });

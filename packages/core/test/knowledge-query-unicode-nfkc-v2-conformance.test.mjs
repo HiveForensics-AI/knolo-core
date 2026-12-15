@@ -221,62 +221,6 @@ test('unicode-nfkc-v2 is not idempotent past 30 combining marks, as documented',
   assert.equal(foldUnicodeNfkcCasefoldV2(shortOnce), shortOnce);
 });
 
-test('a polluted Object.prototype.matcher does not change a legacy plan', () => {
-  const legacy = fixture('text-query-legacy-v1.json');
-  const legacyImage = mountKnowledgeImageV5(
-    Uint8Array.from(atob(legacy.image), (c) => c.charCodeAt(0))
-  );
-  const image = imageOf({ nfd: 'Le cafe\u0301 ouvre.', plain: 'A cafe here.' });
-  const legacyPlan = plan(['cafe'], { matcher: null });
-  const clean = queryKnowledgeImageV5(image, legacyPlan);
-  assert.equal(clean.hits.length, 2);
-  const historyBytes = serializeKnowledgeQueryHistoryV1(
-    appendKnowledgeQueryHistoryV5(
-      createKnowledgeQueryHistoryV5(),
-      legacy.results.cafe,
-      7
-    )
-  );
-  Object.prototype.matcher = V2;
-  try {
-    // A legacy query history entry stays legacy when it is read back.
-    const restored = deserializeKnowledgeQueryHistoryV1(historyBytes);
-    const restoredQuery = restored.entries[0].plan.textQuery;
-    assert.equal(Object.hasOwn(restoredQuery, 'matcher'), false);
-    assert.equal(restored.entries[0].planRoot, legacy.results.cafe.planRoot);
-    verifyKnowledgeQueryHistoryV5(restored);
-    assert.equal(legacyPlan.textQuery.matcher, V2);
-    assert.equal(textQueryMatcherOfV1(legacyPlan.textQuery), 'legacy-v1');
-    const polluted = queryKnowledgeImageV5(image, legacyPlan);
-    assert.equal(polluted.planRoot, clean.planRoot);
-    assert.equal(polluted.resultRoot, clean.resultRoot);
-    assert.deepEqual(polluted.hits, clean.hits);
-    verifyKnowledgeQueryResultV5(image, clean);
-    for (const [term, result] of Object.entries(legacy.results)) {
-      verifyKnowledgeQueryResultV5(legacyImage, result);
-      assert.equal(
-        queryKnowledgeImageV5(legacyImage, result.plan).resultRoot,
-        result.resultRoot,
-        term
-      );
-    }
-  } finally {
-    delete Object.prototype.matcher;
-  }
-  // Other textQuery fields are read as own properties too.
-  Object.prototype.mode = 'all';
-  try {
-    const { mode, ...noMode } = legacyPlan.textQuery;
-    assert.equal(mode, 'any');
-    assert.throws(
-      () => queryKnowledgeImageV5(image, { ...legacyPlan, textQuery: noMode }),
-      /Malformed V5 text query\./
-    );
-  } finally {
-    delete Object.prototype.mode;
-  }
-});
-
 const policy = {
   version: 1,
   default: 'deny',
@@ -355,7 +299,7 @@ test('unicode-nfkc-v2 query and receipt checks never call host normalize or toLo
   });
 });
 
-test('in-memory history validation matches asTextQuery on polluted prototypes and null textQuery', () => {
+test('in-memory history validation matches asTextQuery on null textQuery and an undefined matcher', () => {
   const image = imageOf({ a: 'cafe' });
   const base = queryKnowledgeImageV5(image, {
     version: 1,
@@ -373,17 +317,12 @@ test('in-memory history validation matches asTextQuery on polluted prototypes an
   const historyBytes = serializeKnowledgeQueryHistoryV1(
     appendKnowledgeQueryHistoryV5(createKnowledgeQueryHistoryV5(), base, 1)
   );
-  Object.prototype.matcher = 'unsupported-v3';
-  try {
-    assert.doesNotThrow(() => deserializeKnowledgeQueryHistoryV1(historyBytes));
-    assert.doesNotThrow(() =>
-      verifyKnowledgeQueryHistoryV5(
-        deserializeKnowledgeQueryHistoryV1(historyBytes)
-      )
-    );
-  } finally {
-    delete Object.prototype.matcher;
-  }
+  assert.doesNotThrow(() => deserializeKnowledgeQueryHistoryV1(historyBytes));
+  assert.doesNotThrow(() =>
+    verifyKnowledgeQueryHistoryV5(
+      deserializeKnowledgeQueryHistoryV1(historyBytes)
+    )
+  );
   const withPlan = (textQuery) => ({
     ...base,
     plan: { ...base.plan, textQuery },

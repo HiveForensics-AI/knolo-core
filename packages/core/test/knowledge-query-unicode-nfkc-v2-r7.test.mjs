@@ -79,19 +79,8 @@ const nest = (depth) => {
 };
 const historyOf = (result) =>
   appendKnowledgeQueryHistoryV5(createKnowledgeQueryHistoryV5(), result, 1);
-// Defines a property on a built-in prototype for the duration of fn.
-function withPolluted(target, key, descriptor, fn) {
-  const saved = Object.getOwnPropertyDescriptor(target, key);
-  Object.defineProperty(target, key, { configurable: true, ...descriptor });
-  try {
-    return fn();
-  } finally {
-    if (saved) Object.defineProperty(target, key, saved);
-    else delete target[key];
-  }
-}
 
-test('r7 C-B1 / G-B1: name and message are never read, called or converted', () => {
+test('r7 C-B1 / G-B1: own name and message are never read, called or converted', () => {
   let calls = 0;
   const count = () => {
     calls++;
@@ -114,17 +103,10 @@ test('r7 C-B1 / G-B1: name and message are never read, called or converted', () 
     () => snap(planOf({ message: converted })),
     'message value with own functions'
   );
-  // A getter inherited from Object.prototype is never read.
-  for (const key of ['name', 'message']) {
-    const copy = withPolluted(Object.prototype, key, { get: count }, () =>
-      snap(planOf())
-    );
-    assert.equal(Object.hasOwn(copy, key), false);
-  }
   assert.equal(calls, 0);
 });
 
-test('r7 C-B2 / G-B2: Symbol.toStringTag is never read, own or inherited', () => {
+test('r7 C-B2 / G-B2: an own Symbol.toStringTag is never read', () => {
   let calls = 0;
   const own = planOf();
   Object.defineProperty(own, Symbol.toStringTag, {
@@ -134,35 +116,7 @@ test('r7 C-B2 / G-B2: Symbol.toStringTag is never read, own or inherited', () =>
     },
   });
   throwsMalformed(() => snap(own), 'own toStringTag getter');
-  const inherited = withPolluted(
-    Object.prototype,
-    Symbol.toStringTag,
-    {
-      get() {
-        calls++;
-        return 'Error';
-      },
-    },
-    () => snap(planOf())
-  );
-  assert.equal(inherited.limit, 10);
   assert.equal(calls, 0);
-  // A polluted tag neither rejects valid plans nor changes how a boxed
-  // primitive is read: the result is the same with and without it.
-  const boxed = () => Object.setPrototypeOf(new Number(42), Object.prototype);
-  const plain = snapshotRecordOnceV1(boxed(), MALFORMED);
-  for (const value of ['Error', 'Object', 'Number']) {
-    const polluted = withPolluted(
-      Object.prototype,
-      Symbol.toStringTag,
-      { value },
-      () => {
-        assert.doesNotThrow(() => queryKnowledgeImageV5(image, planOf()));
-        return snapshotRecordOnceV1(boxed(), MALFORMED);
-      }
-    );
-    assert.deepEqual(Object.keys(polluted), Object.keys(plain));
-  }
 });
 
 test('r7 C-B3 / G-B4.3: a RegExp is rejected without reading or writing lastIndex', () => {
@@ -298,87 +252,6 @@ test('r7 C-B5 / G-B3: a thrown Proxy cannot pass for a snapshot error', () => {
   );
 });
 
-test('r7 C-B6 / G-B5: a replaced array iterator or array method changes nothing', () => {
-  const originalIterator = Array.prototype[Symbol.iterator];
-  const names = [
-    'some',
-    'every',
-    'includes',
-    'map',
-    'filter',
-    'forEach',
-    'push',
-  ];
-  const saved = [];
-  for (let index = 0; index < names.length; index++)
-    saved[index] = Array.prototype[names[index]];
-  let active = false;
-  let calls = 0;
-  const outcomes = {};
-  const attempt = (fn) => {
-    try {
-      fn();
-      return 'accepted';
-    } catch (error) {
-      return error.message;
-    }
-  };
-  try {
-    for (let index = 0; index < names.length; index++)
-      Array.prototype[names[index]] = function (...args) {
-        if (active) calls++;
-        return Reflect.apply(saved[index], this, args);
-      };
-    // Shows no key at all, or only 'x', to a for...of over own keys.
-    Array.prototype[Symbol.iterator] = function* () {
-      if (active) calls++;
-      if (active) return;
-      yield* Reflect.apply(originalIterator, this, []);
-    };
-    const getterPlan = { ...planOf() };
-    Object.defineProperty(getterPlan, 'version', {
-      enumerable: true,
-      get() {
-        calls++;
-        return 1;
-      },
-    });
-    const symbolPlan = { ...planOf(), [Symbol('x')]: 1 };
-    const named = planOf({ name: 'original', x: 1 });
-    active = true;
-    outcomes.copy = snap(named);
-    outcomes.getter = attempt(() => snap(getterPlan));
-    outcomes.symbol = attempt(() => snap(symbolPlan));
-    outcomes.violation = textQueryViolationV1({
-      mode: 'any',
-      rank: 'id',
-      matcher: V2,
-      terms: [{ text: 'cafe', phrase: false, extra: 1 }],
-    });
-    outcomes.unknownKey = textQueryViolationV1({
-      mode: 'any',
-      rank: 'id',
-      matcher: V2,
-      terms: [{ text: 'cafe', phrase: false }],
-      extra: 1,
-    });
-    active = false;
-  } finally {
-    active = false;
-    Array.prototype[Symbol.iterator] = originalIterator;
-    for (let index = 0; index < names.length; index++)
-      Array.prototype[names[index]] = saved[index];
-  }
-  assert.equal(calls, 0);
-  assert.equal(outcomes.copy.name, 'original');
-  assert.equal(outcomes.copy.x, 1);
-  assert.equal(outcomes.copy.textQuery.terms.length, 1);
-  assert.equal(outcomes.getter, MALFORMED);
-  assert.equal(outcomes.symbol, MALFORMED);
-  assert.match(outcomes.violation, /allow only text and phrase/);
-  assert.match(outcomes.unknownKey, /Unknown V5 text query key/);
-});
-
 test('r7 C-M1 / G-B4.1 / G-M1 / C-M2: objects with internal slots and a replaced prototype are read as records, slots untouched', () => {
   const makers = {
     ArrayBuffer: () => new ArrayBuffer(8),
@@ -458,101 +331,6 @@ test('r7 C-M4: no Proxy get trap runs and a throwing trap rejects the value', ()
     });
     throwsMalformed(() => snap(bad), trap);
   }
-});
-
-test('r7 C-M5 / G-M2: built-ins replaced after import are not used by the snapshot or the textQuery checks', async () => {
-  const counts = {};
-  const replaced = [
-    [Object, 'getOwnPropertyDescriptor'],
-    [Object, 'getPrototypeOf'],
-    [Object, 'defineProperty'],
-    [Object, 'create'],
-    [Object.prototype, 'hasOwnProperty'],
-    [Reflect, 'ownKeys'],
-    [Reflect, 'getOwnPropertyDescriptor'],
-    [Reflect, 'getPrototypeOf'],
-    [Array, 'isArray'],
-    [ArrayBuffer, 'isView'],
-    [Number, 'isSafeInteger'],
-    [WeakMap.prototype, 'get'],
-    [WeakMap.prototype, 'set'],
-    [Set.prototype, 'has'],
-    [RegExp.prototype, 'test'],
-    [RegExp.prototype, 'exec'],
-    [String.prototype, 'charCodeAt'],
-  ];
-  const globals = ['Set', 'WeakMap', 'String', 'Error', 'ArrayBuffer'];
-  const savedProps = replaced.map(([target, key]) => target[key]);
-  const savedGlobals = globals.map((key) => globalThis[key]);
-  const savedCall = Function.prototype.call;
-  const outcomes = [];
-  try {
-    replaced.forEach(([target, key], index) => {
-      const original = savedProps[index];
-      target[key] = function (...args) {
-        counts[key] = (counts[key] ?? 0) + 1;
-        return Reflect.apply(original, this, args);
-      };
-    });
-    globals.forEach((key) => {
-      globalThis[key] = function () {
-        counts[key] = (counts[key] ?? 0) + 1;
-        throw new TypeError('hijacked ' + key);
-      };
-    });
-    Function.prototype.call = function (...args) {
-      counts.call = (counts.call ?? 0) + 1;
-      return Reflect.apply(savedCall, this, args);
-    };
-    const tq = {
-      mode: 'any',
-      rank: 'id',
-      matcher: V2,
-      terms: [{ text: 'caf\u00e9 \ud83d\ude00', phrase: false }],
-    };
-    outcomes.push(snap(planOf({ extra: [{ a: 1 }] })).extra[0].a);
-    outcomes.push(
-      snapshotRecordOnceV1({ hits: [{ objectId: 'x' }] }, MALFORMED).hits.length
-    );
-    outcomes.push(textQueryMatcherOfV1(tq));
-    outcomes.push(textQueryViolationV1(tq));
-    outcomes.push(
-      textQueryViolationV1({
-        ...tq,
-        terms: [{ text: '\ud800', phrase: false }],
-      })
-    );
-    try {
-      snap({
-        ...planOf(),
-        get limit() {
-          return 1;
-        },
-      });
-      outcomes.push('accepted');
-    } catch (error) {
-      outcomes.push(
-        error instanceof savedGlobals[3] ? error.message : 'not an Error'
-      );
-    }
-  } finally {
-    Function.prototype.call = savedCall;
-    replaced.forEach(([target, key], index) => {
-      target[key] = savedProps[index];
-    });
-    globals.forEach((key, index) => {
-      globalThis[key] = savedGlobals[index];
-    });
-  }
-  assert.deepEqual(counts, {});
-  assert.deepEqual(outcomes, [
-    1,
-    1,
-    V2,
-    undefined,
-    'unicode-nfkc-v2 text query terms must be well-formed UTF-16.',
-    MALFORMED,
-  ]);
 });
 
 test('r7 C-M6 / G-B6: each envelope keeps main depth budget and the round trips hold', () => {

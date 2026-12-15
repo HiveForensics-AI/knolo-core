@@ -485,32 +485,7 @@ test("r6 Gemini M3, r7: falsy orderBy ('', 0, false) is ignored by the history a
   assert.doesNotThrow(() => historyOf(asc));
 });
 
-// ---- prototype pollution ---------------------------------------------------
-
-test('r6 M3: an accessor hidden by Object.prototype.value pollution is still rejected', () => {
-  const p = planOf();
-  getter(p, 'limit', () => 10);
-  const result = queryKnowledgeImageV5(image, planOf());
-  const r = { ...result };
-  getter(r, 'hits', () => result.hits);
-  Object.defineProperty(Object.prototype, 'value', {
-    value: 1,
-    configurable: true,
-    writable: true,
-  });
-  try {
-    rejects(
-      () => queryKnowledgeImageV5(image, p),
-      'polluted value, plan getter'
-    );
-    rejects(
-      () => verifyKnowledgeQueryResultV5(image, r),
-      'polluted value, result getter'
-    );
-  } finally {
-    delete Object.prototype.value;
-  }
-});
+// ---- foreign prototypes ----------------------------------------------------
 
 test('r6 M4, r7: built-ins are rejected with their own prototype; with a replaced prototype only their own data properties are copied', () => {
   const makers = [
@@ -548,38 +523,6 @@ test('r6 M4, r7: built-ins are rejected with their own prototype; with a replace
     () => queryKnowledgeImageV5(image, planOf({ extra: typed })),
     'typed array'
   );
-});
-
-test('r6 M5: arrays are copied without Array.prototype.push or inherited index setters', () => {
-  const p = planOf({
-    filters: [
-      { field: 'name', op: '=', value: 'a' },
-      { field: 'path', op: '=', value: 'a.md' },
-    ],
-  });
-  const before = snapshotPlanV1(p, 'bad');
-  const originalPush = Array.prototype.push;
-  let inheritedSets = 0;
-  Object.defineProperty(Array.prototype, '0', {
-    set() {
-      inheritedSets += 1;
-    },
-    configurable: true,
-  });
-  Array.prototype.push = function () {
-    throw new Error('push replaced');
-  };
-  let after;
-  try {
-    after = snapshotPlanV1(p, 'bad');
-  } finally {
-    Array.prototype.push = originalPush;
-    delete Array.prototype[0];
-  }
-  assert.equal(inheritedSets, 0);
-  assert.deepEqual(after, before);
-  assert.equal(after.filters.length, 2);
-  assert.equal(after.filters[1].field, 'path');
 });
 
 // ---- minors ----------------------------------------------------------------
