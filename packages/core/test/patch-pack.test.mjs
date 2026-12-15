@@ -37,6 +37,21 @@ test('patch packs serialize, merge, and replay deterministically', async () => {
   assert.equal(live.query('remove', { queryExpansion: { enabled: false } }).length, 0);
 });
 
+test('LivePack exports its append-only mutations and rejects another base', async () => {
+  const { buildPack, createLivePack } = await import('../dist/index.js');
+  const base = await mountPack({ src: await buildPack([{ id: 'one', text: 'one' }]) });
+  const live = await createLivePack(base, [], { actor: 'test' });
+  await live.addDocument({ id: 'two', text: 'two' });
+  await live.updateDocument({ id: 'two', text: 'two revised' });
+  const patch = deserializePatchPack(await live.serializePatchPack());
+  assert.equal(patch.ops.length, 2);
+  assert.equal(patch.ops[1].op, 'upsert');
+  assert.equal(patch.ops[1].doc.text, 'two revised');
+
+  const other = await mountPack({ src: await buildPack([{ id: 'other', text: 'other' }]) });
+  await assert.rejects(applyPatchPack(other, patch), /fingerprint mismatch/i);
+});
+
 test('tied upserts preserve field boundaries regardless of merge order', async () => {
   const { buildPack } = await import('../dist/index.js');
   const base = await mountPack({ src: await buildPack([{ id: 'note', text: 'Base' }]) });
@@ -59,19 +74,4 @@ test('tied upserts preserve field boundaries regardless of merge order', async (
     const second = await applyPatchPack(base, ba);
     assert.deepEqual(await first.serialize(), await second.serialize());
   }
-});
-
-test('LivePack exports its append-only mutations and rejects another base', async () => {
-  const { buildPack, createLivePack } = await import('../dist/index.js');
-  const base = await mountPack({ src: await buildPack([{ id: 'one', text: 'one' }]) });
-  const live = await createLivePack(base, [], { actor: 'test' });
-  await live.addDocument({ id: 'two', text: 'two' });
-  await live.updateDocument({ id: 'two', text: 'two revised' });
-  const patch = deserializePatchPack(await live.serializePatchPack());
-  assert.equal(patch.ops.length, 2);
-  assert.equal(patch.ops[1].op, 'upsert');
-  assert.equal(patch.ops[1].doc.text, 'two revised');
-
-  const other = await mountPack({ src: await buildPack([{ id: 'other', text: 'other' }]) });
-  await assert.rejects(applyPatchPack(other, patch), /fingerprint mismatch/i);
 });
