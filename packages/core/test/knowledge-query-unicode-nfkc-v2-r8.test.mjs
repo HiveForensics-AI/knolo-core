@@ -216,7 +216,7 @@ test('r8 A-M1: a Proxy around a typed array is checked by the prototype its trap
   );
 });
 
-test('r8 A-M2: Proxy traps run at most once per key; no get, has, set or define trap runs', () => {
+test('r8 A-M2: for a Proxy over a plain target, its traps run at most once per key; no get, has, set or define trap runs (r9: not a bound for nested Proxies)', () => {
   const counts = {};
   const traps = [
     'get',
@@ -467,19 +467,21 @@ test('r8 A-m1 / B-M4: a plan error inside a query result keeps the plan message'
   }
 });
 
-test('r8 A-m2 / B-M4: falsy joins are accepted and wrong-shaped values run as on main when nothing matches', () => {
+test('r8 A-m2 / B-M4: falsy joins are accepted; since r9, wrong-shaped filters and joins are rejected by the query', () => {
   for (const joins of [null, false, 0, '']) {
     const result = queryKnowledgeImageV5(image, planOf({ joins }));
     assert.doesNotThrow(() => historyOf(result));
   }
-  // As on main, the query accepts a filters or joins record when no object
-  // has the kind; history rejects them.
-  const odd = queryKnowledgeImageV5(
-    image,
-    planOf({ kind: 'absent', filters: {}, joins: {} })
+  // r9: the query checks the shape of filters and joins before it runs, so
+  // a filters or joins record is rejected even when no object has the kind.
+  assert.throws(
+    () =>
+      queryKnowledgeImageV5(
+        image,
+        planOf({ kind: 'absent', filters: {}, joins: {} })
+      ),
+    /Malformed V5 query plan\./
   );
-  assert.deepEqual(odd.hits, []);
-  assert.throws(() => historyOf(odd));
   // A string is EQL, not a snapshot input.
   assert.doesNotThrow(() => queryKnowledgeImageV5(image, 'FROM chunk'));
 });
