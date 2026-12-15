@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +14,21 @@ const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '../../..'
 );
-if (process.argv.length !== 4 || process.argv[2] !== '--output') {
+const outputArg = process.argv[3];
+if (
+  process.argv.length !== 4 ||
+  process.argv[2] !== '--output' ||
+  !outputArg ||
+  !outputArg.trim() ||
+  outputArg.startsWith('-')
+) {
   throw new Error(
     'Usage: node packages/core/scripts/benchmark-vqf-tables.mjs --output new-report.json'
   );
+}
+const outputPath = path.resolve(outputArg);
+if (existsSync(outputPath)) {
+  throw new Error(`Output report already exists: ${outputArg}`);
 }
 const cases = [];
 for (const fixture of [
@@ -120,9 +131,8 @@ const report = {
     'Digest comparison uses raw 71-byte strings versus table+varint ordinals. Strings include table counts, entry lengths, tags and ordinals. Blobs measure payload-only savings, excluding reference/table/envelope overhead.',
   cases,
 };
-writeFileSync(
-  path.resolve(process.argv[3]),
-  JSON.stringify(report, null, 2) + '\n',
-  { flag: 'wx' }
-);
-console.log(`Saved ${process.argv[3]}`);
+mkdirSync(path.dirname(outputPath), { recursive: true });
+writeFileSync(outputPath, JSON.stringify(report, null, 2) + '\n', {
+  flag: 'wx',
+});
+console.log(`Saved ${outputArg}`);
