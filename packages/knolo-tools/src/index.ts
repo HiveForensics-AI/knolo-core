@@ -1310,7 +1310,13 @@ export class KnoloOpenClawService {
   }
 }
 
-function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
+function normalizeConfig(input: KnoloPluginConfig): NormalizedConfig {
+  // Validated and used only through a copy of the caller's own data
+  // properties, in null-prototype records: an optional field the caller does
+  // not set (grokHome, maxHits, a mount's sourceRoots...) is never read from
+  // a polluted Object.prototype, and an accessor is rejected without being
+  // called.
+  const config = ownConfigDataV1(input) as KnoloPluginConfig;
   if (!config || typeof config !== 'object' || !Array.isArray(config.mounts)) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
@@ -1395,14 +1401,17 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
         `Knolo mount ${mount.id} source roots must be absolute paths.`
       );
     }
-    return { ...mount, agents: [...new Set(mount.agents)] };
+    return ownConfigDataV1({
+      ...mount,
+      agents: [...new Set(mount.agents)],
+    }) as KnoloMountConfig;
   });
   if (!mounts.length)
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'Knolo configuration requires at least one mount.'
     );
-  return {
+  return ownConfigDataV1({
     mounts,
     ...(typeof config.grokHome === 'string' && path.isAbsolute(config.grokHome)
       ? { grokHome: config.grokHome }
@@ -1440,7 +1449,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
       'maxAuditBytes'
     ),
     textMatcher: normalizeTextMatcher(ownTextMatcherField(config)),
-  };
+  }) as NormalizedConfig;
 }
 
 // config.textMatcher, read once from its own descriptor: undefined (legacy-v1)
@@ -2326,6 +2335,105 @@ export type {
 const hasOwnPropertyV1 = Function.prototype.call.bind(
   Object.prototype.hasOwnProperty
 ) as (value: object, key: PropertyKey) => boolean;
+// A copy of a configuration value that holds only its own data: records
+// become null-prototype records of their own enumerable string keys, arrays
+// new arrays of their own indices, both written with Object.defineProperty.
+// Each property is read once, through its own descriptor; an accessor is
+// rejected without being called. So a key that the input does not own (for
+// example an optional key on a polluted Object.prototype, such as grokHome or
+// autoRebuild) is never seen by the validation or by the code that uses the
+// copy, and no inherited setter runs. Built-ins captured when the module
+// loads.
+const configOwnKeysV1 = Reflect.ownKeys;
+const configDescriptorV1 = Reflect.getOwnPropertyDescriptor;
+const configDefineV1 = Object.defineProperty;
+const configCreateV1 = Object.create;
+const configIsArrayV1 = Array.isArray;
+const configHasOwnV1 = Function.prototype.call.bind(
+  Object.prototype.hasOwnProperty
+) as (value: object, key: PropertyKey) => boolean;
+const CONFIG_MAX_DEPTH_V1 = 64;
+
+function failConfigV1(message: string, topKey: string): never {
+  if (topKey === 'textMatcher')
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo textMatcher must be a data property, not an accessor.'
+    );
+  throw new KnoloPluginError('IMAGE_INVALID', 'Knolo configuration ' + message);
+}
+
+function defineConfigFieldV1(
+  target: object,
+  key: string,
+  value: unknown
+): void {
+  const descriptor = configCreateV1(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.writable = true;
+  descriptor.enumerable = true;
+  descriptor.configurable = true;
+  configDefineV1(target, key, descriptor);
+}
+
+function configFieldPathV1(at: string, key: string): string {
+  return at ? at + '.' + key : key;
+}
+
+function configDataFieldV1(source: object, key: string, at: string): unknown {
+  const descriptor = configDescriptorV1(source, key);
+  if (descriptor === undefined) return undefined;
+  if (!configHasOwnV1(descriptor, 'value'))
+    failConfigV1(
+      configFieldPathV1(at, key) + ' must be a data property, not an accessor.',
+      at === '' ? key : ''
+    );
+  return descriptor.value;
+}
+
+function ownConfigDataV1(value: unknown, at = '', depth = 0): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= CONFIG_MAX_DEPTH_V1)
+    failConfigV1((at || 'config') + ' is nested too deeply.', '');
+  if (configIsArrayV1(value)) {
+    const length = configDataFieldV1(value, 'length', at) as number;
+    const copy: unknown[] = [];
+    for (let index = 0; index < length; index++) {
+      const key = String(index);
+      defineConfigFieldV1(
+        copy,
+        key,
+        ownConfigDataV1(
+          configDataFieldV1(value, key, at),
+          configFieldPathV1(at, key),
+          depth + 1
+        )
+      );
+    }
+    return copy;
+  }
+  const copy = configCreateV1(null) as Record<string, unknown>;
+  const keys = configOwnKeysV1(value);
+  for (let index = 0; index < keys.length; index++) {
+    const key = keys[index];
+    if (typeof key !== 'string') continue;
+    const descriptor = configDescriptorV1(value, key);
+    if (descriptor === undefined || descriptor.enumerable !== true) continue;
+    if (!configHasOwnV1(descriptor, 'value'))
+      failConfigV1(
+        configFieldPathV1(at, key) +
+          ' must be a data property, not an accessor.',
+        at === '' ? key : ''
+      );
+    defineConfigFieldV1(
+      copy,
+      key,
+      ownConfigDataV1(descriptor.value, configFieldPathV1(at, key), depth + 1)
+    );
+  }
+  return copy;
+}
+
 // Arrays this package builds are filled with Object.defineProperty and a
 // null-prototype descriptor, never with push or an index assignment, so an
 // index setter added to Array.prototype never runs on them.
