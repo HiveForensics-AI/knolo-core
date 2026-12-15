@@ -2,6 +2,7 @@ import { resolveAnchor } from './anchor.js';
 import { canonicalize } from './canonicalize.js';
 import { closeFrontiers } from './closure.js';
 import { coversPlan } from './cover.js';
+import { evaluateBound } from './evaluate.js';
 import { validatePlan } from './plan.js';
 import type { KarSession } from './session.js';
 import {
@@ -76,11 +77,18 @@ function buildExplanation(session: KarSession | null, result: KarEvaluation | Ka
     throw new Error('explainKarResult requires a KAR evaluation or certificate.');
   }
   const evaluation = isEvaluation(result) ? result : null;
-  const plan = evaluation?.plan ?? null;
-  const proposition = evaluation?.proposition ?? '';
+  const plan = evaluation?.plan ? validatePlan(evaluation.plan) : null;
+  const proposition = typeof evaluation?.proposition === 'string' ? evaluation.proposition : null;
+  const sessionMatches = Boolean(
+    session &&
+    session.image.knowledgeRoot === certificate.roots.knowledgeRoot &&
+    session.roots.semanticRoot === certificate.roots.semanticRoot
+  );
   const selected = new Set(certificate.evidenceIds);
   const choiceById = new Map(certificate.choices.map((choice) => [choice.evidenceId, choice]));
-  const admissions = session && plan ? admissionsFor(session, plan, proposition, certificate) : null;
+  const admissions = sessionMatches && session && plan && proposition !== null
+    ? admissionsFor(session, plan, proposition, certificate)
+    : null;
 
   const evidence: KarExplanationEvidence[] = [];
   const seen = new Set<string>();
@@ -129,8 +137,8 @@ function buildExplanation(session: KarSession | null, result: KarEvaluation | Ka
     },
     grounding: groundingLine(plan),
     frontiers: certificate.frontiers,
-    selectedEvidence: evaluation?.selectedEvidence ?? certificate.evidenceIds.map((id) => {
-      const object = session?.objects.get(id);
+    selectedEvidence: Array.isArray(evaluation?.selectedEvidence) ? evaluation.selectedEvidence : certificate.evidenceIds.map((id) => {
+      const object = sessionMatches ? session?.objects.get(id) : undefined;
       const row: KarSelectedEvidence = {
         id,
         frontiers: choiceById.get(id)?.frontiers ?? [],
@@ -219,7 +227,23 @@ export function renderKarEvaluation(evaluation: KarEvaluation): string {
 
 function admissionsFor(session: KarSession, plan: Plan, proposition: string, certificate: KarResult) {
   const validated = validatePlan(plan);
-  if (!validated || proposition.length === 0 && plan.anchor.mode !== 'supplied') return null;
+  if (!validated) return null;
+  const recomputed = evaluateBound({
+    prepared: {
+      image: session.projection,
+      knowledgeRoot: session.image.knowledgeRoot,
+      texts: session.texts as Map<string, string>,
+    },
+    graph: session.graph,
+    indexes: session.indexes,
+    imageInput: session.projection,
+    graphInput: session.graph,
+    query: proposition,
+    planInput: validated,
+    knowledgeRoot: session.image.knowledgeRoot,
+    semanticRoot: session.roots.semanticRoot,
+  });
+  if (canonicalize(recomputed) !== canonicalize(certificate)) return null;
   const nodeIds = new Set(session.nodeById.keys());
   const resolved = resolveAnchor(proposition, nodeIds, validated.anchor);
   if (resolved.rejected) return null;
