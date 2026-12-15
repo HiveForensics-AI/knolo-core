@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { makeContextPatch } from '../dist/index.js';
+import { buildPack, makeContextPatch, mountPack, query } from '../dist/index.js';
 
 function patch(text, budget) {
   return makeContextPatch([{ blockId: 1, score: 1, text, source: 'notes' }], { budget });
@@ -33,6 +33,29 @@ test('background recognizes final punctuation with or without trailing whitespac
   assert.deepEqual(patch(first).background, [first]);
   assert.deepEqual(patch(first + ' ').background, [first]);
   assert.deepEqual(patch('a'.repeat(201) + '.').background, ['a'.repeat(160)]);
+});
+
+test('both background sentences stay aligned with ranked pack hits', async () => {
+  const delivery = 'Shipping takes\r\nthree working days.';
+  const pickup =
+    'Shipping options include pickup at a nearby store with extended hours for customers ' +
+    'who place their orders online before noon and bring a photo ID when collecting their purchases.';
+  const src = await buildPack([
+    { id: 'delivery', text: `${delivery} Returns are free.` },
+    { id: 'pickup', text: pickup },
+  ]);
+  const hits = query(await mountPack({ src }), 'shipping');
+  assert.equal(hits.length, 2);
+  const result = makeContextPatch(hits, { budget: 'mini' });
+  const sentences = { delivery, pickup };
+  assert.deepEqual(
+    result.background,
+    hits.map((hit) => sentences[hit.source])
+  );
+  assert.deepEqual(
+    result.snippets,
+    hits.map(({ text, source }) => ({ text, source }))
+  );
 });
 
 test('background fallback keeps the 160-unit limit without adding an ellipsis', () => {
