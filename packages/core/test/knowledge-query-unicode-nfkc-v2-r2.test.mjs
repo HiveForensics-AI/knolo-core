@@ -190,27 +190,30 @@ test('B2: with a matcher, arrays and non-plain objects are rejected where planRo
       'array term ' + matcher
     );
     for (const odd of [new Date(0), new Map()]) {
-      // The snapshot copies the own enumerable data properties of a
-      // non-plain textQuery into a plain record, which is what CBOR encodes.
-      assert.equal(
-        queryKnowledgeImageV5(image, plan(Object.assign(odd, tq({ matcher }))))
-          .hits.length,
-        1,
+      // A non-plain textQuery is rejected, never copied into a plain record.
+      assert.throws(
+        () =>
+          queryKnowledgeImageV5(
+            image,
+            plan(Object.assign(odd, tq({ matcher })))
+          ),
+        /accessors are rejected/,
         'non-plain textQuery ' + matcher
       );
-      assert.equal(
-        queryKnowledgeImageV5(
-          image,
-          plan(
-            tq({
-              matcher,
-              terms: [
-                Object.assign(new Date(0), { text: 'cafe', phrase: false }),
-              ],
-            })
-          )
-        ).hits.length,
-        1,
+      assert.throws(
+        () =>
+          queryKnowledgeImageV5(
+            image,
+            plan(
+              tq({
+                matcher,
+                terms: [
+                  Object.assign(new Date(0), { text: 'cafe', phrase: false }),
+                ],
+              })
+            )
+          ),
+        /accessors are rejected/,
         'non-plain term ' + matcher
       );
     }
@@ -233,10 +236,12 @@ test('B2: with a matcher, arrays and non-plain objects are rejected where planRo
       1
     );
   }
-  // Without a matcher, arrays keep running as on main.
-  assert.equal(
-    queryKnowledgeImageV5(image, plan(Object.assign([], tq()), 1)).hits.length,
-    1
+  // Without a matcher, an array textQuery ran on main. The snapshot rejects
+  // every array that has own keys other than "length" and its indices, with or
+  // without a matcher.
+  assert.throws(
+    () => queryKnowledgeImageV5(image, plan(Object.assign([], tq()), 1)),
+    /accessors are rejected/
   );
 });
 
@@ -276,12 +281,9 @@ test('M1: with a matcher, executed fields must be enumerable data properties rea
     cases.push(['terms with foreign prototype', subclassed]);
   }
   for (const [label, textQuery] of cases) {
-    // An own Symbol.iterator is dropped by the snapshot and terms are read by
-    // index, so it no longer matters.
-    const expectReject =
-      !label.startsWith('own terms map') &&
-      label !== 'own terms iterator' &&
-      label !== 'terms with foreign prototype';
+    // The snapshot rejects an own key other than "length" and the indices, a
+    // symbol key and a foreign prototype, so every case is rejected.
+    const expectReject = true;
     if (expectReject)
       assert.throws(
         () => queryKnowledgeImageV5(image, plan(textQuery)),

@@ -496,6 +496,14 @@ function queryTextHasTermLegacy(text: string, term: string): boolean {
 // again (more than 30 combining marks in a row, see KIP-0007): the plan then
 // holds the word as the caller wrote it and the recorded query may hold it
 // folded.
+// Contract of the unicode-nfkc-v2 query-text check: it is a necessary
+// consistency check, not a proof that the plan was derived from the query.
+// It guarantees that every plan term appears, after folding, as a substring of
+// the folded recorded query, or, when folding the folded term changes it
+// again, as a substring of the recorded query itself; a term that folds to
+// nothing is rejected. It does not guarantee that the term is a whole word,
+// nor that the mode, the phrase flags or the set of terms are those the query
+// would produce. The result itself is checked by replaying the plan.
 function queryTextHasTermV2(text: string, term: string): boolean {
   const folded = foldTextV2(term);
   // A term that folds to nothing matches nothing, so it never comes from a

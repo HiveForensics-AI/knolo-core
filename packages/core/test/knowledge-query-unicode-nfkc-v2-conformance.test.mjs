@@ -630,10 +630,11 @@ test('query history does not record an array as a term or as textQuery, as befor
     };
     const p = { ...good.plan, version: versionOf(textQuery), textQuery };
     if (matcher === null) {
-      // Without a matcher the query path is unchanged from main and runs the term.
-      assert.equal(
-        queryKnowledgeImageV5(image, p).hits.length,
-        1,
+      // Without a matcher the query ran an array term on main. The snapshot
+      // rejects an array with own keys other than its indices.
+      assert.throws(
+        () => queryKnowledgeImageV5(image, p),
+        /accessors are rejected/,
         String(matcher)
       );
     } else {
@@ -641,13 +642,13 @@ test('query history does not record an array as a term or as textQuery, as befor
       // query rejects it.
       assert.throws(
         () => queryKnowledgeImageV5(image, p),
-        /terms with a matcher must be plain objects/,
+        /terms with a matcher must be plain objects|accessors are rejected/,
         String(matcher)
       );
     }
     assert.throws(
       () => append(p),
-      /Malformed V5 query history text query\./,
+      /Malformed V5 query history text query\.|Malformed V5 query history plan\./,
       'array term, matcher ' + matcher
     );
     const valid = append(good.plan);
@@ -657,7 +658,7 @@ test('query history does not record an array as a term or as textQuery, as befor
           ...valid,
           entries: [{ ...valid.entries[0], plan: p, planRoot: planRootOf(p) }],
         }),
-      /Malformed V5 query history text query\./,
+      /Malformed V5 query history text query\.|Malformed V5 query history plan\./,
       'verify array term, matcher ' + matcher
     );
   }
@@ -686,7 +687,7 @@ test('query history does not record an array as a term or as textQuery, as befor
       if (hasArrayTerm) {
         assert.throws(
           () => append(p),
-          /Malformed V5 query history text query\./,
+          /Malformed V5 query history text query\.|Malformed V5 query history plan\./,
           'append: ' + name
         );
         assert.throws(
@@ -697,16 +698,19 @@ test('query history does not record an array as a term or as textQuery, as befor
                 { ...valid.entries[0], plan: p, planRoot: planRootOf(p) },
               ],
             }),
-          /Malformed V5 query history text query\./,
+          /Malformed V5 query history text query\.|Malformed V5 query history plan\./,
           'verify: ' + name
         );
       } else {
-        const history = append(p);
-        assert.doesNotThrow(
-          () => verifyKnowledgeQueryHistoryV5(history),
+        // An own "some" on the terms array is an own key other than the
+        // indices, so the snapshot rejects the plan.
+        assert.throws(
+          () => append(p),
+          /Malformed V5 query history plan\./,
           'append: ' + name
         );
-        assert.doesNotThrow(
+        const history = append(good.plan);
+        assert.throws(
           () =>
             verifyKnowledgeQueryHistoryV5({
               ...history,
@@ -714,6 +718,7 @@ test('query history does not record an array as a term or as textQuery, as befor
                 { ...history.entries[0], plan: p, planRoot: planRootOf(p) },
               ],
             }),
+          /Malformed V5 query history plan\./,
           'verify: ' + name
         );
       }
@@ -733,7 +738,7 @@ test('query history does not record an array as a term or as textQuery, as befor
           version: versionOf(arrayTextQuery),
           textQuery: arrayTextQuery,
         }),
-      /Malformed V5 query history text query\./,
+      /Malformed V5 query history text query\.|Malformed V5 query history plan\./,
       'append array textQuery, matcher ' + matcher
     );
     const validHistory = append(good.plan);
@@ -752,15 +757,27 @@ test('query history does not record an array as a term or as textQuery, as befor
             },
           ],
         }),
-      /Malformed V5 query history text query\./,
+      /Malformed V5 query history text query\.|Malformed V5 query history plan\./,
       'verify array textQuery, matcher ' + matcher
     );
   }
-  // Other objects with text and phrase are records for canonical CBOR and
-  // stay accepted, as on main.
+  // A null-prototype term is a plain record and stays accepted. A Date term
+  // is not plain: the snapshot rejects it instead of copying it.
+  assert.throws(
+    () =>
+      append({
+        ...good.plan,
+        version: 1,
+        textQuery: {
+          mode: 'any',
+          rank: 'relevance',
+          terms: [Object.assign(new Date(0), { text: 'cafe', phrase: false })],
+        },
+      }),
+    /Malformed V5 query history plan\./
+  );
   for (const term of [
     Object.assign(Object.create(null), { text: 'cafe', phrase: false }),
-    Object.assign(new Date(0), { text: 'cafe', phrase: false }),
   ]) {
     const history = append({
       ...good.plan,
@@ -808,7 +825,10 @@ test('deserialized history keeps the legacy rules for extra keys without a match
     const tampered = decodeCanonicalCbor(bytes);
     tampered.entries[0].plan.textQuery.terms[0].extra = true;
     const decoded = deserializeKnowledgeQueryHistoryV1(canonicalCbor(tampered));
-    assert.deepEqual(decoded.entries[0].plan.textQuery.terms, term());
+    assert.deepEqual(
+      decoded.entries[0].plan.textQuery.terms.map((item) => ({ ...item })),
+      term()
+    );
     assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(decoded));
   }
 
@@ -823,11 +843,10 @@ test('deserialized history keeps the legacy rules for extra keys without a match
     const tampered = decodeCanonicalCbor(bytes);
     tampered.entries[0].plan.textQuery.custom = 1;
     const decoded = deserializeKnowledgeQueryHistoryV1(canonicalCbor(tampered));
-    assert.deepEqual(decoded.entries[0].plan.textQuery, {
-      mode: 'any',
-      rank: 'relevance',
-      terms: term(),
-    });
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(decoded.entries[0].plan.textQuery)),
+      { mode: 'any', rank: 'relevance', terms: term() }
+    );
     assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(decoded));
   }
 

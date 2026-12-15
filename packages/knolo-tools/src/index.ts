@@ -1819,6 +1819,9 @@ function queryTextHasTermLegacy(text: string, term: string): boolean {
 // Same rule as verifyKnoloReceiptBundleV1 in @knolo/core: the fold of the term
 // is in the fold of the recorded query, or the term is a word that folding
 // changes again and the recorded query holds it folded.
+// It is a necessary consistency check on substrings, not a proof that the
+// plan was derived from the query: it does not check whole words, the mode,
+// the phrase flags or the set of terms.
 function queryTextHasTermV2(text: string, term: string): boolean {
   const folded = foldTextV2(term);
   // A term that folds to nothing matches nothing, so it never comes from a
@@ -1875,7 +1878,7 @@ function parseKnoloSearch(
     if (text === undefined)
       throw new KnoloPluginError(
         'QUERY_INVALID',
-        'A search word with more than 30 combining marks in a row cannot be searched once its words are split by folding. Remove or shorten the combining marks.'
+        'A search word with more than 30 combining marks in a row cannot be searched when no word of the query, as written, folds to it (folding can split or change words, for example through compatibility characters or fullwidth quotes). Remove or shorten the combining marks.'
       );
     return { text, phrase: token.phrase };
   };

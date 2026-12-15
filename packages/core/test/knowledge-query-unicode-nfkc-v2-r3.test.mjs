@@ -213,7 +213,7 @@ test('r3 m1: with a matcher, symbol and non-enumerable extra keys are rejected',
   for (const textQuery of [symbolKey, hiddenKey, termSymbol]) {
     assert.throws(
       () => queryKnowledgeImageV5(image, plan(textQuery)),
-      /Unknown V5 text query key|allow only text and phrase/
+      /Unknown V5 text query key|allow only text and phrase|accessors are rejected/
     );
     const honest = queryKnowledgeImageV5(image, plan(tq({ matcher: V2 })));
     assert.throws(() =>

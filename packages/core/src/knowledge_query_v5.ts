@@ -2,6 +2,7 @@ import {
   canonicalCbor,
   digestDomain,
   mountKnowledgeImageV5,
+  V5_MAX_CBOR_DEPTH,
   type CborValue,
   type Digest,
   type KnowledgeImageV5,
@@ -321,9 +322,20 @@ export function verifyKnowledgeQueryResultV5(
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
     : mountKnowledgeImageV5(input);
-  if (!result || result.version !== 1 || result.stateRoot !== image.stateRoot)
+  // The result is snapshotted once, so every field is read once and the plan,
+  // roots and hits that are checked are the ones the caller passed.
+  const snapshot = snapshotRecordOnceV1(
+    result,
+    'V5 query result must be a plain object whose own keys are data properties and whose accessors are rejected.'
+  ) as KnowledgeQueryResultV1 | undefined;
+  if (
+    !snapshot ||
+    typeof snapshot !== 'object' ||
+    snapshot.version !== 1 ||
+    snapshot.stateRoot !== image.stateRoot
+  )
     throw new Error('V5 query result state root mismatch.');
-  const expected = queryKnowledgeImageV5(image, result.plan);
+  const expected = queryKnowledgeImageV5(image, snapshot.plan);
   // Undefined values are omitted, matching a missing field. Every other
   // enumerable field stays in the canonical bytes, so an extra field fails.
   const normalizeHits = (hits: readonly object[]): CborValue[] =>
@@ -335,13 +347,13 @@ export function verifyKnowledgeQueryResultV5(
       return normalized;
     });
   const expectedHits = canonicalCbor(normalizeHits(expected.hits));
-  const actualHits = canonicalCbor(normalizeHits(result.hits));
+  const actualHits = canonicalCbor(normalizeHits(snapshot.hits));
   const hitsMatch =
     expectedHits.length === actualHits.length &&
     expectedHits.every((byte, index) => byte === actualHits[index]);
   if (
-    expected.planRoot !== result.planRoot ||
-    expected.resultRoot !== result.resultRoot ||
+    expected.planRoot !== snapshot.planRoot ||
+    expected.resultRoot !== snapshot.resultRoot ||
     !hitsMatch
   ) {
     throw new Error('V5 query result root mismatch.');
@@ -449,39 +461,41 @@ function compareUtf8Text(left: string, right: string): number {
   return a.length - b.length;
 }
 
-// One snapshot per plan, taken before any other read. The plan and every
-// nested record must be plain (prototype Object.prototype or null), and every
-// own string key must be an enumerable data property. Accessors are rejected
-// without being called and inherited properties are never read. Keys that
-// canonical CBOR never encodes (symbols, non-enumerable unknown keys) are kept
-// non-enumerable so the extra-key checks still see them. Later code, including
-// canonical CBOR for planRoot, reads only the snapshot, so nothing can change
-// between validation, execution and commitment.
+// One generic snapshot of a whole plan, taken before any other read.
+//
+// Rules, at every depth:
+// - A record must be plain: its prototype is exactly Object.prototype or null.
+//   Date, Map, class instances and any other object are rejected.
+// - An array must be a plain array: prototype exactly Array.prototype, own keys
+//   only "length" and canonical indices, no holes, no own methods or iterator.
+// - Any symbol key is rejected, on records and on arrays.
+// - Any accessor is rejected, without being called (descriptor check).
+// - Every value is read once, from its descriptor, and copied recursively, so
+//   the copy shares no object with the caller.
+// - Inherited properties are never read: a field that only exists on a
+//   prototype is absent from the copy.
+// - Non-enumerable own string keys are kept, non-enumerable, in the copy: they
+//   are not encoded by canonical CBOR, but the extra-key checks still see them.
+// - Nesting deeper than the canonical CBOR limit is rejected.
+// A Proxy can change what its traps report; it is outside these rules and only
+// a thrown trap is turned into the malformed error.
 export function snapshotPlanV1(
   plan: KnowledgeQueryPlanV1,
   malformed: string
 ): KnowledgeQueryPlanV1 {
-  if (!plan || typeof plan !== 'object' || !isPlainObject(plan as object))
+  try {
+    if (!plan || typeof plan !== 'object' || !isPlainObject(plan as object))
+      throw new Error(malformed);
+    return snapshotValueV1(
+      plan,
+      malformed,
+      1,
+      new Set()
+    ) as KnowledgeQueryPlanV1;
+  } catch (error) {
+    if (error instanceof Error && error.message === malformed) throw error;
     throw new Error(malformed);
-  const snapshot = snapshotRecordV1(plan, malformed);
-  if (snapshot.filters !== undefined)
-    snapshot.filters = snapshotArrayV1(snapshot.filters, malformed, true);
-  if (snapshot.joins !== undefined && snapshot.joins !== null)
-    snapshot.joins = snapshotArrayV1(snapshot.joins, malformed, true);
-  if (snapshot.orderBy !== undefined && snapshot.orderBy !== null)
-    snapshot.orderBy = snapshotRecordV1(snapshot.orderBy, malformed);
-  if (snapshot.textQuery !== undefined && snapshot.textQuery !== null) {
-    const textQuery = Array.isArray(snapshot.textQuery)
-      ? (snapshotArrayV1(snapshot.textQuery, malformed, false) as Record<
-          string,
-          unknown
-        >)
-      : snapshotRecordV1(snapshot.textQuery, malformed);
-    if (textQuery.terms !== undefined)
-      textQuery.terms = snapshotArrayV1(textQuery.terms, malformed, true);
-    snapshot.textQuery = textQuery;
   }
-  return snapshot as unknown as KnowledgeQueryPlanV1;
 }
 
 const SNAPSHOT_FIELDS_V1 = new Set<unknown>([
@@ -508,27 +522,56 @@ const SNAPSHOT_FIELDS_V1 = new Set<unknown>([
   'rightField',
 ]);
 
-function snapshotRecordV1(
+function snapshotValueV1(
   value: unknown,
-  malformed: string
+  malformed: string,
+  depth: number,
+  path: Set<object>,
+  rawKey?: string
+): unknown {
+  if (value === null || typeof value !== 'object') {
+    if (typeof value === 'function' || typeof value === 'symbol')
+      throw new Error(malformed);
+    return value;
+  }
+  if (depth > V5_MAX_CBOR_DEPTH) throw new Error(malformed);
+  if (path.has(value)) throw new Error(malformed);
+  path.add(value);
+  try {
+    if (Array.isArray(value))
+      return snapshotArrayV1(value, malformed, depth, path);
+    if (!isPlainObject(value)) throw new Error(malformed);
+    return snapshotRecordV1(value, malformed, depth, path, rawKey);
+  } finally {
+    path.delete(value);
+  }
+}
+
+function snapshotRecordV1(
+  value: object,
+  malformed: string,
+  depth: number,
+  path: Set<object>,
+  rawKey?: string
 ): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    throw new Error(malformed);
-  // Nested records may be other objects (a Date term, as on main); only
-  // their own keys are copied. The plan itself must be plain.
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = Object.create(null) as Record<
+    string,
+    unknown
+  >;
   for (const key of Reflect.ownKeys(value)) {
+    if (typeof key === 'symbol') throw new Error(malformed);
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (descriptor === undefined) continue;
+    if (descriptor === undefined) throw new Error(malformed);
     if (!('value' in descriptor)) throw new Error(malformed);
-    // A non-enumerable data property is not encoded by canonical CBOR, so it
-    // is not part of the plan that planRoot commits. A known field must be
-    // enumerable (rejected here); any other key is kept non-enumerable, so
-    // the extra-key checks still reject it while reads and CBOR do not see it.
+    // A non-enumerable data property is not encoded by canonical CBOR. A
+    // known field must be enumerable; any other key is kept non-enumerable.
     if (descriptor.enumerable !== true && SNAPSHOT_FIELDS_V1.has(key))
       throw new Error(malformed);
     Object.defineProperty(out, key, {
-      value: descriptor.value,
+      value:
+        key === rawKey || key === 'plan'
+          ? descriptor.value
+          : snapshotValueV1(descriptor.value, malformed, depth + 1, path),
       enumerable: descriptor.enumerable === true,
       writable: true,
       configurable: true,
@@ -538,52 +581,49 @@ function snapshotRecordV1(
 }
 
 function snapshotArrayV1(
-  value: unknown,
+  value: unknown[],
   malformed: string,
-  records: boolean
-): unknown {
-  if (!Array.isArray(value)) return value;
-  const length = value.length;
+  depth: number,
+  path: Set<object>
+): unknown[] {
+  if (Object.getPrototypeOf(value) !== Array.prototype)
+    throw new Error(malformed);
+  const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  if (lengthDescriptor === undefined || !('value' in lengthDescriptor))
+    throw new Error(malformed);
+  const length = lengthDescriptor.value as number;
+  const keys = Reflect.ownKeys(value);
+  // "length" plus exactly the indices 0..length-1: no holes, no other own key.
+  if (keys.length !== length + 1) throw new Error(malformed);
   const out: unknown[] = [];
   for (let index = 0; index < length; index++) {
     const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
-    if (descriptor === undefined) {
-      out.push(undefined);
-      continue;
-    }
-    if (descriptor.enumerable !== true || !('value' in descriptor))
+    if (
+      descriptor === undefined ||
+      descriptor.enumerable !== true ||
+      !('value' in descriptor)
+    )
       throw new Error(malformed);
-    const item = descriptor.value;
-    out.push(
-      records && item !== null && typeof item === 'object'
-        ? Array.isArray(item)
-          ? snapshotArrayV1(item, malformed, false)
-          : snapshotRecordV1(item, malformed)
-        : item
-    );
-  }
-  // Named own properties of an array are not encoded, but validation may
-  // check them (an own Symbol.iterator is a symbol and is dropped).
-  for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== 'string' || key === 'length') continue;
-    if (/^(0|[1-9][0-9]*)$/.test(key) && Number(key) < length) continue;
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (descriptor === undefined) continue;
-    if (!('value' in descriptor)) throw new Error(malformed);
-    // A non-enumerable data property is not encoded by canonical CBOR, so it
-    // is not part of the plan that planRoot commits. A known field must be
-    // enumerable (rejected here); any other key is kept non-enumerable, so
-    // the extra-key checks still reject it while reads and CBOR do not see it.
-    if (descriptor.enumerable !== true && SNAPSHOT_FIELDS_V1.has(key))
-      throw new Error(malformed);
-    Object.defineProperty(out, key, {
-      value: descriptor.value,
-      enumerable: descriptor.enumerable === true,
-      writable: true,
-      configurable: true,
-    });
+    out.push(snapshotValueV1(descriptor.value, malformed, depth + 1, path));
   }
   return out;
+}
+
+// One snapshot of any caller record (a query result, a history), with the
+// same rules as snapshotPlanV1 at every depth.
+export function snapshotRecordOnceV1(
+  value: unknown,
+  malformed: string,
+  rawKey?: string
+): unknown {
+  try {
+    if (!value || typeof value !== 'object' || !isPlainObject(value as object))
+      throw new Error(malformed);
+    return snapshotValueV1(value, malformed, 1, new Set(), rawKey);
+  } catch (error) {
+    if (error instanceof Error && error.message === malformed) throw error;
+    throw new Error(malformed);
+  }
 }
 
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
