@@ -15,17 +15,29 @@ export async function evaluatePack(packBytes, queries) {
 
 export async function loadQueries(path) {
   const raw = await readFile(path, 'utf8');
-  return raw.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  return raw
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .map((line) => JSON.parse(line));
 }
 
 function retrievalMetrics(hits, relevant) {
-  const wanted = new Set(relevant); const ranked = hits.map((hit) => hit.id);
-  const relevantHits = ranked.filter((id) => wanted.has(id));
-  const recallAtK = wanted.size ? relevantHits.length / wanted.size : (ranked.length ? 0 : 1);
+  const wanted = new Set(relevant);
+  const ranked = hits.map((hit) => hit.id);
+  const seenRelevant = new Set();
+  let dcg = 0;
+  for (let index = 0; index < ranked.length; index++) {
+    const id = ranked[index];
+    if (wanted.has(id) && !seenRelevant.has(id)) {
+      seenRelevant.add(id);
+      dcg += 1 / Math.log2(index + 2);
+    }
+  }
+  const relevantCount = seenRelevant.size;
+  const recallAtK = wanted.size ? relevantCount / wanted.size : (ranked.length ? 0 : 1);
   const first = ranked.findIndex((id) => wanted.has(id));
-  const dcg = ranked.reduce((sum, id, index) => sum + (wanted.has(id) ? 1 / Math.log2(index + 2) : 0), 0);
   const ideal = [...wanted].slice(0, ranked.length).reduce((sum, _id, index) => sum + 1 / Math.log2(index + 2), 0);
-  return { recallAtK: Number(recallAtK.toFixed(6)), reciprocalRank: first < 0 ? 0 : Number((1 / (first + 1)).toFixed(6)), ndcgAtK: Number((ideal ? dcg / ideal : ranked.length ? 0 : 1).toFixed(6)), hitCount: ranked.length, relevantCount: relevantHits.length };
+  return { recallAtK: Number(recallAtK.toFixed(6)), reciprocalRank: first < 0 ? 0 : Number((1 / (first + 1)).toFixed(6)), ndcgAtK: Number((ideal ? dcg / ideal : ranked.length ? 0 : 1).toFixed(6)), hitCount: ranked.length, relevantCount };
 }
 
 function aggregateMetrics(rows) {
