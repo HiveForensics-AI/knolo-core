@@ -109,10 +109,14 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   const lexEntries: Array<[string, number]> = JSON.parse(lexJson);
   const lexicon = new Map<string, number>(lexEntries);
 
-  const postCount = readLength(dv, offset, buf.byteLength, 'postings');
+  if (offset < 0 || offset + 4 > buf.byteLength)
+    throw new Error('Invalid or truncated pack: missing postings length.');
+  const postCount = dv.getUint32(offset, true);
   if (postCount > 128 * 1024 * 1024)
     throw new Error('Legacy postings declaration exceeds safety limit.');
   offset += 4;
+  if (postCount * 4 > buf.byteLength - offset)
+    throw new Error('Invalid or truncated pack: postings exceeds payload.');
   const postings = new Uint32Array(postCount);
   for (let i = 0; i < postCount; i++) {
     postings[i] = dv.getUint32(offset, true);
@@ -258,16 +262,32 @@ function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
   const vectors = sem?.blocks?.vectors;
   const scales = sem?.blocks?.scales;
 
-  const vecs = new Int8Array(
-    blob.buffer,
-    blob.byteOffset + Number(vectors?.byteOffset ?? 0),
-    Number(vectors?.length ?? 0)
-  );
+  const vecOffset = Number(vectors?.byteOffset ?? 0);
+  const vecLen = Number(vectors?.length ?? 0);
+  if (
+    !Number.isSafeInteger(vecOffset) ||
+    !Number.isSafeInteger(vecLen) ||
+    vecOffset < 0 ||
+    vecLen < 0 ||
+    vecOffset + vecLen > blob.byteLength
+  ) {
+    throw new Error('Invalid semantic vectors bounds.');
+  }
+  const vecs = new Int8Array(blob.buffer, blob.byteOffset + vecOffset, vecLen);
 
   let scaleView: Uint16Array | undefined;
   if (scales) {
     const scaleLen = Number(scales.length ?? 0);
     const scaleOffset = Number(scales.byteOffset ?? 0);
+    if (
+      !Number.isSafeInteger(scaleOffset) ||
+      !Number.isSafeInteger(scaleLen) ||
+      scaleOffset < 0 ||
+      scaleLen < 0 ||
+      scaleOffset + scaleLen * 2 > blob.byteLength
+    ) {
+      throw new Error('Invalid semantic scales bounds.');
+    }
     const dv = new DataView(
       blob.buffer,
       blob.byteOffset + scaleOffset,
@@ -292,14 +312,20 @@ function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
+    let res: Response;
     try {
-      const res = await fetch(src);
-      return await res.arrayBuffer();
+      res = await fetch(src);
     } catch {
       throw new Error(
         'mountPack({src: string}) expects a URL in React Native. For local files, load bytes in your app and pass Uint8Array/ArrayBuffer.'
       );
     }
+    if (!res.ok) {
+      throw new Error(
+        `Failed to fetch pack from ${src}: HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}.`
+      );
+    }
+    return await res.arrayBuffer();
   }
   return toArrayBuffer(src);
 }
