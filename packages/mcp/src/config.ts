@@ -235,7 +235,7 @@ export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
     maxQueryBytes: config.maxQueryBytes,
     maxAuditRecords: config.maxAuditRecords,
     maxAuditBytes: config.maxAuditBytes,
-    ...(textMatcher ? { textMatcher } : {}),
+    ...(textMatcher !== undefined ? { textMatcher } : {}),
   };
 }
 

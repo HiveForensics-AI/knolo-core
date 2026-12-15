@@ -547,16 +547,19 @@ function foldTextLegacy(text: string): string {
 
 // unicode-nfkc-v2 compares with the frozen Unicode 17.0 fold, never the
 // host's toLowerCase or normalize. A term matches when its fold is in the fold
-// of the recorded query. The one other case is a word that folding changes
-// again (more than 30 combining marks in a row, see KIP-0007): the plan then
-// holds the word as the caller wrote it and the recorded query may hold it
-// folded.
+// of the recorded query or of its unescaped form (\" and \\ escapes
+// removed). The one other case is a word that folding changes again (more
+// than 30 combining marks in a row, see KIP-0007): the plan then holds the
+// word as the caller wrote it and the recorded query may hold it folded; the
+// folded term may then appear in the recorded query or in its unescaped
+// form, without further folding.
 // Contract of the unicode-nfkc-v2 query-text check: it is a necessary
 // consistency check, not a proof that the plan was derived from the query.
 // It guarantees that every plan term appears, after folding, as a substring of
-// the folded recorded query, or, when folding the folded term changes it
-// again, as a substring of the recorded query itself; a term that folds to
-// nothing is rejected. It does not guarantee that the term is a whole word,
+// the folded recorded query or of its folded unescaped form, or, when folding
+// the folded term changes it again, as a substring of the recorded query or of
+// its unescaped form without further folding; a term that folds to nothing is
+// rejected. It does not guarantee that the term is a whole word,
 // nor that the mode, the phrase flags or the set of terms are those the query
 // would produce. The result itself is checked by replaying the plan.
 function queryTextHasTermV2(
@@ -695,7 +698,7 @@ function rejectFields(
   fields: string[],
   label: string
 ): void {
-  // An indexed loop: a replaced array iterator cannot skip a field.
+  // An indexed loop over the field list.
   for (let index = 0; index < fields.length; index++) {
     const field = fields[index];
     if (hasOwnPropertyV1(value, field))

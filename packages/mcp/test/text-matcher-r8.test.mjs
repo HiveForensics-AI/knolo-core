@@ -63,3 +63,37 @@ test('r10: an explicit textMatcher is never dropped, even when it is not enumera
   );
   assert.equal(knoloPluginConfig(json).textMatcher, 'unicode-nfkc-v2');
 });
+
+test('r11: knoloPluginConfig writes an explicit textMatcher whenever it is not undefined', () => {
+  const root = path.join(os.tmpdir(), 'knolo-mcp-matcher-r11');
+  const base = parseKnoloMcpConfig({
+    agentId: 'box',
+    auditDir: path.join(root, 'audit'),
+    mounts: [
+      {
+        id: 'skills',
+        path: path.join(root, 'skills.v5'),
+        sha256: 'ab'.repeat(32),
+        stateRoot: 'sha256-' + 'cd'.repeat(32),
+        policyPath: path.join(root, 'policy.json'),
+        agents: ['box'],
+        principal: 'box:reader',
+      },
+    ],
+  });
+  // parseKnoloMcpConfig only ever yields a valid matcher or undefined; a
+  // value passed directly is written as it is, never dropped because it is
+  // falsy.
+  for (const value of ['legacy-v1', 'unicode-nfkc-v2', '', null, 0, false]) {
+    const out = knoloPluginConfig({ ...base, textMatcher: value });
+    assert.equal(Object.hasOwn(out, 'textMatcher'), true, String(value));
+    assert.equal(out.textMatcher, value, String(value));
+  }
+  assert.equal(
+    Object.hasOwn(
+      knoloPluginConfig({ ...base, textMatcher: undefined }),
+      'textMatcher'
+    ),
+    false
+  );
+});

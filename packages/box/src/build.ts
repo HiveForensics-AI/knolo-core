@@ -387,7 +387,7 @@ export function mcpConfig(
     ];
   });
   const agentId = config.agentId ?? 'box';
-  // Read once: the matcher that is checked is the matcher that is written.
+  // Read once and preserve the matcher validated by loadBoxConfig.
   const textMatcher = config.textMatcher;
   return {
     agentId,
@@ -404,7 +404,7 @@ export function mcpConfig(
     auditDir,
     maxAuditRecords: MAX_AUDIT_RECORDS,
     maxAuditBytes: MAX_AUDIT_BYTES,
-    ...(textMatcher ? { textMatcher } : {}),
+    ...(textMatcher !== undefined ? { textMatcher } : {}),
     mounts,
   };
 }

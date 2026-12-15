@@ -135,7 +135,7 @@ export async function loadBoxConfig(
     agentId: identity.agentId,
     ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
     autoRebuild: identity.autoRebuild,
-    ...(textMatcher ? { textMatcher } : {}),
+    ...(textMatcher !== undefined ? { textMatcher } : {}),
     configPath: path.resolve(configPath),
     scopes,
   };

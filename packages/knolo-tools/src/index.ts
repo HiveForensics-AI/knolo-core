@@ -1843,8 +1843,10 @@ function foldTextLegacy(text: string): string {
 }
 
 // Same rule as verifyKnoloReceiptBundleV1 in @knolo/core: the fold of the term
-// is in the fold of the recorded query, or the term is a word that folding
-// changes again and the recorded query holds it folded.
+// is in the fold of the recorded query or of its folded unescaped form (\"
+// and \\ escapes removed), or the term is a word that folding changes again
+// and the recorded query or its unescaped form holds it folded, without
+// further folding.
 // It is a necessary consistency check on substrings, not a proof that the
 // plan was derived from the query: it does not check whole words, the mode,
 // the phrase flags or the set of terms.

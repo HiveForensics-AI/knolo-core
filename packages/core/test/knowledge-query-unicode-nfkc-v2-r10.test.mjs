@@ -83,6 +83,34 @@ test('r10 A-M2: an array snapshot checks the whole key set, not only its size', 
     () => snap(planOf({ filters: reporting(['length', 'x']) })),
     'length first'
   );
+  // A pure permutation: the right keys, in the wrong order.
+  throwsMalformed(
+    () => snap(planOf({ filters: reporting(['length', '0']) })),
+    'permuted keys'
+  );
+  // An invalid key list is rejected before any descriptor of its keys is
+  // requested: only the "length" descriptor is read.
+  for (const keys of [
+    ['x', 'length'],
+    [Symbol('s'), 'length'],
+    ['length', 'x'],
+    ['length', '0'],
+  ]) {
+    const asked = [];
+    const target = [filter];
+    const counting = new Proxy(target, {
+      ownKeys: () => keys,
+      getOwnPropertyDescriptor: (t, key) => {
+        asked.push(String(key));
+        return Reflect.getOwnPropertyDescriptor(t, key);
+      },
+    });
+    throwsMalformed(
+      () => snap(planOf({ filters: counting })),
+      'descriptors ' + keys.map(String).join(',')
+    );
+    assert.deepEqual(asked, ['length'], keys.map(String).join(','));
+  }
   // The order Reflect.ownKeys gives for an ordinary array is accepted.
   assert.deepEqual(
     snap(planOf({ filters: reporting(['0', 'length']) })).filters[0].value,
@@ -169,6 +197,22 @@ function mainCanonicalizeJson(value) {
   }
   return value;
 }
+function keepProtoCanonicalizeJson(value) {
+  if (Array.isArray(value)) return value.map(keepProtoCanonicalizeJson);
+  if (value && typeof value === 'object') {
+    const sorted = Object.create(null);
+    for (const key of Object.keys(value).sort())
+      if (value[key] !== undefined)
+        Object.defineProperty(sorted, key, {
+          value: keepProtoCanonicalizeJson(value[key]),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+    return sorted;
+  }
+  return value;
+}
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 const mainDigest = (body) => sha(JSON.stringify(mainCanonicalizeJson(body)));
 
@@ -211,14 +255,10 @@ test('r10 A-M7: the evidence digest is main\'s, including a "__proto__" key', ()
     );
     // A digest over the text that keeps "__proto__" is not main's digest.
     if (text.includes('__proto__')) {
-      const kept = sha(
-        '{' +
-          Object.keys(body)
-            .sort()
-            .map((key) => JSON.stringify(key) + ':' + JSON.stringify(body[key]))
-            .join(',') +
-          '}'
-      );
+      // Same recursive canonicalization as main's, except that a
+      // "__proto__" key is kept (defined on a null-prototype object), so the
+      // two digests differ only by that key.
+      const kept = sha(JSON.stringify(keepProtoCanonicalizeJson(body)));
       assert.notEqual(kept, digest);
       assert.throws(
         () => verifyKnoloReceiptBundleV1(bundleOf(body, kept), image.bytes),

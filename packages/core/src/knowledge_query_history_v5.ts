@@ -99,7 +99,15 @@ export function appendKnowledgeQueryHistoryV5(
       canonicalCbor(body as unknown as CborValue)
     ),
   };
-  return rebuild({ version: 1, entries: [...verified.entries, entry] });
+  // The returned history is snapshotted like any history that is verified,
+  // so the object-reference budget (and every other snapshot rule) applies
+  // to the final history too: extra entry fields kept from the input can
+  // put an input history exactly at the budget, and the new entry would
+  // push the result over it. Every history returned here therefore passes
+  // verifyKnowledgeQueryHistoryV5, or the append fails.
+  return snapshotHistory(
+    rebuild({ version: 1, entries: [...verified.entries, entry] })
+  );
 }
 
 export function verifyKnowledgeQueryHistoryV5(
@@ -216,7 +224,9 @@ export function serializeKnowledgeQueryHistoryV1(
 // the bytes stays an own field. No caller object, accessor or Proxy can reach
 // asEntry or asPlan. A field a plan omits is an ordinary missing property, as
 // on main; under the threat model Object.prototype holds no such field. The
-// result is then snapshotted and every root is recomputed (snapshotHistory).
+// result is then snapshotted (snapshotHistory): planRoot, entryRoot and
+// historyRoot are recomputed, while stateRoot and resultRoot are only
+// validated as digests (they are bound into entryRoot, not replayed).
 export function deserializeKnowledgeQueryHistoryV1(
   bytes: Uint8Array
 ): KnowledgeQueryHistoryV1 {
