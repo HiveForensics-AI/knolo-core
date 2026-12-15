@@ -10,6 +10,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { normalizeRegistryUrl } from './registry/config.mjs';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -52,7 +53,7 @@ async function addMount(args, options) {
     cwd,
     homeDir,
     lock: await readLock(cwd),
-    addPack: options.addPack ?? ((spec) => defaultAddPack(spec, options)),
+    options,
   });
   const bytes = await readImage(resolved.filePath);
   const sha256 = digest(bytes);
@@ -176,7 +177,7 @@ async function removeMount(args, options) {
   return report;
 }
 
-async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
+async function resolveImage({ ref, flags, cwd, homeDir, lock, options }) {
   const digestMatch = DIGEST_PATTERN.exec(ref);
   if (digestMatch) {
     const sha256 = digestMatch[1];
@@ -235,6 +236,9 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
       if (error?.code !== 'ENOENT') throw error;
     }
   }
+  const registry = entry?.sha256 ? lock.registry : undefined;
+  const addPack =
+    options.addPack ?? ((spec) => defaultAddPack(spec, options, registry));
   const added = await addPack(ref);
   if (!added?.path || !SHA256_PATTERN.test(added.sha256 ?? '')) {
     throw new Error(
@@ -264,9 +268,13 @@ function lockStateRoot(lock, sha256) {
   return found;
 }
 
-async function defaultAddPack(ref, options) {
+async function defaultAddPack(ref, options, registry) {
+  const args = [ref];
+  if (registry !== undefined) {
+    args.push('--registry', normalizeRegistryUrl(registry));
+  }
   const { runHubAdd } = await import('./registry/commands.mjs');
-  return runHubAdd([ref], {
+  return runHubAdd(args, {
     core: options.core,
     cwd: options.cwd ?? process.cwd(),
     homeDir: options.homeDir ?? homedir(),
@@ -459,7 +467,7 @@ async function readLock(cwd) {
     !Array.isArray(value.packs)
       ? value.packs
       : {};
-  return { packs };
+  return { registry: value?.registry, packs };
 }
 
 async function writeConfig(configPath, value) {
