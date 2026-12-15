@@ -43,13 +43,20 @@ export function consolidateMemories(
       return true;
     })
     .slice()
-    .sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id))
+    .sort((a, b) => a.ts - b.ts || compareCodeUnits(a.id, b.id))
     .map((memory) => ({
       id: memory.id,
       heading: `${memory.kind}: ${memory.labels.join('/')}`,
       namespace: `${namespacePrefix}.${memory.kind}`,
       text: memory.text,
     }));
+}
+
+// Order by UTF-16 code units, the same order as Array.prototype.sort() with no
+// comparator. localeCompare() depends on the host's ICU locale, which would let
+// the same input produce different results on different machines.
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function isCortex(
