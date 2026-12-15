@@ -84,7 +84,18 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
       'The code image request failed.'
     );
   }
-  const pin = parsePin(pinBytes.toString('utf8'));
+  let pinText: string;
+  try {
+    pinText = new TextDecoder('utf-8', { fatal: true })
+      .decode(pinBytes)
+      .replace(/^\uFEFF/, '');
+  } catch {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      'The code image pin is not valid UTF-8.'
+    );
+  }
+  const pin = parsePin(pinText);
   const fileSha256 = sha256(packBytes);
   if (fileSha256 !== pin.fileSha256) {
     throw new CodeImageError(
@@ -134,19 +145,37 @@ function parsePin(text: string): CodePin {
       'The code image pin is not JSON.'
     );
   }
-  if (!value || typeof value !== 'object') {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
       'The code image pin is unreadable.'
     );
   }
-  const pin = value as Partial<CodePin>;
+  const record = value as Record<string, unknown>;
+  const version = Object.hasOwn(record, 'version') ? record.version : undefined;
+  const fileSha256 = Object.hasOwn(record, 'fileSha256')
+    ? record.fileSha256
+    : undefined;
+  const packDigest = Object.hasOwn(record, 'packDigest')
+    ? record.packDigest
+    : undefined;
+  const docs = Object.hasOwn(record, 'docs') ? record.docs : undefined;
+  const chunkers = Object.hasOwn(record, 'chunkers')
+    ? record.chunkers
+    : undefined;
   if (
-    pin.version !== 1 ||
-    typeof pin.fileSha256 !== 'string' ||
-    typeof pin.packDigest !== 'string' ||
-    typeof pin.docs !== 'number' ||
-    !Array.isArray(pin.chunkers)
+    version !== 1 ||
+    typeof fileSha256 !== 'string' ||
+    typeof packDigest !== 'string' ||
+    typeof docs !== 'number' ||
+    !Number.isSafeInteger(docs) ||
+    Object.is(docs, -0) ||
+    docs < 0 ||
+    !Array.isArray(chunkers) ||
+    !chunkers.every(
+      (item, index) =>
+        Object.hasOwn(chunkers, index) && typeof item === 'string'
+    )
   ) {
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
@@ -155,10 +184,10 @@ function parsePin(text: string): CodePin {
   }
   return {
     version: 1,
-    fileSha256: pin.fileSha256,
-    packDigest: pin.packDigest,
-    docs: pin.docs,
-    chunkers: pin.chunkers.filter((entry) => typeof entry === 'string'),
+    fileSha256,
+    packDigest,
+    docs,
+    chunkers: [...chunkers],
   };
 }
 
