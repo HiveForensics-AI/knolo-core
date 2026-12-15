@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
+import { spawnSync } from 'node:child_process';
 import { KnowledgeImageStoreV5, createKnowledgeImageV5 } from '../dist/index.js';
 
 const encoder = new TextEncoder();
@@ -126,7 +127,7 @@ test('valid transaction objects commit exactly as before', () => {
   tx.addObject({ kind: 'chunk', bytes: view, meta });
   tx.addObject({ kind: 'chunk', bytes: Buffer.from('buffer bytes'), meta: {} });
   tx.addObjects([
-    { kind: 'chunk', bytes: otherRealm, meta: vm.runInNewContext("({ realm: 'other' })") },
+    { kind: 'chunk', bytes: otherRealm, meta: { realm: 'other' } },
     { kind: 'chunk', bytes: new Uint8Array(0), meta: Object.create(null) },
   ]);
   view[0] = 0;
@@ -171,103 +172,143 @@ function rejectMeta(meta) {
   assertNothingQueued(tx);
 }
 
-// Object.create(proto) whose proto is null-prototyped, carries an own
-// constructor: Object and an enumerable source, so { ...meta } drops source.
-function forgedConstructorMeta() {
-  const proto = Object.create(null);
-  Object.defineProperty(proto, 'constructor', { value: Object });
-  proto.source = 'policy.md';
-  const meta = Object.create(proto);
-  assert.equal(meta.source, 'policy.md');
-  assert.deepEqual({ ...meta }, {});
-  return meta;
+function committedMeta(meta, text = 'x') {
+  const tx = store().beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes: encoder.encode(text), meta });
+  return tx.commit().objects.find((object) => decoder.decode(object.bytes) === text).meta;
 }
 
-test('V5 transactions reject meta whose inherited enumerable keys the copy would drop', () => {
+test('a meta inheriting source from a null-prototyped object is rejected', () => {
   const inherited = Object.create(null);
   inherited.source = 'policy.md';
   const meta = Object.create(inherited);
   assert.equal(meta.source, 'policy.md');
   assert.deepEqual({ ...meta }, {});
-  const symbol = Symbol('source');
-  const symbolProto = { [symbol]: 'policy.md' };
-  const inheritedSymbol = Object.create(symbolProto);
-  const deeper = Object.create(null);
-  deeper.source = 'policy.md';
-  const twoLevels = Object.create(Object.create(deeper));
-  const shadowed = Object.create(inherited);
-  Object.defineProperty(shadowed, 'source', { value: 'own.md', enumerable: false });
-  for (const value of [meta, forgedConstructorMeta(), inheritedSymbol, twoLevels, shadowed, Object.create({ source: 'a.md' })]) {
-    rejectMeta(value);
-  }
+  rejectMeta(meta);
+});
+
+test('a meta inheriting source from a null-prototyped object with its own constructor: Object is rejected', () => {
+  const proto = Object.create(null);
+  Object.defineProperty(proto, 'constructor', { value: Object });
+  proto.source = 'policy.md';
+  const meta = Object.create(proto);
+  assert.deepEqual({ ...meta }, {});
+  rejectMeta(meta);
   const tx = store().beginTransaction();
-  assert.throws(
-    () => tx.addObjects([{ kind: 'chunk', bytes: encoder.encode('ok'), meta: {} }, { kind: 'chunk', bytes: encoder.encode('x'), meta: forgedConstructorMeta() }]),
-    PLAIN_META_ERROR
-  );
+  assert.throws(() => tx.addObjects([{ kind: 'chunk', bytes: encoder.encode('ok'), meta: {} }, { kind: 'chunk', bytes: encoder.encode('x'), meta }]), PLAIN_META_ERROR);
   assertNothingQueued(tx);
 });
 
-test('V5 transactions accept ordinary meta with a Symbol.toStringTag and never read it', () => {
-  // At 5b559cf the toString check rejected these ordinary objects, which main accepted.
+test('a Date meta is rejected', () => {
+  rejectMeta(new Date(0));
+});
+
+test('a Map meta is rejected', () => {
+  rejectMeta(new Map([['source', 'a.md']]));
+});
+
+test('a class instance meta is rejected', () => {
+  rejectMeta(new (class Meta {
+    source = 'a.md';
+  })());
+});
+
+test('an ordinary meta with a Symbol.toStringTag value is accepted', () => {
   const tagged = { source: 'policy.md' };
   Object.defineProperty(tagged, Symbol.toStringTag, { value: 'Metadata' });
-  const taggedNull = Object.assign(Object.create(null), { source: 'null.md' });
-  Object.defineProperty(taggedNull, Symbol.toStringTag, { value: 'Metadata' });
+  assert.equal(committedMeta(tagged).source, 'policy.md');
+});
+
+test('a null-prototype meta with a Symbol.toStringTag value is accepted', () => {
+  const tagged = Object.assign(Object.create(null), { source: 'null.md' });
+  Object.defineProperty(tagged, Symbol.toStringTag, { value: 'Metadata' });
+  assert.equal(committedMeta(tagged).source, 'null.md');
+});
+
+test('a Symbol.toStringTag getter on an ordinary meta is never called', () => {
   let tagReads = 0;
-  const getterTag = { source: 'getter.md' };
-  Object.defineProperty(getterTag, Symbol.toStringTag, {
+  const meta = { source: 'getter.md' };
+  Object.defineProperty(meta, Symbol.toStringTag, {
     get() {
       tagReads += 1;
       throw new Error('Unexpected getter execution');
     },
   });
-  const tx = store().beginTransaction();
-  tx.addObject({ kind: 'chunk', bytes: encoder.encode('tagged'), meta: tagged });
-  tx.addObjects([
-    { kind: 'chunk', bytes: encoder.encode('tagged null'), meta: taggedNull },
-    { kind: 'chunk', bytes: encoder.encode('getter tag'), meta: getterTag },
-  ]);
+  assert.equal(committedMeta(meta).source, 'getter.md');
   assert.equal(tagReads, 0);
-  const committed = tx.commit().objects;
-  const metaOf = (text) => committed.find((object) => decoder.decode(object.bytes) === text).meta;
-  assert.equal(metaOf('tagged').source, 'policy.md');
-  assert.equal(metaOf('tagged null').source, 'null.md');
-  assert.equal(metaOf('getter tag').source, 'getter.md');
 });
 
-test('V5 transactions accept meta whose prototype adds no enumerable key', () => {
-  // Object.create(Object.create(null)), a custom prototype without enumerable
-  // keys, and Math, JSON, Reflect, Atomics and Intl copy to the same enumerable
-  // keys they have, so nothing is lost.
-  const custom = Object.create(null);
-  Object.defineProperty(custom, 'hidden', { value: 1 });
-  const metas = [Object.create(Object.create(null)), Object.create(custom), Object.create(Object.prototype), Math, JSON, Reflect, Atomics, Intl, vm.runInNewContext('Math')];
-  const tx = store().beginTransaction();
-  metas.forEach((meta, index) => {
-    meta.own = 'own' + index;
-    assert.deepEqual(Object.keys({ ...meta }), ['own']);
-    tx.addObject({ kind: 'chunk', bytes: encoder.encode('m' + index), meta });
-  });
-  const committed = tx.commit().objects;
-  metas.forEach((meta, index) => {
-    const object = committed.find((entry) => decoder.decode(entry.bytes) === 'm' + index);
-    assert.deepEqual(Object.keys(object.meta), ['own']);
-    assert.equal(object.meta.own, 'own' + index);
-  });
+test('a meta whose Proxy prototype reports itself as its prototype is rejected promptly', () => {
+  // Run in a child process with a time limit, so a non-terminating check fails
+  // the test instead of hanging the suite.
+  const child = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+      import assert from 'node:assert/strict';
+      const { KnowledgeImageStoreV5, createKnowledgeImageV5 } = await import(${JSON.stringify(new URL('../dist/index.js', import.meta.url).href)});
+      const store = new KnowledgeImageStoreV5(createKnowledgeImageV5({ actor: 'child', sequence: 1, objects: [] }));
+      const proto = new Proxy(Object.create(null), { getPrototypeOf() { return proto; } });
+      const meta = Object.create(proto);
+      const tx = store.beginTransaction();
+      assert.throws(() => tx.addObject({ kind: 'chunk', bytes: new Uint8Array([1]), meta }), /^Error: V5 transaction object meta must be a plain object\\.$/);
+      assert.equal(tx.objects.length, 0);
+      console.log('rejected');
+      `,
+    ],
+    { timeout: 10_000, encoding: 'utf8' }
+  );
+  assert.equal(child.signal, null, 'child process was killed, probably by the time limit');
+  assert.equal(child.status, 0, child.stderr);
+  assert.match(child.stdout, /rejected/);
 });
 
-test('V5 transactions reject meta whose prototype traps throw', () => {
-  const throwingProto = new Proxy({}, {
-    getPrototypeOf() {
-      throw new Error('prototype trap');
-    },
-  });
-  rejectMeta(Object.create(throwingProto));
-  const throwingKeys = new Proxy(Object.create(null), {
+test('a meta Proxy whose ownKeys trap throws during the copy gives the plain-object error', () => {
+  const meta = new Proxy({ source: 'a.md' }, {
     ownKeys() {
       throw new Error('ownKeys trap');
     },
   });
-  rejectMeta(Object.create(throwingKeys));
+  rejectMeta(meta);
+});
+
+test('a meta Proxy whose get trap throws during the copy gives the plain-object error', () => {
+  const meta = new Proxy({ source: 'a.md' }, {
+    get() {
+      throw new Error('get trap');
+    },
+  });
+  rejectMeta(meta);
+});
+
+test('a meta Proxy whose getPrototypeOf trap throws gives the plain-object error', () => {
+  const meta = new Proxy({ source: 'a.md' }, {
+    getPrototypeOf() {
+      throw new Error('getPrototypeOf trap');
+    },
+  });
+  rejectMeta(meta);
+});
+
+test('a meta whose enumerable getter throws during the copy gives the plain-object error', () => {
+  const meta = {
+    get source() {
+      throw new Error('getter');
+    },
+  };
+  rejectMeta(meta);
+});
+
+test('a null-prototype meta is accepted', () => {
+  const meta = Object.assign(Object.create(null), { source: 'null.md' });
+  assert.deepEqual(committedMeta(meta), { source: 'null.md' });
+});
+
+test('a plain meta from another realm is rejected', () => {
+  // Its prototype is the Object.prototype of that realm, not this one.
+  const meta = vm.runInNewContext("({ source: 'vm.md' })");
+  assert.equal(Object.getPrototypeOf(meta) === Object.prototype, false);
+  rejectMeta(meta);
 });

@@ -165,37 +165,16 @@ function isUint8Array(value: unknown): value is Uint8Array {
   return ArrayBuffer.isView(value) && typedArrayName?.call(value) === 'Uint8Array';
 }
 
-// True when the prototype chain above value holds an enumerable key that value
-// does not own as enumerable, which { ...value } would silently drop.
-function inheritsEnumerableKey(value: object, proto: object): boolean {
-  for (let level: object | null = proto; level !== null; level = Object.getPrototypeOf(level)) {
-    for (const key of Reflect.ownKeys(level)) {
-      if (!Object.getOwnPropertyDescriptor(level, key)?.enumerable) continue;
-      if (!Object.getOwnPropertyDescriptor(value, key)?.enumerable) return true;
-    }
-  }
-  return false;
-}
-
-// Accepts a meta whose spread copy keeps every enumerable key: an object
-// literal or Object.create(null), also from another realm, and any other object
-// that inherits no enumerable key it does not own. A Date, Map, Set, boxed
-// primitive, typed array or class instance has a prototype whose own prototype
-// is not null; Object.create(custom) is accepted only when the custom prototype
-// and the levels above it add no enumerable key. Only prototype links and
-// property descriptors are read, so no getter or Symbol.toStringTag runs.
-// A prototype link or descriptor trap that throws rejects the meta.
-function isPlainMeta(value: unknown): value is Record<string, unknown> {
-  try {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-    const proto = Object.getPrototypeOf(value);
-    if (proto === null || proto === Object.prototype) return true;
-    if (inheritsEnumerableKey(value, proto)) return false;
-    // Object.prototype of another realm sits directly above null, like null prototypes.
-    return Object.getPrototypeOf(proto) === null;
-  } catch {
-    return false;
-  }
+// Accepts a meta whose prototype is Object.prototype or null, the two
+// prototypes of object literals and Object.create(null). Anything else is
+// rejected: a Date, Map, Set, RegExp, boxed primitive, typed array or class
+// instance, an object with a custom prototype, and a plain object from another
+// realm, whose Object.prototype is a different object. Only the prototype link
+// is read, so no getter or Symbol.toStringTag runs.
+function isPlainMeta(meta: unknown): meta is Record<string, unknown> {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return false;
+  const proto = Object.getPrototypeOf(meta);
+  return proto === Object.prototype || proto === null;
 }
 
 // new Uint8Array(...) would turn a string into empty bytes, a number into that
@@ -208,6 +187,14 @@ function copyTransactionObject(object: unknown): KnowledgeObjectInput {
   }
   const { bytes, meta, ...rest } = object as KnowledgeObjectInput;
   if (!isUint8Array(bytes)) throw new Error('V5 transaction object bytes must be a Uint8Array.');
-  if (!isPlainMeta(meta)) throw new Error('V5 transaction object meta must be a plain object.');
-  return { ...rest, bytes: new Uint8Array(bytes), meta: { ...meta } };
+  // One try covers the meta check and its copy: a Proxy trap or getter that
+  // throws there gives the same error as a rejected meta.
+  let metaCopy: Record<string, unknown>;
+  try {
+    if (!isPlainMeta(meta)) throw new Error('rejected');
+    metaCopy = { ...meta };
+  } catch {
+    throw new Error('V5 transaction object meta must be a plain object.');
+  }
+  return { ...rest, bytes: new Uint8Array(bytes), meta: metaCopy };
 }
