@@ -172,6 +172,22 @@ export async function runExchangeCli(argv) {
     if (!Array.isArray(exchange) || exchange.length === 0)
       throw new Error('V5 exchange advertisement is missing.');
     for (const endpoint of exchange) {
+      if (
+        !endpoint ||
+        typeof endpoint !== 'object' ||
+        Array.isArray(endpoint) ||
+        !Object.hasOwn(endpoint, 'url') ||
+        !Object.hasOwn(endpoint, 'keyId') ||
+        !Object.hasOwn(endpoint, 'keyringRoot') ||
+        typeof endpoint.url !== 'string' ||
+        !endpoint.url.trim() ||
+        typeof endpoint.keyId !== 'string' ||
+        !endpoint.keyId.trim() ||
+        typeof endpoint.keyringRoot !== 'string' ||
+        !endpoint.keyringRoot.trim()
+      ) {
+        throw new Error('V5 exchange advertisement entry is invalid.');
+      }
       console.log(`url: ${endpoint.url}`);
       console.log(`keyId: ${endpoint.keyId}`);
       console.log(`keyringRoot: ${endpoint.keyringRoot}`);
@@ -234,12 +250,16 @@ function parse(argv) {
       arg === '--via'
     ) {
       // A missing value must not drop the flag or swallow the next one.
+      const key = arg.slice(2);
+      if (Object.hasOwn(flags, key))
+        throw new Error(`Duplicate flag for exchange: ${arg}`);
       const value = argv[i + 1];
-      if (!value || value.startsWith('--'))
+      const numericFlag = arg === '--now' || arg === '--ttl';
+      if (!value || (!numericFlag && !value.trim()) || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
-      flags[arg.slice(2)] = value;
+      flags[key] = value;
       i += 1;
-    } else if (arg.startsWith('--')) {
+    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
       throw new Error(`Unknown flag for exchange: ${arg}`);
     } else positional.push(arg);
   }
