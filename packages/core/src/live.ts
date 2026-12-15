@@ -386,11 +386,34 @@ function baseEntryToDoc(entry: BaseDocEntry): BuildInputDoc {
 }
 
 function validateLiveQueryOptions(opts: QueryOptions): void {
-  if (opts.semantic) {
-    const semanticEntries = Object.entries(opts.semantic).filter(
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+    throw new Error('LivePack.query(...): options must be an object.');
+  }
+  const semantic = Object.prototype.hasOwnProperty.call(opts, 'semantic')
+    ? (opts as Record<string, unknown>).semantic
+    : undefined;
+  if (semantic !== undefined) {
+    if (!semantic || typeof semantic !== 'object' || Array.isArray(semantic)) {
+      throw new Error(
+        'LivePack.query(...): semantic query options must be an object.'
+      );
+    }
+    const semanticRecord = semantic as Record<string, unknown>;
+    const enabled = Object.prototype.hasOwnProperty.call(
+      semanticRecord,
+      'enabled'
+    )
+      ? semanticRecord.enabled
+      : undefined;
+    if (enabled !== undefined && typeof enabled !== 'boolean') {
+      throw new Error(
+        'LivePack.query(...): semantic.enabled must be a boolean.'
+      );
+    }
+    const semanticEntries = Object.entries(semanticRecord).filter(
       ([key, value]) => key !== 'enabled' && value !== undefined
     );
-    if (opts.semantic.enabled === true || semanticEntries.length > 0) {
+    if (enabled === true || semanticEntries.length > 0) {
       throw new Error(
         'LivePack.query(...): semantic query options are not supported in v1.'
       );
