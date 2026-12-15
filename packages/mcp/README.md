@@ -305,10 +305,10 @@ an error. Without `limit`, a search returns up to `maxHits` hits. The query
 is measured after NFKC normalization and whitespace collapsing. A longer
 query is `QUERY_INVALID`.
 
-`knolo_get` returns at most `maxExcerptBytes` from `start`. The result `end`
-is where the excerpt stopped. It can be less than the requested `end`, and
-it never splits a UTF-8 character. Call `knolo_get` again with `start` set to
-that `end` to read the rest.
+`knolo_get` returns at most `maxExcerptBytes` from `start`. If the requested
+`end` or the byte limit falls inside a UTF-8 character, the page stops before
+that character. The range must fit at least one complete character. Call
+`knolo_get` again with `start` set to the returned `end` to read the rest.
 
 An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
