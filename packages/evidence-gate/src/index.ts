@@ -232,7 +232,13 @@ export function evidenceSpanTextV1(
   end: number
 ): string {
   validateSpan(object.bytes, start, end);
-  return new TextDecoder().decode(object.bytes.slice(start, end));
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(
+      object.bytes.slice(start, end)
+    );
+  } catch {
+    throw new Error('Evidence Gate span bytes must be valid UTF-8.');
+  }
 }
 
 function resolveImage(

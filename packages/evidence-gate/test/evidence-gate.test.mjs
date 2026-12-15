@@ -361,3 +361,13 @@ test('unparseable or invalid calendar asOf dates are rejected fail-closed', () =
   };
   assert.equal(evaluateEvidenceGateV1(leapReq).overall, 'supported');
 });
+
+test('evidenceSpanTextV1 rejects invalid UTF-8 bytes and mid-character UTF-8 slices', () => {
+  const utf8Obj = { bytes: new TextEncoder().encode('café') };
+  assert.throws(() => evidenceSpanTextV1(utf8Obj, 0, 4), /valid UTF-8/i);
+  assert.equal(evidenceSpanTextV1(utf8Obj, 0, 5), 'café');
+  assert.throws(
+    () => evidenceSpanTextV1({ bytes: Uint8Array.from([0x61, 0xff]) }, 0, 2),
+    /valid UTF-8/i
+  );
+});
