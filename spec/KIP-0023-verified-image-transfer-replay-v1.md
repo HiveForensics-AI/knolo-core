@@ -36,6 +36,13 @@ the next replay state before the in-memory cache changes; a persistence failure
 therefore leaves the current cache unchanged. Corrupt existing state fails
 closed and releases the newly acquired lock.
 
+An optional writer lease supports explicit recovery after a process stops and
+its lease expires. `renewLease(ttlMs?)` keeps a live owner active. Replay-cache
+persistence checks ownership even through retained cache handles, including
+immediately before publishing staged state. See the
+[coordination guide](../docs/V5_COORDINATION.md) for the required host quiescence
+and clock assumptions. Omitting the lease retains the exclusive PID lock.
+
 ## Scope boundary
 
 This KIP does not implement sockets, peer discovery, partial segment transfer,

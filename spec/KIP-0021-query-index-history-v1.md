@@ -44,6 +44,12 @@ file plus flush/rename writes. Existing artifacts are decoded and verified
 before opening; failed opens release their newly acquired lock. Index refresh
 rebuilds the index for a new state root and adopts it only after persistence.
 
+Both adapters accept optional writer leases and expose `renewLease(ttlMs?)`.
+The host can explicitly recover an expired lease after quiescing the former
+writer. Ownership is checked again immediately before publishing staged data.
+The [coordination guide](../docs/V5_COORDINATION.md) defines recovery and clock
+requirements. Omitting the lease preserves the existing PID-lock behavior.
+
 Persistent indexes and history are local read-side artifacts. Multi-process
 coordination and distributed query caches remain host-level concerns. Query
 authorization is defined by the authority KIPs, and KIP-0026 defines the

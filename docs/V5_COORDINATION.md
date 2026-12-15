@@ -42,6 +42,71 @@ has confirmed that the recorded lease has expired. Malformed records and live
 leases remain errors. The lease is a local coordination primitive, not a
 distributed consensus protocol or an authority credential.
 
+## Recovering durable indexes, histories, runs, keyrings and replay state
+
+The Node query index, query history, run journal, authority keyring and sync
+replay stores also accept an optional `lease`. Existing calls keep their
+exclusive PID lock and on-disk format. The shared options type is exported as
+`DurableKnowledgeStoreOptionsV5` from `@knolo/core/node`.
+
+```ts
+import { DurableKnowledgeQueryHistoryStoreV5 } from '@knolo/core/node';
+
+const history = DurableKnowledgeQueryHistoryStoreV5.open(
+  './query-history.v5',
+  undefined,
+  { lease: { ownerId: 'query-host', ttlMs: 30_000 } }
+);
+// Renew before expiry, on a schedule owned by the host.
+history.renewLease();
+history.close();
+```
+
+The options argument is third for history, run and keyring stores, fourth for
+the query index (`open(path, image, initial, options)`), and part of the existing
+second argument for replay (`open(path, { maxEntries, lease })`). Each of these
+five stores exposes `renewLease(ttlMs?)`, returning the renewed lease record.
+Calling it on a store opened without a lease is an error. Renewal is explicit;
+these stores do not start background timers.
+
+For restart after process termination:
+
+1. Stop or otherwise quiesce the former writer. Confirm it cannot still be
+   publishing a write. Expiry alone does not establish that a process stopped.
+2. Wait until the recorded `expiresAt`. Opening a live lease still fails, even
+   with `recoverStale: true`.
+3. Reopen with the same `lease` options and `recoverStale: true`. The new owner
+   verifies the expired record and acquires its own lease before decoding the
+   committed data. Existing corrupt data is rejected and its newly acquired
+   lease is released.
+
+Recovery is never automatic. An expired lease without `recoverStale: true`
+fails with an explicit recovery error. PID-only locks from legacy opens cannot
+be recovered as leases: stop the legacy writer and follow the host's manual
+lock cleanup procedure before switching modes. Malformed locks remain errors.
+Use the same trusted clock and filesystem requirements as image leases.
+
+Store operations check ownership and expiry. Writes check again after flushing
+the temporary file and immediately before renaming it over the committed file.
+An expired or replaced owner cannot begin a later write or renew or remove its
+successor's lease. Keyring rotation checks ownership after asynchronous
+signature verification; replay-cache persistence retains the ownership guard
+even when a caller keeps the cache handle after closing its store. Read-only
+operations on that detached cache still inspect only its in-memory snapshot.
+
+These checks use the existing local lease contract. Checking the lease and
+renaming the data are separate filesystem operations. Recovery therefore
+requires host-managed quiescence; the lease does not provide an atomic storage
+fencing token for arbitrary suspended processes. Clock jumps or pauses can
+expire an active host. Size the TTL for the workload and stop accepting writes
+when renewal fails. Always call `close()` to release handles, including after
+ownership loss; it can report that loss while closing the private lease handle.
+
+Staging failures, including expiry before publication, leave committed bytes
+unchanged. A filesystem error after the rename, such as a directory flush
+failure, can still mean the new file was published even though the operation
+reported an error. Recovery reads and verifies the actual committed file.
+
 ## Authorized mutation boundary
 
 `executeKnowledgeAuthorizedOperationV5` provides one host-owned authorization
