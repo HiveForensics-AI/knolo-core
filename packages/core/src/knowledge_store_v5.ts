@@ -168,23 +168,28 @@ function isUint8Array(value: unknown): value is Uint8Array {
 const META_PLAIN_ERROR = 'V5 transaction object meta must be a plain object.';
 
 // The plain-object error, keeping the value a Proxy trap or getter threw as its
-// cause. The cause is defined the way the other error classes of this package
-// do it, because the ES2021 lib has no Error options.
+// cause. The cause gets the descriptor ES2022 gives it (writable and
+// configurable, not enumerable). It is defined with Object.defineProperty
+// because the ES2021 lib has no Error options.
 function metaPlainError(cause?: unknown): Error {
   const error = new Error(META_PLAIN_ERROR);
-  if (arguments.length > 0) Object.defineProperty(error, 'cause', { value: cause });
+  if (arguments.length > 0) Object.defineProperty(error, 'cause', { value: cause, writable: true, enumerable: false, configurable: true });
   return error;
 }
 
-// A prototype-based check, not an internal brand check. It accepts a non-array
-// object when { ...meta } loses no enumerable key that meta has, inherited ones
-// included:
+// A bounded prototype-based check, not an internal brand check. For ordinary
+// objects whose prototypes and properties stay stable while they are inspected,
+// it accepts a non-array object when { ...meta } loses no enumerable key that
+// meta has, inherited ones included:
 // - its prototype is null or this realm's Object.prototype; or
 // - its prototype's own prototype is null (a null-prototype prototype, or
 //   Object.prototype of another realm) and that prototype has no enumerable own
 //   key, string or symbol.
 // Only prototype links, own keys and their descriptors are read, never
 // constructor or Symbol.toStringTag properties, though Proxy traps may run.
+// It is not a security boundary against Proxies: a trap may hide, add or change
+// keys or prototypes between this check and the copy, so for a Proxy meta the
+// copy reflects what the traps return, as the spread on main did.
 // It does not look at internal slots: an exotic object whose prototype was
 // changed to an accepted one (a Date whose prototype is Object.prototype, for
 // one) passes, and so does a Proxy reporting an accepted prototype. Their
@@ -211,6 +216,10 @@ function copyTransactionObject(object: unknown): KnowledgeObjectInput {
   }
   const { bytes, meta, ...rest } = object as KnowledgeObjectInput;
   if (!isUint8Array(bytes)) throw new Error('V5 transaction object bytes must be a Uint8Array.');
+  // The bytes are copied before the meta is checked or spread, so no Proxy trap
+  // or getter that runs on the meta can change or detach the bytes that get
+  // committed. A detached Uint8Array fails here, before the meta is looked at.
+  const bytesCopy = new Uint8Array(bytes);
   // A Proxy trap that throws while the meta is checked is reported as the
   // plain-object error, with the thrown value as its cause.
   let plain: boolean;
@@ -220,9 +229,6 @@ function copyTransactionObject(object: unknown): KnowledgeObjectInput {
     throw metaPlainError(cause);
   }
   if (!plain) throw metaPlainError();
-  // The bytes are copied before the meta is spread, so an enumerable meta
-  // getter cannot change the bytes that get committed.
-  const bytesCopy = new Uint8Array(bytes);
   // A Proxy trap or an enumerable getter that throws during the spread is
   // reported the same way, also with the thrown value as its cause.
   let metaCopy: Record<string, unknown>;

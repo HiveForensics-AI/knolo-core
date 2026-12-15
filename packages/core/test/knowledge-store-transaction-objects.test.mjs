@@ -168,7 +168,16 @@ const PLAIN_META_ERROR = /^Error: V5 transaction object meta must be a plain obj
 
 function rejectMeta(meta) {
   const tx = store().beginTransaction();
-  assert.throws(() => tx.addObject({ kind: 'chunk', bytes: encoder.encode('x'), meta }), PLAIN_META_ERROR);
+  assert.throws(
+    () => tx.addObject({ kind: 'chunk', bytes: encoder.encode('x'), meta }),
+    (error) => {
+      assert.ok(error instanceof Error);
+      assert.match(String(error), PLAIN_META_ERROR);
+      // A rejection that no trap or getter caused carries no cause.
+      assert.equal(Object.hasOwn(error, 'cause'), false);
+      return true;
+    }
+  );
   assertNothingQueued(tx);
 }
 
@@ -273,39 +282,23 @@ test('a meta whose Proxy prototype reports itself as its prototype is rejected p
 });
 
 test('a meta Proxy whose ownKeys trap throws during the copy gives the plain-object error', () => {
+  const cause = new Error('ownKeys trap');
   const meta = new Proxy({ source: 'a.md' }, {
     ownKeys() {
-      throw new Error('ownKeys trap');
+      throw cause;
     },
   });
-  rejectMeta(meta);
+  rejectMetaWithCause(meta, cause);
 });
 
 test('a meta Proxy whose get trap throws during the copy gives the plain-object error', () => {
+  const cause = new Error('get trap');
   const meta = new Proxy({ source: 'a.md' }, {
     get() {
-      throw new Error('get trap');
+      throw cause;
     },
   });
-  rejectMeta(meta);
-});
-
-test('a meta Proxy whose getPrototypeOf trap throws gives the plain-object error', () => {
-  const meta = new Proxy({ source: 'a.md' }, {
-    getPrototypeOf() {
-      throw new Error('getPrototypeOf trap');
-    },
-  });
-  rejectMeta(meta);
-});
-
-test('a meta whose enumerable getter throws during the copy gives the plain-object error', () => {
-  const meta = {
-    get source() {
-      throw new Error('getter');
-    },
-  };
-  rejectMeta(meta);
+  rejectMetaWithCause(meta, cause);
 });
 
 test('a null-prototype meta is accepted', () => {
@@ -320,7 +313,9 @@ function rejectMetaWithCause(meta, cause) {
   assert.throws(
     () => tx.addObject({ kind: 'chunk', bytes: encoder.encode('x'), meta }),
     (error) => {
+      assert.ok(error instanceof Error);
       assert.match(error.message, /^V5 transaction object meta must be a plain object\.$/);
+      assert.equal(Object.hasOwn(error, 'cause'), true);
       assert.equal(error.cause, cause);
       return true;
     }
@@ -468,4 +463,154 @@ test('addObjects copies the bytes before an enumerable meta getter of the same e
   tx.addObjects([{ kind: 'chunk', bytes: encoder.encode('ok'), meta: {} }, { kind: 'chunk', bytes, meta }]);
   assert.deepEqual(Array.from(tx.objects[1].bytes), [65, 66, 67]);
   tx.rollback();
+});
+
+test('a Date meta rejection carries no cause', () => {
+  rejectMeta(new Date(0));
+});
+
+test('a meta whose custom prototype is two levels above null is rejected without a cause', () => {
+  const tx = store().beginTransaction();
+  let caught;
+  try {
+    tx.addObject({ kind: 'chunk', bytes: encoder.encode('x'), meta: Object.create(Object.create(Object.create(null))) });
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof Error);
+  assert.equal(caught.message, 'V5 transaction object meta must be a plain object.');
+  assert.equal(Object.hasOwn(caught, 'cause'), false);
+  assertNothingQueued(tx);
+});
+
+test('a meta Proxy trap that throws undefined keeps undefined as an own cause', () => {
+  const meta = new Proxy({ source: 'a.md' }, {
+    getPrototypeOf() {
+      throw undefined;
+    },
+  });
+  rejectMetaWithCause(meta, undefined);
+});
+
+test('the cause of a wrapped meta error has the ES2022 descriptor', () => {
+  const meta = new Proxy({ source: 'a.md' }, {
+    ownKeys() {
+      throw new Error('ownKeys trap');
+    },
+  });
+  const tx = store().beginTransaction();
+  let caught;
+  try {
+    tx.addObject({ kind: 'chunk', bytes: encoder.encode('x'), meta });
+  } catch (error) {
+    caught = error;
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(caught, 'cause');
+  assert.deepEqual(
+    { writable: descriptor.writable, enumerable: descriptor.enumerable, configurable: descriptor.configurable },
+    { writable: true, enumerable: false, configurable: true }
+  );
+});
+
+function queuedBytes(tx, index = 0) {
+  return Array.from(tx.objects[index].bytes);
+}
+
+test('a meta getPrototypeOf trap cannot change the bytes that get committed', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const meta = new Proxy({ source: 'policy.md' }, {
+    getPrototypeOf(target) {
+      bytes[0] = 90;
+      return Reflect.getPrototypeOf(target);
+    },
+  });
+  const tx = store().beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes, meta });
+  assert.equal(bytes[0], 90);
+  assert.deepEqual(queuedBytes(tx), [65, 66, 67]);
+  const committed = tx.commit().objects.find((object) => decoder.decode(object.bytes) !== 'base');
+  assert.deepEqual(Array.from(committed.bytes), [65, 66, 67]);
+});
+
+test('an ownKeys trap on the meta prototype cannot change the bytes that get committed', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const proto = new Proxy(Object.create(null), {
+    ownKeys(target) {
+      bytes[0] = 90;
+      return Reflect.ownKeys(target);
+    },
+  });
+  const meta = Object.create(proto);
+  meta.source = 'policy.md';
+  const tx = store().beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes, meta });
+  assert.equal(bytes[0], 90);
+  assert.deepEqual(queuedBytes(tx), [65, 66, 67]);
+});
+
+test('a getOwnPropertyDescriptor trap on the meta prototype cannot change the bytes that get committed', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const target = Object.create(null);
+  Object.defineProperty(target, 'hidden', { value: 1 });
+  const proto = new Proxy(target, {
+    getOwnPropertyDescriptor(t, key) {
+      bytes[0] = 90;
+      return Reflect.getOwnPropertyDescriptor(t, key);
+    },
+  });
+  const tx = store().beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes, meta: Object.create(proto) });
+  assert.equal(bytes[0], 90);
+  assert.deepEqual(queuedBytes(tx), [65, 66, 67]);
+});
+
+test('an ownKeys trap on the meta prototype cannot detach the buffer of the bytes that get committed', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const proto = new Proxy(Object.create(null), {
+    ownKeys(target) {
+      structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+      return Reflect.ownKeys(target);
+    },
+  });
+  const tx = store().beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes, meta: Object.create(proto) });
+  assert.equal(bytes.byteLength, 0);
+  assert.deepEqual(queuedBytes(tx), [65, 66, 67]);
+});
+
+test('a meta getPrototypeOf trap cannot detach the buffer of the bytes that get committed', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const meta = new Proxy({ source: 'policy.md' }, {
+    getPrototypeOf(target) {
+      structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+      return Reflect.getPrototypeOf(target);
+    },
+  });
+  const tx = store().beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes, meta });
+  assert.equal(bytes.byteLength, 0);
+  assert.deepEqual(queuedBytes(tx), [65, 66, 67]);
+});
+
+test('addObjects copies the bytes before a prototype trap of the same entry runs', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  const proto = new Proxy(Object.create(null), {
+    ownKeys(target) {
+      bytes[0] = 90;
+      return Reflect.ownKeys(target);
+    },
+  });
+  const tx = store().beginTransaction();
+  tx.addObjects([{ kind: 'chunk', bytes: encoder.encode('ok'), meta: {} }, { kind: 'chunk', bytes, meta: Object.create(proto) }]);
+  assert.equal(bytes[0], 90);
+  assert.deepEqual(queuedBytes(tx, 1), [65, 66, 67]);
+  tx.rollback();
+});
+
+test('a Uint8Array that is already detached fails with the copy error before an invalid meta is checked', () => {
+  const bytes = new Uint8Array([65, 66, 67]);
+  structuredClone(bytes.buffer, { transfer: [bytes.buffer] });
+  const tx = store().beginTransaction();
+  assert.throws(() => tx.addObject({ kind: 'chunk', bytes, meta: new Date(0) }), TypeError);
+  assertNothingQueued(tx);
 });
