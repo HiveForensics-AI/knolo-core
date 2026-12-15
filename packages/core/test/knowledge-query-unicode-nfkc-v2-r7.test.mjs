@@ -798,3 +798,23 @@ test('r7 G-m4: a shared DAG is copied in time linear in its references', () => {
   }
   assert.equal(walk.leaf, 1);
 });
+
+test('r7 (own pass): textQueryViolationV1 never calls an accessor, with or without a matcher', () => {
+  let calls = 0;
+  for (const matcher of [undefined, V2]) {
+    const textQuery = {
+      rank: 'id',
+      terms: [{ text: 'cafe', phrase: false }],
+      ...(matcher ? { matcher } : {}),
+    };
+    Object.defineProperty(textQuery, 'mode', {
+      enumerable: true,
+      get() {
+        calls++;
+        return 'any';
+      },
+    });
+    assert.notEqual(textQueryViolationV1(textQuery), undefined);
+  }
+  assert.equal(calls, 0);
+});
