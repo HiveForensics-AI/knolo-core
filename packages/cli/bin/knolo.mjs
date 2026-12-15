@@ -239,9 +239,9 @@ Commands:
   yank <pack>@<version>   Yank a released pack with a Hub Bearer token
   build                   Build a .knolo pack from configured sources
   query <question|EQL>    Query a V4 pack or a V5 image using its declared contract
-  inspect <pack>          Inspect pack format, sections, and manifest
+  inspect [pack]          Inspect pack format, sections, and manifest
   migrate <pack>          Migrate a legacy pack to v4
-  verify <pack>           Verify pack structure and cryptographic digests
+  verify [pack]           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
   receipt                 Export, verify, or cite a portable receipt bundle
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
@@ -296,10 +296,12 @@ ${describeRegistryListPages('packs')}
     build: 'Usage: knolo build',
     query:
       'Usage: knolo query <question|EQL> [--pack <path>] [--k <number>] [--receipt <file>] [--json]\n\nV4 packs accept natural-language queries. V5 images require bounded EQL such as: FROM chunk SEARCH "billing" LIMIT 5.',
-    inspect: 'Usage: knolo inspect <pack.knolo>',
+    inspect:
+      'Usage: knolo inspect [pack.knolo]\n\nDefaults to output.path in knolo.config.json or dist/knowledge.knolo when there is no config.',
     migrate:
       'Usage: knolo migrate <pack.knolo> --out <new-pack.knolo> [--to 4]',
-    verify: 'Usage: knolo verify <pack.knolo>',
+    verify:
+      'Usage: knolo verify [pack.knolo]\n\nDefaults to output.path in knolo.config.json or dist/knowledge.knolo when there is no config.',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
@@ -1261,12 +1263,17 @@ function parsePackCommandArgs(args, command) {
   return { positional, flags };
 }
 
+function resolveLocalPackPath(explicit) {
+  if (explicit) return path.resolve(explicit);
+  const config = existsSync(path.resolve(CONFIG_FILE))
+    ? readConfig()
+    : DEFAULT_CONFIG;
+  return path.resolve(config.output.path);
+}
+
 async function cmdInspect(core, args) {
   const { positional } = parsePackCommandArgs(args, 'inspect');
-  const packPath = path.resolve(
-    process.cwd(),
-    positional[0] || 'dist/knowledge.knolo'
-  );
+  const packPath = resolveLocalPackPath(positional[0]);
   if (!existsSync(packPath))
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`
@@ -1308,10 +1315,7 @@ async function cmdInspect(core, args) {
 
 async function cmdVerify(core, args) {
   const { positional } = parsePackCommandArgs(args, 'verify');
-  const packPath = path.resolve(
-    process.cwd(),
-    positional[0] || 'dist/knowledge.knolo'
-  );
+  const packPath = resolveLocalPackPath(positional[0]);
   if (!existsSync(packPath))
     throw createError(
       `Pack file not found at ${path.relative(process.cwd(), packPath)}.`

@@ -301,11 +301,10 @@ be combined.
 knolo build
 ```
 
-Indexes your configured content and outputs:
-
-```
-dist/knowledge.knolo
-```
+`knolo build` writes the pack to `output.path` in `knolo.config.json`.
+Without a pack argument, `knolo inspect` and `knolo verify` use that same
+path. If there is no config, they use `dist/knowledge.knolo`. An explicit
+pack path always takes precedence.
 
 Artifact workflows:
 
