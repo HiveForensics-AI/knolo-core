@@ -5,7 +5,13 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import {
+  mkdirSync,
+  writeFileSync,
+  existsSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -67,59 +73,96 @@ function log(msg) {
   console.log(`[generate-seed] ${msg}`);
 }
 
-if (existsSync(dataDir)) {
-  rmSync(dataDir, { recursive: true, force: true });
+export function npmCommand(platform = process.platform) {
+  return platform === 'win32' ? 'npm.cmd' : 'npm';
 }
 
-mkdirSync(path.join(knowledgeDir, 'guides'), { recursive: true });
-mkdirSync(path.join(knowledgeDir, 'support'), { recursive: true });
-
-for (const doc of DUMMY_DOCS) {
-  const full = path.join(knowledgeDir, doc.rel);
-  mkdirSync(path.dirname(full), { recursive: true });
-  writeFileSync(full, doc.body, 'utf8');
-  log(`wrote ${path.relative(scriptDir, full)}`);
+export function verifyGeneratedPack(targetPath) {
+  let stats;
+  try {
+    stats = statSync(targetPath);
+  } catch {
+    throw new Error(`Expected non-empty pack file at ${targetPath}`);
+  }
+  if (!stats.isFile() || stats.size === 0) {
+    throw new Error(`Expected non-empty pack file at ${targetPath}`);
+  }
 }
 
-if (!existsSync(cliPath)) {
-  console.error(`knolo CLI not found at ${cliPath}`);
-  process.exit(1);
+function main() {
+  const args = process.argv.slice(2);
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+    process.stdout.write('Usage: node tests/icp-local/generate-seed.mjs\n');
+    process.exit(0);
+  }
+  if (args.length > 0) {
+    console.error('Usage: node tests/icp-local/generate-seed.mjs');
+    process.exit(1);
+  }
+
+  if (existsSync(dataDir)) {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+
+  mkdirSync(path.join(knowledgeDir, 'guides'), { recursive: true });
+  mkdirSync(path.join(knowledgeDir, 'support'), { recursive: true });
+
+  for (const doc of DUMMY_DOCS) {
+    const full = path.join(knowledgeDir, doc.rel);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, doc.body, 'utf8');
+    log(`wrote ${path.relative(scriptDir, full)}`);
+  }
+
+  if (!existsSync(cliPath)) {
+    console.error(`knolo CLI not found at ${cliPath}`);
+    process.exit(1);
+  }
+
+  log('Building @knolo/core');
+  execFileSync(npmCommand(), ['run', 'build', '--workspace', '@knolo/core'], {
+    cwd: repoRoot,
+    stdio: 'inherit',
+  });
+
+  log(`Building pack -> ${path.relative(repoRoot, packPath)}`);
+  execFileSync(
+    process.execPath,
+    [cliPath, 'icp', 'build-pack', knowledgeDir, '--out', packPath],
+    { cwd: repoRoot, stdio: 'inherit' }
+  );
+
+  try {
+    verifyGeneratedPack(packPath);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exit(1);
+  }
+
+  writeFileSync(
+    path.join(dataDir, 'manifest.json'),
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        docs: DUMMY_DOCS.map((d) => d.rel),
+        pack: 'seed.knolo',
+        label: 'local-dummy-seed',
+        note: 'Generated local test data. Do not commit.',
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+
+  log('OK');
+  log(`Pack: ${packPath}`);
+  log(`Docs: ${DUMMY_DOCS.length} files under ${knowledgeDir}`);
 }
 
-log('Building @knolo/core');
-execFileSync('npm', ['run', 'build', '--workspace', '@knolo/core'], {
-  cwd: repoRoot,
-  stdio: 'inherit',
-});
-
-log(`Building pack -> ${path.relative(repoRoot, packPath)}`);
-execFileSync(
-  process.execPath,
-  [cliPath, 'icp', 'build-pack', knowledgeDir, '--out', packPath],
-  { cwd: repoRoot, stdio: 'inherit' }
-);
-
-if (!existsSync(packPath)) {
-  console.error(`Expected pack at ${packPath}`);
-  process.exit(1);
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  main();
 }
-
-writeFileSync(
-  path.join(dataDir, 'manifest.json'),
-  JSON.stringify(
-    {
-      generatedAt: new Date().toISOString(),
-      docs: DUMMY_DOCS.map((d) => d.rel),
-      pack: 'seed.knolo',
-      label: 'local-dummy-seed',
-      note: 'Generated local test data. Do not commit.',
-    },
-    null,
-    2
-  ),
-  'utf8'
-);
-
-log('OK');
-log(`Pack: ${packPath}`);
-log(`Docs: ${DUMMY_DOCS.length} files under ${knowledgeDir}`);
