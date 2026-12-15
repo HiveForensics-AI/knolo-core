@@ -425,10 +425,12 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
     )
       throw new Error('Malformed V5 query history filter.');
   }
-  // orderBy and joins follow main and queryKnowledgeImageV5: a falsy value
-  // (undefined, null, false, 0, '', NaN) is ignored, as the query ignores it;
-  // the plan's canonical bytes still commit it (and canonical CBOR rejects
-  // NaN, as it does for the query). A truthy orderBy, a filter and a join must
+  // In memory, orderBy and joins follow main and queryKnowledgeImageV5: a
+  // falsy value (null, false, 0, '') is ignored, as the query ignores it; the
+  // plan's canonical bytes still commit it. NaN is falsy too, but canonical
+  // CBOR rejects it, as it does for the query. History deserialization decodes
+  // these optional fields more strictly, as on main, and rejects an encoded
+  // falsy value. A truthy orderBy, a filter and a join must
   // be records (not arrays, not primitives), so their fields are own fields
   // of a null-prototype copy.
   const orderBy = plan.orderBy;

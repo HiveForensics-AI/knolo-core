@@ -1843,7 +1843,7 @@ function foldTextLegacy(text: string): string {
 }
 
 // Same rule as verifyKnoloReceiptBundleV1 in @knolo/core: the fold of the term
-// is in the fold of the recorded query or of its folded unescaped form (\"
+// is in the fold of the recorded query or of its unescaped form (\"
 // and \\ escapes removed), or the term is a word that folding changes again
 // and the recorded query or its unescaped form holds it folded, without
 // further folding.

@@ -526,14 +526,17 @@ function compareUtf8Text(left: string, right: string): number {
 // global prototype pollution.
 //
 // What the snapshot guarantees, for the caller value it is given:
-// - The snapshot code inspects each object only through Reflect:
-//   one [[GetPrototypeOf]], one [[OwnPropertyKeys]], and one
-//   [[GetOwnProperty]] per own key (for an array: "length" and each index).
-//   It never performs [[Get]], [[HasProperty]] ("in") or [[Set]] on a caller
-//   object, so it calls no getter, reads no inherited field and no
+// - Within one snapshot invocation, the snapshot code inspects the
+//   properties of each object through Reflect: at most one
+//   [[GetPrototypeOf]] and one [[OwnPropertyKeys]] per inspected object, and
+//   at most one [[GetOwnProperty]] per inspected key (for an array: "length"
+//   and each index); an early rejection can skip some of these calls. It
+//   also uses Array.isArray and ArrayBuffer.isView to classify values. On a
+//   caller object, it performs no [[Get]], [[HasProperty]] ("in") or
+//   [[Set]], so it calls no getter, reads no inherited field and no
 //   Symbol.toStringTag, calls no method of the object and writes nothing to
 //   it. Its own bookkeeping objects (contexts, state, descriptors it passes
-//   to defineProperty, the copies) have a null prototype.
+//   to defineProperty, the record copies) have a null prototype.
 // - A record is accepted only if its prototype is exactly Object.prototype or
 //   null; an array only if Array.isArray holds and its prototype is exactly
 //   Array.prototype. Every other object with its own prototype (class
