@@ -2,7 +2,6 @@ import {
   canonicalCbor,
   digestDomain,
   mountKnowledgeImageV5,
-  V5_MAX_CBOR_DEPTH,
   type CborValue,
   type Digest,
   type KnowledgeImageV5,
@@ -239,6 +238,13 @@ export function parseKnowledgeQueryV5(
   };
 }
 
+/** Internal: the error message of a malformed plan given to the query. */
+export const QUERY_PLAN_MALFORMED_V1 =
+  'V5 query plan must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.';
+/** Internal: the error message of a malformed query result. */
+export const QUERY_RESULT_MALFORMED_V1 =
+  'V5 query result must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.';
+
 export function queryKnowledgeImageV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   expression: string | KnowledgeQueryPlanV1,
@@ -247,13 +253,18 @@ export function queryKnowledgeImageV5(
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
     : mountKnowledgeImageV5(input);
-  const plan =
+  // A plan parsed from EQL goes through the same snapshot as a plan object,
+  // so every plan that is validated and runs is a null-prototype copy. For
+  // EQL, result.plan stays the parser's fresh plan object, as on main: it
+  // holds the same own data (same canonical bytes) and no caller holds it.
+  const parsed =
     typeof expression === 'string'
       ? parseKnowledgeQueryV5(expression)
-      : snapshotPlanV1(
-          expression,
-          'V5 query plan must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
-        );
+      : undefined;
+  const plan = snapshotPlanV1(
+    parsed ?? (expression as KnowledgeQueryPlanV1),
+    QUERY_PLAN_MALFORMED_V1
+  );
   assertExecutablePlan(plan);
   if (index) verifyKnowledgeQueryIndexV5(image, index);
   const candidates = index
@@ -308,7 +319,7 @@ export function queryKnowledgeImageV5(
   return {
     version: 1,
     stateRoot: image.stateRoot,
-    plan,
+    plan: parsed ?? plan,
     planRoot,
     hits,
     resultRoot,
@@ -324,10 +335,10 @@ export function verifyKnowledgeQueryResultV5(
     : mountKnowledgeImageV5(input);
   // The result is snapshotted once, so every field is read once and the plan,
   // roots and hits that are checked are the ones the caller passed.
-  const snapshot = snapshotRecordOnceV1(
-    result,
-    'V5 query result must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
-  ) as KnowledgeQueryResultV1 | undefined;
+  const snapshot = snapshotRecordOnceV1(result, QUERY_RESULT_MALFORMED_V1, {
+    role: 'result',
+    planMalformed: QUERY_PLAN_MALFORMED_V1,
+  }) as KnowledgeQueryResultV1 | undefined;
   if (
     !snapshot ||
     typeof snapshot !== 'object' ||
@@ -464,21 +475,27 @@ function compareUtf8Text(left: string, right: string): number {
 // One generic snapshot of a whole plan, taken before any other read.
 //
 // What the snapshot guarantees, for the caller value it is given:
-// - Each object is inspected through captured intrinsics only: one
-//   [[GetPrototypeOf]], one [[OwnPropertyKeys]], and one
-//   [[GetOwnProperty]] per own key. [[Get]] is never used on a caller object,
-//   so no getter, no inherited field and no Symbol.toStringTag is read, and
-//   no caller object is written.
+// - The snapshot code inspects each object only through captured intrinsics:
+//   one [[GetPrototypeOf]], one [[OwnPropertyKeys]], and one
+//   [[GetOwnProperty]] per own key (for an array: "length" and each index).
+//   It never performs [[Get]], [[HasProperty]] ("in") or [[Set]] on a caller
+//   object, so it calls no getter, reads no inherited field and no
+//   Symbol.toStringTag, calls no method of the object and writes nothing to
+//   it. Its own bookkeeping objects (contexts, state, descriptors it passes
+//   to defineProperty, the copies) have a null prototype.
 // - A record is accepted only if its prototype is exactly Object.prototype or
 //   null; an array only if Array.isArray holds and its prototype is exactly
-//   Array.prototype. Every other object (class instances, Date, Map, RegExp,
-//   Promise, Error, boxed primitives, typed arrays...) is rejected. A typed
-//   array or DataView is rejected even with a replaced prototype
-//   (ArrayBuffer.isView reads only an internal slot).
+//   Array.prototype. Every other object with its own prototype (class
+//   instances, Date, Map, RegExp, Promise, Error, boxed primitives, typed
+//   arrays...) is rejected. A typed array or DataView that is not a Proxy is
+//   rejected even with a replaced prototype (ArrayBuffer.isView reads only an
+//   internal slot).
 // - Any symbol key, accessor (never called), non-enumerable own property,
 //   function, cycle, array hole or extra array key is rejected.
 // - Each caller object is copied once: an object reached twice (a shared
 //   reference) is inspected once and both places get the same copy.
+// - At most SNAPSHOT_MAX_DEPTH_V1 objects are nested on any path, shared
+//   objects included, whatever the key order.
 // - The copy is built from null-prototype records and fresh arrays and
 //   shares no object with the caller.
 // - Errors raised by the snapshot are recognised by identity (a
@@ -490,19 +507,30 @@ function compareUtf8Text(left: string, right: string): number {
 //   by Object.prototype or null (an ArrayBuffer, a Map, a Promise...). Such an
 //   object is read like a record: only its own data properties are copied,
 //   its internal slots are never read and none of its methods runs.
-// - A Proxy's traps run (each once per object); a consistent Proxy is copied
-//   like its target.
+// - Proxies are not detected. For a Proxy, the getPrototypeOf, ownKeys and
+//   getOwnPropertyDescriptor traps run (getPrototypeOf and ownKeys once per
+//   object, getOwnPropertyDescriptor at most once per key); no get, has, set
+//   or defineProperty trap runs. The engine itself reads what a trap returns
+//   (the fields of a returned descriptor object, the length and indices of a
+//   returned key list) with ordinary property reads, so a trap can make it
+//   run more caller code; the snapshot cannot prevent that. A Proxy whose
+//   target is a typed array or DataView is not recognised as a view
+//   (ArrayBuffer.isView does not look through a Proxy): it is checked by the
+//   prototype its trap reports and, if that is accepted, copied as a record
+//   of its own data properties.
 // - Resource limits: at most SNAPSHOT_MAX_VISITS_V1 object references and
-//   SNAPSHOT_MAX_DEPTH_V1 levels of nesting. The canonical CBOR depth limit is
+//   SNAPSHOT_MAX_DEPTH_V1 nested objects. The canonical CBOR depth limit is
 //   not applied here: it stays where main applies it, when a value is
 //   encoded, so every envelope keeps the depth budget it has on main.
 export function snapshotPlanV1(
   plan: KnowledgeQueryPlanV1,
   malformed: string
 ): KnowledgeQueryPlanV1 {
-  return snapshotRootV1(plan, malformed, {
-    role: 'plan',
-  }) as unknown as KnowledgeQueryPlanV1;
+  return snapshotRootV1(
+    plan,
+    malformed,
+    snapshotContextV1('plan', undefined)
+  ) as unknown as KnowledgeQueryPlanV1;
 }
 
 // Intrinsics captured when the module loads. The snapshot and the textQuery
@@ -544,9 +572,10 @@ const arrayPrototype = Array.prototype;
 // Most object references visited by one snapshot (shared references count
 // once per reference, not once per path).
 const SNAPSHOT_MAX_VISITS_V1 = 1_000_000;
-// Deepest nesting copied, as a guard against exhausting the stack. It is far
-// above the canonical CBOR limit (V5_MAX_CBOR_DEPTH) plus any envelope, so
-// nothing that main can encode is rejected by it.
+// Most objects nested on one path (the root counts as one), as a guard
+// against exhausting the stack here and in later recursive code. It is far
+// above the canonical CBOR depth limit plus any envelope, so nothing that
+// main can encode is rejected by it.
 const SNAPSHOT_MAX_DEPTH_V1 = 1024;
 
 function hasOwnV1(value: object, key: PropertyKey): boolean {
@@ -594,15 +623,30 @@ function snapshotErrorMessageV1(error: unknown): string | undefined {
 
 // Where the snapshot is, so that a plan inside a query result or a history
 // entry keeps the plan error message. Every value is still snapshotted.
+// Contexts are null-prototype objects with both keys always own, so reading
+// them never consults Object.prototype.
 type SnapshotContextV1 = {
-  planMalformed?: string;
+  planMalformed: string | undefined;
   role: 'plain' | 'result' | 'history' | 'entries' | 'entry' | 'plan';
 };
+function snapshotContextV1(
+  role: SnapshotContextV1['role'],
+  planMalformed: string | undefined
+): SnapshotContextV1 {
+  const ctx = objectCreate(null) as SnapshotContextV1;
+  ctx.role = role;
+  ctx.planMalformed = planMalformed;
+  return ctx;
+}
 
 type SnapshotStateV1 = {
   visits: number;
   // Caller object -> its copy, or IN_PROGRESS while it is being copied.
   copies: WeakMap<object, unknown>;
+  // Caller object -> the number of nested objects on its deepest path (1 for
+  // an object that holds no object), so a shared object reached again deeper
+  // down is checked against the depth limit without being walked again.
+  heights: WeakMap<object, number>;
 };
 const IN_PROGRESS_V1: object = objectCreate(null) as object;
 
@@ -614,18 +658,27 @@ function snapshotRootV1(
   try {
     if (value === null || typeof value !== 'object' || arrayIsArray(value))
       throw snapshotErrorV1(malformed);
-    return snapshotValueV1(
-      value,
-      malformed,
-      0,
-      { visits: 0, copies: new WeakMapV1<object, unknown>() },
-      ctx
-    );
+    const state = objectCreate(null) as SnapshotStateV1;
+    state.visits = 0;
+    state.copies = new WeakMapV1<object, unknown>();
+    state.heights = new WeakMapV1<object, number>();
+    return snapshotValueV1(value, malformed, 0, state, ctx);
   } catch (error) {
     throw new ErrorV1(snapshotErrorMessageV1(error) ?? malformed);
   }
 }
 
+// The height of a value already snapshotted: 0 for a primitive.
+function snapshotHeightV1(state: SnapshotStateV1, value: unknown): number {
+  if (value === null || typeof value !== 'object') return 0;
+  return weakMapGet(state.heights, value) as number;
+}
+
+// depth is the number of objects above value on the current path (0 for the
+// root). An object is accepted only if every path through it holds at most
+// SNAPSHOT_MAX_DEPTH_V1 nested objects: depth + its height. This holds for a
+// shared object reached again deeper down too, so the result does not depend
+// on key order, and the recursion never goes deeper than the limit.
 function snapshotValueV1(
   value: unknown,
   malformed: string,
@@ -642,8 +695,12 @@ function snapshotValueV1(
   if (state.visits > SNAPSHOT_MAX_VISITS_V1) throw snapshotErrorV1(malformed);
   const seen = weakMapGet(state.copies, value);
   if (seen === IN_PROGRESS_V1) throw snapshotErrorV1(malformed); // a cycle
-  if (seen !== undefined) return seen;
-  if (depth > SNAPSHOT_MAX_DEPTH_V1) throw snapshotErrorV1(malformed);
+  if (seen !== undefined) {
+    if (depth + snapshotHeightV1(state, value) > SNAPSHOT_MAX_DEPTH_V1)
+      throw snapshotErrorV1(malformed);
+    return seen;
+  }
+  if (depth >= SNAPSHOT_MAX_DEPTH_V1) throw snapshotErrorV1(malformed);
   const isArray = arrayIsArray(value);
   const proto = reflectGetPrototypeOf(value);
   if (isArray) {
@@ -673,6 +730,7 @@ function snapshotRecordV1(
     string,
     unknown
   >;
+  let height = 0;
   // An indexed loop over the captured Reflect.ownKeys result: no array
   // iterator is consulted.
   const keys = reflectOwnKeys(value);
@@ -680,13 +738,9 @@ function snapshotRecordV1(
   for (let index = 0; index < count; index++) {
     const key = keys[index];
     if (typeof key === 'symbol') throw snapshotErrorV1(malformed);
-    const descriptor = reflectGetOwnPropertyDescriptor(value, key);
-    if (!isDataDescriptorV1(descriptor)) throw snapshotErrorV1(malformed);
-    // A non-enumerable own property is not encoded by canonical CBOR, but can
-    // still be read directly. It is rejected everywhere.
-    if (descriptor.enumerable !== true) throw snapshotErrorV1(malformed);
     // A plan inside a result or a history entry is snapshotted like any other
-    // value, with the plan error message.
+    // value, with the plan error message, chosen before its descriptor is
+    // checked so an accessor or a non-enumerable "plan" gets it too.
     let childMalformed = malformed;
     let childRole: SnapshotContextV1['role'] =
       ctx.role === 'history' && key === 'entries'
@@ -703,25 +757,33 @@ function snapshotRecordV1(
       childRole = 'plan';
     }
     let child: unknown;
+    let source: unknown;
     try {
+      const descriptor = reflectGetOwnPropertyDescriptor(value, key);
+      if (!isDataDescriptorV1(descriptor))
+        throw snapshotErrorV1(childMalformed);
+      // A non-enumerable own property is not encoded by canonical CBOR, but
+      // can still be read directly. It is rejected everywhere.
+      if (descriptor.enumerable !== true) throw snapshotErrorV1(childMalformed);
+      source = descriptor.value;
       child = snapshotValueV1(
-        descriptor.value,
+        source,
         childMalformed,
         depth + 1,
         state,
-        {
-          planMalformed: ctx.planMalformed,
-          role: childRole,
-        }
+        snapshotContextV1(childRole, ctx.planMalformed)
       );
     } catch (error) {
       // Keep the message chosen deeper down (a plan inside an entry); a value
-      // thrown by a Proxy trap below this key gets this key's message.
+      // thrown by a Proxy trap at or below this key gets this key's message.
       if (snapshotErrorMessageV1(error) !== undefined) throw error;
       throw snapshotErrorV1(childMalformed);
     }
+    const childHeight = snapshotHeightV1(state, source);
+    if (childHeight > height) height = childHeight;
     defineDataV1(out, key, child, true);
   }
+  weakMapSet(state.heights, value, height + 1);
   return out;
 }
 
@@ -732,11 +794,10 @@ function snapshotArrayV1(
   state: SnapshotStateV1,
   ctx: SnapshotContextV1
 ): unknown[] {
-  const itemCtx: SnapshotContextV1 = {
-    planMalformed: ctx.planMalformed,
-    role:
-      ctx.role === 'entries' ? 'entry' : ctx.role === 'plan' ? 'plan' : 'plain',
-  };
+  const itemCtx = snapshotContextV1(
+    ctx.role === 'entries' ? 'entry' : ctx.role === 'plan' ? 'plan' : 'plain',
+    ctx.planMalformed
+  );
   const lengthDescriptor = reflectGetOwnPropertyDescriptor(value, 'length');
   if (!isDataDescriptorV1(lengthDescriptor)) throw snapshotErrorV1(malformed);
   const length: unknown = lengthDescriptor.value;
@@ -746,19 +807,24 @@ function snapshotArrayV1(
   // "length" plus exactly the indices 0..length-1: no holes, no other own key.
   if (keys.length !== length + 1) throw snapshotErrorV1(malformed);
   const out: unknown[] = [];
+  let height = 0;
   for (let index = 0; index < length; index++) {
     const key = `${index}`;
     const descriptor = reflectGetOwnPropertyDescriptor(value, key);
     if (!isDataDescriptorV1(descriptor) || descriptor.enumerable !== true)
       throw snapshotErrorV1(malformed);
+    const source: unknown = descriptor.value;
     // defineDataV1, not push: an inherited setter on Array.prototype is not run.
     defineDataV1(
       out,
       key,
-      snapshotValueV1(descriptor.value, malformed, depth + 1, state, itemCtx),
+      snapshotValueV1(source, malformed, depth + 1, state, itemCtx),
       true
     );
+    const childHeight = snapshotHeightV1(state, source);
+    if (childHeight > height) height = childHeight;
   }
+  weakMapSet(state.heights, value, height + 1);
   return out;
 }
 
@@ -770,10 +836,13 @@ export function snapshotRecordOnceV1(
   malformed: string,
   envelope?: { role: 'result' | 'history'; planMalformed: string }
 ): unknown {
-  return snapshotRootV1(value, malformed, {
-    role: envelope?.role ?? 'plain',
-    planMalformed: envelope?.planMalformed,
-  });
+  return snapshotRootV1(
+    value,
+    malformed,
+    envelope === undefined
+      ? snapshotContextV1('plain', undefined)
+      : snapshotContextV1(envelope.role, envelope.planMalformed)
+  );
 }
 
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
@@ -802,12 +871,6 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
           ? "V5 query plan version 2 requires a textQuery with matcher 'unicode-nfkc-v2'; a plan without textQuery uses version 1."
           : "V5 query plan version 2 requires textQuery.matcher 'unicode-nfkc-v2'."
     );
-}
-
-function textQueryHasMatcher(textQuery: unknown): boolean {
-  return (
-    !!textQuery && typeof textQuery === 'object' && hasOwn(textQuery, 'matcher')
-  );
 }
 
 /**
@@ -889,7 +952,13 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
     return 'V5 text query terms with a matcher must be a plain array without an own iterator.';
   // Read by index, as the matcher does, not through the iterator: an own
   // Symbol.iterator could otherwise show other terms to validation.
-  for (let index = 0; index < termList.length; index++) {
+  // length and every index are read from own data descriptors, with or
+  // without a matcher: a getter is never called, and a hole or an inherited
+  // index (Array.prototype[0]) is not a term.
+  const termCount = ownValue(termList, 'length');
+  if (typeof termCount !== 'number' || !numberIsSafeInteger(termCount))
+    return 'Malformed V5 text query.';
+  for (let index = 0; index < termCount; index++) {
     let term: unknown;
     if (hasMatcher) {
       // Check the descriptor before reading: a getter at this index could
@@ -904,7 +973,7 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
         return 'V5 text query terms with a matcher must be a plain array of enumerable data properties.';
       term = descriptor.value;
     } else {
-      term = termList[index];
+      term = ownValue(termList, `${index}`);
     }
     if (!term || typeof term !== 'object')
       return 'Malformed V5 text query term.';
