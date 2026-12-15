@@ -249,7 +249,10 @@ export function queryKnowledgeImageV5(
   const plan =
     typeof expression === 'string'
       ? parseKnowledgeQueryV5(expression)
-      : expression;
+      : snapshotPlanV1(
+          expression,
+          'V5 query plan must be a plain object whose own keys are data properties and whose accessors are rejected.'
+        );
   assertExecutablePlan(plan);
   if (index) verifyKnowledgeQueryIndexV5(image, index);
   const candidates = index
@@ -446,33 +449,150 @@ function compareUtf8Text(left: string, right: string): number {
   return a.length - b.length;
 }
 
-function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
-  if (!plan || typeof plan !== 'object')
-    throw new Error('Malformed V5 query plan.');
-  // Read version and textQuery through their own descriptors. An own
-  // accessor is never run: it could return a legacy textQuery now and a
-  // matcher textQuery later.
-  const versionDescriptor = Object.getOwnPropertyDescriptor(plan, 'version');
-  const textQueryDescriptor = Object.getOwnPropertyDescriptor(
-    plan,
-    'textQuery'
-  );
-  if (
-    (versionDescriptor !== undefined && !('value' in versionDescriptor)) ||
-    (textQueryDescriptor !== undefined && !('value' in textQueryDescriptor))
-  )
-    throw new Error(
-      'V5 query plan version and textQuery must not be accessors.'
+// One snapshot per plan, taken before any other read. The plan and every
+// nested record must be plain (prototype Object.prototype or null), and every
+// own string key must be an enumerable data property. Accessors are rejected
+// without being called and inherited properties are never read. Keys that
+// canonical CBOR never encodes (symbols, non-enumerable unknown keys) are kept
+// non-enumerable so the extra-key checks still see them. Later code, including
+// canonical CBOR for planRoot, reads only the snapshot, so nothing can change
+// between validation, execution and commitment.
+export function snapshotPlanV1(
+  plan: KnowledgeQueryPlanV1,
+  malformed: string
+): KnowledgeQueryPlanV1 {
+  if (!plan || typeof plan !== 'object' || !isPlainObject(plan as object))
+    throw new Error(malformed);
+  const snapshot = snapshotRecordV1(plan, malformed);
+  if (snapshot.filters !== undefined)
+    snapshot.filters = snapshotArrayV1(snapshot.filters, malformed, true);
+  if (snapshot.joins !== undefined && snapshot.joins !== null)
+    snapshot.joins = snapshotArrayV1(snapshot.joins, malformed, true);
+  if (snapshot.orderBy !== undefined && snapshot.orderBy !== null)
+    snapshot.orderBy = snapshotRecordV1(snapshot.orderBy, malformed);
+  if (snapshot.textQuery !== undefined && snapshot.textQuery !== null) {
+    const textQuery = Array.isArray(snapshot.textQuery)
+      ? (snapshotArrayV1(snapshot.textQuery, malformed, false) as Record<
+          string,
+          unknown
+        >)
+      : snapshotRecordV1(snapshot.textQuery, malformed);
+    if (textQuery.terms !== undefined)
+      textQuery.terms = snapshotArrayV1(textQuery.terms, malformed, true);
+    snapshot.textQuery = textQuery;
+  }
+  return snapshot as unknown as KnowledgeQueryPlanV1;
+}
+
+const SNAPSHOT_FIELDS_V1 = new Set<unknown>([
+  'version',
+  'source',
+  'kind',
+  'filters',
+  'search',
+  'limit',
+  'orderBy',
+  'joins',
+  'textQuery',
+  'mode',
+  'terms',
+  'rank',
+  'matcher',
+  'text',
+  'phrase',
+  'field',
+  'op',
+  'value',
+  'direction',
+  'leftField',
+  'rightField',
+]);
+
+function snapshotRecordV1(
+  value: unknown,
+  malformed: string
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error(malformed);
+  // Nested records may be other objects (a Date term, as on main); only
+  // their own keys are copied. The plan itself must be plain.
+  const out: Record<string, unknown> = {};
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor === undefined) continue;
+    if (!('value' in descriptor)) throw new Error(malformed);
+    // A non-enumerable data property is not encoded by canonical CBOR, so it
+    // is not part of the plan that planRoot commits. A known field must be
+    // enumerable (rejected here); any other key is kept non-enumerable, so
+    // the extra-key checks still reject it while reads and CBOR do not see it.
+    if (descriptor.enumerable !== true && SNAPSHOT_FIELDS_V1.has(key))
+      throw new Error(malformed);
+    Object.defineProperty(out, key, {
+      value: descriptor.value,
+      enumerable: descriptor.enumerable === true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
+function snapshotArrayV1(
+  value: unknown,
+  malformed: string,
+  records: boolean
+): unknown {
+  if (!Array.isArray(value)) return value;
+  const length = value.length;
+  const out: unknown[] = [];
+  for (let index = 0; index < length; index++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    if (descriptor === undefined) {
+      out.push(undefined);
+      continue;
+    }
+    if (descriptor.enumerable !== true || !('value' in descriptor))
+      throw new Error(malformed);
+    const item = descriptor.value;
+    out.push(
+      records && item !== null && typeof item === 'object'
+        ? Array.isArray(item)
+          ? snapshotArrayV1(item, malformed, false)
+          : snapshotRecordV1(item, malformed)
+        : item
     );
-  const version =
-    versionDescriptor !== undefined ? versionDescriptor.value : plan.version;
-  if ((version !== 1 && version !== 2) || plan.source !== 'knowledge-image-v5')
+  }
+  // Named own properties of an array are not encoded, but validation may
+  // check them (an own Symbol.iterator is a symbol and is dropped).
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== 'string' || key === 'length') continue;
+    if (/^(0|[1-9][0-9]*)$/.test(key) && Number(key) < length) continue;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor === undefined) continue;
+    if (!('value' in descriptor)) throw new Error(malformed);
+    // A non-enumerable data property is not encoded by canonical CBOR, so it
+    // is not part of the plan that planRoot commits. A known field must be
+    // enumerable (rejected here); any other key is kept non-enumerable, so
+    // the extra-key checks still reject it while reads and CBOR do not see it.
+    if (descriptor.enumerable !== true && SNAPSHOT_FIELDS_V1.has(key))
+      throw new Error(malformed);
+    Object.defineProperty(out, key, {
+      value: descriptor.value,
+      enumerable: descriptor.enumerable === true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
+function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
+  if (
+    (plan.version !== 1 && plan.version !== 2) ||
+    plan.source !== 'knowledge-image-v5'
+  )
     throw new Error('Malformed V5 query plan.');
-  const textQuery = (
-    textQueryDescriptor !== undefined
-      ? textQueryDescriptor.value
-      : plan.textQuery
-  ) as KnowledgeTextQueryV1 | undefined;
+  const textQuery = plan.textQuery;
   if (textQuery !== undefined) {
     if (plan.search !== null)
       throw new Error(
@@ -481,27 +601,16 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
     const violation = textQueryViolationV1(textQuery);
     if (violation !== undefined) throw new Error(violation);
   }
-  // With a matcher, planRoot must commit the version and the textQuery that
-  // run: a non-enumerable property is not encoded, and an accessor can
-  // return another value later. Plans without a matcher keep the earlier
-  // reads.
-  if (
-    (version === 2 || textQueryHasMatcher(textQuery)) &&
-    (!isPlainObject(plan) ||
-      !isEnumerableData(plan, 'version') ||
-      !isEnumerableData(plan, 'textQuery'))
-  )
-    throw new Error(
-      'V5 query plan with a textQuery matcher must be a plain object whose version and textQuery are enumerable data properties.'
-    );
   // A unicode-nfkc-v2 plan uses version 2, and only such a plan does. Cores
   // up to 6.2.5 accept only version 1, so they reject a unicode-nfkc-v2 plan
   // instead of replaying it with legacy-v1 and accepting legacy hits.
-  if (version !== planVersionForTextQueryV1(textQuery))
+  if (plan.version !== planVersionForTextQueryV1(textQuery))
     throw new Error(
-      version === 1
+      plan.version === 1
         ? "V5 query plan version must be 2 when textQuery.matcher is 'unicode-nfkc-v2'."
-        : "V5 query plan version 2 requires textQuery.matcher 'unicode-nfkc-v2'."
+        : textQuery === undefined
+          ? "V5 query plan version 2 requires a textQuery with matcher 'unicode-nfkc-v2'; a plan without textQuery uses version 1."
+          : "V5 query plan version 2 requires textQuery.matcher 'unicode-nfkc-v2'."
     );
 }
 

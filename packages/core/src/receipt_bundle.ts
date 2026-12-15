@@ -491,16 +491,23 @@ function queryTextHasTermLegacy(text: string, term: string): boolean {
 }
 
 // unicode-nfkc-v2 compares with the frozen Unicode 17.0 fold, never the
-// host's toLowerCase or normalize. The unfolded comparison keeps a recorded
-// query valid when folding it again is not idempotent (more than 30
-// combining marks in a row, see KIP-0007).
+// host's toLowerCase or normalize. A term matches when its fold is in the fold
+// of the recorded query. The one other case is a word that folding changes
+// again (more than 30 combining marks in a row, see KIP-0007): the plan then
+// holds the word as the caller wrote it and the recorded query may hold it
+// folded.
 function queryTextHasTermV2(text: string, term: string): boolean {
+  const folded = foldTextV2(term);
+  // A term that folds to nothing matches nothing, so it never comes from a
+  // query word.
+  if (folded === '') return false;
   return (
-    text.includes(term) ||
-    foldTextV2(text).includes(foldTextV2(term)) ||
-    // A plan term may be the word as the caller wrote it, when the
-    // recorded query is already folded and folding is not idempotent.
-    text.includes(foldTextV2(term))
+    foldTextV2(text).includes(folded) ||
+    // The plan may hold the word as the caller wrote it, because folding the
+    // folded word again would change it (more than 30 combining marks in a
+    // row). The recorded query is already folded. Only then is the folded
+    // form of the term compared with the recorded text as it is.
+    (foldTextV2(folded) !== folded && text.includes(folded))
   );
 }
 

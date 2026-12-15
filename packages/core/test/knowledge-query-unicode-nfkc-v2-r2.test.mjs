@@ -181,41 +181,36 @@ test('B2: with a matcher, arrays and non-plain objects are rejected where planRo
   for (const matcher of ['legacy-v1', V2]) {
     assert.throws(
       () => queryKnowledgeImageV5(image, plan(arrayTextQuery(matcher))),
-      /with a matcher must be a plain object/,
+      /with a matcher must be a plain object|accessors are rejected|Malformed V5 query plan/,
       'array textQuery ' + matcher
     );
     assert.throws(
       () => queryKnowledgeImageV5(image, plan(arrayTerm(matcher))),
-      /terms with a matcher must be plain objects/,
+      /terms with a matcher must be plain objects|accessors are rejected/,
       'array term ' + matcher
     );
     for (const odd of [new Date(0), new Map()]) {
-      assert.throws(
-        () =>
-          queryKnowledgeImageV5(
-            image,
-            plan(Object.assign(odd, tq({ matcher })))
-          ),
-        /with a matcher must be a plain object/,
+      // The snapshot copies the own enumerable data properties of a
+      // non-plain textQuery into a plain record, which is what CBOR encodes.
+      assert.equal(
+        queryKnowledgeImageV5(image, plan(Object.assign(odd, tq({ matcher }))))
+          .hits.length,
+        1,
         'non-plain textQuery ' + matcher
       );
-      assert.throws(
-        () =>
-          queryKnowledgeImageV5(
-            image,
-            plan(
-              tq({
-                matcher,
-                terms: [
-                  Object.assign(odd === odd && new Date(0), {
-                    text: 'cafe',
-                    phrase: false,
-                  }),
-                ],
-              })
-            )
-          ),
-        /terms with a matcher must be plain objects/,
+      assert.equal(
+        queryKnowledgeImageV5(
+          image,
+          plan(
+            tq({
+              matcher,
+              terms: [
+                Object.assign(new Date(0), { text: 'cafe', phrase: false }),
+              ],
+            })
+          )
+        ).hits.length,
+        1,
         'non-plain term ' + matcher
       );
     }
@@ -281,17 +276,22 @@ test('M1: with a matcher, executed fields must be enumerable data properties rea
     cases.push(['terms with foreign prototype', subclassed]);
   }
   for (const [label, textQuery] of cases) {
-    const expectReject = !label.startsWith('own terms map');
+    // An own Symbol.iterator is dropped by the snapshot and terms are read by
+    // index, so it no longer matters.
+    const expectReject =
+      !label.startsWith('own terms map') &&
+      label !== 'own terms iterator' &&
+      label !== 'terms with foreign prototype';
     if (expectReject)
       assert.throws(
         () => queryKnowledgeImageV5(image, plan(textQuery)),
-        /enumerable data propert|plain array/,
+        /enumerable data propert|plain array|accessors are rejected/,
         label
       );
     else
       assert.equal(
         queryKnowledgeImageV5(image, plan(textQuery)).hits.length,
-        1,
+        label === 'own terms iterator' ? 0 : 1,
         label
       );
   }

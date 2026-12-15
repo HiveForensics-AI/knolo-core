@@ -70,7 +70,7 @@ test('r3 B1: a getter at a terms index is rejected before it runs', async () => 
     });
     assert.throws(
       () => queryKnowledgeImageV5(image, plan(tq({ matcher, terms }))),
-      /enumerable data properties/,
+      /enumerable data properties|accessors are rejected|Malformed V5 query plan/,
       matcher
     );
     assert.equal(calls, 0, 'getter ran for ' + matcher);
@@ -120,7 +120,7 @@ test('r3 B2: plan.version and plan.textQuery must be own enumerable data propert
     for (const key of ['version', 'textQuery']) {
       assert.throws(
         () => queryKnowledgeImageV5(image, hide(plan(tq({ matcher })), key)),
-        /enumerable data properties/,
+        /enumerable data properties|accessors are rejected|Malformed V5 query plan/,
         'hidden ' + key + ' ' + matcher
       );
       const counter = { calls: 0 };
@@ -128,7 +128,7 @@ test('r3 B2: plan.version and plan.textQuery must be own enumerable data propert
       accessor(p, key, counter);
       assert.throws(
         () => queryKnowledgeImageV5(image, p),
-        /must not be accessors/,
+        /must not be accessors|accessors are rejected/,
         'accessor ' + key + ' ' + matcher
       );
       assert.equal(counter.calls, 0, 'accessor ran: ' + key + ' ' + matcher);
@@ -137,7 +137,7 @@ test('r3 B2: plan.version and plan.textQuery must be own enumerable data propert
     assert.throws(
       () =>
         queryKnowledgeImageV5(image, Object.assign([], plan(tq({ matcher })))),
-      /enumerable data properties/,
+      /enumerable data properties|accessors are rejected|Malformed V5 query plan/,
       'array plan ' + matcher
     );
     // Replay applies the same rule.
@@ -148,7 +148,7 @@ test('r3 B2: plan.version and plan.textQuery must be own enumerable data propert
           ...honest,
           plan: hide({ ...honest.plan }, 'textQuery'),
         }),
-      /enumerable data properties/,
+      /enumerable data properties|accessors are rejected|Malformed V5 query plan/,
       'replay hidden textQuery ' + matcher
     );
     // History applies it too, on append and on verification.
@@ -183,13 +183,14 @@ test('r3 B2: plan.version and plan.textQuery must be own enumerable data propert
   });
   assert.throws(
     () => queryKnowledgeImageV5(image, switching),
-    /must not be accessors/
+    /must not be accessors|accessors are rejected/
   );
   assert.equal(reads, 0);
-  // Legacy plans without a matcher keep running with hidden properties.
-  assert.equal(
-    queryKnowledgeImageV5(image, hide(plan(tq(), 1), 'textQuery')).hits.length,
-    1
+  // A hidden known field is not committed by canonical CBOR, so it is
+  // rejected for legacy plans too.
+  assert.throws(
+    () => queryKnowledgeImageV5(image, hide(plan(tq(), 1), 'textQuery')),
+    /accessors are rejected/
   );
   // Serialized histories still deserialize and verify.
   const v2 = queryKnowledgeImageV5(image, plan(tq({ matcher: V2 })));

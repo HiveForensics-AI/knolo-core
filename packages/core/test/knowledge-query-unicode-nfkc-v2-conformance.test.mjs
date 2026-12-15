@@ -474,7 +474,7 @@ test('legacy plans still accept extra textQuery keys; matcher plans and lone sur
   });
   assert.throws(
     () => queryKnowledgeImageV5(image, plan(ne)),
-    /enumerable data property/
+    /enumerable data propert|accessors are rejected/
   );
 });
 
@@ -504,7 +504,7 @@ test('query history rejects what queryKnowledgeImageV5 rejects: matcher descript
           withTextQuery(textQuery),
           1
         ),
-      /Malformed V5 query history text query\./,
+      /Malformed V5 query history text query\.|Malformed V5 query history plan\./,
       'append: ' + label
     );
     const valid = appendKnowledgeQueryHistoryV5(
@@ -523,7 +523,7 @@ test('query history rejects what queryKnowledgeImageV5 rejects: matcher descript
             },
           ],
         }),
-      /Malformed V5 query history text query\./,
+      /Malformed V5 query history text query\.|Malformed V5 query history plan\./,
       'verify: ' + label
     );
   };
@@ -532,13 +532,21 @@ test('query history rejects what queryKnowledgeImageV5 rejects: matcher descript
   const base = () => ({ mode: 'any', rank: 'relevance', terms: terms('cafe') });
   const hidden = base();
   Object.defineProperty(hidden, 'matcher', { value: V2, enumerable: false });
-  rejectedByBoth(hidden, /enumerable data property/, 'non-enumerable matcher');
+  rejectedByBoth(
+    hidden,
+    /enumerable data propert|accessors are rejected/,
+    'non-enumerable matcher'
+  );
   const getter = base();
   Object.defineProperty(getter, 'matcher', {
     get: () => V2,
     enumerable: true,
   });
-  rejectedByBoth(getter, /enumerable data property/, 'accessor matcher');
+  rejectedByBoth(
+    getter,
+    /enumerable data propert|accessors are rejected/,
+    'accessor matcher'
+  );
   const hiddenGetter = base();
   Object.defineProperty(hiddenGetter, 'matcher', {
     get: () => V2,
@@ -546,7 +554,7 @@ test('query history rejects what queryKnowledgeImageV5 rejects: matcher descript
   });
   rejectedByBoth(
     hiddenGetter,
-    /enumerable data property/,
+    /enumerable data propert|accessors are rejected/,
     'non-enumerable accessor matcher'
   );
 
