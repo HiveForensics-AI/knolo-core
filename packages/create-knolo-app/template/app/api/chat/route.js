@@ -3,7 +3,9 @@ import path from 'node:path';
 import { query } from '@knolo/core';
 import { mountPack } from '@knolo/core/node';
 
-const PACK_PATH = path.resolve(process.cwd(), 'dist/knowledge.knolo');
+function resolvePackPath() {
+  return path.resolve(process.cwd(), 'dist/knowledge.knolo');
+}
 
 function truncateSnippet(text, maxUnits = 220) {
   const normalized = text.replace(/\s+/g, ' ');
@@ -25,6 +27,7 @@ export async function POST(request) {
     body &&
     typeof body === 'object' &&
     !Array.isArray(body) &&
+    Object.prototype.hasOwnProperty.call(body, 'message') &&
     typeof body.message === 'string'
       ? body.message.trim()
       : '';
@@ -33,7 +36,8 @@ export async function POST(request) {
     return Response.json({ error: 'message is required' }, { status: 400 });
   }
 
-  if (!existsSync(PACK_PATH)) {
+  const packPath = resolvePackPath();
+  if (!existsSync(packPath)) {
     return Response.json(
       {
         error:
@@ -43,7 +47,27 @@ export async function POST(request) {
     );
   }
 
-  const kb = await mountPack({ src: PACK_PATH });
+  let kb;
+  try {
+    kb = await mountPack({ src: packPath });
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') {
+      return Response.json(
+        {
+          error:
+            'Knowledge pack not found at dist/knowledge.knolo. Run "npm run knolo:build" and retry.',
+        },
+        { status: 400 }
+      );
+    }
+    return Response.json(
+      {
+        error:
+          'Failed to load knowledge pack at dist/knowledge.knolo. Run "npm run knolo:build" and retry.',
+      },
+      { status: 500 }
+    );
+  }
   const hits = query(kb, message, { topK: 4 }).map((hit) => ({
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     path: kb.docIds?.[hit.blockId] || hit.source,
