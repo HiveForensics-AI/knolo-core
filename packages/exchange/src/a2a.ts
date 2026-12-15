@@ -52,12 +52,18 @@ function ownProp(record: object, key: string): unknown {
     : undefined;
 }
 
+const LONE_SURROGATE =
+  /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+
 function requireHttps(value: unknown): string {
   if (
     typeof value !== 'string' ||
     !/^https:\/\/(?!\/)/i.test(value) ||
     /[\u0000-\u0020\u007F-\u009F]|\s/.test(value) ||
-    value.includes('\\')
+    LONE_SURROGATE.test(value) ||
+    value.includes('\\') ||
+    value.includes('?') ||
+    value.includes('#')
   )
     throw new Error('V5 exchange agent card url must be https.');
   let url: URL;
@@ -71,6 +77,8 @@ function requireHttps(value: unknown): string {
     url.hostname.length === 0 ||
     url.username ||
     url.password ||
+    url.search.length > 0 ||
+    url.hash.length > 0 ||
     /^https:\/\/[^/?#]*@/i.test(value)
   )
     throw new Error('V5 exchange agent card url must be https.');
