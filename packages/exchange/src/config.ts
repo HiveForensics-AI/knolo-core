@@ -28,9 +28,10 @@ const PRINCIPAL = /^[\x21-\x7e]{1,256}$/;
 
 export function loadExchangeConfig(configPath: string): ExchangeConfig {
   const absolute = path.resolve(configPath);
-  const raw = JSON.parse(
-    readFileSync(absolute, 'utf8').replace(/^\uFEFF/, '')
-  ) as unknown;
+  const text = new TextDecoder('utf-8', { fatal: true })
+    .decode(readFileSync(absolute))
+    .replace(/^\uFEFF/, '');
+  const raw = JSON.parse(text) as unknown;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('V5 exchange config must be a JSON object.');
   }
@@ -45,6 +46,9 @@ export function loadExchangeConfig(configPath: string): ExchangeConfig {
     record.adminToken === undefined
       ? undefined
       : asString(record.adminToken, 'adminToken');
+  if (adminToken !== undefined && !adminToken.trim()) {
+    throw new Error('V5 exchange adminToken must be non-empty.');
+  }
   if (listen.host !== '127.0.0.1' && listen.host !== '::1' && !adminToken) {
     throw new Error(
       'V5 exchange listen address requires adminToken when it is not loopback.'
@@ -175,8 +179,16 @@ function asPrincipal(value: unknown, label: string): string {
 }
 
 function asStringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+  if (!Array.isArray(value)) {
     throw new Error(`V5 exchange ${label} must be an array of strings.`);
+  }
+  for (let i = 0; i < value.length; i++) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, i) ||
+      typeof value[i] !== 'string'
+    ) {
+      throw new Error(`V5 exchange ${label} must be an array of strings.`);
+    }
   }
   return value as string[];
 }
