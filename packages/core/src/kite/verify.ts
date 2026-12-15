@@ -11,6 +11,12 @@ export type KiteVerification =
   | { ok: true; invarianceRoot: string; verdict: KiteCertificate['verdict'] }
   | { ok: false; code: string; message: string };
 
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 export async function verifyKiteCertificate(input: {
   image: Uint8Array | ArrayBuffer;
   graph?: unknown;
@@ -24,19 +30,35 @@ export async function verifyKiteCertificate(input: {
   certificate: unknown;
 }): Promise<KiteVerification> {
   try {
-    const claimed = parseKiteCertificate(input.certificate);
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return {
+        ok: false,
+        code: 'KITE_CERTIFICATE_MISMATCH',
+        message: 'Verification input must be an object.',
+      };
+    }
+    const record = input as Record<string, unknown>;
+    const question = ownField(record, 'question');
+    if (question !== undefined && typeof question !== 'string') {
+      return {
+        ok: false,
+        code: 'KITE_CONTRACT_INVALID',
+        message: 'Question must be a string.',
+      };
+    }
+    const claimed = parseKiteCertificate(ownField(record, 'certificate'));
     const session: KiteSession = createKiteSession({
-      image: input.image,
-      graph: input.graph,
-      contract: input.contract,
-      rules: input.rules,
-      completeness: input.completeness,
-      changes: input.changes,
-      bounds: input.bounds,
+      image: ownField(record, 'image') as Uint8Array | ArrayBuffer,
+      graph: ownField(record, 'graph'),
+      contract: ownField(record, 'contract'),
+      rules: ownField(record, 'rules'),
+      completeness: ownField(record, 'completeness'),
+      changes: ownField(record, 'changes'),
+      bounds: ownField(record, 'bounds'),
     });
     const fresh = await evaluateKiteSession(session, {
-      question: input.question,
-      asOf: input.asOf,
+      question,
+      asOf: ownField(record, 'asOf') as string | null | undefined,
     });
     if (!fresh.certificate) {
       return {
