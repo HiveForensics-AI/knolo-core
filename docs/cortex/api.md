@@ -79,6 +79,8 @@ The model sees excerpts of at most 500 characters. A `reason` longer than 500 ch
 
 Without `selectEvidence`, a round keeps the top `maxEvidenceInAnswer` hits by score, then by id, and records the rest as `over-cap`. Without `synthesizeAnswer`, `evidence_answer` and `prove_or_abstain` return `INSUFFICIENT_EVIDENCE` with a `model-required` gap. `compare_sources` does the same once it has two sources. When `allowAbstain` is false, those three modes fail with `CORTEX_MODEL_REQUIRED` instead.
 
+For V5 images, `compare_sources` uses the first nonblank string in `meta.source`, `meta.docId` (migrated packs), or `meta.path` (Box). If none is available, it uses the chunk digest. The same rule applies to the selected evidence and the final citations. The synthesis adapter receives the resolved names. The stored evidence and its digest keep their original format.
+
 Across rounds, the first selection of an id is kept. The final evidence is sorted by score, then by id, and capped at `maxEvidenceInAnswer`.
 
 ## Retrieval
