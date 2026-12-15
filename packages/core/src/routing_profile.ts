@@ -19,33 +19,79 @@ export interface AgentRoutingProfileV1 {
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 export function getAgentRoutingProfileV1(
   agent: AgentDefinitionV1
 ): AgentRoutingProfileV1 {
-  const metadata = agent.metadata ?? {};
+  if (
+    !isPlainObject(agent) ||
+    typeof ownField(agent, 'id') !== 'string' ||
+    !(ownField(agent, 'id') as string).trim()
+  ) {
+    throw new Error('Invalid agent definition for routing profile.');
+  }
+  const rawMetadata = ownField(agent, 'metadata');
+  const metadata = isPlainObject(rawMetadata) ? rawMetadata : {};
   const heading = getStringMetadata(metadata, 'heading');
   const namespace = getPrimaryNamespace(agent);
+  const rawToolPolicy = ownField(agent, 'toolPolicy') as
+    AgentToolPolicy | undefined;
+  const rawDescription = ownField(agent, 'description');
 
   return {
     agentId: agent.id,
     namespace,
     heading,
-    description: agent.description,
-    tags: parseDiscoverabilityList(metadata.tags),
-    examples: parseDiscoverabilityList(metadata.examples),
-    capabilities: parseDiscoverabilityList(metadata.capabilities),
-    toolPolicy: agent.toolPolicy,
-    toolPolicySummary: summarizeToolPolicy(agent.toolPolicy),
+    description:
+      typeof rawDescription === 'string' ? rawDescription : undefined,
+    tags: parseDiscoverabilityList(ownField(metadata, 'tags')),
+    examples: parseDiscoverabilityList(ownField(metadata, 'examples')),
+    capabilities: parseDiscoverabilityList(ownField(metadata, 'capabilities')),
+    toolPolicy: rawToolPolicy,
+    toolPolicySummary: summarizeToolPolicy(rawToolPolicy),
   };
 }
 
 export function getPackRoutingProfilesV1(pack: Pack): AgentRoutingProfileV1[] {
-  const agents = pack.meta.agents?.agents ?? [];
-  return agents.map((agent) => getAgentRoutingProfileV1(agent));
+  if (!isPlainObject(pack) || !isPlainObject(pack.meta)) {
+    throw new Error('Invalid pack for routing profiles.');
+  }
+  const agentsBlock = ownField(pack.meta as Record<string, unknown>, 'agents');
+  const agents = isPlainObject(agentsBlock)
+    ? ownField(agentsBlock, 'agents')
+    : undefined;
+  if (agents === undefined) return [];
+  if (!Array.isArray(agents)) {
+    throw new Error('Pack agents list must be an array.');
+  }
+  const out: AgentRoutingProfileV1[] = [];
+  for (let i = 0; i < agents.length; i += 1) {
+    if (!(i in agents)) {
+      throw new Error('Pack agents list must not contain holes.');
+    }
+    out.push(getAgentRoutingProfileV1(agents[i] as AgentDefinitionV1));
+  }
+  return out;
 }
 
 function getPrimaryNamespace(agent: AgentDefinitionV1): string | undefined {
-  const first = agent.retrievalDefaults.namespace[0];
+  const defaults = ownField(
+    agent as unknown as Record<string, unknown>,
+    'retrievalDefaults'
+  );
+  if (!isPlainObject(defaults)) return undefined;
+  const namespaces = ownField(defaults, 'namespace');
+  if (!Array.isArray(namespaces) || !(0 in namespaces)) return undefined;
+  const first = namespaces[0];
   if (typeof first === 'string' && first.trim()) {
     return first;
   }
@@ -53,10 +99,10 @@ function getPrimaryNamespace(agent: AgentDefinitionV1): string | undefined {
 }
 
 function getStringMetadata(
-  metadata: Record<string, string | number | boolean | null>,
+  metadata: Record<string, unknown>,
   key: string
 ): string | undefined {
-  const value = metadata[key];
+  const value = ownField(metadata, key);
   if (typeof value !== 'string') return undefined;
   const normalized = value.trim();
   return normalized ? normalized : undefined;
@@ -103,29 +149,47 @@ function parseJsonArrayString(raw: string): string[] {
 function summarizeToolPolicy(
   policy?: AgentToolPolicy
 ): AgentRoutingProfileV1['toolPolicySummary'] {
-  if (!policy) {
+  if (policy === undefined) {
     return {
       mode: 'allow_all',
     };
   }
 
-  if (!Array.isArray(policy.tools)) {
+  if (!isPlainObject(policy)) {
     return {
       mode: 'unknown',
     };
   }
 
-  if (policy.mode === 'allow') {
+  const tools = ownField(policy, 'tools');
+  if (!Array.isArray(tools)) {
     return {
-      mode: 'mixed',
-      allowed: policy.tools,
+      mode: 'unknown',
     };
   }
 
-  if (policy.mode === 'deny') {
+  const copiedTools: string[] = [];
+  for (let i = 0; i < tools.length; i += 1) {
+    if (!(i in tools) || typeof tools[i] !== 'string' || !tools[i].trim()) {
+      return {
+        mode: 'unknown',
+      };
+    }
+    copiedTools.push(tools[i]);
+  }
+
+  const mode = ownField(policy, 'mode');
+  if (mode === 'allow') {
     return {
       mode: 'mixed',
-      denied: policy.tools,
+      allowed: copiedTools,
+    };
+  }
+
+  if (mode === 'deny') {
+    return {
+      mode: 'mixed',
+      denied: copiedTools,
     };
   }
 
