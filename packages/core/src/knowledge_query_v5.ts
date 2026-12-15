@@ -491,10 +491,12 @@ function relevanceScore(
 ): RelevanceScore {
   const raw = decodedLower(object);
   const lines = raw.split(/\r?\n/u);
-  const title = `${pathSegment(object).toLowerCase()}\n${lines[0] ?? ''}`;
+  const filename = pathSegment(object);
   return {
     matched: termHits(raw, terms).matched,
-    title: termHits(title, terms).occurrences,
+    title:
+      termHits(lines[0] ?? '', terms).occurrences +
+      (filename ? termHits(filename, terms).occurrences : 0),
     body: termHits(lines.slice(1).join('\n'), terms).occurrences,
   };
 }
