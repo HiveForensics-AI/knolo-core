@@ -10,9 +10,10 @@
 
 import type { KarImageInput } from '../v5.js';
 import { compileCegSource, type CegCompilation } from './compile.js';
-import { CEG_SOURCE_VERSION } from './constants.js';
+import { CEG_LIMITS, CEG_SOURCE_VERSION } from './constants.js';
 import { diffCegGraphs } from './diff.js';
-import { canonicalCegSource, type CegSourceFragment, type CegSourceV1 } from './model.js';
+import { diagnostic } from './diagnostics.js';
+import { canonicalCegSource, interpretCegSource, type CegSourceFragment, type CegSourceV1 } from './model.js';
 import type { DomainPackV1 } from './domain.js';
 import { mergeCegSources } from './source.js';
 
@@ -88,13 +89,41 @@ export interface CegProducer {
   produce(input: CegProducerInput): Promise<CegSourceV1 | CegSourceFragment>;
 }
 
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function emptyCegSource(): CegSourceV1 {
+  return {
+    format: CEG_SOURCE_VERSION,
+    concepts: {},
+    evidence: {},
+    relations: [],
+    bindings: [],
+    requirements: [],
+  };
+}
+
 export async function produceCegSource(
   producer: CegProducer,
   input: CegProducerInput = {},
 ): Promise<{ source: CegSourceV1; diagnostics: CegCompilation['diagnostics'] }> {
+  if (!producer || typeof producer !== 'object' || typeof producer.produce !== 'function') {
+    throw new TypeError('CEG producer must be an object with a produce function.');
+  }
   const produced = await producer.produce(input);
-  if ('format' in produced && produced.format === CEG_SOURCE_VERSION) {
-    return { source: canonicalCegSource(produced), diagnostics: [] };
+  if (!produced || typeof produced !== 'object' || Array.isArray(produced)) {
+    return {
+      source: emptyCegSource(),
+      diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'source', 'Producer must return a CEG source or fragment object.')],
+    };
+  }
+  if (hasOwn(produced, 'format') && (produced as Record<string, unknown>).format === CEG_SOURCE_VERSION) {
+    const interpreted = interpretCegSource(produced, CEG_LIMITS);
+    if (!interpreted.ok) {
+      return { source: emptyCegSource(), diagnostics: interpreted.diagnostics };
+    }
+    return { source: canonicalCegSource(interpreted.source), diagnostics: [] };
   }
   return mergeCegSources([produced]);
 }
@@ -105,8 +134,22 @@ export function rebuildCegSource(input: {
   previous?: unknown;
   plan?: unknown;
 }): { compilation: CegCompilation; diff: ReturnType<typeof diffCegGraphs> | null } {
-  const compilation = compileCegSource({ source: input.source, image: input.image, plan: input.plan });
-  if (!compilation.ok || input.previous === undefined) return { compilation, diff: null };
-  return { compilation, diff: diffCegGraphs(input.previous, compilation.sidecar) };
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {
+      compilation: {
+        ok: false,
+        diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'input', 'Rebuild input must be an object.')],
+      },
+      diff: null,
+    };
+  }
+  const record = input as unknown as Record<string, unknown>;
+  const source = hasOwn(record, 'source') ? (record.source as CegSourceV1) : (undefined as unknown as CegSourceV1);
+  const image = hasOwn(record, 'image') ? (record.image as KarImageInput) : (undefined as unknown as KarImageInput);
+  const plan = hasOwn(record, 'plan') ? record.plan : undefined;
+  const previous = hasOwn(record, 'previous') ? record.previous : undefined;
+  const compilation = compileCegSource({ source, image, plan });
+  if (!compilation.ok || previous === undefined) return { compilation, diff: null };
+  return { compilation, diff: diffCegGraphs(previous, compilation.sidecar) };
 }
 
