@@ -1,14 +1,44 @@
 import fs from 'node:fs/promises';
 
+if (process.argv.length > 4) {
+  throw new Error(
+    'Usage: node scripts/convert-clinc-oos.mjs [data_full.json] [output.json]'
+  );
+}
 const sourcePath =
   process.argv[2] ?? '/tmp/knolo-clinc-oos/data/data_full.json';
 const outputPath = process.argv[3] ?? '/tmp/knolo-clinc-oos-500.json';
 const source = JSON.parse(await fs.readFile(sourcePath, 'utf8'));
+if (source === null || typeof source !== 'object' || Array.isArray(source)) {
+  throw new Error('CLINC source must be a JSON object.');
+}
+if (source.test !== undefined && !Array.isArray(source.test)) {
+  throw new Error('CLINC source.test must be an array.');
+}
+if (source.oos_test !== undefined && !Array.isArray(source.oos_test)) {
+  throw new Error('CLINC source.oos_test must be an array.');
+}
+
+function parsePair(entry, splitName) {
+  if (
+    !Array.isArray(entry) ||
+    entry.length < 2 ||
+    typeof entry[0] !== 'string' ||
+    typeof entry[1] !== 'string'
+  ) {
+    throw new Error(
+      `CLINC ${splitName} entry must be a [text, intent] string pair.`
+    );
+  }
+  return { text: entry[0].trim(), intent: entry[1].trim() };
+}
+
 const byIntent = new Map();
-for (const [text, intent] of source.test ?? []) {
-  if (!text?.trim() || !intent?.trim()) continue;
+for (const entry of source.test ?? []) {
+  const { text, intent } = parsePair(entry, 'test');
+  if (!text || !intent) continue;
   const bucket = byIntent.get(intent) ?? [];
-  bucket.push(text.trim());
+  bucket.push(text);
   byIntent.set(intent, bucket);
 }
 const intents = [...byIntent.keys()].sort();
@@ -26,7 +56,7 @@ for (const intent of intents) {
   for (const text of examples.slice(0, 3)) selected.push({ text, intent });
 }
 const oos = (source.oos_test ?? [])
-  .map(([text, intent]) => ({ text: text?.trim(), intent }))
+  .map((entry) => parsePair(entry, 'oos_test'))
   .filter(({ text, intent }) => text && intent === 'oos')
   .slice(0, 50);
 if (oos.length !== 50)
