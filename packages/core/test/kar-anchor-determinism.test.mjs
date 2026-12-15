@@ -21,7 +21,7 @@ test('resolveAnchor produces deterministic order-independent anchorRoot when que
   assert.equal(anchorRoot(first.commitment), anchorRoot(second.commitment));
 });
 
-test('resolveAnchor ignores prototype-inherited queryTerm and rejects malformed or sparse witness inputs', () => {
+test('resolveAnchor, memberIdAnchors, and anchorRoot enforce own fields and reject malformed nodeIds or sparse inputs', () => {
   const nodeIds = new Set(['n1']);
   const baseline = resolveAnchor('q', nodeIds, {
     mode: 'supplied',
@@ -61,6 +61,23 @@ test('resolveAnchor ignores prototype-inherited queryTerm and rejects malformed 
   );
   assert.throws(
     () => memberIdAnchors(null, nodeIds),
+    (err) => err instanceof KarError && err.code === 'KAR_PLAN_INVALID'
+  );
+  assert.throws(
+    () => memberIdAnchors('n1', null),
+    (err) => err instanceof KarError && err.code === 'KAR_PLAN_INVALID'
+  );
+  assert.throws(
+    () =>
+      resolveAnchor('q', {}, { mode: 'supplied', witness: [{ nodeId: 'n1' }] }),
+    (err) => err instanceof KarError && err.code === 'KAR_PLAN_INVALID'
+  );
+  assert.throws(
+    () => anchorRoot(null),
+    (err) => err instanceof KarError && err.code === 'KAR_PLAN_INVALID'
+  );
+  assert.throws(
+    () => anchorRoot(Object.create(baseline.commitment)),
     (err) => err instanceof KarError && err.code === 'KAR_PLAN_INVALID'
   );
 });

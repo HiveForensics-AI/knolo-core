@@ -12,44 +12,18 @@ function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
-export function anchorRoot(commitment: AnchorCommitment): string {
-  return digest(commitment);
+function assertNodeIds(nodeIds: unknown): { has(id: string): boolean } {
+  if (
+    !nodeIds ||
+    typeof nodeIds !== 'object' ||
+    typeof (nodeIds as { has?: unknown }).has !== 'function'
+  ) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR nodeIds must expose a has() lookup.');
+  }
+  return nodeIds as { has(id: string): boolean };
 }
 
-export function memberIdAnchors(query: string, nodeIds: { has(id: string): boolean }): string[] {
-  if (typeof query !== 'string') {
-    throw new KarError('KAR_PLAN_INVALID', 'KAR query must be a string.');
-  }
-  const found = new Set<string>();
-  for (const token of query.split(/[^A-Za-z0-9_:-]+/)) {
-    if (token.length > 0 && nodeIds.has(token)) found.add(token);
-  }
-  return [...found].sort();
-}
-
-export function resolveAnchor(query: string, nodeIds: { has(id: string): boolean }, anchor: AnchorSpec): {
-  commitment: AnchorCommitment;
-  rejected: boolean;
-} {
-  if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) {
-    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor must be an object.');
-  }
-  const mode = hasOwn(anchor, 'mode') ? (anchor as Record<string, unknown>).mode : undefined;
-  if (mode === 'recompute') {
-    const procedure = hasOwn(anchor, 'procedure') ? (anchor as Record<string, unknown>).procedure : undefined;
-    if (typeof procedure !== 'string') {
-      throw new KarError('KAR_PLAN_INVALID', 'KAR recompute anchor procedure must be a string.');
-    }
-    const nodes = procedure === 'member-id-v1' ? memberIdAnchors(query, nodeIds) : [];
-    return {
-      commitment: { mode: 'recompute', procedure, witness: null, nodes },
-      rejected: false,
-    };
-  }
-  if (mode !== 'supplied') {
-    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor mode must be "recompute" or "supplied".');
-  }
-  const rawWitness = hasOwn(anchor, 'witness') ? (anchor as Record<string, unknown>).witness : undefined;
+function validateWitnessRecords(rawWitness: unknown): WitnessRecord[] {
   if (!Array.isArray(rawWitness)) {
     throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness must be an array.');
   }
@@ -76,6 +50,75 @@ export function resolveAnchor(query: string, nodeIds: { has(id: string): boolean
     }
     witness.push(copy);
   }
+  return witness;
+}
+
+export function anchorRoot(commitment: AnchorCommitment): string {
+  if (!commitment || typeof commitment !== 'object' || Array.isArray(commitment)) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment must be an object.');
+  }
+  const rec = commitment as Record<string, unknown>;
+  const mode = hasOwn(rec, 'mode') ? rec.mode : undefined;
+  if (mode !== 'recompute' && mode !== 'supplied' && mode !== null) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment mode must be "recompute", "supplied", or null.');
+  }
+  const procedure = hasOwn(rec, 'procedure') ? rec.procedure : undefined;
+  if (procedure !== null && typeof procedure !== 'string') {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment procedure must be a string or null.');
+  }
+  const rawWitness = hasOwn(rec, 'witness') ? rec.witness : undefined;
+  const witness = rawWitness === null ? null : validateWitnessRecords(rawWitness);
+  const rawNodes = hasOwn(rec, 'nodes') ? rec.nodes : undefined;
+  if (!Array.isArray(rawNodes)) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes must be an array.');
+  }
+  const nodes: string[] = [];
+  for (let i = 0; i < rawNodes.length; i += 1) {
+    if (!hasOwn(rawNodes, i) || typeof rawNodes[i] !== 'string') {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes must be a dense string array.');
+    }
+    nodes.push(rawNodes[i]);
+  }
+  return digest({ mode, procedure, witness, nodes });
+}
+
+export function memberIdAnchors(query: string, nodeIds: { has(id: string): boolean }): string[] {
+  if (typeof query !== 'string') {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR query must be a string.');
+  }
+  const lookup = assertNodeIds(nodeIds);
+  const found = new Set<string>();
+  for (const token of query.split(/[^A-Za-z0-9_:-]+/)) {
+    if (token.length > 0 && lookup.has(token)) found.add(token);
+  }
+  return [...found].sort();
+}
+
+export function resolveAnchor(query: string, nodeIds: { has(id: string): boolean }, anchor: AnchorSpec): {
+  commitment: AnchorCommitment;
+  rejected: boolean;
+} {
+  const lookup = assertNodeIds(nodeIds);
+  if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor must be an object.');
+  }
+  const mode = hasOwn(anchor, 'mode') ? (anchor as Record<string, unknown>).mode : undefined;
+  if (mode === 'recompute') {
+    const procedure = hasOwn(anchor, 'procedure') ? (anchor as Record<string, unknown>).procedure : undefined;
+    if (typeof procedure !== 'string') {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR recompute anchor procedure must be a string.');
+    }
+    const nodes = procedure === 'member-id-v1' ? memberIdAnchors(query, lookup) : [];
+    return {
+      commitment: { mode: 'recompute', procedure, witness: null, nodes },
+      rejected: false,
+    };
+  }
+  if (mode !== 'supplied') {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor mode must be "recompute" or "supplied".');
+  }
+  const rawWitness = hasOwn(anchor, 'witness') ? (anchor as Record<string, unknown>).witness : undefined;
+  const witness = validateWitnessRecords(rawWitness);
   witness.sort((a, b) => {
     if (a.nodeId !== b.nodeId) return a.nodeId < b.nodeId ? -1 : 1;
     const aHas = a.queryTerm !== undefined ? 1 : 0;
@@ -88,6 +131,6 @@ export function resolveAnchor(query: string, nodeIds: { has(id: string): boolean
   const nodes = [...new Set(witness.map((record) => record.nodeId))].sort();
   return {
     commitment: { mode: 'supplied', procedure: null, witness, nodes },
-    rejected: nodes.some((id) => !nodeIds.has(id)),
+    rejected: nodes.some((id) => !lookup.has(id)),
   };
 }
