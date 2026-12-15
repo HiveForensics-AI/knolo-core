@@ -319,11 +319,19 @@ test('r5 m4: depth is bounded and cycles are rejected', () => {
     () => queryKnowledgeImageV5(image, planOf(null, { extra: deep })),
     'deep'
   );
+  assert.throws(
+    () => queryKnowledgeImageV5(image, planOf(null, { extra: deep })),
+    /accessors are rejected/
+  );
   const cyclic = {};
   cyclic.self = cyclic;
   rejects(
     () => queryKnowledgeImageV5(image, planOf(null, { extra: cyclic })),
     'cycle'
+  );
+  assert.throws(
+    () => queryKnowledgeImageV5(image, planOf(null, { extra: cyclic })),
+    /accessors are rejected/
   );
   let ok = 1;
   for (let i = 0; i < 10; i++) ok = { ok };
@@ -548,4 +556,15 @@ test('r5 m2: a whitespace-only term never matches a recorded query', () => {
       JSON.stringify(blank)
     );
   }
+});
+
+test('r5 M1: an array plan or an array result is rejected by the snapshot with its own message', () => {
+  const message = /must be a plain object whose own keys are data properties/;
+  for (const bad of [[], Object.assign([], planOf(null)), new Date()]) {
+    assert.throws(() => queryKnowledgeImageV5(image, bad), message);
+  }
+  assert.throws(
+    () => verifyKnowledgeQueryResultV5(image, []),
+    /V5 query result must be a plain object/
+  );
 });
