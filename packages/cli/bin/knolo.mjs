@@ -599,8 +599,13 @@ async function cmdAdd(args) {
 }
 
 async function cmdAddLocal(args) {
+  // Incomplete Hub commands can fall through here. Only two positional
+  // arguments may update local sources. Use ./--name for a flag-like path.
+  if (args.length !== 2 || args.some((arg) => !arg || arg.startsWith('--')))
+    throw createError(
+      'Usage: knolo add <name> <path>. Run "knolo add --help" for Hub packages.'
+    );
   const [name, sourcePath] = args;
-  if (!name || !sourcePath) throw createError('Usage: knolo add <name> <path>');
 
   const resolved = path.resolve(process.cwd(), sourcePath);
   if (!existsSync(resolved))
