@@ -11,6 +11,12 @@ export type OllamaProviderOptions = {
   api?: 'embed' | 'embeddings' | 'auto';
 };
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 export class OllamaEmbeddingProvider implements EmbeddingProvider {
   readonly modelId: string;
   readonly endpoint: string;
@@ -21,18 +27,27 @@ export class OllamaEmbeddingProvider implements EmbeddingProvider {
   private legacyApiUnavailable = false;
 
   constructor(opts: OllamaProviderOptions = {}) {
-    this.modelId = opts.modelId ?? 'qwen3-embedding:4b';
-    this.endpoint = (opts.endpoint ?? 'http://localhost:11434').replace(
-      /\/$/u,
-      ''
-    );
-    this.timeoutMs = opts.timeoutMs ?? 30_000;
-    this.batchSize = validatePositiveInteger(opts.batchSize ?? 32, 'batchSize');
+    if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+      throw new Error('Ollama options must be an object.');
+    }
+    const rawModelId = hasOwn(opts, 'modelId') ? opts.modelId : undefined;
+    const rawEndpoint = hasOwn(opts, 'endpoint') ? opts.endpoint : undefined;
+    const rawTimeoutMs = hasOwn(opts, 'timeoutMs') ? opts.timeoutMs : undefined;
+    const rawBatchSize = hasOwn(opts, 'batchSize') ? opts.batchSize : undefined;
+    const rawDimensions = hasOwn(opts, 'dimensions')
+      ? opts.dimensions
+      : undefined;
+    const rawApi = hasOwn(opts, 'api') ? opts.api : undefined;
+
+    this.modelId = validateModelId(rawModelId ?? 'qwen3-embedding:4b');
+    this.endpoint = validateEndpoint(rawEndpoint ?? 'http://localhost:11434');
+    this.timeoutMs = validateTimeoutMs(rawTimeoutMs ?? 30_000);
+    this.batchSize = validatePositiveInteger(rawBatchSize ?? 32, 'batchSize');
     this.dimensions =
-      opts.dimensions === undefined
+      rawDimensions === undefined
         ? undefined
-        : validatePositiveInteger(opts.dimensions, 'dimensions');
-    const api = opts.api ?? 'auto';
+        : validatePositiveInteger(rawDimensions, 'dimensions');
+    const api = rawApi ?? 'auto';
     if (api !== 'embed' && api !== 'embeddings' && api !== 'auto') {
       throw new Error(`Ollama api must be embed, embeddings, or auto.`);
     }
@@ -203,8 +218,56 @@ function validateVector(
 export { proposeCegWithOllama } from './ceg-producer.js';
 export type { OllamaCegProposalRequest } from './ceg-producer.js';
 
-function validatePositiveInteger(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) {
+function validateModelId(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error('Ollama modelId must be a non-empty string.');
+  }
+  return value;
+}
+
+function validateEndpoint(value: unknown): string {
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    /[\x00-\x1f\x7f\s]/u.test(value)
+  ) {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    !parsed.hostname ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0
+  ) {
+    throw new Error('Ollama endpoint must be a valid http(s) URL.');
+  }
+  return value.replace(/\/+$/u, '');
+}
+
+function validateTimeoutMs(value: unknown): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < 1 ||
+    value > MAX_TIMEOUT_MS
+  ) {
+    throw new Error(
+      `Ollama timeoutMs must be a finite number from 1 through ${MAX_TIMEOUT_MS}.`
+    );
+  }
+  return value;
+}
+
+function validatePositiveInteger(value: unknown, name: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`Ollama ${name} must be a positive safe integer.`);
   }
   return value;
