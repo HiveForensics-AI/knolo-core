@@ -175,10 +175,14 @@ function inspectDomain(authoring, loaded, flags) {
 }
 
 function testDomain(authoring, loaded, flags) {
-  const report = authoring.testDomainFixtures(loaded.pack, loaded.fixtures);
+  const fixtureReport = authoring.testDomainFixtures(loaded.pack, loaded.fixtures);
+  const report = {
+    ...fixtureReport,
+    ok: fixtureReport.ok && fixtureReport.unmatchedRules.length === 0,
+  };
   if (flags.json) console.log(JSON.stringify(report, null, 2));
   else console.log(authoring.renderDomainTest(report));
-  if (!report.ok || report.unmatchedRules.length > 0) process.exitCode = 1;
+  if (!report.ok) process.exitCode = 1;
 }
 
 function writeAutoSource(authoring, flags, run) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -32,6 +32,27 @@ test('domain commands validate, inspect, and test the contracts pack', () => {
   assert.equal(tested.status, 0, tested.stderr || tested.stdout);
   assert.match(tested.stdout, /CEG DOMAIN PASS/);
   assert.match(tested.stdout, /rules unmatched  \(none\)/);
+});
+
+test('domain test fails when fixtures pass but rules remain unmatched', (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'kar-domain-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const entry of ['domain.yaml', 'rules', 'plans', 'fixtures/support.json']) {
+    cpSync(path.join(repo, 'domains/contracts', entry), path.join(directory, entry), { recursive: true });
+  }
+
+  const tested = run(['kar', 'domain', 'test', directory]);
+  assert.equal(tested.status, 1, tested.stderr || tested.stdout);
+  assert.match(tested.stdout, /^CEG DOMAIN FAIL/);
+  assert.match(tested.stdout, /rules unmatched  .*contracts\.termination\.prohibition\.v1/);
+  assert.match(tested.stdout, /pass  support/);
+
+  const json = run(['kar', 'domain', 'test', directory, '--json']);
+  assert.equal(json.status, 1, json.stderr || json.stdout);
+  const report = JSON.parse(json.stdout);
+  assert.equal(report.ok, false);
+  assert.ok(report.unmatchedRules.includes('contracts.termination.prohibition.v1'));
+  assert.deepEqual(report.fixtures, [{ id: 'support', ok: true, message: 'pass' }]);
 });
 
 test('produce rules, review, and apply do not overwrite or auto-accept a model', () => {
