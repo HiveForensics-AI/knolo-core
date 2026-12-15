@@ -17,8 +17,9 @@ import {
   type KnowledgeTextQueryV1,
 } from './knowledge_query_v5.js';
 
-// Captured when the module loads, like the intrinsics of snapshotPlanV1, so
-// the checks below do not depend on later changes to built-ins.
+// References to built-ins taken when the module loads, as in
+// knowledge_query_v5.ts. The built-ins are assumed not polluted (see the
+// threat model there); this is a convention, not a defence.
 const arrayIsArray = Array.isArray;
 const reflectOwnKeys = Reflect.ownKeys;
 const numberIsSafeInteger = Number.isSafeInteger;
@@ -77,7 +78,9 @@ export function appendKnowledgeQueryHistoryV5(
   );
   if (snapshot.planRoot !== expectedPlanRoot)
     throw new Error('V5 query history plan root mismatch.');
-  const previous = verified.entries[verified.entries.length - 1];
+  // An empty history has no previous entry: index -1 is never read.
+  const count = verified.entries.length;
+  const previous = count === 0 ? undefined : verified.entries[count - 1];
   if (previous && at < previous.at)
     throw new Error('V5 query history time cannot move backwards.');
   const body = {
@@ -179,8 +182,8 @@ function snapshotHistory(
     )
       throw new Error('V5 query history entry root mismatch.');
     previousAt = entry.at;
-    // Written by index with defineProperty (no push, no assignment), so no
-    // inherited setter runs. Other own fields of the entry are kept, as on
+    // Written by index with defineProperty. Other own fields of the entry are
+    // kept, as on
     // main (whose append spreads each entry): they come from the snapshot,
     // and the roots never cover them.
     defineDataV1(
@@ -206,6 +209,14 @@ export function serializeKnowledgeQueryHistoryV1(
   return canonicalCbor(historyToCbor(snapshotHistory(history)));
 }
 
+// The input is bytes. Everything read below is this module's own data:
+// decodeCanonicalCbor builds plain records (own fields defined with
+// defineProperty) and arrays, and normalizeCbor copies them with
+// Object.fromEntries, which also defines own fields, so a "__proto__" key in
+// the bytes stays an own field. No caller object, accessor or Proxy can reach
+// asEntry or asPlan. A field a plan omits is an ordinary missing property, as
+// on main; under the threat model Object.prototype holds no such field. The
+// result is then snapshotted and every root is recomputed (snapshotHistory).
 export function deserializeKnowledgeQueryHistoryV1(
   bytes: Uint8Array
 ): KnowledgeQueryHistoryV1 {
@@ -279,8 +290,6 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
   const filters = plan.filters;
   if (!Array.isArray(filters))
     throw new Error('Malformed V5 query history plan filters.');
-  // One literal with conditional spreads (no assignment), so no inherited
-  // setter runs while the decoded plan is built.
   const joins = plan.joins;
   const result: KnowledgeQueryPlanV1 = {
     version: asNumber(plan.version) as 1,
@@ -353,7 +362,7 @@ function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
   const matcher = hasMatcher ? textQuery.matcher : undefined;
   if (hasMatcher && matcher !== 'legacy-v1' && matcher !== 'unicode-nfkc-v2')
     throw new Error('Malformed V5 query history text query matcher.');
-  // An indexed loop over the decoded array, with captured intrinsics only.
+  // An indexed loop over the decoded array.
   const termList: KnowledgeTextQueryV1['terms'] = [];
   for (let index = 0; index < terms.length; index++) {
     const item = asRecord(terms[index]);
@@ -367,8 +376,6 @@ function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
       throw new Error('Malformed V5 query history text query term.');
     const text = asString(item.text);
     if (!text) throw new Error('Malformed V5 query history text query term.');
-    // defineProperty, not assignment: an inherited setter on
-    // Array.prototype is not run.
     defineDataV1(termList, `${index}`, { phrase: item.phrase, text }, true);
   }
   return {

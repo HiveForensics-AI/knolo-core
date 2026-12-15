@@ -7,7 +7,6 @@ import {
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
 import {
-  jsonTextV1,
   snapshotRecordOnceV1,
   textQueryMatcherOfV1,
   verifyKnowledgeQueryResultV5,
@@ -25,9 +24,9 @@ import {
 import { sha256Hex } from './utils/sha256.js';
 import { getTextEncoder } from './utils/utf8.js';
 
-// Captured when the module loads, so own-key checks do not depend on later
-// changes to Object.prototype.hasOwnProperty, Function.prototype.call,
-// Reflect or Array.isArray.
+// References to built-ins taken when the module loads, as in
+// knowledge_query_v5.ts (built-ins are assumed not polluted; a convention, not
+// a defence).
 const hasOwnPropertyV1 = Function.prototype.call.bind(
   Object.prototype.hasOwnProperty
 ) as (value: object, key: PropertyKey) => boolean;
@@ -286,9 +285,7 @@ function verifyQuery(
       `Receipt bundle authorization mismatch: ${messageOf(error)}`
     );
   }
-  // JSON text without toJSON lookups (jsonTextV1): a polluted toJSON cannot
-  // make a different authorization serialize like the expected one.
-  if (jsonTextV1(expected) !== jsonTextV1(authorization)) {
+  if (JSON.stringify(expected) !== JSON.stringify(authorization)) {
     throw new Error('Receipt bundle authorization mismatch.');
   }
   checkQueryExtras(receipt, image, expected, queryResult);
@@ -528,12 +525,12 @@ function checkQueryText(
   const unescaped = query.replace(/\\(["\\])/g, '$1');
   const v2 = textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2';
   // The recorded query and its unescaped form are folded once each, before
-  // the loop, as on main; each term is folded once inside it.
+  // the loop. A legacy-v1 term is compared as written, as on main. A
+  // unicode-nfkc-v2 term is folded once, and its folded form once more only
+  // when it is not found (the non-idempotent case in queryTextHasTermV2).
   const fold = v2 ? foldTextV2 : foldTextLegacy;
   const foldedQuery = fold(query);
   const foldedUnescaped = fold(unescaped);
-  // An indexed loop over the replayed plan's terms: no array iterator or
-  // array method is looked up.
   for (let index = 0; index < terms.length; index++) {
     const text = terms[index].text;
     const found = v2
@@ -630,10 +627,24 @@ function evidenceRecordDigest(receipt: Record<string, unknown>): string {
   delete body.recordDigest;
   // Same bytes as the evidence writer: SHA-256 of sorted-key JSON, raw hex.
   return sha256Hex(
-    // jsonTextV1 with sorted keys: the text JSON.stringify gave for the
-    // sorted copy, without toJSON lookups or writes into new objects.
-    getTextEncoder().encode(jsonTextV1(body, true) as string)
+    getTextEncoder().encode(JSON.stringify(canonicalizeJson(body)))
   );
+}
+
+// main's canonicalizeJson, unchanged, so the evidence digest is the same bytes
+// as on main (a "__proto__" key is dropped by the assignment, as there).
+function canonicalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  if (value && typeof value === 'object') {
+    const source = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(source).sort()) {
+      if (source[key] !== undefined)
+        sorted[key] = canonicalizeJson(source[key]);
+    }
+    return sorted;
+  }
+  return value;
 }
 
 function parseCaller(value: unknown): void {

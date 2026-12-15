@@ -10,7 +10,6 @@ import {
 } from './knowledge_image_v5.js';
 import {
   defineDataV1,
-  jsonTextV1,
   QUERY_PLAN_MALFORMED_V1,
   QUERY_RESULT_MALFORMED_V1,
   snapshotRecordOnceV1,
@@ -69,8 +68,7 @@ export function evaluateKnowledgeQueryPolicyV5(
 
   const allowedHits: KnowledgeQueryHitV1[] = [];
   const deniedHits: KnowledgeQueryHitV1[] = [];
-  // queryResult.hits passed the replay: an array of records. The lists are
-  // written by index with defineProperty, so no inherited setter runs.
+  // queryResult.hits passed the replay: an array of records.
   const hits = queryResult.hits;
   for (let index = 0; index < hits.length; index++) {
     const hit = hits[index];
@@ -131,9 +129,7 @@ export function verifyKnowledgeAuthorizationResultV5(
     result.principal,
     result.action
   );
-  // Compared as JSON text without toJSON lookups (jsonTextV1), so a polluted
-  // toJSON cannot make two different results serialize alike.
-  if (jsonTextV1(expected) !== jsonTextV1(result))
+  if (JSON.stringify(expected) !== JSON.stringify(result))
     throw new Error('V5 authorization result root mismatch.');
 }
 
@@ -141,7 +137,7 @@ export function verifyKnowledgeAuthorizationResultV5(
 // read, and its rules an array of records: the copy of an array keeps
 // Array.prototype, and a primitive has its own prototype, so their fields
 // could come from a prototype. The messages are those main gives these
-// values when no prototype is polluted, except that rules of another shape
+// values, except that rules of another shape
 // (main: "rules is not iterable" for an object or a number) are reported as
 // an invalid rule, as main reports a string. A null policy and a null rule are
 // left to knowledgePolicyRootV5, which fails on them without reading a

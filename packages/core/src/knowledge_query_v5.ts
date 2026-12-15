@@ -310,7 +310,6 @@ export function queryKnowledgeImageV5(
         : { objectId: object.id, kind: object.kind }
     );
   const hits = matched;
-  // Built as one literal (no assignment), so no inherited setter runs.
   const resultBody: Record<string, CborValue> = {
     stateRoot: image.stateRoot,
     planRoot,
@@ -386,8 +385,8 @@ export function verifyKnowledgeQueryResultV5(
 
 // Undefined values are omitted, matching a missing field. Every other own
 // field stays in the canonical bytes, so an extra field fails. The copies are
-// null-prototype records written with defineProperty and arrays written by
-// index the same way, so no inherited setter can drop a field.
+// null-prototype records written with defineProperty, so a "__proto__" key
+// stays an own field.
 function normalizeHitsV1(hits: readonly object[]): CborValue[] {
   const out: CborValue[] = [];
   for (let index = 0; index < hits.length; index++) {
@@ -408,9 +407,7 @@ function normalizeHitsV1(hits: readonly object[]): CborValue[] {
 type Token = { type: 'word' | 'string' | 'equals'; value: string };
 
 // The parser reads its token list and the EQL string only inside their
-// length, and appends with defineProperty: a polluted index on
-// Array.prototype or String.prototype is never read, and an inherited setter
-// never runs.
+// length.
 function tokenAtV1(tokens: readonly Token[], index: number): Token | undefined {
   return index < tokens.length ? tokens[index] : undefined;
 }
@@ -522,8 +519,14 @@ function compareUtf8Text(left: string, right: string): number {
 
 // One generic snapshot of a whole plan, taken before any other read.
 //
+// Threat model. A caller-supplied value may be hostile: accessors, Proxies,
+// odd shapes, values that are not records. The process's own intrinsics
+// (Object.prototype, Array.prototype and the other built-ins) are assumed
+// not to be polluted, exactly as on main. Nothing here claims resistance to
+// global prototype pollution.
+//
 // What the snapshot guarantees, for the caller value it is given:
-// - The snapshot code inspects each object only through captured intrinsics:
+// - The snapshot code inspects each object only through Reflect:
 //   one [[GetPrototypeOf]], one [[OwnPropertyKeys]], and one
 //   [[GetOwnProperty]] per own key (for an array: "length" and each index).
 //   It never performs [[Get]], [[HasProperty]] ("in") or [[Set]] on a caller
@@ -567,13 +570,12 @@ function compareUtf8Text(left: string, right: string): number {
 //   [[HasProperty]], [[DefineOwnProperty]] or [[Delete]] on a caller object.
 //   The number of traps the engine runs for those calls is not bounded: the
 //   engine looks each trap up on the handler with an ordinary read (which
-//   can hit a getter on the handler or on Object.prototype), forwards to the
+//   can hit a getter on the handler), forwards to the
 //   target when a trap is missing (a Proxy target runs its own traps),
 //   inspects the target again to check trap invariants, and reads what a trap
 //   returns (the fields of a descriptor object, the length and indices of a
-//   key list) with ordinary reads. So for a Proxy, more caller code can run
-//   and inherited fields can be read by the engine; the snapshot cannot
-//   prevent that. A Proxy whose target is a typed array or DataView is not
+//   key list) with ordinary reads. So for a Proxy, more caller code can run;
+//   the snapshot cannot prevent that. A Proxy whose target is a typed array or DataView is not
 //   recognised as a view (ArrayBuffer.isView does not look through a Proxy):
 //   it is checked by the prototype its trap reports and, if that is accepted,
 //   copied as a record of its own data properties.
@@ -596,10 +598,11 @@ export function snapshotPlanV1(
   ) as unknown as KnowledgeQueryPlanV1;
 }
 
-// Intrinsics captured when the module loads. The snapshot and the textQuery
-// validators below call only these, through functions bound at load time, so
-// replacing a built-in, Function.prototype.call, Array.prototype methods or
-// the array iterator later does not change how inputs are inspected.
+// References to built-ins, taken when the module loads. Under the threat model
+// above the built-ins are not polluted, so these references are a coding
+// convention, not a defence against prototype pollution, and none is claimed:
+// every inspection of a caller value goes through Reflect or a plain
+// function, never through a method looked up on the caller value.
 const functionCall = Function.prototype.call;
 const uncurryThisV1 = <A extends unknown[], R>(
   fn: (this: never, ...args: A) => R
@@ -645,17 +648,16 @@ function hasOwnV1(value: object, key: PropertyKey): boolean {
   return objectHasOwnV1(value, key);
 }
 
-// A data descriptor, checked on the descriptor's own keys: an accessor
-// descriptor has no own "value", even if Object.prototype.value is polluted.
+// A data descriptor: the fresh descriptor Reflect.getOwnPropertyDescriptor
+// returns has an own "value" only for a data property.
 function isDataDescriptorV1(
   descriptor: PropertyDescriptor | undefined
 ): descriptor is PropertyDescriptor & { value: unknown } {
   return descriptor !== undefined && hasOwnV1(descriptor, 'value');
 }
 
-// Define an own data property without consulting inherited setters, getters
-// or "enumerable" on Object.prototype. Internal: not exported from the package
-// index.
+// Define an own data property, so a "__proto__" key is an own field rather
+// than a prototype change. Internal: not exported from the package index.
 export function defineDataV1(
   target: object,
   key: string,
@@ -668,101 +670,6 @@ export function defineDataV1(
   descriptor.writable = true;
   descriptor.configurable = true;
   objectDefineProperty(target, key, descriptor);
-}
-
-const jsonStringifyV1 = JSON.stringify;
-
-/**
- * The JSON text JSON.stringify gives for data made of records, arrays and
- * JSON primitives, read only through own data descriptors with intrinsics
- * captured at load. Unlike JSON.stringify, it never looks up toJSON (on
- * Object.prototype, Array.prototype or BigInt.prototype), so a polluted
- * prototype cannot make two different values serialize alike. With sortKeys,
- * record keys are sorted by UTF-16 code units, as Array.prototype.sort does
- * for strings. An accessor is rejected without being called. Internal: not
- * exported from the package index.
- */
-export function jsonTextV1(
-  value: unknown,
-  sortKeys = false
-): string | undefined {
-  if (value === null) return 'null';
-  const type = typeof value;
-  if (type === 'string' || type === 'number')
-    return jsonStringifyV1(value) as string;
-  if (type === 'boolean') return value ? 'true' : 'false';
-  if (type === 'bigint')
-    throw new TypeError('Do not know how to serialize a BigInt');
-  if (type !== 'object') return undefined;
-  const source = value as object;
-  if (arrayIsArray(source)) {
-    const length = dataValueV1(
-      reflectGetOwnPropertyDescriptor(source, 'length')
-    ) as number;
-    let text = '[';
-    for (let index = 0; index < length; index++) {
-      const item = jsonTextV1(ownDataV1(source, `${index}`), sortKeys);
-      text += (index > 0 ? ',' : '') + (item === undefined ? 'null' : item);
-    }
-    return text + ']';
-  }
-  // Each enumerable own string key with its value, from one descriptor read
-  // per key; with sortKeys, kept in UTF-16 code unit order (the default sort
-  // of strings) by insertion.
-  const keys: string[] = [];
-  const values: unknown[] = [];
-  const ownKeys = reflectOwnKeys(source);
-  for (let index = 0; index < ownKeys.length; index++) {
-    const key = ownKeys[index];
-    if (typeof key !== 'string') continue;
-    const descriptor = reflectGetOwnPropertyDescriptor(source, key);
-    if (descriptor === undefined || descriptor.enumerable !== true) continue;
-    if (!isDataDescriptorV1(descriptor))
-      throw new TypeError('JSON input must not hold an accessor.');
-    let at = keys.length;
-    if (sortKeys) while (at > 0 && keys[at - 1] > key) at--;
-    for (let move = keys.length; move > at; move--) {
-      defineDataV1(keys, `${move}`, keys[move - 1], true);
-      defineDataV1(values, `${move}`, values[move - 1], true);
-    }
-    defineDataV1(keys, `${at}`, key, true);
-    defineDataV1(values, `${at}`, descriptor.value, true);
-  }
-  let order = keys;
-  if (sortKeys) {
-    // JSON.stringify of the sorted copy lists the keys in the copy's own-key
-    // order, which puts integer-like keys first, in numeric order. A
-    // null-prototype object built in sorted order gives that same order.
-    const sorted = objectCreate(null) as Record<string, unknown>;
-    for (let index = 0; index < keys.length; index++)
-      defineDataV1(sorted, keys[index], values[index], true);
-    order = reflectOwnKeys(sorted) as string[];
-    for (let index = 0; index < order.length; index++)
-      defineDataV1(values, `${index}`, sorted[order[index]], true);
-  }
-  let text = '{';
-  let first = true;
-  for (let index = 0; index < order.length; index++) {
-    const item = jsonTextV1(values[index], sortKeys);
-    if (item === undefined) continue;
-    text +=
-      (first ? '' : ',') +
-      (jsonStringifyV1(order[index]) as string) +
-      ':' +
-      item;
-    first = false;
-  }
-  return text + '}';
-}
-
-// An own property for jsonTextV1: its value when it is a data property,
-// undefined when it is missing; an accessor is rejected, not called.
-function ownDataV1(source: object, key: string): unknown {
-  const descriptor = reflectGetOwnPropertyDescriptor(source, key);
-  if (descriptor === undefined) return undefined;
-  if (!isDataDescriptorV1(descriptor))
-    throw new TypeError('JSON input must not hold an accessor.');
-  return descriptor.value;
 }
 
 // Errors raised by the snapshot itself are null-prototype objects registered
@@ -890,8 +797,7 @@ function snapshotRecordV1(
     unknown
   >;
   let height = 0;
-  // An indexed loop over the captured Reflect.ownKeys result: no array
-  // iterator is consulted.
+  // An indexed loop over the Reflect.ownKeys result.
   const keys = reflectOwnKeys(value);
   const count = keys.length;
   for (let index = 0; index < count; index++) {
@@ -963,8 +869,15 @@ function snapshotArrayV1(
   if (typeof length !== 'number' || !numberIsSafeInteger(length) || length < 0)
     throw snapshotErrorV1(malformed);
   const keys = reflectOwnKeys(value);
-  // "length" plus exactly the indices 0..length-1: no holes, no other own key.
-  if (keys.length !== length + 1) throw snapshotErrorV1(malformed);
+  // The whole key set is checked, not only its size: exactly the indices
+  // 0..length-1 in order, then "length", as Reflect.ownKeys reports them for
+  // an ordinary array. No hole, no symbol, no other own key (a Proxy that
+  // reports another key in place of an index is rejected), and no descriptor
+  // beyond "length" and one per index is requested.
+  if (keys.length !== length + 1 || keys[length] !== 'length')
+    throw snapshotErrorV1(malformed);
+  for (let index = 0; index < length; index++)
+    if (keys[index] !== `${index}`) throw snapshotErrorV1(malformed);
   const out: unknown[] = [];
   let height = 0;
   for (let index = 0; index < length; index++) {
@@ -973,7 +886,6 @@ function snapshotArrayV1(
     if (!isDataDescriptorV1(descriptor) || descriptor.enumerable !== true)
       throw snapshotErrorV1(malformed);
     const source: unknown = descriptor.value;
-    // defineDataV1, not push: an inherited setter on Array.prototype is not run.
     defineDataV1(
       out,
       key,
@@ -1131,8 +1043,7 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
     )
   )
     return 'V5 text query mode, rank and terms must be enumerable data properties when a matcher is set.';
-  // Own properties only: a key inherited from Object.prototype is not part of
-  // the plan's canonical bytes and must not change how the plan executes.
+  // Own properties only: the fields that the plan's canonical bytes hold.
   const mode = dataValueV1(modeDescriptor);
   const rank = dataValueV1(rankDescriptor);
   const terms = dataValueV1(termsDescriptor);
@@ -1174,8 +1085,7 @@ export function textQueryViolationV1(textQuery: unknown): string | undefined {
   // Read by index, as the matcher does, not through the iterator: an own
   // Symbol.iterator could otherwise show other terms to validation.
   // length and every index are read from own data descriptors, with or
-  // without a matcher: a getter is never called, and a hole or an inherited
-  // index (Array.prototype[0]) is not a term.
+  // without a matcher: a getter is never called, and a hole is not a term.
   const termCount = dataValueV1(
     reflectGetOwnPropertyDescriptor(termList, 'length')
   );
@@ -1254,8 +1164,7 @@ function isTextQueryKey(key: string): boolean {
   );
 }
 
-// Whether value has an own key other than first and second (indexed loop over
-// the captured Reflect.ownKeys result).
+// Whether value has an own key other than first and second.
 function hasOtherKeyV1(value: object, first: string, second: string): boolean {
   const keys = reflectOwnKeys(value);
   for (let index = 0; index < keys.length; index++) {
@@ -1266,7 +1175,7 @@ function hasOtherKeyV1(value: object, first: string, second: string): boolean {
 }
 
 // A UTF-16 code unit in D800-DFFF that is not part of a surrogate pair,
-// found with the captured charCodeAt (no RegExp method is looked up).
+// found with charCodeAt.
 function hasLoneSurrogateV1(text: string): boolean {
   for (let index = 0; index < text.length; index++) {
     const unit = stringCharCodeAt(text, index);
@@ -1290,8 +1199,8 @@ const symbolIterator = Symbol.iterator;
  * The matcher a validated textQuery runs with. Call it only on a textQuery
  * that passed validation: it does not validate, and it returns 'legacy-v1'
  * for anything that is not 'unicode-nfkc-v2'. Like validation, it counts only
- * an own 'matcher' that is an enumerable data property, so a polluted
- * Object.prototype cannot turn a legacy plan into a unicode-nfkc-v2 plan.
+ * an own 'matcher' that is an enumerable data property (the one planRoot
+ * hashes); an accessor is never called.
  */
 export function textQueryMatcherOfV1(
   textQuery: KnowledgeTextQueryV1 | undefined
