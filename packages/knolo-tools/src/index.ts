@@ -763,8 +763,11 @@ export class KnoloOpenClawService {
     try {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
       // readFile keeps and JSON.parse rejects.
+      // Every object is rebuilt with a null prototype, so an optional field
+      // absent from the file is never read from a polluted Object.prototype.
       receipt = JSON.parse(
-        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
+        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, ''),
+        nullPrototypeJsonReviver
       ) as KnoloQueryReceiptV1;
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
@@ -2253,3 +2256,12 @@ export type {
   KnoloVerifiedAnswerV1,
   KnoloReceiptBundleCitation,
 } from './receipt.js';
+
+// JSON.parse reviver: each parsed object becomes a null-prototype copy of its
+// own properties (arrays are kept). JSON.parse only creates own data
+// properties, so the copy reads no accessor.
+function nullPrototypeJsonReviver(_key: string, value: unknown): unknown {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return value;
+  return Object.assign(Object.create(null) as object, value);
+}

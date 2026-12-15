@@ -23,6 +23,12 @@ import {
 import { sha256Hex } from './utils/sha256.js';
 import { getTextEncoder } from './utils/utf8.js';
 
+// Captured when the module loads, so own-key checks do not depend on later
+// changes to Object.prototype.hasOwnProperty or Function.prototype.call.
+const hasOwnPropertyV1 = Function.prototype.call.bind(
+  Object.prototype.hasOwnProperty
+) as (value: object, key: PropertyKey) => boolean;
+
 export const KNOLO_RECEIPT_BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 /**
@@ -188,7 +194,7 @@ function assertQueryVersionMatchesPlan(
   const hasMatcher =
     !!textQuery &&
     typeof textQuery === 'object' &&
-    Object.prototype.hasOwnProperty.call(textQuery, 'matcher');
+    hasOwnPropertyV1(textQuery, 'matcher');
   const matcher = hasMatcher
     ? (textQuery as { matcher?: unknown }).matcher
     : undefined;
@@ -646,7 +652,7 @@ function rejectFields(
   label: string
 ): void {
   for (const field of fields) {
-    if (Object.prototype.hasOwnProperty.call(value, field))
+    if (hasOwnPropertyV1(value, field))
       throw new Error(`${label} still contains ${field}.`);
   }
 }
