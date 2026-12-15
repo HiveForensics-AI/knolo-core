@@ -49,8 +49,7 @@ export function evaluateKnowledgeQueryPolicyV5(
   // verified. The caller object is not read again.
   queryResult = snapshotRecordOnceV1(
     queryResult,
-    'V5 query result must be a plain object whose own keys are data properties and whose accessors are rejected.',
-    0
+    'V5 query result must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
   ) as KnowledgeQueryResultV1;
   verifyKnowledgeQueryResultV5(image, queryResult);
   // One snapshot of the policy: the policyRoot that is checked and the rules
