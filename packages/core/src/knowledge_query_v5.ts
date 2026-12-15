@@ -326,7 +326,8 @@ export function verifyKnowledgeQueryResultV5(
   // roots and hits that are checked are the ones the caller passed.
   const snapshot = snapshotRecordOnceV1(
     result,
-    'V5 query result must be a plain object whose own keys are data properties and whose accessors are rejected.'
+    'V5 query result must be a plain object whose own keys are data properties and whose accessors are rejected.',
+    0
   ) as KnowledgeQueryResultV1 | undefined;
   if (
     !snapshot ||
@@ -494,58 +495,188 @@ export function snapshotPlanV1(
       plan,
       malformed,
       1,
-      new Set()
+      new Set(),
+      { nodes: 0 },
+      { role: 'plan' }
     ) as KnowledgeQueryPlanV1;
   } catch (error) {
-    if (error instanceof Error && error.message === malformed) throw error;
+    if (isSnapshotErrorV1(error)) throw new Error(error.message);
     throw new Error(malformed);
   }
 }
 
-const SNAPSHOT_FIELDS_V1 = new Set<unknown>([
-  'version',
-  'source',
-  'kind',
-  'filters',
-  'search',
-  'limit',
-  'orderBy',
-  'joins',
-  'textQuery',
-  'mode',
-  'terms',
-  'rank',
-  'matcher',
-  'text',
-  'phrase',
-  'field',
-  'op',
-  'value',
-  'direction',
-  'leftField',
-  'rightField',
-]);
+
+// Intrinsics captured at module load, so later changes to built-ins or to
+// Object.prototype / Array.prototype do not change how inputs are inspected.
+const objectGetOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+const objectGetPrototypeOf = Object.getPrototypeOf;
+const objectDefineProperty = Object.defineProperty;
+const objectCreate = Object.create;
+const objectHasOwn = Object.prototype.hasOwnProperty;
+const objectToString = Object.prototype.toString;
+const reflectOwnKeys = Reflect.ownKeys;
+const arrayIsArray = Array.isArray;
+const arrayBufferIsView = ArrayBuffer.isView;
+const numberIsSafeInteger = Number.isSafeInteger;
+const dateGetTime = Date.prototype.getTime;
+const mapGet = Map.prototype.get;
+const setHas = Set.prototype.has;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const regexpExec = RegExp.prototype.exec;
+const promiseThen = Promise.prototype.then;
+const errorToString = Error.prototype.toString;
+const typedArrayTag = objectGetOwnPropertyDescriptor(
+  objectGetPrototypeOf(Uint8Array.prototype) as object,
+  Symbol.toStringTag
+)?.get;
+const dataViewTag = objectGetOwnPropertyDescriptor(
+  DataView.prototype,
+  Symbol.toStringTag
+)?.get;
+const objectPrototype = Object.prototype;
+const arrayPrototype = Array.prototype;
+// Largest number of containers copied into one snapshot.
+const SNAPSHOT_MAX_NODES_V1 = 1_000_000;
+
+function hasOwnV1(value: object, key: PropertyKey): boolean {
+  return objectHasOwn.call(value, key) as boolean;
+}
+
+// A data descriptor, checked on the descriptor's own keys: an accessor
+// descriptor has no own "value", even if Object.prototype.value is polluted.
+function isDataDescriptorV1(
+  descriptor: PropertyDescriptor | undefined
+): descriptor is PropertyDescriptor & { value: unknown } {
+  return descriptor !== undefined && hasOwnV1(descriptor, 'value');
+}
+
+// Define an own data property without consulting inherited setters, getters
+// or "enumerable" on Object.prototype.
+function defineDataV1(
+  target: object,
+  key: string,
+  value: unknown,
+  enumerable: boolean
+): void {
+  const descriptor = objectCreate(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.enumerable = enumerable;
+  descriptor.writable = true;
+  descriptor.configurable = true;
+  objectDefineProperty(target, key, descriptor);
+}
+
+function brandCheckFailsV1(check: () => unknown): boolean {
+  try {
+    check();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+// Objects with internal slots (Date, Map, Set, RegExp, Promise, Error, boxed
+// primitives, typed arrays, ...) whose prototype was changed to
+// Object.prototype or null. They are not plain records.
+function isExoticObjectV1(value: object): boolean {
+  if (arrayBufferIsView(value) || value instanceof ArrayBuffer) return true;
+  if (!brandCheckFailsV1(() => dateGetTime.call(value))) return true;
+  if (!brandCheckFailsV1(() => mapGet.call(value as Map<unknown, unknown>, 0)))
+    return true;
+  if (!brandCheckFailsV1(() => setHas.call(value as Set<unknown>, 0)))
+    return true;
+  if (
+    !brandCheckFailsV1(() =>
+      weakMapHas.call(value as WeakMap<object, unknown>, objectPrototype)
+    )
+  )
+    return true;
+  if (
+    !brandCheckFailsV1(() =>
+      weakSetHas.call(value as WeakSet<object>, objectPrototype)
+    )
+  )
+    return true;
+  if (!brandCheckFailsV1(() => regexpExec.call(value as RegExp, '')))
+    return true;
+  if (
+    !brandCheckFailsV1(() => promiseThen.call(value as Promise<unknown>))
+  )
+    return true;
+  if (
+    !brandCheckFailsV1(() => errorToString.call(value)) &&
+    hasOwnV1(value, 'message') === false &&
+    objectToString.call(value) === '[object Error]'
+  )
+    return true;
+  if (
+    typedArrayTag !== undefined &&
+    typeof typedArrayTag.call(value) === 'string'
+  )
+    return true;
+  // DataView has no public brand check other than its tag getter.
+  if (dataViewTag !== undefined && typeof dataViewTag.call(value) === 'string')
+    return true;
+  const tag = objectToString.call(value);
+  return (
+    tag === '[object Arguments]' ||
+    tag === '[object Number]' ||
+    tag === '[object String]' ||
+    tag === '[object Boolean]' ||
+    tag === '[object Symbol]' ||
+    tag === '[object BigInt]' ||
+    tag === '[object Error]'
+  );
+}
+
+type SnapshotBudgetV1 = { nodes: number };
+
+// Errors raised by the snapshot itself. Anything else (a Proxy trap, a
+// thrown value whose message is an accessor) becomes the malformed error.
+const SNAPSHOT_ERROR_V1 = Symbol('snapshot');
+class SnapshotErrorV1 extends Error {
+  readonly [SNAPSHOT_ERROR_V1] = true;
+}
+function isSnapshotErrorV1(error: unknown): error is SnapshotErrorV1 {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { [SNAPSHOT_ERROR_V1]?: unknown })[SNAPSHOT_ERROR_V1] === true
+  );
+}
+
+// Where the snapshot is, so that a plan inside a query result or a history
+// entry keeps the plan error message. Every value is still snapshotted.
+type SnapshotContextV1 = {
+  planMalformed?: string;
+  role: 'plain' | 'result' | 'history' | 'entries' | 'entry' | 'plan';
+};
 
 function snapshotValueV1(
   value: unknown,
   malformed: string,
   depth: number,
   path: Set<object>,
-  rawKey?: string
+  budget: SnapshotBudgetV1,
+  ctx: SnapshotContextV1
 ): unknown {
   if (value === null || typeof value !== 'object') {
     if (typeof value === 'function' || typeof value === 'symbol')
-      throw new Error(malformed);
+      throw new SnapshotErrorV1(malformed);
     return value;
   }
-  if (depth > V5_MAX_CBOR_DEPTH) throw new Error(malformed);
-  if (path.has(value)) throw new Error(malformed);
+  if (depth > V5_MAX_CBOR_DEPTH) throw new SnapshotErrorV1(malformed);
+  if (path.has(value)) throw new SnapshotErrorV1(malformed);
+  budget.nodes += 1;
+  if (budget.nodes > SNAPSHOT_MAX_NODES_V1) throw new SnapshotErrorV1(malformed);
   path.add(value);
   try {
-    if (Array.isArray(value))
-      return snapshotArrayV1(value, malformed, depth, path);
-    if (!isPlainObject(value)) throw new Error(malformed);
-    return snapshotRecordV1(value, malformed, depth, path, rawKey);
+    if (arrayIsArray(value))
+      return snapshotArrayV1(value, malformed, depth, path, budget, ctx);
+    if (!isPlainObject(value) || isExoticObjectV1(value))
+      throw new SnapshotErrorV1(malformed);
+    return snapshotRecordV1(value, malformed, depth, path, budget, ctx);
   } finally {
     path.delete(value);
   }
@@ -556,30 +687,53 @@ function snapshotRecordV1(
   malformed: string,
   depth: number,
   path: Set<object>,
-  rawKey?: string
+  budget: SnapshotBudgetV1,
+  ctx: SnapshotContextV1
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = Object.create(null) as Record<
+  const out: Record<string, unknown> = objectCreate(null) as Record<
     string,
     unknown
   >;
-  for (const key of Reflect.ownKeys(value)) {
-    if (typeof key === 'symbol') throw new Error(malformed);
-    const descriptor = Object.getOwnPropertyDescriptor(value, key);
-    if (descriptor === undefined) throw new Error(malformed);
-    if (!('value' in descriptor)) throw new Error(malformed);
-    // A non-enumerable data property is not encoded by canonical CBOR. A
-    // known field must be enumerable; any other key is kept non-enumerable.
-    if (descriptor.enumerable !== true && SNAPSHOT_FIELDS_V1.has(key))
-      throw new Error(malformed);
-    Object.defineProperty(out, key, {
-      value:
-        key === rawKey || key === 'plan'
-          ? descriptor.value
-          : snapshotValueV1(descriptor.value, malformed, depth + 1, path),
-      enumerable: descriptor.enumerable === true,
-      writable: true,
-      configurable: true,
-    });
+  for (const key of reflectOwnKeys(value)) {
+    if (typeof key === 'symbol') throw new SnapshotErrorV1(malformed);
+    const descriptor = objectGetOwnPropertyDescriptor(value, key);
+    if (!isDataDescriptorV1(descriptor)) throw new SnapshotErrorV1(malformed);
+    // A non-enumerable own property is not encoded by canonical CBOR, but can
+    // still be read directly. It is rejected everywhere.
+    if (descriptor.enumerable !== true) throw new SnapshotErrorV1(malformed);
+    // A plan inside a result or a history entry is snapshotted like any other
+    // value, with the plan error message.
+    let childMalformed = malformed;
+    let childRole: SnapshotContextV1['role'] =
+      ctx.role === 'history' && key === 'entries'
+        ? 'entries'
+        : ctx.role === 'plan'
+          ? 'plan'
+          : 'plain';
+    if (
+      key === 'plan' &&
+      ctx.planMalformed !== undefined &&
+      (ctx.role === 'result' || ctx.role === 'entry')
+    ) {
+      childMalformed = ctx.planMalformed;
+      childRole = 'plan';
+    }
+    let child: unknown;
+    try {
+      child = snapshotValueV1(
+        descriptor.value,
+        childMalformed,
+        depth + 1,
+        path,
+        budget,
+        { planMalformed: ctx.planMalformed, role: childRole }
+      );
+    } catch (error) {
+      // Keep the message chosen deeper down (a plan inside an entry).
+      if (isSnapshotErrorV1(error)) throw error;
+      throw new SnapshotErrorV1(childMalformed);
+    }
+    defineDataV1(out, key, child, true);
   }
   return out;
 }
@@ -588,27 +742,51 @@ function snapshotArrayV1(
   value: unknown[],
   malformed: string,
   depth: number,
-  path: Set<object>
+  path: Set<object>,
+  budget: SnapshotBudgetV1,
+  ctx: SnapshotContextV1
 ): unknown[] {
-  if (Object.getPrototypeOf(value) !== Array.prototype)
-    throw new Error(malformed);
-  const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
-  if (lengthDescriptor === undefined || !('value' in lengthDescriptor))
-    throw new Error(malformed);
-  const length = lengthDescriptor.value as number;
-  const keys = Reflect.ownKeys(value);
+  const itemCtx: SnapshotContextV1 = {
+    planMalformed: ctx.planMalformed,
+    role:
+      ctx.role === 'entries' ? 'entry' : ctx.role === 'plan' ? 'plan' : 'plain',
+  };
+  if (objectGetPrototypeOf(value) !== arrayPrototype)
+    throw new SnapshotErrorV1(malformed);
+  const lengthDescriptor = objectGetOwnPropertyDescriptor(value, 'length');
+  if (!isDataDescriptorV1(lengthDescriptor)) throw new SnapshotErrorV1(malformed);
+  const length: unknown = lengthDescriptor.value;
+  if (
+    typeof length !== 'number' ||
+    !numberIsSafeInteger(length) ||
+    length < 0
+  )
+    throw new SnapshotErrorV1(malformed);
+  const keys = reflectOwnKeys(value);
   // "length" plus exactly the indices 0..length-1: no holes, no other own key.
-  if (keys.length !== length + 1) throw new Error(malformed);
+  if (keys.length !== length + 1) throw new SnapshotErrorV1(malformed);
   const out: unknown[] = [];
   for (let index = 0; index < length; index++) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    const descriptor = objectGetOwnPropertyDescriptor(value, String(index));
     if (
-      descriptor === undefined ||
-      descriptor.enumerable !== true ||
-      !('value' in descriptor)
+      !isDataDescriptorV1(descriptor) ||
+      descriptor.enumerable !== true
     )
-      throw new Error(malformed);
-    out.push(snapshotValueV1(descriptor.value, malformed, depth + 1, path));
+      throw new SnapshotErrorV1(malformed);
+    // defineDataV1, not push: an inherited setter on Array.prototype is not run.
+    defineDataV1(
+      out,
+      String(index),
+      snapshotValueV1(
+        descriptor.value,
+        malformed,
+        depth + 1,
+        path,
+        budget,
+        itemCtx
+      ),
+      true
+    );
   }
   return out;
 }
@@ -618,14 +796,18 @@ function snapshotArrayV1(
 export function snapshotRecordOnceV1(
   value: unknown,
   malformed: string,
-  rawKey?: string
+  depth = 1,
+  envelope?: { role: 'result' | 'history'; planMalformed: string }
 ): unknown {
   try {
     if (!value || typeof value !== 'object' || !isPlainObject(value as object))
       throw new Error(malformed);
-    return snapshotValueV1(value, malformed, 1, new Set(), rawKey);
+    return snapshotValueV1(value, malformed, depth, new Set(), { nodes: 0 }, {
+      role: envelope?.role ?? 'plain',
+      planMalformed: envelope?.planMalformed,
+    });
   } catch (error) {
-    if (error instanceof Error && error.message === malformed) throw error;
+    if (isSnapshotErrorV1(error)) throw new Error(error.message);
     throw new Error(malformed);
   }
 }

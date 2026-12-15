@@ -50,7 +50,8 @@ export function appendKnowledgeQueryHistoryV5(
   const snapshot = snapshotRecordOnceV1(
     result,
     'Malformed V5 query result for history.',
-    'plan'
+    0,
+    { role: 'result', planMalformed: 'Malformed V5 query history plan.' }
   ) as unknown as KnowledgeQueryResultV1 | undefined;
   if (
     !snapshot ||
@@ -105,7 +106,10 @@ function snapshotHistory(
   history: KnowledgeQueryHistoryV1
 ): KnowledgeQueryHistoryV1 {
   const malformed = 'Malformed V5 query history.';
-  const top = snapshotRecordOnceV1(history, malformed) as unknown as
+  const top = snapshotRecordOnceV1(history, malformed, 1, {
+    role: 'history',
+    planMalformed: 'Malformed V5 query history plan.',
+  }) as unknown as
     KnowledgeQueryHistoryV1 | undefined;
   if (!top || typeof top !== 'object') throw new Error(malformed);
   const version = top.version;
