@@ -411,6 +411,8 @@ const snapshot = await live.serialize();
 
 `LivePack.serializePatchPack()` exports the mutations made since the overlay was created. Each upsert is a complete document replacement and each remove is a tombstone; replay rejects a patch whose base fingerprint does not match.
 
+When two edits tie on all sort keys, `mergePatchPacks()` compares their normalized JSON so field boundaries, empty strings, and omitted fields remain distinct. Reversing the merge arguments preserves both edits and the same replay result.
+
 For the rollout notes and constraints, see [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
 
 ---
