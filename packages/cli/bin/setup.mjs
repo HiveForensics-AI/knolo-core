@@ -43,7 +43,7 @@ export async function runKnoloSetup(
     return { ok: true, help: true };
   }
   const registry = resolveRegistryUrl({ value: parsed.registry, env });
-  const box = await findOnPath('knolo-box', env.PATH);
+  const box = await findOnPath('knolo-box', pathEnvFrom(env));
   const configPath = path.resolve(
     path.join(homeDir, '.knolo', 'box', 'box.config.json')
   );
@@ -122,11 +122,20 @@ export async function runKnoloSetup(
   return { ok: true, registry, built, configPath };
 }
 
+function pathEnvFrom(env) {
+  if (!env || typeof env !== 'object') return '';
+  if (typeof env.PATH === 'string') return env.PATH;
+  const key = Object.keys(env).find((name) => name.toLowerCase() === 'path');
+  return key && typeof env[key] === 'string' ? env[key] : '';
+}
+
 export function resolveGrokHome(env, homeDir) {
   const configured = typeof env.GROK_HOME === 'string' ? env.GROK_HOME.trim() : '';
   const raw = configured || path.join(homeDir, '.grok');
-  if (raw === '~') return homeDir;
-  if (raw.startsWith('~/')) return path.resolve(path.join(homeDir, raw.slice(2)));
+  if (raw === '~') return path.resolve(homeDir);
+  if (raw.startsWith('~/') || raw.startsWith('~\\')) {
+    return path.resolve(path.join(homeDir, raw.slice(2)));
+  }
   return path.resolve(raw);
 }
 
@@ -181,7 +190,13 @@ function parseSetupArgs(args) {
   const parsed = { roots: [], autoRebuild: false, reset: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === '--help' || arg === '-h') return { help: true };
+    if (arg === '--help' || arg === '-h') {
+      if (args.length > 1) {
+        const extra = args.find((item, i) => i !== index);
+        throw new Error(`Unknown argument for setup: ${extra}`);
+      }
+      return { help: true };
+    }
     if (arg === '--auto-rebuild') {
       parsed.autoRebuild = true;
       continue;
@@ -221,7 +236,7 @@ function singleFlag(arg) {
 
 function oneValue(args, index, arg) {
   const value = args[index + 1];
-  if (value === undefined || value.startsWith('--')) {
+  if (value === undefined || !value.trim() || value.startsWith('--')) {
     throw new Error(`Missing value for ${arg}`);
   }
   return value;
