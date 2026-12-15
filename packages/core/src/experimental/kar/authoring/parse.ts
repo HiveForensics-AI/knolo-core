@@ -13,7 +13,11 @@ export function parseCegSource(text: string, limits?: Partial<CegLimits>): Inter
 export function parseAuthoringDocument(text: string, limits?: Partial<CegLimits>) {
   const resolved = resolveLimits(limits);
   const trimmed = text.trimStart();
-  return trimmed.startsWith('{') || trimmed.startsWith('[')
-    ? parseJsonText(text, resolved)
-    : parseYamlSubset(text, resolved);
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return parseYamlSubset(text, resolved);
+  // Editors on Windows often save UTF-8 with a byte order mark. trimStart skips
+  // it and the YAML parser reads past it, but JSON.parse rejects it, so drop one
+  // leading U+FEFF on the JSON path only. The size limit still counts the text
+  // as given, as it does for YAML.
+  if (text.charCodeAt(0) !== 0xfeff || text.length > resolved.maxSourceBytes) return parseJsonText(text, resolved);
+  return parseJsonText(text.slice(1), resolved);
 }
