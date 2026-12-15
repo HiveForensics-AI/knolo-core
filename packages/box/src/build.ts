@@ -430,7 +430,9 @@ function mcpArtifacts(
     },
   ].map(({ filePath, shared }) => {
     const value = mcpConfig(config, pins, policyPath, auditDir, shared);
-    if (value.mounts.length === 0) {
+    const keepPrimaryRebuildHook = !shared && value.autoRebuild !== undefined;
+    // A running primary server needs the current hook to rebuild the first mount.
+    if (value.mounts.length === 0 && !keepPrimaryRebuildHook) {
       return {
         live: filePath,
         temp: `${filePath}.next`,

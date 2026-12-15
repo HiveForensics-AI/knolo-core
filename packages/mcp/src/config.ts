@@ -160,6 +160,12 @@ export const knoloMcpConfigSchema = z
     });
   });
 
+// Only hook discovery in a running server can cross a zero-mount rebuild.
+// Keep the strict keys and all path and mount refinements of the full config.
+const rebuildHookConfigSchema = knoloMcpConfigSchema
+  .safeExtend({ mounts: z.array(mountSchema) })
+  .refine(({ mounts, autoRebuild }) => mounts.length > 0 || !!autoRebuild);
+
 export type KnoloMcpConfig = z.infer<typeof knoloMcpConfigSchema>;
 
 export function parseKnoloMcpConfig(input: unknown): KnoloMcpConfig {
@@ -251,6 +257,17 @@ export function configPathFromArgs(
 export async function loadKnoloMcpConfigFile(
   filePath: string
 ): Promise<KnoloMcpConfig> {
+  return parseKnoloMcpConfig(await readConfigJson(filePath));
+}
+
+export async function loadKnoloMcpRebuildHook(
+  filePath: string
+): Promise<KnoloMcpConfig['autoRebuild']> {
+  const current = rebuildHookConfigSchema.parse(await readConfigJson(filePath));
+  return current.autoRebuild;
+}
+
+async function readConfigJson(filePath: string): Promise<unknown> {
   if (!path.isAbsolute(filePath)) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
@@ -279,5 +296,5 @@ export async function loadKnoloMcpConfigFile(
       'Knolo MCP config is not valid JSON.'
     );
   }
-  return parseKnoloMcpConfig(parsed);
+  return parsed;
 }
