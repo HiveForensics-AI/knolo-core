@@ -339,6 +339,8 @@ Lexical retrieval is:
 - Stable across runs
 - Independent of embeddings
 
+`queryWithReceipt` quotes the original spelling of a matching token. For example, searching for `cafe` in `The café serves cafeteria food` cites `café`. The span uses UTF-16 offsets in the original block, with an exclusive end. If no query token appears in the body, the span covers the full block.
+
 Hybrid reranking is:
 
 - Optional

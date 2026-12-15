@@ -91,7 +91,32 @@ export function packDigest(pack: Pack): string {
 function sourceDigest(pack: Pack, blockId: number): string { return `sha256-${sha256Hex(getTextEncoder().encode(`${pack.docIds?.[blockId] ?? ''}\n${pack.blocks[blockId] ?? ''}`))}`; }
 function calculateAnswerability(hits: Array<{ score: number }>): number { if (!hits.length) return 0; const top = Math.max(0, hits[0].score); return Math.max(0, Math.min(1, top / (top + 1))); }
 function makeEvidenceSpan(pack: Pack, blockId: number, query: string): EvidenceSpan {
-  const text = pack.blocks[blockId] ?? ''; const terms = normalize(query).split(/\s+/).filter(Boolean); const lower = text.toLocaleLowerCase(); const needle = terms[0] ?? '';
-  const start = needle ? lower.indexOf(needle) : -1; const safeStart = start >= 0 ? start : 0; const end = start >= 0 ? Math.min(text.length, safeStart + needle.length) : text.length;
-  return { blockId, source: pack.docIds?.[blockId] ?? undefined, start: safeStart, end, text: text.slice(safeStart, end) };
+  const text = pack.blocks[blockId] ?? '';
+  const source = pack.docIds?.[blockId] ?? undefined;
+  const terms = new Set(normalize(query).split(/\s+/).filter(Boolean));
+  const matches = new Map<string, RegExpMatchArray>();
+  for (const match of normalize(text).matchAll(/\S+/gu)) {
+    if (terms.has(match[0]) && !matches.has(match[0])) matches.set(match[0], match);
+    if (matches.size === terms.size) break;
+  }
+  for (const term of terms) {
+    const match = matches.get(term);
+    if (!match) continue;
+    const { start, end } = sourceRange(text, match.index!, term.length);
+    return { blockId, source, start, end, text: text.slice(start, end) };
+  }
+  return { blockId, source, start: 0, end: text.length, text };
+}
+
+function sourceRange(text: string, offset: number, length: number) {
+  if (/^[\x00-\x7f]*$/.test(text)) return { start: offset, end: offset + length };
+  // Compatibility characters can expand, and combining marks belong to the preceding letter.
+  let normalized = 0;
+  let start = 0;
+  for (const unit of text.matchAll(/\P{M}\p{M}*/gu)) {
+    if (normalized <= offset) start = unit.index!;
+    normalized += normalize(unit[0]).length;
+    if (normalized >= offset + length) return { start, end: unit.index! + unit[0].length };
+  }
+  return { start: 0, end: text.length };
 }
