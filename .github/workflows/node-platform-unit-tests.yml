@@ -11,11 +11,15 @@ permissions:
 jobs:
   packages:
     name: 'Node packages on ${{ matrix.os }}'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+        # Avoid hosted arm64 capacity cancellations while keeping job names stable.
+        include:
+          - os: macos-latest
+            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5

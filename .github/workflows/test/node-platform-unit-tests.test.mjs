@@ -12,7 +12,11 @@ const workflow = readFileSync(
 
 test('covers Windows and macOS without replacing the existing Linux job', () => {
   assert.ok(workflow.includes('os: [windows-latest, macos-latest]'));
-  assert.ok(workflow.includes('runs-on: ${{ matrix.os }}'));
+  assert.ok(workflow.includes('runs-on: ${{ matrix.runner || matrix.os }}'));
+  assert.match(
+    workflow,
+    /include:\s*\n\s*- os: macos-latest\s*\n\s*runner: macos-15-intel/
+  );
   assert.ok(workflow.includes('fail-fast: false'));
   assert.match(workflow, /\n  pull_request:/);
   assert.match(workflow, /\n  push:/);
