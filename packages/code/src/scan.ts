@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import { CodeImageError } from './errors.js';
@@ -64,6 +64,13 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   for (const file of files) {
     const relative = toPosix(path.relative(resolved, file));
     assertPortablePath(relative);
+    const info = await stat(file);
+    if (info.size > MAX_FILE_BYTES) {
+      throw new CodeImageError(
+        'CODE_FILE_TOO_LARGE',
+        `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
+      );
+    }
     const bytes = await readFile(file);
     if (bytes.byteLength > MAX_FILE_BYTES) {
       throw new CodeImageError(
@@ -71,7 +78,15 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
       );
     }
-    const text = bytes.toString('utf8');
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new CodeImageError(
+        'CODE_INVALID_UTF8',
+        `${relative} is not valid UTF-8.`
+      );
+    }
     const extracted =
       path.extname(file) === '.py'
         ? scanPython(relative, text)
