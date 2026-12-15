@@ -85,68 +85,6 @@ test('r8 A-B2 / B-M2: search reads request.query once', async () => {
   }
 });
 
-test('r8 A-M4 / B-m2: the receipt matcher check uses captured intrinsics', async () => {
-  const { root, service } = await fixture();
-  try {
-    const result = await service.search(
-      { query: 'enterprise refunds' },
-      caller
-    );
-    const receiptId = result.receipts[0].receiptId;
-    const original = Object.prototype.hasOwnProperty;
-    Object.prototype.hasOwnProperty = function (key) {
-      return key === 'matcher' ? true : Reflect.apply(original, this, [key]);
-    };
-    try {
-      await service.verifyReceipt(receiptId);
-    } finally {
-      Object.prototype.hasOwnProperty = original;
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test('r8 B-m2: a receipt file that is not a JSON object is rejected before any field is read', async () => {
-  const { root, service } = await fixture();
-  try {
-    const result = await service.search(
-      { query: 'enterprise refunds' },
-      caller
-    );
-    const receiptId = result.receipts[0].receiptId;
-    const receiptPath = path.join(root, 'audit', receiptId + '.json');
-    const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
-    for (const content of ['[]', '5', '"x"']) {
-      await writeFile(receiptPath, content);
-      let calls = 0;
-      Object.defineProperty(Array.prototype, 'imageId', {
-        configurable: true,
-        get() {
-          calls++;
-          return 'support';
-        },
-      });
-      try {
-        await assert.rejects(
-          () => service.verifyReceipt(receiptId),
-          (error) =>
-            error instanceof KnoloPluginError &&
-            error.code === 'IMAGE_INVALID' &&
-            error.message === 'Knolo receipt must be a JSON object.'
-        );
-      } finally {
-        delete Array.prototype.imageId;
-      }
-      assert.equal(calls, 0);
-    }
-    await writeFile(receiptPath, JSON.stringify(receipt));
-    await service.verifyReceipt(receiptId);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test('r8 B-m4: a unicode-nfkc-v2 query with a lone surrogate is a query error', async () => {
   const { root, service } = await fixture('unicode-nfkc-v2');
   try {

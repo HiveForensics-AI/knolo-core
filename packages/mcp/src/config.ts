@@ -167,18 +167,6 @@ export const knoloMcpConfigSchema = z
 export type KnoloMcpConfig = z.infer<typeof knoloMcpConfigSchema>;
 
 export function parseKnoloMcpConfig(input: unknown): KnoloMcpConfig {
-  // zod reads each known key with an ordinary read, so it would also read an
-  // inherited key (an optional grokHome, autoRebuild or textMatcher on a
-  // polluted Object.prototype) or call an accessor. zod therefore validates a
-  // copy that holds only the input's own data properties, in null-prototype
-  // records (an accessor is rejected before zod runs), and its output is
-  // copied the same way, so the code that uses the config never reads an
-  // optional key that the file does not set.
-  input = ownConfigDataV1(input);
-  const ownsTextMatcher =
-    input !== null &&
-    typeof input === 'object' &&
-    ownConfigField(input, 'textMatcher') !== undefined;
   const parsed = knoloMcpConfigSchema.safeParse(input);
   if (!parsed.success) {
     const detail = parsed.error.issues
@@ -192,129 +180,8 @@ export function parseKnoloMcpConfig(input: unknown): KnoloMcpConfig {
       `Knolo MCP config is invalid: ${detail}`
     );
   }
-  if (!ownsTextMatcher) delete parsed.data.textMatcher;
-  assertTextMatcherSupported(
-    ownConfigField(parsed.data, 'textMatcher') as KnoloMcpConfig['textMatcher']
-  );
-  return ownConfigDataV1(parsed.data) as KnoloMcpConfig;
-}
-
-// A copy of a configuration value that holds only its own data: records
-// become null-prototype records of their own enumerable string keys, arrays
-// new arrays of their own indices, both written with Object.defineProperty.
-// Each property is read once, through its own descriptor; an accessor is
-// rejected without being called. So a key that the input does not own (for
-// example an optional key on a polluted Object.prototype, such as grokHome or
-// autoRebuild) is never seen by the validation or by the code that uses the
-// copy, and no inherited setter runs. Built-ins captured when the module
-// loads.
-const configOwnKeysV1 = Reflect.ownKeys;
-const configDescriptorV1 = Reflect.getOwnPropertyDescriptor;
-const configDefineV1 = Object.defineProperty;
-const configCreateV1 = Object.create;
-const configIsArrayV1 = Array.isArray;
-const configHasOwnV1 = Function.prototype.call.bind(
-  Object.prototype.hasOwnProperty
-) as (value: object, key: PropertyKey) => boolean;
-const CONFIG_MAX_DEPTH_V1 = 64;
-
-function failConfigV1(message: string, _topKey: string): never {
-  throw new KnoloPluginError('IMAGE_INVALID', 'Knolo MCP config ' + message);
-}
-
-function defineConfigFieldV1(
-  target: object,
-  key: string,
-  value: unknown
-): void {
-  const descriptor = configCreateV1(null) as PropertyDescriptor;
-  descriptor.value = value;
-  descriptor.writable = true;
-  descriptor.enumerable = true;
-  descriptor.configurable = true;
-  configDefineV1(target, key, descriptor);
-}
-
-function configFieldPathV1(at: string, key: string): string {
-  return at ? at + '.' + key : key;
-}
-
-function configDataFieldV1(source: object, key: string, at: string): unknown {
-  const descriptor = configDescriptorV1(source, key);
-  if (descriptor === undefined) return undefined;
-  if (!configHasOwnV1(descriptor, 'value'))
-    failConfigV1(
-      configFieldPathV1(at, key) + ' must be a data property, not an accessor.',
-      at === '' ? key : ''
-    );
-  return descriptor.value;
-}
-
-function ownConfigDataV1(value: unknown, at = '', depth = 0): unknown {
-  if (value === null || typeof value !== 'object') return value;
-  if (depth >= CONFIG_MAX_DEPTH_V1)
-    failConfigV1((at || 'config') + ' is nested too deeply.', '');
-  if (configIsArrayV1(value)) {
-    const length = configDataFieldV1(value, 'length', at) as number;
-    const copy: unknown[] = [];
-    for (let index = 0; index < length; index++) {
-      const key = String(index);
-      defineConfigFieldV1(
-        copy,
-        key,
-        ownConfigDataV1(
-          configDataFieldV1(value, key, at),
-          configFieldPathV1(at, key),
-          depth + 1
-        )
-      );
-    }
-    return copy;
-  }
-  const copy = configCreateV1(null) as Record<string, unknown>;
-  const keys = configOwnKeysV1(value);
-  for (let index = 0; index < keys.length; index++) {
-    const key = keys[index];
-    if (typeof key !== 'string') continue;
-    const descriptor = configDescriptorV1(value, key);
-    if (descriptor === undefined || descriptor.enumerable !== true) continue;
-    if (!configHasOwnV1(descriptor, 'value'))
-      failConfigV1(
-        configFieldPathV1(at, key) +
-          ' must be a data property, not an accessor.',
-        at === '' ? key : ''
-      );
-    defineConfigFieldV1(
-      copy,
-      key,
-      ownConfigDataV1(descriptor.value, configFieldPathV1(at, key), depth + 1)
-    );
-  }
-  return copy;
-}
-
-// Captured when the module loads.
-const reflectGetOwnPropertyDescriptorV1 = Reflect.getOwnPropertyDescriptor;
-const hasOwnPropertyV1 = Function.prototype.call.bind(
-  Object.prototype.hasOwnProperty
-) as (value: object, key: PropertyKey) => boolean;
-
-// An optional config field that knoloPluginConfig copies only when it is set,
-// read once from its own descriptor: undefined when it is missing (an
-// inherited value from a polluted Object.prototype is not a setting); an
-// accessor is rejected without being called.
-function ownConfigField(
-  config: object,
-  key: 'textMatcher' | 'grokHome'
-): unknown {
-  const descriptor = reflectGetOwnPropertyDescriptorV1(config, key);
-  if (descriptor === undefined) return undefined;
-  if (!hasOwnPropertyV1(descriptor, 'value'))
-    throw new KnoloPluginError(
-      'IMAGE_INVALID',
-      `Knolo MCP config ${key} must be a data property, not an accessor.`
-    );
-  return descriptor.value;
+  assertTextMatcherSupported(parsed.data.textMatcher);
+  return parsed.data;
 }
 
 export const KNOLO_MCP_TEXT_MATCHER_REQUIREMENT =
@@ -343,21 +210,11 @@ export function assertTextMatcherSupported(
 }
 
 export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
-  // Read once each, from own descriptors: the matcher that is checked is the
-  // matcher that is returned, and an inherited textMatcher or grokHome is not
-  // copied.
-  const textMatcher = ownConfigField(
-    config,
-    'textMatcher'
-  ) as KnoloMcpConfig['textMatcher'];
-  const grokHome = ownConfigField(config, 'grokHome') as
-    KnoloMcpConfig['grokHome'] | undefined;
+  // Read once: the matcher that is checked is the matcher that is returned.
+  const textMatcher = config.textMatcher;
   assertTextMatcherSupported(textMatcher);
-  // A null-prototype copy of own data only, so a caller that reads an
-  // optional field the config does not set (grokHome on reload) never gets
-  // a value from a polluted Object.prototype.
-  return ownConfigDataV1({
-    ...(grokHome ? { grokHome } : {}),
+  return {
+    ...(config.grokHome ? { grokHome: config.grokHome } : {}),
     mounts: config.mounts.map((mount) => ({
       id: mount.id,
       path: mount.path,
@@ -379,7 +236,7 @@ export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
     maxAuditRecords: config.maxAuditRecords,
     maxAuditBytes: config.maxAuditBytes,
     ...(textMatcher ? { textMatcher } : {}),
-  }) as KnoloPluginConfig;
+  };
 }
 
 export function configPathFromArgs(

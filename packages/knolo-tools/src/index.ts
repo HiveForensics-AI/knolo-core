@@ -491,7 +491,7 @@ export class KnoloOpenClawService {
   ): Promise<KnoloSearchResult> {
     const matcher = this.#config.textMatcher;
     // request.query is read once: the text that is validated is the text the
-    // plans are built from, even if request is a Proxy or has a getter.
+    // plans are built from.
     const source: unknown = request.query;
     const query = normalizeQuery(
       source as string,
@@ -584,7 +584,7 @@ export class KnoloOpenClawService {
         },
         assertCurrent
       );
-      appendOwnV1(receipts, {
+      receipts.push({
         imageId: mount.config.id,
         receiptId: receipt.receiptId,
         stateRoot: queryResult.stateRoot,
@@ -606,7 +606,7 @@ export class KnoloOpenClawService {
           returnedHit.end,
           this.#config.maxExcerptBytes
         );
-        appendOwnV1(hits, {
+        hits.push({
           imageId: mount.config.id,
           objectId: hit.objectId,
           kind: hit.kind,
@@ -716,7 +716,7 @@ export class KnoloOpenClawService {
         checked.config,
         this.#config.grokHome
       );
-      appendOwnV1(results, {
+      results.push({
         imageId: checked.config.id,
         byteSha256: checked.byteSha256,
         stateRoot: checked.image.stateRoot,
@@ -767,26 +767,11 @@ export class KnoloOpenClawService {
     try {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
       // readFile keeps and JSON.parse rejects.
-      // Every object is rebuilt with a null prototype, so an optional field
-      // absent from the file is never read from a polluted Object.prototype.
       receipt = JSON.parse(
-        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, ''),
-        nullPrototypeJsonReviver
+        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
       ) as KnoloQueryReceiptV1;
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
-    }
-    // A receipt file that holds an array or a primitive has no own fields;
-    // reading them would consult Array.prototype or another prototype.
-    if (
-      receipt === null ||
-      typeof receipt !== 'object' ||
-      arrayIsArrayV1(receipt)
-    ) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Knolo receipt must be a JSON object.'
-      );
     }
     const configuredMount = this.#mounts.get(receipt.imageId);
     if (!configuredMount) {
@@ -834,9 +819,9 @@ export class KnoloOpenClawService {
       mount.config.principal,
       'query'
     );
-    // JSON text without toJSON lookups: a polluted toJSON cannot make a
-    // different recorded authorization serialize like the expected one.
-    if (jsonTextOf(authorization) !== jsonTextOf(receipt.authorization)) {
+    if (
+      JSON.stringify(authorization) !== JSON.stringify(receipt.authorization)
+    ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt authorization mismatch.'
@@ -1310,13 +1295,7 @@ export class KnoloOpenClawService {
   }
 }
 
-function normalizeConfig(input: KnoloPluginConfig): NormalizedConfig {
-  // Validated and used only through a copy of the caller's own data
-  // properties, in null-prototype records: an optional field the caller does
-  // not set (grokHome, maxHits, a mount's sourceRoots...) is never read from
-  // a polluted Object.prototype, and an accessor is rejected without being
-  // called.
-  const config = ownConfigDataV1(input) as KnoloPluginConfig;
+function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
   if (!config || typeof config !== 'object' || !Array.isArray(config.mounts)) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
@@ -1401,17 +1380,14 @@ function normalizeConfig(input: KnoloPluginConfig): NormalizedConfig {
         `Knolo mount ${mount.id} source roots must be absolute paths.`
       );
     }
-    return ownConfigDataV1({
-      ...mount,
-      agents: [...new Set(mount.agents)],
-    }) as KnoloMountConfig;
+    return { ...mount, agents: [...new Set(mount.agents)] };
   });
   if (!mounts.length)
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'Knolo configuration requires at least one mount.'
     );
-  return ownConfigDataV1({
+  return {
     mounts,
     ...(typeof config.grokHome === 'string' && path.isAbsolute(config.grokHome)
       ? { grokHome: config.grokHome }
@@ -1448,22 +1424,8 @@ function normalizeConfig(input: KnoloPluginConfig): NormalizedConfig {
       1024 * 1024 * 1024,
       'maxAuditBytes'
     ),
-    textMatcher: normalizeTextMatcher(ownTextMatcherField(config)),
-  }) as NormalizedConfig;
-}
-
-// config.textMatcher, read once from its own descriptor: undefined (legacy-v1)
-// when it is missing, even if a polluted Object.prototype has one; an accessor
-// is rejected without being called.
-function ownTextMatcherField(config: object): unknown {
-  const descriptor = reflectGetOwnPropertyDescriptorV1(config, 'textMatcher');
-  if (descriptor === undefined) return undefined;
-  if (!hasOwnPropertyV1(descriptor, 'value'))
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      'Knolo textMatcher must be a data property, not an accessor.'
-    );
-  return descriptor.value;
+    textMatcher: normalizeTextMatcher(config.textMatcher),
+  };
 }
 
 function normalizeTextMatcher(value: unknown): KnoloTextMatcher {
@@ -1833,23 +1795,17 @@ function searchMatch(
 function receiptTextMatcher(
   receipt: KnoloQueryReceiptV1
 ): KnoloTextMatcher | null {
-  // Own data fields of records only, with intrinsics captured at load: a
-  // plan or textQuery that is an array or a primitive has no matcher.
-  const textQuery = ownRecordField(
-    ownRecordField(ownRecordField(receipt, 'queryResult'), 'plan'),
-    'textQuery'
-  );
+  const textQuery: unknown = receipt.queryResult?.plan?.textQuery;
   const hasMatcher =
-    textQuery !== null &&
+    !!textQuery &&
     typeof textQuery === 'object' &&
-    !arrayIsArrayV1(textQuery) &&
-    hasOwnPropertyV1(textQuery, 'matcher');
-  const version = ownRecordField(receipt, 'version');
-  if (version === OPENCLAW_KNOLO_RECEIPT_VERSION)
+    Object.prototype.hasOwnProperty.call(textQuery, 'matcher');
+  if (receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION)
     return hasMatcher ? null : 'legacy-v1';
   if (
-    version === OPENCLAW_KNOLO_RECEIPT_VERSION_V2 &&
-    ownRecordField(textQuery, 'matcher') === 'unicode-nfkc-v2'
+    receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION_V2 &&
+    hasMatcher &&
+    (textQuery as { matcher?: unknown }).matcher === 'unicode-nfkc-v2'
   )
     return 'unicode-nfkc-v2';
   return null;
@@ -1865,19 +1821,21 @@ function receiptQueryTextMatchesPlan(
   const unescaped = query.replace(/\\(["\\])/g, '$1');
   const v2 = matcher === 'unicode-nfkc-v2';
   // The recorded query and its unescaped form are folded once each, before
-  // the loop; each term is folded once inside it.
+  // the loop over the terms.
   const fold = v2 ? foldTextV2 : foldTextLegacy;
   const foldedQuery = fold(query);
   const foldedUnescaped = fold(unescaped);
-  // An indexed loop over the replayed terms: no array iterator or method.
-  for (let index = 0; index < terms.length; index++) {
-    const text = terms[index].text;
-    const found = v2
-      ? queryTextHasTermV2(query, unescaped, foldedQuery, foldedUnescaped, text)
-      : foldedQuery.includes(text) || foldedUnescaped.includes(text);
-    if (!found) return false;
-  }
-  return true;
+  return terms.every((term) =>
+    v2
+      ? queryTextHasTermV2(
+          query,
+          unescaped,
+          foldedQuery,
+          foldedUnescaped,
+          term.text
+        )
+      : foldedQuery.includes(term.text) || foldedUnescaped.includes(term.text)
+  );
 }
 
 function foldTextLegacy(text: string): string {
@@ -1890,6 +1848,9 @@ function foldTextLegacy(text: string): string {
 // It is a necessary consistency check on substrings, not a proof that the
 // plan was derived from the query: it does not check whole words, the mode,
 // the phrase flags or the set of terms.
+// The term is folded once; only when that fold is not found in the folded
+// query is the folded term folded once more, to detect the non-idempotent
+// case below.
 function queryTextHasTermV2(
   query: string,
   unescaped: string,
@@ -1911,6 +1872,23 @@ function queryTextHasTermV2(
     foldTextV2(folded) !== folded &&
     (query.includes(folded) || unescaped.includes(folded))
   );
+}
+
+// A UTF-16 code unit in D800-DFFF that is not part of a surrogate pair.
+function hasLoneSurrogate(text: string): boolean {
+  for (let index = 0; index < text.length; index++) {
+    const unit = text.charCodeAt(index);
+    if (unit < 0xd800 || unit > 0xdfff) continue;
+    if (unit <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        index++;
+        continue;
+      }
+    }
+    return true;
+  }
+  return false;
 }
 
 function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
@@ -1976,7 +1954,7 @@ function parseKnoloSearch(
     const key = token.phrase ? '1\0' + token.text : '0\0' + token.text;
     if (seen.has(key)) continue;
     seen.add(key);
-    appendOwnV1(terms, v2 ? executable(token) : token);
+    terms.push(v2 ? executable(token) : token);
   }
   return { mode, terms };
 }
@@ -2008,7 +1986,7 @@ function tokenizeSearch(
       .replace(SEARCH_LEADING_PUNCTUATION, '')
       .replace(SEARCH_TRAILING_PUNCTUATION, '');
     word = '';
-    if (text) appendOwnV1(tokens, { text, phrase: false });
+    if (text) tokens.push({ text, phrase: false });
   };
   while (cursor < query.length) {
     const char = query[cursor] ?? '';
@@ -2045,7 +2023,7 @@ function tokenizeSearch(
         );
       }
       const text = tidy(phrase);
-      if (text) appendOwnV1(tokens, { text, phrase: true });
+      if (text) tokens.push({ text, phrase: true });
       continue;
     }
     if (isSpace(char)) {
@@ -2329,214 +2307,3 @@ export type {
   KnoloVerifiedAnswerV1,
   KnoloReceiptBundleCitation,
 } from './receipt.js';
-
-// Captured when the module loads, so the receipt checks above do not depend
-// on later changes to these built-ins.
-const hasOwnPropertyV1 = Function.prototype.call.bind(
-  Object.prototype.hasOwnProperty
-) as (value: object, key: PropertyKey) => boolean;
-// A copy of a configuration value that holds only its own data: records
-// become null-prototype records of their own enumerable string keys, arrays
-// new arrays of their own indices, both written with Object.defineProperty.
-// Each property is read once, through its own descriptor; an accessor is
-// rejected without being called. So a key that the input does not own (for
-// example an optional key on a polluted Object.prototype, such as grokHome or
-// autoRebuild) is never seen by the validation or by the code that uses the
-// copy, and no inherited setter runs. Built-ins captured when the module
-// loads.
-const configOwnKeysV1 = Reflect.ownKeys;
-const configDescriptorV1 = Reflect.getOwnPropertyDescriptor;
-const configDefineV1 = Object.defineProperty;
-const configCreateV1 = Object.create;
-const configIsArrayV1 = Array.isArray;
-const configHasOwnV1 = Function.prototype.call.bind(
-  Object.prototype.hasOwnProperty
-) as (value: object, key: PropertyKey) => boolean;
-const CONFIG_MAX_DEPTH_V1 = 64;
-
-function failConfigV1(message: string, topKey: string): never {
-  if (topKey === 'textMatcher')
-    throw new KnoloPluginError(
-      'QUERY_INVALID',
-      'Knolo textMatcher must be a data property, not an accessor.'
-    );
-  throw new KnoloPluginError('IMAGE_INVALID', 'Knolo configuration ' + message);
-}
-
-function defineConfigFieldV1(
-  target: object,
-  key: string,
-  value: unknown
-): void {
-  const descriptor = configCreateV1(null) as PropertyDescriptor;
-  descriptor.value = value;
-  descriptor.writable = true;
-  descriptor.enumerable = true;
-  descriptor.configurable = true;
-  configDefineV1(target, key, descriptor);
-}
-
-function configFieldPathV1(at: string, key: string): string {
-  return at ? at + '.' + key : key;
-}
-
-function configDataFieldV1(source: object, key: string, at: string): unknown {
-  const descriptor = configDescriptorV1(source, key);
-  if (descriptor === undefined) return undefined;
-  if (!configHasOwnV1(descriptor, 'value'))
-    failConfigV1(
-      configFieldPathV1(at, key) + ' must be a data property, not an accessor.',
-      at === '' ? key : ''
-    );
-  return descriptor.value;
-}
-
-function ownConfigDataV1(value: unknown, at = '', depth = 0): unknown {
-  if (value === null || typeof value !== 'object') return value;
-  if (depth >= CONFIG_MAX_DEPTH_V1)
-    failConfigV1((at || 'config') + ' is nested too deeply.', '');
-  if (configIsArrayV1(value)) {
-    const length = configDataFieldV1(value, 'length', at) as number;
-    const copy: unknown[] = [];
-    for (let index = 0; index < length; index++) {
-      const key = String(index);
-      defineConfigFieldV1(
-        copy,
-        key,
-        ownConfigDataV1(
-          configDataFieldV1(value, key, at),
-          configFieldPathV1(at, key),
-          depth + 1
-        )
-      );
-    }
-    return copy;
-  }
-  const copy = configCreateV1(null) as Record<string, unknown>;
-  const keys = configOwnKeysV1(value);
-  for (let index = 0; index < keys.length; index++) {
-    const key = keys[index];
-    if (typeof key !== 'string') continue;
-    const descriptor = configDescriptorV1(value, key);
-    if (descriptor === undefined || descriptor.enumerable !== true) continue;
-    if (!configHasOwnV1(descriptor, 'value'))
-      failConfigV1(
-        configFieldPathV1(at, key) +
-          ' must be a data property, not an accessor.',
-        at === '' ? key : ''
-      );
-    defineConfigFieldV1(
-      copy,
-      key,
-      ownConfigDataV1(descriptor.value, configFieldPathV1(at, key), depth + 1)
-    );
-  }
-  return copy;
-}
-
-// Arrays this package builds are filled with Object.defineProperty and a
-// null-prototype descriptor, never with push or an index assignment, so an
-// index setter added to Array.prototype never runs on them.
-const objectDefinePropertyV1 = Object.defineProperty;
-const objectCreateV1 = Object.create;
-function appendOwnV1<T>(list: T[], value: T): void {
-  const descriptor = objectCreateV1(null) as PropertyDescriptor;
-  descriptor.value = value;
-  descriptor.writable = true;
-  descriptor.enumerable = true;
-  descriptor.configurable = true;
-  objectDefinePropertyV1(list, list.length, descriptor);
-}
-
-const reflectGetOwnPropertyDescriptorV1 = Reflect.getOwnPropertyDescriptor;
-const arrayIsArrayV1 = Array.isArray;
-
-// The value of an own data property of a record (an object that is not an
-// array), read from its descriptor; undefined for anything else.
-function ownRecordField(value: unknown, key: string): unknown {
-  if (value === null || typeof value !== 'object' || arrayIsArrayV1(value))
-    return undefined;
-  const descriptor = reflectGetOwnPropertyDescriptorV1(value, key);
-  return descriptor !== undefined && hasOwnPropertyV1(descriptor, 'value')
-    ? descriptor.value
-    : undefined;
-}
-
-const reflectOwnKeysV1 = Reflect.ownKeys;
-const jsonStringifyV1 = JSON.stringify;
-
-// The JSON text JSON.stringify gives for JSON-shaped data (records, arrays,
-// JSON primitives), read only through own data descriptors and without any
-// toJSON lookup, so a polluted Object.prototype.toJSON or
-// Array.prototype.toJSON cannot make two values serialize alike. Same
-// function as jsonTextV1 in @knolo/core (internal there). An accessor is
-// rejected without being called.
-function jsonTextOf(value: unknown): string | undefined {
-  if (value === null) return 'null';
-  const type = typeof value;
-  if (type === 'string' || type === 'number')
-    return jsonStringifyV1(value) as string;
-  if (type === 'boolean') return value ? 'true' : 'false';
-  if (type === 'bigint')
-    throw new TypeError('Do not know how to serialize a BigInt');
-  if (type !== 'object') return undefined;
-  const source = value as object;
-  const own = (key: string): unknown => {
-    const descriptor = reflectGetOwnPropertyDescriptorV1(source, key);
-    if (descriptor === undefined) return undefined;
-    if (!hasOwnPropertyV1(descriptor, 'value'))
-      throw new TypeError('JSON input must not hold an accessor.');
-    return descriptor.value;
-  };
-  if (arrayIsArrayV1(source)) {
-    const length = own('length') as number;
-    let text = '[';
-    for (let index = 0; index < length; index++) {
-      const item = jsonTextOf(own(`${index}`));
-      text += (index > 0 ? ',' : '') + (item === undefined ? 'null' : item);
-    }
-    return text + ']';
-  }
-  const keys = reflectOwnKeysV1(source);
-  let text = '{';
-  let first = true;
-  for (let index = 0; index < keys.length; index++) {
-    const key = keys[index];
-    if (typeof key !== 'string') continue;
-    const descriptor = reflectGetOwnPropertyDescriptorV1(source, key);
-    if (descriptor === undefined || descriptor.enumerable !== true) continue;
-    if (!hasOwnPropertyV1(descriptor, 'value'))
-      throw new TypeError('JSON input must not hold an accessor.');
-    const item = jsonTextOf(descriptor.value);
-    if (item === undefined) continue;
-    text += (first ? '' : ',') + (jsonStringifyV1(key) as string) + ':' + item;
-    first = false;
-  }
-  return text + '}';
-}
-
-// A UTF-16 code unit in D800-DFFF that is not part of a surrogate pair.
-function hasLoneSurrogate(text: string): boolean {
-  for (let index = 0; index < text.length; index++) {
-    const unit = text.charCodeAt(index);
-    if (unit < 0xd800 || unit > 0xdfff) continue;
-    if (unit <= 0xdbff && index + 1 < text.length) {
-      const next = text.charCodeAt(index + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        index++;
-        continue;
-      }
-    }
-    return true;
-  }
-  return false;
-}
-
-// JSON.parse reviver: each parsed object becomes a null-prototype copy of its
-// own properties (arrays are kept). JSON.parse only creates own data
-// properties, so the copy reads no accessor.
-function nullPrototypeJsonReviver(_key: string, value: unknown): unknown {
-  if (value === null || typeof value !== 'object' || Array.isArray(value))
-    return value;
-  return Object.assign(Object.create(null) as object, value);
-}

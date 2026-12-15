@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { withBuildLock } from './build-lock.js';
-import { BoxError } from './errors.js';
 import {
   collectCorpora,
   digestScopeSources,
@@ -388,7 +387,8 @@ export function mcpConfig(
     ];
   });
   const agentId = config.agentId ?? 'box';
-  const textMatcher = ownTextMatcher(config);
+  // Read once: the matcher that is checked is the matcher that is written.
+  const textMatcher = config.textMatcher;
   return {
     agentId,
     ...(config.sessionId ? { sessionId: config.sessionId } : {}),
@@ -407,24 +407,6 @@ export function mcpConfig(
     ...(textMatcher ? { textMatcher } : {}),
     mounts,
   };
-}
-
-// config.textMatcher, read once from its own descriptor: an inherited value
-// (a polluted Object.prototype) is not a matcher, and an accessor is rejected
-// without being called, so the matcher written is the one configured.
-const reflectGetOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
-const hasOwnProperty = Function.prototype.call.bind(
-  Object.prototype.hasOwnProperty
-) as (value: object, key: PropertyKey) => boolean;
-function ownTextMatcher(config: BoxConfig): BoxConfig['textMatcher'] {
-  const descriptor = reflectGetOwnPropertyDescriptor(config, 'textMatcher');
-  if (descriptor === undefined) return undefined;
-  if (!hasOwnProperty(descriptor, 'value'))
-    throw new BoxError(
-      'BOX_CONFIG',
-      'textMatcher must be a data property, not an accessor.'
-    );
-  return descriptor.value as BoxConfig['textMatcher'];
 }
 
 function mountAgents(config: BoxConfig, name: BoxScopeName): string[] {
