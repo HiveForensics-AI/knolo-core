@@ -1848,6 +1848,39 @@ test('the builder does not use the network', () => {
   assert.equal(networkCalls, 0);
 });
 
+test('config paths expand ~ followed by the platform separator', async () => {
+  const home = await tempHome();
+  try {
+    const configPath = path.join(home, 'box.json');
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        output: `~${path.sep}out`,
+        scopes: { files: { roots: [`~${path.sep}notes`, '~/docs'] } },
+      })}\n`
+    );
+    const config = await loadBoxConfig(configPath, {}, home);
+    assert.equal(config.output, path.join(home, 'out'));
+    assert.deepEqual(config.scopes.files.roots, [
+      path.join(home, 'notes'),
+      path.join(home, 'docs'),
+    ]);
+    assert.equal(
+      defaultBoxConfig({ GROK_HOME: `~${path.sep}grok` }, home).grokHome,
+      path.join(home, 'grok')
+    );
+    if (path.sep === '/') {
+      // A backslash is an ordinary file name character on POSIX.
+      assert.equal(
+        defaultBoxConfig({ GROK_HOME: '~\\grok' }, home).grokHome,
+        path.resolve('~\\grok')
+      );
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('caller identity comes from the box config, then the environment', async () => {
   const home = await tempHome();
   try {
