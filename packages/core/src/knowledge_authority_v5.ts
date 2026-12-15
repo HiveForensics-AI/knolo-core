@@ -111,6 +111,7 @@ export function verifyKnowledgeAuthorityEnvelopeV5(
   envelope: KnowledgeAuthorityEnvelopeV1,
   options: KnowledgeAuthorityVerificationOptionsV1,
 ): KnowledgeAuthorityVerificationV1 {
+  validateVerificationOptions(options);
   const image = isKnowledgeImage(input) ? input : mountKnowledgeImageV5(input);
   validateAuthorityEnvelope(envelope, options.now);
   verifyKnowledgeAuthorizationResultV5(image, queryResult, policy, authorization);
@@ -143,6 +144,7 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   envelope: KnowledgeAuthorityEnvelopeV1,
   options: KnowledgeAuthorityAsyncVerificationOptionsV1,
 ): Promise<KnowledgeAuthorityVerificationV1> {
+  validateVerificationOptions(options);
   const image = isKnowledgeImage(input) ? input : mountKnowledgeImageV5(input);
   validateAuthorityEnvelope(envelope, options.now);
   verifyKnowledgeAuthorizationResultV5(image, queryResult, policy, authorization);
@@ -166,25 +168,31 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   return { valid: true, envelopeRoot: authorityEnvelopeRootV1(envelope), issuer: envelope.issuer, subject: envelope.subject, authorizationRoot: envelope.authorizationRoot, ...(envelope.keyringRoot === undefined ? {} : { keyringRoot: envelope.keyringRoot }), delegationDepth: envelope.delegations.length };
 }
 
+function validateVerificationOptions(options: KnowledgeAuthorityVerificationOptionsV1 | KnowledgeAuthorityAsyncVerificationOptionsV1): void {
+  if (!isPlainRecord(options) || !hasOwn(options, 'now') || !hasOwn(options, 'resolveKey') || typeof options.resolveKey !== 'function' || !hasOwn(options, 'verifySignature') || typeof options.verifySignature !== 'function') {
+    throw new Error('Malformed V5 authority verification options.');
+  }
+}
+
 function validateAuthorityEnvelope(envelope: KnowledgeAuthorityEnvelopeV1, now: number): void {
-  if (!envelope || typeof envelope !== 'object' || envelope.version !== 1 || typeof envelope.issuer !== 'string' || !envelope.issuer || typeof envelope.subject !== 'string' || !envelope.subject || typeof envelope.algorithm !== 'string' || !envelope.algorithm || (envelope.keyId !== undefined && (typeof envelope.keyId !== 'string' || !envelope.keyId)) || (envelope.keyringRoot !== undefined && (typeof envelope.keyringRoot !== 'string' || !envelope.keyringRoot)) || !Array.isArray(envelope.delegations) || !(envelope.signature instanceof Uint8Array) || envelope.signature.length === 0) throw new Error('Malformed V5 authority envelope.');
+  if (!isPlainRecord(envelope) || !hasOwn(envelope, 'version') || envelope.version !== 1 || !hasOwn(envelope, 'issuer') || !isNonBlankString(envelope.issuer) || !hasOwn(envelope, 'subject') || !isNonBlankString(envelope.subject) || !hasOwn(envelope, 'algorithm') || !isNonBlankString(envelope.algorithm) || (hasOwn(envelope, 'keyId') && envelope.keyId !== undefined && !isNonBlankString(envelope.keyId)) || (hasOwn(envelope, 'keyringRoot') && envelope.keyringRoot !== undefined && !isNonBlankString(envelope.keyringRoot)) || !hasOwn(envelope, 'delegations') || !Array.isArray(envelope.delegations) || !hasOwn(envelope, 'signature') || !(envelope.signature instanceof Uint8Array) || envelope.signature.length === 0) throw new Error('Malformed V5 authority envelope.');
   if (envelope.keyringRoot !== undefined) digestBytes(envelope.keyringRoot);
-  if (!Number.isSafeInteger(now) || !Number.isSafeInteger(envelope.issuedAt) || !Number.isSafeInteger(envelope.expiresAt) || envelope.issuedAt > now || now >= envelope.expiresAt) throw new Error('V5 authority envelope is outside its validity window.');
+  if (!isNonNegativeSafeInteger(now) || !hasOwn(envelope, 'issuedAt') || !hasOwn(envelope, 'expiresAt') || !isNonNegativeSafeInteger(envelope.issuedAt) || !isNonNegativeSafeInteger(envelope.expiresAt) || envelope.issuedAt > now || now >= envelope.expiresAt) throw new Error('V5 authority envelope is outside its validity window.');
 }
 
 function validateDelegation(delegation: KnowledgeDelegationV1, now: number, action: KnowledgePolicyActionV1): void {
-  if (!delegation || typeof delegation !== 'object' || delegation.version !== 1 || typeof delegation.delegator !== 'string' || !delegation.delegator || typeof delegation.delegatee !== 'string' || !delegation.delegatee || typeof delegation.algorithm !== 'string' || !delegation.algorithm || (delegation.keyId !== undefined && (typeof delegation.keyId !== 'string' || !delegation.keyId)) || !(delegation.signature instanceof Uint8Array) || delegation.signature.length === 0) throw new Error('Malformed V5 delegation.');
-  if (delegation.action !== action || !Number.isSafeInteger(delegation.issuedAt) || !Number.isSafeInteger(delegation.expiresAt) || delegation.issuedAt > now || now >= delegation.expiresAt) throw new Error('V5 delegation is invalid for this action or time.');
+  if (!isPlainRecord(delegation) || !hasOwn(delegation, 'version') || delegation.version !== 1 || !hasOwn(delegation, 'delegator') || !isNonBlankString(delegation.delegator) || !hasOwn(delegation, 'delegatee') || !isNonBlankString(delegation.delegatee) || !hasOwn(delegation, 'algorithm') || !isNonBlankString(delegation.algorithm) || (hasOwn(delegation, 'keyId') && delegation.keyId !== undefined && !isNonBlankString(delegation.keyId)) || !hasOwn(delegation, 'signature') || !(delegation.signature instanceof Uint8Array) || delegation.signature.length === 0) throw new Error('Malformed V5 delegation.');
+  if (!hasOwn(delegation, 'action') || delegation.action !== action || !hasOwn(delegation, 'issuedAt') || !hasOwn(delegation, 'expiresAt') || !isNonNegativeSafeInteger(delegation.issuedAt) || !isNonNegativeSafeInteger(delegation.expiresAt) || delegation.issuedAt > now || now >= delegation.expiresAt) throw new Error('V5 delegation is invalid for this action or time.');
 }
 
 function verifyPrincipalSignature(principal: string, algorithm: string, keyId: string | undefined, message: Uint8Array, signature: Uint8Array, options: KnowledgeAuthorityVerificationOptionsV1): void {
   const key = options.resolveKey(principal, algorithm, keyId);
-  if (!(key instanceof Uint8Array) || options.verifySignature(algorithm, key, message, signature) !== true) throw new Error(`V5 authority signature verification failed for ${principal}.`);
+  if (!(key instanceof Uint8Array) || key.length === 0 || options.verifySignature(algorithm, key, message, signature) !== true) throw new Error(`V5 authority signature verification failed for ${principal}.`);
 }
 
 async function verifyPrincipalSignatureAsync(principal: string, algorithm: string, keyId: string | undefined, message: Uint8Array, signature: Uint8Array, options: KnowledgeAuthorityAsyncVerificationOptionsV1): Promise<void> {
   const key = options.resolveKey(principal, algorithm, keyId);
-  if (!(key instanceof Uint8Array) || (await options.verifySignature(algorithm, key, message, signature)) !== true) throw new Error(`V5 authority signature verification failed for ${principal}.`);
+  if (!(key instanceof Uint8Array) || key.length === 0 || (await options.verifySignature(algorithm, key, message, signature)) !== true) throw new Error(`V5 authority signature verification failed for ${principal}.`);
 }
 
 function delegationRootPayload(delegation: KnowledgeDelegationV1): Digest {
@@ -192,5 +200,23 @@ function delegationRootPayload(delegation: KnowledgeDelegationV1): Digest {
 }
 
 function isKnowledgeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 {
-  return typeof input === 'object' && input !== null && 'stateRoot' in input && 'objects' in input;
+  return typeof input === 'object' && input !== null && !(input instanceof Uint8Array) && !(input instanceof ArrayBuffer) && hasOwn(input, 'stateRoot') && hasOwn(input, 'objects');
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function isNonBlankString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
 }
