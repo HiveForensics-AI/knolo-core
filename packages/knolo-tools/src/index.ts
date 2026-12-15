@@ -584,7 +584,7 @@ export class KnoloOpenClawService {
         },
         assertCurrent
       );
-      receipts.push({
+      appendOwnV1(receipts, {
         imageId: mount.config.id,
         receiptId: receipt.receiptId,
         stateRoot: queryResult.stateRoot,
@@ -606,7 +606,7 @@ export class KnoloOpenClawService {
           returnedHit.end,
           this.#config.maxExcerptBytes
         );
-        hits.push({
+        appendOwnV1(hits, {
           imageId: mount.config.id,
           objectId: hit.objectId,
           kind: hit.kind,
@@ -716,7 +716,7 @@ export class KnoloOpenClawService {
         checked.config,
         this.#config.grokHome
       );
-      results.push({
+      appendOwnV1(results, {
         imageId: checked.config.id,
         byteSha256: checked.byteSha256,
         stateRoot: checked.image.stateRoot,
@@ -1967,7 +1967,7 @@ function parseKnoloSearch(
     const key = token.phrase ? '1\0' + token.text : '0\0' + token.text;
     if (seen.has(key)) continue;
     seen.add(key);
-    terms.push(v2 ? executable(token) : token);
+    appendOwnV1(terms, v2 ? executable(token) : token);
   }
   return { mode, terms };
 }
@@ -1999,7 +1999,7 @@ function tokenizeSearch(
       .replace(SEARCH_LEADING_PUNCTUATION, '')
       .replace(SEARCH_TRAILING_PUNCTUATION, '');
     word = '';
-    if (text) tokens.push({ text, phrase: false });
+    if (text) appendOwnV1(tokens, { text, phrase: false });
   };
   while (cursor < query.length) {
     const char = query[cursor] ?? '';
@@ -2036,7 +2036,7 @@ function tokenizeSearch(
         );
       }
       const text = tidy(phrase);
-      if (text) tokens.push({ text, phrase: true });
+      if (text) appendOwnV1(tokens, { text, phrase: true });
       continue;
     }
     if (isSpace(char)) {
@@ -2326,6 +2326,20 @@ export type {
 const hasOwnPropertyV1 = Function.prototype.call.bind(
   Object.prototype.hasOwnProperty
 ) as (value: object, key: PropertyKey) => boolean;
+// Arrays this package builds are filled with Object.defineProperty and a
+// null-prototype descriptor, never with push or an index assignment, so an
+// index setter added to Array.prototype never runs on them.
+const objectDefinePropertyV1 = Object.defineProperty;
+const objectCreateV1 = Object.create;
+function appendOwnV1<T>(list: T[], value: T): void {
+  const descriptor = objectCreateV1(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.writable = true;
+  descriptor.enumerable = true;
+  descriptor.configurable = true;
+  objectDefinePropertyV1(list, list.length, descriptor);
+}
+
 const reflectGetOwnPropertyDescriptorV1 = Reflect.getOwnPropertyDescriptor;
 const arrayIsArrayV1 = Array.isArray;
 
