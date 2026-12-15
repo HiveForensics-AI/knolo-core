@@ -4,7 +4,7 @@ import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson, readBoundedText 
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const decoder = new TextDecoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
 
 const GRAPH_USAGE = `Usage: knolo kar graph <command> [options]
 
@@ -61,7 +61,7 @@ async function runPackage(positionals, flags) {
     return;
   }
   const authoring = await loadAuthoring();
-  if (sub === 'verify') return verifyPackage(authoring, positionals[1]);
+  if (sub === 'verify') return verifyPackage(authoring, positionals, flags);
   if (sub) throw new Error(`Unknown kar package command "${sub}".\n${PACKAGE_USAGE}`);
   return packageCommand(authoring, flags);
 }
@@ -321,7 +321,7 @@ function packageCommand(authoring, flags) {
   const image = readBytes(required(flags, 'image'));
   const graphFile = required(flags, 'graph');
   const graphBytes = readBytes(graphFile);
-  const graph = JSON.parse(decoder.decode(graphBytes));
+  const graph = parseGraphBytes(graphBytes, graphFile);
   const packed = authoring.buildDistributionFiles({ image, graphBytes, graph });
   if (!packed.ok) return fail(flags, packed.diagnostics);
   const out = resolve(required(flags, 'out'));
@@ -344,15 +344,37 @@ function packageCommand(authoring, flags) {
   }
 }
 
-function verifyPackage(authoring, directory) {
+function parseGraphBytes(bytes, file) {
+  let text;
+  try {
+    text = decoder.decode(bytes);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(`KAR_INPUT_NOT_UTF8: ${file} is not valid UTF-8.`, {
+      cause: error,
+    });
+  }
+  return JSON.parse(text);
+}
+
+function verifyPackage(authoring, positionals, flags) {
+  const directory = positionals[1];
   if (!directory) throw new Error('Usage: knolo kar package verify <directory>');
+  if (positionals.length > 2) {
+    throw new Error(`Unexpected kar package verify argument "${positionals[2]}".\n${PACKAGE_USAGE}`);
+  }
   const dir = resolve(directory);
   const image = readBytes(path.join(dir, 'knowledge.knolo'));
-  const graphBytes = readBytes(path.join(dir, 'knowledge.kar.json'));
+  const graphPath = path.join(dir, 'knowledge.kar.json');
+  const graphBytes = readBytes(graphPath);
   const manifest = readJson(path.join(dir, 'kar-manifest.json'));
-  const graph = JSON.parse(decoder.decode(graphBytes));
+  const graph = parseGraphBytes(graphBytes, graphPath);
   const loaded = authoring.loadKarBundle({ image, graph, manifest, graphBytes });
-  if (!loaded.ok) return fail({ json: false }, loaded.diagnostics);
+  if (!loaded.ok) return fail(flags, loaded.diagnostics);
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: true, semanticRoot: loaded.semanticRoot }, null, 2));
+    return;
+  }
   console.log(`KAR BUNDLE VERIFIED\n\nSemantic root  ${loaded.semanticRoot}`);
 }
 
