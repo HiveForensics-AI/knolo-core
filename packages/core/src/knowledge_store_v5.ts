@@ -156,7 +156,6 @@ function cloneImage(image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): Kno
     : mountKnowledgeImageV5(image as ArrayBufferLike);
 }
 
-const objectConstructorSource = Function.prototype.toString.call(Object);
 const typedArrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;
 
 // Reads the typed array's internal name, so a Uint8Array (or Buffer) from
@@ -166,21 +165,37 @@ function isUint8Array(value: unknown): value is Uint8Array {
   return ArrayBuffer.isView(value) && typedArrayName?.call(value) === 'Uint8Array';
 }
 
-// An object literal or Object.create(null), also from another realm; a Date,
-// Map, Set, boxed primitive, typed array or class instance would be flattened
-// by the spread copy below. So would Object.create(Object.create(null)) with
-// inherited keys, and the Math, JSON, Reflect, Atomics and Intl objects, whose
-// prototype is Object.prototype: the tag rules out the latter, and the own
-// constructor of Object.prototype (matched by its native source, so another
-// realm passes) rules out the former.
+// True when the prototype chain above value holds an enumerable key that value
+// does not own as enumerable, which { ...value } would silently drop.
+function inheritsEnumerableKey(value: object, proto: object): boolean {
+  for (let level: object | null = proto; level !== null; level = Object.getPrototypeOf(level)) {
+    for (const key of Reflect.ownKeys(level)) {
+      if (!Object.getOwnPropertyDescriptor(level, key)?.enumerable) continue;
+      if (!Object.getOwnPropertyDescriptor(value, key)?.enumerable) return true;
+    }
+  }
+  return false;
+}
+
+// Accepts a meta whose spread copy keeps every enumerable key: an object
+// literal or Object.create(null), also from another realm, and any other object
+// that inherits no enumerable key it does not own. A Date, Map, Set, boxed
+// primitive, typed array or class instance has a prototype whose own prototype
+// is not null; Object.create(custom) is accepted only when the custom prototype
+// and the levels above it add no enumerable key. Only prototype links and
+// property descriptors are read, so no getter or Symbol.toStringTag runs.
+// A prototype link or descriptor trap that throws rejects the meta.
 function isPlainMeta(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
-  const proto = Object.getPrototypeOf(value);
-  if (proto === null) return true;
-  if (Object.getPrototypeOf(proto) !== null) return false;
-  const constructor = Object.getOwnPropertyDescriptor(proto, 'constructor')?.value;
-  return typeof constructor === 'function' && Function.prototype.toString.call(constructor) === objectConstructorSource;
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto === null || proto === Object.prototype) return true;
+    if (inheritsEnumerableKey(value, proto)) return false;
+    // Object.prototype of another realm sits directly above null, like null prototypes.
+    return Object.getPrototypeOf(proto) === null;
+  } catch {
+    return false;
+  }
 }
 
 // new Uint8Array(...) would turn a string into empty bytes, a number into that
