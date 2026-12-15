@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { decodeCanonicalCbor } from '../dist/index.js';
+
 import {
   appendKnowledgeQueryHistoryV5,
   createKnowledgeImageV5,
@@ -218,6 +220,15 @@ test('r12 B3: falsy orderBy and joins are ignored in memory, kept in the bytes, 
       );
       assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(history));
       const bytes = serializeKnowledgeQueryHistoryV1(history);
+      // The falsy value is kept in the serialized plan.
+      const raw = decodeCanonicalCbor(bytes);
+      const rawPlan = raw.entries[0].plan;
+      assert.equal(Object.hasOwn(rawPlan, field), true, field);
+      assert.equal(
+        rawPlan[field],
+        falsy === 0 ? 0n : falsy,
+        field + ' ' + JSON.stringify(falsy)
+      );
       assert.throws(
         () => deserializeKnowledgeQueryHistoryV1(bytes),
         {

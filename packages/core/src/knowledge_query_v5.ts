@@ -519,77 +519,24 @@ function compareUtf8Text(left: string, right: string): number {
 
 // One generic snapshot of a whole plan, taken before any other read.
 //
-// Threat model. A caller-supplied value may be hostile: accessors, Proxies,
-// odd shapes, values that are not records. The process's own intrinsics
-// (Object.prototype, Array.prototype and the other built-ins) are assumed
-// not to be polluted, exactly as on main. Nothing here claims resistance to
-// global prototype pollution.
+// Threat model: a caller-supplied value may be hostile (accessors, Proxies,
+// odd shapes, non-records). The process's own intrinsics are assumed not to
+// be polluted, as on main; nothing here claims resistance to global
+// prototype pollution.
 //
-// What the snapshot guarantees, for the caller value it is given:
-// - Within one snapshot invocation, the snapshot code inspects the
-//   properties of each object through Reflect: at most one
-//   [[GetPrototypeOf]] and one [[OwnPropertyKeys]] per inspected object, and
-//   at most one [[GetOwnProperty]] per inspected key (for an array: "length"
-//   and each index); an early rejection can skip some of these calls. It
-//   also uses Array.isArray and ArrayBuffer.isView to classify values. On a
-//   caller object, it performs no [[Get]], [[HasProperty]] ("in") or
-//   [[Set]], so it calls no getter, reads no inherited field and no
-//   Symbol.toStringTag, calls no method of the object and writes nothing to
-//   it. Its own bookkeeping objects (contexts, state, descriptors it passes
-//   to defineProperty, the record copies) have a null prototype.
-// - A record is accepted only if its prototype is exactly Object.prototype or
-//   null; an array only if Array.isArray holds and its prototype is exactly
-//   Array.prototype. Every other object with its own prototype (class
-//   instances, Date, Map, RegExp, Promise, Error, boxed primitives, typed
-//   arrays...) is rejected. A typed array or DataView that is not a Proxy is
-//   rejected even with a replaced prototype (ArrayBuffer.isView reads only an
-//   internal slot).
-// - Any symbol key, accessor (never called), non-enumerable own property,
-//   function, cycle, array hole or extra array key is rejected.
-// - Each caller object is copied once: an object reached twice (a shared
-//   reference) is inspected once and both places get the same copy.
-// - At most SNAPSHOT_MAX_DEPTH_V1 objects are nested on any path, shared
-//   objects included, whatever the key order.
-// - The copy is built from null-prototype records and fresh arrays and
-//   shares no object with the caller.
-// - Errors raised by the snapshot are recognised by identity (a
-//   module-private WeakMap); anything else thrown while inspecting (a Proxy
-//   trap, for example) becomes the malformed error without being read.
-// - An object is inspected once, on the first path that reaches it (own keys
-//   in order). When it is reached under a "plan" key of a result or entry and
-//   also elsewhere, the error message for a fault inside it is the message of
-//   that first path, so it can depend on key order; whether the input is
-//   accepted does not.
-// What it does not claim:
-// - Portable JavaScript has no side-effect-free way to tell every object with
-//   internal slots from a plain record once its prototype has been replaced
-//   by Object.prototype or null (an ArrayBuffer, a Map, a Promise...). Such an
-//   object is read like a record: only its own data properties are copied,
-//   its internal slots are never read and none of its methods runs.
-// - Proxies are not detected. What is bounded is the snapshot's own calls:
-//   Reflect.getPrototypeOf and Reflect.ownKeys at most once per inspected
-//   object, Reflect.getOwnPropertyDescriptor at most once per inspected key
-//   (an object reached twice is inspected once), and no [[Get]], [[Set]],
-//   [[HasProperty]], [[DefineOwnProperty]] or [[Delete]] on a caller object.
-//   The number of traps the engine runs for those calls is not bounded: the
-//   engine looks each trap up on the handler with an ordinary read (which
-//   can hit a getter on the handler), forwards to the
-//   target when a trap is missing (a Proxy target runs its own traps),
-//   inspects the target again to check trap invariants, and reads what a trap
-//   returns (the fields of a descriptor object, the length and indices of a
-//   key list) with ordinary reads. So for a Proxy, more caller code can run;
-//   the snapshot cannot prevent that. A Proxy whose target is a typed array or DataView is not
-//   recognised as a view (ArrayBuffer.isView does not look through a Proxy):
-//   it is checked by the prototype its trap reports and, if that is accepted,
-//   copied as a record of its own data properties.
-// - Resource limits: at most SNAPSHOT_MAX_VISITS_V1 object references and
-//   SNAPSHOT_MAX_DEPTH_V1 nested objects on any path. The traversal is
-//   recursive (two to three frames per level), so an input within the limit
-//   can still fail with the malformed error where the JavaScript call stack
-//   is smaller. The canonical CBOR depth limit is not applied here: it stays
-//   where main applies it, when a value is encoded. The snapshot walks every
-//   field of an envelope, including fields that are never encoded, so such a
-//   field deeper than SNAPSHOT_MAX_DEPTH_V1 is rejected here.
+// Within one snapshot invocation, the snapshot reads a caller object's
+// prototype, own keys and their descriptors through Reflect, at most once
+// per inspected object or key, and classifies values with Array.isArray and
+// ArrayBuffer.isView. On an object that is not a Proxy it performs no
+// [[Get]], [[HasProperty]] or [[Set]]. For a Proxy, the engine reads traps
+// and their results with ordinary reads, so caller code can still run.
+// Records are accepted only with prototype Object.prototype or null, arrays
+// only with Array.prototype; symbol keys, accessors, non-enumerable own
+// properties, functions, cycles, holes and extra array keys are rejected.
+// Shared references are copied once per invocation. The snapshot limits the
+// number of object references and the nesting on any path (see
+// SNAPSHOT_MAX_VISITS_V1 and SNAPSHOT_MAX_DEPTH_V1). Record copies have a
+// null prototype.
 export function snapshotPlanV1(
   plan: KnowledgeQueryPlanV1,
   malformed: string
@@ -746,8 +693,9 @@ function snapshotHeightV1(state: SnapshotStateV1, value: unknown): number {
 // depth is the number of objects above value on the current path (0 for the
 // root). An object is accepted only if every path through it holds at most
 // SNAPSHOT_MAX_DEPTH_V1 nested objects: depth + its height. This holds for a
-// shared object reached again deeper down too, so the result does not depend
-// on key order, and the recursion never goes deeper than the limit.
+// shared object reached again deeper down too, so for a graph whose
+// inspection results stay stable the depth decision does not depend on key
+// order. The recursion stays within the limit.
 function snapshotValueV1(
   value: unknown,
   malformed: string,
