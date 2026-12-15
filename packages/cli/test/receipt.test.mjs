@@ -871,6 +871,25 @@ test('batch export skips an earlier portable bundle beside the original query', 
   }
 });
 
+test('batch export skips its own outputs after retention removes the query', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const batch = ['export', '--all', ...exportArgs.slice(2), '--out'];
+  const first = await run([...batch, 'audit']);
+  assert.equal(first.exportedCount, 1);
+  const [entry] = first.entries;
+  await rm(path.join(cwd, 'audit', `${entry.receiptId}.json`));
+
+  const next = await run([...batch, 'next']);
+  assert.equal(next.exportedCount, 0);
+  assert.deepEqual(
+    next.skipped.map((item) => item.file),
+    ['manifest.json', entry.file]
+  );
+  assert.deepEqual(await readdir(path.join(cwd, 'next')), ['manifest.json']);
+});
+
 test('batch export (--all) on an empty auditDir writes an empty manifest', async () => {
   const { cwd, home } = await layout();
   try {
