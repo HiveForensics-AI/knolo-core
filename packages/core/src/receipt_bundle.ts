@@ -17,6 +17,7 @@ import {
   foldUnicodeNfkcCasefoldV2,
 } from './unicode_nfkc_casefold_v2.js';
 import {
+  assertPolicyRuleRecords,
   evaluateKnowledgeQueryPolicyV5,
   type KnowledgeAuthorizationResultV1,
 } from './knowledge_policy_v5.js';
@@ -24,10 +25,25 @@ import { sha256Hex } from './utils/sha256.js';
 import { getTextEncoder } from './utils/utf8.js';
 
 // Captured when the module loads, so own-key checks do not depend on later
-// changes to Object.prototype.hasOwnProperty or Function.prototype.call.
+// changes to Object.prototype.hasOwnProperty, Function.prototype.call,
+// Reflect or Array.isArray.
 const hasOwnPropertyV1 = Function.prototype.call.bind(
   Object.prototype.hasOwnProperty
 ) as (value: object, key: PropertyKey) => boolean;
+const reflectGetOwnPropertyDescriptorV1 = Reflect.getOwnPropertyDescriptor;
+const arrayIsArrayV1 = Array.isArray;
+
+// The value of an own data property of a record (an object that is not an
+// array), read from its descriptor; undefined for anything else. Nothing is
+// read from a prototype and no getter runs.
+function ownRecordField(value: unknown, key: string): unknown {
+  if (value === null || typeof value !== 'object' || arrayIsArrayV1(value))
+    return undefined;
+  const descriptor = reflectGetOwnPropertyDescriptorV1(value, key);
+  return descriptor !== undefined && hasOwnPropertyV1(descriptor, 'value')
+    ? descriptor.value
+    : undefined;
+}
 
 export const KNOLO_RECEIPT_BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
@@ -130,6 +146,9 @@ export function verifyKnoloReceiptBundleV1(
   // One snapshot of the whole bundle, taken before any other read: the pack,
   // the policy, the receipt, its query result (plan included) and its
   // authorization that are checked are the ones the caller passed.
+  // Every plan inside the bundle is part of this snapshot and gets the bundle
+  // message; a malformed value that is not an accessor (a null plan, for
+  // example) is reported later by the replay with the plan message.
   const parsed = parseBundle(
     snapshotRecordOnceV1(
       bundle,
@@ -190,14 +209,18 @@ function assertQueryVersionMatchesPlan(
   type: KnoloReceiptBundleV1['type'],
   queryResult: KnowledgeQueryResultV1
 ): void {
-  const textQuery: unknown = queryResult?.plan?.textQuery;
+  // Own data fields of records only: a plan or textQuery that is an array or
+  // a primitive has no matcher, and no prototype is consulted.
+  const textQuery = ownRecordField(
+    ownRecordField(queryResult, 'plan'),
+    'textQuery'
+  );
   const hasMatcher =
-    !!textQuery &&
+    textQuery !== null &&
     typeof textQuery === 'object' &&
+    !arrayIsArrayV1(textQuery) &&
     hasOwnPropertyV1(textQuery, 'matcher');
-  const matcher = hasMatcher
-    ? (textQuery as { matcher?: unknown }).matcher
-    : undefined;
+  const matcher = ownRecordField(textQuery, 'matcher');
   const ok =
     type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2
       ? matcher === 'unicode-nfkc-v2'
@@ -231,13 +254,10 @@ function verifyQuery(
   }
   const query = stringField(receipt, 'query', 'Query receipt');
   if (!query) throw new Error('Query receipt is missing the query text.');
-  // One read of the receipt's query result, from one snapshot: the replay,
-  // the authorization, the query-text check and the match check all see the
-  // same plan and hits.
-  const queryResult = snapshotRecordOnceV1(
-    receipt.queryResult,
-    'Receipt bundle query result is not a plain object of data properties.'
-  ) as KnowledgeQueryResultV1;
+  // The receipt's query result is part of the bundle snapshot: the replay,
+  // the authorization, the query-text check and the match check all see this
+  // one copy. A null or primitive query result is rejected by the replay.
+  const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
   const authorization = receipt.authorization as KnowledgeAuthorizationResultV1;
   assertQueryVersionMatchesPlan(bundle.type, queryResult);
   try {
@@ -373,6 +393,8 @@ function parseBundle(value: unknown): ParsedBundle {
   if (!principal) throw new Error('Receipt bundle principal is empty.');
   const policy = bundle.policy as KnowledgePolicyV1;
   try {
+    if (policy !== null && typeof policy === 'object')
+      assertPolicyRuleRecords(policy);
     knowledgePolicyRootV5(policy);
   } catch (error) {
     throw new Error(`Receipt bundle policy is invalid: ${messageOf(error)}`);
@@ -495,13 +517,16 @@ function checkQueryText(
   const textQuery = queryResult.plan.textQuery;
   const terms = textQuery?.terms;
   if (typeof query !== 'string' || terms === undefined) return;
-  const texts = [query, query.replace(/\\(["\\])/g, '$1')];
+  const unescaped = query.replace(/\\(["\\])/g, '$1');
   const matches =
     textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2'
       ? queryTextHasTermV2
       : queryTextHasTermLegacy;
-  for (const term of terms) {
-    if (!texts.some((text) => matches(text, term.text))) {
+  // An indexed loop over the replayed plan's terms: no array iterator or
+  // array method is looked up.
+  for (let index = 0; index < terms.length; index++) {
+    const text = terms[index].text;
+    if (!matches(query, text) && !matches(unescaped, text)) {
       throw new Error('Receipt bundle query text does not match its plan.');
     }
   }
@@ -651,7 +676,9 @@ function rejectFields(
   fields: string[],
   label: string
 ): void {
-  for (const field of fields) {
+  // An indexed loop: a replaced array iterator cannot skip a field.
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
     if (hasOwnPropertyV1(value, field))
       throw new Error(`${label} still contains ${field}.`);
   }
