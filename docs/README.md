@@ -123,6 +123,9 @@ operational guides for Knolo.
   `objectId`, and `stateRoot`. A receipt is an integrity check. `SATISFIED`
   means evidence requirements were met. The upstream skills listing is
   separate.
+- [PocketFlow](../examples/pocketflow/README.md) — route an async support
+  workflow to cite, clarify or stop after replaying a local query receipt.
+  The example runs the workspace MCP server over stdio without a model.
 - [Pydantic AI](integrations/pydantic-ai.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.5` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
