@@ -5,6 +5,21 @@ function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+function assertHasLookup(
+  value: unknown,
+  path: string,
+  message: string
+): ReadonlySet<string> {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    typeof (value as { has?: unknown }).has !== 'function'
+  ) {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  return value as ReadonlySet<string>;
+}
+
 function assertDenseArray<T>(
   value: unknown,
   path: string,
@@ -55,8 +70,14 @@ function assertRule(raw: unknown, index: number): KiteCompletenessRule {
   return { id, collection, obligationId };
 }
 
-function signedCollectionsById(completeness: KiteCompleteness): Map<string, Set<string>> {
-  if (!completeness || typeof completeness !== 'object' || Array.isArray(completeness)) {
+function signedCollectionsById(
+  completeness: KiteCompleteness
+): Map<string, Set<string>> {
+  if (
+    !completeness ||
+    typeof completeness !== 'object' ||
+    Array.isArray(completeness)
+  ) {
     throw new KiteError(
       'KITE_RULES_INVALID',
       'Completeness must be an object.',
@@ -69,15 +90,34 @@ function signedCollectionsById(completeness: KiteCompleteness): Map<string, Set<
     'Completeness declarations must be an array.'
   );
   const byId = new Map<string, Set<string>>();
-  for (const item of declarations) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+  for (let i = 0; i < declarations.length; i += 1) {
+    const item = declarations[i];
+    const path = `completeness.declarations.${i}`;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'Completeness declaration must be an object.',
+        path
+      );
+    }
     const record = item as Record<string, unknown>;
-    if (!hasOwn(record, 'signed') || record.signed !== true) continue;
     const id = hasOwn(record, 'id') ? record.id : undefined;
     const collection = hasOwn(record, 'collection')
       ? record.collection
       : undefined;
-    if (typeof id !== 'string' || typeof collection !== 'string') continue;
+    const signed = hasOwn(record, 'signed') ? record.signed : undefined;
+    if (
+      typeof id !== 'string' ||
+      typeof collection !== 'string' ||
+      typeof signed !== 'boolean'
+    ) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'Completeness declaration must have own string id, string collection, and boolean signed.',
+        path
+      );
+    }
+    if (!signed) continue;
     let collections = byId.get(id);
     if (!collections) {
       collections = new Set<string>();
@@ -106,11 +146,20 @@ export function coveredObligationIds(
     'rules.completeness',
     'Completeness rules must be an array.'
   ).map(assertRule);
+  const checkedUnmet = assertHasLookup(
+    unmet,
+    'unmet',
+    'Unmet obligation set must expose has().'
+  );
   const signedById = signedCollectionsById(completeness);
   return [
     ...new Set(
       checkedRules
-        .filter((rule) => unmet.has(rule.obligationId) && isRuleSigned(rule, signedById))
+        .filter(
+          (rule) =>
+            checkedUnmet.has(rule.obligationId) &&
+            isRuleSigned(rule, signedById)
+        )
         .map((rule) => rule.obligationId)
     ),
   ].sort();
@@ -126,6 +175,12 @@ export function openRequirementIds(
     'rules.require',
     'Require ids must be an array.'
   );
+  const checkedMet = assertHasLookup(met, 'met', 'Met set must expose has().');
+  const checkedCovered = assertHasLookup(
+    covered,
+    'covered',
+    'Covered set must expose has().'
+  );
   const out: string[] = [];
   for (let i = 0; i < checked.length; i += 1) {
     const id = checked[i];
@@ -136,7 +191,7 @@ export function openRequirementIds(
         `rules.require.${i}`
       );
     }
-    if (!met.has(id) && !covered.has(id)) out.push(id);
+    if (!checkedMet.has(id) && !checkedCovered.has(id)) out.push(id);
   }
   return out;
 }
