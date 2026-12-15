@@ -41,13 +41,37 @@ export class InMemoryKnowledgeSyncHostAdapterV5
       handler: InMemoryKnowledgeSyncPeerHandlerV5;
     }> = []
   ) {
-    for (const peer of peers) this.addPeer(peer.peerId, peer.handler);
+    if (!Array.isArray(peers)) {
+      throw new Error('V5 in-memory sync peer list must be an array.');
+    }
+    for (let i = 0; i < peers.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(peers, i)) {
+        throw new Error('V5 in-memory sync peer list must not contain holes.');
+      }
+      const peer = peers[i];
+      if (!isPlainObject(peer)) {
+        throw new Error('V5 in-memory sync peer entry must be an object.');
+      }
+      this.addPeer(
+        peer.peerId as string,
+        peer.handler as InMemoryKnowledgeSyncPeerHandlerV5
+      );
+    }
   }
 
   addPeer(peerId: string, handler: InMemoryKnowledgeSyncPeerHandlerV5): this {
-    if (!peerId || this.handlers.has(peerId)) {
+    if (
+      typeof peerId !== 'string' ||
+      !peerId.trim() ||
+      this.handlers.has(peerId)
+    ) {
       throw new Error(
-        `V5 in-memory sync peer ID is invalid or already registered: ${peerId}.`
+        `V5 in-memory sync peer ID is invalid or already registered: ${String(peerId)}.`
+      );
+    }
+    if (typeof handler !== 'function') {
+      throw new Error(
+        `V5 in-memory sync peer handler must be a function: ${peerId}.`
       );
     }
     this.handlers.set(peerId, handler);
@@ -63,10 +87,23 @@ export class InMemoryKnowledgeSyncHostAdapterV5
     requestBytes: Uint8Array,
     checkpoint?: KnowledgeSyncTransferCheckpointV1
   ): Promise<KnowledgeSyncHostImageTransferV1> {
+    if (
+      !peer ||
+      typeof peer !== 'object' ||
+      typeof peer.peerId !== 'string' ||
+      !peer.peerId.trim()
+    ) {
+      throw new Error('V5 in-memory sync peer must specify a valid peerId.');
+    }
+    if (!(requestBytes instanceof Uint8Array)) {
+      throw new Error('V5 in-memory sync requestBytes must be a Uint8Array.');
+    }
     const handler = this.handlers.get(peer.peerId);
     if (!handler)
       throw new Error(`V5 in-memory sync peer is unavailable: ${peer.peerId}.`);
-    return handler(requestBytes.slice(), checkpoint);
+    const clonedCheckpoint =
+      checkpoint === undefined ? undefined : { ...checkpoint };
+    return handler(requestBytes.slice(), clonedCheckpoint);
   }
 }
 
@@ -94,6 +131,19 @@ export type KnowledgeSyncHostApplyResultV1 = {
 export async function executeKnowledgeSyncHostFastForwardV5(
   options: KnowledgeSyncHostFastForwardOptionsV1
 ): Promise<KnowledgeSyncHostApplyResultV1> {
+  if (
+    !isPlainObject(options) ||
+    !options.deployment ||
+    typeof options.deployment !== 'object' ||
+    !options.store ||
+    typeof options.store !== 'object' ||
+    !options.authorization ||
+    typeof options.authorization !== 'object' ||
+    typeof options.actor !== 'string' ||
+    !options.actor.trim()
+  ) {
+    throw new Error('Malformed V5 sync host fast-forward options.');
+  }
   const deployment = await executeKnowledgeSyncHostDeploymentV5(
     options.deployment
   );
@@ -128,4 +178,10 @@ export async function executeKnowledgeSyncHostFastForwardV5(
     afterStateRoot: applied.stateRoot,
     planRoot: plan.planRoot,
   };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
