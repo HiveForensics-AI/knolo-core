@@ -98,6 +98,22 @@ export function renderCegReview(review: CegReview): string {
   return lines.join('\n');
 }
 
+const EXCERPT_LIMIT = 160;
+
 function excerpt(text: string): string {
-  return text.replace(/\s+/g, ' ').trim().slice(0, 160);
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= EXCERPT_LIMIT) return flat;
+  // Back up one unit when the cut would split a surrogate pair.
+  const split =
+    isHighSurrogate(flat.charCodeAt(EXCERPT_LIMIT - 1)) &&
+    isLowSurrogate(flat.charCodeAt(EXCERPT_LIMIT));
+  return flat.slice(0, split ? EXCERPT_LIMIT - 1 : EXCERPT_LIMIT);
+}
+
+function isHighSurrogate(unit: number): boolean {
+  return unit >= 0xd800 && unit <= 0xdbff;
+}
+
+function isLowSurrogate(unit: number): boolean {
+  return unit >= 0xdc00 && unit <= 0xdfff;
 }
