@@ -19,6 +19,7 @@ import {
 
 const ENVELOPE_MAGIC = Uint8Array.of(0x56, 0x51, 0x46, 0x31); // VQF1
 const ENVELOPE_VERSION = 1;
+const OWN = Object.prototype.hasOwnProperty;
 export const VQF_ENVELOPE_HEADER_SIZE = 56;
 export const VQF_OBJECT_CODEC_KIND = 1;
 export const VQF_EVENT_CODEC_KIND = 2;
@@ -33,6 +34,34 @@ export type VqfEncodedEnvelope = {
   body: Uint8Array;
   statistics: VqfEnvelopeStatistics;
 };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isSupportedCodecKind(codecKind: unknown): codecKind is number {
+  return (
+    codecKind === VQF_OBJECT_CODEC_KIND ||
+    codecKind === VQF_EVENT_CODEC_KIND ||
+    codecKind === VQF_QUERY_INDEX_CODEC_KIND
+  );
+}
+
+function resolveSourceSpans(options: unknown): boolean {
+  if (options === undefined) return true;
+  if (!isPlainObject(options)) {
+    throw new TypeError('Expected VQF envelope encode options object.');
+  }
+  if (!OWN.call(options, 'sourceSpans') || options.sourceSpans === undefined)
+    return true;
+  if (typeof options.sourceSpans !== 'boolean') {
+    throw new TypeError('Expected VQF sourceSpans option to be a boolean.');
+  }
+  return options.sourceSpans;
+}
 
 function digestBytes(digest: string): Uint8Array {
   if (!/^sha256-[0-9a-f]{64}$/.test(digest))
@@ -68,13 +97,10 @@ export type VqfEnvelopeEncodeOptions = {
 function codecBody(
   codecKind: number,
   logicalPayload: Uint8Array,
-  options: VqfEnvelopeEncodeOptions = {}
+  sourceSpans: boolean
 ): { bytes: Uint8Array; statistics: VqfEnvelopeStatistics } {
   if (codecKind === VQF_OBJECT_CODEC_KIND) {
-    const encoded = encodeVqfObjectPayload(logicalPayload, {
-      sourceSpans: options.sourceSpans !== false,
-    });
-    return encoded;
+    return encodeVqfObjectPayload(logicalPayload, { sourceSpans });
   }
   if (codecKind === VQF_EVENT_CODEC_KIND)
     return encodeVqfEventPayload(logicalPayload);
@@ -97,12 +123,15 @@ function decodeBody(
 export function encodeVqfEnvelope(
   codecKind: number,
   logicalPayload: Uint8Array,
-  options: VqfEnvelopeEncodeOptions = {}
+  options?: VqfEnvelopeEncodeOptions
 ): VqfEncodedEnvelope {
   if (!(logicalPayload instanceof Uint8Array))
     throw new Error('Expected VQF logical payload bytes.');
+  const sourceSpans = resolveSourceSpans(options);
+  if (!isSupportedCodecKind(codecKind))
+    throw new Error('Unsupported VQF envelope codec kind.');
   checkBufferLimit(logicalPayload.length);
-  const encoded = codecBody(codecKind, logicalPayload, options);
+  const encoded = codecBody(codecKind, logicalPayload, sourceSpans);
   if (encoded.bytes.length > 512 * 1024 * 1024 - VQF_ENVELOPE_HEADER_SIZE)
     throw new RangeError('VQF physical envelope exceeds the segment limit.');
   const writer = new VqfByteWriter(512 * 1024 * 1024);
@@ -132,6 +161,8 @@ export function decodeVqfEnvelope(
 } {
   if (!(bytes instanceof Uint8Array))
     throw new Error('Expected VQF envelope bytes.');
+  if (!isSupportedCodecKind(expectedCodecKind))
+    throw new Error('Unsupported VQF envelope codec kind.');
   checkBufferLimit(bytes.length);
   if (bytes.length < VQF_ENVELOPE_HEADER_SIZE)
     throw new Error('Truncated VQF envelope.');
