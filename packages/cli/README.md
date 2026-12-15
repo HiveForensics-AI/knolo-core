@@ -197,6 +197,10 @@ structure have all been verified:
 knolo add acme/refund-policy@1.2.0
 ```
 
+For compressed HTTP responses, `Content-Length` counts compressed bytes.
+`knolo add` verifies the decoded pack against the manifest’s `sizeBytes` and
+SHA-256 digest.
+
 Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
