@@ -1,0 +1,17 @@
+{
+  "servers": [
+    {
+      "key": "knolo",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@knolo/mcp@0.2.5",
+        "--config",
+        "/ABSOLUTE/PATH/TO/knolo-mcp.json"
+      ],
+      "env": {
+        "KNOLO_MCP_CONFIG": "/ABSOLUTE/PATH/TO/knolo-mcp.json"
+      }
+    }
+  ]
+}
