@@ -422,6 +422,10 @@ locale. Case and Unicode spelling are preserved. Existing packs remain
 readable. A rebuild can change the byte digest if the old locale sorted
 those files differently.
 
+On Windows, path separators become `/` in document IDs. On POSIX, a
+backslash is part of the filename, so `guide\intro.md` and `guide/intro.md`
+have distinct IDs.
+
 ---
 
 ## 🧠 Agent Features
