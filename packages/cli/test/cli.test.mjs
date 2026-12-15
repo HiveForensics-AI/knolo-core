@@ -91,10 +91,11 @@ for (const phase of ['open', 'write']) {
 }
 for (const phase of ['length-mismatch', 'oversize-header', 'mkdir-failure']) {
   test(`artifact ${phase} cancels an unconsumed response`, async () => {
-    const { downloadBlobToTemp, MAX_ARTIFACT_BYTES } = await import(
-      '../bin/registry/artifacts.mjs'
+    const { downloadBlobToTemp, MAX_ARTIFACT_BYTES } =
+      await import('../bin/registry/artifacts.mjs');
+    const tempDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-artifact-preflight-')
     );
-    const tempDir = mkdtempSync(path.join(tmpdir(), 'knolo-artifact-preflight-'));
     const blocker = path.join(tempDir, 'existing-file');
     writeFileSync(blocker, 'keep');
     let cancelled = false;
@@ -137,7 +138,8 @@ for (const phase of ['length-mismatch', 'oversize-header', 'mkdir-failure']) {
 
 for (const cancellation of ['pending', 'rejecting']) {
   test(`artifact pre-stream error survives ${cancellation} cancellation`, async () => {
-    const { downloadBlobToTemp } = await import('../bin/registry/artifacts.mjs');
+    const { downloadBlobToTemp } =
+      await import('../bin/registry/artifacts.mjs');
     let cancelled = false;
     const body = new ReadableStream({
       cancel() {
@@ -153,10 +155,10 @@ for (const cancellation of ['pending', 'rejecting']) {
       expectedSize: 1,
       fetchImpl: async () =>
         new Response(body, { headers: { 'content-length': '2' } }),
-    }).catch(error => {
+    }).catch((error) => {
       failure = error;
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
     assert.equal(cancelled, true);
     assert.match(
       failure?.message ?? 'download has not rejected',
@@ -381,9 +383,12 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
 
   // Use the basename with cwd=packDir so GNU tar does not read the
   // Windows drive letter in an absolute path as a remote host.
-  const entries = runShellCommand(`tar -tzf ${shellQuote(path.basename(tarballPath))}`, {
-    cwd: packDir,
-  })
+  const entries = runShellCommand(
+    `tar -tzf ${shellQuote(path.basename(tarballPath))}`,
+    {
+      cwd: packDir,
+    }
+  )
     .stdout.trim()
     .split('\n')
     .filter(Boolean);
@@ -435,6 +440,23 @@ test('build produces default pack', () => {
   const output = runCli(['build'], cwd);
   assert.match(output, /indexed 1 files/);
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
+});
+
+test('diff reports generated V4 source IDs in both directions', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-diff-sources-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const { buildPack } = await import('../../core/dist/index.js');
+  const before = await buildPack([{ text: 'alpha' }]);
+  const after = await buildPack([{ text: 'alpha' }, { text: 'beta' }]);
+  writeFileSync(path.join(cwd, 'a.knolo'), before);
+  writeFileSync(path.join(cwd, 'b.knolo'), after);
+
+  const forward = JSON.parse(runCli(['diff', 'a.knolo', 'b.knolo'], cwd));
+  const reverse = JSON.parse(runCli(['diff', 'b.knolo', 'a.knolo'], cwd));
+  assert.deepEqual(forward.addedSources, ['block-1']);
+  assert.deepEqual(forward.removedSources, []);
+  assert.deepEqual(reverse.removedSources, ['block-1']);
+  assert.deepEqual(reverse.addedSources, []);
 });
 
 test('build skips empty source files instead of failing', () => {
@@ -698,7 +720,9 @@ test('hub info renders a private pack without its Blob URL when the owner token 
   const { runHubLogin, runHubInfo } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
   );
-  const homeDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-info-private-'));
+  const homeDir = mkdtempSync(
+    path.join(tmpdir(), 'knolo-cli-hub-info-private-')
+  );
   const env = {
     KNOLO_HUB_URL: 'https://hub.example.test',
     XDG_CONFIG_HOME: path.join(homeDir, '.config'),
@@ -1187,7 +1211,9 @@ test('hub publish --private uses a private Blob host and omits the stored URL', 
   const { runHubLogin, runHubPublish } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
   );
-  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-publish-private-'));
+  const cwd = mkdtempSync(
+    path.join(tmpdir(), 'knolo-cli-hub-publish-private-')
+  );
   const homeDir = mkdtempSync(
     path.join(tmpdir(), 'knolo-cli-hub-publish-private-home-')
   );
@@ -1274,9 +1300,7 @@ test('hub publish --private uses a private Blob host and omits the stored URL', 
           });
           return jsonResponse({ id: 'draft-private' }, 200);
         }
-        if (
-          call.url.endsWith('/api/v1/publish/drafts/draft-private/release')
-        ) {
+        if (call.url.endsWith('/api/v1/publish/drafts/draft-private/release')) {
           return jsonResponse({ released: true }, 200);
         }
         throw new Error(`Unexpected Hub request: ${call.url}`);
@@ -1813,43 +1837,42 @@ test('hub add downloads a private pack through a signed URL and omits that URL',
   const printed = [];
   await runHubLogin(['--token', token], { env, homeDir, print: () => {} });
   const result = await runHubAdd(['acme/refund-policy@1.2.0'], {
-      env,
-      core,
-      cwd,
-      homeDir,
-      fetchImpl: async (url, init = {}) => {
-        const call = { url: String(url), init };
-        calls.push(call);
-        if (call.url.endsWith('/download')) {
-          assert.equal(init.headers.Authorization, `Bearer ${token}`);
-          return jsonResponse(
-            {
-              url: signedUrl,
-              expiresAt: '2026-11-15T00:05:00.000Z',
-            },
-            200
-          );
-        }
-        if (call.url === signedUrl) {
-          assert.equal(init.headers?.Authorization, undefined);
-          return {
-            ok: true,
-            status: 200,
-            url: signedUrl,
-            headers: new Headers({ 'content-length': String(bytes.length) }),
-            arrayBuffer: async () =>
-              bytes.buffer.slice(
-                bytes.byteOffset,
-                bytes.byteOffset + bytes.byteLength
-              ),
-          };
-        }
+    env,
+    core,
+    cwd,
+    homeDir,
+    fetchImpl: async (url, init = {}) => {
+      const call = { url: String(url), init };
+      calls.push(call);
+      if (call.url.endsWith('/download')) {
         assert.equal(init.headers.Authorization, `Bearer ${token}`);
-        return jsonResponse(manifest, 200);
-      },
-      print: (value) => printed.push(value),
-    }
-  );
+        return jsonResponse(
+          {
+            url: signedUrl,
+            expiresAt: '2026-11-15T00:05:00.000Z',
+          },
+          200
+        );
+      }
+      if (call.url === signedUrl) {
+        assert.equal(init.headers?.Authorization, undefined);
+        return {
+          ok: true,
+          status: 200,
+          url: signedUrl,
+          headers: new Headers({ 'content-length': String(bytes.length) }),
+          arrayBuffer: async () =>
+            bytes.buffer.slice(
+              bytes.byteOffset,
+              bytes.byteOffset + bytes.byteLength
+            ),
+        };
+      }
+      assert.equal(init.headers.Authorization, `Bearer ${token}`);
+      return jsonResponse(manifest, 200);
+    },
+    print: (value) => printed.push(value),
+  });
   const lockfile = JSON.parse(
     readFileSync(path.join(cwd, 'knolo.lock.json'), 'utf8')
   );
@@ -1872,36 +1895,41 @@ test('hub add refuses a private pack before download when no token is stored', a
   const { runHubAdd } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
   );
-  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-add-private-anon-'));
+  const cwd = mkdtempSync(
+    path.join(tmpdir(), 'knolo-cli-hub-add-private-anon-')
+  );
   const homeDir = mkdtempSync(
     path.join(tmpdir(), 'knolo-cli-hub-add-private-anon-home-')
   );
   const calls = [];
   await assert.rejects(
     () =>
-      runHubAdd(['acme/refund-policy@1.2.0', '--registry', 'https://hub.example.test'], {
-        cwd,
-        homeDir,
-        core: {},
-        fetchImpl: async (url, init = {}) => {
-          calls.push({ url: String(url), init });
-          return jsonResponse(
-            {
-              name: 'acme/refund-policy',
-              version: '1.2.0',
-              sha256: 'a'.repeat(64),
-              url: '',
-              license: 'Apache-2.0',
-              sizeBytes: 1,
-              yanked: false,
-              format: 'V4',
-              visibility: 'private',
-            },
-            200
-          );
-        },
-        print: () => {},
-      }),
+      runHubAdd(
+        ['acme/refund-policy@1.2.0', '--registry', 'https://hub.example.test'],
+        {
+          cwd,
+          homeDir,
+          core: {},
+          fetchImpl: async (url, init = {}) => {
+            calls.push({ url: String(url), init });
+            return jsonResponse(
+              {
+                name: 'acme/refund-policy',
+                version: '1.2.0',
+                sha256: 'a'.repeat(64),
+                url: '',
+                license: 'Apache-2.0',
+                sizeBytes: 1,
+                yanked: false,
+                format: 'V4',
+                visibility: 'private',
+              },
+              200
+            );
+          },
+          print: () => {},
+        }
+      ),
     /Private packs require a Hub token/
   );
   assert.equal(calls.length, 1);
@@ -2970,36 +2998,47 @@ test('icp build-pack produces a pack from a docs directory', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
-test('icp upload shells out through dfx with an argument file', { skip: dfxShimSkip }, () => {
-  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-upload-'));
-  const packPath = path.join(cwd, 'knowledge.knolo');
-  writeFileSync(packPath, Buffer.from([1, 2, 3, 255]));
-  const harness = createFakeDfxHarness('knolo-cli-fake-dfx-upload-');
+test(
+  'icp upload shells out through dfx with an argument file',
+  { skip: dfxShimSkip },
+  () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-upload-'));
+    const packPath = path.join(cwd, 'knowledge.knolo');
+    writeFileSync(packPath, Buffer.from([1, 2, 3, 255]));
+    const harness = createFakeDfxHarness('knolo-cli-fake-dfx-upload-');
 
-  const output = runCli(
-    [
-      'icp',
-      'upload',
-      './knowledge.knolo',
-      '--canister',
-      'knolo_knowledge',
-      '--label',
-      'sample-pack',
-    ],
-    cwd,
-    harness.env
-  );
+    const output = runCli(
+      [
+        'icp',
+        'upload',
+        './knowledge.knolo',
+        '--canister',
+        'knolo_knowledge',
+        '--label',
+        'sample-pack',
+      ],
+      cwd,
+      harness.env
+    );
 
-  const args = readFileSync(harness.argsFile, 'utf8');
-  const didArgs = readFileSync(harness.didFile, 'utf8');
-  assert.match(output, /\{"ok":true\}/);
-  assert.match(args, /canister\ncall\nknolo_knowledge\nset_pack/);
-  assert.match(didArgs, /\(vec \{ 1; 2; 3; 255 \}, "sample-pack"\)/);
-});
+    const args = readFileSync(harness.argsFile, 'utf8');
+    const didArgs = readFileSync(harness.didFile, 'utf8');
+    assert.match(output, /\{"ok":true\}/);
+    assert.match(args, /canister\ncall\nknolo_knowledge\nset_pack/);
+    assert.match(didArgs, /\(vec \{ 1; 2; 3; 255 \}, "sample-pack"\)/);
+  }
+);
 
 test('icp query rejects invalid --k before invoking dfx', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-k-invalid-'));
-  const args = ['icp', 'query', 'alpha', '--canister', 'knolo_knowledge', '--k'];
+  const args = [
+    'icp',
+    'query',
+    'alpha',
+    '--canister',
+    'knolo_knowledge',
+    '--k',
+  ];
   const env = { DFX_BIN: path.join(cwd, 'unexpected-dfx') };
   try {
     assert.throws(() => runCli(args, cwd, env), /Missing value for --k/);
@@ -3044,22 +3083,34 @@ test(
   }
 );
 
-test('icp query shells out through dfx query with top-k', { skip: dfxShimSkip }, () => {
-  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-query-'));
-  const harness = createFakeDfxHarness('knolo-cli-fake-dfx-query-');
+test(
+  'icp query shells out through dfx query with top-k',
+  { skip: dfxShimSkip },
+  () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-query-'));
+    const harness = createFakeDfxHarness('knolo-cli-fake-dfx-query-');
 
-  const output = runCli(
-    ['icp', 'query', 'alpha beta', '--canister', 'knolo_knowledge', '--k', '7'],
-    cwd,
-    harness.env
-  );
+    const output = runCli(
+      [
+        'icp',
+        'query',
+        'alpha beta',
+        '--canister',
+        'knolo_knowledge',
+        '--k',
+        '7',
+      ],
+      cwd,
+      harness.env
+    );
 
-  const args = readFileSync(harness.argsFile, 'utf8');
-  const didArgs = readFileSync(harness.didFile, 'utf8');
-  assert.match(output, /\{"ok":true\}/);
-  assert.match(args, /canister\ncall\nknolo_knowledge\nsearch\n--query/);
-  assert.match(didArgs, /\("alpha beta", 7 : nat32\)/);
-});
+    const args = readFileSync(harness.argsFile, 'utf8');
+    const didArgs = readFileSync(harness.didFile, 'utf8');
+    assert.match(output, /\{"ok":true\}/);
+    assert.match(args, /canister\ncall\nknolo_knowledge\nsearch\n--query/);
+    assert.match(didArgs, /\("alpha beta", 7 : nat32\)/);
+  }
+);
 
 test('icp health and info call query methods', { skip: dfxShimSkip }, () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-health-'));
@@ -3283,14 +3334,18 @@ test('knolo v5 rejects missing flag values instead of swallowing the next flag',
   writeFileSync(path.join(cwd, 'input.v5'), image.bytes);
 
   assert.throws(
-    () => runCli(['v5', 'compress', './input.v5', '--out', '--attach-index'], cwd),
+    () =>
+      runCli(['v5', 'compress', './input.v5', '--out', '--attach-index'], cwd),
     /Missing value for --out/
   );
   assert.equal(existsSync(path.join(cwd, '--attach-index')), false);
 
   assert.throws(
     () =>
-      runCli(['v5', 'compress', './input.v5', '--out', './out.v5', '--mode'], cwd),
+      runCli(
+        ['v5', 'compress', './input.v5', '--out', './out.v5', '--mode'],
+        cwd
+      ),
     /Missing value for --mode/
   );
   assert.equal(existsSync(path.join(cwd, 'out.v5')), false);
