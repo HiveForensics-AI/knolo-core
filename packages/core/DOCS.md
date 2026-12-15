@@ -181,6 +181,10 @@ const hits: Hit[] = query(pack, '“react native bridge” throttling', {
 });
 ```
 
+`source` matches document IDs exactly, including case, accents and punctuation.
+For example, `guide/api.md` and `guide.api.md` select different documents.
+Retrieval plans keep the selected IDs sorted and deduplicated.
+
 ### Semantic helper ergonomics
 
 ```ts

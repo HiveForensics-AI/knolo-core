@@ -268,7 +268,7 @@ export function applyHardConstraints(
       }
     }
     if (sourceFilter.size > 0) {
-      const source = typeof pack.docIds?.[bid] === "string" ? normalize(pack.docIds[bid] as string) : "";
+      const source = pack.docIds?.[bid];
       if (!source || !sourceFilter.has(source)) {
         candidates.delete(bid);
         continue;
@@ -805,7 +805,7 @@ function normalizeNamespaceFilter(input?: string | string[]): Set<string> {
 function normalizeSourceFilter(input?: string | string[]): Set<string> {
   if (input === undefined) return new Set();
   const values = Array.isArray(input) ? input : [input];
-  return new Set(values.map((v) => normalize(v)).filter(Boolean));
+  return new Set(values.filter(Boolean));
 }
 
 function validateStringOrStringArrayOption(name: string, value?: string | string[]): void {
