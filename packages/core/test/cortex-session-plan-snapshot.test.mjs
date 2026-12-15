@@ -197,3 +197,49 @@ test('createCortexSession normalizes -0 and keeps __proto__ as an own property i
   assert.equal(snapped.polluted, undefined);
   assert.equal(protoSession.planDigest, digest(snapped));
 });
+
+test('createCortexSession enforces maximum plan nesting depth matching kar.ts', async () => {
+  const pack = await buildPack([
+    { id: 'doc-1', text: 'Valve inspection passed.' },
+  ]);
+
+  let atLimit = 1;
+  for (let i = 0; i < 128; i += 1) {
+    atLimit = { nested: atLimit };
+  }
+  const okSession = await createCortexSession({ image: pack, plan: atLimit });
+  assert.equal(okSession.planDigest, planDigestOf(atLimit));
+
+  const tooDeep = { nested: atLimit };
+  await assert.rejects(
+    () => createCortexSession({ image: pack, plan: tooDeep }),
+    (error) =>
+      isPlanUnbound(error) && /maximum nesting depth/i.test(error.message)
+  );
+});
+
+test('createCortexSession ignores inherited plan property and reads own plan getter once', async () => {
+  const pack = await buildPack([
+    { id: 'doc-1', text: 'Valve inspection passed.' },
+  ]);
+
+  const inheritedInput = Object.create({ plan: { version: 1 } });
+  inheritedInput.image = pack;
+  const inheritedSession = await createCortexSession(inheritedInput);
+  assert.equal(inheritedSession.plan, undefined);
+  assert.equal(inheritedSession.planDigest, undefined);
+
+  let planReads = 0;
+  const getterInput = { image: pack };
+  Object.defineProperty(getterInput, 'plan', {
+    enumerable: true,
+    get() {
+      planReads += 1;
+      return { version: planReads };
+    },
+  });
+  const getterSession = await createCortexSession(getterInput);
+  assert.equal(planReads, 1);
+  assert.equal(getterSession.plan.version, 1);
+  assert.equal(getterSession.planDigest, planDigestOf({ version: 1 }));
+});
