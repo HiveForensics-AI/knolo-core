@@ -248,6 +248,7 @@ async function collectFiles(
           body: slice.text,
         }),
       });
+      if (/^\s/u.test(slice.text)) digest.update('slice-indentation-v1\0');
     }
     if (scope === 'skills') {
       chunks.push(
@@ -343,6 +344,7 @@ async function bundledSkillChunks(
           body: slice.text,
         }),
       });
+      if (/^\s/u.test(slice.text)) digest.update('slice-indentation-v1\0');
     }
   }
   return chunks;

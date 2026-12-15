@@ -20,8 +20,14 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
     const end = breaks[index + 1] ?? lines.length;
     for (let window = start; window < end; window += WINDOW_LINES) {
       const windowEnd = Math.min(window + WINDOW_LINES, end);
-      const body = lines.slice(window, windowEnd).join('\n').trim();
-      if (!body) continue;
+      let first = window;
+      while (first < windowEnd && !lines[first]?.trim()) first += 1;
+      if (first === windowEnd) continue;
+      const body = lines
+        .slice(first, windowEnd)
+        .join('\n')
+        .replace(/^\uFEFF/u, '')
+        .trimEnd();
       slices.push({
         startLine: window + 1,
         endLine: windowEnd,
