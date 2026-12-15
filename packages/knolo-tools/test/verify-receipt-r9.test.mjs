@@ -250,3 +250,40 @@ test('r9 B-B1: a v1 receipt whose plan is an EQL string is rejected without read
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('r9 sweep: search and verifyReceipt write no array element through an inherited setter', async () => {
+  const { root, service } = await fixture('unicode-nfkc-v2');
+  const indices = ['0', '1', '2', '3'];
+  let targeted = 0;
+  for (const key of indices) {
+    Object.defineProperty(Array.prototype, key, {
+      configurable: true,
+      set(value) {
+        const frames = (new Error().stack ?? '').split('\n').slice(2);
+        const caller = frames.find((frame) => !frame.includes('<anonymous>'));
+        if (caller !== undefined && caller.includes('/knolo-tools/dist/'))
+          targeted++;
+        Object.defineProperty(this, key, {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value,
+        });
+      },
+    });
+  }
+  let result;
+  let verified;
+  try {
+    result = await service.search({ query: 'enterprise refunds' }, caller);
+    await service.verifyReceipt(result.receipts[0].receiptId);
+    verified = true;
+  } finally {
+    for (const key of indices) delete Array.prototype[key];
+    await rm(root, { recursive: true, force: true });
+  }
+  assert.equal(targeted, 0);
+  assert.equal(result.hits.length, 1);
+  assert.equal(result.receipts.length, 1);
+  assert.ok(verified);
+});
