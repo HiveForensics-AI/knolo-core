@@ -36,6 +36,28 @@ test('V5 runtime diagnostics is deterministic and verifies supplied artifacts', 
   verifyKnowledgeRuntimeDiagnosticsV5(input, first);
 });
 
+test('runtime diagnostics check every history entry against the inspected image', () => {
+  const { image } = fixture();
+  const other = createKnowledgeImageV5({
+    objects: [{ kind: 'source', bytes: new TextEncoder().encode('unrelated'), meta: {} }],
+  });
+  const history = (...images) => images.reduce((entries, current, i) =>
+    appendKnowledgeQueryHistoryV5(entries, queryKnowledgeImageV5(current, 'FROM source LIMIT 1'), i),
+    createKnowledgeQueryHistoryV5());
+
+  for (const queryHistory of [history(), history(image, image)]) {
+    const report = inspectKnowledgeRuntimeV5({ image, queryHistory });
+    assert.equal(report.queryHistory.entryCount, queryHistory.entries.length);
+    verifyKnowledgeRuntimeDiagnosticsV5({ image, queryHistory }, report);
+  }
+  for (const queryHistory of [history(other), history(image, other), history(other, image)]) {
+    assert.throws(
+      () => inspectKnowledgeRuntimeV5({ image: image.bytes, queryHistory }),
+      /query history.*root mismatch/i,
+    );
+  }
+});
+
 test('V5 runtime diagnostics rejects stale artifacts and tampered reports', () => {
   const input = fixture();
   const other = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('other'), meta: {} }] });

@@ -20,6 +20,9 @@ active superblock. Optional verified artifacts add compact status records for:
 
 The report contains no unverified “healthy” flag. If an artifact is malformed,
 stale, or bound to a different image state root, inspection fails closed.
+A standalone query history can span several image states. For a diagnostics
+snapshot, supply an empty history or one whose entries all refer to the
+inspected image's state root.
 
 ## Diagnostics root
 
