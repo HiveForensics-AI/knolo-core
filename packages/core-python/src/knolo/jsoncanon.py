@@ -12,6 +12,7 @@ from typing import Iterable
 _I64_MIN = -9223372036854775808
 _I64_MAX = 9223372036854775807
 _MAX_SAFE = 9007199254740991
+_MAX_DEPTH = 128
 
 
 class JsonError(ValueError):
@@ -146,6 +147,7 @@ class _Parser:
     def __init__(self, text: str) -> None:
         self.text = text
         self.index = 0
+        self.depth = 0
 
     def skip(self) -> None:
         while self.index < len(self.text) and self.text[self.index] in " \n\r\t":
@@ -179,42 +181,56 @@ class _Parser:
         raise JsonError(f"invalid JSON literal {text}")
 
     def array(self) -> Json:
-        self.index += 1
-        items: list[Json] = []
-        self.skip()
-        if self.eat("]"):
-            return Json.array(items)
-        while True:
-            items.append(self.value())
+        if self.depth >= _MAX_DEPTH:
+            raise JsonError("JSON nesting depth exceeded")
+        self.depth += 1
+        try:
+            self.index += 1
+            items: list[Json] = []
             self.skip()
             if self.eat("]"):
                 return Json.array(items)
-            if not self.eat(","):
-                raise JsonError("invalid JSON array")
+            while True:
+                items.append(self.value())
+                self.skip()
+                if self.eat("]"):
+                    return Json.array(items)
+                if not self.eat(","):
+                    raise JsonError("invalid JSON array")
+        finally:
+            self.depth -= 1
 
     def object(self) -> Json:
-        self.index += 1
-        pairs: list[tuple[str, Json]] = []
-        self.skip()
-        if self.eat("}"):
-            return Json.object(pairs)
-        while True:
-            self.skip()
-            if not self.eat('"'):
-                raise JsonError("JSON object key must be a string")
-            key = self.string_body()
-            self.skip()
-            if not self.eat(":"):
-                raise JsonError("JSON object missing colon")
-            value = self.value()
-            if any(name == key for name, _ in pairs):
-                raise JsonError("duplicate JSON key")
-            pairs.append((key, value))
+        if self.depth >= _MAX_DEPTH:
+            raise JsonError("JSON nesting depth exceeded")
+        self.depth += 1
+        try:
+            self.index += 1
+            pairs: list[tuple[str, Json]] = []
+            seen: set[str] = set()
             self.skip()
             if self.eat("}"):
                 return Json.object(pairs)
-            if not self.eat(","):
-                raise JsonError("invalid JSON object")
+            while True:
+                self.skip()
+                if not self.eat('"'):
+                    raise JsonError("JSON object key must be a string")
+                key = self.string_body()
+                self.skip()
+                if not self.eat(":"):
+                    raise JsonError("JSON object missing colon")
+                value = self.value()
+                if key in seen:
+                    raise JsonError("duplicate JSON key")
+                seen.add(key)
+                pairs.append((key, value))
+                self.skip()
+                if self.eat("}"):
+                    return Json.object(pairs)
+                if not self.eat(","):
+                    raise JsonError("invalid JSON object")
+        finally:
+            self.depth -= 1
 
     def number(self) -> Json:
         start = self.index
@@ -296,8 +312,11 @@ class _Parser:
                     out.append(self.unicode_escape())
                     continue
                 raise JsonError("invalid JSON string escape")
-            if ord(char) < 0x20:
+            code = ord(char)
+            if code < 0x20:
                 raise JsonError("raw control character in JSON string")
+            if 0xD800 <= code <= 0xDFFF:
+                raise JsonError("lone JSON surrogate")
             out.append(char)
             self.index += 1
 
@@ -413,6 +432,8 @@ def _write_string(value: str, out: list[str]) -> None:
             out.append("\\t")
         elif ord(char) < 0x20:
             out.append(f"\\u{ord(char):04x}")
+        elif 0xD800 <= ord(char) <= 0xDFFF:
+            raise JsonError("lone JSON surrogate")
         else:
             out.append(char)
     out.append('"')
