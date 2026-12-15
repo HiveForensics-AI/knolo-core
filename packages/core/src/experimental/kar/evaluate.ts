@@ -41,11 +41,37 @@ function ownField<T = unknown>(record: Record<string, unknown>, key: string): T 
 }
 
 function safeDigest(value: unknown): string {
+  if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
+    return digest({ unserializable: true, type: typeof value });
+  }
   try {
     return digest(value);
   } catch {
     return digest({ unserializable: true, type: typeof value });
   }
+}
+
+function isPreparedImage(value: unknown): value is PreparedImage {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return typeof rec.knowledgeRoot === 'string' && rec.texts instanceof Map;
+}
+
+function isGraph(value: unknown): value is Graph {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.knowledgeRoot === 'string' &&
+    Array.isArray(rec.nodes) &&
+    Array.isArray(rec.relations) &&
+    Array.isArray(rec.bindings)
+  );
+}
+
+function isKarIndexes(value: unknown): value is KarIndexes {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return rec.nodeById instanceof Map && rec.relationsByFrom instanceof Map;
 }
 
 export function evaluateBound(input: BoundInputs): KarResult {
@@ -57,11 +83,18 @@ export function evaluateBound(input: BoundInputs): KarResult {
   const planInput = ownField(record, 'planInput');
   const imageInput = ownField(record, 'imageInput');
   const graphInput = ownField(record, 'graphInput');
-  const preparedImage = ownField<PreparedImage | null>(record, 'prepared') ?? null;
-  const graph = ownField<Graph | null>(record, 'graph') ?? null;
-  const indexes = ownField<KarIndexes | null>(record, 'indexes') ?? null;
-  const providedKnowledgeRoot = ownField<string>(record, 'knowledgeRoot');
-  const providedSemanticRoot = ownField<string>(record, 'semanticRoot');
+  const rawPrepared = ownField(record, 'prepared');
+  const preparedImage = isPreparedImage(rawPrepared) ? rawPrepared : null;
+  const rawGraph = ownField(record, 'graph');
+  const graph = isGraph(rawGraph) ? rawGraph : null;
+  const rawIndexes = ownField(record, 'indexes');
+  const indexes = isKarIndexes(rawIndexes) ? rawIndexes : null;
+  const rawKnowledgeRoot = ownField(record, 'knowledgeRoot');
+  const providedKnowledgeRoot =
+    typeof rawKnowledgeRoot === 'string' && rawKnowledgeRoot.length > 0 ? rawKnowledgeRoot : undefined;
+  const rawSemanticRoot = ownField(record, 'semanticRoot');
+  const providedSemanticRoot =
+    typeof rawSemanticRoot === 'string' && rawSemanticRoot.length > 0 ? rawSemanticRoot : undefined;
 
   const queryRoot = digest(typeof query === 'string' ? query : null);
   const planRoot = safeDigest(planInput ?? null);

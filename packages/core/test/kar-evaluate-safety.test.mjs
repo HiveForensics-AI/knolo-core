@@ -91,4 +91,38 @@ test('evaluateKarProjection fails closed with PLAN_INVALID or GRAPH_INVALID on n
 
   const resNullBound = evaluateBound(null);
   assert.equal(resNullBound.status, 'PLAN_INVALID');
+
+  // Non-string or empty knowledgeRoot/semanticRoot must not forge certificate roots
+  const resForgedRoots = evaluateBound({
+    prepared: null,
+    graph: null,
+    indexes: null,
+    imageInput: validImage,
+    graphInput: null,
+    query: 'alpha',
+    planInput: validPlan,
+    knowledgeRoot: 123,
+    semanticRoot: '',
+  });
+  assert.equal(resForgedRoots.status, 'GRAPH_INVALID');
+  assert.match(resForgedRoots.roots.knowledgeRoot, /^sha256-[0-9a-f]{64}$/);
+  assert.match(resForgedRoots.roots.semanticRoot, /^sha256-[0-9a-f]{64}$/);
+
+  // Non-object prepared/graph/indexes must fail closed with GRAPH_INVALID instead of crashing
+  const resMalformedBound = evaluateBound({
+    prepared: 123,
+    graph: 456,
+    indexes: 789,
+    imageInput: validImage,
+    graphInput: null,
+    query: 'alpha',
+    planInput: validPlan,
+  });
+  assert.equal(resMalformedBound.status, 'GRAPH_INVALID');
+  assert.match(resMalformedBound.roots.knowledgeRoot, /^sha256-[0-9a-f]{64}$/);
+  assert.match(resMalformedBound.roots.semanticRoot, /^sha256-[0-9a-f]{64}$/);
+
+  // Function/symbol plan inputs must fail closed with PLAN_INVALID instead of hashing empty bytes
+  const resFnPlan = evaluateKarProjection(validImage, null, 'alpha', () => {});
+  assert.equal(resFnPlan.status, 'PLAN_INVALID');
 });
