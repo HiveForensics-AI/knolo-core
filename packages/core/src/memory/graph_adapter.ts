@@ -82,9 +82,14 @@ function upsertEdge(
 function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
   return [...memoryLinks].sort((a, b) =>
     a.ts - b.ts ||
-    a.actor.localeCompare(b.actor) ||
-    a.relation.localeCompare(b.relation) ||
-    a.to.localeCompare(b.to) ||
-    a.id.localeCompare(b.id)
+    compareText(a.actor, b.actor) ||
+    compareText(a.relation, b.relation) ||
+    compareText(a.to, b.to) ||
+    compareText(a.id, b.id)
   );
+}
+
+// The first link supplies provenance for duplicate nodes and edges on every host.
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
