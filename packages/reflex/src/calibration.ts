@@ -71,11 +71,9 @@ export function calibrateReflexCapabilityV1(
   validateConfig(config);
   if (!Array.isArray(observations) || observations.length === 0)
     throw new Error('Reflex calibration observations are required.');
-  const sorted = observations
-    .slice()
-    .sort((left, right) => compareBytes(left.id, right.id));
+  const candidateSet = new Set(config.candidateAtomIds);
   const ids = new Set<string>();
-  for (const observation of sorted) {
+  for (const observation of observations) {
     validateObservation(observation);
     if (ids.has(observation.id))
       throw new Error(`Duplicate calibration observation: ${observation.id}`);
@@ -92,12 +90,14 @@ export function calibrateReflexCapabilityV1(
       throw new Error(
         `Calibration requires calibration observations: ${observation.id}`
       );
-    const candidateSet = new Set(config.candidateAtomIds);
     if (observation.atomIds.some((atomId) => !candidateSet.has(atomId)))
       throw new Error(
         `Calibration observation has an unknown atom: ${observation.id}`
       );
   }
+  const sorted = observations
+    .slice()
+    .sort((left, right) => compareBytes(left.id, right.id));
   if (new Set(sorted.map((observation) => observation.success)).size < 2)
     throw new Error(
       'Calibration requires both successful and failed observations.'
@@ -164,33 +164,58 @@ export function calibrateReflexCapabilityV1(
   };
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
 function validateConfig(config: ReflexCalibrationConfigV1): void {
-  for (const field of ['modelId', 'modelRevision', 'family']) {
+  if (!isPlainRecord(config))
+    throw new Error('Calibration config must be an object.');
+  for (const field of ['modelId', 'modelRevision', 'family'] as const) {
     if (
-      typeof config[field as keyof ReflexCalibrationConfigV1] !== 'string' ||
-      !(config[field as keyof ReflexCalibrationConfigV1] as string).trim()
+      !Object.prototype.hasOwnProperty.call(config, field) ||
+      typeof config[field] !== 'string' ||
+      !config[field].trim()
     )
       throw new Error(`Calibration ${field} is required.`);
   }
   if (
     !Array.isArray(config.candidateAtomIds) ||
-    !config.candidateAtomIds.length
+    !config.candidateAtomIds.length ||
+    config.candidateAtomIds.some(
+      (atomId) => typeof atomId !== 'string' || !atomId.trim()
+    )
   )
     throw new Error('Calibration candidateAtomIds are required.');
   if (new Set(config.candidateAtomIds).size !== config.candidateAtomIds.length)
     throw new Error('Calibration candidateAtomIds must be unique.');
-  if (!DIGEST_PATTERN.test(config.datasetSplitDigest))
+  if (
+    typeof config.datasetSplitDigest !== 'string' ||
+    !DIGEST_PATTERN.test(config.datasetSplitDigest)
+  )
     throw new Error('Calibration datasetSplitDigest must be a digest.');
   if (config.candidateAtomIds.length > 20)
     throw new Error('Calibration candidateAtomIds are capped at 20.');
+  if (
+    config.interactionAtomPairs !== undefined &&
+    (!Array.isArray(config.interactionAtomPairs) ||
+      config.interactionAtomPairs.some(
+        (pair) =>
+          !Array.isArray(pair) ||
+          pair.length !== 2 ||
+          typeof pair[0] !== 'string' ||
+          typeof pair[1] !== 'string'
+      ))
+  )
+    throw new Error('Calibration interactionAtomPairs must be atom ID pairs.');
   if (config.l2 !== undefined && (!Number.isFinite(config.l2) || config.l2 < 0))
     throw new Error('Calibration l2 must be non-negative and finite.');
   for (const [name, value] of [
     ['maxIterations', config.maxIterations],
     ['minObservations', config.minObservations],
   ] as const) {
-    if (value !== undefined && (!Number.isInteger(value) || value <= 0))
-      throw new Error(`Calibration ${name} must be a positive integer.`);
+    if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0))
+      throw new Error(`Calibration ${name} must be a positive safe integer.`);
   }
   if (
     config.convergenceTolerance !== undefined &&
@@ -202,17 +227,22 @@ function validateConfig(config: ReflexCalibrationConfigV1): void {
 
 function validateObservation(observation: ReflexAblationObservationV1): void {
   if (
-    !observation ||
+    !isPlainRecord(observation) ||
+    !Object.prototype.hasOwnProperty.call(observation, 'schema') ||
     observation.schema !== 'knolo.reflex.ablation-observation/v1'
   )
     throw new Error('Invalid Reflex ablation observation schema.');
-  for (const field of ['id', 'modelId', 'modelRevision', 'family', 'queryId']) {
+  for (const field of [
+    'id',
+    'modelId',
+    'modelRevision',
+    'family',
+    'queryId',
+  ] as const) {
     if (
-      typeof observation[field as keyof ReflexAblationObservationV1] !==
-        'string' ||
-      !(
-        observation[field as keyof ReflexAblationObservationV1] as string
-      ).trim()
+      !Object.prototype.hasOwnProperty.call(observation, field) ||
+      typeof observation[field] !== 'string' ||
+      !observation[field].trim()
     )
       throw new Error(`Ablation observation ${field} is required.`);
   }
@@ -221,13 +251,20 @@ function validateObservation(observation: ReflexAblationObservationV1): void {
   if (
     !Array.isArray(observation.atomIds) ||
     new Set(observation.atomIds).size !== observation.atomIds.length ||
-    observation.atomIds.some((atomId) => typeof atomId !== 'string')
+    observation.atomIds.some(
+      (atomId) => typeof atomId !== 'string' || !atomId.trim()
+    )
   )
     throw new Error(`Invalid ablation atom IDs: ${observation.id}`);
   if (typeof observation.success !== 'boolean')
     throw new Error(
       `Ablation observation success is required: ${observation.id}`
     );
+  for (const field of ['policyViolation', 'schemaValid'] as const) {
+    const flag = observation[field];
+    if (flag !== undefined && typeof flag !== 'boolean')
+      throw new Error(`Invalid ablation flag ${field}: ${observation.id}`);
+  }
   for (const field of [
     'inputTokens',
     'outputTokens',
