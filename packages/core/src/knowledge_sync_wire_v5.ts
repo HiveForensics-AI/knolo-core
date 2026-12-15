@@ -149,14 +149,43 @@ function asSummary(value: CborValue | undefined): KnowledgeSyncSummaryV1 {
   return summary;
 }
 
+const STRICT_DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
+
+function assertStrictDigest(value: unknown): Digest {
+  if (typeof value !== 'string' || !STRICT_DIGEST_RE.test(value)) {
+    throw new Error(`Invalid digest: ${String(value)}`);
+  }
+  digestBytes(value);
+  return value;
+}
+
+function validateSummaryDigests(summary: KnowledgeSyncSummaryV1): void {
+  assertStrictDigest(summary.stateRoot);
+  assertStrictDigest(summary.commitDigest);
+  assertStrictDigest(summary.objectRoot);
+  assertStrictDigest(summary.eventRoot);
+  assertStrictDigest(summary.summaryRoot);
+  if (summary.keyringRoot !== undefined) assertStrictDigest(summary.keyringRoot);
+  for (const parent of summary.parents) assertStrictDigest(parent);
+}
+
 function validateSignedRequest(request: KnowledgeSyncRequestV1): void {
   syncRequestPayloadV1(request);
-  digestBytes(request.requestId);
+  assertStrictDigest(request.requestId);
+  if (request.keyringRoot !== undefined) assertStrictDigest(request.keyringRoot);
+  for (const id of request.wantObjectIds) assertStrictDigest(id);
+  for (const id of request.wantEventIds) assertStrictDigest(id);
+  validateSummaryDigests(request.summary);
   if (!(request.signature instanceof Uint8Array) || request.signature.length === 0) throw new Error('V5 sync request wire message must be signed.');
 }
 
 function validateSignedResponse(response: KnowledgeSyncResponseV1): void {
   syncResponsePayloadV1(response);
+  assertStrictDigest(response.requestRoot);
+  if (response.keyringRoot !== undefined) assertStrictDigest(response.keyringRoot);
+  for (const id of response.objectIds) assertStrictDigest(id);
+  for (const id of response.eventIds) assertStrictDigest(id);
+  validateSummaryDigests(response.summary);
   if (!(response.signature instanceof Uint8Array) || response.signature.length === 0) throw new Error('V5 sync response wire message must be signed.');
 }
 
@@ -167,8 +196,19 @@ function boundedEncode(value: CborValue): Uint8Array {
 }
 
 function decodeBounded(input: ArrayBufferLike | Uint8Array): CborValue {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  if (bytes.length > KNOWLEDGE_SYNC_MAX_WIRE_BYTES_V1) throw new Error('V5 sync wire message exceeds the size limit.');
+  let bytes: Uint8Array;
+  if (input instanceof Uint8Array) {
+    if (input.byteLength > KNOWLEDGE_SYNC_MAX_WIRE_BYTES_V1) throw new Error('V5 sync wire message exceeds the size limit.');
+    bytes = input;
+  } else if (
+    input instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer !== 'undefined' && input instanceof SharedArrayBuffer)
+  ) {
+    if (input.byteLength > KNOWLEDGE_SYNC_MAX_WIRE_BYTES_V1) throw new Error('V5 sync wire message exceeds the size limit.');
+    bytes = new Uint8Array(input);
+  } else {
+    throw new Error('Malformed V5 sync wire bytes.');
+  }
   return decodeCanonicalCbor(bytes);
 }
 
@@ -186,7 +226,7 @@ function asLiteral<T extends string>(value: CborValue | undefined, expected: T):
 function asVersion(value: CborValue | undefined): 1 { return asSafeNumber(value) === 1 ? 1 : (() => { throw new Error('Unsupported V5 sync wire version.'); })(); }
 function asSafeNumber(value: CborValue | undefined): number { const number = typeof value === 'bigint' ? Number(value) : value; if (typeof number !== 'number' || !Number.isSafeInteger(number)) throw new Error('Malformed V5 sync wire integer.'); return number; }
 function asBytes(value: CborValue | undefined): Uint8Array { if (!(value instanceof Uint8Array)) throw new Error('Malformed V5 sync wire bytes.'); return value; }
-function asDigest(value: CborValue | undefined): Digest { const text = asText(value); digestBytes(text); return text; }
+function asDigest(value: CborValue | undefined): Digest { return assertStrictDigest(asText(value)); }
 function asDigestArray(value: CborValue | undefined): Digest[] { if (!Array.isArray(value)) throw new Error('Malformed V5 sync wire digest list.'); return value.map((item) => asDigest(item)); }
 function asRelation(value: CborValue | undefined): KnowledgeSyncRelationV1 { const relation = asText(value); if (!['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(relation)) throw new Error('Malformed V5 sync wire relation.'); return relation as KnowledgeSyncRelationV1; }
 function asOptionalText(key: string, value: CborValue | undefined): { [key: string]: string | undefined } { if (value === null) return {}; return { [key]: asText(value) }; }
