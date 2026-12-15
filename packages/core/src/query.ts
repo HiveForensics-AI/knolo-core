@@ -294,27 +294,30 @@ function lexicalTerms(text: string): string[] {
 }
 
 // Existing packs can index both lowercase forms of Σ under different IDs.
-function queryLexicon(lexicon: Pack['lexicon']) {
-  let sigmaIds: Map<string, number> | undefined;
+function queryTokenizer(lexicon: Pack['lexicon']) {
   const variants = new Map<number, number[]>();
-  function lookup(term: string): number | undefined {
-    if (!term.includes('σ')) return lexicon.get(term);
-    if (!sigmaIds) {
-      sigmaIds = new Map();
-      for (const [key, id] of lexicon) {
-        if (!key.includes('ς')) continue;
-        const folded = foldSigma(key);
-        const primary = sigmaIds.get(folded) ?? lexicon.get(folded) ?? id;
-        sigmaIds.set(folded, primary);
-        if (id === primary) continue;
-        const ids = variants.get(primary) ?? [primary];
-        ids.push(id);
-        variants.set(primary, ids);
-      }
+  function canonicalTerm(term: string): string {
+    const folded = foldSigma(term);
+    const primary = lexicon.get(folded);
+    const alternateKey = folded.endsWith('σ')
+      ? `${folded.slice(0, -1)}ς`
+      : undefined;
+    const alternate = alternateKey === undefined ? undefined : lexicon.get(alternateKey);
+    if (primary !== undefined && alternate !== undefined && primary !== alternate) {
+      variants.set(primary, [primary, alternate]);
     }
-    return sigmaIds.get(term) ?? lexicon.get(term);
+    return primary === undefined ? term : folded;
   }
-  return { lookup, variants };
+  function tokenizeQuery(text: string) {
+    const tokens = tokenize(text);
+    for (const token of tokens) token.term = canonicalTerm(token.term);
+    return tokens;
+  }
+  return {
+    tokenize: tokenizeQuery,
+    lookup: (term: string) => lexicon.get(canonicalTerm(term)),
+    variants,
+  };
 }
 
 function harvestTermPostings(
@@ -396,7 +399,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
       : q;
 
   // --- Query parsing
-  const { lookup, variants } = queryLexicon(pack.lexicon);
+  const { lookup, variants } = queryTokenizer(pack.lexicon);
   const normTokens = lexicalTerms(graphQuery);
   const quoted = parsePhrases(q).map((seq) => lexicalTerms(seq.join(' ')));
   const extraReq = (opts.requirePhrases ?? []).map(lexicalTerms).filter((arr) => arr.length > 0);

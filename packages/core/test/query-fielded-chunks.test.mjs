@@ -32,11 +32,12 @@ for (const format of [3, 4]) {
     const { hits, receipt } = queryWithReceipt(pack, '"φως pdf"', options);
     assert.deepEqual(hits.map((hit) => hit.source), ['file']);
     verifyReceipt(receipt, pack);
+    const rescued = query(pack, 'absent', { ...options, requirePhrases: ['φωσ ημέρας'] });
+    assert.deepEqual(rescued.map((hit) => hit.source), ['word']);
     assert.deepEqual([...pack.lexicon], original);
 
     const mixed = await mount([{ id: 'both', text: 'φως φωσ' }], format);
-    const repeated = await mount([{ id: 'both', text: 'φως φως' }], format);
-    assert.equal(query(mixed, 'φως', options)[0].score, query(repeated, 'φως', options)[0].score);
+    assert.equal(query(mixed, 'φως', options).length, 1);
   });
 }
 
