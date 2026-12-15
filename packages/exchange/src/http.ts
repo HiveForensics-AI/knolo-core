@@ -21,7 +21,15 @@ export async function httpsJson(
     range?: string;
   }
 ): Promise<HttpResult> {
+  if (typeof url !== 'string' || /[\u0000-\u001f\u007f]/.test(url)) {
+    throw new Error('V5 exchange URL must be a valid https URL.');
+  }
   const target = new URL(url);
+  if (target.protocol !== 'https:' || target.username || target.password) {
+    throw new Error(
+      'V5 exchange URL must use https without embedded credentials.'
+    );
+  }
   const hostname = requestHostname(target.hostname);
   const ca = options.caPath ? readFileSync(options.caPath) : undefined;
   const requestOptions: RequestOptions = {
@@ -85,6 +93,13 @@ export function readLimitedBody(
   limit = KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
   onLimit?: () => void
 ): Promise<Uint8Array> {
+  if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) {
+    return Promise.reject(
+      new Error(
+        'V5 exchange response size limit must be a positive safe integer.'
+      )
+    );
+  }
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -130,7 +145,10 @@ export function headerValue(
   headers: HttpResult['headers'],
   name: string
 ): string | undefined {
-  const value = headers[name.toLowerCase()];
+  if (!headers || typeof headers !== 'object') return undefined;
+  const key = name.toLowerCase();
+  if (!Object.prototype.hasOwnProperty.call(headers, key)) return undefined;
+  const value = headers[key];
   if (Array.isArray(value)) return value[0];
   return value;
 }
