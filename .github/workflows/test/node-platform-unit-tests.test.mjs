@@ -5,7 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const workflow = readFileSync(path.join(here, '../node-platform-unit-tests.yml'), 'utf8');
+const workflow = readFileSync(
+  path.join(here, '../node-platform-unit-tests.yml'),
+  'utf8'
+);
 
 test('covers Windows and macOS without replacing the existing Linux job', () => {
   assert.ok(workflow.includes('os: [windows-latest, macos-latest]'));
@@ -15,11 +18,13 @@ test('covers Windows and macOS without replacing the existing Linux job', () => 
   assert.match(workflow, /\n  push:/);
 });
 
-test('installs pinned dependencies and runs all four requested packages', () => {
+test('installs pinned dependencies and runs the packages and shared tools service', () => {
   assert.ok(workflow.includes('node-version: 20'));
   assert.ok(workflow.includes('run: npm ci'));
-  for (const name of ['core', 'cli', 'box', 'mcp']) {
-    assert.ok(workflow.includes('run: npm run test --workspace @knolo/' + name));
+  for (const name of ['core', 'cli', 'box', 'mcp', 'tools']) {
+    assert.ok(
+      workflow.includes('run: npm run test --workspace @knolo/' + name)
+    );
   }
 });
 
@@ -29,7 +34,11 @@ test('keeps pull request jobs read only, without secret inputs', () => {
 });
 
 test('executes workflow contract assertions on each platform', () => {
-  assert.ok(workflow.includes('node --test .github/workflows/test/node-platform-unit-tests.test.mjs'));
+  assert.ok(
+    workflow.includes(
+      'node --test .github/workflows/test/node-platform-unit-tests.test.mjs'
+    )
+  );
 });
 
 test('builds the Box fixture before CLI tests so Windows does not spawn the npm shim', () => {

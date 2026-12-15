@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   packages:
-    name: "Node packages on ${{ matrix.os }}"
+    name: 'Node packages on ${{ matrix.os }}'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -28,6 +28,8 @@ jobs:
         run: npm run test --workspace @knolo/core
       - name: Build @knolo/box CLI test fixture
         run: npm run build --workspace @knolo/box
+      - name: Test @knolo/tools
+        run: npm run test --workspace @knolo/tools
       - name: Test @knolo/cli
         run: npm run test --workspace @knolo/cli
       - name: Test @knolo/mcp
