@@ -1,5 +1,7 @@
 //! Frozen evaluation order. Roots are hashed from the canonical objects, not from indexes.
 
+use std::collections::HashSet;
+
 use crate::kar::closure::{
     close_frontiers, frontier_root, frontier_witness_root, witness_json, Witness,
 };
@@ -179,8 +181,9 @@ pub fn evaluate_bound(input: &BoundInputs<'_>) -> KarResult {
         );
     }
     if let Some(lexical) = &plan.lexical {
+        let known: HashSet<&str> = prepared.texts.iter().map(|(id, _)| id.as_str()).collect();
         for evidence_id in &lexical.evidence_ids {
-            if prepared.texts.iter().all(|(id, _)| id != evidence_id) {
+            if !known.contains(evidence_id.as_str()) {
                 return emit(
                     "GRAPH_NOT_BOUND",
                     Vec::new(),
@@ -193,11 +196,11 @@ pub fn evaluate_bound(input: &BoundInputs<'_>) -> KarResult {
             }
         }
     }
-    let node_ids = input
+    let node_ids: &[String] = input
         .indexes
-        .map(|indexes| indexes.node_ids.clone())
-        .unwrap_or_else(|| graph.nodes.clone());
-    let (commitment, rejected) = resolve_anchor(input.query, &node_ids, &plan.anchor);
+        .map(|indexes| indexes.node_ids.as_slice())
+        .unwrap_or(&graph.nodes);
+    let (commitment, rejected) = resolve_anchor(input.query, node_ids, &plan.anchor);
     if let crate::kar::model::AnchorSpec::Recompute { procedure } = &plan.anchor {
         if procedure != "member-id-v1" {
             return emit(
@@ -339,5 +342,91 @@ pub fn status_code(status: &str) -> Option<String> {
         "CLOSURE_BOUND_EXCEEDED" => Some("KAR_CLOSURE_BOUND_EXCEEDED".into()),
         "SEARCH_BOUND_EXCEEDED" => Some("KAR_SEARCH_BOUND_EXCEEDED".into()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kar::json::parse_json;
+    use crate::kar::model::prepare_image;
+    use std::time::Instant;
+
+    #[test]
+    fn evaluate_bound_checks_lexical_evidence_ids_in_linear_time() {
+        let count: usize = 20_000;
+        let texts: Vec<(String, String)> = (0..count)
+            .map(|i| (format!("ev{i:05}"), "text".to_string()))
+            .collect();
+        let prepared = prepare_image(texts);
+        let graph = Graph {
+            knowledge_root: prepared.knowledge_root.clone(),
+            producer: "test".to_string(),
+            note: None,
+            nodes: vec!["n0".to_string()],
+            relations: Vec::new(),
+            bindings: Vec::new(),
+        };
+        let mut lexical_ids: Vec<Json> = (0..count)
+            .map(|i| Json::String(format!("ev{i:05}")))
+            .collect();
+        lexical_ids.push(Json::String("missing-ev".to_string()));
+        let mut plan_input = parse_json(
+            r#"{
+              "version": 1,
+              "anchor": {"mode": "supplied", "witness": [{"nodeId": "n0"}]},
+              "frontierMap": {},
+              "depth": 1,
+              "cardinalityBound": 1,
+              "coverageMode": "requirements",
+              "requirements": {"F_S": [], "F_O": [], "F_Q": [], "F_T": [], "F_A": []},
+              "floors": {"F_S": "0", "F_O": "0", "F_Q": "0", "F_T": "0", "F_A": "0"},
+              "profile": "minimum-cover",
+              "asOf": "2026-06-01",
+              "minAuthority": null,
+              "bounds": {
+                "maxAnchorNodes": 8,
+                "maxClosureNodes": 32,
+                "maxClosureEdges": 32,
+                "maxFrontierEvidence": 25000,
+                "maxRequirementsPerFrontier": 4,
+                "maxEvidenceBindings": 8,
+                "maxCoverVisits": 100
+              },
+              "lexical": null
+            }"#,
+        )
+        .expect("plan");
+        if let Json::Object(ref mut pairs) = plan_input {
+            for (k, v) in pairs.iter_mut() {
+                if k == "lexical" {
+                    *v = Json::object(vec![
+                        ("evidenceIds", Json::Array(lexical_ids.clone())),
+                        ("frontier", Json::String("F_S".to_string())),
+                    ]);
+                }
+            }
+        }
+        let null = Json::Null;
+        let start = Instant::now();
+        let result = evaluate_bound(&BoundInputs {
+            prepared: Some(&prepared),
+            graph: Some(&graph),
+            indexes: None,
+            image_input: &null,
+            graph_input: &null,
+            query: "test",
+            plan_input: &plan_input,
+            knowledge_root: None,
+            semantic_root: None,
+        });
+        let elapsed = start.elapsed();
+
+        assert_eq!(result.status, "GRAPH_NOT_BOUND");
+        assert!(
+            elapsed.as_millis() < 3_500,
+            "evaluate_bound lexical check took {}ms for {count} items (expected linear < 3500ms)",
+            elapsed.as_millis()
+        );
     }
 }
