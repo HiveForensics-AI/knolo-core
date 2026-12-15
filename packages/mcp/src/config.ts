@@ -210,7 +210,9 @@ export function assertTextMatcherSupported(
 }
 
 export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
-  assertTextMatcherSupported(config.textMatcher);
+  // Read once: the matcher that is checked is the matcher that is returned.
+  const textMatcher = config.textMatcher;
+  assertTextMatcherSupported(textMatcher);
   return {
     ...(config.grokHome ? { grokHome: config.grokHome } : {}),
     mounts: config.mounts.map((mount) => ({
@@ -233,7 +235,7 @@ export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
     maxQueryBytes: config.maxQueryBytes,
     maxAuditRecords: config.maxAuditRecords,
     maxAuditBytes: config.maxAuditBytes,
-    ...(config.textMatcher ? { textMatcher: config.textMatcher } : {}),
+    ...(textMatcher ? { textMatcher } : {}),
   };
 }
 

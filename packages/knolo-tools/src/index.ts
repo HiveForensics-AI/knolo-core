@@ -490,11 +490,15 @@ export class KnoloOpenClawService {
     assertCurrent?: () => void
   ): Promise<KnoloSearchResult> {
     const matcher = this.#config.textMatcher;
+    // request.query is read once: the text that is validated is the text the
+    // plans are built from, even if request is a Proxy or has a getter.
+    const source: unknown = request.query;
     const query = normalizeQuery(
-      request.query,
+      source as string,
       this.#config.maxQueryBytes,
       matcher
     );
+    const written = source as string;
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
     const mounts = this.selectMounts(request.imageIds, caller);
     const hits: KnoloSearchHit[] = [];
@@ -508,7 +512,7 @@ export class KnoloOpenClawService {
         );
       }
       const started = Date.now();
-      let plan = textQueryPlan(query, limit, matcher, undefined, request.query);
+      let plan = textQueryPlan(query, limit, matcher, undefined, written);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
       // Store partial on the plan so a later verify replays the same hits.
       if (
@@ -518,10 +522,10 @@ export class KnoloOpenClawService {
       ) {
         const probe = queryKnowledgeImageV5(
           mount.image,
-          textQueryPlan(query, limit, matcher, 'any', request.query)
+          textQueryPlan(query, limit, matcher, 'any', written)
         );
         if (probe.hits.length > 0) {
-          plan = textQueryPlan(query, limit, matcher, 'partial', request.query);
+          plan = textQueryPlan(query, limit, matcher, 'partial', written);
           queryResult = queryKnowledgeImageV5(mount.image, plan);
         }
       }
@@ -771,6 +775,18 @@ export class KnoloOpenClawService {
       ) as KnoloQueryReceiptV1;
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
+    }
+    // A receipt file that holds an array or a primitive has no own fields;
+    // reading them would consult Array.prototype or another prototype.
+    if (
+      receipt === null ||
+      typeof receipt !== 'object' ||
+      arrayIsArrayV1(receipt)
+    ) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt must be a JSON object.'
+      );
     }
     const configuredMount = this.#mounts.get(receipt.imageId);
     if (!configuredMount) {
@@ -1511,6 +1527,14 @@ function normalizeQuery(
   if (typeof query !== 'string') {
     throw new KnoloPluginError('QUERY_INVALID', 'query must be a string.');
   }
+  // A lone surrogate is rejected here, as a query error, before the core
+  // rejects the plan term.
+  if (matcher === 'unicode-nfkc-v2' && hasLoneSurrogate(query)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      "query must be well-formed UTF-16 when textMatcher is 'unicode-nfkc-v2'."
+    );
+  }
   // unicode-nfkc-v2 folds with the frozen Unicode 17.0 tables in @knolo/core,
   // so the plan's terms do not depend on the host's Unicode data.
   const normalized =
@@ -1786,17 +1810,23 @@ function searchMatch(
 function receiptTextMatcher(
   receipt: KnoloQueryReceiptV1
 ): KnoloTextMatcher | null {
-  const textQuery: unknown = receipt.queryResult?.plan?.textQuery;
+  // Own data fields of records only, with intrinsics captured at load: a
+  // plan or textQuery that is an array or a primitive has no matcher.
+  const textQuery = ownRecordField(
+    ownRecordField(ownRecordField(receipt, 'queryResult'), 'plan'),
+    'textQuery'
+  );
   const hasMatcher =
-    !!textQuery &&
+    textQuery !== null &&
     typeof textQuery === 'object' &&
-    Object.prototype.hasOwnProperty.call(textQuery, 'matcher');
-  if (receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION)
+    !arrayIsArrayV1(textQuery) &&
+    hasOwnPropertyV1(textQuery, 'matcher');
+  const version = ownRecordField(receipt, 'version');
+  if (version === OPENCLAW_KNOLO_RECEIPT_VERSION)
     return hasMatcher ? null : 'legacy-v1';
   if (
-    receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION_V2 &&
-    hasMatcher &&
-    (textQuery as { matcher?: unknown }).matcher === 'unicode-nfkc-v2'
+    version === OPENCLAW_KNOLO_RECEIPT_VERSION_V2 &&
+    ownRecordField(textQuery, 'matcher') === 'unicode-nfkc-v2'
   )
     return 'unicode-nfkc-v2';
   return null;
@@ -1809,10 +1839,15 @@ function receiptQueryTextMatchesPlan(
   const query: unknown = receipt.query;
   const terms = receipt.queryResult.plan.textQuery?.terms;
   if (typeof query !== 'string' || terms === undefined) return true;
-  const texts = [query, query.replace(/\\(["\\])/g, '$1')];
+  const unescaped = query.replace(/\\(["\\])/g, '$1');
   const matches =
     matcher === 'unicode-nfkc-v2' ? queryTextHasTermV2 : queryTextHasTermLegacy;
-  return terms.every((term) => texts.some((text) => matches(text, term.text)));
+  // An indexed loop over the replayed terms: no array iterator or method.
+  for (let index = 0; index < terms.length; index++) {
+    const text = terms[index].text;
+    if (!matches(query, text) && !matches(unescaped, text)) return false;
+  }
+  return true;
 }
 
 function queryTextHasTermLegacy(text: string, term: string): boolean {
@@ -2256,6 +2291,42 @@ export type {
   KnoloVerifiedAnswerV1,
   KnoloReceiptBundleCitation,
 } from './receipt.js';
+
+// Captured when the module loads, so the receipt checks above do not depend
+// on later changes to these built-ins.
+const hasOwnPropertyV1 = Function.prototype.call.bind(
+  Object.prototype.hasOwnProperty
+) as (value: object, key: PropertyKey) => boolean;
+const reflectGetOwnPropertyDescriptorV1 = Reflect.getOwnPropertyDescriptor;
+const arrayIsArrayV1 = Array.isArray;
+
+// The value of an own data property of a record (an object that is not an
+// array), read from its descriptor; undefined for anything else.
+function ownRecordField(value: unknown, key: string): unknown {
+  if (value === null || typeof value !== 'object' || arrayIsArrayV1(value))
+    return undefined;
+  const descriptor = reflectGetOwnPropertyDescriptorV1(value, key);
+  return descriptor !== undefined && hasOwnPropertyV1(descriptor, 'value')
+    ? descriptor.value
+    : undefined;
+}
+
+// A UTF-16 code unit in D800-DFFF that is not part of a surrogate pair.
+function hasLoneSurrogate(text: string): boolean {
+  for (let index = 0; index < text.length; index++) {
+    const unit = text.charCodeAt(index);
+    if (unit < 0xd800 || unit > 0xdfff) continue;
+    if (unit <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        index++;
+        continue;
+      }
+    }
+    return true;
+  }
+  return false;
+}
 
 // JSON.parse reviver: each parsed object becomes a null-prototype copy of its
 // own properties (arrays are kept). JSON.parse only creates own data
