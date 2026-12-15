@@ -1,5 +1,5 @@
 import { digest } from './canonicalize.js';
-import type { AnchorSpec, WitnessRecord } from './types.js';
+import { KarError, type AnchorSpec, type WitnessRecord } from './types.js';
 
 export type AnchorCommitment = {
   mode: 'recompute' | 'supplied' | null;
@@ -8,11 +8,18 @@ export type AnchorCommitment = {
   nodes: string[];
 };
 
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
 export function anchorRoot(commitment: AnchorCommitment): string {
   return digest(commitment);
 }
 
 export function memberIdAnchors(query: string, nodeIds: { has(id: string): boolean }): string[] {
+  if (typeof query !== 'string') {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR query must be a string.');
+  }
   const found = new Set<string>();
   for (const token of query.split(/[^A-Za-z0-9_:-]+/)) {
     if (token.length > 0 && nodeIds.has(token)) found.add(token);
@@ -24,20 +31,56 @@ export function resolveAnchor(query: string, nodeIds: { has(id: string): boolean
   commitment: AnchorCommitment;
   rejected: boolean;
 } {
-  if (anchor.mode === 'recompute') {
-    const nodes = anchor.procedure === 'member-id-v1' ? memberIdAnchors(query, nodeIds) : [];
+  if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor must be an object.');
+  }
+  const mode = hasOwn(anchor, 'mode') ? (anchor as Record<string, unknown>).mode : undefined;
+  if (mode === 'recompute') {
+    const procedure = hasOwn(anchor, 'procedure') ? (anchor as Record<string, unknown>).procedure : undefined;
+    if (typeof procedure !== 'string') {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR recompute anchor procedure must be a string.');
+    }
+    const nodes = procedure === 'member-id-v1' ? memberIdAnchors(query, nodeIds) : [];
     return {
-      commitment: { mode: 'recompute', procedure: anchor.procedure, witness: null, nodes },
+      commitment: { mode: 'recompute', procedure, witness: null, nodes },
       rejected: false,
     };
   }
-  const witness = anchor.witness.map((record) => {
-    const copy: WitnessRecord = { nodeId: record.nodeId };
-    if (record.queryTerm !== undefined) copy.queryTerm = record.queryTerm;
-    return copy;
-  });
+  if (mode !== 'supplied') {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor mode must be "recompute" or "supplied".');
+  }
+  const rawWitness = hasOwn(anchor, 'witness') ? (anchor as Record<string, unknown>).witness : undefined;
+  if (!Array.isArray(rawWitness)) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness must be an array.');
+  }
+  const witness: WitnessRecord[] = [];
+  for (let i = 0; i < rawWitness.length; i += 1) {
+    if (!hasOwn(rawWitness, i)) {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness must not contain sparse holes.');
+    }
+    const record = rawWitness[i];
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR witness record must be an object.');
+    }
+    const rec = record as Record<string, unknown>;
+    const nodeId = hasOwn(rec, 'nodeId') ? rec.nodeId : undefined;
+    if (typeof nodeId !== 'string') {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR witness record nodeId must be a string.');
+    }
+    const copy: WitnessRecord = { nodeId };
+    if (hasOwn(rec, 'queryTerm') && rec.queryTerm !== undefined) {
+      if (typeof rec.queryTerm !== 'string') {
+        throw new KarError('KAR_PLAN_INVALID', 'KAR witness record queryTerm must be a string.');
+      }
+      copy.queryTerm = rec.queryTerm;
+    }
+    witness.push(copy);
+  }
   witness.sort((a, b) => {
     if (a.nodeId !== b.nodeId) return a.nodeId < b.nodeId ? -1 : 1;
+    const aHas = a.queryTerm !== undefined ? 1 : 0;
+    const bHas = b.queryTerm !== undefined ? 1 : 0;
+    if (aHas !== bHas) return aHas - bHas;
     const left = a.queryTerm ?? '';
     const right = b.queryTerm ?? '';
     return left < right ? -1 : left > right ? 1 : 0;
