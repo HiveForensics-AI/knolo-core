@@ -9,6 +9,8 @@ import {
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
 import {
+  QUERY_PLAN_MALFORMED_V1,
+  QUERY_RESULT_MALFORMED_V1,
   snapshotRecordOnceV1,
   verifyKnowledgeQueryResultV5,
   type KnowledgeQueryHitV1,
@@ -47,10 +49,10 @@ export function evaluateKnowledgeQueryPolicyV5(
   // One snapshot of the result, taken before verification: the hits that are
   // authorized and the planRoot that is committed are the ones that were
   // verified. The caller object is not read again.
-  queryResult = snapshotRecordOnceV1(
-    queryResult,
-    'V5 query result must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
-  ) as KnowledgeQueryResultV1;
+  queryResult = snapshotRecordOnceV1(queryResult, QUERY_RESULT_MALFORMED_V1, {
+    role: 'result',
+    planMalformed: QUERY_PLAN_MALFORMED_V1,
+  }) as KnowledgeQueryResultV1;
   verifyKnowledgeQueryResultV5(image, queryResult);
   // One snapshot of the policy: the policyRoot that is checked and the rules
   // that are applied come from the same copy.
@@ -58,6 +60,7 @@ export function evaluateKnowledgeQueryPolicyV5(
     policy,
     'V5 policy must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
   ) as KnowledgePolicyV1;
+  assertPolicyRuleRecords(policy);
   const policyRoot = knowledgePolicyRootV5(policy);
   if (policyRoot !== image.commit.policyRoot)
     throw new Error('V5 policy root does not match the committed image.');
@@ -122,6 +125,23 @@ export function verifyKnowledgeAuthorizationResultV5(
   );
   if (JSON.stringify(expected) !== JSON.stringify(result))
     throw new Error('V5 authorization result root mismatch.');
+}
+
+// Each rule of the copied policy must be a record before its fields are read:
+// the copy of an array keeps Array.prototype, and a primitive has its own
+// prototype, so their fields could come from a prototype. Same message as
+// main gives these rules when no prototype is polluted. A null rule is left
+// to knowledgePolicyRootV5, as on main. Internal: not exported from the
+// package index.
+const arrayIsArrayV1 = Array.isArray;
+export function assertPolicyRuleRecords(policy: KnowledgePolicyV1): void {
+  const rules: unknown = policy.rules;
+  if (!arrayIsArrayV1(rules)) return;
+  for (let index = 0; index < rules.length; index++) {
+    const rule: unknown = rules[index];
+    if (rule !== null && (typeof rule !== 'object' || arrayIsArrayV1(rule)))
+      throw new Error('Invalid V5 policy rule.');
+  }
 }
 
 function authorizeHit(

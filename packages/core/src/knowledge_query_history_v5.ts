@@ -129,7 +129,9 @@ function snapshotHistory(
   const count = entriesInput.length;
   for (let index = 0; index < count; index++) {
     const source = entriesInput[index];
-    if (!source || typeof source !== 'object')
+    // An entry must be a record: the copy of an array keeps Array.prototype,
+    // so reading an entry field from it could consult that prototype.
+    if (!isPlainRecord(source))
       throw new Error('Malformed V5 query history entry.');
     const entry = {
       version: source.version,
@@ -317,7 +319,7 @@ function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
     throw new Error('Malformed V5 query history text query.');
   if (rank !== 'id' && rank !== 'relevance')
     throw new Error('Malformed V5 query history text query.');
-  if (!Array.isArray(terms))
+  if (!arrayIsArray(terms))
     throw new Error('Malformed V5 query history text query.');
   const hasMatcher = hasOwnPropertyV1(textQuery, 'matcher');
   if (
@@ -328,26 +330,29 @@ function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
   const matcher = hasMatcher ? textQuery.matcher : undefined;
   if (hasMatcher && matcher !== 'legacy-v1' && matcher !== 'unicode-nfkc-v2')
     throw new Error('Malformed V5 query history text query matcher.');
+  // An indexed loop over the decoded array, with captured intrinsics only.
+  const termList: KnowledgeTextQueryV1['terms'] = [];
+  for (let index = 0; index < terms.length; index++) {
+    const item = asRecord(terms[index]);
+    if (hasMatcher && hasKeyOutside(item, ['phrase', 'text']))
+      throw new Error('Malformed V5 query history text query term.');
+    if (
+      !hasOwnPropertyV1(item, 'phrase') ||
+      !hasOwnPropertyV1(item, 'text') ||
+      typeof item.phrase !== 'boolean'
+    )
+      throw new Error('Malformed V5 query history text query term.');
+    const text = asString(item.text);
+    if (!text) throw new Error('Malformed V5 query history text query term.');
+    termList[index] = { phrase: item.phrase, text };
+  }
   return {
     mode,
     rank,
     ...(hasMatcher
       ? { matcher: matcher as 'legacy-v1' | 'unicode-nfkc-v2' }
       : {}),
-    terms: terms.map((term) => {
-      const item = asRecord(term);
-      if (hasMatcher && hasKeyOutside(item, ['phrase', 'text']))
-        throw new Error('Malformed V5 query history text query term.');
-      if (
-        !hasOwnPropertyV1(item, 'phrase') ||
-        !hasOwnPropertyV1(item, 'text') ||
-        typeof item.phrase !== 'boolean'
-      )
-        throw new Error('Malformed V5 query history text query term.');
-      const text = asString(item.text);
-      if (!text) throw new Error('Malformed V5 query history text query term.');
-      return { phrase: item.phrase, text };
-    }),
+    terms: termList,
   };
 }
 function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
@@ -371,7 +376,7 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
   for (let index = 0; index < filters.length; index++) {
     const filter = filters[index];
     if (
-      !filter ||
+      !isPlainRecord(filter) ||
       typeof filter.field !== 'string' ||
       filter.op !== '=' ||
       !isScalar(filter.value)
@@ -381,11 +386,14 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
   // orderBy and joins follow main and queryKnowledgeImageV5: a falsy value
   // (undefined, null, false, 0, '', NaN) is ignored, as the query ignores it;
   // the plan's canonical bytes still commit it (and canonical CBOR rejects
-  // NaN, as it does for the query).
+  // NaN, as it does for the query). A truthy orderBy, a filter and a join must
+  // be records (not arrays, not primitives), so their fields are own fields
+  // of a null-prototype copy.
   const orderBy = plan.orderBy;
   if (
     orderBy &&
-    (typeof orderBy.field !== 'string' ||
+    (!isPlainRecord(orderBy) ||
+      typeof orderBy.field !== 'string' ||
       (orderBy.direction !== 'asc' && orderBy.direction !== 'desc'))
   )
     throw new Error('Malformed V5 query history ordering.');
@@ -396,7 +404,7 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
     for (let index = 0; index < joins.length; index++) {
       const join = joins[index];
       if (
-        !join ||
+        !isPlainRecord(join) ||
         typeof join.leftField !== 'string' ||
         typeof join.rightField !== 'string' ||
         (join.kind !== null && typeof join.kind !== 'string')
