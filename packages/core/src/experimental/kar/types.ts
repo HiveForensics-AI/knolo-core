@@ -160,7 +160,21 @@ export class KarError extends Error {
     super(message);
     this.name = 'KarError';
     this.code = code;
-    this.errors = Array.isArray(errors) ? errors.map((issue) => ({ ...issue })) : [];
+    const cloned: KarIssue[] = [];
+    if (Array.isArray(errors)) {
+      for (let i = 0; i < errors.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(errors, i)) continue;
+        const issue = errors[i];
+        if (!issue || typeof issue !== 'object' || Array.isArray(issue)) continue;
+        const rec = issue as unknown as Record<string, unknown>;
+        const issueCode = Object.prototype.hasOwnProperty.call(rec, 'code') && typeof rec.code === 'string' ? rec.code : '';
+        const path = Object.prototype.hasOwnProperty.call(rec, 'path') && typeof rec.path === 'string' ? rec.path : '';
+        const issueMessage =
+          Object.prototype.hasOwnProperty.call(rec, 'message') && typeof rec.message === 'string' ? rec.message : '';
+        cloned.push({ code: issueCode, path, message: issueMessage });
+      }
+    }
+    this.errors = cloned;
   }
 }
 
