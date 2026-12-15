@@ -997,10 +997,11 @@ function hasOwn(value: object, key: string): boolean {
   return hasOwnV1(value, key);
 }
 
+// The value of an own data property, read from its descriptor; undefined for
+// a missing key or an accessor (which is never called).
 function ownValue(value: object, key: string): unknown {
-  return hasOwn(value, key)
-    ? (value as Record<string, unknown>)[key]
-    : undefined;
+  const descriptor = reflectGetOwnPropertyDescriptor(value, key);
+  return isDataDescriptorV1(descriptor) ? descriptor.value : undefined;
 }
 
 /**
