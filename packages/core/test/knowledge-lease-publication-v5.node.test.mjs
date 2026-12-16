@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   lstatSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -91,6 +93,26 @@ test('long lease paths retain short records and recover hard-linked orphan recor
     });
     held.push(successor);
     assert.throws(() => first.assertActive(), /ownership was lost/);
+  });
+});
+
+test('short-name recovery removes a legacy hard-linked record', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    const oldPath = `${leasePath}.${process.pid}.legacy.record`;
+    const record = {
+      version: 1,
+      ownerId: 'legacy',
+      token: 'legacy',
+      issuedAt: 0,
+      expiresAt: 5,
+    };
+    writeFileSync(oldPath, `${JSON.stringify(record)}\n`);
+    linkSync(oldPath, leasePath);
+    assert.equal(recoverStaleWriterLeaseV5(leasePath, 6), true);
+    assert.deepEqual(records(directory), []);
+    assert.equal(existsSync(leasePath), false);
   });
 });
 

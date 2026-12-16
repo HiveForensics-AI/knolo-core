@@ -192,7 +192,9 @@ export function recoverStaleWriterLeaseV5(
   }
 
   const recordPath = currentLeaseRecordPath(leasePath);
-  const linkedRecords = recordPath ? [] : hardLinkedRecordPaths(leasePath);
+  const privateRecords = recordPath
+    ? [recordPath]
+    : hardLinkedRecordPaths(leasePath);
 
   // Re-read before unlinking so an intervening renewal or replacement is not
   // silently removed by the recovery caller. A lease acquired by this V5
@@ -203,7 +205,7 @@ export function recoverStaleWriterLeaseV5(
   if (
     !sameLease(confirmed, record) ||
     currentLeaseRecordPath(leasePath) !== recordPath ||
-    !sameFiles(linkedRecords, hardLinkedRecordPaths(leasePath))
+    !sameFiles(privateRecords, recordPath ? [] : hardLinkedRecordPaths(leasePath))
   ) {
     throw new Error('V5 writer lease changed during stale recovery.');
   }
@@ -215,7 +217,9 @@ export function recoverStaleWriterLeaseV5(
     throw error;
   }
   if (recordPath) removeRecordFile(recordPath);
-  for (const linked of linkedRecords) removeRecordFile(linked);
+  for (const privateRecord of privateRecords) {
+    if (privateRecord !== recordPath) removeRecordFile(privateRecord);
+  }
   return true;
 }
 
@@ -355,43 +359,27 @@ function publishesRecord(
 
 /** Records in the lease directory that share an inode with a hard-linked lease. */
 function hardLinkedRecordPaths(leasePath: string): string[] {
-  let leaseStat;
-  try {
-    leaseStat = lstatSync(leasePath, { bigint: true });
-  } catch {
-    return [];
-  }
+  const leaseStat = lstatSync(leasePath, { bigint: true });
   if (leaseStat.isSymbolicLink()) return [];
   const directory = resolve(dirname(leasePath));
-  const legacyPrefix = `${basename(leasePath)}.`;
-  const recordPrefix = `.knolo-lease-${leasePathKey(leasePath)}-`;
+  const prefixes = [
+    `${basename(leasePath)}.`,
+    `.knolo-lease-${leasePathKey(leasePath)}-`,
+  ];
   const byInode: string[] = [];
   const byBytes: string[] = [];
   let leaseBytes: Buffer | undefined;
   for (const name of readdirSync(directory)) {
-    if (
-      !name.endsWith('.record') ||
-      (!name.startsWith(legacyPrefix) && !name.startsWith(recordPrefix))
-    ) {
-      continue;
-    }
+    if (!name.endsWith('.record') || !prefixes.some((prefix) => name.startsWith(prefix))) continue;
     const candidate = resolve(directory, name);
     try {
       const stat = lstatSync(candidate, { bigint: true });
-      // Path stats on Windows often report `dev` as 0 while another stat of
-      // the same file reports the volume serial. A zero device is not a
-      // different volume. A zero inode matches every file, so it is not
-      // evidence that two names are the same hard link.
-      const sameVolume =
-        stat.dev === 0n || leaseStat.dev === 0n || stat.dev === leaseStat.dev;
+      const sameVolume = stat.dev === 0n || leaseStat.dev === 0n || stat.dev === leaseStat.dev;
       if (!sameVolume) continue;
       if (stat.ino !== 0n && stat.ino === leaseStat.ino) {
         byInode.push(candidate);
         continue;
       }
-      // The file index is missing or does not agree across the two names.
-      // The private record is the other link, so it has the same bytes and
-      // at least two names while the lease path is still present.
       if (stat.nlink < 2n || leaseStat.nlink < 2n) continue;
       leaseBytes ??= readFileSync(leasePath);
       if (readFileSync(candidate).equals(leaseBytes)) byBytes.push(candidate);
