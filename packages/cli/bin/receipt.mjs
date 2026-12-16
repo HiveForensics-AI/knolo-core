@@ -229,10 +229,10 @@ async function exportAllReceipts(flags, options) {
     await mkdir(outDir, { recursive: true, mode: 0o700 });
     for (const item of prepared) {
       const target = path.join(outDir, item.fileName);
-      await writeNewFile(target, item.serialized);
+      await writeNewFile(target, item.serialized, { batch: true });
       writtenFiles.push(target);
     }
-    await writeNewFile(manifestPath, manifestSerialized);
+    await writeNewFile(manifestPath, manifestSerialized, { batch: true });
     writtenFiles.push(manifestPath);
   } catch (error) {
     for (const file of writtenFiles) {
@@ -641,7 +641,7 @@ async function readLock(cwd) {
   return { packs };
 }
 
-async function writeNewFile(filePath, text) {
+async function writeNewFile(filePath, text, { batch = false } = {}) {
   refuseOverwrite(filePath);
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = path.join(
@@ -655,6 +655,20 @@ async function writeNewFile(filePath, text) {
     await link(tempPath, filePath);
   } catch (error) {
     if (error?.code === 'EEXIST') throw overwriteError(filePath);
+    if (
+      error?.syscall === 'link' &&
+      ['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(
+        error.code
+      )
+    ) {
+      const hint = batch
+        ? ''
+        : ' Alternatively, omit --out to print JSON to stdout.';
+      throw new Error(
+        `Cannot publish ${filePath} (${error.code}). Choose a directory that permits hard links.${hint}`,
+        { cause: error }
+      );
+    }
     throw error;
   } finally {
     await unlink(tempPath).catch(() => {});
