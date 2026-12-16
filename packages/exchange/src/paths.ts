@@ -4,6 +4,17 @@ import * as path from 'node:path';
 const SHA256 = /^[0-9a-f]{64}$/;
 const OFFER_ID = /^sha256-[0-9a-f]{64}$/;
 
+function requireBaseDir(value: unknown, label: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0')
+  ) {
+    throw new Error(`Malformed V5 exchange ${label}.`);
+  }
+  return value;
+}
+
 export function knoloHome(
   env: NodeJS.ProcessEnv = process.env,
   home = homedir()
@@ -12,40 +23,51 @@ export function knoloHome(
     env && Object.prototype.hasOwnProperty.call(env, 'KNOLO_HOME')
       ? env.KNOLO_HOME
       : undefined;
-  return typeof configured === 'string' && configured.trim().length > 0
-    ? path.resolve(configured)
-    : path.join(home, '.knolo');
+  if (typeof configured === 'string') {
+    const trimmed = configured.trim();
+    if (trimmed.length > 0) {
+      if (trimmed.includes('\0')) {
+        throw new Error('Malformed V5 exchange KNOLO_HOME.');
+      }
+      return path.resolve(trimmed);
+    }
+  }
+  return path.join(requireBaseDir(home, 'home directory'), '.knolo');
 }
 
 /** Same layout as the CLI cache. This module never writes knolo.lock.json. */
 export function contentCachePath(home: string, sha256: string): string {
+  const validHome = requireBaseDir(home, 'home directory');
   if (typeof sha256 !== 'string' || !SHA256.test(sha256)) {
     throw new Error('Malformed V5 exchange sha256.');
   }
-  return path.join(home, 'cache', 'sha256', `${sha256}.knolo`);
+  return path.join(validHome, 'cache', 'sha256', `${sha256}.knolo`);
 }
 
 export function receiptPath(home: string, receiptId: string): string {
+  const validHome = requireBaseDir(home, 'home directory');
   if (typeof receiptId !== 'string' || !OFFER_ID.test(receiptId)) {
     throw new Error('Malformed V5 exchange receipt id.');
   }
-  return path.join(home, 'exchange', 'receipts', `${receiptId}.cbor`);
+  return path.join(validHome, 'exchange', 'receipts', `${receiptId}.cbor`);
 }
 
 export function partialPath(home: string, offerId: string): string {
+  const validHome = requireBaseDir(home, 'home directory');
   if (typeof offerId !== 'string' || !OFFER_ID.test(offerId)) {
     throw new Error('Malformed V5 exchange offer id.');
   }
-  return path.join(home, 'exchange', 'partial', `${offerId}.part`);
+  return path.join(validHome, 'exchange', 'partial', `${offerId}.part`);
 }
 
 export function offerClaimPath(home: string, offerId: string): string {
+  const validHome = requireBaseDir(home, 'home directory');
   if (typeof offerId !== 'string' || !OFFER_ID.test(offerId)) {
     throw new Error('Malformed V5 exchange offer id.');
   }
-  return path.join(home, 'exchange', 'claims', offerId);
+  return path.join(validHome, 'exchange', 'claims', offerId);
 }
 
 export function endpointPath(store: string): string {
-  return path.join(store, 'endpoint.json');
+  return path.join(requireBaseDir(store, 'store directory'), 'endpoint.json');
 }
