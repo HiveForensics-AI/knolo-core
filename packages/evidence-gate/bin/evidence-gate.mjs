@@ -63,7 +63,7 @@ function required(flags, name) {
 }
 
 function readJson(file) {
-  return JSON.parse(readFileSync(file, 'utf8'));
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file)));
 }
 
 function readRequest(file, image) {
