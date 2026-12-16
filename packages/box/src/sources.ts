@@ -306,6 +306,7 @@ async function bundledSkillChunks(
   digest.update(bytes);
   digest.update('\0');
   let objects: Array<{
+    id: string;
     kind: string;
     bytes: Uint8Array;
     meta?: Record<string, unknown>;
@@ -332,7 +333,8 @@ async function bundledSkillChunks(
     if (object.kind !== 'chunk') continue;
     const text = Buffer.from(object.bytes).toString('utf8');
     for (const slice of sliceText(text, true)) {
-      const locator = `lines ${slice.startLine}-${slice.endLine}`;
+      // Line numbers restart for each object inside the same image.
+      const locator = `object ${object.id}, lines ${slice.startLine}-${slice.endLine}`;
       chunks.push({
         scope: 'skills',
         source: imageSource,
@@ -345,6 +347,8 @@ async function bundledSkillChunks(
       });
     }
   }
+  // Rebuild pins made with image-only locators, not unrelated skills.
+  if (chunks.length) digest.update('box-bundled-object-citations-v1\0');
   return chunks;
 }
 

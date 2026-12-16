@@ -2717,8 +2717,18 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
       objects: [
         {
           kind: 'chunk',
-          bytes: Buffer.from('HUB_IMAGE_PHRASE lives in the skill image.'),
-          meta: { source: 'notes.md' },
+          bytes: Buffer.from('HUB_IMAGE_PHRASE opens Monday.'),
+          meta: { source: 'east.md' },
+        },
+        {
+          kind: 'chunk',
+          bytes: Buffer.from('HUB_IMAGE_PHRASE opens Tuesday.'),
+          meta: { source: 'west.md' },
+        },
+        {
+          kind: 'chunk',
+          bytes: Buffer.from('HUB_IMAGE_PHRASE opens Monday.'),
+          meta: { source: 'east-copy.md' },
         },
       ],
     });
@@ -2765,8 +2775,21 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
       { query: 'HUB_IMAGE_PHRASE', imageIds: ['skills'], limit: 4 },
       caller
     );
-    assert.equal(found.hits.length, 1);
-    assert.match(found.hits[0].excerpt, /knowledge\.v5/);
+    const mounted = mountKnowledgeImageV5(
+      await readFile(path.join(output, 'skills.v5'))
+    );
+    const source = 'skills/agenda/knowledge.v5';
+    assert.equal(found.hits.length, 3);
+    for (const original of image.objects) {
+      const locator = `object ${original.id}, lines 1-1`;
+      const expected = `source: ${source}\nlocator: ${locator}\n\n${Buffer.from(original.bytes).toString('utf8')}`;
+      const hit = found.hits.find((item) => item.excerpt === expected);
+      assert.ok(hit, original.meta.source);
+      const stored = mounted.objects.find((item) => item.id === hit.objectId);
+      assert.equal(stored.meta.path, source);
+      assert.equal(stored.meta.locator, locator);
+    }
+    await service.verifyReceipt(found.receipts[0].receiptId);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
