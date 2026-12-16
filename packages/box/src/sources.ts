@@ -231,7 +231,7 @@ async function collectFiles(
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
-    const text = await readFile(file.abs, 'utf8');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(file.abs));
     digest.update(file.key);
     digest.update('\0');
     digest.update(text);
@@ -429,7 +429,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
         });
       } else {
         try {
-          const raw = await readFile(chatFile.realPath, 'utf8');
+          const raw = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(chatFile.realPath));
           let turn = 0;
           let keptBytes = 0;
           for (const line of raw.split('\n')) {
@@ -520,7 +520,7 @@ type SessionSummary = {
 async function readSummary(filePath: string): Promise<SessionSummary> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(filePath)));
   } catch {
     return {};
   }
