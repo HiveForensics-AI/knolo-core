@@ -30,6 +30,18 @@ export async function withBuildLock<T>(
   action: () => Promise<T>,
   options: BuildLockOptions = {}
 ): Promise<T> {
+  if (
+    typeof output !== 'string' ||
+    output.trim().length === 0 ||
+    output.includes('\0')
+  ) {
+    throw new TypeError(
+      'withBuildLock: output must be a non-empty string without NUL bytes.'
+    );
+  }
+  if (typeof action !== 'function') {
+    throw new TypeError('withBuildLock: action must be a function.');
+  }
   const opts =
     options && typeof options === 'object' ? options : ({} as BuildLockOptions);
   const waitMs = checkedDuration(ownOption(opts, 'waitMs'), WAIT_MS, 'waitMs');
@@ -49,7 +61,16 @@ export async function withBuildLock<T>(
     WINDOWS_CLEANUP_WAIT_MS,
     'windowsCleanupWaitMs'
   );
-  const platform = ownOption(opts, 'platform') ?? process.platform;
+  const rawPlatform = ownOption(opts, 'platform');
+  if (
+    rawPlatform !== undefined &&
+    (typeof rawPlatform !== 'string' || rawPlatform.trim().length === 0)
+  ) {
+    throw new TypeError(
+      'withBuildLock: platform must be a non-empty string when provided.'
+    );
+  }
+  const platform = (rawPlatform ?? process.platform) as NodeJS.Platform;
 
   await mkdir(output, { recursive: true, mode: 0o700 });
   const lock = path.join(output, '.build.lock');
@@ -73,11 +94,11 @@ export async function withBuildLock<T>(
       if (platform === 'win32' && code === 'EPERM') {
         const now = performance.now();
         epermDeadline ??= now + windowsEpermWaitMs;
-        if (now >= epermDeadline) throw error;
         if (now >= deadline) {
           if (sawEexist) throw busyError();
           throw error;
         }
+        if (now >= epermDeadline) throw error;
         const remaining = Math.min(deadline, epermDeadline) - now;
         await delay(Math.min(retryMs, remaining));
         continue;
