@@ -28,7 +28,11 @@ export async function loadExchangeIdentity(
   );
   if (match.length !== 1)
     throw new Error('V5 exchange identity key is missing from the keyring.');
-  const pkcs8 = pemToDer(readFileSync(config.identity.privateKeyPath, 'utf8'));
+  const pkcs8 = pemToDer(
+    new TextDecoder('utf-8', { fatal: true }).decode(
+      readFileSync(config.identity.privateKeyPath)
+    )
+  );
   const privateKey = await subtle.importKey(
     'pkcs8',
     pkcs8,
