@@ -20,6 +20,67 @@ function imageWith(kind, text, baseImage) {
   });
 }
 
+test('V5 repeated merges do not restore events discarded by both parents', () => {
+  const objects = [
+    {
+      kind: 'chunk',
+      bytes: new TextEncoder().encode('Public timetable'),
+      meta: {},
+    },
+  ];
+  const base = createKnowledgeImageV5({ actor: 'guide', objects });
+  const [a, b, c] = ['a', 'b', 'c'].map((actor) =>
+    createKnowledgeImageV5({ baseImage: base, actor, objects })
+  );
+  const merge = (local, remote, ancestor, choice) => {
+    const plan = planKnowledgeSyncMergeV5(local, remote, ancestor);
+    const decisions = plan.conflicts.map(({ kind, key }) => ({
+      kind,
+      key,
+      choice,
+    }));
+    return applyKnowledgeSyncMergeV5(local, remote, ancestor, {
+      plan,
+      resolution: { decisions },
+      authorize: () => true,
+    }).image;
+  };
+
+  const left = merge(a, b, base, 'remote');
+  const right = merge(a, c, base, 'remote');
+  assert.deepEqual(
+    left.events.map((event) => event.id),
+    b.events.map((event) => event.id)
+  );
+  assert.deepEqual(
+    right.events.map((event) => event.id),
+    c.events.map((event) => event.id)
+  );
+  for (const [choice, expected] of [
+    ['local', left],
+    ['remote', right],
+  ]) {
+    const result = merge(left, right, a, choice);
+    assert.deepEqual(
+      result.events.map((event) => event.id),
+      expected.events.map((event) => event.id)
+    );
+    assert.equal(result.commit.eventRoot, expected.commit.eventRoot);
+    assert.deepEqual(result.commit.parents, [
+      left.commitDigest,
+      right.commitDigest,
+    ]);
+  }
+
+  const retained = merge(a, c, base, 'local');
+  const oneSided = merge(left, retained, a, 'local');
+  assert.deepEqual(oneSided.events.map((event) => event.actor).sort(), [
+    'a',
+    'b',
+    'guide',
+  ]);
+});
+
 test('V5 sync summaries and plans distinguish equality, fast-forward, and divergence', () => {
   const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
   const local = imageWith('local', 'local change', base);
