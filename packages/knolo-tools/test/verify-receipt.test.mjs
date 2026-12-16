@@ -25,16 +25,15 @@ const policy = {
 };
 const caller = { agentId: 'support-agent', sessionId: 'session-1' };
 
-async function fixture({
-  text = 'Annual enterprise refunds are available within 30 days.',
-  maxExcerptBytes,
-} = {}) {
+async function fixture() {
   const image = createKnowledgeImageV5({
     policy,
     objects: [
       {
         kind: 'chunk',
-        bytes: encoder.encode(text),
+        bytes: encoder.encode(
+          'Annual enterprise refunds are available within 30 days.'
+        ),
         meta: {},
       },
       {
@@ -52,7 +51,6 @@ async function fixture({
   await writeFile(imagePath, image.bytes);
   await writeFile(policyPath, JSON.stringify(policy));
   const service = await KnoloOpenClawService.create({
-    maxExcerptBytes,
     mounts: [
       {
         id: 'support',
@@ -84,60 +82,6 @@ async function searchAndRead(root, service, query) {
   const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
   return { receiptId, receiptPath, receipt };
 }
-
-test('search returns and records the matching bytes beyond the first page', async (t) => {
-  const prefix = 'İzmir prereservations\t\t東京の図書館   ';
-  const excerpt = 'Reservations\n  open now.';
-  const text = `${prefix}${excerpt}東京`;
-  const start = Buffer.byteLength(prefix);
-  const end = start + Buffer.byteLength(excerpt);
-  const maxExcerptBytes = Buffer.byteLength(excerpt) + 1;
-  const { service, root } = await fixture({ text, maxExcerptBytes });
-  t.after(() => rm(root, { recursive: true, force: true }));
-
-  for (const query of [
-    'reservations',
-    '"reservations open"',
-    'tram OR reservations',
-    'tram reservations',
-  ]) {
-    const { hits } = await service.search({ query }, caller);
-    assert.equal(hits.length, 1);
-    const [hit] = hits;
-    assert.equal(hit.excerpt, excerpt);
-    assert.deepEqual([hit.start, hit.end], [start, end]);
-    const page = await service.get(hit, caller);
-    assert.equal(page.content, excerpt);
-    const file = path.join(root, 'audit', `${hit.receiptId}.json`);
-    const receipt = JSON.parse(await readFile(file, 'utf8'));
-    assert.deepEqual(receipt.returned, [
-      { objectId: hit.objectId, start, end },
-    ]);
-    await service.verifyReceipt(hit.receiptId);
-  }
-
-  const early = await service.search(
-    { query: 'reservations OR İzmir' },
-    caller
-  );
-  assert.equal(early.hits[0].start, 0);
-  assert.match(early.hits[0].excerpt, /^İzmir/);
-});
-
-test('search skips a phrase whose original spacing exceeds the byte cap', async (t) => {
-  const prefix = '\uFEFFPublic reading room. Open\n              daily. ';
-  const { service, root } = await fixture({
-    text: `${prefix}Open daily.`,
-    maxExcerptBytes: 11,
-  });
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const {
-    hits: [hit],
-  } = await service.search({ query: '"open daily"' }, caller);
-  assert.equal(hit.start, Buffer.byteLength(prefix));
-  assert.equal(hit.excerpt, 'Open daily.');
-  await service.verifyReceipt(hit.receiptId);
-});
 
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();

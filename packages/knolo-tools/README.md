@@ -20,6 +20,12 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+For long chunks, `search` keeps the opening excerpt if it contains a whole
+match. Otherwise it starts at a matching term or phrase that fits within
+`maxExcerptBytes`, falling back to the opening excerpt if none fits. The
+hit and its receipt use UTF-8 byte offsets in the original chunk. Pass
+`start` and `end` to `get` to read that range.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
@@ -36,11 +42,6 @@ not replay the clock. Receipts written before those fields still verify.
 `caller.agentId` is the identity the host passed in. Tool arguments cannot
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
-
-For long chunks, `search` keeps the opening excerpt if it already shows a
-whole match. Otherwise it starts at a matching term or phrase that fits in
-`maxExcerptBytes`. The hit and its receipt use the same UTF-8 byte offsets
-in the original chunk. Pass `start` and `end` to `get` to read that range.
 
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
