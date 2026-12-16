@@ -688,7 +688,7 @@ export class KnoloOpenClawService {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
       // readFile keeps and JSON.parse rejects.
       receipt = JSON.parse(
-        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
+        new TextDecoder('utf-8', { fatal: true }).decode(await readFile(receiptPath)).replace(/^\uFEFF/, '')
       ) as KnoloQueryReceiptV1;
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
@@ -1419,7 +1419,7 @@ async function loadMount(
     // Windows editors and PowerShell save UTF-8 with a byte order mark, which
     // readFile keeps and JSON.parse rejects.
     policy = JSON.parse(
-      (await readFile(config.policyPath, 'utf8')).replace(/^\uFEFF/, '')
+      new TextDecoder('utf-8', { fatal: true }).decode(await readFile(config.policyPath)).replace(/^\uFEFF/, '')
     ) as KnowledgePolicyV1;
     if (knowledgePolicyRootV5(policy) !== image.commit.policyRoot) {
       throw new Error('policy root does not match the image commit');
