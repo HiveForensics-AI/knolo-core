@@ -733,7 +733,11 @@ function digest(bytes) {
 
 function decodeBase64(value) {
   if (typeof value !== 'string' || value.length === 0) throw new Error('Expected base64.');
-  return new Uint8Array(Buffer.from(value, 'base64'));
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.toString('base64') !== value) {
+    throw new Error('Invalid base64 encoding.');
+  }
+  return new Uint8Array(bytes);
 }
 
 function safeJoin(root, relative) {
