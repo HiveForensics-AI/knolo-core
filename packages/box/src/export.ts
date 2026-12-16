@@ -181,7 +181,7 @@ async function readPins(output: string): Promise<BoxPins> {
   let parsed: unknown;
   try {
     parsed = JSON.parse(
-      (await readFile(path.join(output, 'pins.json'), 'utf8')).replace(
+      new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path.join(output, 'pins.json'))).replace(
         /^\uFEFF/,
         ''
       )
