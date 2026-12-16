@@ -522,7 +522,7 @@ function readConfig(configPath = path.resolve(process.cwd(), CONFIG_FILE)) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(configPath)));
   } catch (error) {
     throw createError(`Invalid JSON in ${CONFIG_FILE}: ${error.message}`);
   }
@@ -2036,7 +2036,7 @@ function loadAgentsFromDir(agentsDir, core) {
 }
 
 function loadEmbeddingsFromJson(filePath, expectedCount) {
-  const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+  const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(filePath)));
   const vectors = Array.isArray(parsed?.embeddings)
     ? parsed.embeddings
     : parsed;
