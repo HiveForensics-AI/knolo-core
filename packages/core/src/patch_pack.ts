@@ -147,7 +147,8 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
 }
 
 function comparePatchOps(a: PatchOpV1, b: PatchOpV1): number {
-  return a.ts - b.ts || a.actor.localeCompare(b.actor) || a.id.localeCompare(b.id) || a.op.localeCompare(b.op) || stableOp(a).localeCompare(stableOp(b));
+  const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+  return a.ts - b.ts || cmp(a.actor, b.actor) || cmp(a.id, b.id) || cmp(a.op, b.op) || cmp(stableOp(a), stableOp(b));
 }
 
 function stableOp(op: PatchOpV1): string {
