@@ -5,16 +5,21 @@ export function ngramSet(s: string, n = 5): Set<string> {
   if (typeof s !== 'string') {
     throw new TypeError('n-gram input must be a string.');
   }
-  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) {
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 1) {
     throw new RangeError('n-gram size must be a positive integer.');
   }
   const t = normalize(s);
   const out = new Set<string>();
-  if (t.length < n) {
+  // Slice by code point, not UTF-16 code unit, so astral letters that
+  // survive normalize() are never split into lone surrogates.
+  const chars = [...t];
+  if (chars.length < n) {
     if (t) out.add(t);
     return out;
   }
-  for (let i = 0; i <= t.length - n; i++) out.add(t.slice(i, i + n));
+  for (let i = 0; i <= chars.length - n; i++) {
+    out.add(chars.slice(i, i + n).join(''));
+  }
   return out;
 }
 
