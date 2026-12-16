@@ -7,7 +7,7 @@ export type TextEncoderLike = { encode: (s: string) => Uint8Array };
 export function getTextDecoder(): TextDecoderLike {
   try {
     // eslint-disable-next-line no-new
-    const td = new TextDecoder();
+    const td = new TextDecoder('utf-8', { fatal: true });
     return td;
   } catch {
     return {
