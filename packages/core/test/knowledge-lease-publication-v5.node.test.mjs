@@ -50,6 +50,50 @@ function withCleanup(directory, leases, body) {
   }
 }
 
+test('long lease paths retain short records and recover hard-linked orphan records', () => {
+  const { directory } = workspace();
+  const held = [];
+  const imageName = `${'k'.repeat(240)}.v5`;
+  const leasePath = join(directory, `${imageName}.lock`);
+  withCleanup(directory, held, () => {
+    let now = 10;
+    const first = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'first',
+      token: 'one',
+      ttlMs: 20,
+      now: () => now,
+      publication: 'hardlink',
+    });
+    held.push(first);
+    const firstRecord = records(directory);
+    assert.equal(firstRecord.length, 1);
+    assert.ok(Buffer.byteLength(firstRecord[0]) < 128);
+    assert.throws(
+      () =>
+        DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+          ownerId: 'second',
+          token: 'two',
+          ttlMs: 20,
+          now: () => now,
+          publication: 'hardlink',
+        }),
+      /already held/
+    );
+    now = 31;
+    assert.equal(recoverStaleWriterLeaseV5(leasePath, () => now), true);
+    assert.deepEqual(records(directory), []);
+    const successor = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'successor',
+      token: 'three',
+      ttlMs: 20,
+      now: () => now,
+      publication: 'hardlink',
+    });
+    held.push(successor);
+    assert.throws(() => first.assertActive(), /ownership was lost/);
+  });
+});
+
 test('hard-link leases publish a regular file, exclude a second writer and clean up on release', () => {
   const { directory, leasePath } = workspace();
   const held = [];

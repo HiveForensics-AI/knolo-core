@@ -75,6 +75,26 @@ test('Node durable V5 store creates and updates a long image filename', (t) => {
   assert.deepEqual(readdirSync(directory), [name]);
 });
 
+test('Node durable V5 store supports writer leases when only the public lock name fits', (t) => {
+  const { directory } = temporaryStorePath();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const name = `${'k'.repeat(240)}.v5`;
+  const path = join(directory, name);
+  const image = createKnowledgeImageV5({ objects: [] });
+  const store = DurableKnowledgeImageStoreV5.open(path, image, {
+    lease: { ttlMs: 60_000, publication: 'hardlink' },
+  });
+  try {
+    assert.equal(store.stateRoot, image.stateRoot);
+    const tx = store.beginTransaction();
+    tx.addObject({ kind: 'chunk', bytes: new TextEncoder().encode('Public timetable'), meta: {} });
+    assert.ok(tx.commit().commitDigest);
+  } finally {
+    store.close();
+  }
+  assert.deepEqual(readdirSync(directory), [name]);
+});
+
 test('Node durable V5 store rejects corruption and removes its lock', () => {
   const { directory, path } = temporaryStorePath();
   try {

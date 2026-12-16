@@ -25,8 +25,10 @@ published lease record.
 The image itself is still replaced with a temp-file, fsync, and rename sequence;
 the committed bytes are never updated in place.
 
-The lease path is published as a symbolic link to a private record. Windows
-refuses `symlink()` with `EPERM` unless Developer Mode is on or the process is
+The lease path is published as a symbolic link to a short, UUID-named private
+record in the same directory. The image name does not lengthen the private
+record name. Windows refuses `symlink()` with `EPERM` unless Developer Mode is
+on or the process is
 elevated, so by default (`publication: 'auto'`) the lease falls back to a hard
 link to the same record. Both are created with one atomic, exclusive call, and
 the fencing rules do not change: a successor replaces the link, and the old

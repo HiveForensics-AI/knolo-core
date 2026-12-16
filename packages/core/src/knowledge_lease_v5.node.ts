@@ -268,7 +268,8 @@ function createLeaseFile(
   publication: 'auto' | 'symlink' | 'hardlink' = 'auto'
 ): LeaseFileHandle {
   const recordPath = resolve(
-    `${leasePath}.${process.pid}.${record.token}.record`
+    dirname(leasePath),
+    `.knolo-lease-${randomUUID()}.record`
   );
   if (dirname(recordPath) !== resolve(dirname(leasePath))) {
     throw new Error(
@@ -362,12 +363,18 @@ function hardLinkedRecordPaths(leasePath: string): string[] {
   }
   if (leaseStat.isSymbolicLink()) return [];
   const directory = resolve(dirname(leasePath));
-  const prefix = `${basename(leasePath)}.`;
+  const legacyPrefix = `${basename(leasePath)}.`;
   const byInode: string[] = [];
   const byBytes: string[] = [];
   let leaseBytes: Buffer | undefined;
   for (const name of readdirSync(directory)) {
-    if (!name.startsWith(prefix) || !name.endsWith('.record')) continue;
+    if (
+      !name.endsWith('.record') ||
+      (!name.startsWith(legacyPrefix) &&
+        !/^\.knolo-lease-[0-9a-f-]+\.record$/u.test(name))
+    ) {
+      continue;
+    }
     const candidate = resolve(directory, name);
     try {
       const stat = lstatSync(candidate, { bigint: true });
