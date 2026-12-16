@@ -19,10 +19,12 @@ def load_delivery():
 def compare(render, delivery):
     scale = render.resolution_percentage
     actual = {
-        "width": max(1, render.resolution_x * scale // 100),
-        "height": max(1, render.resolution_y * scale // 100),
+        "width": render.resolution_x * scale // 100,
+        "height": render.resolution_y * scale // 100,
         "square": render.pixel_aspect_x == render.pixel_aspect_y,
     }
+    if actual["width"] < 1 or actual["height"] < 1:
+        return {"status": "NEED_CONTEXT", "reason": "scaled dimension below one pixel"}
     expected = {key: delivery[key] for key in actual}
     differences = [key for key in actual if actual[key] != expected[key]]
     if render.use_border and render.use_crop_to_border:

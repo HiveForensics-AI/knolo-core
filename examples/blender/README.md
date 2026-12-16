@@ -49,7 +49,9 @@ excerpt. It cannot certify the brief or the output of a render.
 
 - `MATCH` means scaled frame dimensions and pixel aspect agree.
 - `MISMATCH` lists differing fields. Report these to the artist before rendering.
-- `NEED_CONTEXT` means stop and check the brief, mount or cropped border manually.
+- `NEED_CONTEXT` means stop and check the brief, mount, cropped border or scale.
+  If either scaled dimension rounds down to zero, increase the scale or frame
+  size before rendering. A frame that scales to exactly 1 × 1 is valid.
 
 This checks scene settings only. It cannot predict compositor resizes, output
 codec constraints, render handlers or the contents of an encoded file.
