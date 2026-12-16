@@ -693,6 +693,20 @@ export class KnoloOpenClawService {
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
     }
+    if (
+      !receipt ||
+      typeof receipt !== 'object' ||
+      Array.isArray(receipt) ||
+      receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION ||
+      receipt.receiptId !== receiptId ||
+      typeof receipt.createdAt !== 'string' ||
+      !receipt.createdAt.trim()
+    ) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt envelope is invalid.'
+      );
+    }
     const configuredMount = this.#mounts.get(receipt.imageId);
     if (!configuredMount) {
       throw new KnoloPluginError(
@@ -772,7 +786,25 @@ export class KnoloOpenClawService {
         'Knolo receipt duration is invalid.'
       );
     }
+    if (!Array.isArray(receipt.returned)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt returned entries are invalid.'
+      );
+    }
     for (const entry of receipt.returned) {
+      if (
+        !entry ||
+        typeof entry !== 'object' ||
+        typeof entry.objectId !== 'string' ||
+        !Number.isSafeInteger(entry.start) ||
+        !Number.isSafeInteger(entry.end)
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt contains an invalid evidence range.'
+        );
+      }
       if (
         !authorization.allowedHits.some(
           (hit) => hit.objectId === entry.objectId
@@ -1663,8 +1695,9 @@ function searchMatch(
 // implies. Dropped words, stopwords and OR may be absent from the plan.
 function receiptQueryTextMatchesPlan(receipt: KnoloQueryReceiptV1): boolean {
   const query: unknown = receipt.query;
+  if (typeof query !== 'string' || !query.trim()) return false;
   const terms = receipt.queryResult.plan.textQuery?.terms;
-  if (typeof query !== 'string' || terms === undefined) return true;
+  if (terms === undefined) return true;
   const raw = foldQueryText(query);
   const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
   return terms.every(
