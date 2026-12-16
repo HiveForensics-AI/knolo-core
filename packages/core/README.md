@@ -95,8 +95,9 @@ console.log(
 );
 ```
 
-Single-writer transactions with detached snapshot readers are available through
-`KnowledgeImageStoreV5`:
+`KnowledgeImageStoreV5` supports single-writer transactions and detached snapshot
+readers. `addObject` and `addObjects` copy the bytes and nested metadata of each
+object when it is staged, so callers can reuse their inputs before committing:
 
 ```ts
 import { KnowledgeImageStoreV5 } from '@knolo/core';

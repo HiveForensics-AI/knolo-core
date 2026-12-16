@@ -493,29 +493,30 @@ function cloneKnowledgeCommit(commit: KnowledgeCommitV1): KnowledgeCommitV1 {
   };
 }
 
-function cloneOwnedRecord(
+export function cloneOwnedRecord(
   record: Record<string, unknown>
 ): Record<string, unknown> {
   return cloneOwnedValue(record) as Record<string, unknown>;
 }
 
-/** Clone values crossing the verified-reader boundary, including nested data. */
-function cloneOwnedValue(value: unknown): unknown {
-  if (value instanceof Uint8Array) return value.slice();
-  if (Array.isArray(value)) return value.map((entry) => cloneOwnedValue(entry));
-  if (value && typeof value === 'object') {
-    const copy: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) {
-      Object.defineProperty(copy, key, {
-        configurable: true,
-        enumerable: true,
-        value: cloneOwnedValue(entry),
-        writable: true,
-      });
-    }
-    return copy;
+function cloneOwnedValue(value: unknown, depth = 1): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  // Buffer.slice() shares storage with its input.
+  if (value instanceof Uint8Array) return new Uint8Array(value);
+  if (depth > V5_MAX_CBOR_DEPTH)
+    throw new Error('V5 CBOR nesting exceeds the limit.');
+  if (Array.isArray(value))
+    return value.map((entry) => cloneOwnedValue(entry, depth + 1));
+  const copy: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    Object.defineProperty(copy, key, {
+      configurable: true,
+      enumerable: true,
+      value: cloneOwnedValue(entry, depth + 1),
+      writable: true,
+    });
   }
-  return value;
+  return copy;
 }
 
 /**
