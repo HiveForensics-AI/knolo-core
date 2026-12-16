@@ -42,15 +42,28 @@ export async function compareReflexVariantsV1(
   options: { alpha?: number; riskCeiling?: number } = {}
 ): Promise<ReflexComparisonReportV1> {
   if (!isObj(options)) throw new Error('Comparison options must be an object.');
-  const { alpha = 0.05, riskCeiling = 0.05 } = options;
+  // Only own options count: values inherited through the prototype chain
+  // must not silently override the comparison defaults.
+  const ownOption = (key: string): unknown =>
+    Object.prototype.hasOwnProperty.call(options, key)
+      ? (options as Record<string, unknown>)[key]
+      : undefined;
+  const alphaOption = ownOption('alpha');
+  const riskOption = ownOption('riskCeiling');
+  const alpha = (alphaOption === undefined ? 0.05 : alphaOption) as number;
+  const riskCeiling = (riskOption === undefined ? 0.05 : riskOption) as number;
   if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 1)
     throw new Error('Comparison alpha must be between 0 and 1.');
   if (!Number.isFinite(riskCeiling) || riskCeiling <= 0 || riskCeiling >= 1)
     throw new Error('Comparison risk ceiling must be between 0 and 1.');
   if (!Array.isArray(tasks)) throw new Error('Tasks must be an array.');
-  for (const t of tasks)
+  const seenTaskIds = new Set<string>();
+  for (const t of tasks) {
     if (!isObj(t) || !isText(t.id) || !isText(t.family) || !isText(t.query))
       throw new Error('Evaluation tasks require IDs, families, and queries.');
+    if (seenTaskIds.has(t.id)) throw new Error(`Duplicate task ID: ${t.id}.`);
+    seenTaskIds.add(t.id);
+  }
   if (!Array.isArray(variants) || !variants.length)
     throw new Error('At least one evaluation variant is required.');
   const seen = new Set<string>();
@@ -102,9 +115,17 @@ export async function compareReflexVariantsV1(
       )
         throw new Error('Variant policyViolation must be a boolean.');
       const { outputTokens = 0, latencyMs = elapsed } = result;
-      if (!Number.isSafeInteger(outputTokens) || outputTokens < 0)
+      if (
+        !Number.isSafeInteger(outputTokens) ||
+        outputTokens < 0 ||
+        Object.is(outputTokens, -0)
+      )
         throw new Error('Variant outputTokens must be a non-negative integer.');
-      if (!Number.isFinite(latencyMs) || latencyMs < 0)
+      if (
+        !Number.isFinite(latencyMs) ||
+        latencyMs < 0 ||
+        Object.is(latencyMs, -0)
+      )
         throw new Error('Variant latencyMs must be a non-negative number.');
       totalOutputTokens += outputTokens;
       latencies.push(latencyMs);
