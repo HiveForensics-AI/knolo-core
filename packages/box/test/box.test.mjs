@@ -2772,6 +2772,50 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
   }
 });
 
+test('an oversized SKILL.md does not drop its bundled knowledge image', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const skills = path.join(home, 'skills');
+  const dir = path.join(skills, 'team', 'tram');
+  await mkdir(dir, { recursive: true });
+  const page = path.join(dir, 'SKILL.md');
+  await writeFile(page, sized('SKIPPED_PAGE', FILE_CAP + 1));
+  const policy = { version: 1, default: 'allow', rules: [] };
+  const writeImage = (text) => {
+    const image = createKnowledgeImageV5({
+      policy,
+      objects: [{ kind: 'chunk', bytes: Buffer.from(text), meta: {} }],
+    });
+    return writeFile(path.join(dir, 'knowledge.v5'), image.bytes);
+  };
+  await writeFile(path.join(dir, 'policy.json'), JSON.stringify(policy));
+  await writeImage('Public tram timetable.');
+  const config = {
+    output: path.join(home, 'out'),
+    grokHome: home,
+    agents: ['box'],
+    scopes: {
+      files: { roots: [] },
+      skills: { roots: [skills] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  const pins = await buildBox(config);
+  assert.deepEqual(pins.skipped, [
+    { path: 'skills/team/tram/SKILL.md', reason: 'too-large' },
+  ]);
+  const text = await indexedText(config.output);
+  assert.match(text, /Public tram timetable/);
+  assert.doesNotMatch(text, /SKIPPED_PAGE/);
+  await writeFile(page, sized('OTHER_SKIPPED_PAGE', FILE_CAP + 2));
+  assert.equal(await box.rebuildChanged(config), null);
+  await writeImage('Revised tram timetable.');
+  assert.equal((await boxStatus(config))[0].stale, true);
+  assert.deepEqual((await box.rebuildChanged(config)).scopes, ['skills']);
+  assert.match(await indexedText(config.output), /Revised tram timetable/);
+});
+
 test('an intra-root file symlink and overlapping roots index a file once', async () => {
   const home = await tempHome();
   try {

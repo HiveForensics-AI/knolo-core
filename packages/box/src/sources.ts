@@ -194,6 +194,7 @@ async function collectFiles(
     source: string;
     root: string;
     key: Buffer;
+    skipText: boolean;
   }> = [];
   const seenFiles = new Set<string>();
   const seenImages = new Set<string>();
@@ -214,16 +215,20 @@ async function collectFiles(
       if (!wantedFile(scope, realRoot, abs)) return;
       if (seenFiles.has(abs)) return;
       seenFiles.add(abs);
-      const info = await stat(abs);
-      if (info.size > FILE_BYTE_CAP) {
-        skipped.push({
-          path: displayPath(abs, config, realRoot),
-          reason: 'too-large',
-        });
-        return;
-      }
       const source = displayPath(abs, config, realRoot);
-      files.push({ abs, source, root: realRoot, key: Buffer.from(source) });
+      const skipText = (await stat(abs)).size > FILE_BYTE_CAP;
+      if (skipText) {
+        skipped.push({ path: source, reason: 'too-large' });
+        // SKILL.md still marks a directory that may have a separate image.
+        if (scope !== 'skills') return;
+      }
+      files.push({
+        abs,
+        source,
+        root: realRoot,
+        key: Buffer.from(source),
+        skipText,
+      });
     });
   }
   // The digest depends on order. Sort by the exact bytes fed into the hash.
@@ -231,23 +236,25 @@ async function collectFiles(
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
-    const text = await readFile(file.abs, 'utf8');
-    digest.update(file.key);
-    digest.update('\0');
-    digest.update(text);
-    digest.update('\0');
-    const markdown = file.abs.endsWith('.txt') === false;
-    for (const slice of sliceText(text, markdown)) {
-      chunks.push({
-        scope,
-        source: file.source,
-        locator: `lines ${slice.startLine}-${slice.endLine}`,
-        text: citationHeader({
+    if (!file.skipText) {
+      const text = await readFile(file.abs, 'utf8');
+      digest.update(file.key);
+      digest.update('\0');
+      digest.update(text);
+      digest.update('\0');
+      const markdown = file.abs.endsWith('.txt') === false;
+      for (const slice of sliceText(text, markdown)) {
+        chunks.push({
+          scope,
           source: file.source,
           locator: `lines ${slice.startLine}-${slice.endLine}`,
-          body: slice.text,
-        }),
-      });
+          text: citationHeader({
+            source: file.source,
+            locator: `lines ${slice.startLine}-${slice.endLine}`,
+            body: slice.text,
+          }),
+        });
+      }
     }
     if (scope === 'skills') {
       chunks.push(
