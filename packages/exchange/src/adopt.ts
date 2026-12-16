@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import {
+  KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
   compareKnowledgeSyncImagesV5,
   decodeKnowledgeExchangeReceiptV1,
   describeKnowledgeExchangeArtifactV1,
@@ -33,8 +34,13 @@ export async function adoptExchangeReceipt(
     throw new Error('V5 exchange adopt is deny.');
   const homeDir = input.homeDir ?? knoloHome();
   const storePath = path.resolve(input.storePath);
+  const receiptFile = receiptPath(homeDir, input.receiptId);
+  const receiptInfo = await stat(receiptFile);
+  if (receiptInfo.size > KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1) {
+    throw new Error('V5 exchange receipt exceeds wire size limit.');
+  }
   const receipt = decodeKnowledgeExchangeReceiptV1(
-    new Uint8Array(await readFile(receiptPath(homeDir, input.receiptId)))
+    new Uint8Array(await readFile(receiptFile))
   );
   if (receipt.receiptId !== input.receiptId)
     throw new Error('V5 exchange receipt id mismatch.');
@@ -56,9 +62,15 @@ export async function adoptExchangeReceipt(
     identity.keyring,
     input.now ?? Date.now()
   );
-  const imageBytes = new Uint8Array(
-    await readFile(contentCachePath(homeDir, receipt.sha256))
-  );
+  const cachedImagePath = contentCachePath(homeDir, receipt.sha256);
+  const cachedInfo = await stat(cachedImagePath);
+  if (
+    cachedInfo.size > config.policy.receive.maxBytes ||
+    cachedInfo.size !== receipt.sizeBytes
+  ) {
+    throw new Error('V5 exchange artifact size mismatch.');
+  }
+  const imageBytes = new Uint8Array(await readFile(cachedImagePath));
   if (imageBytes.length !== receipt.sizeBytes)
     throw new Error('V5 exchange artifact size mismatch.');
   if (createHash('sha256').update(imageBytes).digest('hex') !== receipt.sha256)
