@@ -32,6 +32,10 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
   return slices;
 }
 
+function sanitizeHeaderField(value: string): string {
+  return value.replace(/[\r\n\u0000]+/gu, ' ').trim();
+}
+
 export function citationHeader(input: {
   source: string;
   locator: string;
@@ -39,8 +43,14 @@ export function citationHeader(input: {
   agent?: string;
   body: string;
 }): string {
-  const lines = [`source: ${input.source}`, `locator: ${input.locator}`];
-  if (input.when) lines.push(`when: ${input.when}`);
-  if (input.agent) lines.push(`agent: ${input.agent}`);
+  const lines = [
+    `source: ${sanitizeHeaderField(input.source)}`,
+    `locator: ${sanitizeHeaderField(input.locator)}`,
+  ];
+  const when = input.when === undefined ? '' : sanitizeHeaderField(input.when);
+  if (when) lines.push(`when: ${when}`);
+  const agent =
+    input.agent === undefined ? '' : sanitizeHeaderField(input.agent);
+  if (agent) lines.push(`agent: ${agent}`);
   return `${lines.join('\n')}\n\n${input.body}`;
 }

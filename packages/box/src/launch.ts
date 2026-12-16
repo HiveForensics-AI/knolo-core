@@ -4,10 +4,35 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BoxError } from './errors.js';
 
+function validateStartDir(start: unknown): string {
+  if (typeof start !== 'string' || !start.trim() || start.includes('\0')) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'Start directory must be a non-empty path without NUL bytes.'
+    );
+  }
+  return path.resolve(start);
+}
+
+function validateConfigPath(configPath: unknown): string {
+  if (
+    typeof configPath !== 'string' ||
+    !configPath.trim() ||
+    configPath.includes('\0') ||
+    !path.isAbsolute(configPath)
+  ) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'MCP config path must be an absolute path without NUL bytes.'
+    );
+  }
+  return configPath;
+}
+
 export function mcpBinPath(
   start = path.dirname(fileURLToPath(import.meta.url))
 ): string {
-  let dir = path.resolve(start);
+  let dir = validateStartDir(start);
   for (;;) {
     const candidate = path.join(
       dir,
@@ -29,10 +54,11 @@ export function mcpBinPath(
   throw new BoxError('BOX_MCP_MISSING', 'knolo-mcp is not installed.');
 }
 
-export function launchMcp(configPath: string): Promise<number> {
+export async function launchMcp(configPath: string): Promise<number> {
+  const validatedConfigPath = validateConfigPath(configPath);
   const child = spawn(
     process.execPath,
-    [mcpBinPath(), '--config', configPath],
+    [mcpBinPath(), '--config', validatedConfigPath],
     {
       stdio: 'inherit',
     }
