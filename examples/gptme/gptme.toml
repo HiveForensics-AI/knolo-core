@@ -1,0 +1,14 @@
+# gptme project config: mount a pinned Knolo Knowledge Image over stdio MCP.
+# Copy this [mcp] block into your project's gptme.toml, or into the global
+# config at ~/.config/gptme/config.toml. Replace /absolute/knolo-mcp.json
+# with the absolute path to your Knolo MCP config. A missing or relative
+# path fails closed; the server does not listen on a port.
+[mcp]
+enabled = true
+auto_start = true
+
+[[mcp.servers]]
+name = "knolo"
+enabled = true
+command = "npx"
+args = ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
