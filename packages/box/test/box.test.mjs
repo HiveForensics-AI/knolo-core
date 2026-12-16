@@ -2178,6 +2178,47 @@ test('moving Box output refreshes both MCP configs without repinning images', as
   assert.equal(await box.rebuildChanged(moved), null);
 });
 
+test('renaming the Box config refreshes both rebuild hooks without repinning', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const original = path.join(home, 'box.json');
+  const moved = path.join(home, 'renamed box.json');
+  const guide = path.join(home, 'files', 'guide.md');
+  await mkdir(path.dirname(guide));
+  await writeFile(guide, 'Public tram timetable.\n');
+  await writeFile(
+    original,
+    JSON.stringify({
+      output: 'out',
+      grokHome: home,
+      autoRebuild: true,
+      scopes: { files: { roots: ['files'] } },
+    })
+  );
+  const pins = await buildBox(await loadBoxConfig(original, {}, home));
+  await rename(original, moved);
+  const config = await loadBoxConfig(moved, {}, home);
+  await box.ensureFresh(config, new Date(Date.now() - 10_000));
+  let hook;
+  for (const name of ['knolo-mcp.json', 'knolo-mcp-shared.json']) {
+    const raw = JSON.parse(
+      await readFile(path.join(config.output, name), 'utf8')
+    );
+    hook = raw.autoRebuild;
+    assert.equal(hook.args.at(-1), moved);
+    assert.equal(raw.mounts[0].sha256, pins.scopes.files.sha256);
+    assert.equal(raw.mounts[0].builtAt, pins.scopes.files.builtAt);
+  }
+  assert.equal(await box.rebuildChanged(config), null);
+  await writeFile(guide, 'Revised public tram timetable.\n');
+  const result = spawnSync(hook.command, hook.args, { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const updated = JSON.parse(
+    await readFile(path.join(config.output, 'pins.json'), 'utf8')
+  );
+  assert.notEqual(updated.scopes.files.sha256, pins.scopes.files.sha256);
+});
+
 test('an unchanged empty scope is rebuilt once', async () => {
   const home = await tempHome();
   try {
