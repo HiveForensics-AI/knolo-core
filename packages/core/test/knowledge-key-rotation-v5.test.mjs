@@ -397,3 +397,161 @@ test('V5 key rotation verification requires strict boolean true from verifySigna
     verifySignature: async () => true,
   });
 });
+
+test('V5 key rotation avoids NUL key collisions, tightens future predecessor revocation, and rejects malformed/inherited/overflowing inputs', async () => {
+  const issuer = await keyPair();
+  const next = await keyPair();
+  const keyA = {
+    version: 1,
+    principal: 'a',
+    keyId: 'b\0c',
+    algorithm: 'Ed25519',
+    publicKey: issuer.publicKey,
+    notBefore: 0,
+  };
+  const keyB = {
+    version: 1,
+    principal: 'a\0b',
+    keyId: 'c',
+    algorithm: 'Ed25519',
+    publicKey: next.publicKey,
+    notBefore: 0,
+  };
+
+  // 1. Distinct (principal, keyId) tuples containing NUL must not collide or depend on array order.
+  const rootAB = authorityKeyringRootV1({
+    version: 1,
+    sequence: 0,
+    keys: [keyA, keyB],
+    rotations: [],
+  });
+  const rootBA = authorityKeyringRootV1({
+    version: 1,
+    sequence: 0,
+    keys: [keyB, keyA],
+    rotations: [],
+  });
+  assert.equal(rootAB, rootBA);
+  const encodedAB = serializeAuthorityKeyringV1({
+    version: 1,
+    sequence: 0,
+    keys: [keyA, keyB],
+    rotations: [],
+  });
+  const decodedAB = deserializeAuthorityKeyringV1(encodedAB);
+  assert.equal(authorityKeyringRootV1(decodedAB), rootAB);
+
+  // 2. Rotating a predecessor with a later scheduled revokedAt must tighten revokedAt to record.notBefore.
+  const futureRevokedKeyring = {
+    version: 1,
+    sequence: 0,
+    keys: [{ ...initialKey(issuer.publicKey), revokedAt: 500 }],
+    rotations: [],
+  };
+  const rotation = await signKnowledgeKeyRotationWithEd25519(
+    {
+      version: 1,
+      kind: 'key-rotation',
+      issuer: 'root',
+      issuerKeyId: 'root-old',
+      principal: 'root',
+      previousKeyId: 'root-old',
+      keyId: 'root-tightened',
+      algorithm: 'Ed25519',
+      publicKey: next.publicKey,
+      notBefore: 100,
+      issuedAt: 100,
+      expiresAt: 400,
+    },
+    issuer.pair.privateKey,
+    webcrypto
+  );
+  const tightened = applyKnowledgeKeyRotationV5(futureRevokedKeyring, rotation, {
+    now: 150,
+    resolveKey: () => issuer.publicKey,
+    verifySignature: () => true,
+  });
+  assert.equal(
+    tightened.keys.find((key) => key.keyId === 'root-old').revokedAt,
+    100
+  );
+
+  // 3. Rejects non-plain objects, sparse arrays, inherited fields, malformed options, and sequence overflow.
+  assert.throws(
+    () => authorityKeyringRootV1([]),
+    /malformed V5 authority keyring/i
+  );
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 0, keys: [null], rotations: [] }),
+    /malformed V5 authority key/i
+  );
+  assert.throws(
+    () => keyRotationRootV1(null),
+    /malformed V5 key rotation/i
+  );
+  const sparseKeys = new Array(1);
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 0, keys: sparseKeys, rotations: [] }),
+    /malformed V5 authority keyring/i
+  );
+  const inheritedKeyring = Object.create({
+    version: 1,
+    sequence: 0,
+    keys: [],
+    rotations: [],
+  });
+  assert.throws(
+    () => authorityKeyringRootV1(inheritedKeyring),
+    /malformed V5 authority keyring/i
+  );
+  const inheritedKey = Object.create(initialKey(issuer.publicKey));
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 0, keys: [inheritedKey], rotations: [] }),
+    /malformed V5 authority key/i
+  );
+  const inheritedRotation = Object.create(rotation);
+  assert.throws(
+    () => keyRotationRootV1(inheritedRotation),
+    /malformed V5 key rotation/i
+  );
+  assert.throws(
+    () =>
+      applyKnowledgeKeyRotationV5(null, rotation, {
+        now: 150,
+        resolveKey: () => issuer.publicKey,
+        verifySignature: () => true,
+      }),
+    /malformed V5 authority keyring/i
+  );
+  assert.throws(
+    () =>
+      verifyKnowledgeKeyRotationV5(futureRevokedKeyring, rotation, null),
+    /verification options/i
+  );
+  assert.throws(
+    () =>
+      verifyKnowledgeKeyRotationV5(
+        futureRevokedKeyring,
+        rotation,
+        Object.create({
+          now: 150,
+          resolveKey: () => issuer.publicKey,
+          verifySignature: () => true,
+        })
+      ),
+    /verification options/i
+  );
+  assert.throws(
+    () =>
+      applyKnowledgeKeyRotationV5(
+        { ...futureRevokedKeyring, sequence: Number.MAX_SAFE_INTEGER },
+        rotation,
+        {
+          now: 150,
+          resolveKey: () => issuer.publicKey,
+          verifySignature: () => true,
+        }
+      ),
+    /sequence/i
+  );
+});
