@@ -23,6 +23,8 @@ V5 mount path before its first durable write.
 For a committed transaction, the adapter:
 
 1. serializes the next immutable Knowledge Image to a sibling temporary file;
+   The temporary basename is independent of the target basename so a valid
+   long image filename still has room for atomic persistence;
 2. flushes the temporary file with `fsync`;
 3. atomically replaces the target with `rename`;
 4. flushes the containing directory where supported; and

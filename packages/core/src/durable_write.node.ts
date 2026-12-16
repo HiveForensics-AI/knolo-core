@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fsyncSync,
@@ -7,7 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 /**
  * Replace a file through a flushed temporary file in the same directory.
@@ -19,7 +20,7 @@ export function writeFileDurablySync(
   filePath: string,
   bytes: Uint8Array
 ): void {
-  const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tempPath = join(dirname(filePath), `.knolo-${randomUUID()}.tmp`);
   const dir = dirname(filePath);
   mkdirSync(dir, { recursive: true });
   try {

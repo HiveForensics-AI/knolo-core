@@ -41,6 +41,40 @@ test('Node durable V5 store persists commits and reopens the verified image', ()
   }
 });
 
+test('Node durable V5 store creates and updates a long image filename', (t) => {
+  const { directory } = temporaryStorePath();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  // Both the 243-byte name and its .lock sibling fit a 255-byte component.
+  const name = `${'k'.repeat(240)}.v5`;
+  const path = join(directory, name);
+  const initial = createKnowledgeImageV5({ objects: [] });
+  const store = DurableKnowledgeImageStoreV5.open(path, initial);
+  let committed;
+  try {
+    assert.equal(
+      inspectKnowledgeImageV5(readFileSync(path)).stateRoot,
+      initial.stateRoot
+    );
+    const tx = store.beginTransaction();
+    tx.addObject({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode('Public timetable'),
+      meta: {},
+    });
+    committed = tx.commit();
+  } finally {
+    store.close();
+  }
+  const reopened = DurableKnowledgeImageStoreV5.open(path);
+  try {
+    assert.equal(reopened.stateRoot, committed.stateRoot);
+    assert.notEqual(reopened.stateRoot, initial.stateRoot);
+  } finally {
+    reopened.close();
+  }
+  assert.deepEqual(readdirSync(directory), [name]);
+});
+
 test('Node durable V5 store rejects corruption and removes its lock', () => {
   const { directory, path } = temporaryStorePath();
   try {
