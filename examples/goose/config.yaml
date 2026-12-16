@@ -1,0 +1,16 @@
+# Goose MCP extension config for Knolo.
+# Copy this block into ~/.config/goose/config.yaml (on Windows:
+# %USERPROFILE%\.config\goose\config.yaml) and replace /absolute/knolo-mcp.json
+# with the absolute path of your Knolo MCP config.
+extensions:
+  knolo:
+    type: stdio
+    name: knolo
+    enabled: true
+    cmd: npx
+    args:
+      - -y
+      - "@knolo/mcp@0.2.5"
+      - --config
+      - /absolute/knolo-mcp.json
+    timeout: 300
