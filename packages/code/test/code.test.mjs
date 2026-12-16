@@ -654,3 +654,82 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
     return true;
   });
 });
+
+test('cli rejects unknown options, wrong-subcommand flags, duplicate flags, missing values, bad ints, and stray positionals', async () => {
+  const dir = await tempSample();
+  await mkdir(dir, { recursive: true });
+  await cp(sampleDir, dir, { recursive: true });
+  const runCli = (args) =>
+    spawnSync(process.execPath, [cliPath, ...args], { encoding: 'utf8' });
+
+  // Build once so valid commands have a workspace image.
+  const built = runCli(['build', '--root', dir]);
+  assert.equal(built.status, 0, built.stderr);
+
+  // Unknown option on build / query.
+  const unknownOpt = runCli(['build', '--root', dir, '--bogus']);
+  assert.equal(unknownOpt.status, 1);
+  assert.equal(JSON.parse(unknownOpt.stdout).error, 'CODE_QUERY');
+
+  // Flag from another subcommand (e.g. --top-k on build, --start on query).
+  const crossFlag = runCli(['build', '--root', dir, '--top-k', '3']);
+  assert.equal(crossFlag.status, 1);
+  assert.equal(JSON.parse(crossFlag.stdout).error, 'CODE_QUERY');
+
+  const crossFlagQuery = runCli(['query', '--root', dir, '--start', '0', 'verify']);
+  assert.equal(crossFlagQuery.status, 1);
+  assert.equal(JSON.parse(crossFlagQuery.stdout).error, 'CODE_QUERY');
+
+  // Duplicate option.
+  const dupFlag = runCli(['status', '--root', dir, '--root', dir]);
+  assert.equal(dupFlag.status, 1);
+  assert.equal(JSON.parse(dupFlag.stdout).error, 'CODE_QUERY');
+
+  // Missing option value (at end of argv or followed by another flag).
+  const missingEnd = runCli(['status', '--root']);
+  assert.equal(missingEnd.status, 1);
+  assert.equal(JSON.parse(missingEnd.stdout).error, 'CODE_QUERY');
+
+  const missingBeforeFlag = runCli(['query', '--root', '--top-k', '2', 'verify']);
+  assert.equal(missingBeforeFlag.status, 1);
+  assert.equal(JSON.parse(missingBeforeFlag.stdout).error, 'CODE_QUERY');
+
+  // Non-decimal integer values like "1e1", "0x5", " 2 ", or negative numbers fail closed.
+  const sciTopK = runCli(['query', '--root', dir, '--top-k', '1e1', 'verify']);
+  assert.equal(sciTopK.status, 1);
+  assert.equal(JSON.parse(sciTopK.stdout).error, 'CODE_QUERY');
+
+  const negStart = runCli(['expand', '--root', dir, '--start=-1', 'chunk-id']);
+  assert.equal(negStart.status, 1);
+  assert.equal(JSON.parse(negStart.stdout).error, 'CODE_QUERY');
+
+  // Stray positional arguments on build, status, structure, expand, and mcp.
+  for (const args of [
+    ['build', '--root', dir, 'extra'],
+    ['status', '--root', dir, 'extra'],
+    ['structure', '--root', dir, 'route.ts', 'extra'],
+    ['expand', '--root', dir, 'chunk-1', 'extra'],
+    ['mcp', 'extra'],
+    ['mcp', '--root', dir],
+  ]) {
+    const res = runCli(args);
+    assert.equal(res.status, 1, `expected failure for ${args.join(' ')}`);
+    assert.equal(JSON.parse(res.stdout).error, 'CODE_QUERY');
+  }
+
+  // Prototype-named unknown command (e.g. constructor / toString) fails cleanly.
+  const protoCmd = runCli(['constructor']);
+  assert.equal(protoCmd.status, 1);
+  assert.equal(JSON.parse(protoCmd.stdout).error, 'CODE_QUERY');
+
+  // --help still prints usage and exits 0; -- still allows hyphenated query terms; --flag=value works.
+  const helpRes = runCli(['--help']);
+  assert.equal(helpRes.status, 0);
+  assert.match(helpRes.stderr, /knolo-code <command>/);
+
+  const eqFlag = runCli(['query', `--root=${dir}`, '--top-k=2', '--', 'addRouteHandler']);
+  assert.equal(eqFlag.status, 0, eqFlag.stderr || eqFlag.stdout);
+  const eqJson = JSON.parse(eqFlag.stdout);
+  assert.equal(eqJson.ok, true);
+  assert.ok(eqJson.chunks.some((chunk) => chunk.name === 'addRouteHandler'));
+});
