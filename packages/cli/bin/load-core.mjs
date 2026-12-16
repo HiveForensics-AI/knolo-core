@@ -3,14 +3,17 @@ import { pathToFileURL } from 'node:url';
 
 const RETRIES = 2;
 
-let hookRegistration;
+let hookRegistered = false;
+let nextEpoch = 0;
 
 function ensureHook() {
-  hookRegistration ??= register(
-    new URL('./core-load-hook.mjs', import.meta.url).href,
-    import.meta.url
-  );
-  return hookRegistration;
+  if (!hookRegistered) {
+    register(
+      new URL('./core-load-hook.mjs', import.meta.url).href,
+      import.meta.url
+    );
+    hookRegistered = true;
+  }
 }
 
 function specifierFor(candidate) {
@@ -35,11 +38,18 @@ function isNotFound(error) {
   return error?.code === 'ERR_MODULE_NOT_FOUND' || error?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED';
 }
 
-async function withEpoch(specifier, epoch) {
-  await ensureHook();
+async function withEpoch(specifier) {
+  if (specifier.startsWith('node:') || specifier.startsWith('data:')) {
+    return specifier;
+  }
   const href = specifier.startsWith('file:') ? specifier : import.meta.resolve(specifier);
   const url = new URL(href);
-  url.searchParams.set('knolo-epoch', String(epoch));
+  if (url.protocol !== 'file:') {
+    return href;
+  }
+  ensureHook();
+  nextEpoch += 1;
+  url.searchParams.set('knolo-epoch', String(nextEpoch));
   return url.href;
 }
 
@@ -56,7 +66,7 @@ export async function loadCoreModule(candidates, ready) {
     let missing = false;
     for (let epoch = 0; epoch <= RETRIES; epoch += 1) {
       try {
-        const href = epoch === 0 ? specifier : await withEpoch(specifier, epoch);
+        const href = epoch === 0 ? specifier : await withEpoch(specifier);
         const loaded = await import(href);
         if (ready(loaded)) return loaded;
         lastError = new Error('module did not export the expected API');
