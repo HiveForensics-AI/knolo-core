@@ -433,7 +433,9 @@ function currentLeaseRecordPath(leasePath: string): string | undefined {
 function readLeaseRecord(
   leasePath: string
 ): DurableKnowledgeWriterLeaseRecordV1 {
-  const parsed: unknown = JSON.parse(readFileSync(leasePath, 'utf8'));
+  const parsed: unknown = JSON.parse(
+    new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(leasePath))
+  );
   if (!isRecord(parsed))
     throw new Error(`Malformed V5 writer lease: ${leasePath}.`);
   const version = parsed.version;
