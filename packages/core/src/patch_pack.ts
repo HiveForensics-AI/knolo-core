@@ -147,7 +147,7 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
 }
 
 function comparePatchOps(a: PatchOpV1, b: PatchOpV1): number {
-  const cmp = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+  const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
   return a.ts - b.ts || cmp(a.actor, b.actor) || cmp(a.id, b.id) || cmp(a.op, b.op) || cmp(stableOp(a), stableOp(b));
 }
 
