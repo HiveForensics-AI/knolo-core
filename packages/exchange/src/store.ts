@@ -60,7 +60,7 @@ export async function writeEndpoint(store: string, url: string): Promise<void> {
 
 export async function readEndpoint(store: string): Promise<string> {
   const parsed = JSON.parse(
-    await readFile(endpointPath(store), 'utf8')
+    new TextDecoder('utf-8', { fatal: true }).decode(await readFile(endpointPath(store)))
   ) as unknown;
   if (
     !parsed ||
