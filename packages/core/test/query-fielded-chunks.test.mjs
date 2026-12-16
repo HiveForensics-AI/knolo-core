@@ -15,6 +15,28 @@ async function mount(docs, format = 4) {
   return mountPack({ src });
 }
 
+test('source filters compare exact document identifiers', async () => {
+  for (const format of [3, 4]) {
+    const pack = await mount(
+      [
+        { id: 'guide.v1', text: 'retention policy alpha' },
+        { id: 'guide_v1', text: 'retention policy beta' },
+      ],
+      format,
+    );
+    for (const id of ['guide.v1', 'guide_v1']) {
+      assert.deepEqual(
+        queryWithReceipt(pack, 'retention', { ...options, source: id }).hits.map((hit) => hit.source),
+        [id],
+      );
+    }
+    assert.deepEqual(query(pack, 'retention', { ...options, source: 'guide v1' }), []);
+    const scoped = queryWithReceipt(pack, 'retention', { ...options, source: 'guide.v1' });
+    assert.deepEqual(scoped.hits.map((hit) => hit.source), ['guide.v1']);
+    verifyReceipt(scoped.receipt, pack);
+  }
+});
+
 test('V4 counts distinct normalized field terms even outside the body lexicon', async () => {
   const pack = await mount([
     { id: 'guide', namespace: 'help', heading: 'Café CAFE 배송', text: 'Order details' },
