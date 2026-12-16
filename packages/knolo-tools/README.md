@@ -37,6 +37,10 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+Repeating a word with and without quotes, as in `ledger OR "ledger"`, counts
+it once for ranking. A multiword phrase such as `"ledger entry"` remains a
+separate term from `ledger`.
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
