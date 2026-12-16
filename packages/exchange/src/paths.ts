@@ -12,7 +12,11 @@ function requireBaseDir(value: unknown, label: string): string {
   ) {
     throw new Error(`Malformed V5 exchange ${label}.`);
   }
-  return value;
+  // Return the trimmed directory: padding was already rejected as blank
+  // when it leaves nothing, and a padded valid directory must not turn
+  // into a space-prefixed relative path (the same class knoloHome fixes
+  // for KNOLO_HOME by resolving the trimmed value).
+  return value.trim();
 }
 
 export function knoloHome(
