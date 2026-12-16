@@ -7,6 +7,7 @@ import {
   queryWithReceipt,
   verifyReceipt,
 } from '../dist/index.js';
+import { attachVqfLexicalIndex } from '../dist/compression/vqf1/postings.js';
 
 const options = { queryExpansion: { enabled: false } };
 
@@ -37,7 +38,13 @@ for (const format of [3, 4]) {
     assert.deepEqual([...pack.lexicon], original);
 
     const mixed = await mount([{ id: 'both', text: 'φως φωσ' }], format);
-    assert.equal(query(mixed, 'φως', options).length, 1);
+    const mixedHits = query(mixed, 'φως', options);
+    assert.equal(mixedHits.length, 1);
+    assert.deepEqual(mixedHits.map((hit) => hit.source), ['both']);
+    const terminalOnly = await mount([{ id: 'last', text: 'φως' }], format);
+    for (const term of ['φως', 'φωσ']) {
+      assert.equal(query(terminalOnly, term, options)[0].source, 'last');
+    }
   });
 }
 
