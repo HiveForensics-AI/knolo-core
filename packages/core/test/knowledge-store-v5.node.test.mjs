@@ -95,6 +95,30 @@ test('Node durable V5 store supports writer leases when only the public lock nam
   assert.deepEqual(readdirSync(directory), [name]);
 });
 
+test('long leased image paths keep sibling lease records isolated', (t) => {
+  const { directory } = temporaryStorePath();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const names = [`${'a'.repeat(240)}.v5`, `${'b'.repeat(240)}.v5`];
+  const images = names.map(() => createKnowledgeImageV5({ objects: [] }));
+  const stores = images.map((image, index) =>
+    DurableKnowledgeImageStoreV5.open(join(directory, names[index]), image, {
+      lease: { ttlMs: 60_000, publication: 'hardlink' },
+    })
+  );
+  try {
+    assert.equal(stores.length, 2);
+    assert.deepEqual(
+      readdirSync(directory)
+        .filter((name) => name.endsWith('.record'))
+        .sort()
+        .map((name) => name.length),
+      [73, 73]
+    );
+  } finally {
+    for (const store of stores) store.close();
+  }
+});
+
 test('Node durable V5 store rejects corruption and removes its lock', () => {
   const { directory, path } = temporaryStorePath();
   try {

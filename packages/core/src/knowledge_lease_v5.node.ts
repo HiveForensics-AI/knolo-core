@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto';
 import {
   closeSync,
   fstatSync,
@@ -17,7 +18,6 @@ import {
   writeSync,
 } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
-import { randomUUID } from 'node:crypto';
 
 export type DurableKnowledgeWriterLeaseRecordV1 = {
   version: 1;
@@ -269,7 +269,7 @@ function createLeaseFile(
 ): LeaseFileHandle {
   const recordPath = resolve(
     dirname(leasePath),
-    `.knolo-lease-${randomUUID()}.record`
+    `.knolo-lease-${leasePathKey(leasePath)}-${randomUUID()}.record`
   );
   if (dirname(recordPath) !== resolve(dirname(leasePath))) {
     throw new Error(
@@ -364,14 +364,14 @@ function hardLinkedRecordPaths(leasePath: string): string[] {
   if (leaseStat.isSymbolicLink()) return [];
   const directory = resolve(dirname(leasePath));
   const legacyPrefix = `${basename(leasePath)}.`;
+  const recordPrefix = `.knolo-lease-${leasePathKey(leasePath)}-`;
   const byInode: string[] = [];
   const byBytes: string[] = [];
   let leaseBytes: Buffer | undefined;
   for (const name of readdirSync(directory)) {
     if (
       !name.endsWith('.record') ||
-      (!name.startsWith(legacyPrefix) &&
-        !/^\.knolo-lease-[0-9a-f-]+\.record$/u.test(name))
+      (!name.startsWith(legacyPrefix) && !name.startsWith(recordPrefix))
     ) {
       continue;
     }
@@ -400,6 +400,13 @@ function hardLinkedRecordPaths(leasePath: string): string[] {
     }
   }
   return (byInode.length > 0 ? byInode : byBytes).sort();
+}
+
+function leasePathKey(leasePath: string): string {
+  return createHash('sha256')
+    .update(resolve(leasePath))
+    .digest('hex')
+    .slice(0, 16);
 }
 
 function sameFiles(left: string[], right: string[]): boolean {
