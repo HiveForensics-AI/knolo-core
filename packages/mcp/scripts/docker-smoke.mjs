@@ -45,6 +45,15 @@ async function preparedFixture() {
   const configPath = prepared.stdout.trim();
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   const root = path.dirname(configPath);
+  // The image is still pinned, but its original source directory is absent.
+  config.grokHome = root;
+  Object.assign(config.mounts[0], {
+    id: 'files',
+    builtAt: '2026-11-04T00:00:00.000Z',
+    sourceDigest: 'ef'.repeat(32),
+    sourceRoots: [path.join(root, 'missing-sources')],
+  });
+  await writeFile(configPath, `${JSON.stringify(config)}\n`);
   await chmod(root, 0o755);
   await chmod(configPath, 0o644);
   for (const mount of config.mounts) {
@@ -139,6 +148,19 @@ try {
     'knolo_verify',
   ]) {
     assert.equal(names.includes(name), true, names.join(','));
+  }
+  const status = await client.callTool({ name: 'knolo_status', arguments: {} });
+  assert.notEqual(status.isError, true, textOf(status));
+  const verified = await client.callTool({
+    name: 'knolo_verify',
+    arguments: {},
+  });
+  assert.notEqual(verified.isError, true, textOf(verified));
+  const result = verified.structuredContent.results[0];
+  assert.equal(result.valid, true);
+  for (const mount of [status.structuredContent.mounts[0], result]) {
+    assert.equal(mount.builtAt, fixture.config.mounts[0].builtAt);
+    assert.equal(mount.stale, true);
   }
   const search = await client.callTool({
     name: 'knolo_search',

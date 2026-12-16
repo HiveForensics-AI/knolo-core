@@ -7,7 +7,7 @@ COPY packages ./packages
 COPY schemas ./schemas
 
 RUN npm ci \
-  && npm run build --workspace @knolo/core \
+  && npm run build --workspace @knolo/box \
   && npm run build --workspace @knolo/mcp \
   && npm cache clean --force \
   && groupadd --gid 10001 knolo \
