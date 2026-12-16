@@ -224,6 +224,35 @@ for (const action of ['export', 'cite', 'batch']) {
   });
 }
 
+test('export and cite accept long output filenames', async (t) => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const prefix = 'a'.repeat(210);
+  const bundle = `${prefix}.receipt.json`;
+  const answer = `${prefix}.answer.json`;
+  await run([...exportArgs, '--out', bundle]);
+  assert.equal((await run(['verify', bundle, '--pack', 'skills.v5'])).ok, true);
+  const cited = await run([
+    'cite',
+    bundle,
+    '--pack',
+    'skills.v5',
+    '--out',
+    answer,
+  ]);
+  const saved = await readFile(path.join(cwd, answer), 'utf8');
+  assert.deepEqual(JSON.parse(saved), cited);
+  await assert.rejects(
+    run([...exportArgs, '--out', bundle]),
+    /Refusing to overwrite/
+  );
+  assert.equal(
+    (await readdir(cwd)).some((name) => name.endsWith('.next')),
+    false
+  );
+});
+
 test('concurrent exports in one process publish exactly one complete bundle', async () => {
   const { cwd, home, exportArgs, run } = await outputFixture();
   try {
