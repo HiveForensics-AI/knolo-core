@@ -52,7 +52,7 @@ export function serializeClaimGraphLog(log: ClaimGraphLog): Uint8Array {
 }
 
 export function deserializeClaimGraphLog(data: Uint8Array): ClaimGraphLog {
-  const parsed = JSON.parse(new TextDecoder().decode(data));
+  const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
   if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.ops)) {
     throw new Error('Invalid ClaimGraphLog payload');
   }
