@@ -294,7 +294,7 @@ export function createKnowledgeImageV5(
     if (!objectById.has(object.id)) objectById.set(object.id, object);
   }
   const objects = [...objectById.values()].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 
   const objectPayload = canonicalCbor(
@@ -303,7 +303,7 @@ export function createKnowledgeImageV5(
   const objectSegmentDigest = digestDomain('segment', objectPayload);
   const objectIds = objects.map((object) => object.id);
   const transactionObjects = [...newObjects].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
   const transactionObjectIds = base
     ? transactionObjects.map((object) => object.id)
@@ -347,7 +347,7 @@ export function createKnowledgeImageV5(
   for (const event of preservedEvents) eventById.set(event.id, event);
   for (const event of newEvents) eventById.set(event.id, event);
   const events = [...eventById.values()].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
   const eventPayload = canonicalCbor(events.map((event) => eventToCbor(event)));
   const eventSegmentDigest = digestDomain('segment', eventPayload);
