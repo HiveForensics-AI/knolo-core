@@ -143,7 +143,15 @@ test('KnoLoRetriever rejects invalid topK on construction and mutation', async (
       },
     ],
   });
-  for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, null, '2']) {
+  for (const invalid of [
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    null,
+    '2',
+  ]) {
     assert.throws(
       () => new KnoLoRetriever({ image, topK: invalid }),
       RangeError
@@ -155,4 +163,105 @@ test('KnoLoRetriever rejects invalid topK on construction and mutation', async (
     retriever.topK = invalid;
     await assert.rejects(() => retriever.retrieve('adapter'), RangeError);
   }
+});
+
+test('KnoLoRetriever rejects malformed options, inherited properties, and invalid paths', async () => {
+  for (const invalidOptions of [null, [], 'pack.knolo', 42, true]) {
+    assert.throws(() => new KnoLoRetriever(invalidOptions), TypeError);
+  }
+
+  const inherited = Object.create({
+    packPath: '/etc/passwd',
+    imagePath: '/etc/passwd',
+    topK: 99,
+    maxImageBytes: 10,
+  });
+  const retriever = new KnoLoRetriever(inherited);
+  assert.equal(retriever.packPath, undefined);
+  assert.equal(retriever.imagePath, undefined);
+  assert.equal(retriever.topK, 5);
+
+  for (const badPath of ['', '   ', 'policy\0.v5', 123, {}]) {
+    assert.throws(() => new KnoLoRetriever({ packPath: badPath }), TypeError);
+    assert.throws(() => new KnoLoRetriever({ imagePath: badPath }), TypeError);
+  }
+
+  for (const invalidMax of [
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    '1024',
+  ]) {
+    assert.throws(
+      () =>
+        new KnoLoRetriever({
+          imagePath: './policy.v5',
+          maxImageBytes: invalidMax,
+        }),
+      RangeError
+    );
+  }
+
+  const mutated = new KnoLoRetriever({ imagePath: './policy.v5' });
+  mutated.imagePath = 'bad\0path.v5';
+  await assert.rejects(() => mutated.retrieve('refund'), TypeError);
+
+  const mutatedPack = new KnoLoRetriever({ packPath: './policy.knolo' });
+  mutatedPack.packPath = '   ';
+  await assert.rejects(() => mutatedPack.retrieve('refund'), TypeError);
+});
+
+test('KnoLoRetriever bounds V5 imagePath reads and rejects directories before buffering', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'knolo-llamaindex-bounds-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const dirRetriever = new KnoLoRetriever({ imagePath: dir });
+  await assert.rejects(() => dirRetriever.retrieve('refund'), /regular file/);
+
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('The refund window is 30 days.'),
+        meta: {},
+      },
+    ],
+  });
+  const file = path.join(dir, 'policy.v5');
+  await writeFile(file, image.bytes);
+
+  const oversized = new KnoLoRetriever({
+    imagePath: file,
+    maxImageBytes: image.bytes.byteLength - 1,
+  });
+  await assert.rejects(() => oversized.retrieve('refund'), /maximum size/);
+
+  const exact = new KnoLoRetriever({
+    imagePath: file,
+    maxImageBytes: image.bytes.byteLength,
+  });
+  const results = await exact.retrieve('refund');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].node.text, 'The refund window is 30 days.');
+});
+
+test('KnoLoRetriever fails closed on invalid UTF-8 bytes in V5 image objects', async () => {
+  const invalidUtf8 = Uint8Array.from([
+    ...new TextEncoder().encode('refund policy '),
+    0xff,
+    0xfe,
+  ]);
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: invalidUtf8,
+        meta: {},
+      },
+    ],
+  });
+  const retriever = new KnoLoRetriever({ image, topK: 2 });
+  await assert.rejects(() => retriever.retrieve('refund'), /valid UTF-8/);
 });

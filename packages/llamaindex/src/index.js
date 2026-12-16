@@ -4,25 +4,41 @@ import {
   queryKnowledgeImageV5,
 } from '@knolo/core';
 
+const DEFAULT_MAX_IMAGE_BYTES = 250 * 1024 * 1024;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export class KnoLoRetriever {
-  constructor({ packPath, pack, imagePath, image, topK = 5 } = {}) {
-    this.packPath = packPath;
+  constructor(options = {}) {
+    if (!isPlainRecord(options)) {
+      throw new TypeError('KnoLoRetriever options must be an object.');
+    }
+    const packPath = ownProperty(options, 'packPath');
+    const pack = ownProperty(options, 'pack');
+    const imagePath = ownProperty(options, 'imagePath');
+    const image = ownProperty(options, 'image');
+    const topK = ownProperty(options, 'topK');
+    const maxImageBytes = ownProperty(options, 'maxImageBytes');
+    this.packPath = validateOptionalPath(packPath, 'packPath');
     this.pack = pack;
-    this.imagePath = imagePath;
+    this.imagePath = validateOptionalPath(imagePath, 'imagePath');
     this.image = image;
-    this.topK = validateTopK(topK);
+    this.topK = validateTopK(topK === undefined ? 5 : topK);
+    this.maxImageBytes = validateMaxImageBytes(
+      maxImageBytes === undefined ? DEFAULT_MAX_IMAGE_BYTES : maxImageBytes
+    );
     this._packPromise = null;
     this._imagePromise = null;
   }
 
   async _getPack() {
     if (this.pack) return this.pack;
+    const packPath = validateOptionalPath(this.packPath, 'packPath');
     if (!this._packPromise) {
-      if (!this.packPath) {
+      if (!packPath) {
         throw new Error('KnoLoRetriever requires either pack or packPath.');
       }
       this._packPromise = import('@knolo/core/node')
-        .then(({ mountPack }) => mountPack({ src: this.packPath }))
+        .then(({ mountPack }) => mountPack({ src: packPath }))
         .catch((error) => {
           this._packPromise = null;
           throw error;
@@ -34,12 +50,13 @@ export class KnoLoRetriever {
 
   async _getImage() {
     if (this.image) return this.image;
+    const imagePath = validateOptionalPath(this.imagePath, 'imagePath');
+    const maxImageBytes = validateMaxImageBytes(this.maxImageBytes);
     if (!this._imagePromise) {
-      if (!this.imagePath) {
+      if (!imagePath) {
         throw new Error('KnoLoRetriever requires either image or imagePath.');
       }
-      this._imagePromise = import('node:fs/promises')
-        .then(({ readFile }) => readFile(this.imagePath))
+      this._imagePromise = readBoundedImageFile(imagePath, maxImageBytes)
         .then((bytes) => mountKnowledgeImageV5(bytes))
         .catch((error) => {
           this._imagePromise = null;
@@ -82,7 +99,7 @@ export class KnoLoRetriever {
       const object = objects.get(hit.objectId);
       return {
         node: {
-          text: object ? new TextDecoder().decode(object.bytes) : '',
+          text: object ? decodeObjectUtf8(object.bytes) : '',
           metadata: {
             id: hit.objectId,
             kind: hit.kind,
@@ -104,11 +121,91 @@ export class KnoLoRetriever {
   }
 }
 
+function isPlainRecord(value) {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function ownProperty(record, key) {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function validateOptionalPath(value, name) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
+    throw new TypeError(
+      `KnoLoRetriever ${name} must be a non-empty string without NUL bytes.`
+    );
+  }
+  return value;
+}
+
 function validateTopK(topK) {
   if (typeof topK !== 'number' || !Number.isSafeInteger(topK) || topK < 1) {
-    throw new RangeError('KnoLoRetriever topK must be a positive safe integer.');
+    throw new RangeError(
+      'KnoLoRetriever topK must be a positive safe integer.'
+    );
   }
   return topK;
+}
+
+function validateMaxImageBytes(maxImageBytes) {
+  if (
+    typeof maxImageBytes !== 'number' ||
+    !Number.isSafeInteger(maxImageBytes) ||
+    maxImageBytes < 1
+  ) {
+    throw new RangeError(
+      'KnoLoRetriever maxImageBytes must be a positive safe integer.'
+    );
+  }
+  return maxImageBytes;
+}
+
+function decodeObjectUtf8(bytes) {
+  try {
+    return FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error('KnoLoRetriever V5 object bytes must be valid UTF-8.');
+  }
+}
+
+async function readBoundedImageFile(imagePath, maxImageBytes) {
+  const { open, stat } = await import('node:fs/promises');
+  const maxBytes = BigInt(maxImageBytes);
+  const info = await stat(imagePath, { bigint: true });
+  if (!info.isFile()) {
+    throw new Error('KnoLoRetriever imagePath must reference a regular file.');
+  }
+  if (info.size > maxBytes) {
+    throw new RangeError(
+      `KnoLoRetriever image exceeds maximum size (${maxImageBytes} bytes).`
+    );
+  }
+  const handle = await open(imagePath, 'r');
+  try {
+    const fdInfo = await handle.stat({ bigint: true });
+    if (!fdInfo.isFile()) {
+      throw new Error(
+        'KnoLoRetriever imagePath must reference a regular file.'
+      );
+    }
+    if (fdInfo.size > maxBytes) {
+      throw new RangeError(
+        `KnoLoRetriever image exceeds maximum size (${maxImageBytes} bytes).`
+      );
+    }
+    const bytes = await handle.readFile();
+    if (bytes.byteLength > maxImageBytes) {
+      throw new RangeError(
+        `KnoLoRetriever image exceeds maximum size (${maxImageBytes} bytes).`
+      );
+    }
+    return bytes;
+  } finally {
+    await handle.close();
+  }
 }
 
 function escapeEqlString(value) {
