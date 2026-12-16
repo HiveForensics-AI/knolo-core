@@ -3,6 +3,7 @@ import type { CortexV1 } from './cortex.js';
 import type { MemoryEngramV1 } from './engram.js';
 import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
 import { normalizeMemoryLabel } from './label.js';
+function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 export type RecallOptionsV1 = {
   topK?: number;
@@ -75,7 +76,7 @@ export function recall(
         sourceFilters,
       })
     )
-    .sort((a, b) => b.score - a.score || b.ts - a.ts || a.id.localeCompare(b.id));
+    .sort((a, b) => b.score - a.score || b.ts - a.ts || cmpStr(a.id, b.id));
 
   const topK = Number.isInteger(opts.topK) && (opts.topK as number) > 0 ? (opts.topK as number) : 10;
   const visibleHits = hasQuery ? hits.filter((hit) => hit.score > 0) : hits;
@@ -242,7 +243,7 @@ function matchesSource(value: string | undefined, filters: string[]): boolean {
 }
 
 function uniqueSorted(values: string[]): string[] {
-  return [...new Set(values)].sort((a, b) => a.localeCompare(b));
+  return [...new Set(values)].sort((a, b) => cmpStr(a, b));
 }
 
 function valueOrDefault(value: number | undefined, fallback: number): number {

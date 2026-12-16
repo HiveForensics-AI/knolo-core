@@ -10,6 +10,7 @@ import {
   normalizeMemoryTimestamp,
 } from './engram.js';
 import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
+function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 export type MemoryOpV1 =
   | {
@@ -143,10 +144,10 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
   return [...memories.values()]
     .map((memory) => ({
       ...memory,
-      labels: [...memory.labels].sort((a, b) => a.localeCompare(b)),
-      links: [...memory.links].sort((a, b) => a.id.localeCompare(b.id)),
+      labels: [...memory.labels].sort((a, b) => cmpStr(a, b)),
+      links: [...memory.links].sort((a, b) => cmpStr(a.id, b.id)),
     }))
-    .sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id));
+    .sort((a, b) => a.ts - b.ts || cmpStr(a.id, b.id));
 }
 
 function normalizeMemoryLog(log: MemoryLogV1): MemoryLogV1 {
@@ -205,14 +206,14 @@ function compareMemoryOps(a: MemoryOpV1, b: MemoryOpV1): number {
   const tsB = b.ts;
   if (tsA !== tsB) return tsA - tsB;
 
-  const actorCmp = a.actor.localeCompare(b.actor);
+  const actorCmp = cmpStr(a.actor, b.actor);
   if (actorCmp !== 0) return actorCmp;
 
   const rankA = memoryOpRank(a.op);
   const rankB = memoryOpRank(b.op);
   if (rankA !== rankB) return rankA - rankB;
 
-  return stableSerializeMemoryOp(a).localeCompare(stableSerializeMemoryOp(b));
+  return cmpStr(stableSerializeMemoryOp(a), stableSerializeMemoryOp(b));
 }
 
 function memoryOpRank(op: MemoryOpV1['op']): number {
@@ -265,7 +266,7 @@ function mergeLabels(
   labels: string[],
   pending?: Set<string>
 ): string[] {
-  if (!pending || pending.size === 0) return [...labels].sort((a, b) => a.localeCompare(b));
+  if (!pending || pending.size === 0) return [...labels].sort((a, b) => cmpStr(a, b));
   return validateMemoryLabels([...labels, ...pending]);
 }
 
@@ -282,7 +283,7 @@ function mergeLinks(
       }
     }
   }
-  return [...map.values()].sort((a, b) => a.id.localeCompare(b.id));
+  return [...map.values()].sort((a, b) => cmpStr(a.id, b.id));
 }
 
 function createLink(op: Extract<MemoryOpV1, { op: 'link' }>): MemoryLinkV1 {

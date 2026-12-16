@@ -1,4 +1,5 @@
 import { normalize } from '../tokenize.js';
+function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 export function normalizeMemoryLabel(label: string): string {
   if (typeof label !== 'string') return '';
@@ -39,7 +40,7 @@ export function validateMemoryLabels(
     out.push(normalized);
   }
 
-  out.sort((a, b) => a.localeCompare(b));
+  out.sort((a, b) => cmpStr(a, b));
   return out;
 }
 

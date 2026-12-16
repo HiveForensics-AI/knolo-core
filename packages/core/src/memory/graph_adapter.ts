@@ -2,6 +2,7 @@ import { computeEdgeId, computeNodeId, normalizeClaimLabel } from '../graph/clai
 import type { ClaimOp } from '../graph/log.js';
 import type { MemoryEngramV1, MemoryLinkV1 } from './engram.js';
 import { validateMemoryLabels } from './label.js';
+function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 type ClaimNodeOp = Extract<ClaimOp, { op: 'upsert_node' }>;
 type ClaimEdgeOp = Extract<ClaimOp, { op: 'add_edge' }>;
@@ -119,9 +120,9 @@ function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
   }
   return copy.sort((a, b) =>
     a.ts - b.ts ||
-    a.actor.localeCompare(b.actor) ||
-    a.relation.localeCompare(b.relation) ||
-    a.to.localeCompare(b.to) ||
-    a.id.localeCompare(b.id)
+    cmpStr(a.actor, b.actor) ||
+    cmpStr(a.relation, b.relation) ||
+    cmpStr(a.to, b.to) ||
+    cmpStr(a.id, b.id)
   );
 }

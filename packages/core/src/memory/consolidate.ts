@@ -4,6 +4,7 @@ import type { MemoryEngramV1 } from './engram.js';
 import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
 import { normalizeMemoryLabel } from './label.js';
 import { normalize } from '../tokenize.js';
+function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 export type ConsolidateMemoriesOptionsV1 = {
   namespacePrefix?: string;
@@ -106,7 +107,7 @@ export function consolidateMemories(
       return true;
     })
     .slice()
-    .sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id))
+    .sort((a, b) => a.ts - b.ts || cmpStr(a.id, b.id))
     .map((memory) => ({
       id: memory.id,
       heading: `${memory.kind}: ${memory.labels.join('/')}`,
@@ -136,12 +137,12 @@ function normalizeNamespacePrefix(value?: unknown): string {
 
 function normalizeKindFilters(kind?: unknown): string[] {
   const values = normalizeStringList(kind, 'kind');
-  return [...new Set(values.map(normalizeKind).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(values.map(normalizeKind).filter(Boolean))].sort((a, b) => cmpStr(a, b));
 }
 
 function normalizeNamespaceFilters(value?: unknown): string[] {
   const values = normalizeStringList(value, 'namespace');
-  return [...new Set(values.map((entry) => normalizeMemoryLabel(entry)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(values.map((entry) => normalizeMemoryLabel(entry)).filter(Boolean))].sort((a, b) => cmpStr(a, b));
 }
 
 function normalizeKind(kind: string): string {
