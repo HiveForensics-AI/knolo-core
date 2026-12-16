@@ -445,7 +445,7 @@ function sliceUtf8(text: string, start: number, end: number): string {
     throw new CodeImageError('CODE_RANGE', 'The range is outside the chunk.');
   }
   const sliced = bytes.subarray(start, end);
-  const decoded = sliced.toString('utf8');
+  const decoded = new TextDecoder('utf-8', { fatal: true }).decode(sliced);
   if (!sliced.equals(Buffer.from(decoded, 'utf8'))) {
     throw new CodeImageError(
       'CODE_RANGE',
