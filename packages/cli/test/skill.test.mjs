@@ -857,6 +857,32 @@ test('registry publish and install write only after the pin matches', async (t) 
   assert.equal(existsSync(liedDir), false);
 });
 
+test('skill search matches Greek prefixes and final sigma without changing the description', async () => {
+  const skill = {
+    name: 'acme/reports',
+    publisher: 'acme',
+    slug: 'reports',
+    description: 'ΑΝΑΛΥΣΗ κόστους',
+    skillSha256: 'a'.repeat(64),
+    policySha256: 'b'.repeat(64),
+    image: null,
+  };
+  const search = async (query) => {
+    const lines = [];
+    await searchSkills(query, {
+      registry: 'https://hub.example.test',
+      fetchImpl: async () => Response.json({ skills: [skill] }),
+      json: true,
+      print: (line) => lines.push(line),
+    });
+    return JSON.parse(lines[0]).skills;
+  };
+  for (const query of ['ΑΝΑΛΥΣ', 'αναλυσ', 'acme ΑΝΑΛΥΣ', 'κόστουσ']) {
+    assert.deepEqual(await search(query), [skill], query);
+  }
+  assert.deepEqual(await search('other ΑΝΑΛΥΣ'), []);
+});
+
 test('skill search and info read the public catalog without a token', async () => {
   const calls = [];
   function json(status, body) {
