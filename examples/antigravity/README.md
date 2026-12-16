@@ -28,6 +28,17 @@ Copy the `mcpServers.knolo` block into the Antigravity global config at
 `~/.gemini/config/mcp_config.json`, or place `mcp_config.json` in
 `.agents/` at the workspace root. In the CLI, `/mcp` opens the MCP manager.
 
+## Smoke test
+
+```sh
+node examples/antigravity/smoke.mjs
+```
+
+The offline smoke test validates the JSON config, runs the workspace
+`@knolo/mcp` server over stdio against the pinned `examples/glama` image,
+checks `initialize`, `tools/list`, `knolo_status`, `knolo_search` + receipt
+creation, and confirms a missing config fails closed.
+
 ## Tools
 
 Without a `kar` block the server exposes `knolo_search`, `knolo_get`,
