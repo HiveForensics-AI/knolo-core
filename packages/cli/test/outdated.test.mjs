@@ -309,3 +309,59 @@ test('help and a missing lockfile use the command exit path', () => {
   assert.equal(missing.stdout, '');
   assert.match(missing.stderr, /knolo\.lock\.json is missing/);
 });
+
+test('--pack limits requests, JSON and exit status to one locked name', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-pack-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const packs = {
+    'acme/other': { version: '0.1.0', sha256: OTHER },
+    'acme/refund-policy': { version: '1.2.0', sha256: PIN },
+  };
+  const { result, urls, printed, before, after } = await runOutdated(
+    ['--pack', 'acme/refund-policy', '--json'],
+    { cwd, packs, fetchImpl: async () => jsonResponse(infoBody('1.2.0', PIN)) }
+  );
+  assert.equal(after, before);
+  assert.deepEqual(
+    urls.map((call) => call.url),
+    ['https://hub.example.test/api/v1/packs/acme/refund-policy']
+  );
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(JSON.parse(printed[0]).packs.map((row) => row.name), [
+    'acme/refund-policy',
+  ]);
+  const changed = await runOutdated(['--pack', 'acme/refund-policy'], {
+    cwd,
+    packs,
+    fetchImpl: async () => jsonResponse(infoBody('2.0.0', LATEST)),
+  });
+  assert.equal(changed.result.exitCode, 1);
+  assert.match(changed.printed[0], /newer/);
+  assert.doesNotMatch(changed.printed[0], /acme\/other/);
+  assert.equal(changed.after, changed.before);
+});
+
+test('invalid --pack selections fail before any request', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-invalid-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  let requests = 0;
+  const options = {
+    cwd,
+    packs: { 'acme/one': { version: '1.0.0', sha256: PIN } },
+    fetchImpl: async () => {
+      requests++;
+      throw new Error('unexpected request');
+    },
+  };
+  for (const [args, error] of [
+    [[], /Missing value/],
+    [['--json'], /Missing value/],
+    [['bad'], /Invalid pack spec/],
+    [['acme/one@latest'], /must not include a version/],
+    [['acme/one', '--pack', 'acme/one'], /Duplicate flag/],
+    [['acme/missing'], /not in knolo\.lock\.json/],
+  ]) {
+    await assert.rejects(runOutdated(['--pack', ...args], options), error);
+  }
+  assert.equal(requests, 0);
+});
