@@ -1,0 +1,6 @@
+Lantern Steps | ending cue | turnback
+Written bar: 3
+Visit: 1
+Next bar: 4
+Next pitch: F4
+Play the first ending, then return to bar 2.
