@@ -143,12 +143,12 @@ try {
   if (typeof receiptId !== 'string' || !receiptId.startsWith('qr_')) {
     throw new Error(`receiptId ${JSON.stringify(receiptId)}`);
   }
-  const config = JSON.parse(await readFile(configPath, 'utf8')) as {
+  const config = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(configPath))) as {
     auditDir?: unknown;
   };
   if (typeof config.auditDir !== 'string') throw new Error('missing auditDir');
   const receipt = JSON.parse(
-    await readFile(path.join(config.auditDir, `${receiptId}.json`), 'utf8')
+    new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path.join(config.auditDir, `${receiptId}.json`)))
   ) as { version?: unknown };
   if (receipt.version !== 'openclaw-knolo-query-v1') {
     throw new Error(`receipt version ${JSON.stringify(receipt.version)}`);
