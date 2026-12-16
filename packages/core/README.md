@@ -156,9 +156,13 @@ Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
 available in the V5 EQL surface.
 
-V5 policy evaluation is available for committed policy roots. It applies
-deny-precedence rules to query hits and returns an authorization root bound to
-the image state root, query plan root, policy root, principal, and action.
+When creating a V5 child image, `createKnowledgeImageV5` commits the supplied
+`policy` for the whole child image. Omit it to inherit the parent policy root.
+An explicit `commitOverrides.policyRoot` takes precedence over both.
+
+V5 policy evaluation applies deny-precedence rules to query hits and returns an
+authorization root bound to the image state root, query plan root, policy root,
+principal, and action.
 
 Signed authority envelopes can bind an externally resolved principal to that
 authorization root. Signature verification and key resolution are injected by
