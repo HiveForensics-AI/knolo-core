@@ -53,6 +53,7 @@ export async function collectRegistryList({
 
   for (let page = 0; page < maxPages; page += 1) {
     const params = { ...searchParams, limit: pageSize };
+    delete params.cursor;
     if (cursor !== undefined) params.cursor = cursor;
     const pageUrl = registryApiUrl(registry, segments, params);
     let body;
@@ -68,7 +69,11 @@ export async function collectRegistryList({
       throw error;
     }
 
-    if (!isRecord(body) || !Array.isArray(body[itemKey])) {
+    const pageItems =
+      isRecord(body) && Object.prototype.hasOwnProperty.call(body, itemKey)
+        ? body[itemKey]
+        : undefined;
+    if (!Array.isArray(pageItems)) {
       throw new Error(
         invalidMessage || `Registry returned an invalid ${itemKey} response.`
       );
@@ -78,9 +83,11 @@ export async function collectRegistryList({
       firstBody = body;
       url = String(pageUrl);
     }
-    items.push(...body[itemKey]);
+    for (const item of pageItems) items.push(item);
 
-    const next = body.nextCursor;
+    const next = Object.prototype.hasOwnProperty.call(body, 'nextCursor')
+      ? body.nextCursor
+      : undefined;
     if (next === undefined || next === null || next === '') {
       return { items, firstBody, url, pages: page + 1 };
     }
@@ -110,7 +117,19 @@ function isInvalidCursor(error) {
   if (error.code === 'invalid_cursor') return true;
   const body = error.body;
   if (!isRecord(body)) return false;
-  if (body.code === 'invalid_cursor') return true;
-  if (body.error === 'invalid_cursor') return true;
-  return isRecord(body.error) && body.error.code === 'invalid_cursor';
+  if (
+    Object.prototype.hasOwnProperty.call(body, 'code') &&
+    body.code === 'invalid_cursor'
+  ) {
+    return true;
+  }
+  const errField = Object.prototype.hasOwnProperty.call(body, 'error')
+    ? body.error
+    : undefined;
+  if (errField === 'invalid_cursor') return true;
+  return (
+    isRecord(errField) &&
+    Object.prototype.hasOwnProperty.call(errField, 'code') &&
+    errField.code === 'invalid_cursor'
+  );
 }
