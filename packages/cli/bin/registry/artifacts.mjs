@@ -154,7 +154,7 @@ async function safeResponseText(response) {
           text = String((await response.text()) || '').slice(0, maxBytes);
           return;
         }
-        const decoder = new TextDecoder();
+        const decoder = new TextDecoder('utf-8', { fatal: true });
         let bytes = 0;
         for (let reads = 0; bytes < maxBytes && reads < maxBytes; reads += 1) {
           const { value, done } = await reader.read();
