@@ -371,7 +371,7 @@ function mountsOf(config) {
 async function readPolicy(policyPath) {
   let text;
   try {
-    text = await readFile(policyPath, 'utf8');
+    text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(policyPath));
   } catch (error) {
     throw new Error(
       `Could not read policy: ${messageOf(error)} Nothing was written.`
@@ -419,7 +419,7 @@ async function assertPresent(filePath, missingMessage) {
 async function readConfig(configPath) {
   let text;
   try {
-    text = await readFile(configPath, 'utf8');
+    text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(configPath));
   } catch (error) {
     if (error?.code === 'ENOENT') return { existed: false, value: null };
     throw error;
@@ -442,7 +442,7 @@ async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
   let text;
   try {
-    text = await readFile(filePath, 'utf8');
+    text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(filePath));
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
