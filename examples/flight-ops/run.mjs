@@ -95,20 +95,20 @@ function runCli(args, cwd) {
   return { status: result.status ?? 1, stdout: result.stdout ?? '', stderr: result.stderr ?? '' };
 }
 
-const events = JSON.parse(readFileSync(path.join(here, 'events.json'), 'utf8'));
+const events = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path.join(here, 'events.json'))));
 const parsedEvents = parseFlightEvents(events);
 if (!parsedEvents.ok) throw new Error(`${parsedEvents.code}: ${parsedEvents.message}`);
 const flight = await flightImageFromDocument(parsedEvents.document);
 const again = await flightImageFromDocument(parsedEvents.document);
 if (Buffer.compare(flight.bytes, again.bytes) !== 0) throw new Error('flight image bytes changed between builds');
 
-const expected = JSON.parse(readFileSync(path.join(here, 'expected.json'), 'utf8'));
+const expected = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path.join(here, 'expected.json'))));
 if (expected.flightStateRoot !== flight.stateRoot) {
   throw new Error(`flight state root ${flight.stateRoot}, expected ${expected.flightStateRoot}`);
 }
 
-const flightSource = readFileSync(path.join(here, 'knowledge.ceg.yaml'), 'utf8');
-const gapSource = readFileSync(path.join(here, 'gap.ceg.yaml'), 'utf8');
+const flightSource = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path.join(here, 'knowledge.ceg.yaml')));
+const gapSource = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path.join(here, 'gap.ceg.yaml')));
 const geofencePlan = plan(cegNodeId('flight'), { supports: 'F_S' }, { F_S: ['geofence-clear'] }, { F_S: '1' });
 const failsafePlan = plan(cegNodeId('flight'), { supports: 'F_S' }, { F_S: ['failsafe-clear'] }, { F_S: '1' });
 const flightGraph = evaluate(
@@ -158,7 +158,7 @@ const checklistPlan = plan(cegNodeId('arming'), { requires: 'F_S', valid_before:
 evaluate(
   'checklist-before-arm',
   review.bytes,
-  readFileSync(path.join(here, 'checklist.ceg.yaml'), 'utf8'),
+  new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path.join(here, 'checklist.ceg.yaml'))),
   checklistPlan,
   'Which committed evidence meets the checklist-complete requirement?',
   'SATISFIED',
@@ -166,7 +166,7 @@ evaluate(
 evaluate(
   'checklist-gap',
   armingOnly.bytes,
-  readFileSync(path.join(here, 'checklist-gap.ceg.yaml'), 'utf8'),
+  new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path.join(here, 'checklist-gap.ceg.yaml'))),
   plan(cegNodeId('arming'), { requires: 'F_S' }, { F_S: ['checklist-complete'] }, { F_S: '1' }),
   'Which committed evidence meets the checklist-complete requirement?',
   'UNSATISFIED_EVIDENCE_REQUIREMENTS',
