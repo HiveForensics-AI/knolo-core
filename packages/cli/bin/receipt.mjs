@@ -417,7 +417,7 @@ async function citeBundle(args, options) {
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
     // Keep hashing `raw` unchanged so bundleSha256 matches the file bytes on disk.
-    bundle = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
+    bundle = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw).replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
