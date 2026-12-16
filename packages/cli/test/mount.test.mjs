@@ -4,6 +4,7 @@ import {
   access,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   writeFile,
   mkdir,
@@ -688,6 +689,53 @@ test('list prints mounts and remove refuses the last one', async () => {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('mount add and remove support long config filenames', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const files = await writeImage(cwd, imageWith(boxPolicy));
+  const name = `${'m'.repeat(245)}.json`;
+  const run = (...args) =>
+    runMountCli([...args, '--config', name], {
+      core,
+      cwd,
+      homeDir: home,
+      addPack: forbiddenAdd,
+      print() {},
+    });
+  const add = (id) =>
+    run(
+      'add',
+      `sha256:${files.digest}`,
+      '--path',
+      files.imagePath,
+      '--policy',
+      files.policyPath,
+      '--id',
+      id,
+      '--audit-dir',
+      home
+    );
+  await add('first');
+  await add('second');
+  assert.deepEqual(
+    (await run('list')).mounts.map((item) => item.id),
+    ['first', 'second']
+  );
+  await run('remove', 'first');
+  const saved = JSON.parse(await readFile(path.join(cwd, name), 'utf8'));
+  assert.deepEqual(
+    saved.mounts.map((item) => item.id),
+    ['second']
+  );
+  assert.equal(saved.mounts[0].sha256, files.digest);
+  assert.deepEqual((await readdir(cwd)).sort(), [
+    name,
+    'policy.json',
+    'skills.v5',
+  ]);
 });
 
 test('a config saved with a UTF-8 byte order mark is listed and updated', async () => {
