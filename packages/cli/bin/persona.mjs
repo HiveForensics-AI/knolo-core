@@ -875,6 +875,9 @@ function assertSignature(stored) {
     throw new Error('invalid creator signature');
   }
   const signature = Buffer.from(stored.signature, 'base64');
+  if (signature.toString('base64') !== stored.signature) {
+    throw new Error('PERSONA_SIGNATURE_INVALID: malformed base64 signature.');
+  }
   if (signature.length !== 64 || signature.toString('base64') !== stored.signature) {
     throw new Error('invalid creator signature');
   }
