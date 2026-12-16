@@ -859,7 +859,7 @@ function buildDocsFromFiles(files, rootDir) {
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
-    const text = readFileSync(file.absolutePath, 'utf8');
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file.absolutePath));
     if (!text.trim()) {
       skipped.push(rel);
       continue;
@@ -1393,7 +1393,7 @@ async function cmdExplain(core, args) {
     );
   const packPath = path.resolve(process.cwd(), flags.pack);
   const receipt = JSON.parse(
-    readFileSync(path.resolve(process.cwd(), receiptPath), 'utf8')
+    new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path.resolve(process.cwd(), receiptPath)))
   );
   const bytes = Uint8Array.from(readFileSync(packPath));
   if (core.isKnowledgeImageV5?.(bytes)) {
@@ -1725,7 +1725,7 @@ async function cmdSemanticInspect(core, args) {
   if (!flags.sidecar)
     throw createError('Usage: knolo semantic:inspect --sidecar <path>');
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
-  const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
+  const sidecar = core.parseSidecar(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(sidecarPath)));
   console.log(
     JSON.stringify(
       {
@@ -1762,7 +1762,7 @@ async function cmdSemanticValidate(core, args) {
       'semantic:validate targets V4 packs. Query V5 images with bounded EQL through knolo query.'
     );
   const pack = await mountPackFromBytes(core, packBytes);
-  const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
+  const sidecar = core.parseSidecar(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(sidecarPath)));
   core.validateSidecarForPack({ sidecar, pack, modelId });
   if (sidecar.blocks.length !== pack.blocks.length)
     throw createError(
@@ -2004,7 +2004,7 @@ function loadAgentsFromDir(agentsDir, core) {
 
   const loaded = entries.map((file) => {
     const full = path.join(path.resolve(agentsDir), file);
-    const parsed = parseAgentFileContent(readFileSync(full, 'utf8'), full);
+    const parsed = parseAgentFileContent(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(full)), full);
     const agent =
       parsed?.agent && typeof parsed.agent === 'object' ? parsed.agent : parsed;
     if (typeof core.validateAgentDefinition === 'function')
@@ -2090,7 +2090,7 @@ async function runDirectMode(core, firstArg, restArgs) {
   if (!inFile) throw createError('Usage: knolo <input.json> [output.knolo]');
 
   const docs = JSON.parse(
-    readFileSync(path.resolve(process.cwd(), inFile), 'utf8')
+    new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(path.resolve(process.cwd(), inFile)))
   );
   if (!Array.isArray(docs))
     throw createError('Input JSON must be an array of docs.');
