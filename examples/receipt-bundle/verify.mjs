@@ -11,7 +11,7 @@ if (!bundlePath || !imagePath) {
   process.exit(2);
 }
 
-const bundle = JSON.parse(readFileSync(resolve(bundlePath), 'utf8'));
+const bundle = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(resolve(bundlePath))));
 const image = readFileSync(resolve(imagePath));
 const report = verifyKnoloReceiptBundleV1(bundle, image);
 console.log(JSON.stringify(report, null, 2));
