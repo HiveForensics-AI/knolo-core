@@ -21,7 +21,7 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
 
 const documents = [
   {
