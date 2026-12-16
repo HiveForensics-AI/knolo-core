@@ -2798,6 +2798,15 @@ test('V5 queries use Box paths without changing source and docId precedence', as
     readFileSync(path.join(cwd, 'result.json'), 'utf8')
   );
   assert.equal(receipt.resultRoot, resultRoot);
+  const explained = JSON.parse(
+    runCli(['explain', 'result.json', '--pack', 'files.v5'], cwd)
+  );
+  assert.equal(explained.verified, true);
+  assert.equal(explained.resultRoot, resultRoot);
+  assert.deepEqual(
+    explained.hits.map(({ objectId, source }) => ({ objectId, source })),
+    hits.map(({ objectId, source }) => ({ objectId, source }))
+  );
 });
 
 test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
