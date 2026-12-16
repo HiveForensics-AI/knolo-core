@@ -603,7 +603,7 @@ async function readImage(filePath) {
 async function readJson(filePath, label) {
   let text;
   try {
-    text = await readFile(filePath, 'utf8');
+    text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(filePath));
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
@@ -621,7 +621,7 @@ async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
   let text;
   try {
-    text = await readFile(filePath, 'utf8');
+    text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(filePath));
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
