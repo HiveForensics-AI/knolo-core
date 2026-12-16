@@ -16,7 +16,7 @@ const EXPECTED_TOOLS = [
 ];
 
 async function blockedConfig(configPath: string): Promise<string> {
-  const config = JSON.parse(await readFile(configPath, 'utf8')) as {
+  const config = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(configPath))) as {
     auditDir?: unknown;
   };
   const blocker = path.join(path.dirname(configPath), 'not-a-directory');
@@ -131,12 +131,12 @@ try {
   }
   const configPath = process.env.KNOLO_MCP_CONFIG;
   if (configPath === undefined) throw new Error('missing KNOLO_MCP_CONFIG');
-  const config = JSON.parse(await readFile(configPath, 'utf8')) as {
+  const config = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(configPath))) as {
     auditDir?: unknown;
   };
   if (typeof config.auditDir !== 'string') throw new Error('missing auditDir');
   const receipt = JSON.parse(
-    await readFile(path.join(config.auditDir, `${receiptId}.json`), 'utf8')
+    new TextDecoder('utf-8', { fatal: true }).decode(await readFile(path.join(config.auditDir, `${receiptId}.json`)))
   ) as { version?: unknown };
   if (receipt.version !== 'openclaw-knolo-query-v1') {
     throw new Error(`receipt version ${JSON.stringify(receipt.version)}`);
