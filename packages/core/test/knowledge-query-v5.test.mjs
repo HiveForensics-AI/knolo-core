@@ -527,3 +527,32 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   assert.equal(eql.hits[0].objectId, earlier.id);
   verifyKnowledgeQueryResultV5(image, eql);
 });
+
+test('relevance limits title matches to the first line for CR, LF and CRLF', () => {
+  const chunk = (text) => ({
+    kind: 'chunk',
+    bytes: new TextEncoder().encode(text),
+    meta: {},
+  });
+  for (const newline of ['\n', '\r\n', '\r']) {
+    const image = createKnowledgeImageV5({
+      objects: [
+        chunk('Billing guide'),
+        chunk(['Notes', 'Billing setup', 'Billing FAQ'].join(newline)),
+      ],
+    });
+    const result = queryKnowledgeImageV5(image, {
+      ...textPlan(['billing']),
+      limit: 1,
+    });
+    const top = image.objects.find(
+      (object) => object.id === result.hits[0].objectId
+    );
+    assert.equal(
+      new TextDecoder().decode(top.bytes),
+      'Billing guide',
+      JSON.stringify(newline)
+    );
+    verifyKnowledgeQueryResultV5(image, result);
+  }
+});
