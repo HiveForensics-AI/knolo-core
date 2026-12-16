@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -16,6 +16,7 @@ const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
+export const MAX_MASTRA_CONFIG_BYTES = 1024 * 1024;
 
 const identifierSchema = z
   .string()
@@ -193,6 +194,46 @@ export function knoloPluginConfig(
   };
 }
 
+export async function readBoundedFileBytes(
+  filePath: string,
+  maxBytes: number,
+  notFoundCode: 'IMAGE_UNAVAILABLE' | 'IMAGE_INVALID',
+  subject: string
+): Promise<Buffer> {
+  let raw: Buffer;
+  try {
+    const metadata = await stat(filePath, { bigint: true });
+    if (!metadata.isFile()) {
+      throw new KnoloPluginError(
+        notFoundCode,
+        `${subject} path must point to a regular file.`
+      );
+    }
+    if (metadata.size > BigInt(maxBytes)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `${subject} exceeds ${maxBytes} bytes.`
+      );
+    }
+    raw = await readFile(filePath);
+  } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
+    throw new KnoloPluginError(
+      notFoundCode,
+      `Could not read ${subject}: ${
+        error instanceof Error ? error.message : 'unknown error'
+      }`
+    );
+  }
+  if (raw.byteLength > maxBytes) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${subject} exceeds ${maxBytes} bytes.`
+    );
+  }
+  return raw;
+}
+
 export async function loadKnoloMastraConfigFile(
   filePath: string
 ): Promise<KnoloMastraConfig> {
@@ -202,17 +243,12 @@ export async function loadKnoloMastraConfigFile(
       'Knolo config path must be absolute.'
     );
   }
-  let raw: Buffer;
-  try {
-    raw = await readFile(filePath);
-  } catch (error) {
-    throw new KnoloPluginError(
-      'IMAGE_UNAVAILABLE',
-      `Could not read Knolo config: ${
-        error instanceof Error ? error.message : 'unknown error'
-      }`
-    );
-  }
+  const raw = await readBoundedFileBytes(
+    filePath,
+    MAX_MASTRA_CONFIG_BYTES,
+    'IMAGE_UNAVAILABLE',
+    'Knolo config'
+  );
   let text: string;
   try {
     text = UTF8.decode(raw);

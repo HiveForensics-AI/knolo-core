@@ -53,25 +53,42 @@ export function requireGraph(
   return pinned;
 }
 
-// A trace from a session with a bound graph has knowledgeRoot in its image
-// identity, even when no KAR evaluation ran. It verifies only with the graph.
-function bindsGraph(answer: unknown): boolean {
-  if (!answer || typeof answer !== 'object' || Array.isArray(answer))
-    return false;
-  const { karEvaluations, image } = answer as {
-    karEvaluations?: unknown;
-    image?: { knowledgeRoot?: unknown } | null;
-  };
-  if (Array.isArray(karEvaluations) && karEvaluations.length > 0) return true;
-  return typeof image?.knowledgeRoot === 'string';
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function questionOf(answer: unknown, supplied: string | undefined): string {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+// A trace from a session with a bound graph has knowledgeRoot in its image
+// identity, even when no KAR evaluation ran. It verifies only with the graph.
+export function bindsGraph(answer: unknown): boolean {
+  if (!isPlainObject(answer)) return false;
+  if (
+    hasOwn(answer, 'karEvaluations') &&
+    Array.isArray(answer.karEvaluations) &&
+    answer.karEvaluations.length > 0
+  ) {
+    return true;
+  }
+  if (!hasOwn(answer, 'image') || !isPlainObject(answer.image)) {
+    return false;
+  }
+  return (
+    hasOwn(answer.image, 'knowledgeRoot') &&
+    typeof answer.image.knowledgeRoot === 'string'
+  );
+}
+
+export function questionOf(
+  answer: unknown,
+  supplied: string | undefined
+): string {
   if (supplied !== undefined) return supplied;
   if (
-    answer &&
-    typeof answer === 'object' &&
-    'question' in answer &&
+    isPlainObject(answer) &&
+    hasOwn(answer, 'question') &&
     typeof answer.question === 'string'
   ) {
     return answer.question;
@@ -139,6 +156,18 @@ export async function verifyEvidence(input: {
       'Provide exactly one of result or dossier.'
     );
   }
+  if (input.result !== undefined && !isPlainObject(input.result)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'KAR verification result must be a JSON object.'
+    );
+  }
+  if (input.dossier !== undefined && !isPlainObject(input.dossier)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'KAR verification dossier must be a JSON object.'
+    );
+  }
   const mount = input.service.readAuthorizedMount(input.mountId, input.caller);
   const pinned = requireGraph(input.graphs, input.mountId);
   const dossier = input.dossier;
@@ -148,14 +177,17 @@ export async function verifyEvidence(input: {
         graph: pinned.graph,
         plan: input.plan,
         proposition: input.proposition,
-        manifest: dossier.manifest,
-        certificate: dossier.certificate,
-        ...(dossier.evaluation === undefined
-          ? {}
-          : { evaluation: dossier.evaluation }),
-        ...(dossier.evidenceMarkdown === undefined
-          ? {}
-          : { evidenceMarkdown: dossier.evidenceMarkdown }),
+        manifest: hasOwn(dossier, 'manifest') ? dossier.manifest : undefined,
+        certificate: hasOwn(dossier, 'certificate')
+          ? dossier.certificate
+          : undefined,
+        ...(hasOwn(dossier, 'evaluation') && dossier.evaluation !== undefined
+          ? { evaluation: dossier.evaluation }
+          : {}),
+        ...(hasOwn(dossier, 'evidenceMarkdown') &&
+        dossier.evidenceMarkdown !== undefined
+          ? { evidenceMarkdown: dossier.evidenceMarkdown }
+          : {}),
       })
     : verifyKar({
         image: mount.image,
