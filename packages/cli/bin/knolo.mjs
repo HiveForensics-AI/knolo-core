@@ -649,7 +649,7 @@ function ensureDirectoryMissingOrEmpty(targetDir) {
 function copyDirectoryContents(sourceDir, targetDir) {
   mkdirSync(targetDir, { recursive: true });
   const entries = readdirSync(sourceDir, { withFileTypes: true }).sort((a, b) =>
-    a.name.localeCompare(b.name)
+    (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
   );
   for (const entry of entries) {
     const sourcePath = path.join(sourceDir, entry.name);
@@ -1790,7 +1790,7 @@ function listDirectoriesRecursively(root) {
     } catch {
       continue;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
       if (SKIP_DIRS.has(entry.name)) continue;
@@ -2000,7 +2000,7 @@ function loadAgentsFromDir(agentsDir, core) {
     .filter((name) =>
       ['.json', '.yaml', '.yml'].includes(path.extname(name).toLowerCase())
     )
-    .sort((a, b) => a.localeCompare(b));
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   const loaded = entries.map((file) => {
     const full = path.join(path.resolve(agentsDir), file);
@@ -2021,14 +2021,14 @@ function loadAgentsFromDir(agentsDir, core) {
   for (const [id, files] of dupes.entries()) {
     if (files.length > 1) {
       throw createError(
-        `Duplicate agent id "${id}" found in files: ${files.sort((a, b) => a.localeCompare(b)).join(', ')}`
+        `Duplicate agent id "${id}" found in files: ${files.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(', ')}`
       );
     }
   }
 
   const agents = loaded
     .map((x) => x.agent)
-    .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    .sort((a, b) => { const sa=String(a.id), sb=String(b.id); return sa < sb ? -1 : sa > sb ? 1 : 0; });
   const registry = { version: 1, agents };
   if (typeof core.validateAgentRegistry === 'function')
     core.validateAgentRegistry(registry);
