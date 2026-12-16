@@ -428,6 +428,36 @@ test('init creates config and sample docs', () => {
   assert.ok(existsSync(path.join(cwd, 'docs/hello.md')));
 });
 
+test('init creates a buildable sample alongside Explorer metadata', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-init-metadata-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const docs = path.join(cwd, 'docs');
+  mkdirSync(docs);
+  const names = ['Desktop.INI', 'Thumbs.db', '.gitkeep'];
+  for (const name of names) writeFileSync(path.join(docs, name), name);
+
+  runCli(['init'], cwd);
+  assert.ok(existsSync(path.join(docs, 'hello.md')));
+  assert.match(runCli(['build'], cwd), /indexed 1 files/);
+  for (const name of names) {
+    assert.equal(readFileSync(path.join(docs, name), 'utf8'), name);
+  }
+});
+
+test('init still respects existing files and directories in docs', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-cli-init-existing-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const name of ['guide.md', 'other.ini', 'Thumbs.db']) {
+    const cwd = path.join(root, name);
+    const docs = path.join(cwd, 'docs');
+    mkdirSync(docs, { recursive: true });
+    if (name === 'Thumbs.db') mkdirSync(path.join(docs, name));
+    else writeFileSync(path.join(docs, name), 'Existing content');
+    runCli(['init'], cwd);
+    assert.equal(existsSync(path.join(docs, 'hello.md')), false, name);
+  }
+});
+
 test('build produces default pack', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-'));
   runCli(['init'], cwd);

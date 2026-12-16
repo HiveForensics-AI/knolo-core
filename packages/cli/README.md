@@ -297,6 +297,10 @@ be combined.
 
 ### Build a Knowledge Pack
 
+`knolo init` creates `docs/hello.md` when `docs/` is empty apart from dotfiles
+and Windows Explorer metadata files (`desktop.ini` and `Thumbs.db`). It leaves
+those files in place.
+
 ```bash
 knolo build
 ```

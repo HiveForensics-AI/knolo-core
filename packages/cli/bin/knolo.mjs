@@ -575,10 +575,12 @@ async function cmdInit() {
     console.log('• kept existing docs/');
   }
 
-  const visibleEntries = readdirSync(docsDir).filter(
-    (name) => !name.startsWith('.')
+  const hasContent = readdirSync(docsDir, { withFileTypes: true }).some(
+    (entry) =>
+      !entry.name.startsWith('.') &&
+      !(entry.isFile() && /^(?:desktop\.ini|thumbs\.db)$/i.test(entry.name))
   );
-  if (visibleEntries.length === 0 && !existsSync(samplePath)) {
+  if (!hasContent && !existsSync(samplePath)) {
     writeFileSync(
       samplePath,
       '# Hello from KnoLo\n\nThis is a starter document for KnoLo CLI demos.\n',
