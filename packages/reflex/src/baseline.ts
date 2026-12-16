@@ -59,6 +59,8 @@ export async function compareReflexVariantsV1(
       throw new Error('Evaluation variants require IDs and model identities.');
     if (!isText(v.model.modelId) || typeof v.model.run !== 'function')
       throw new Error('Evaluation variants require IDs and model identities.');
+    if (v.session !== undefined && !isSession(v.session))
+      throw new Error('Evaluation variant session must be a Reflex session.');
     if (seen.has(v.id)) throw new Error(`Duplicate variant ID: ${v.id}`);
     seen.add(v.id);
   }
@@ -94,6 +96,11 @@ export async function compareReflexVariantsV1(
           : countTokens(`${task.query}\n\n${selected.context}`);
       if (!isObj(result) || typeof result.failure !== 'boolean')
         throw new Error('Variant result requires a boolean failure flag.');
+      if (
+        result.policyViolation !== undefined &&
+        typeof result.policyViolation !== 'boolean'
+      )
+        throw new Error('Variant policyViolation must be a boolean.');
       const { outputTokens = 0, latencyMs = elapsed } = result;
       if (!Number.isSafeInteger(outputTokens) || outputTokens < 0)
         throw new Error('Variant outputTokens must be a non-negative integer.');
@@ -137,6 +144,8 @@ export async function compareReflexVariantsV1(
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v);
+const isSession = (v: unknown): v is ReflexSessionV1 =>
+  isObj(v) && 'lexicalPack' in v && 'manifest' in v && 'reader' in v;
 const isText = (s: unknown): s is string => typeof s === 'string' && !!s.trim();
 
 function countTokens(text: string): number {
