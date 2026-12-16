@@ -557,6 +557,38 @@ async function loadKar() {
   throw new Error('Could not load @knolo/core/kar. Build packages/core first.');
 }
 
+const KAR_VALUE_FLAGS = new Set([
+  'a',
+  'b',
+  'block-map',
+  'build',
+  'claim',
+  'decisions',
+  'domain',
+  'gold',
+  'graph',
+  'image',
+  'input',
+  'kar',
+  'mapping',
+  'new',
+  'old',
+  'other',
+  'out',
+  'pack',
+  'packet',
+  'plan',
+  'previous',
+  'proposals',
+  'queries',
+  'query',
+  'result',
+  'reviewer-id',
+  'role',
+  'source',
+  'template',
+]);
+
 function parseArgs(argv) {
   const flags = { planList: [], queryList: [], templateList: [] };
   const positionals = [];
@@ -567,6 +599,9 @@ function parseArgs(argv) {
     else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      if (!KAR_VALUE_FLAGS.has(key)) {
+        throw new Error(`Unknown kar option "${arg}".\n${USAGE}`);
+      }
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
       if (key === 'plan') flags.planList.push(value);

@@ -418,3 +418,15 @@ test('version, demo, and conformance', () => {
   assert.match(demo.stdout, /operations UNSATISFIED_EVIDENCE_REQUIREMENTS missing-permit/);
   assert.match(demo.stdout, /VERIFIED/);
 });
+
+test('kar CLI rejects unknown options before missing-value checks', () => {
+  for (const [args, pattern] of [
+    [['kar', 'evaluate', '--bogus'], /Unknown kar option "--bogus"/],
+    [['kar', 'evaluate', '--bogus', 'value'], /Unknown kar option "--bogus"/],
+    [['kar', 'evaluate', '--__proto__', 'value'], /Unknown kar option "--__proto__"/],
+  ]) {
+    const res = run(args);
+    assert.notEqual(res.status, 0, `${args.join(' ')} should fail`);
+    assert.match(res.stderr, pattern);
+  }
+});
