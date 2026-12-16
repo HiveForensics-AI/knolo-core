@@ -648,6 +648,19 @@ async function writeAutoRebuild(
 }
 
 function withinAutoRebuildInterval(record: BoxAutoRebuild, now: Date): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T/.exec(record.at);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  ) {
+    return false;
+  }
   const at = Date.parse(record.at);
   if (!Number.isFinite(at)) return false;
   const delta = now.getTime() - at;
