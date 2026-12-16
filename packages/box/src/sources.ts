@@ -177,18 +177,28 @@ export function selectNewestSessions<
 function sessionTimestamp(value: string) {
   // Require a zone: a local datetime must not depend on the builder's TZ.
   const match =
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:Z|[+-]\d{2}:\d{2})$/iu.exec(
+    /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:Z|[+-]\d{2}:\d{2})$/iu.exec(
       value
     );
   const time = match ? Date.parse(value) : Number.NaN;
-  if (!Number.isFinite(time))
+  const year = Number(match?.[1]);
+  const month = Number(match?.[2]);
+  const day = Number(match?.[3]);
+  // Date.parse rolls over an impossible date like 2026-02-30, so check the parts.
+  const check = new Date(0);
+  check.setUTCFullYear(year, month - 1, day);
+  if (
+    !Number.isFinite(time) ||
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() + 1 !== month ||
+    check.getUTCDate() !== day
+  )
     return { time: null, timeKey: Buffer.from(value) };
   // Date.parse truncates at milliseconds, and .1234 and .123400 are equal.
-  const fraction = match?.[1]?.slice(3) ?? '';
+  const fraction = match?.[4]?.slice(3) ?? '';
   let end = fraction.length;
   while (fraction[end - 1] === '0') end -= 1;
-  return { time, timeKey: Buffer.from(fraction.slice(0, end)) };
-}
+  return { time, timeKey: Buffer.from(fraction.slice(0, end)) };}
 
 async function collectFiles(
   config: BoxConfig,
