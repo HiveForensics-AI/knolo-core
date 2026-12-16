@@ -83,19 +83,19 @@ export async function loadBoxConfig(
   // that runs the command. The MCP autoRebuild hook and a background watch
   // start from another working directory with the same --config path.
   const configDir = path.dirname(path.resolve(configPath));
+  const rawGrokHome = Object.hasOwn(record, 'grokHome')
+    ? checkedPathString(record.grokHome, 'grokHome')
+    : base.grokHome;
   const grokHome = path.resolve(
     configDir,
-    expandPath(
-      typeof record.grokHome === 'string' ? record.grokHome : base.grokHome,
-      home,
-      base.grokHome
-    )
+    expandPath(rawGrokHome, home, base.grokHome)
   );
   const identity = resolveIdentity(record, env);
-  const agents =
-    record.agents === undefined ? base.agents : agentList(record.agents);
+  const agents = Object.hasOwn(record, 'agents')
+    ? agentList(record.agents)
+    : base.agents;
   const scopes = defaultScopes(grokHome);
-  if (record.scopes !== undefined) {
+  if (Object.hasOwn(record, 'scopes') && record.scopes !== undefined) {
     if (
       !record.scopes ||
       typeof record.scopes !== 'object' ||
@@ -104,22 +104,25 @@ export async function loadBoxConfig(
       throw new BoxError('BOX_CONFIG', 'scopes must be an object.');
     }
     const incoming = record.scopes as Record<string, unknown>;
+    const allowedScopes = new Set<string>(SCOPE_NAMES);
+    for (const key of Object.keys(incoming)) {
+      if (!allowedScopes.has(key)) {
+        throw new BoxError('BOX_CONFIG', `Unknown scope "${key}".`);
+      }
+    }
     for (const name of SCOPE_NAMES) {
-      if (incoming[name] === undefined) continue;
+      if (!Object.hasOwn(incoming, name) || incoming[name] === undefined)
+        continue;
       scopes[name] = {
         roots: rootList(incoming[name], home, grokHome, configDir),
       };
     }
   }
+  const rawOutput = Object.hasOwn(record, 'output')
+    ? checkedPathString(record.output, 'output')
+    : base.output;
   return {
-    output: path.resolve(
-      configDir,
-      expandPath(
-        typeof record.output === 'string' ? record.output : base.output,
-        home,
-        grokHome
-      )
-    ),
+    output: path.resolve(configDir, expandPath(rawOutput, home, grokHome)),
     grokHome,
     agents,
     agentId: identity.agentId,
@@ -170,11 +173,23 @@ function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
   );
 }
 
+function checkedPathString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new BoxError('BOX_CONFIG', `${label} must be a non-empty path.`);
+  }
+  return value;
+}
+
 function checkedAgentId(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !AGENT_ID.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    !AGENT_ID.test(value) ||
+    value === '.' ||
+    value === '..'
+  ) {
     throw new BoxError(
       'BOX_CONFIG',
-      `${label} must be letters, digits, dot, underscore, or hyphen.`
+      `${label} must be letters, digits, dot, underscore, or hyphen, and not "." or "..".`
     );
   }
   return value;
@@ -203,10 +218,15 @@ function agentList(value: unknown): string[] {
     throw new BoxError('BOX_CONFIG', 'agents must be a non-empty list.');
   }
   const agents = value.map((item) => {
-    if (typeof item !== 'string' || !AGENT_ID.test(item)) {
+    if (
+      typeof item !== 'string' ||
+      !AGENT_ID.test(item) ||
+      item === '.' ||
+      item === '..'
+    ) {
       throw new BoxError(
         'BOX_CONFIG',
-        'Each agent id must be letters, digits, dot, underscore, or hyphen.'
+        'Each agent id must be letters, digits, dot, underscore, or hyphen, and not "." or "..".'
       );
     }
     return item;
@@ -223,7 +243,9 @@ function rootList(
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new BoxError('BOX_CONFIG', 'Each scope must be an object.');
   }
-  const roots = (value as { roots?: unknown }).roots;
+  const roots = Object.hasOwn(value, 'roots')
+    ? (value as { roots?: unknown }).roots
+    : undefined;
   if (!Array.isArray(roots)) {
     throw new BoxError('BOX_CONFIG', 'Each scope needs a roots list.');
   }
@@ -244,6 +266,7 @@ export function expandPath(
     .replaceAll('${GROK_HOME}', grokHome)
     .replaceAll('$GROK_HOME', grokHome);
   if (withHome === '~') return home;
-  if (withHome.startsWith('~/')) return path.join(home, withHome.slice(2));
+  if (withHome.startsWith('~/') || withHome.startsWith('~\\'))
+    return path.join(home, withHome.slice(2));
   return withHome;
 }
