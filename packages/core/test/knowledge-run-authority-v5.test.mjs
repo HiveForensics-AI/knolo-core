@@ -204,12 +204,41 @@ test('V5 run authority requires strict boolean verification, non-empty keys, own
     verifySignature: () => true,
   };
 
-  // Non-boolean truthy return from verifySignature must fail closed in sync and async paths.
-  for (const truthy of ['ok', 1, {}, []]) {
+  // Async and sync verifiers returning strict `true` must succeed.
+  const asyncVerified = await verifyKnowledgeRunAuthorityV5Async(run, envelope, {
+    ...baseOptions,
+    verifySignature: async () => true,
+  });
+  assert.equal(asyncVerified.valid, true);
+  assert.equal(asyncVerified.envelopeRoot, runAuthorityRootV1(envelope));
+
+  const syncInAsyncVerified = await verifyKnowledgeRunAuthorityV5Async(run, envelope, {
+    ...baseOptions,
+    verifySignature: () => true,
+  });
+  assert.equal(syncInAsyncVerified.valid, true);
+  assert.equal(syncInAsyncVerified.envelopeRoot, runAuthorityRootV1(envelope));
+
+  // Mutating the envelope while async verification is pending must not alter the verified result.
+  const mutableEnvelope = { ...envelope };
+  const snapshotted = await verifyKnowledgeRunAuthorityV5Async(run, mutableEnvelope, {
+    ...baseOptions,
+    verifySignature: async () => {
+      mutableEnvelope.issuer = 'tampered';
+      return true;
+    },
+  });
+  assert.equal(snapshotted.issuer, 'root');
+  assert.equal(snapshotted.envelopeRoot, runAuthorityRootV1(envelope));
+
+  // Non-boolean truthy return (and Promise on sync path) from verifySignature must fail closed.
+  for (const truthy of ['ok', 1, {}, [], Promise.resolve(true)]) {
     assert.throws(
       () => verifyKnowledgeRunAuthorityV5(run, envelope, { ...baseOptions, verifySignature: () => truthy }),
       /signature verification failed/i
     );
+  }
+  for (const truthy of ['ok', 1, {}, [], false]) {
     await assert.rejects(
       () => verifyKnowledgeRunAuthorityV5Async(run, envelope, { ...baseOptions, verifySignature: async () => truthy }),
       /signature verification failed/i
@@ -233,13 +262,21 @@ test('V5 run authority requires strict boolean verification, non-empty keys, own
     /Malformed or expired/i
   );
 
-  // Array envelopes and negative timestamps must fail closed.
+  // Array envelopes, negative timestamps, and -0 timestamps must fail closed.
   assert.throws(
     () => verifyKnowledgeRunAuthorityV5(run, Object.assign([], envelope), baseOptions),
     /Malformed or expired/i
   );
   assert.throws(
     () => verifyKnowledgeRunAuthorityV5(run, { ...envelope, issuedAt: -5 }, { ...baseOptions, now: -1 }),
+    /Malformed or expired/i
+  );
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, { ...envelope, issuedAt: -0 }, { ...baseOptions, now: 0 }),
+    /Malformed or expired/i
+  );
+  assert.throws(
+    () => verifyKnowledgeRunAuthorityV5(run, { ...envelope, issuedAt: 0 }, { ...baseOptions, now: -0 }),
     /Malformed or expired/i
   );
 });
