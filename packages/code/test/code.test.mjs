@@ -619,6 +619,13 @@ test('class expressions and their methods are indexed without object-literal met
 });
 
 test('loadCodeImage rejects malformed pin digests or empty chunkers and concurrent builds stay atomic', async () => {
+});
+
+test('mcp server rejects unknown extra properties via strict tool schemas', async () => {
+  const [{ Client }, { InMemoryTransport }] = await Promise.all([
+    import('@modelcontextprotocol/client'),
+    import('@modelcontextprotocol/server'),
+  ]);
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
   await writeFile(
@@ -653,4 +660,26 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
     assert.equal(error.code, 'CODE_PIN_MISMATCH');
     return true;
   });
+});
+
+    'export function ping() { return 1; }\n'
+  );
+  const server = code.createCodeMcpServer();
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'test-strict-client', version: '1.0.0' });
+  await Promise.all([
+    server.connect(serverTransport),
+    client.connect(clientTransport),
+  ]);
+  try {
+    const res = await client.callTool({
+      name: 'code_image_status',
+      arguments: { root: dir, unexpected: true },
+    });
+    assert.equal(res.isError, true);
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });
