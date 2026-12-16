@@ -90,7 +90,7 @@ export async function stageLockfileUpdate({
 export async function readLockfile(filePath, { required = false } = {}) {
   let text;
   try {
-    text = await readFile(filePath, 'utf8');
+    text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(filePath));
   } catch (error) {
     if (error?.code === 'ENOENT') {
       if (required) throw new Error(`${LOCKFILE_NAME} is missing.`);
