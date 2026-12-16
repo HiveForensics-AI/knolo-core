@@ -4,7 +4,7 @@ import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson, readBoundedText 
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const decoder = new TextDecoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
 
 const GRAPH_USAGE = `Usage: knolo kar graph <command> [options]
 
