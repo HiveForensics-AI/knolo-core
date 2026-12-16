@@ -114,6 +114,58 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
   }
 });
 
+test('re-export refuses to leave a removed scope beside a new report', async () => {
+  const { home, configPath } = await builtBox();
+  const out = path.join(home, 'export');
+  const args = [
+    'export',
+    '--config',
+    configPath,
+    '--out',
+    out,
+    '--license',
+    'MIT',
+  ];
+  try {
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    const files = path.join(home, 'files');
+    const guide = path.join(files, 'guide.md');
+    await mkdir(files);
+    await writeFile(guide, 'Spring transit guide.\n');
+    config.scopes.files.roots = [files];
+    await writeFile(configPath, JSON.stringify(config));
+    await buildBox(config);
+    const first = await runExport(home, args);
+    assert.equal(first.code, 0, first.stderr);
+    const names = ['skills.v5', 'files.v5', 'export-report.json'];
+    const snapshot = () =>
+      Promise.all(names.map((name) => readFile(path.join(out, name))));
+    const before = await snapshot();
+
+    await rm(path.join(home, 'skills', 'refund-notes', 'SKILL.md'));
+    await writeFile(guide, 'Summer transit guide.\n');
+    await buildBox(config);
+    const blocked = await runExport(home, args);
+    assert.equal(blocked.code, 1);
+    assert.match(blocked.stderr, /BOX_EXPORT: .*skills\.v5.*--out/);
+    assert.deepEqual(await snapshot(), before);
+
+    await rm(path.join(out, 'skills.v5'));
+    const retry = await runExport(home, args);
+    assert.equal(retry.code, 0, retry.stderr);
+    assert.deepEqual(
+      JSON.parse(retry.stdout).images.map((image) => image.scope),
+      ['files']
+    );
+    assert.deepEqual(
+      await readFile(path.join(out, 'files.v5')),
+      await readFile(path.join(config.output, 'files.v5'))
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a private scope is refused unless the flag records it', async () => {
   const { home, output, configPath } = await builtBox({
     memory: 'A private memory note.\n',
