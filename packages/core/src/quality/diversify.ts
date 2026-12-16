@@ -1,5 +1,5 @@
 // src/quality/diversify.ts
-import { jaccard5 } from './similarity.js';
+import { jaccardFromSets, ngramSet } from './similarity.js';
 
 export type HitLike = { blockId: number; score: number; text: string; source?: string };
 
@@ -14,7 +14,7 @@ export function diversifyAndDedupe(
   hits: HitLike[],
   opts: DiversifyOptions
 ): HitLike[] {
-  const { k, lambda = 0.8, simThreshold = 0.92, sim = (a, b) => jaccard5(a.text, b.text) } = opts;
+  const { k, lambda = 0.8, simThreshold = 0.92, sim = querySimilarity() } = opts;
   const pool = [...hits].sort((a, b) => b.score - a.score || a.blockId - b.blockId);
   const kept: HitLike[] = [];
 
@@ -46,4 +46,23 @@ export function diversifyAndDedupe(
   }
 
   return kept;
+}
+
+// MMR compares the same texts on successive picks. Reuse their sets for
+// this call only, without keeping a quadratic table of pairwise scores.
+function querySimilarity(): (a: HitLike, b: HitLike) => number {
+  const cache = new Map<string, Set<string>>();
+  let remaining = 65_536; // Retained n-grams, counting empty sets as one.
+  function grams(text: string): Set<string> {
+    const cached = cache.get(text);
+    if (cached) return cached;
+    const set = ngramSet(text, 5);
+    const cost = Math.max(1, set.size);
+    if (cost <= remaining) {
+      cache.set(text, set);
+      remaining -= cost;
+    }
+    return set;
+  }
+  return (a, b) => jaccardFromSets(grams(a.text), grams(b.text));
 }
