@@ -11,6 +11,10 @@ Image inspection and querying. Normal builds emit V4; the ICP legacy build path 
 emits V3 until the canister gains a V4 profile. V5 Studio output is a verified
 management snapshot, not a mutation interface.
 
+For a V5 `JOIN`, text output lists each matching object ID on a `joined:`
+line under its source hit. The same IDs appear in `hits[].joinedObjectIds`
+in `--json` output and in `knolo explain`.
+
 The CLI also exposes opt-in VQF-1 physical transcodes for V5 images. `v5
 compress` supports the `fast`, `balanced`, and `max` profiles, while `v5
 decompress` restores ordinary required segments. VQF preserves logical roots;

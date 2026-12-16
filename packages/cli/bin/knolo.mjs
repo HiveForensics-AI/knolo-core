@@ -1242,6 +1242,9 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   console.log(`V5 query returned ${hits.length} hit(s):`);
   hits.forEach((hit, index) => {
     console.log(`\n${index + 1}. ${hit.kind} ${hit.objectId}`);
+    for (const id of hit.joinedObjectIds ?? []) {
+      console.log(`   joined: ${id}`);
+    }
     console.log(`   source: ${hit.source}`);
     console.log(`   snippet: ${hit.snippet}`);
   });
@@ -1413,6 +1416,7 @@ async function cmdExplain(core, args) {
             const object = objects.get(hit.objectId);
             return {
               objectId: hit.objectId,
+              joinedObjectIds: hit.joinedObjectIds,
               kind: hit.kind,
               source:
                 typeof object?.meta?.source === 'string'
