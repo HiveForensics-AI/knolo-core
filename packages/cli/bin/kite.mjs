@@ -116,7 +116,7 @@ function optionsFrom(flags) {
 function readJson(file) {
   const bytes = readBounded(file, KAR_CLI_MAX_TEXT_BYTES);
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch (error) {
     throw new Error(
       `KITE_CONTRACT_INVALID: ${path.basename(file)} is not JSON.`
