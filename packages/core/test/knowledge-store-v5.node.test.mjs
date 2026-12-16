@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -95,28 +96,38 @@ test('Node durable V5 store supports writer leases when only the public lock nam
   assert.deepEqual(readdirSync(directory), [name]);
 });
 
-test('long leased image paths keep sibling lease records isolated', (t) => {
+test('recovering a long lease after a directory move leaves its sibling usable', (t) => {
   const { directory } = temporaryStorePath();
+  const moved = `${directory}-moved`;
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const names = [`${'a'.repeat(240)}.v5`, `${'b'.repeat(240)}.v5`];
-  const images = names.map(() => createKnowledgeImageV5({ objects: [] }));
-  const stores = images.map((image, index) =>
-    DurableKnowledgeImageStoreV5.open(join(directory, names[index]), image, {
-      lease: { ttlMs: 60_000, publication: 'hardlink' },
-    })
-  );
+  const name = `${'a'.repeat(240)}.v5`;
+  const other = `${'b'.repeat(240)}.v5`;
+  // Exit without releasing the lease so Windows can move the directory.
+  execFileSync(process.execPath, [
+    '--input-type=module',
+    '-e',
+    `import { DurableKnowledgeWriterLeaseV5 } from ${JSON.stringify(new URL('../dist/node.js', import.meta.url).href)};
+     DurableKnowledgeWriterLeaseV5.acquire(process.argv[1], {
+       publication: 'hardlink', ttlMs: 10, now: () => 0,
+     });`,
+    join(directory, `${name}.lock`),
+  ]);
+  renameSync(directory, moved);
+  t.after(() => rmSync(moved, { recursive: true, force: true }));
+  const image = createKnowledgeImageV5({ objects: [] });
+  const lease = { publication: 'hardlink', ttlMs: 10, now: () => 11 };
+  const sibling = DurableKnowledgeImageStoreV5.open(join(moved, other), image, { lease });
   try {
-    assert.equal(stores.length, 2);
-    assert.deepEqual(
-      readdirSync(directory)
-        .filter((name) => name.endsWith('.record'))
-        .sort()
-        .map((name) => name.length),
-      [73, 73]
-    );
+    const recovered = DurableKnowledgeImageStoreV5.open(join(moved, name), image, {
+      lease: { ...lease, recoverStale: true },
+    });
+    recovered.close();
+    assert.equal(sibling.snapshot().stateRoot, image.stateRoot);
+    assert.equal(readdirSync(moved).filter((n) => n.endsWith('.record')).length, 1);
   } finally {
-    for (const store of stores) store.close();
+    sibling.close();
   }
+  assert.deepEqual(readdirSync(moved).sort(), [name, other]);
 });
 
 test('Node durable V5 store rejects corruption and removes its lock', () => {

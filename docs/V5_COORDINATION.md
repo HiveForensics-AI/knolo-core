@@ -25,14 +25,14 @@ published lease record.
 The image itself is still replaced with a temp-file, fsync, and rename sequence;
 the committed bytes are never updated in place.
 
-The lease path is published as a symbolic link to a short, UUID-named private
-record in the same directory. The image name does not lengthen the private
-record name. Windows refuses `symlink()` with `EPERM` unless Developer Mode is
-on or the process is
-elevated, so by default (`publication: 'auto'`) the lease falls back to a hard
-link to the same record. Both are created with one atomic, exclusive call, and
-the fencing rules do not change: a successor replaces the link, and the old
-owner's renewal or release then fails with `ownership was lost`. Set
+The lease path is published as a symbolic link to a private record in the
+same directory. Its short name uses a hash of the lock basename and a UUID,
+so long image names fit and moving the directory preserves recovery.
+Windows refuses `symlink()` with `EPERM` unless Developer Mode is on or
+the process is elevated, so by default (`publication: 'auto'`) the lease
+falls back to a hard link to the same record. Both are created with one
+atomic, exclusive call. A successor replaces the link, and the old owner's
+renewal or release then fails with `ownership was lost`. Set
 `publication: 'symlink'` to forbid the fallback, or `'hardlink'` to skip the
 symlink attempt. A filesystem that supports neither (FAT or exFAT, some
 network shares) is rejected with a clear error.
