@@ -153,8 +153,10 @@ by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.
 
 Persistent query indexes and append-only query history are available as
-state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
-available in the V5 EQL surface.
+state-root-bound V5 artifacts. For structured query plans, the index narrows
+candidates without changing metadata key spelling in the plan. A filter on
+`meta.docId` returns the same hits and result root with or without the index.
+Bounded joins and deterministic ordering remain available in the V5 EQL surface.
 
 V5 policy evaluation is available for committed policy roots. It applies
 deny-precedence rules to query hits and returns an authorization root bound to
