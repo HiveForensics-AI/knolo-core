@@ -595,7 +595,34 @@ async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
     );
     if (digest.blocked || digest.stale) changed.push(name);
   }
+  if (changed.length === 0) {
+    const pinned = SCOPE_NAMES.filter((name) => pins.scopes[name]);
+    if (pinned.length && (await outputMoved(config.output, pins))) {
+      return pinned;
+    }
+  }
   return changed;
+}
+
+async function outputMoved(output: string, pins: BoxPins): Promise<boolean> {
+  // The full config includes every pinned mount, even when no shared config exists.
+  try {
+    const raw = await readFile(path.join(output, 'knolo-mcp.json'), 'utf8');
+    const published = JSON.parse(raw) as ReturnType<typeof mcpConfig>;
+    if (!Array.isArray(published?.mounts)) return false;
+    return SCOPE_NAMES.some((name) => {
+      const pin = pins.scopes[name];
+      if (!pin) return false;
+      const mount = published.mounts.find((item) => item?.id === name);
+      return (
+        mount?.sha256 === pin.sha256 &&
+        typeof mount.path === 'string' &&
+        mount.path !== path.join(output, `${name}.v5`)
+      );
+    });
+  } catch {
+    return false;
+  }
 }
 
 type StoredAutoRebuild = {
