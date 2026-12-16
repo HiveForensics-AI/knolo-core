@@ -2755,6 +2755,26 @@ test('v5 query uses the verified EQL contract through both CLI entry points', as
   assert.equal(explained.contract, 'v5-knowledge-image');
 });
 
+test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-verify-'));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      { kind: 'metadata', bytes: new TextEncoder().encode('v5'), meta: {} },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'knowledge.knolo'), image.bytes);
+
+  const inspected = JSON.parse(runCli(['inspect', './knowledge.knolo'], cwd));
+  assert.equal(inspected.format, 'v5-knowledge-image');
+  assert.equal(inspected.stateRoot, image.stateRoot);
+  const verified = JSON.parse(runCli(['verify', './knowledge.knolo'], cwd));
+  assert.equal(verified.verified, true);
+  assert.equal(verified.format, 'v5-knowledge-image');
+});
+
 test('V5 queries use Box paths without changing source and docId precedence', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-source-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -2807,26 +2827,6 @@ test('V5 queries use Box paths without changing source and docId precedence', as
     explained.hits.map(({ objectId, source }) => ({ objectId, source })),
     hits.map(({ objectId, source }) => ({ objectId, source }))
   );
-});
-
-test('inspect and verify recognize V5 images without mounting them as V4 packs', async () => {
-  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-verify-'));
-  const core = await import(
-    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
-  );
-  const image = core.createKnowledgeImageV5({
-    objects: [
-      { kind: 'metadata', bytes: new TextEncoder().encode('v5'), meta: {} },
-    ],
-  });
-  writeFileSync(path.join(cwd, 'knowledge.knolo'), image.bytes);
-
-  const inspected = JSON.parse(runCli(['inspect', './knowledge.knolo'], cwd));
-  assert.equal(inspected.format, 'v5-knowledge-image');
-  assert.equal(inspected.stateRoot, image.stateRoot);
-  const verified = JSON.parse(runCli(['verify', './knowledge.knolo'], cwd));
-  assert.equal(verified.verified, true);
-  assert.equal(verified.format, 'v5-knowledge-image');
 });
 
 test('v5 compress and decompress are explicit and report byte statistics', async () => {
