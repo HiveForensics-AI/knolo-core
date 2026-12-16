@@ -262,9 +262,10 @@ export function expandPath(
   home: string,
   grokHome: string
 ): string {
-  const withHome = input
-    .replaceAll('${GROK_HOME}', grokHome)
-    .replaceAll('$GROK_HOME', grokHome);
+  const withHome = input.replace(
+    /\$(?:\{GROK_HOME\}|GROK_HOME)/gu,
+    () => grokHome
+  );
   if (withHome === '~') return home;
   if (withHome.startsWith('~/') || withHome.startsWith('~\\'))
     return path.join(home, withHome.slice(2));
