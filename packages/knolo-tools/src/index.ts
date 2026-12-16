@@ -1321,7 +1321,11 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
         `Knolo mount ${mount.id} source roots must be absolute paths.`
       );
     }
-    return { ...mount, agents: [...new Set(mount.agents)] };
+    return {
+      ...mount,
+      agents: [...new Set(mount.agents)],
+      ...(mount.sourceRoots && { sourceRoots: [...mount.sourceRoots] }),
+    };
   });
   if (!mounts.length)
     throw new KnoloPluginError(
