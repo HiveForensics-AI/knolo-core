@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   lstatSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,6 +51,70 @@ function withCleanup(directory, leases, body) {
     });
   }
 }
+
+test('long lease paths retain short records and recover hard-linked orphan records', () => {
+  const { directory } = workspace();
+  const held = [];
+  const imageName = `${'k'.repeat(240)}.v5`;
+  const leasePath = join(directory, `${imageName}.lock`);
+  withCleanup(directory, held, () => {
+    let now = 10;
+    const first = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'first',
+      token: 'one',
+      ttlMs: 20,
+      now: () => now,
+      publication: 'hardlink',
+    });
+    held.push(first);
+    const firstRecord = records(directory);
+    assert.equal(firstRecord.length, 1);
+    assert.ok(Buffer.byteLength(firstRecord[0]) < 128);
+    assert.throws(
+      () =>
+        DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+          ownerId: 'second',
+          token: 'two',
+          ttlMs: 20,
+          now: () => now,
+          publication: 'hardlink',
+        }),
+      /already held/
+    );
+    now = 31;
+    assert.equal(recoverStaleWriterLeaseV5(leasePath, () => now), true);
+    assert.deepEqual(records(directory), []);
+    const successor = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'successor',
+      token: 'three',
+      ttlMs: 20,
+      now: () => now,
+      publication: 'hardlink',
+    });
+    held.push(successor);
+    assert.throws(() => first.assertActive(), /ownership was lost/);
+  });
+});
+
+test('short-name recovery removes a legacy hard-linked record', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    const oldPath = `${leasePath}.${process.pid}.legacy.record`;
+    const record = {
+      version: 1,
+      ownerId: 'legacy',
+      token: 'legacy',
+      issuedAt: 0,
+      expiresAt: 5,
+    };
+    writeFileSync(oldPath, `${JSON.stringify(record)}\n`);
+    linkSync(oldPath, leasePath);
+    assert.equal(recoverStaleWriterLeaseV5(leasePath, 6), true);
+    assert.deepEqual(records(directory), []);
+    assert.equal(existsSync(leasePath), false);
+  });
+});
 
 test('hard-link leases publish a regular file, exclude a second writer and clean up on release', () => {
   const { directory, leasePath } = workspace();
@@ -224,17 +290,17 @@ test('auto publication produces a working lease whichever link type the host all
   });
 });
 
-test('publication: "symlink" never falls back and rejects an unknown mode only through the type system', () => {
+test('publication: "symlink" never falls back and supports stale recovery', () => {
   const { directory, leasePath } = workspace();
   const held = [];
   withCleanup(directory, held, () => {
     try {
       const lease = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
         ttlMs: 20,
+        now: () => 0,
         publication: 'symlink',
       });
       held.push(lease);
-      assert.equal(lstatSync(leasePath).isSymbolicLink(), true);
     } catch (error) {
       // Hosts that refuse symlinks must surface the failure, not hide it.
       assert.match(
@@ -242,7 +308,11 @@ test('publication: "symlink" never falls back and rejects an unknown mode only t
         /^(EPERM|EACCES|ENOSYS|ENOTSUP|EOPNOTSUPP|UNKNOWN)$/
       );
       assert.deepEqual(records(directory), []);
+      return;
     }
+    assert.equal(lstatSync(leasePath).isSymbolicLink(), true);
+    assert.equal(recoverStaleWriterLeaseV5(leasePath, 21), true);
+    assert.deepEqual(readdirSync(directory), []);
   });
 });
 

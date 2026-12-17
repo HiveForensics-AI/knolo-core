@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -39,6 +40,94 @@ test('Node durable V5 store persists commits and reopens the verified image', ()
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+});
+
+test('Node durable V5 store creates and updates a long image filename', (t) => {
+  const { directory } = temporaryStorePath();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  // Both the 243-byte name and its .lock sibling fit a 255-byte component.
+  const name = `${'k'.repeat(240)}.v5`;
+  const path = join(directory, name);
+  const initial = createKnowledgeImageV5({ objects: [] });
+  const store = DurableKnowledgeImageStoreV5.open(path, initial);
+  let committed;
+  try {
+    assert.equal(
+      inspectKnowledgeImageV5(readFileSync(path)).stateRoot,
+      initial.stateRoot
+    );
+    const tx = store.beginTransaction();
+    tx.addObject({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode('Public timetable'),
+      meta: {},
+    });
+    committed = tx.commit();
+  } finally {
+    store.close();
+  }
+  const reopened = DurableKnowledgeImageStoreV5.open(path);
+  try {
+    assert.equal(reopened.stateRoot, committed.stateRoot);
+    assert.notEqual(reopened.stateRoot, initial.stateRoot);
+  } finally {
+    reopened.close();
+  }
+  assert.deepEqual(readdirSync(directory), [name]);
+});
+
+test('Node durable V5 store supports writer leases when only the public lock name fits', (t) => {
+  const { directory } = temporaryStorePath();
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const name = `${'k'.repeat(240)}.v5`;
+  const path = join(directory, name);
+  const image = createKnowledgeImageV5({ objects: [] });
+  const store = DurableKnowledgeImageStoreV5.open(path, image, {
+    lease: { ttlMs: 60_000, publication: 'hardlink' },
+  });
+  try {
+    assert.equal(store.stateRoot, image.stateRoot);
+    const tx = store.beginTransaction();
+    tx.addObject({ kind: 'chunk', bytes: new TextEncoder().encode('Public timetable'), meta: {} });
+    assert.ok(tx.commit().commitDigest);
+  } finally {
+    store.close();
+  }
+  assert.deepEqual(readdirSync(directory), [name]);
+});
+
+test('recovering a long lease after a directory move leaves its sibling usable', (t) => {
+  const { directory } = temporaryStorePath();
+  const moved = `${directory}-moved`;
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const name = `${'a'.repeat(240)}.v5`;
+  const other = `${'b'.repeat(240)}.v5`;
+  // Exit without releasing the lease so Windows can move the directory.
+  execFileSync(process.execPath, [
+    '--input-type=module',
+    '-e',
+    `import { DurableKnowledgeWriterLeaseV5 } from ${JSON.stringify(new URL('../dist/node.js', import.meta.url).href)};
+     DurableKnowledgeWriterLeaseV5.acquire(process.argv[1], {
+       publication: 'hardlink', ttlMs: 10, now: () => 0,
+     });`,
+    join(directory, `${name}.lock`),
+  ]);
+  renameSync(directory, moved);
+  t.after(() => rmSync(moved, { recursive: true, force: true }));
+  const image = createKnowledgeImageV5({ objects: [] });
+  const lease = { publication: 'hardlink', ttlMs: 10, now: () => 11 };
+  const sibling = DurableKnowledgeImageStoreV5.open(join(moved, other), image, { lease });
+  try {
+    const recovered = DurableKnowledgeImageStoreV5.open(join(moved, name), image, {
+      lease: { ...lease, recoverStale: true },
+    });
+    recovered.close();
+    assert.equal(sibling.snapshot().stateRoot, image.stateRoot);
+    assert.equal(readdirSync(moved).filter((n) => n.endsWith('.record')).length, 1);
+  } finally {
+    sibling.close();
+  }
+  assert.deepEqual(readdirSync(moved).sort(), [name, other]);
 });
 
 test('Node durable V5 store rejects corruption and removes its lock', () => {
