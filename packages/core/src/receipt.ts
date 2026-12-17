@@ -91,7 +91,11 @@ export function packDigest(pack: Pack): string {
 function sourceDigest(pack: Pack, blockId: number): string { return `sha256-${sha256Hex(getTextEncoder().encode(`${pack.docIds?.[blockId] ?? ''}\n${pack.blocks[blockId] ?? ''}`))}`; }
 function calculateAnswerability(hits: Array<{ score: number }>): number { if (!hits.length) return 0; const top = Math.max(0, hits[0].score); return Math.max(0, Math.min(1, top / (top + 1))); }
 function makeEvidenceSpan(pack: Pack, blockId: number, query: string): EvidenceSpan {
-  const text = pack.blocks[blockId] ?? ''; const terms = normalize(query).split(/\s+/).filter(Boolean); const lower = text.toLocaleLowerCase(); const needle = terms[0] ?? '';
-  const start = needle ? lower.indexOf(needle) : -1; const safeStart = start >= 0 ? start : 0; const end = start >= 0 ? Math.min(text.length, safeStart + needle.length) : text.length;
-  return { blockId, source: pack.docIds?.[blockId] ?? undefined, start: safeStart, end, text: text.slice(safeStart, end) };
+  const text = pack.blocks[blockId] ?? ''; const terms = normalize(query).split(/\s+/).filter(Boolean); const needle = terms[0] ?? '';
+  // Match case-insensitively on the block itself so offsets index `text`. Lowercasing first
+  // shifts offsets when a character changes length (U+0130 becomes two code units) and
+  // toLocaleLowerCase() makes the span depend on the host locale.
+  const match = needle ? new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(text) : null;
+  const start = match ? match.index : 0; const end = match ? start + match[0].length : text.length;
+  return { blockId, source: pack.docIds?.[blockId] ?? undefined, start, end, text: text.slice(start, end) };
 }
