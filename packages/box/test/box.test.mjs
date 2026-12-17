@@ -36,6 +36,8 @@ https.request = rejectNetwork;
 https.get = rejectNetwork;
 
 const box = await import('../dist/index.js');
+const { citationHeader } = await import('../dist/chunk.js');
+const { launchMcp } = await import('../dist/launch.js');
 const { main } = await import('../dist/cli.js');
 const { KnoloOpenClawService, KnoloPluginError } = await import('@knolo/tools');
 const core = await import('@knolo/core');
@@ -3384,5 +3386,67 @@ test('relative paths in a box config resolve against the config file directory',
     );
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('citationHeader neutralizes newlines/NULs and omits blank optional fields so publish header checks cannot be bypassed', () => {
+  const injected = citationHeader({
+    source: 'notes/alice@example.com\nforged-line',
+    locator: 'lines 1-2\r\n\r\nbody-split',
+    when: '   \n\t  ',
+    agent: 'bot\nagent: spoofed\0x',
+    body: 'Clean body content.',
+  });
+  const [header, ...rest] = injected.split('\n\n');
+  assert.equal(rest.join('\n\n'), 'Clean body content.');
+  const lines = header.split('\n');
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /^source: \S/u);
+  assert.match(lines[1], /^locator: \S/u);
+  assert.match(lines[2], /^agent: \S/u);
+  assert.equal(
+    lines.some((line) => line.includes('\0') || line.includes('\r')),
+    false
+  );
+
+  // Publish check must still recognize the citation header and flag PII inside it.
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(injected),
+        meta: { scope: 'skills', path: 'skills/demo.md' },
+      },
+    ],
+  });
+  const report = core.checkKnowledgePublishV5(image.bytes, {
+    license: 'Apache-2.0',
+  });
+  assert.equal(report.ok, false);
+  assert.equal(
+    report.findings.some((finding) => finding.code === 'email'),
+    true
+  );
+});
+
+test('mcpBinPath and launchMcp fail closed on blank, relative, non-string, or NUL paths', async () => {
+  for (const invalidStart of ['', '   ', 'bad\0dir', null, 42]) {
+    assert.throws(
+      () => mcpBinPath(invalidStart),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+  }
+  for (const invalidConfig of [
+    '',
+    '   ',
+    'relative/knolo-mcp.json',
+    '/tmp/bad\0knolo-mcp.json',
+    null,
+    42,
+  ]) {
+    await assert.rejects(
+      () => launchMcp(invalidConfig),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
   }
 });
