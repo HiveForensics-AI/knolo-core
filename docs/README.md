@@ -205,6 +205,11 @@ operational guides for Knolo.
   status, KAR, and Cortex for a pinned Knowledge Image. Knolo does not call a model. A search
   returns a query receipt. A receipt is an integrity check. `SATISFIED`
   is not a search result. `n8n-nodes-knolo@0.1.2` is on npm. `n8n-nodes-knolo@0.1.0` is search, get, and verify.
+- [Go MCP SDK](integrations/go-mcp-sdk.md) — official
+  `github.com/modelcontextprotocol/go-sdk` stdio client integration over
+  published `@knolo/mcp@0.2.5`. Knolo does not call a model. A search returns a
+  query receipt. Verification checks the image. `SATISFIED` means evidence
+  requirements were met.
 - [Box](box/README.md) — pinned V5 images of skills, opted-in notes, private
   memory, and capped session text on a Grok Bot computer. `@knolo/box` starts
   the existing read-only MCP server in one process. npm `latest` is `0.1.3`
