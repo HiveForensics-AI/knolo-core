@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const { buildBox, verifyBox } = await import('../dist/index.js');
+const { buildBox, planBox, verifyBox } = await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
 
 async function setup({ autoRebuild } = {}) {
@@ -45,6 +52,106 @@ async function quietMain(argv) {
     console.error = error;
   }
 }
+
+test('plan explains an initial build and skips without creating output', async (t) => {
+  const { home, config, configPath } = await setup({ autoRebuild: true });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const notes = path.join(home, 'work notes');
+  await mkdir(notes);
+  await writeFile(path.join(notes, 'large.md'), 'x'.repeat(256 * 1024 + 1));
+  await writeFile(
+    path.join(notes, 'draft.md'),
+    '# First\ntext\n# Second\ntext'
+  );
+  config.scopes.files.roots = [notes, path.join(home, 'missing')];
+  const skills = path.join(home, 'skills');
+  await mkdir(skills);
+  await writeFile(path.join(skills, 'SKILL.md'), '# Guide');
+  await writeFile(path.join(skills, 'policy.json'), '{}');
+  await writeFile(path.join(skills, 'knowledge.v5'), 'invalid image');
+  config.scopes.skills.roots = [skills];
+  await writeFile(configPath, JSON.stringify(config));
+
+  const { code, report } = await quietMain(['plan', '--config', configPath]);
+  assert.equal(code, 0);
+  assert.deepEqual(report, await planBox(config));
+  assert.deepEqual(
+    report.find((row) => row.id === 'files'),
+    {
+      id: 'files',
+      action: 'build',
+      chunks: 2,
+      skipped: { 'missing-root': 1, 'too-large': 1, 'unreadable-image': 0 },
+    }
+  );
+  const skill = report.find((row) => row.id === 'skills');
+  assert.equal(skill.action, 'build');
+  assert.equal(skill.skipped['unreadable-image'], 1);
+  assert.equal(report.find((row) => row.id === 'memory').action, 'build');
+  assert.equal(report.find((row) => row.id === 'transcripts').action, 'empty');
+  assert.doesNotMatch(
+    JSON.stringify(report),
+    /work notes|draft.md|BOX_VERIFY_PHRASE/
+  );
+  assert.equal((await quietMain(['plan', '--out', 'unused'])).code, 1);
+  await assert.rejects(access(config.output), { code: 'ENOENT' });
+});
+
+test('plan predicts reuse, repair, rebuild and unpin without triggering auto-rebuild', async (t) => {
+  const { home, config, configPath, notePath } = await setup({
+    autoRebuild: true,
+  });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const image = path.join(config.output, 'memory.v5');
+  const pins = path.join(config.output, 'pins.json');
+  const next = async () => {
+    const { code, report } = await quietMain(['plan', '--config', configPath]);
+    assert.equal(code, 0);
+    return report.find((row) => row.id === 'memory').action;
+  };
+  const first = await buildBox(config);
+  const bytes = await readFile(image);
+  assert.equal(await next(), 'reuse');
+  await writeFile(image, 'damaged');
+  assert.equal(await next(), 'repair');
+  assert.equal(await readFile(image, 'utf8'), 'damaged');
+  await rm(image);
+  assert.equal(await next(), 'repair');
+  await assert.rejects(access(image), { code: 'ENOENT' });
+  await buildBox(config);
+  assert.deepEqual(await readFile(image), bytes);
+
+  const repairedPins = await readFile(pins);
+  await writeFile(notePath, 'A new topic.\n');
+  assert.equal(await next(), 'rebuild');
+  assert.deepEqual(await readFile(pins), repairedPins);
+  assert.deepEqual(await readFile(image), bytes);
+  const updated = await buildBox(config);
+  assert.notEqual(updated.scopes.memory.sha256, first.scopes.memory.sha256);
+  await rm(notePath);
+  assert.equal(await next(), 'unpin');
+  assert.equal(
+    JSON.parse(await readFile(pins, 'utf8')).scopes.memory.sha256,
+    updated.scopes.memory.sha256
+  );
+  assert.equal((await buildBox(config)).scopes.memory, undefined);
+  assert.equal(await next(), 'empty');
+  await assert.rejects(access(path.join(config.output, 'auto-rebuild.json')), {
+    code: 'ENOENT',
+  });
+});
+
+test('plan applies the same source checks as build before writing anything', async (t) => {
+  const { home, config, configPath, notePath } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await writeFile(notePath, '-----BEGIN PRIVATE KEY-----\n');
+  await assert.rejects(planBox(config), { code: 'BOX_SECRET' });
+  assert.deepEqual(await quietMain(['plan', '--config', configPath]), {
+    code: 1,
+    report: null,
+  });
+  await assert.rejects(access(config.output), { code: 'ENOENT' });
+});
 
 test('verify passes when every image matches its pin', async () => {
   const { home, config, configPath } = await setup();

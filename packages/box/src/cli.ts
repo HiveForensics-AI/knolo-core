@@ -3,7 +3,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
-import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
+import {
+  boxStatus,
+  buildBox,
+  ensureFresh,
+  planBox,
+  verifyBox,
+} from './build.js';
 import { exportBox, type BoxExportReport } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
@@ -17,7 +23,7 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch|plan [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
     );
     return command ? 0 : 1;
   }
@@ -68,7 +74,21 @@ export async function main(
       );
       return 0;
     }
+    if (
+      command === 'plan' &&
+      argv.length !== 1 &&
+      !(argv.length === 3 && argv[1] === '--config')
+    ) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'Usage: knolo-box plan [--config <file>]'
+      );
+    }
     const config = await loadBoxConfig(flag(argv, '--config'), env, home);
+    if (command === 'plan') {
+      console.log(JSON.stringify(await planBox(config), null, 2));
+      return 0;
+    }
     if (command === 'build') {
       await buildBox(config);
       console.log(JSON.stringify(await boxStatus(config), null, 2));
