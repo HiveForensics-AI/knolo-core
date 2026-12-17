@@ -36,12 +36,13 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--show-terms]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+--show-terms includes the replayed textQuery (or null). Terms can contain private text.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -348,7 +349,7 @@ async function assertDirectoryTarget(outDir) {
 }
 
 async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, { allowShowTerms: true });
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
@@ -387,8 +388,24 @@ async function verifyBundle(args, options) {
     }
   }
   const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
-  (options.print ?? console.log)(JSON.stringify(report, null, 2));
-  return report;
+  const result = flags.showTerms
+    ? { ...report, textQuery: replayedTextQuery(bundle) }
+    : report;
+  (options.print ?? console.log)(JSON.stringify(result, null, 2));
+  return result;
+}
+
+// A receipt may come from a different tokenizer. Read the verified plan
+// directly and limit the output to its defined text search fields.
+function replayedTextQuery(bundle) {
+  if (bundle.type !== QUERY_VERSION) return null;
+  const query = bundle.receipt.queryResult.plan.textQuery;
+  if (!query) return null;
+  return {
+    mode: query.mode,
+    terms: query.terms.map(({ text, phrase }) => ({ text, phrase })),
+    rank: query.rank,
+  };
 }
 
 async function citeBundle(args, options) {
@@ -706,11 +723,16 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, { allowShowTerms = false } = {}) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (arg === '--show-terms' && allowShowTerms) {
+      if (flags.showTerms) throw new Error('Duplicate option --show-terms.');
+      flags.showTerms = true;
+      continue;
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;

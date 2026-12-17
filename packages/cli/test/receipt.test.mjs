@@ -75,9 +75,12 @@ function imageWith(text = 'billing note') {
   });
 }
 
-function queryReceipt(image) {
-  const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
-  const queryResult = core.queryKnowledgeImageV5(image, expression);
+function queryReceipt(
+  image,
+  query = 'FROM chunk SEARCH "billing" LIMIT 5',
+  plan = query
+) {
+  const queryResult = core.queryKnowledgeImageV5(image, plan);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
     image,
     queryResult,
@@ -94,8 +97,8 @@ function queryReceipt(image) {
     byteSha256: sha256(image.bytes),
     stateRoot: image.stateRoot,
     caller: { agentId: 'mcp', runId: 'run-1' },
-    query: expression,
-    match: 'all',
+    query,
+    match: queryResult.hits.length ? (plan.textQuery?.mode ?? 'all') : 'none',
     hitCount: authorization.allowedHits.length,
     durationMs: 4,
     queryResult,
@@ -299,6 +302,79 @@ test('export writes a bundle that verifies against the image file', async () => 
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('verify --show-terms distinguishes dropped words, phrases and empty plans', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const image = imageWith('sound 雨');
+  await writeFile(path.join(cwd, 'sounds.v5'), image.bytes);
+  const file = path.join(cwd, 'bundle.json');
+  const output = [];
+  const options = { core, cwd, print: (line) => output.push(JSON.parse(line)) };
+  const verify = ['verify', 'bundle.json', '--pack', 'sounds.v5'];
+  const show = [...verify, '--show-terms'];
+  const sound = { text: 'sound', phrase: false };
+  const rain = { text: '雨', phrase: true };
+  const base = queryReceipt(image).queryResult.plan;
+  const bundle = (receipt) => ({
+    version: 'knolo-receipt-bundle-v1',
+    type: receipt.version,
+    pack: { byteSha256: receipt.byteSha256, stateRoot: image.stateRoot },
+    principal: 'box:reader',
+    policy,
+    redacted: null,
+    receipt,
+  });
+  for (const [query, terms] of [
+    ['sound 雨', [sound]],
+    ['sound "雨"', [sound, rain]],
+    ['雨', []],
+  ]) {
+    const textQuery = { mode: 'all', terms, rank: 'relevance' };
+    const receipt = queryReceipt(image, query, {
+      ...base,
+      search: null,
+      textQuery,
+    });
+    const data = bundle(receipt);
+    delete receipt.caller;
+    delete receipt.recordDigest;
+    data.redacted = { caller: true };
+    await writeFile(file, JSON.stringify(data));
+    const plain = await runReceiptCli(verify, options);
+    assert.ok(!('textQuery' in plain));
+    const shown = await runReceiptCli(show, options);
+    assert.deepEqual(shown, { ...plain, textQuery });
+    assert.deepEqual(output.pop(), shown);
+    assert.deepEqual(output.pop(), plain);
+
+    receipt.queryResult.plan.textQuery.terms.push({
+      text: 'extra',
+      phrase: false,
+    });
+    await writeFile(file, JSON.stringify(data));
+    await assert.rejects(runReceiptCli(show, options));
+    assert.deepEqual(output, []);
+  }
+  for (const receipt of [queryReceipt(image), evidenceReceipt(image)]) {
+    await writeFile(file, JSON.stringify(bundle(receipt)));
+    const shown = await runReceiptCli(show, options);
+    assert.equal(shown.textQuery, null);
+    assert.deepEqual(output.pop(), shown);
+  }
+  for (const action of ['export', 'cite']) {
+    await assert.rejects(
+      runReceiptCli([action, '--show-terms'], options),
+      /--show-terms/
+    );
+  }
+  await assert.rejects(
+    runReceiptCli([...show, '--show-terms'], options),
+    /--show-terms/
+  );
+  assert.deepEqual(output, []);
 });
 
 test('export and cite refuse to overwrite an existing --out file', async () => {
@@ -658,6 +734,7 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.match(result.stdout, /A receipt is an integrity check/);
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
+  assert.match(result.stdout, /--show-terms/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
   assert.match(result.stdout, /does not cover an answer sentence/);
 });
