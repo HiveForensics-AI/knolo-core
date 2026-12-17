@@ -22,6 +22,28 @@ carries the policy, the principal used for that check, and the pack pin
 the image. For a query receipt it also replays the query result and the
 authorization decision.
 
+## Find a local receipt id
+
+If you no longer have the tool response, list recent records before choosing
+one to export. Run either command from this checkout after building it.
+
+```bash
+node packages/cli/bin/knolo.mjs receipt list --config knolo-mcp.json
+node packages/cli/bin/knolo.mjs receipt list --audit-dir ./audit --limit 5
+```
+
+The JSON report shows the newest 20 entries by default. Copy a
+`receipts[].receiptId` into `receipt export`. Each entry also shows the record
+type (query or evidence), UTC `createdAt` and image `byteSha256`. Equal times
+sort by id. The report omits queries, callers, file paths and outcomes.
+
+The command scans the directory once and writes nothing. `total` counts
+matches before applying the positive integer `--limit`. `skippedCount` counts
+receipt files that disappeared, could not be read or had invalid index
+fields. Unrelated filenames, subdirectories and symlinks are ignored.
+`verified: false` means the list uses recorded metadata only. Export and
+verify the selected bundle to check its integrity.
+
 ## Export
 
 ```bash

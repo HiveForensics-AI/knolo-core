@@ -650,11 +650,138 @@ test('verify reads publisher/slug@version from the lockfile cache', async () => 
   }
 });
 
+test('receipt list finds both kinds without printing record contents', async (t) => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'knolo-list-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const audit = path.join(cwd, 'audit');
+  await mkdir(audit);
+  const image = imageWith();
+  const query = queryReceipt(image);
+  const evidence = evidenceReceipt(image);
+  for (const receipt of [query, evidence]) {
+    await writeFile(
+      path.join(audit, `${receipt.receiptId}.json`),
+      JSON.stringify(receipt)
+    );
+  }
+  await writeFile(
+    path.join(cwd, 'mcp.json'),
+    JSON.stringify({ auditDir: 'audit' })
+  );
+  const before = await readdir(audit);
+  const result = spawnSync(
+    process.execPath,
+    [cliPath, 'receipt', 'list', '--config', 'mcp.json'],
+    { cwd, encoding: 'utf8' }
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, '');
+  const report = JSON.parse(result.stdout);
+  assert.deepEqual(report, {
+    action: 'list',
+    verified: false,
+    total: 2,
+    skippedCount: 0,
+    receipts: [evidence, query].map(
+      ({ receiptId, version, createdAt, byteSha256 }) => ({
+        receiptId,
+        type: version,
+        createdAt,
+        byteSha256,
+      })
+    ),
+  });
+  assert.deepEqual(await readdir(audit), before);
+  // A listed id can be fed straight into single-record export.
+  await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+  const bundle = await runReceiptCli(
+    [
+      'export',
+      report.receipts[1].receiptId,
+      '--audit-dir',
+      'audit',
+      '--policy',
+      'policy.json',
+    ],
+    { core, cwd, print: () => {} }
+  );
+  assert.equal(bundle.receipt.receiptId, query.receiptId);
+});
+
+test('receipt list limits by record time and counts unusable candidates', async (t) => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'knolo-list-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const list = () =>
+    runReceiptCli(['list', '--limit', '1', '--audit-dir', '.'], {
+      cwd,
+      print: () => {},
+    });
+  assert.deepEqual((await list()).receipts, []);
+  const query = queryReceipt(imageWith());
+  const put = (id, data) => writeFile(path.join(cwd, `${id}.json`), data);
+  const id = (n) => `qr_${String(n).padStart(24, '0')}`;
+  const record = (n, fields) =>
+    JSON.stringify({ ...query, receiptId: id(n), ...fields });
+  await put(id(9), record(9, { createdAt: '2026-12-02T00:00:00.000Z' }));
+  await put(query.receiptId, JSON.stringify(query));
+  await put(id(1), 'broken');
+  await put(id(2), JSON.stringify(query));
+  await put(id(3), record(3, { version: 'knolo-mcp-evidence-receipt-v1' }));
+  await put(id(4), record(4, { createdAt: '2026-02-30T00:00:00.000Z' }));
+  await put(id(5), record(5, { byteSha256: 'private' }));
+  await put('other', 'unrelated');
+  await put(`${id(6)}.receipt`, 'bundle');
+  await mkdir(path.join(cwd, `${id(7)}.json`));
+  const report = await list();
+  assert.equal(report.skippedCount, 5);
+  assert.equal(report.total, 2);
+  assert.deepEqual(
+    report.receipts.map((item) => item.receiptId),
+    [id(9)]
+  );
+  for (let n = 10; n < 30; n++) await put(id(n), record(n));
+  const recent = await runReceiptCli(['list', '--audit-dir', '.'], {
+    cwd,
+    print: () => {},
+  });
+  assert.equal(recent.total, 22);
+  assert.equal(recent.receipts.length, 20);
+  assert.equal(recent.receipts.at(-1).receiptId, id(28));
+});
+
+test('receipt list requires one source and rejects write flags and invalid limits', async () => {
+  const run = (args) =>
+    runReceiptCli(['list', ...args], { print: () => assert.fail() });
+  for (const args of [
+    [],
+    ['--config'],
+    ['--audit-dir', '.', '--config', 'a.json'],
+    ['--audit-dir', '.', '--audit-dir', '.'],
+    ['--audit-dir', '.', '--out', 'file'],
+    ['--config', 'mcp.json', '--all'],
+    ['--audit-dir', '.', 'extra'],
+    ['--audit-dir', '.', '--limit', '1', '--limit', '3'],
+  ]) {
+    await assert.rejects(run(args), /knolo receipt list/);
+  }
+  for (const value of ['0', '-1', '1.5', '1e2', '9007199254740992']) {
+    await assert.rejects(
+      run(['--audit-dir', '.', '--limit', value]),
+      /--limit must/
+    );
+  }
+  await assert.rejects(
+    run(['--audit-dir', 'missing-audit-dir']),
+    /Audit directory was not found/
+  );
+});
+
 test('receipt help says a receipt is an integrity check', () => {
   const result = spawnSync(process.execPath, [cliPath, 'receipt', '--help'], {
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /knolo receipt list/);
   assert.match(result.stdout, /A receipt is an integrity check/);
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
