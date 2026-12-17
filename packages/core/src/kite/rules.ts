@@ -25,7 +25,15 @@ export function parseKiteRules(
 ): KiteRules {
   const record = objectKeys(
     input,
-    'completeness,conflicts,format,oppose,proposition,require,support',
+    [
+      'completeness',
+      'conflicts',
+      'format',
+      'oppose',
+      'proposition',
+      'require',
+      'support',
+    ],
     'Rules fields must be format, proposition, support, oppose, require, conflicts, and completeness.',
     'rules',
     'KITE_RULES_INVALID'
@@ -64,7 +72,7 @@ export function parseKiteCompleteness(
   }
   const record = objectKeys(
     input,
-    'declarations,format',
+    ['declarations', 'format'],
     'Completeness fields must be format and declarations.',
     'completeness',
     'KITE_RULES_INVALID'
@@ -85,11 +93,20 @@ export function parseKiteCompleteness(
   }
   const byId = new Map(rules.completeness.map((rule) => [rule.id, rule]));
   const seen = new Set<string>();
-  const declarations = record.declarations.map((item, index) => {
+  const declarations: KiteCompleteness['declarations'] = [];
+  for (let index = 0; index < record.declarations.length; index += 1) {
     const path = `completeness.declarations.${index}`;
+    if (!Object.prototype.hasOwnProperty.call(record.declarations, index)) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'A declaration must have id, collection, and signed.',
+        path
+      );
+    }
+    const item = record.declarations[index];
     const row = objectKeys(
       item,
-      'collection,id,signed',
+      ['collection', 'id', 'signed'],
       'A declaration must have id, collection, and signed.',
       path,
       'KITE_RULES_INVALID'
@@ -110,8 +127,12 @@ export function parseKiteCompleteness(
       );
     }
     seen.add(row.id);
-    return { id: row.id, collection: rule.collection, signed: true as const };
-  });
+    declarations.push({
+      id: row.id,
+      collection: rule.collection,
+      signed: true as const,
+    });
+  }
   declarations.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { format: KITE_COMPLETENESS_FORMAT, declarations };
 }
@@ -125,7 +146,7 @@ export function parseKiteChanges(
   }
   const record = objectKeys(
     input,
-    'changes,format',
+    ['changes', 'format'],
     'Changes fields must be format and changes.',
     'changes',
     'KITE_RULES_INVALID'
@@ -146,9 +167,17 @@ export function parseKiteChanges(
   }
   const known = new Set(contract.obligations.map((item) => item.id));
   const seen = new Set<string>();
-  const changes = record.changes.map((item, index) =>
-    parseChange(item, index, known, seen)
-  );
+  const changes: KiteChange[] = [];
+  for (let index = 0; index < record.changes.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(record.changes, index)) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'A change must have id, kind, and obligationId.',
+        `changes.changes.${index}`
+      );
+    }
+    changes.push(parseChange(record.changes[index], index, known, seen));
+  }
   changes.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return { format: KITE_CHANGES_FORMAT, changes };
 }
@@ -156,7 +185,14 @@ export function parseKiteChanges(
 export function parseKiteDelta(input: unknown): KiteDelta {
   const record = objectKeys(
     input,
-    'changedObligationIds,format,fromStateRoot,insertedCollections,retractedSources,toStateRoot',
+    [
+      'changedObligationIds',
+      'format',
+      'fromStateRoot',
+      'insertedCollections',
+      'retractedSources',
+      'toStateRoot',
+    ],
     'Delta fields are format, fromStateRoot, toStateRoot, retractedSources, insertedCollections, and changedObligationIds.',
     'delta',
     'KITE_DELTA_INVALID'
@@ -244,7 +280,7 @@ function parseChange(
   const path = `changes.changes.${index}`;
   const record = objectKeys(
     input,
-    'id,kind,obligationId',
+    ['id', 'kind', 'obligationId'],
     'A change must have id, kind, and obligationId.',
     path,
     'KITE_RULES_INVALID'
@@ -300,11 +336,20 @@ function completenessRules(
     );
   }
   const seen = new Set<string>();
-  const rules = input.map((item, index) => {
+  const rules: KiteCompletenessRule[] = [];
+  for (let index = 0; index < input.length; index += 1) {
     const path = `rules.completeness.${index}`;
+    if (!Object.prototype.hasOwnProperty.call(input, index)) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'A completeness rule must have id, collection, and obligationId.',
+        path
+      );
+    }
+    const item = input[index];
     const record = objectKeys(
       item,
-      'collection,id,obligationId',
+      ['collection', 'id', 'obligationId'],
       'A completeness rule must have id, collection, and obligationId.',
       path,
       'KITE_RULES_INVALID'
@@ -341,12 +386,12 @@ function completenessRules(
       );
     }
     seen.add(record.id);
-    return {
+    rules.push({
       id: record.id,
       collection: record.collection,
       obligationId: record.obligationId,
-    };
-  });
+    });
+  }
   rules.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return rules;
 }
@@ -363,11 +408,20 @@ function conflictsOf(
     );
   }
   const seen = new Set<string>();
-  const conflicts = input.map((item, index) => {
+  const conflicts: { left: string; right: string }[] = [];
+  for (let index = 0; index < input.length; index += 1) {
     const path = `rules.conflicts.${index}`;
+    if (!Object.prototype.hasOwnProperty.call(input, index)) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'A conflict must have left and right.',
+        path
+      );
+    }
+    const item = input[index];
     const record = objectKeys(
       item,
-      'left,right',
+      ['left', 'right'],
       'A conflict must have left and right.',
       path,
       'KITE_RULES_INVALID'
@@ -394,8 +448,8 @@ function conflictsOf(
       );
     }
     seen.add(key);
-    return { left: record.left, right: record.right };
-  });
+    conflicts.push({ left: record.left, right: record.right });
+  }
   conflicts.sort((a, b) =>
     a.left === b.left ? (a.right < b.right ? -1 : 1) : a.left < b.left ? -1 : 1
   );
@@ -424,13 +478,18 @@ function tokenList(
     throw new KiteError(code, 'Expected an array of tokens.', path);
   }
   const seen = new Set<string>();
-  const values = input.map((item) => {
+  const values: string[] = [];
+  for (let index = 0; index < input.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(input, index)) {
+      throw new KiteError(code, 'Tokens must be short and unique.', path);
+    }
+    const item = input[index];
     if (typeof item !== 'string' || !ID.test(item) || seen.has(item)) {
       throw new KiteError(code, 'Tokens must be short and unique.', path);
     }
     seen.add(item);
-    return item;
-  });
+    values.push(item);
+  }
   values.sort();
   return values;
 }
@@ -444,7 +503,12 @@ function stringList(
     throw new KiteError(code, 'Expected an array of strings.', path);
   }
   const seen = new Set<string>();
-  const values = input.map((item) => {
+  const values: string[] = [];
+  for (let index = 0; index < input.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(input, index)) {
+      throw new KiteError(code, 'Source names must be short and unique.', path);
+    }
+    const item = input[index];
     if (
       typeof item !== 'string' ||
       item.length === 0 ||
@@ -454,8 +518,8 @@ function stringList(
       throw new KiteError(code, 'Source names must be short and unique.', path);
     }
     seen.add(item);
-    return item;
-  });
+    values.push(item);
+  }
   values.sort();
   return values;
 }
@@ -492,13 +556,17 @@ function digestField(input: unknown, path: string): string {
 
 function objectKeys(
   input: unknown,
-  expected: string,
+  expected: readonly string[],
   message: string,
   path: string,
   code: 'KITE_RULES_INVALID' | 'KITE_DELTA_INVALID'
 ): Record<string, unknown> {
   const record = objectRecord(input, path, code);
-  if (Object.keys(record).sort().join(',') !== expected) {
+  const keys = Object.keys(record).sort();
+  if (
+    keys.length !== expected.length ||
+    !expected.every((key, index) => keys[index] === key)
+  ) {
     throw new KiteError(code, message, path);
   }
   return record;
