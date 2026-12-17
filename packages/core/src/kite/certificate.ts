@@ -103,7 +103,7 @@ export function parseKiteCertificate(input: unknown): KiteCertificate {
     semanticRoot: nullableText(record.semanticRoot, 'certificate.semanticRoot'),
     invarianceRoot: textOf(record.invarianceRoot, 'certificate.invarianceRoot'),
     worldsChecked: countOf(record.worldsChecked, 'certificate.worldsChecked'),
-    agrees: record.agrees === true,
+    agrees: booleanOf(record.agrees, 'certificate.agrees'),
     witness: witnessOf(record.witness),
     variantsChecked: countOf(
       record.variantsChecked,
@@ -131,7 +131,10 @@ export function sameCertificate(
   actual: KiteCertificate,
   claimed: KiteCertificate
 ): boolean {
-  return JSON.stringify(actual) === JSON.stringify(claimed);
+  return (
+    JSON.stringify(parseKiteCertificate(actual)) ===
+    JSON.stringify(parseKiteCertificate(claimed))
+  );
 }
 
 function verdictOf(value: unknown): Exclude<KiteVerdict, 'BOUND_EXCEEDED'> {
@@ -179,8 +182,24 @@ function nullableText(value: unknown, path: string): string | null {
   return textOf(value, path);
 }
 
+function booleanOf(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate flag must be a boolean.',
+      path
+    );
+  }
+  return value;
+}
+
 function countOf(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    Object.is(value, -0)
+  ) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate count is invalid.',
@@ -191,14 +210,28 @@ function countOf(value: unknown, path: string): number {
 }
 
 function stringsOf(value: unknown, path: string): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+  if (!Array.isArray(value)) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate list is invalid.',
       path
     );
   }
-  return [...value];
+  const out: string[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, index) ||
+      typeof value[index] !== 'string'
+    ) {
+      throw new KiteError(
+        'KITE_CERTIFICATE_MISMATCH',
+        'Certificate list is invalid.',
+        path
+      );
+    }
+    out.push(value[index]);
+  }
+  return out;
 }
 
 function witnessOf(value: unknown): string[] | null {

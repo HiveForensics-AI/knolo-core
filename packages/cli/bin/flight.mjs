@@ -53,12 +53,41 @@ It does not mean a flight was safe, legal, or compliant.`;
 export async function runFlightCli(argv) {
   const { positionals, flags } = parseArgs(argv);
   const sub = positionals[0] ?? '';
-  if (!sub || sub === 'help' || flags.help) {
+  const extraFlags = Object.keys(flags).filter((key) => key !== 'help');
+  if (!sub) {
+    if (extraFlags.length > 0) {
+      throw new Error(`Unknown option "--${extraFlags[0]}" without a flight command.\n${USAGE}`);
+    }
+    console.log(USAGE);
+    return;
+  }
+  if (sub === 'help') {
+    if (positionals.length > 1) {
+      throw new Error(`Unexpected flight argument "${positionals[1]}".\n${USAGE}`);
+    }
+    if (extraFlags.length > 0) {
+      throw new Error(`Unknown option "--${extraFlags[0]}" for flight help.\n${USAGE}`);
+    }
+    console.log(USAGE);
+    return;
+  }
+  if (sub !== 'ingest' && sub !== 'verify-log') {
+    throw new Error(`Unknown flight command "${sub}".\n${USAGE}`);
+  }
+  if (positionals.length > 1) {
+    throw new Error(`Unexpected flight argument "${positionals[1]}".\n${USAGE}`);
+  }
+  const allowed = SUBCOMMAND_FLAGS[sub];
+  for (const key of extraFlags) {
+    if (!allowed.has(key)) {
+      throw new Error(`Unknown option "--${key}" for flight ${sub}.\n${USAGE}`);
+    }
+  }
+  if (flags.help) {
     console.log(USAGE);
     return;
   }
   if (sub === 'verify-log') return verifyFlightLog(flags);
-  if (sub !== 'ingest') throw new Error(`Unknown flight command "${sub}".\n${USAGE}`);
   const eventsPath = required(flags, 'events');
   const logPath = required(flags, 'log');
   const outPath = required(flags, 'out');
@@ -70,7 +99,14 @@ export async function runFlightCli(argv) {
     throw new Error('FLIGHT_LOG_MISMATCH: log bytes do not match events.log.sha256 or events.log.byteLength.');
   }
   const image = await flightImageFromDocument(document);
-  writeFileSync(resolvedOut, image.bytes);
+  try {
+    writeFileSync(resolvedOut, image.bytes, { flag: 'wx' });
+  } catch (error) {
+    if (error && error.code === 'EEXIST') {
+      throw new Error(`Refusing to overwrite ${outPath}. Choose a new --out path.`);
+    }
+    throw error;
+  }
   if (flags.json) {
     console.log(JSON.stringify({
       ok: true,
@@ -134,6 +170,8 @@ async function readFlightLogBinding(imagePath) {
   return { sha256, byteLength, stateRoot: image.stateRoot };
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export function readEvents(file) {
   const resolved = path.resolve(process.cwd(), file);
   const stat = statSync(resolved);
@@ -143,7 +181,8 @@ export function readEvents(file) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(readBounded(file, MAX_FLIGHT_EVENT_BYTES).toString('utf8'));
+    const text = FATAL_UTF8_DECODER.decode(readBounded(file, MAX_FLIGHT_EVENT_BYTES));
+    parsed = JSON.parse(text);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`FLIGHT_EVENTS_INVALID: ${message}`);
@@ -307,7 +346,10 @@ function parseEvent(value, index, byteLength) {
   if (typeof value.id !== 'string' || !TOKEN.test(value.id)) {
     return fail('FLIGHT_EVENTS_INVALID', `${pathName}.id must be a short token.`);
   }
-  const fields = KIND_FIELDS[value.kind];
+  const fields =
+    typeof value.kind === 'string' && Object.hasOwn(KIND_FIELDS, value.kind)
+      ? KIND_FIELDS[value.kind]
+      : undefined;
   if (!fields) return fail('FLIGHT_EVENTS_INVALID', `${pathName}.kind is not a phase 1 event kind.`);
   if (!nonNegativeInteger(value.timestampUs) || !nonNegativeInteger(value.byteStart) || !nonNegativeInteger(value.byteEnd)) {
     return fail('FLIGHT_EVENTS_INVALID', `${pathName} timestamps and byte offsets must be non-negative integers.`);
@@ -380,8 +422,17 @@ async function inspectLog(file) {
   const resolved = path.resolve(process.cwd(), file);
   const stat = statSync(resolved);
   if (!stat.isFile()) throw new Error(`FLIGHT_LOG_MISMATCH: ${file} is not a file.`);
-  const sha256 = await hashFile(file);
-  return { byteLength: stat.size, sha256 };
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    let byteLength = 0;
+    const stream = createReadStream(resolved);
+    stream.on('data', (chunk) => {
+      byteLength += chunk.length;
+      hash.update(chunk);
+    });
+    stream.on('error', reject);
+    stream.on('end', () => resolve({ byteLength, sha256: `sha256-${hash.digest('hex')}` }));
+  });
 }
 
 async function loadImageApi() {
@@ -396,19 +447,28 @@ async function loadImageApi() {
   }
 }
 
+const VALUE_FLAGS = new Set(['--events', '--log', '--out', '--image']);
+const SUBCOMMAND_FLAGS = {
+  ingest: new Set(['events', 'log', 'out', 'json']),
+  'verify-log': new Set(['image', 'log', 'json']),
+};
+
 function parseArgs(argv) {
-  const flags = {};
+  const flags = Object.create(null);
   const positionals = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--json') flags.json = true;
     else if (arg === '--help' || arg === '-h') flags.help = true;
-    else if (arg.startsWith('--')) {
+    else if (VALUE_FLAGS.has(arg)) {
       const key = arg.slice(2);
       const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
+      if (!value || !value.trim() || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
+      if (flags[key] !== undefined) throw new Error(`Duplicate flight option "--${key}".\n${USAGE}`);
       flags[key] = value;
       index += 1;
+    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      throw new Error(`Unknown flight option "${arg}".\n${USAGE}`);
     } else positionals.push(arg);
   }
   return { positionals, flags };

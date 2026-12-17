@@ -28,8 +28,15 @@ const COMBINATION_CAP = 1e15;
  */
 export function inspectKarComplexity(session: KarSession, planInput: unknown, proposition = ''): KarComplexity {
   const plan = validatePlan(planInput);
-  if (!plan || typeof planInput !== 'object') {
+  if (!plan || typeof planInput !== 'object' || typeof proposition !== 'string') {
     return unknown('KAR_PLAN_INVALID', 'The plan is not valid, so cover cost was not estimated.');
+  }
+  if (plan.lexical) {
+    for (const evidenceId of plan.lexical.evidenceIds) {
+      if (!session.texts.has(evidenceId)) {
+        return unknown('KAR_GRAPH_NOT_BOUND', 'The plan lexical evidence is not bound to this knowledge image.');
+      }
+    }
   }
   const nodeIds = new Set(session.nodeById.keys());
   const resolved = resolveAnchor(proposition, nodeIds, plan.anchor);

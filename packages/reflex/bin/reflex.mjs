@@ -10,6 +10,8 @@ const api = await import(
 );
 const core = await import('@knolo/core');
 const [command, ...args] = process.argv.slice(2);
+const USAGE =
+  'Usage: reflex <build|inspect|verify|query|compare|evaluate|calibrate> ...';
 
 try {
   if (command === 'build') await build(args);
@@ -19,6 +21,10 @@ try {
   else if (command === 'compare') await compare(args);
   else if (command === 'evaluate') await evaluate(args);
   else if (command === 'calibrate') await calibrate(args);
+  else if (command === '--help' || command === '-h' || command === 'help') {
+    if (args.length > 0) usage(1);
+    console.log(USAGE);
+  }
   else usage(1);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
@@ -26,10 +32,12 @@ try {
 }
 
 async function build(args) {
-  const [inputPath, outputPath] = requirePaths(
+  const { paths } = parseSubcommandArgs(
     args,
-    'build <input.json> <output.knolo>'
+    'build <input.json> <output.knolo>',
+    { min: 2, max: 2 }
   );
+  const [inputPath, outputPath] = paths;
   const input = normalizeInput(
     JSON.parse(await fs.readFile(inputPath, 'utf8'))
   );
@@ -44,7 +52,11 @@ async function build(args) {
 }
 
 async function inspect(args) {
-  const [imagePath] = requirePaths(args, 'inspect <image.knolo>');
+  const { paths } = parseSubcommandArgs(args, 'inspect <image.knolo>', {
+    min: 1,
+    max: 1,
+  });
+  const [imagePath] = paths;
   const bytes = new Uint8Array(await fs.readFile(imagePath));
   const image = core.openKnowledgeImageV5(bytes).materialize();
   print({
@@ -58,16 +70,22 @@ async function inspect(args) {
 }
 
 async function verify(args) {
-  const [imagePath] = requirePaths(args, 'verify <image.knolo>');
+  const { paths } = parseSubcommandArgs(args, 'verify <image.knolo>', {
+    min: 1,
+    max: 1,
+  });
+  const [imagePath] = paths;
   const bytes = new Uint8Array(await fs.readFile(imagePath));
   print(api.verifyReflexImageV1(bytes));
 }
 
 async function query(args) {
-  const [imagePath, namespace, ...queryParts] = requirePaths(
+  const { paths } = parseSubcommandArgs(
     args,
-    'query <image.knolo> <namespace> <query>'
+    'query <image.knolo> <namespace> <query>',
+    { min: 3 }
   );
+  const [imagePath, namespace, ...queryParts] = paths;
   const session = await api.openReflexSessionV1(
     new Uint8Array(await fs.readFile(imagePath)),
     { namespace }
@@ -76,11 +94,20 @@ async function query(args) {
 }
 
 async function compare(args) {
-  const [imagePath, namespace, tasksPath] = requirePaths(
+  const { paths, flags } = parseSubcommandArgs(
     args,
-    'compare <image.knolo> <namespace> <tasks.json> --mock-pass'
+    'compare <image.knolo> <namespace> <tasks.json> --mock-pass',
+    { min: 3, max: 3, allowedFlags: new Set(['--mock-pass', '--mock-fail']) }
   );
-  if (!args.includes('--mock-pass') && !args.includes('--mock-fail')) {
+  const [imagePath, namespace, tasksPath] = paths;
+  const hasPass = flags.has('--mock-pass');
+  const hasFail = flags.has('--mock-fail');
+  if (hasPass && hasFail) {
+    throw new Error(
+      'compare accepts either --mock-pass or --mock-fail, not both.'
+    );
+  }
+  if (!hasPass && !hasFail) {
     throw new Error(
       'compare requires explicit --mock-pass or --mock-fail for the local smoke adapter.'
     );
@@ -90,7 +117,7 @@ async function compare(args) {
     { namespace }
   );
   const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
-  const failure = args.includes('--mock-fail');
+  const failure = hasFail;
   const model = {
     modelId: 'mock',
     revision: failure ? 'mock-fail-v1' : 'mock-pass-v1',
@@ -105,11 +132,13 @@ async function compare(args) {
 }
 
 async function evaluate(args) {
-  const [imagePath, namespace, tasksPath] = requirePaths(
+  const { paths, flags } = parseSubcommandArgs(
     args,
-    'evaluate <image.knolo> <namespace> <tasks.json> --mock-pass'
+    'evaluate <image.knolo> <namespace> <tasks.json> --mock-pass',
+    { min: 3, max: 3, allowedFlags: new Set(['--mock-pass']) }
   );
-  if (!args.includes('--mock-pass'))
+  const [imagePath, namespace, tasksPath] = paths;
+  if (!flags.has('--mock-pass'))
     throw new Error(
       'evaluate requires explicit --mock-pass for the local smoke adapter.'
     );
@@ -127,12 +156,11 @@ async function evaluate(args) {
 }
 
 async function calibrate(args) {
-  const paths = args.filter((arg) => !arg.startsWith('--'));
-  if (paths.length < 2)
-    usage(
-      1,
-      'Usage: reflex calibrate <observations.json> <config.json> [output.json]'
-    );
+  const { paths } = parseSubcommandArgs(
+    args,
+    'calibrate <observations.json> <config.json> [output.json]',
+    { min: 2, max: 3 }
+  );
   const observations = JSON.parse(await fs.readFile(paths[0], 'utf8'));
   const config = JSON.parse(await fs.readFile(paths[1], 'utf8'));
   const result = api.calibrateReflexCapabilityV1(observations, config);
@@ -153,20 +181,32 @@ function normalizeInput(input) {
   };
 }
 
-function requirePaths(args, syntax) {
-  const required = syntax.match(/<[^>]+>/g)?.length ?? 0;
-  const paths = args.filter((arg) => !arg.startsWith('--'));
-  if (paths.length < required) usage(1, `Usage: reflex ${syntax}`);
-  return paths;
+function parseSubcommandArgs(
+  args,
+  syntax,
+  { min, max, allowedFlags = new Set() }
+) {
+  const paths = [];
+  const flags = new Set();
+  for (const arg of args) {
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      if (!allowedFlags.has(arg)) throw new Error(`Unknown option: ${arg}`);
+      flags.add(arg);
+    } else {
+      paths.push(arg);
+    }
+  }
+  if (paths.length < min) usage(1, `Usage: reflex ${syntax}`);
+  if (max !== undefined && paths.length > max) {
+    throw new Error(`Unexpected argument: ${paths[max]}`);
+  }
+  return { paths, flags };
 }
 
 function print(value) {
   console.log(JSON.stringify(value, null, 2));
 }
-function usage(
-  code,
-  message = 'Usage: reflex <build|inspect|query|compare|evaluate|calibrate> ...'
-) {
+function usage(code, message = USAGE) {
   console.error(message);
   process.exit(code);
 }

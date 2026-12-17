@@ -34,7 +34,8 @@ The bundle itself is described in [Portable receipt bundle](receipt-bundle.md).
 `cite` runs the same check as `knolo receipt verify`, then prints the object.
 `--pack` is an image file, or `publisher/slug@version` from `knolo.lock.json`
 and the local cache. Cite does not contact a registry. A failed check exits
-non-zero, prints no object, and writes nothing. `--out` is optional.
+non-zero, prints no object, and writes nothing. `--out` is optional, and it
+refuses to overwrite an existing file.
 
 ```bash
 node packages/cli/bin/knolo.mjs receipt cite refund.receipt.json --pack ./skills.v5
@@ -45,5 +46,5 @@ node packages/cli/bin/knolo.mjs receipt cite refund.receipt.json \
 
 These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published
-`@knolo/cli@6.2.11` tarball. This page does not call the public registry, and
+`@knolo/cli@6.2.12` tarball. This page does not call the public registry, and
 it does not add an MCP tool.

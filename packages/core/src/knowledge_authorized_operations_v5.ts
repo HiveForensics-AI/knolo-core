@@ -34,11 +34,23 @@ export function executeKnowledgeAuthorizedOperationV5<T>(
   request: KnowledgeAuthorizedOperationRequestV1,
   mutation: () => T
 ): T {
+  if (
+    !boundary ||
+    typeof boundary !== 'object' ||
+    typeof boundary.authorize !== 'function' ||
+    typeof boundary.audit !== 'function'
+  ) {
+    throw new Error('V5 authorized operation boundary is required.');
+  }
+  if (typeof mutation !== 'function') {
+    throw new Error('V5 authorized operation mutation is required.');
+  }
   validateRequest(request);
-  const allowed = boundary.authorize({
-    ...request,
-    details: copyDetails(request.details),
-  });
+  const allowed =
+    boundary.authorize({
+      ...request,
+      details: copyDetails(request.details),
+    }) === true;
   boundary.audit({
     ...request,
     details: copyDetails(request.details),
@@ -51,7 +63,7 @@ export function executeKnowledgeAuthorizedOperationV5<T>(
 }
 
 function validateRequest(request: KnowledgeAuthorizedOperationRequestV1): void {
-  if (!request || typeof request !== 'object') {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
     throw new Error('V5 authorized operation request is required.');
   }
   if (!request.actor || typeof request.actor !== 'string') {

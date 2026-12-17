@@ -19,10 +19,24 @@ export interface AgentRoutingProfileV1 {
   };
 }
 
+function ownProp<T extends object, K extends string>(
+  obj: T,
+  key: K
+): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+    ? (obj as Record<string, unknown>)[key]
+    : undefined;
+}
+
 export function getAgentRoutingProfileV1(
   agent: AgentDefinitionV1
 ): AgentRoutingProfileV1 {
-  const metadata = agent.metadata ?? {};
+  const metadata =
+    agent.metadata &&
+    typeof agent.metadata === 'object' &&
+    !Array.isArray(agent.metadata)
+      ? agent.metadata
+      : {};
   const heading = getStringMetadata(metadata, 'heading');
   const namespace = getPrimaryNamespace(agent);
 
@@ -31,9 +45,9 @@ export function getAgentRoutingProfileV1(
     namespace,
     heading,
     description: agent.description,
-    tags: parseDiscoverabilityList(metadata.tags),
-    examples: parseDiscoverabilityList(metadata.examples),
-    capabilities: parseDiscoverabilityList(metadata.capabilities),
+    tags: parseDiscoverabilityList(ownProp(metadata, 'tags')),
+    examples: parseDiscoverabilityList(ownProp(metadata, 'examples')),
+    capabilities: parseDiscoverabilityList(ownProp(metadata, 'capabilities')),
     toolPolicy: agent.toolPolicy,
     toolPolicySummary: summarizeToolPolicy(agent.toolPolicy),
   };
@@ -45,9 +59,12 @@ export function getPackRoutingProfilesV1(pack: Pack): AgentRoutingProfileV1[] {
 }
 
 function getPrimaryNamespace(agent: AgentDefinitionV1): string | undefined {
-  const first = agent.retrievalDefaults.namespace[0];
-  if (typeof first === 'string' && first.trim()) {
-    return first;
+  const namespaces = agent.retrievalDefaults?.namespace;
+  if (!Array.isArray(namespaces)) return undefined;
+  const first = namespaces[0];
+  if (typeof first === 'string') {
+    const normalized = first.trim();
+    if (normalized) return normalized;
   }
   return undefined;
 }
@@ -56,7 +73,7 @@ function getStringMetadata(
   metadata: Record<string, string | number | boolean | null>,
   key: string
 ): string | undefined {
-  const value = metadata[key];
+  const value = ownProp(metadata, key);
   if (typeof value !== 'string') return undefined;
   const normalized = value.trim();
   return normalized ? normalized : undefined;
@@ -109,23 +126,34 @@ function summarizeToolPolicy(
     };
   }
 
-  if (!Array.isArray(policy.tools)) {
+  if (typeof policy !== 'object' || Array.isArray(policy)) {
     return {
       mode: 'unknown',
     };
   }
 
-  if (policy.mode === 'allow') {
+  const mode = ownProp(policy, 'mode');
+  const tools = ownProp(policy, 'tools');
+  if (
+    !Array.isArray(tools) ||
+    !tools.every((tool): tool is string => typeof tool === 'string')
+  ) {
     return {
-      mode: 'mixed',
-      allowed: policy.tools,
+      mode: 'unknown',
     };
   }
 
-  if (policy.mode === 'deny') {
+  if (mode === 'allow') {
     return {
       mode: 'mixed',
-      denied: policy.tools,
+      allowed: [...tools],
+    };
+  }
+
+  if (mode === 'deny') {
+    return {
+      mode: 'mixed',
+      denied: [...tools],
     };
   }
 
