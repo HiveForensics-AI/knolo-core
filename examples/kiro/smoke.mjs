@@ -84,6 +84,14 @@ try {
   );
   assert.notEqual(missing.status, 0, 'missing config must fail closed');
 
+  // A relative --config path must also fail closed (server enforces absolute).
+  const relative = spawnSync(
+    process.execPath,
+    [bin, '--config', 'relative/knolo-mcp.json'],
+    { cwd: repoRoot, encoding: 'utf8' }
+  );
+  assert.notEqual(relative.status, 0, 'relative config path must fail closed');
+
   // Drive the local workspace MCP server over stdio.
   const child = spawn(process.execPath, [bin, '--config', configPath], {
     cwd: repoRoot,
@@ -203,6 +211,7 @@ try {
           tools: toolNames,
           receiptsWritten: auditFiles.length,
           missingConfigFailedClosed: true,
+          relativeConfigFailedClosed: true,
         },
         null,
         2
