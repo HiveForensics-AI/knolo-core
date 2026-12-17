@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import { CodeImageError } from './errors.js';
@@ -51,8 +51,31 @@ export function typescriptChunkerId(): string {
 }
 
 export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
+  if (typeof root !== 'string' || !root.trim() || root.includes('\0')) {
+    throw new CodeImageError(
+      'CODE_QUERY',
+      'Workspace root must be a non-empty path without NUL bytes.'
+    );
+  }
   const resolved = path.resolve(root);
-  const realRoot = await realpath(resolved);
+  let realRoot: string;
+  try {
+    realRoot = await realpath(resolved);
+    const rootInfo = await stat(realRoot);
+    if (!rootInfo.isDirectory()) {
+      throw new CodeImageError(
+        'CODE_QUERY',
+        'Workspace root must be an existing directory.'
+      );
+    }
+  } catch (error) {
+    if (error instanceof CodeImageError) throw error;
+    throw new CodeImageError(
+      'CODE_QUERY',
+      'Workspace root must be an existing directory.',
+      { cause: error }
+    );
+  }
   const files = await collectFiles(resolved, realRoot);
   if (files.length === 0) {
     throw new CodeImageError(
@@ -64,7 +87,13 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   for (const file of files) {
     const relative = toPosix(path.relative(resolved, file));
     assertPortablePath(relative);
-    const info = await stat(file);
+    const info = await lstat(file);
+    if (info.isSymbolicLink() || !info.isFile()) {
+      throw new CodeImageError(
+        'CODE_PATH_ESCAPE',
+        `${relative} is not a regular file.`
+      );
+    }
     if (info.size > MAX_FILE_BYTES) {
       throw new CodeImageError(
         'CODE_FILE_TOO_LARGE',
