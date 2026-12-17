@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { open, type FileHandle } from 'node:fs/promises';
 import { createKarSession, KarError, type KarSession } from '@knolo/core/kar';
 import { KnoloPluginError, type KnoloOpenClawService } from '@knolo/tools';
 import type { KnoloAiSdkConfig } from './config.js';
@@ -11,6 +12,36 @@ export type PinnedKarGraph = {
   session: KarSession;
 };
 
+async function readBoundedHandle(
+  handle: FileHandle,
+  maxBytes: number,
+  mountId: string
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const chunkSize = Math.min(65536, maxBytes - total + 1);
+    const buf = Buffer.allocUnsafe(chunkSize);
+    const { bytesRead } = await handle.read(buf, 0, chunkSize, null);
+    if (bytesRead === 0) break;
+    total += bytesRead;
+    if (total > maxBytes) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mountId} exceeds maxImageBytes (${maxBytes}).`
+      );
+    }
+    chunks.push(buf.subarray(0, bytesRead));
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 export async function pinConfiguredGraphs(
   config: KnoloAiSdkConfig,
   service: KnoloOpenClawService,
@@ -19,10 +50,22 @@ export async function pinConfiguredGraphs(
   const pinned = new Map<string, PinnedKarGraph>();
   for (const mount of config.mounts) {
     if (!mount.kar || !mount.agents.includes(agentId)) continue;
+    if (
+      typeof config.maxImageBytes !== 'number' ||
+      !Number.isSafeInteger(config.maxImageBytes) ||
+      config.maxImageBytes < 1
+    ) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'maxImageBytes must be a positive safe integer.'
+      );
+    }
     const authorized = service.readAuthorizedMount(mount.id, { agentId });
     let bytes: Uint8Array;
     try {
-      const handle = await open(mount.kar.graphPath, 'r');
+      const openFlags =
+        (fsConstants.O_RDONLY ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+      const handle = await open(mount.kar.graphPath, openFlags);
       try {
         const metadata = await handle.stat({ bigint: true });
         if (!metadata.isFile()) {
@@ -37,7 +80,7 @@ export async function pinConfiguredGraphs(
             `KAR graph for ${mount.id} exceeds maxImageBytes (${config.maxImageBytes}).`
           );
         }
-        bytes = new Uint8Array(await handle.readFile());
+        bytes = await readBoundedHandle(handle, config.maxImageBytes, mount.id);
       } finally {
         await handle.close();
       }
