@@ -153,6 +153,24 @@ test('an executable plan object is validated before it runs', () => {
   assert.equal(queryKnowledgeImageV5(image, base).hits.length, 1);
 });
 
+test('an empty plan search matches nothing', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('Alpha evidence'), meta: {} },
+    ],
+  });
+  const plan = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: null,
+    filters: [],
+    search: '',
+    limit: 10,
+  };
+  // ''.split(' ') is [''] and every text includes '', which used to match all.
+  assert.equal(queryKnowledgeImageV5(image, plan).hits.length, 0);
+});
+
 test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   const image = createKnowledgeImageV5({
     objects: [
