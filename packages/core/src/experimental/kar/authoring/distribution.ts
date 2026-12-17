@@ -36,9 +36,21 @@ export function buildDistributionFiles(input: {
   graphBytes: Uint8Array;
   graph: unknown;
 }): { ok: true; manifest: KarDistributionManifest; files: Record<string, Uint8Array> } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const opened = openEvidenceCatalog(input.image);
+  if (!isPlain(input)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', '', 'Distribution input must be an object.')] };
+  }
+  const image = own(input, 'image');
+  const graphBytes = own(input, 'graphBytes');
+  const graph = own(input, 'graph');
+  if (!(image instanceof Uint8Array)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_IMAGE_MISMATCH', 'image', 'Distribution image must be a Uint8Array.')] };
+  }
+  if (!(graphBytes instanceof Uint8Array)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'graphBytes', 'Distribution graphBytes must be a Uint8Array.')] };
+  }
+  const opened = openEvidenceCatalog(image);
   if (!opened.ok) return opened;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graph);
   if (!sidecar.ok) {
     return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   }
@@ -53,12 +65,12 @@ export function buildDistributionFiles(input: {
       objectRoot: opened.catalog.objectRoot,
       commitDigest: opened.catalog.commitDigest,
       knowledgeRoot: opened.catalog.knowledgeRoot,
-      sha256: hashBytes(input.image),
+      sha256: hashBytes(image),
     },
     kar: {
       file: 'knowledge.kar.json',
       semanticRoot,
-      sha256: hashBytes(input.graphBytes),
+      sha256: hashBytes(graphBytes),
     },
   };
   const encoder = new TextEncoder();
@@ -66,8 +78,8 @@ export function buildDistributionFiles(input: {
     ok: true,
     manifest,
     files: {
-      'knowledge.knolo': input.image,
-      'knowledge.kar.json': input.graphBytes,
+      'knowledge.knolo': image,
+      'knowledge.kar.json': graphBytes,
       'kar-manifest.json': encoder.encode(`${canonicalize(manifest)}\n`),
     },
   };
@@ -79,16 +91,29 @@ export function loadKarBundle(input: {
   manifest: unknown;
   graphBytes?: Uint8Array;
 }): { ok: true; semanticRoot: string; manifest: KarDistributionManifest } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const manifest = interpretManifest(input.manifest);
+  if (!isPlain(input)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', '', 'Bundle input must be an object.')] };
+  }
+  const image = own(input, 'image');
+  const graph = own(input, 'graph');
+  const rawManifest = own(input, 'manifest');
+  const graphBytes = own(input, 'graphBytes');
+  if (!(image instanceof Uint8Array)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Bundle image must be a Uint8Array.')] };
+  }
+  if (graphBytes !== undefined && !(graphBytes instanceof Uint8Array)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'graphBytes', 'Bundle graphBytes must be a Uint8Array when present.')] };
+  }
+  const manifest = interpretManifest(rawManifest);
   if (!manifest.ok) return manifest;
-  if (hashBytes(input.image) !== manifest.value.image.sha256) {
+  if (hashBytes(image) !== manifest.value.image.sha256) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image.sha256', 'Image bytes do not match the distribution manifest.')] };
   }
-  if (input.graphBytes && hashBytes(input.graphBytes) !== manifest.value.kar.sha256) {
+  if (graphBytes && hashBytes(graphBytes) !== manifest.value.kar.sha256) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar.sha256', 'CEG bytes do not match the distribution manifest.')] };
   }
   try {
-    const session = createKarSession({ image: input.image, graph: input.graph });
+    const session = createKarSession({ image, graph });
     if (session.image.stateRoot !== manifest.value.image.stateRoot
       || session.image.objectRoot !== manifest.value.image.objectRoot
       || session.image.commitDigest !== manifest.value.image.commitDigest
@@ -115,9 +140,14 @@ export function loadKarBundle(input: {
 }
 
 export function checkCegFreshness(input: { image: KarImageInput; graph: unknown }): { ok: true; semanticRoot: string } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const opened = openEvidenceCatalog(input.image);
+  if (!isPlain(input)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', '', 'Freshness input must be an object.')] };
+  }
+  const image = own(input, 'image') as KarImageInput;
+  const graph = own(input, 'graph');
+  const opened = openEvidenceCatalog(image);
   if (!opened.ok) return opened;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graph);
   if (!sidecar.ok) {
     return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   }
@@ -141,11 +171,17 @@ export function validateCegBuild(input: {
   build: unknown;
   graphBytes?: Uint8Array;
 }): { ok: true; semanticRoot: string } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const fresh = checkCegFreshness(input);
+  if (!isPlain(input)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', '', 'Build validation input must be an object.')] };
+  }
+  const image = own(input, 'image') as KarImageInput;
+  const graph = own(input, 'graph');
+  const rawBuild = own(input, 'build');
+  const fresh = checkCegFreshness({ image, graph });
   if (!fresh.ok) return fresh;
-  const build = interpretBuild(input.build);
+  const build = interpretBuild(rawBuild);
   if (!build.ok) return build;
-  const sidecar = validateKarSidecar(input.graph);
+  const sidecar = validateKarSidecar(graph);
   if (!sidecar.ok) return { ok: false, diagnostics: sidecar.errors.map((error) => diagnostic('error', error.code, error.path, error.message)) };
   const diagnostics: CegDiagnostic[] = [];
   if (build.value.identity.semanticRoot !== fresh.semanticRoot) {
@@ -229,13 +265,17 @@ function extraKeys(value: Record<string, unknown>, keys: readonly string[]): boo
 }
 
 function interpretBuild(value: unknown): { ok: true; value: CegBuildRecord } | { ok: false; diagnostics: CegDiagnostic[] } {
-  if (!isPlain(value) || value.format !== 'ceg-build-1') {
+  if (!isPlain(value) || own(value, 'format') !== 'ceg-build-1') {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'build', 'Build record format must be ceg-build-1.')] };
   }
-  const identity = value.identity;
-  const image = isPlain(identity) ? identity.image : undefined;
-  if (!isPlain(identity) || typeof identity.semanticRoot !== 'string' || typeof identity.sidecarDigest !== 'string'
-    || !isPlain(image) || typeof image.knowledgeRoot !== 'string' || typeof image.stateRoot !== 'string') {
+  const identity = own(value, 'identity');
+  const image = isPlain(identity) ? own(identity, 'image') : undefined;
+  if (!isPlain(identity)
+    || !isDigest(own(identity, 'semanticRoot'))
+    || !isDigest(own(identity, 'sidecarDigest'))
+    || !isPlain(image)
+    || !isDigest(own(image, 'knowledgeRoot'))
+    || !isDigest(own(image, 'stateRoot'))) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'build.identity', 'Build record identity is missing or incomplete.')] };
   }
   return { ok: true, value: value as CegBuildRecord };
