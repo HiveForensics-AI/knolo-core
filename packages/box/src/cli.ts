@@ -229,6 +229,5 @@ function formatExportFailure(report: BoxExportReport): string {
 }
 
 function optionalEnv(value: string | undefined): string | undefined {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
+  return value?.trim() ? value : undefined;
 }
