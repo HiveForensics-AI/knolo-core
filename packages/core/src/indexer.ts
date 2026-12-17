@@ -8,7 +8,7 @@
  * builder can later swap this implementation for a more compact format.
  */
 
-import { tokenize } from "./tokenize.js";
+import { tokenize } from './tokenize.js';
 
 export type Block = { id: number; text: string; heading?: string };
 
@@ -32,6 +32,9 @@ export type IndexBuildResult = {
  * ahead of time.
  */
 export function buildIndex(blocks: Block[]): IndexBuildResult {
+  if (!Array.isArray(blocks)) {
+    throw new TypeError('Blocks must be an array.');
+  }
   // Map term to termId and interim map of termId -> blockId -> positions
   const term2id = new Map<string, number>();
   const termBlockPositions: Map<number, Map<number, number[]>> = new Map();
@@ -46,7 +49,40 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
   };
 
   // Build a local term frequency map per block, then populate the global map
-  for (const block of blocks) {
+  const seenBlockIds = new Set<number>();
+  for (let index = 0; index < blocks.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(blocks, index)) {
+      throw new TypeError('Blocks must be a dense array.');
+    }
+    const block = blocks[index];
+    if (!block || typeof block !== 'object' || Array.isArray(block)) {
+      throw new TypeError('Each block must be an object.');
+    }
+    if (
+      !Object.prototype.hasOwnProperty.call(block, 'id') ||
+      !Object.prototype.hasOwnProperty.call(block, 'text')
+    ) {
+      throw new TypeError('Each block must have own id and text properties.');
+    }
+    // Block IDs are stored as id + 1 in a Uint32Array with 0 as the
+    // delimiter, so id must leave room for the +1 without wrapping to 0.
+    const id: unknown = block.id;
+    if (
+      typeof id !== 'number' ||
+      !Number.isSafeInteger(id) ||
+      Object.is(id, -0) ||
+      id < 0 ||
+      id > 4_294_967_294
+    ) {
+      throw new RangeError('Block ID must be a non-negative safe integer.');
+    }
+    if (seenBlockIds.has(id)) {
+      throw new RangeError(`Duplicate block ID: ${id}.`);
+    }
+    seenBlockIds.add(id);
+    if (typeof block.text !== 'string') {
+      throw new TypeError('Block text must be a string.');
+    }
     const toks = tokenize(block.text);
     const perTermPositions = new Map<number, number[]>();
     for (const tk of toks) {
