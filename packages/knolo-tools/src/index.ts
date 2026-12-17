@@ -360,6 +360,7 @@ export const DEFAULT_MAX_EXCERPT_BYTES = 1600;
 export const DEFAULT_MAX_QUERY_BYTES = 4096;
 export const DEFAULT_MAX_AUDIT_RECORDS = 10_000;
 export const DEFAULT_MAX_AUDIT_BYTES = 256 * 1024 * 1024;
+const MAX_POLICY_BYTES = 1024 * 1024;
 const RECEIPT_FILE_PATTERN = /^(?:qr|er)_[a-f0-9]{24}\.json$/u;
 const EVIDENCE_TOOLS = new Set<KnoloEvidenceTool>([
   'knolo_kar_evaluate',
@@ -380,8 +381,21 @@ function isSafeIdentifier(value: unknown): value is string {
     value !== '..'
   );
 }
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function ownProperty(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 // A byte range can start at an in-band U+FEFF, which is part of the evidence.
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+// Policy and receipt JSON files may carry a leading UTF-8 BOM from Windows editors.
+const jsonUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
 export class KnoloOpenClawService {
   #config: NormalizedConfig;
@@ -418,6 +432,12 @@ export class KnoloOpenClawService {
     caller: KnoloCaller,
     assertCurrent?: () => void
   ): Promise<KnoloSearchResult> {
+    if (!isPlainRecord(request)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Knolo search request must be an object.'
+      );
+    }
     const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
     const mounts = this.selectMounts(request.imageIds, caller);
@@ -548,6 +568,12 @@ export class KnoloOpenClawService {
     request: KnoloGetRequest,
     caller: KnoloCaller
   ): Promise<KnoloGetResult> {
+    if (!isPlainRecord(request)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Knolo get request must be an object.'
+      );
+    }
     const mount = this.requireMount(request.imageId, caller);
     if (!canReadAnyObject(mount.policy, mount.config.principal)) {
       throw new KnoloPluginError(
@@ -570,10 +596,21 @@ export class KnoloOpenClawService {
         `Image ${request.imageId} is no longer mounted at the requested state root.`
       );
     }
-    const result = queryKnowledgeImageV5(
-      mount.image,
-      `FROM * WHERE id = "${escapeEql(request.objectId)}" LIMIT 1`
-    );
+    if (typeof request.objectId !== 'string' || !request.objectId.length) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'objectId must be a non-empty string.'
+      );
+    }
+    const plan: KnowledgeQueryPlanV1 = {
+      version: 1,
+      source: 'knowledge-image-v5',
+      kind: null,
+      filters: [{ field: 'id', op: '=', value: request.objectId }],
+      search: null,
+      limit: 1,
+    };
+    const result = queryKnowledgeImageV5(mount.image, plan);
     if (!result.hits.length) {
       throw new KnoloPluginError(
         'NOT_FOUND',
@@ -679,35 +716,69 @@ export class KnoloOpenClawService {
   }
 
   async verifyReceipt(receiptId: string): Promise<void> {
-    if (!/^qr_[a-f0-9]{24}$/u.test(receiptId)) {
+    if (
+      typeof receiptId !== 'string' ||
+      !/^qr_[a-f0-9]{24}$/u.test(receiptId)
+    ) {
       throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
     }
     const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
-    let receipt: KnoloQueryReceiptV1;
+    let rawReceipt: unknown;
     try {
-      // Windows editors and PowerShell save UTF-8 with a byte order mark, which
-      // readFile keeps and JSON.parse rejects.
-      receipt = JSON.parse(
-        (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
-      ) as KnoloQueryReceiptV1;
-    } catch {
-      throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
+      rawReceipt = await readBoundedUtf8JsonFile(
+        receiptPath,
+        this.#config.maxAuditBytes,
+        'Knolo receipt'
+      );
+    } catch (error) {
+      if (error instanceof KnoloPluginError) throw error;
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
+      }
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Could not read Knolo receipt: ${safeErrorMessage(error)}`
+      );
     }
+    if (!isPlainRecord(rawReceipt)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt envelope is invalid.'
+      );
+    }
+    const version = ownProperty(rawReceipt, 'version');
+    const storedReceiptId = ownProperty(rawReceipt, 'receiptId');
+    const createdAt = ownProperty(rawReceipt, 'createdAt');
+    const imageId = ownProperty(rawReceipt, 'imageId');
+    const byteSha256 = ownProperty(rawReceipt, 'byteSha256');
+    const stateRoot = ownProperty(rawReceipt, 'stateRoot');
+    const caller = ownProperty(rawReceipt, 'caller');
+    const recordDigest = ownProperty(rawReceipt, 'recordDigest');
+    const queryResult = ownProperty(rawReceipt, 'queryResult');
+    const storedAuthorization = ownProperty(rawReceipt, 'authorization');
+    const returned = ownProperty(rawReceipt, 'returned');
+    const hitCount = ownProperty(rawReceipt, 'hitCount');
+    const durationMs = ownProperty(rawReceipt, 'durationMs');
     if (
-      !receipt ||
-      typeof receipt !== 'object' ||
-      Array.isArray(receipt) ||
-      receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION ||
-      receipt.receiptId !== receiptId ||
-      typeof receipt.createdAt !== 'string' ||
-      !receipt.createdAt.trim()
+      version !== OPENCLAW_KNOLO_RECEIPT_VERSION ||
+      storedReceiptId !== receiptId ||
+      typeof createdAt !== 'string' ||
+      !createdAt.trim() ||
+      typeof imageId !== 'string' ||
+      typeof byteSha256 !== 'string' ||
+      typeof stateRoot !== 'string' ||
+      typeof recordDigest !== 'string' ||
+      !isValidReceiptCaller(caller) ||
+      !isPlainRecord(queryResult) ||
+      !isPlainRecord(storedAuthorization)
     ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt envelope is invalid.'
       );
     }
-    const configuredMount = this.#mounts.get(receipt.imageId);
+    const receipt = rawReceipt as KnoloQueryReceiptV1;
+    const configuredMount = this.#mounts.get(imageId);
     if (!configuredMount) {
       throw new KnoloPluginError(
         'IMAGE_UNAVAILABLE',
@@ -718,19 +789,19 @@ export class KnoloOpenClawService {
       configuredMount.config,
       this.#config.maxImageBytes
     );
-    if (mount.image.stateRoot !== receipt.stateRoot) {
+    if (mount.image.stateRoot !== stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
         'The receipt image is not mounted at its recorded root.'
       );
     }
-    if (mount.byteSha256 !== receipt.byteSha256) {
+    if (mount.byteSha256 !== byteSha256) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'The receipt byte digest does not match the mounted image.'
       );
     }
-    const { recordDigest, ...body } = receipt;
+    const { recordDigest: _ignoredDigest, ...body } = receipt;
     if (recordDigest !== receiptDigest(body)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
@@ -745,19 +816,17 @@ export class KnoloOpenClawService {
       mount.config.principal,
       'query'
     );
-    if (
-      JSON.stringify(authorization) !== JSON.stringify(receipt.authorization)
-    ) {
+    if (JSON.stringify(authorization) !== JSON.stringify(storedAuthorization)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt authorization mismatch.'
       );
     }
-    if (receipt.hitCount !== undefined) {
+    if (hitCount !== undefined) {
       if (
-        !Number.isSafeInteger(receipt.hitCount) ||
-        receipt.hitCount < 0 ||
-        receipt.hitCount !== authorization.allowedHits.length
+        !Number.isSafeInteger(hitCount) ||
+        (hitCount as number) < 0 ||
+        hitCount !== authorization.allowedHits.length
       ) {
         throw new KnoloPluginError(
           'IMAGE_INVALID',
@@ -778,27 +847,36 @@ export class KnoloOpenClawService {
       );
     }
     if (
-      receipt.durationMs !== undefined &&
-      (!Number.isSafeInteger(receipt.durationMs) || receipt.durationMs < 0)
+      durationMs !== undefined &&
+      (!Number.isSafeInteger(durationMs) || (durationMs as number) < 0)
     ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt duration is invalid.'
       );
     }
-    if (!Array.isArray(receipt.returned)) {
+    if (!Array.isArray(returned)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt returned entries are invalid.'
       );
     }
-    for (const entry of receipt.returned) {
+    for (const entry of returned) {
+      if (!isPlainRecord(entry)) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt contains an invalid evidence range.'
+        );
+      }
+      const entryObjectId = ownProperty(entry, 'objectId');
+      const entryStart = ownProperty(entry, 'start');
+      const entryEnd = ownProperty(entry, 'end');
       if (
-        !entry ||
-        typeof entry !== 'object' ||
-        typeof entry.objectId !== 'string' ||
-        !Number.isSafeInteger(entry.start) ||
-        !Number.isSafeInteger(entry.end)
+        typeof entryObjectId !== 'string' ||
+        typeof entryStart !== 'number' ||
+        typeof entryEnd !== 'number' ||
+        !Number.isSafeInteger(entryStart) ||
+        !Number.isSafeInteger(entryEnd)
       ) {
         throw new KnoloPluginError(
           'IMAGE_INVALID',
@@ -806,9 +884,7 @@ export class KnoloOpenClawService {
         );
       }
       if (
-        !authorization.allowedHits.some(
-          (hit) => hit.objectId === entry.objectId
-        )
+        !authorization.allowedHits.some((hit) => hit.objectId === entryObjectId)
       ) {
         throw new KnoloPluginError(
           'IMAGE_INVALID',
@@ -816,13 +892,13 @@ export class KnoloOpenClawService {
         );
       }
       const object = mount.image.objects.find(
-        (candidate) => candidate.id === entry.objectId
+        (candidate) => candidate.id === entryObjectId
       );
       if (
         !object ||
-        entry.start < 0 ||
-        entry.end < entry.start ||
-        entry.end > object.bytes.length
+        entryStart < 0 ||
+        entryEnd < entryStart ||
+        entryEnd > object.bytes.length
       ) {
         throw new KnoloPluginError(
           'IMAGE_INVALID',
@@ -831,8 +907,8 @@ export class KnoloOpenClawService {
       }
       readExcerpt(
         object.bytes,
-        entry.start,
-        entry.end,
+        entryStart,
+        entryEnd,
         this.#config.maxExcerptBytes
       );
     }
@@ -968,7 +1044,14 @@ export class KnoloOpenClawService {
     request: KnoloKiteVerifyRequest,
     caller: KnoloCaller
   ): Promise<KnoloKiteVerification> {
-    assertKiteJsonSize('certificate', request.certificate);
+    if (!isPlainRecord(request)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'KITE request must be an object.'
+      );
+    }
+    const certificate = ownProperty(request, 'certificate');
+    assertKiteJsonSize('certificate', certificate);
     const prepared = await this.prepareKite(request, caller);
     const api = await loadKite();
     let verification: Omit<KnoloKiteVerification, 'receiptId'>;
@@ -977,7 +1060,7 @@ export class KnoloOpenClawService {
       const verified = await api.verifyKiteCertificate({
         ...kiteSessionInput(prepared.bytes, request),
         ...kiteOptions(request),
-        certificate: request.certificate,
+        certificate,
       });
       if (verified.ok) {
         verification = {
@@ -1021,21 +1104,47 @@ export class KnoloOpenClawService {
     request: KnoloKiteRequest,
     caller: KnoloCaller
   ): Promise<PreparedKite> {
+    if (!isPlainRecord(request)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'KITE request must be an object.'
+      );
+    }
+    const contract = ownProperty(request, 'contract');
+    const rules = ownProperty(request, 'rules');
+    assertKiteJsonSize('contract', contract);
+    assertKiteJsonSize('rules', rules);
     for (const name of [
-      'contract',
-      'rules',
       'completeness',
       'changes',
       'bounds',
       'graph',
     ] as const) {
-      if (request[name] !== undefined) assertKiteJsonSize(name, request[name]);
+      const value = ownProperty(request, name);
+      if (value !== undefined) assertKiteJsonSize(name, value);
     }
-    if (request.question !== undefined) {
-      assertKiteTextSize('question', request.question);
+    const question = ownProperty(request, 'question');
+    if (question !== undefined) {
+      if (typeof question !== 'string') {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'question must be a string.'
+        );
+      }
+      assertKiteTextSize('question', question);
     }
-    if (typeof request.asOf === 'string')
-      assertKiteTextSize('asOf', request.asOf);
+    const asOf = ownProperty(request, 'asOf');
+    if (asOf !== undefined) {
+      if (asOf !== null && typeof asOf !== 'string') {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          'asOf must be a string or null.'
+        );
+      }
+      if (typeof asOf === 'string') {
+        assertKiteTextSize('asOf', asOf);
+      }
+    }
     const authorized = this.readAuthorizedMount(request.mountId, caller);
     const mount = this.requireMount(request.mountId, caller);
     if (mount.config.kite !== true) {
@@ -1044,7 +1153,7 @@ export class KnoloOpenClawService {
         `Mount ${authorized.id} has no KITE opt-in.`
       );
     }
-    const graphSha256 = kiteGraphSha256(request.graph);
+    const graphSha256 = kiteGraphSha256(ownProperty(request, 'graph'));
     const bytes = await readPinnedImage(mount, this.#config.maxImageBytes);
     return { mount, bytes, graphSha256 };
   }
@@ -1237,13 +1346,14 @@ export class KnoloOpenClawService {
 }
 
 function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
-  if (!config || typeof config !== 'object' || !Array.isArray(config.mounts)) {
+  if (!isPlainRecord(config) || !Array.isArray(ownProperty(config, 'mounts'))) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'Knolo configuration requires mounts.'
     );
   }
-  if (!config.auditDir || typeof config.auditDir !== 'string') {
+  const auditDir = ownProperty(config, 'auditDir');
+  if (typeof auditDir !== 'string' || !auditDir || auditDir.includes('\0')) {
     throw new KnoloPluginError(
       'AUDIT_UNAVAILABLE',
       'Knolo configuration requires auditDir.'
@@ -1251,89 +1361,131 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
   }
   const ids = new Set<string>();
   const mounts = config.mounts.map((mount) => {
-    if (!mount || !isSafeIdentifier(mount.id) || ids.has(mount.id)) {
+    if (!isPlainRecord(mount)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo mount IDs must be unique and safe.'
       );
     }
-    ids.add(mount.id);
+    const mountId = ownProperty(mount, 'id');
+    if (!isSafeIdentifier(mountId) || ids.has(mountId)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo mount IDs must be unique and safe.'
+      );
+    }
+    ids.add(mountId);
+    const mountPath = ownProperty(mount, 'path');
+    const policyPath = ownProperty(mount, 'policyPath');
+    const mountSha256 = ownProperty(mount, 'sha256');
+    const mountStateRoot = ownProperty(mount, 'stateRoot');
     if (
-      !mount.path ||
-      !mount.policyPath ||
-      !SHA256_PATTERN.test(mount.sha256) ||
-      !ROOT_PATTERN.test(mount.stateRoot)
+      typeof mountPath !== 'string' ||
+      !mountPath ||
+      mountPath.includes('\0') ||
+      typeof policyPath !== 'string' ||
+      !policyPath ||
+      policyPath.includes('\0') ||
+      typeof mountSha256 !== 'string' ||
+      !SHA256_PATTERN.test(mountSha256) ||
+      typeof mountStateRoot !== 'string' ||
+      !ROOT_PATTERN.test(mountStateRoot)
     ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
-        `Knolo mount ${mount.id} has invalid pins.`
+        `Knolo mount ${mountId} has invalid pins.`
       );
     }
+    const agents = ownProperty(mount, 'agents');
     if (
-      !Array.isArray(mount.agents) ||
-      !mount.agents.length ||
-      mount.agents.some((agent) => !agent || typeof agent !== 'string')
+      !Array.isArray(agents) ||
+      !agents.length ||
+      agents.some((agent) => !agent || typeof agent !== 'string')
     ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
-        `Knolo mount ${mount.id} must allow at least one agent.`
+        `Knolo mount ${mountId} must allow at least one agent.`
       );
     }
-    if (!mount.principal || typeof mount.principal !== 'string') {
+    const principal = ownProperty(mount, 'principal');
+    if (!principal || typeof principal !== 'string') {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
-        `Knolo mount ${mount.id} requires a principal.`
+        `Knolo mount ${mountId} requires a principal.`
       );
     }
-    if (mount.kite !== undefined && mount.kite !== true) {
+    const kite = ownProperty(mount, 'kite');
+    if (kite !== undefined && kite !== true) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
-        `Knolo mount ${mount.id} has an invalid KITE opt-in.`
+        `Knolo mount ${mountId} has an invalid KITE opt-in.`
       );
     }
+    const builtAt = ownProperty(mount, 'builtAt');
     if (
-      mount.builtAt !== undefined &&
-      (typeof mount.builtAt !== 'string' || mount.builtAt.length === 0)
+      builtAt !== undefined &&
+      (typeof builtAt !== 'string' || builtAt.length === 0)
     ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
-        `Knolo mount ${mount.id} has an invalid builtAt.`
+        `Knolo mount ${mountId} has an invalid builtAt.`
       );
     }
+    const sourceDigest = ownProperty(mount, 'sourceDigest');
     if (
-      mount.sourceDigest !== undefined &&
-      !SHA256_PATTERN.test(mount.sourceDigest)
+      sourceDigest !== undefined &&
+      (typeof sourceDigest !== 'string' || !SHA256_PATTERN.test(sourceDigest))
     ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
-        `Knolo mount ${mount.id} has an invalid source digest.`
+        `Knolo mount ${mountId} has an invalid source digest.`
       );
     }
+    const sourceRoots = ownProperty(mount, 'sourceRoots');
     if (
-      mount.sourceRoots !== undefined &&
-      (!Array.isArray(mount.sourceRoots) ||
-        mount.sourceRoots.some(
-          (root) => typeof root !== 'string' || !path.isAbsolute(root)
+      sourceRoots !== undefined &&
+      (!Array.isArray(sourceRoots) ||
+        sourceRoots.some(
+          (root) =>
+            typeof root !== 'string' ||
+            root.includes('\0') ||
+            !path.isAbsolute(root)
         ))
     ) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
-        `Knolo mount ${mount.id} source roots must be absolute paths.`
+        `Knolo mount ${mountId} source roots must be absolute paths.`
       );
     }
-    return { ...mount, agents: [...new Set(mount.agents)] };
+    return {
+      ...mount,
+      id: mountId,
+      path: mountPath,
+      policyPath,
+      sha256: mountSha256,
+      stateRoot: mountStateRoot,
+      principal,
+      agents: [...new Set(agents)],
+      ...(kite === true ? { kite: true as const } : {}),
+      ...(builtAt !== undefined ? { builtAt } : {}),
+      ...(sourceDigest !== undefined ? { sourceDigest } : {}),
+      ...(sourceRoots !== undefined ? { sourceRoots } : {}),
+    };
   });
   if (!mounts.length)
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'Knolo configuration requires at least one mount.'
     );
+  const grokHome = ownProperty(config, 'grokHome');
   return {
     mounts,
-    ...(typeof config.grokHome === 'string' && path.isAbsolute(config.grokHome)
-      ? { grokHome: config.grokHome }
+    ...(typeof grokHome === 'string' &&
+    !grokHome.includes('\0') &&
+    path.isAbsolute(grokHome)
+      ? { grokHome }
       : {}),
-    auditDir: path.resolve(config.auditDir),
+    auditDir: path.resolve(auditDir),
     maxImageBytes: positiveInteger(
       config.maxImageBytes,
       DEFAULT_MAX_IMAGE_BYTES,
@@ -1368,6 +1520,44 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
   };
 }
 
+async function readBoundedUtf8JsonFile(
+  filePath: string,
+  maxBytes: number,
+  label: string
+): Promise<unknown> {
+  const metadata = await stat(filePath, { bigint: true });
+  if (!metadata.isFile()) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} must be a regular file.`
+    );
+  }
+  if (metadata.size > BigInt(maxBytes)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} exceeds ${maxBytes} bytes.`
+    );
+  }
+  const bytes = new Uint8Array(await readFile(filePath));
+  if (bytes.byteLength > maxBytes) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} exceeds ${maxBytes} bytes.`
+    );
+  }
+  let text: string;
+  try {
+    text = jsonUtf8Decoder.decode(bytes);
+  } catch {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} is not valid UTF-8.`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} is not valid JSON.`);
+  }
+}
+
 async function loadMount(
   config: KnoloMountConfig,
   maxImageBytes: number
@@ -1385,6 +1575,11 @@ async function loadMount(
     size = metadata.size;
     mtimeNs = metadata.mtimeNs;
     bytes = new Uint8Array(await readFile(config.path));
+    if (bytes.byteLength > maxImageBytes) {
+      throw new Error(
+        `image must be a file no larger than ${maxImageBytes} bytes`
+      );
+    }
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
@@ -1416,15 +1611,16 @@ async function loadMount(
   }
   let policy: KnowledgePolicyV1;
   try {
-    // Windows editors and PowerShell save UTF-8 with a byte order mark, which
-    // readFile keeps and JSON.parse rejects.
-    policy = JSON.parse(
-      (await readFile(config.policyPath, 'utf8')).replace(/^\uFEFF/, '')
-    ) as KnowledgePolicyV1;
+    policy = (await readBoundedUtf8JsonFile(
+      config.policyPath,
+      MAX_POLICY_BYTES,
+      `Policy for image ${config.id}`
+    )) as KnowledgePolicyV1;
     if (knowledgePolicyRootV5(policy) !== image.commit.policyRoot) {
       throw new Error('policy root does not match the image commit');
     }
   } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       `Policy for image ${config.id} is invalid: ${safeErrorMessage(error)}`
@@ -1611,6 +1807,24 @@ function assertCaller(caller: KnoloCaller): void {
   }
 }
 
+function isValidReceiptCaller(value: unknown): value is KnoloCaller {
+  if (!isPlainRecord(value)) return false;
+  const agentId = ownProperty(value, 'agentId');
+  if (typeof agentId !== 'string' || !agentId.trim()) return false;
+  const runId = ownProperty(value, 'runId');
+  if (runId !== undefined && (typeof runId !== 'string' || !runId.length)) {
+    return false;
+  }
+  const sessionId = ownProperty(value, 'sessionId');
+  if (
+    sessionId !== undefined &&
+    (typeof sessionId !== 'string' || !sessionId.length)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 const BOX_SOURCE_SCOPES = new Set(['files', 'skills', 'memory', 'transcripts']);
 
 async function sourceFreshness(
@@ -1654,10 +1868,6 @@ async function sourceFreshness(
   };
 }
 
-function escapeEql(value: string): string {
-  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
-}
-
 function textQueryPlan(
   query: string,
   limit: number,
@@ -1694,7 +1904,10 @@ function searchMatch(
 // from the query text, and match must be the value the replayed result
 // implies. Dropped words, stopwords and OR may be absent from the plan.
 function receiptQueryTextMatchesPlan(receipt: KnoloQueryReceiptV1): boolean {
-  const query: unknown = receipt.query;
+  const query: unknown = ownProperty(
+    receipt as unknown as Record<string, unknown>,
+    'query'
+  );
   if (typeof query !== 'string' || !query.trim()) return false;
   const terms = receipt.queryResult.plan.textQuery?.terms;
   if (terms === undefined) return true;
@@ -1710,12 +1923,15 @@ function foldQueryText(text: string): string {
 }
 
 function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
-  if (receipt.match === undefined) return true;
-  if (!SEARCH_MATCHES.has(receipt.match)) return false;
+  const record = receipt as unknown as Record<string, unknown>;
+  const match = ownProperty(record, 'match');
+  if (match === undefined) return true;
+  if (!SEARCH_MATCHES.has(match)) return false;
   const { plan, hits } = receipt.queryResult;
-  if (plan.textQuery) return receipt.match === searchMatch(plan, hits.length);
-  if (receipt.hitCount === undefined) return true;
-  return (receipt.match === 'none') === (receipt.hitCount === 0);
+  if (plan.textQuery) return match === searchMatch(plan, hits.length);
+  const hitCount = ownProperty(record, 'hitCount');
+  if (hitCount === undefined) return true;
+  return (match === 'none') === (hitCount === 0);
 }
 
 function parseKnoloSearch(query: string): {
@@ -1984,6 +2200,11 @@ async function readPinnedImage(
       );
     }
     bytes = new Uint8Array(await readFile(mount.config.path));
+    if (bytes.byteLength > maxImageBytes) {
+      throw new Error(
+        `image must be a file no larger than ${maxImageBytes} bytes`
+      );
+    }
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
@@ -2022,7 +2243,7 @@ function canonicalizeJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalizeJson);
   if (value && typeof value === 'object') {
     const source = value as Record<string, unknown>;
-    const sorted: Record<string, unknown> = {};
+    const sorted = Object.create(null) as Record<string, unknown>;
     for (const key of Object.keys(source).sort()) {
       if (source[key] !== undefined)
         sorted[key] = canonicalizeJson(source[key]);
