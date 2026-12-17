@@ -86,8 +86,8 @@ export function syncRequestPayloadV1(request: KnowledgeSyncRequestV1): Uint8Arra
     algorithm: request.algorithm,
     expiresAt: request.expiresAt,
     issuedAt: request.issuedAt,
-    keyringRoot: request.keyringRoot ?? null,
-    keyId: request.keyId ?? null,
+    keyringRoot: ownField(request, 'keyringRoot') ?? null,
+    keyId: ownField(request, 'keyId') ?? null,
     kind: request.kind,
     nonce: request.nonce,
     requestId: request.requestId,
@@ -106,8 +106,8 @@ export function syncResponsePayloadV1(response: KnowledgeSyncResponseV1): Uint8A
     eventIds: response.eventIds,
     expiresAt: response.expiresAt,
     issuedAt: response.issuedAt,
-    keyringRoot: response.keyringRoot ?? null,
-    keyId: response.keyId ?? null,
+    keyringRoot: ownField(response, 'keyringRoot') ?? null,
+    keyId: ownField(response, 'keyId') ?? null,
     kind: response.kind,
     objectIds: response.objectIds,
     relation: response.relation,
@@ -127,74 +127,157 @@ export function syncResponseRootV1(response: KnowledgeSyncResponseV1): Digest {
 }
 
 export function verifyKnowledgeSyncRequestV5(request: KnowledgeSyncRequestV1, options: KnowledgeSyncMessageVerificationOptionsV1): void {
+  if (!isPlainObject(options)) throw new Error('V5 sync verification options must be an object.');
   validateRequest(request, true, true);
-  validateMessageTime(request.issuedAt, request.expiresAt, options.now);
-  if (request.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 sync request keyring root mismatch.');
-  const key = options.resolveKey(request.sender, request.algorithm, request.keyId);
-  if (!(key instanceof Uint8Array) || options.verifySignature(request.algorithm, key, syncRequestPayloadV1(request), request.signature) !== true) throw new Error('V5 sync request signature verification failed.');
+  validateMessageTime(request.issuedAt, request.expiresAt, ownField(options, 'now') as number);
+  if (ownField(request, 'keyringRoot') !== ownField(options, 'expectedKeyringRoot')) throw new Error('V5 sync request keyring root mismatch.');
+  const resolveKey = ownField(options, 'resolveKey');
+  const verifySignature = ownField(options, 'verifySignature');
+  if (typeof resolveKey !== 'function' || typeof verifySignature !== 'function') throw new Error('V5 sync request signature verification failed.');
+  const key = resolveKey(request.sender, request.algorithm, ownField(request, 'keyId'));
+  if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 sync request signature verification failed.');
+  const verified = verifySignature(request.algorithm, key, syncRequestPayloadV1(request), request.signature);
+  if (verified !== true) throw new Error('V5 sync request signature verification failed.');
 }
 
 export async function verifyKnowledgeSyncRequestV5Async(request: KnowledgeSyncRequestV1, options: KnowledgeSyncMessageAsyncVerificationOptionsV1): Promise<void> {
+  if (!isPlainObject(options)) throw new Error('V5 sync verification options must be an object.');
   validateRequest(request, true, true);
-  validateMessageTime(request.issuedAt, request.expiresAt, options.now);
-  if (request.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 sync request keyring root mismatch.');
-  const key = options.resolveKey(request.sender, request.algorithm, request.keyId);
-  if (!(key instanceof Uint8Array) || (await options.verifySignature(request.algorithm, key, syncRequestPayloadV1(request), request.signature)) !== true) throw new Error('V5 sync request signature verification failed.');
+  validateMessageTime(request.issuedAt, request.expiresAt, ownField(options, 'now') as number);
+  if (ownField(request, 'keyringRoot') !== ownField(options, 'expectedKeyringRoot')) throw new Error('V5 sync request keyring root mismatch.');
+  const resolveKey = ownField(options, 'resolveKey');
+  const verifySignature = ownField(options, 'verifySignature');
+  if (typeof resolveKey !== 'function' || typeof verifySignature !== 'function') throw new Error('V5 sync request signature verification failed.');
+  const key = resolveKey(request.sender, request.algorithm, ownField(request, 'keyId'));
+  if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 sync request signature verification failed.');
+  const verified = await verifySignature(request.algorithm, key, syncRequestPayloadV1(request), request.signature);
+  if (verified !== true) throw new Error('V5 sync request signature verification failed.');
 }
 
 export function verifyKnowledgeSyncResponseV5(request: KnowledgeSyncRequestV1, response: KnowledgeSyncResponseV1, options: KnowledgeSyncMessageVerificationOptionsV1): void {
+  if (!isPlainObject(options)) throw new Error('V5 sync verification options must be an object.');
   validateResponse(response, true);
-  validateMessageTime(response.issuedAt, response.expiresAt, options.now);
+  validateMessageTime(response.issuedAt, response.expiresAt, ownField(options, 'now') as number);
   if (response.requestRoot !== syncRequestRootV1(request)) throw new Error('V5 sync response request binding mismatch.');
-  if (response.keyringRoot !== request.keyringRoot) throw new Error('V5 sync response keyring root mismatch.');
-  if (response.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 sync response keyring root mismatch.');
-  const key = options.resolveKey(response.responder, response.algorithm, response.keyId);
-  if (!(key instanceof Uint8Array) || options.verifySignature(response.algorithm, key, syncResponsePayloadV1(response), response.signature) !== true) throw new Error('V5 sync response signature verification failed.');
+  const responseKeyringRoot = ownField(response, 'keyringRoot');
+  if (responseKeyringRoot !== ownField(request, 'keyringRoot')) throw new Error('V5 sync response keyring root mismatch.');
+  if (responseKeyringRoot !== ownField(options, 'expectedKeyringRoot')) throw new Error('V5 sync response keyring root mismatch.');
+  const resolveKey = ownField(options, 'resolveKey');
+  const verifySignature = ownField(options, 'verifySignature');
+  if (typeof resolveKey !== 'function' || typeof verifySignature !== 'function') throw new Error('V5 sync response signature verification failed.');
+  const key = resolveKey(response.responder, response.algorithm, ownField(response, 'keyId'));
+  if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 sync response signature verification failed.');
+  const verified = verifySignature(response.algorithm, key, syncResponsePayloadV1(response), response.signature);
+  if (verified !== true) throw new Error('V5 sync response signature verification failed.');
 }
 
 export async function verifyKnowledgeSyncResponseV5Async(request: KnowledgeSyncRequestV1, response: KnowledgeSyncResponseV1, options: KnowledgeSyncMessageAsyncVerificationOptionsV1): Promise<void> {
+  if (!isPlainObject(options)) throw new Error('V5 sync verification options must be an object.');
   validateResponse(response, true);
-  validateMessageTime(response.issuedAt, response.expiresAt, options.now);
+  validateMessageTime(response.issuedAt, response.expiresAt, ownField(options, 'now') as number);
   if (response.requestRoot !== syncRequestRootV1(request)) throw new Error('V5 sync response request binding mismatch.');
-  if (response.keyringRoot !== request.keyringRoot) throw new Error('V5 sync response keyring root mismatch.');
-  if (response.keyringRoot !== options.expectedKeyringRoot) throw new Error('V5 sync response keyring root mismatch.');
-  const key = options.resolveKey(response.responder, response.algorithm, response.keyId);
-  if (!(key instanceof Uint8Array) || (await options.verifySignature(response.algorithm, key, syncResponsePayloadV1(response), response.signature)) !== true) throw new Error('V5 sync response signature verification failed.');
+  const responseKeyringRoot = ownField(response, 'keyringRoot');
+  if (responseKeyringRoot !== ownField(request, 'keyringRoot')) throw new Error('V5 sync response keyring root mismatch.');
+  if (responseKeyringRoot !== ownField(options, 'expectedKeyringRoot')) throw new Error('V5 sync response keyring root mismatch.');
+  const resolveKey = ownField(options, 'resolveKey');
+  const verifySignature = ownField(options, 'verifySignature');
+  if (typeof resolveKey !== 'function' || typeof verifySignature !== 'function') throw new Error('V5 sync response signature verification failed.');
+  const key = resolveKey(response.responder, response.algorithm, ownField(response, 'keyId'));
+  if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 sync response signature verification failed.');
+  const verified = await verifySignature(response.algorithm, key, syncResponsePayloadV1(response), response.signature);
+  if (verified !== true) throw new Error('V5 sync response signature verification failed.');
+}
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField<T extends object, K extends keyof T>(value: T, key: K): T[K] | undefined {
+  return hasOwn(value, String(key)) ? value[key] : undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
 }
 
 function validateRequest(request: KnowledgeSyncRequestV1, requireSignature: boolean, requireRequestId: boolean): void {
-  if (!request || typeof request !== 'object' || request.version !== 1 || request.kind !== 'sync-request' || (requireRequestId && (typeof request.requestId !== 'string' || !request.requestId)) || typeof request.sender !== 'string' || !request.sender || typeof request.algorithm !== 'string' || !request.algorithm || (request.keyId !== undefined && (typeof request.keyId !== 'string' || !request.keyId)) || !(request.nonce instanceof Uint8Array) || request.nonce.length === 0 || request.nonce.length > 64 || (requireSignature && (!(request.signature instanceof Uint8Array) || request.signature.length === 0))) throw new Error('Malformed V5 sync request.');
-  validateSummary(request.summary);
-  if (requireRequestId) validateDigest(request.requestId);
-  if (requireRequestId && request.requestId !== expectedRequestId(request)) throw new Error('V5 sync request ID mismatch.');
-  validateIds(request.wantObjectIds);
-  validateIds(request.wantEventIds);
-  validateWindow(request.issuedAt, request.expiresAt);
-  if (request.keyringRoot !== undefined) validateDigest(request.keyringRoot);
+  if (!isPlainObject(request)) throw new Error('Malformed V5 sync request.');
+  const version = ownField(request, 'version');
+  const kind = ownField(request, 'kind');
+  const requestId = ownField(request, 'requestId');
+  const sender = ownField(request, 'sender');
+  const algorithm = ownField(request, 'algorithm');
+  const keyId = ownField(request, 'keyId');
+  const nonce = ownField(request, 'nonce');
+  const signature = ownField(request, 'signature');
+  const summary = ownField(request, 'summary');
+  const wantObjectIds = ownField(request, 'wantObjectIds');
+  const wantEventIds = ownField(request, 'wantEventIds');
+  const issuedAt = ownField(request, 'issuedAt');
+  const expiresAt = ownField(request, 'expiresAt');
+  const keyringRoot = ownField(request, 'keyringRoot');
+  if (version !== 1 || kind !== 'sync-request' || (requireRequestId && (typeof requestId !== 'string' || !requestId)) || typeof sender !== 'string' || !sender || typeof algorithm !== 'string' || !algorithm || (keyId !== undefined && (typeof keyId !== 'string' || !keyId)) || !(nonce instanceof Uint8Array) || nonce.length === 0 || nonce.length > 64 || (requireSignature && (!(signature instanceof Uint8Array) || signature.length === 0))) throw new Error('Malformed V5 sync request.');
+  validateSummary(summary as KnowledgeSyncSummaryV1);
+  if (requireRequestId) validateDigest(requestId as Digest);
+  if (requireRequestId && requestId !== expectedRequestId(request)) throw new Error('V5 sync request ID mismatch.');
+  validateIds(wantObjectIds as Digest[]);
+  validateIds(wantEventIds as Digest[]);
+  validateWindow(issuedAt as number, expiresAt as number);
+  if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest);
 }
 
 function validateResponse(response: KnowledgeSyncResponseV1, requireSignature: boolean): void {
-  if (!response || typeof response !== 'object' || response.version !== 1 || response.kind !== 'sync-response' || typeof response.requestRoot !== 'string' || !response.requestRoot || typeof response.responder !== 'string' || !response.responder || typeof response.algorithm !== 'string' || !response.algorithm || !['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(response.relation) || (response.keyId !== undefined && (typeof response.keyId !== 'string' || !response.keyId)) || (requireSignature && (!(response.signature instanceof Uint8Array) || response.signature.length === 0))) throw new Error('Malformed V5 sync response.');
-  validateSummary(response.summary);
-  validateDigest(response.requestRoot);
-  validateIds(response.objectIds);
-  validateIds(response.eventIds);
-  validateWindow(response.issuedAt, response.expiresAt);
-  if (response.keyringRoot !== undefined) validateDigest(response.keyringRoot);
+  if (!isPlainObject(response)) throw new Error('Malformed V5 sync response.');
+  const version = ownField(response, 'version');
+  const kind = ownField(response, 'kind');
+  const requestRoot = ownField(response, 'requestRoot');
+  const responder = ownField(response, 'responder');
+  const algorithm = ownField(response, 'algorithm');
+  const relation = ownField(response, 'relation');
+  const keyId = ownField(response, 'keyId');
+  const signature = ownField(response, 'signature');
+  const summary = ownField(response, 'summary');
+  const objectIds = ownField(response, 'objectIds');
+  const eventIds = ownField(response, 'eventIds');
+  const issuedAt = ownField(response, 'issuedAt');
+  const expiresAt = ownField(response, 'expiresAt');
+  const keyringRoot = ownField(response, 'keyringRoot');
+  if (version !== 1 || kind !== 'sync-response' || typeof requestRoot !== 'string' || !requestRoot || typeof responder !== 'string' || !responder || typeof algorithm !== 'string' || !algorithm || typeof relation !== 'string' || !['equal', 'local-ahead', 'remote-ahead', 'diverged'].includes(relation) || (keyId !== undefined && (typeof keyId !== 'string' || !keyId)) || (requireSignature && (!(signature instanceof Uint8Array) || signature.length === 0))) throw new Error('Malformed V5 sync response.');
+  validateSummary(summary as KnowledgeSyncSummaryV1);
+  validateDigest(requestRoot as Digest);
+  validateIds(objectIds as Digest[]);
+  validateIds(eventIds as Digest[]);
+  validateWindow(issuedAt as number, expiresAt as number);
+  if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest);
 }
 
 function validateSummary(summary: KnowledgeSyncSummaryV1): void {
-  if (!summary || typeof summary !== 'object' || summary.version !== 1 || !Number.isSafeInteger(summary.sequence) || summary.sequence < 1 || !Array.isArray(summary.parents)) throw new Error('Malformed V5 sync summary.');
+  if (!isPlainObject(summary)) throw new Error('Malformed V5 sync summary.');
+  const version = ownField(summary, 'version');
+  const sequence = ownField(summary, 'sequence');
+  const parents = ownField(summary, 'parents');
+  const stateRoot = ownField(summary, 'stateRoot');
+  const commitDigest = ownField(summary, 'commitDigest');
+  const objectRoot = ownField(summary, 'objectRoot');
+  const eventRoot = ownField(summary, 'eventRoot');
+  const summaryRoot = ownField(summary, 'summaryRoot');
+  const keyringRoot = ownField(summary, 'keyringRoot');
+  if (version !== 1 || !isNonNegativeSafeInt(sequence) || sequence < 1 || !Array.isArray(parents)) throw new Error('Malformed V5 sync summary.');
   try {
-    validateDigest(summary.stateRoot);
-    validateDigest(summary.commitDigest);
-    validateDigest(summary.objectRoot);
-    validateDigest(summary.eventRoot);
-    validateDigest(summary.summaryRoot);
-    if (summary.keyringRoot !== undefined) validateDigest(summary.keyringRoot);
+    validateDigest(stateRoot as Digest);
+    validateDigest(commitDigest as Digest);
+    validateDigest(objectRoot as Digest);
+    validateDigest(eventRoot as Digest);
+    validateDigest(summaryRoot as Digest);
+    if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest);
     const seenParents = new Set<string>();
-    for (let index = 0; index < summary.parents.length; index += 1) {
-      const parent = summary.parents[index];
+    for (let index = 0; index < parents.length; index += 1) {
+      if (!hasOwn(parents, String(index))) throw new Error('Sparse V5 sync summary parents.');
+      const parent = parents[index];
       validateDigest(parent);
       if (seenParents.has(parent)) throw new Error('Duplicate V5 sync summary parent.');
       seenParents.add(parent);
@@ -202,11 +285,12 @@ function validateSummary(summary: KnowledgeSyncSummaryV1): void {
   } catch {
     throw new Error('Malformed V5 sync summary.');
   }
-  if (syncSummaryRootV1(summary) !== summary.summaryRoot) throw new Error('Malformed V5 sync summary.');
+  if (syncSummaryRootV1(summary) !== summaryRoot) throw new Error('Malformed V5 sync summary.');
 }
 function validateIds(ids: Digest[]): void {
   if (!Array.isArray(ids)) throw new Error('Invalid V5 sync digest list.');
   for (let index = 0; index < ids.length; index += 1) {
+    if (!hasOwn(ids, String(index))) throw new Error('Invalid V5 sync digest list.');
     try {
       validateDigest(ids[index]);
     } catch {
@@ -231,6 +315,6 @@ function expectedRequestId(request: KnowledgeSyncRequestV1): Digest {
     version: 1,
   } as unknown as CborValue));
 }
-function validateWindow(issuedAt: number, expiresAt: number): void { if (!Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt) || issuedAt >= expiresAt) throw new Error('Invalid V5 sync message window.'); }
-function validateMessageTime(issuedAt: number, expiresAt: number, now: number): void { if (!Number.isSafeInteger(now) || issuedAt > now || now >= expiresAt) throw new Error('V5 sync message is outside its validity window.'); }
+function validateWindow(issuedAt: number, expiresAt: number): void { if (!isNonNegativeSafeInt(issuedAt) || !isNonNegativeSafeInt(expiresAt) || issuedAt >= expiresAt) throw new Error('Invalid V5 sync message window.'); }
+function validateMessageTime(issuedAt: number, expiresAt: number, now: number): void { if (!isNonNegativeSafeInt(now) || issuedAt > now || now >= expiresAt) throw new Error('V5 sync message is outside its validity window.'); }
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
