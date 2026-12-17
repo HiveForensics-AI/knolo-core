@@ -1179,6 +1179,31 @@ test('fractional seconds sort chronologically at the session cap boundary', () =
   assert.equal(selected[0].path, 'newest');
 });
 
+test('the session cap keeps the latest instant within a millisecond', () => {
+  const sessions = Array.from({ length: SESSION_COUNT_CAP }, (_, index) => ({
+    path: `a-${index}`,
+    updatedAt: '2026-12-11T07:00:00.123456+07:00',
+  }));
+  const latest = { path: 'z', updatedAt: '2026-12-11T00:00:00.123456001Z' };
+  sessions.push(latest);
+  const selected = selectNewestSessions(sessions);
+  assert.equal(selected.length, SESSION_COUNT_CAP);
+  assert.equal(selected[0], latest);
+});
+
+test('fractional timestamps use the path only for equal instants', () => {
+  const sessions = [
+    { path: 'a', updatedAt: '2026-12-11T00:00:00.12Z' },
+    { path: 'c', updatedAt: '2026-12-11T01:00:00.120900+01:00' },
+    { path: 'b', updatedAt: '2026-12-11T00:00:00.1209Z' },
+    { path: 'd', updatedAt: '2026-12-11T00:00:00.12089Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((session) => session.path),
+    ['b', 'c', 'd', 'a']
+  );
+});
+
 test('zoned timestamps precede unparseable labels with a stable legacy fallback', () => {
   const sessions = [
     { path: 'invalid', updatedAt: 'not-a-time' },
