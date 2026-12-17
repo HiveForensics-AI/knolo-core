@@ -31,6 +31,7 @@ import {
 } from './registry/config.mjs';
 import { loadCredentials } from './registry/credentials.mjs';
 import { getJson, postJson, putBytes } from './registry/http.mjs';
+import { safeFetch } from './registry/url-safety.mjs';
 import {
   collectRegistryList,
   describeRegistryListPages,
@@ -1100,7 +1101,18 @@ export async function installSkillFromRegistry(
   if (typeof fetchImpl !== 'function') {
     throw new Error('This Node runtime does not provide fetch.');
   }
-  const response = await fetchImpl(url, { method: 'GET', redirect: 'follow' });
+  let response;
+  try {
+    response = await safeFetch(
+      url,
+      { method: 'GET' },
+      { fetchImpl, allowHttp: false, allowPrivate: false, allowLoopbackOrigin: false }
+    );
+  } catch (error) {
+    throw new Error(`SKILL_HUB: could not download skill pack: ${error.message}`, {
+      cause: error,
+    });
+  }
   if (!response?.ok) {
     throw new Error(
       `SKILL_HUB: skill pack download failed with HTTP ${response?.status ?? 'error'}.`
