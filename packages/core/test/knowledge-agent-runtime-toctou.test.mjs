@@ -146,8 +146,8 @@ test('executeKnowledgeAgentRunV1 requires own run/input, isolates input mutation
   assert.equal(validInput.nested.flag, true);
   assert.equal(seenOnStep2, true);
 
-  // Null-prototype object or Symbol thrown by executeStep must produce a valid failed run instead of crashing String(error).
-  for (const thrown of [Object.create(null), Symbol('step-boom')]) {
+  // Null-prototype object, Symbol, or whitespace-only errors thrown by executeStep must produce a valid failed run instead of crashing.
+  for (const thrown of [Object.create(null), Symbol('step-boom'), new Error('   '), '   ']) {
     const failed = await executeKnowledgeAgentRunV1({
       run: makeRun(),
       input: { task: 'lookup', nested: { flag: true } },
@@ -158,5 +158,25 @@ test('executeKnowledgeAgentRunV1 requires own run/input, isolates input mutation
     });
     assert.equal(failed.status, 'failed');
     verifyKnowledgeRunV1(failed.run);
+  }
+
+  // Malformed agent.toolPolicy must fail closed instead of falling through to deny/allow-all.
+  for (const badPolicy of [
+    null,
+    { mode: 'allowlist', tools: ['search'] },
+    { mode: 'allow', tools: 'search' },
+    { mode: 'allow', tools: ['   '] },
+  ]) {
+    await assert.rejects(
+      () =>
+        executeKnowledgeAgentRunV1({
+          run: makeRun(),
+          input: { task: 'lookup', nested: { flag: true } },
+          agent: { id: 'universal-agent', toolPolicy: badPolicy },
+          now: () => 10,
+          executeStep: () => ({ kind: 'complete' }),
+        }),
+      /toolPolicy/i
+    );
   }
 });

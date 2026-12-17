@@ -134,10 +134,13 @@ async function save(persist: ((run: KnowledgeRunV1) => void | Promise<void>) | u
 function timestamp(now: () => number): number { const value = now(); if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || Object.is(value, -0)) throw new Error('V5 agent execution clock must return a non-negative safe integer.'); return value; }
 function formatErrorMessage(error: unknown): string {
   if (error instanceof Error) {
-    try { return typeof error.message === 'string' && error.message ? error.message : 'V5 agent execution failed.'; } catch { return 'V5 agent execution failed.'; }
+    try { return typeof error.message === 'string' && error.message.trim() ? error.message : 'V5 agent execution failed.'; } catch { return 'V5 agent execution failed.'; }
   }
   if (typeof error === 'symbol') return Symbol.prototype.toString.call(error);
-  try { return String(error); } catch { return 'V5 agent execution failed.'; }
+  try {
+    const rendered = String(error);
+    return rendered.trim() ? rendered : 'V5 agent execution failed.';
+  } catch { return 'V5 agent execution failed.'; }
 }
 function snapshotOwnRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -151,16 +154,19 @@ function snapshotOwnRecord(value: unknown): Record<string, unknown> | null {
 function snapshotAgent(raw: Record<string, unknown>): AgentDefinitionV1 {
   const out = snapshotOwnRecord(raw) ?? {};
   const policy = ownValue(out, 'toolPolicy');
-  if (policy && typeof policy === 'object' && !Array.isArray(policy)) {
+  if (policy !== undefined) {
+    if (!policy || typeof policy !== 'object' || Array.isArray(policy)) throw new Error('V5 agent execution agent toolPolicy must be an object.');
     const policySnap = snapshotOwnRecord(policy) ?? {};
+    const mode = ownValue(policySnap, 'mode');
+    if (mode !== 'allow' && mode !== 'deny') throw new Error('V5 agent execution agent toolPolicy.mode must be allow or deny.');
     const tools = ownValue(policySnap, 'tools');
-    if (Array.isArray(tools)) {
-      const copied: unknown[] = [];
-      for (let i = 0; i < tools.length; i += 1) {
-        if (hasOwn(tools, i)) copied.push(tools[i]);
-      }
-      policySnap.tools = copied;
+    if (!Array.isArray(tools)) throw new Error('V5 agent execution agent toolPolicy.tools must be a string array.');
+    const copied: string[] = [];
+    for (let i = 0; i < tools.length; i += 1) {
+      if (!hasOwn(tools, i) || typeof tools[i] !== 'string' || !tools[i].trim()) throw new Error('V5 agent execution agent toolPolicy.tools must be a dense non-empty string array.');
+      copied.push(tools[i]);
     }
+    policySnap.tools = copied;
     out.toolPolicy = policySnap;
   }
   return out as unknown as AgentDefinitionV1;
