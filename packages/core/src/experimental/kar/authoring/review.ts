@@ -22,7 +22,19 @@ export type CegReview = {
 };
 
 export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog): CegReview {
-  if (!source?.concepts || !source.evidence || !Array.isArray(source.relations) || !Array.isArray(source.bindings)) {
+  if (
+    !isRecord(source) ||
+    !hasOwn(source, 'format') ||
+    source.format !== 'ceg-source-1' ||
+    !hasOwn(source, 'concepts') ||
+    !isRecord(source.concepts) ||
+    !hasOwn(source, 'evidence') ||
+    !isRecord(source.evidence) ||
+    !hasOwn(source, 'relations') ||
+    !Array.isArray(source.relations) ||
+    !hasOwn(source, 'bindings') ||
+    !Array.isArray(source.bindings)
+  ) {
     return {
       concepts: [],
       relations: [],
@@ -35,38 +47,77 @@ export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog):
   const texts = new Map<string, { id: string; text: string }>();
   if (catalog) {
     for (const [alias, selector] of Object.entries(source.evidence)) {
-      if (!selector) continue;
+      if (!isRecord(selector)) continue;
       const resolved = resolveEvidenceSelector(selector, catalog, `evidence.${alias}`);
       if (resolved.ok) texts.set(alias, { id: resolved.id, text: resolved.text });
     }
   }
   return {
-    concepts: Object.keys(source.concepts).sort(compareText).map((name) => ({
-      name,
-      label: source.concepts[name]?.label ?? null,
-      nodeId: nodeIds.get(name) ?? cegNodeId(name),
-    })),
-    relations: source.relations.map((relation) => ({
-      from: relation.from,
-      type: relation.type,
-      to: relation.to,
-      relationId: cegRelationId(nodeIds.get(relation.from) ?? '', relation.type, nodeIds.get(relation.to) ?? ''),
-    })),
-    bindings: source.bindings.map((binding) => {
-      const resolved = texts.get(binding.evidence);
+    concepts: Object.keys(source.concepts).sort(compareText).map((name) => {
+      const concept = source.concepts[name];
+      const label =
+        isRecord(concept) && hasOwn(concept, 'label') && typeof concept.label === 'string'
+          ? concept.label
+          : null;
       return {
-        concept: binding.concept,
-        evidence: binding.evidence,
-        evidenceId: resolved?.id ?? null,
-        excerpt: resolved ? excerpt(resolved.text) : null,
-        requirements: binding.requirements,
-        authority: binding.authority ?? null,
-        validFrom: binding.validFrom ?? null,
-        validUntil: binding.validUntil ?? null,
+        name,
+        label,
+        nodeId: nodeIds.get(name) ?? cegNodeId(name),
       };
     }),
+    relations: source.relations
+      .filter((relation) => isRecord(relation))
+      .map((relation) => {
+        const from = hasOwn(relation, 'from') && typeof relation.from === 'string' ? relation.from : '';
+        const type = hasOwn(relation, 'type') && typeof relation.type === 'string' ? relation.type : '';
+        const to = hasOwn(relation, 'to') && typeof relation.to === 'string' ? relation.to : '';
+        return {
+          from,
+          type,
+          to,
+          relationId: cegRelationId(nodeIds.get(from) ?? '', type, nodeIds.get(to) ?? ''),
+        };
+      }),
+    bindings: source.bindings
+      .filter((binding) => isRecord(binding))
+      .map((binding) => {
+        const concept = hasOwn(binding, 'concept') && typeof binding.concept === 'string' ? binding.concept : '';
+        const evidence = hasOwn(binding, 'evidence') && typeof binding.evidence === 'string' ? binding.evidence : '';
+        const resolved = texts.get(evidence);
+        const rawReqs = hasOwn(binding, 'requirements') && Array.isArray(binding.requirements) ? binding.requirements : [];
+        const requirements: string[] = [];
+        for (let index = 0; index < rawReqs.length; index += 1) {
+          if (hasOwn(rawReqs, String(index)) && typeof rawReqs[index] === 'string') {
+            requirements.push(rawReqs[index]);
+          }
+        }
+        const authority =
+          hasOwn(binding, 'authority') && typeof binding.authority === 'number' ? binding.authority : null;
+        const validFrom =
+          hasOwn(binding, 'validFrom') && typeof binding.validFrom === 'string' ? binding.validFrom : null;
+        const validUntil =
+          hasOwn(binding, 'validUntil') && typeof binding.validUntil === 'string' ? binding.validUntil : null;
+        return {
+          concept,
+          evidence,
+          evidenceId: resolved?.id ?? null,
+          excerpt: resolved ? excerpt(resolved.text) : null,
+          requirements,
+          authority,
+          validFrom,
+          validUntil,
+        };
+      }),
     diagnostics,
   };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
 }
 
 export function renderCegReview(review: CegReview): string {

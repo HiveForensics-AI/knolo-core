@@ -348,7 +348,8 @@ function fitLogistic(
   let hessian = identity(dimension);
   let converged = false;
   let iterations = 0;
-  for (iterations = 1; iterations <= maxIterations; iterations++) {
+  for (let iter = 1; iter <= maxIterations; iter++) {
+    iterations = iter;
     const gradient = new Array(dimension).fill(0) as number[];
     hessian = Array.from({ length: dimension }, () =>
       new Array(dimension).fill(0)

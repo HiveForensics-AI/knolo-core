@@ -42,5 +42,20 @@ export const CEG_LIMITS: CegLimits = {
 };
 
 export function resolveLimits(override?: Partial<CegLimits>): CegLimits {
-  return { ...CEG_LIMITS, ...override };
+  if (override === undefined) return { ...CEG_LIMITS };
+  if (override === null || typeof override !== 'object' || Array.isArray(override)) {
+    throw new Error('CEG limits override must be an object.');
+  }
+  const record = override as Record<string, unknown>;
+  const resolved: CegLimits = { ...CEG_LIMITS };
+  for (const key of Object.keys(CEG_LIMITS) as Array<keyof CegLimits>) {
+    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+    const value = record[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+      throw new Error(`CEG limit ${key} must be a positive safe integer.`);
+    }
+    resolved[key] = value;
+  }
+  return resolved;
 }

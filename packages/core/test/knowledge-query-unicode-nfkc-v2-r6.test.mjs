@@ -462,10 +462,14 @@ test('r6 Gemini M2: non-enumerable own fields are rejected on results, histories
 
 // ---- orderBy ---------------------------------------------------------------
 
-test("r6 Gemini M3, r7: falsy orderBy ('', 0, false) is ignored by the history as by the query; a truthy malformed one is rejected", () => {
+test("r6 Gemini M3, r7: falsy orderBy ('', 0, false) is ignored by the query; since main #1230 the history rejects it; a truthy malformed one is rejected", () => {
   for (const orderBy of ['', 0, false]) {
     const result = queryKnowledgeImageV5(image, planOf({ orderBy }));
-    assert.doesNotThrow(() => historyOf(result), JSON.stringify(orderBy));
+    assert.throws(
+      () => historyOf(result),
+      /Malformed V5 query history ordering\./,
+      JSON.stringify(orderBy)
+    );
   }
   // r9: a truthy orderBy that is not a record is rejected by the query too
   // (it would be read through a prototype), and still by the history.
@@ -477,7 +481,7 @@ test("r6 Gemini M3, r7: falsy orderBy ('', 0, false) is ignored by the history a
     );
   }
   const ok = queryKnowledgeImageV5(image, planOf({ orderBy: null }));
-  assert.doesNotThrow(() => historyOf(ok));
+  assert.throws(() => historyOf(ok), /Malformed V5 query history ordering\./);
   const asc = queryKnowledgeImageV5(
     image,
     planOf({ orderBy: { field: 'name', direction: 'asc' } })

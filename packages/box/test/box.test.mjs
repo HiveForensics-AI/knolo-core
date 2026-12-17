@@ -1179,6 +1179,31 @@ test('fractional seconds sort chronologically at the session cap boundary', () =
   assert.equal(selected[0].path, 'newest');
 });
 
+test('the session cap keeps the latest instant within a millisecond', () => {
+  const sessions = Array.from({ length: SESSION_COUNT_CAP }, (_, index) => ({
+    path: `a-${index}`,
+    updatedAt: '2026-12-11T07:00:00.123456+07:00',
+  }));
+  const latest = { path: 'z', updatedAt: '2026-12-11T00:00:00.123456001Z' };
+  sessions.push(latest);
+  const selected = selectNewestSessions(sessions);
+  assert.equal(selected.length, SESSION_COUNT_CAP);
+  assert.equal(selected[0], latest);
+});
+
+test('fractional timestamps use the path only for equal instants', () => {
+  const sessions = [
+    { path: 'a', updatedAt: '2026-12-11T00:00:00.12Z' },
+    { path: 'c', updatedAt: '2026-12-11T01:00:00.120900+01:00' },
+    { path: 'b', updatedAt: '2026-12-11T00:00:00.1209Z' },
+    { path: 'd', updatedAt: '2026-12-11T00:00:00.12089Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((session) => session.path),
+    ['b', 'c', 'd', 'a']
+  );
+});
+
 test('zoned timestamps precede unparseable labels with a stable legacy fallback', () => {
   const sessions = [
     { path: 'invalid', updatedAt: 'not-a-time' },
@@ -3463,6 +3488,115 @@ test('box.config.json textMatcher survives every rebuild of knolo-mcp.json', asy
         String(textMatcher)
       );
     }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, and ignores inherited env', async () => {
+  const home = await tempHome();
+  try {
+    const dirConfig = path.join(home, 'config-dir');
+    await mkdir(dirConfig, { recursive: true });
+    await assert.rejects(
+      () => loadBoxConfig(dirConfig, {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const badUtf8 = path.join(home, 'bad-utf8.json');
+    await writeFile(badUtf8, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+    await assert.rejects(
+      () => loadBoxConfig(badUtf8, {}, home),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_CONFIG' &&
+        /not valid UTF-8/u.test(error.message)
+    );
+
+    const oversized = path.join(home, 'oversized.json');
+    await writeFile(oversized, `${' '.repeat(1024 * 1024 + 8)}{}\n`);
+    await assert.rejects(
+      () => loadBoxConfig(oversized, {}, home),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_CONFIG' &&
+        /maximum size limit/u.test(error.message)
+    );
+
+    const bomConfig = path.join(home, 'bom-box.json');
+    await writeFile(
+      bomConfig,
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(
+          JSON.stringify({
+            output: './bom-out',
+            agentId: 'bom-agent',
+            scopes: { files: { roots: ['./notes'] } },
+          }),
+          'utf8'
+        ),
+      ])
+    );
+    const loadedBom = await loadBoxConfig(bomConfig, {}, home);
+    assert.equal(loadedBom.agentId, 'bom-agent');
+    assert.equal(loadedBom.output, path.join(home, 'bom-out'));
+
+    await assert.rejects(
+      () => loadBoxConfig('   ', {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+    await assert.rejects(
+      () => loadBoxConfig(path.join(home, 'bad\0box.json'), {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const nulRootConfig = path.join(home, 'nul-root.json');
+    await writeFile(
+      nulRootConfig,
+      JSON.stringify({ scopes: { files: { roots: ['valid\0root'] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(nulRootConfig, {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const blankRootConfig = path.join(home, 'blank-root.json');
+    await writeFile(
+      blankRootConfig,
+      JSON.stringify({ scopes: { files: { roots: ['   '] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(blankRootConfig, {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const nulSessionConfig = path.join(home, 'nul-session.json');
+    await writeFile(
+      nulSessionConfig,
+      JSON.stringify({ sessionId: 'sess\0id' })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(nulSessionConfig, {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const inheritedEnv = Object.create({
+      GROK_HOME: path.join(home, 'inherited-grok'),
+      KNOLO_BOX_AGENT_ID: 'inherited-agent',
+      KNOLO_BOX_SESSION_ID: 'inherited-session',
+      KNOLO_BOX_AUTO_REBUILD: 'true',
+    });
+    const fromInherited = defaultBoxConfig(inheritedEnv, home);
+    assert.equal(fromInherited.grokHome, path.join(home, '.grok'));
+    assert.equal(fromInherited.agentId, 'box');
+    assert.equal(fromInherited.sessionId, undefined);
+    assert.equal(fromInherited.autoRebuild, false);
+
+    assert.throws(
+      () => defaultBoxConfig({ GROK_HOME: 'bad\0grok' }, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
   } finally {
     await rm(home, { recursive: true, force: true });
   }

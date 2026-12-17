@@ -18,6 +18,14 @@ export type KarCoveragePackExpansion =
   | { ok: true; cases: KarCoveragePackCase[]; domainPack: { id: string; version: string; root: string } }
   | { ok: false; diagnostics: CegDiagnostic[] };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
 export function coverageCasesFromDomainPack(input: {
   pack: DomainPackV1;
   proposition?: string;
@@ -25,12 +33,30 @@ export function coverageCasesFromDomainPack(input: {
   queries?: Record<string, string>;
 }): KarCoveragePackExpansion {
   const diagnostics: CegDiagnostic[] = [];
-  const selected = selectTemplates(input.pack, input.templates, diagnostics);
-  const propositions = propositionsFor(selected, input.proposition, input.queries, diagnostics);
+  if (!isPlainRecord(input)) {
+    return {
+      ok: false,
+      diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', '', 'Coverage pack input must be an object.')],
+    };
+  }
+  const pack = ownProp(input, 'pack') as DomainPackV1 | undefined;
+  if (!isPlainRecord(pack) || !isPlainRecord(ownProp(pack, 'planTemplates'))) {
+    return {
+      ok: false,
+      diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'pack', 'Domain pack must provide planTemplates.')],
+    };
+  }
+  const selected = selectTemplates(pack, ownProp(input, 'templates'), diagnostics);
+  const propositions = propositionsFor(
+    selected,
+    ownProp(input, 'proposition') as string | undefined,
+    ownProp(input, 'queries') as Record<string, string> | undefined,
+    diagnostics,
+  );
   if (diagnostics.length > 0 || !selected || !propositions) return { ok: false, diagnostics };
   const cases: KarCoveragePackCase[] = [];
   for (const name of selected) {
-    const instantiated = instantiatePlanTemplate(input.pack, name);
+    const instantiated = instantiatePlanTemplate(pack, name);
     if (!instantiated.ok) {
       diagnostics.push(...instantiated.diagnostics);
       continue;
@@ -41,19 +67,33 @@ export function coverageCasesFromDomainPack(input: {
   return {
     ok: true,
     cases,
-    domainPack: { id: input.pack.id, version: input.pack.version, root: domainPackRoot(input.pack) },
+    domainPack: { id: pack.id, version: pack.version, root: domainPackRoot(pack) },
   };
 }
 
-function selectTemplates(pack: DomainPackV1, templates: readonly string[] | undefined, diagnostics: CegDiagnostic[]): string[] | null {
+function selectTemplates(pack: DomainPackV1, templates: unknown, diagnostics: CegDiagnostic[]): string[] | null {
   const known = new Set(Object.keys(pack.planTemplates));
-  const names = templates ? [...templates] : [...known].sort(compareText);
+  let names: unknown[];
+  if (templates === undefined) {
+    names = [...known].sort(compareText);
+  } else {
+    if (!Array.isArray(templates)) {
+      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'templates', 'templates must be an array of plan template names.'));
+      return null;
+    }
+    names = [];
+    for (let index = 0; index < templates.length; index += 1) {
+      names.push(Object.prototype.hasOwnProperty.call(templates, index) ? templates[index] : undefined);
+    }
+  }
   if (names.length === 0) {
     diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'planTemplates', 'Select at least one plan template.'));
     return null;
   }
   const seen = new Set<string>();
-  for (const [index, name] of names.entries()) {
+  const validNames: string[] = [];
+  for (let index = 0; index < names.length; index += 1) {
+    const name = names[index];
     if (typeof name !== 'string' || !validToken(name)) {
       diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `templates[${index}]`, 'Plan template name is invalid.'));
       continue;
@@ -65,10 +105,12 @@ function selectTemplates(pack: DomainPackV1, templates: readonly string[] | unde
     seen.add(name);
     if (!known.has(name)) {
       diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, `Plan template "${name}" is missing.`));
+      continue;
     }
+    validNames.push(name);
   }
   if (diagnostics.length > 0) return null;
-  return names.sort(compareText);
+  return validNames.sort(compareText);
 }
 
 function propositionsFor(
@@ -79,7 +121,7 @@ function propositionsFor(
 ): Record<string, string> | null {
   if (!names) return null;
   if (queries !== undefined) {
-    if (!queries || typeof queries !== 'object' || Array.isArray(queries)) {
+    if (!isPlainRecord(queries)) {
       diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'queries', 'Queries must be an object of template name to proposition.'));
       return null;
     }
@@ -89,9 +131,9 @@ function propositionsFor(
         diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `queries.${key}`, `Query "${key}" does not match a selected template.`));
       }
     }
-    const out: Record<string, string> = {};
+    const out: Record<string, string> = Object.create(null);
     for (const name of names) {
-      const value = queries[name];
+      const value = ownProp(queries, name);
       if (typeof value !== 'string' || value.length === 0 || hasControl(value)) {
         diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `queries.${name}`, `Proposition for "${name}" must be a non-empty string without control characters.`));
         continue;
@@ -104,7 +146,7 @@ function propositionsFor(
     diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'proposition', 'One proposition is required unless queries are supplied.'));
     return null;
   }
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   for (const name of names) out[name] = proposition;
   return out;
 }

@@ -38,11 +38,34 @@ const JSON_HEADERS = {
  * `authorizeRead`; any future write surface must be added by a separate,
  * explicitly authorized host adapter rather than inferred from this service.
  */
+function isNormalizedAbsolutePath(value: unknown): value is string {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.endsWith('/') ||
+    value.includes('//') ||
+    value.includes('\\')
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(`https://studio.invalid${value}`);
+    return (
+      parsed.origin === 'https://studio.invalid' &&
+      parsed.pathname === value &&
+      parsed.search === '' &&
+      parsed.hash === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function createKnowledgeStudioServiceV5(
   options: KnowledgeStudioServiceOptionsV1
 ): KnowledgeStudioServiceV1 {
   const path = options.path ?? DEFAULT_STUDIO_PATH;
-  if (!path.startsWith('/') || path.endsWith('/')) {
+  if (!isNormalizedAbsolutePath(path)) {
     throw new Error(
       'V5 Studio service path must be an absolute, normalized path.'
     );
@@ -79,7 +102,7 @@ export function createKnowledgeStudioServiceV5(
 
     if (
       options.authorizeRead &&
-      !(await options.authorizeRead({ method, url: request.url }))
+      (await options.authorizeRead({ method, url: request.url })) !== true
     ) {
       return json({ error: 'studio_read_not_authorized' }, 403);
     }

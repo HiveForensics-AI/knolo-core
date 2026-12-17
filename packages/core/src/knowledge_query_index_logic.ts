@@ -32,8 +32,8 @@ export function createKnowledgeQueryIndexV5(
   image: KnowledgeImageV5
 ): KnowledgeQueryIndexV1 {
   const objectIds = image.objects.map((object) => object.id).sort(compareUtf8);
-  const kindPostings: Record<string, Digest[]> = {};
-  const fieldPostings: Record<string, Digest[]> = {};
+  const kindPostings = Object.create(null) as Record<string, Digest[]>;
+  const fieldPostings = Object.create(null) as Record<string, Digest[]>;
   for (const object of image.objects) {
     addPosting(kindPostings, object.kind, object.id);
     addFieldPosting(fieldPostings, 'id', object.id, object.id);
@@ -109,8 +109,25 @@ export function verifyKnowledgeQueryIndexV5(
 export function serializeKnowledgeQueryIndexV1(
   index: KnowledgeQueryIndexV1
 ): Uint8Array {
-  if (!index || !isDigest(index.stateRoot) || !isDigest(index.indexRoot))
+  if (
+    !index ||
+    index.version !== 1 ||
+    !Array.isArray(index.objectIds) ||
+    !isDigest(index.stateRoot) ||
+    !isDigest(index.indexRoot)
+  )
     throw new Error('Malformed V5 query index.');
+  validateSortedIds(index.objectIds, 'V5 query index object IDs');
+  validatePostings(
+    index.kindPostings,
+    index.objectIds,
+    'V5 query index kind postings'
+  );
+  validatePostings(
+    index.fieldPostings,
+    index.objectIds,
+    'V5 query index field postings'
+  );
   const body = {
     fieldPostings: index.fieldPostings,
     indexRoot: index.indexRoot,
@@ -205,10 +222,19 @@ export function candidateObjectIdsForKnowledgeQueryIndexV1(
     if (!candidate) candidate = new Set(ids);
     else candidate = new Set(ids.filter((id) => candidate?.has(id)));
   };
-  if (plan.kind !== null) intersect(index.kindPostings[plan.kind]);
+  if (plan.kind !== null) intersect(ownPosting(index.kindPostings, plan.kind));
   for (const filter of plan.filters)
     intersect(filterPostings(index, filter.field, filter.value));
   return candidate ?? new Set(index.objectIds);
+}
+
+function ownPosting(
+  postings: Record<string, Digest[]>,
+  key: string
+): Digest[] | undefined {
+  return Object.prototype.hasOwnProperty.call(postings, key)
+    ? postings[key]
+    : undefined;
 }
 
 function filterPostings(
@@ -220,11 +246,17 @@ function filterPostings(
     (typeof value !== 'number' || !Number.isSafeInteger(value)) &&
     typeof value !== 'bigint'
   )
-    return index.fieldPostings[indexKey(field, value)];
+    return ownPosting(index.fieldPostings, indexKey(field, value));
   // Mounted images decode CBOR integers as bigint, while EQL literals parse
   // as numbers, so an integer can sit under either key.
-  const asNumber = index.fieldPostings[indexKey(field, Number(value))];
-  const asBigint = index.fieldPostings[indexKey(field, BigInt(value))];
+  const asNumber = ownPosting(
+    index.fieldPostings,
+    indexKey(field, Number(value))
+  );
+  const asBigint = ownPosting(
+    index.fieldPostings,
+    indexKey(field, BigInt(value))
+  );
   if (!asNumber || !asBigint) return asNumber ?? asBigint;
   return [...new Set([...asNumber, ...asBigint])];
 }
@@ -234,7 +266,12 @@ function addPosting(
   key: string,
   id: Digest
 ): void {
-  (postings[key] ??= []).push(id);
+  let list = ownPosting(postings, key);
+  if (!list) {
+    list = [];
+    postings[key] = list;
+  }
+  list.push(id);
 }
 function addFieldPosting(
   postings: Record<string, Digest[]>,
@@ -300,10 +337,21 @@ function asRecord(value: CborValue): Record<string, CborValue> {
   return value as Record<string, CborValue>;
 }
 function asNumber(value: CborValue | undefined): number {
-  const number = typeof value === 'bigint' ? Number(value) : value;
-  if (typeof number !== 'number' || !Number.isSafeInteger(number))
+  if (typeof value === 'bigint') {
+    if (
+      value < BigInt(Number.MIN_SAFE_INTEGER) ||
+      value > BigInt(Number.MAX_SAFE_INTEGER)
+    )
+      throw new Error('Malformed V5 query index integer.');
+    return Number(value);
+  }
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0)
+  )
     throw new Error('Malformed V5 query index integer.');
-  return number;
+  return value;
 }
 function asDigest(value: CborValue | undefined): Digest {
   if (typeof value !== 'string' || !isDigest(value))
@@ -316,13 +364,18 @@ function asIds(value: CborValue | undefined): Digest[] {
 }
 function asPostings(value: CborValue | undefined): Record<string, Digest[]> {
   const record = asRecord(value as CborValue);
-  const out: Record<string, Digest[]> = {};
+  const out = Object.create(null) as Record<string, Digest[]>;
   for (const [key, ids] of Object.entries(record)) out[key] = asIds(ids);
   return out;
 }
 function validateSortedIds(ids: Digest[], label: string): void {
+  if (!Array.isArray(ids)) throw new Error(`${label} are malformed.`);
   for (let i = 0; i < ids.length; i++) {
-    if (!isDigest(ids[i]) || (i > 0 && compareUtf8(ids[i - 1], ids[i]) >= 0))
+    if (
+      !(i in ids) ||
+      !isDigest(ids[i]) ||
+      (i > 0 && compareUtf8(ids[i - 1], ids[i]) >= 0)
+    )
       throw new Error(`${label} are not strictly sorted.`);
   }
 }
@@ -336,7 +389,9 @@ function validatePostings(
   const allowed = new Set(objectIds);
   for (const ids of Object.values(postings)) {
     validateSortedIds(ids, label);
-    if (ids.some((id) => !allowed.has(id)))
-      throw new Error(`${label} reference unknown objects.`);
+    for (let i = 0; i < ids.length; i++) {
+      if (!allowed.has(ids[i]))
+        throw new Error(`${label} reference unknown objects.`);
+    }
   }
 }

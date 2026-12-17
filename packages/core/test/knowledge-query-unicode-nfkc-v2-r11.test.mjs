@@ -208,33 +208,24 @@ test('r12 B2: a hit field whose value is undefined is omitted, "__proto__" inclu
   });
 });
 
-test('r12 B3: falsy orderBy and joins are ignored in memory, kept in the bytes, and rejected by deserialization', () => {
+test('r12 B3: falsy orderBy and joins are ignored by the query; since main #1230 the history rejects them in memory', () => {
   const base = queryKnowledgeImageV5(image, 'FROM chunk').plan;
   for (const falsy of [null, false, 0, '']) {
     for (const field of ['orderBy', 'joins']) {
       const result = queryKnowledgeImageV5(image, { ...base, [field]: falsy });
-      const history = appendKnowledgeQueryHistoryV5(
-        createKnowledgeQueryHistoryV5(),
-        result,
-        1
-      );
-      assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(history));
-      const bytes = serializeKnowledgeQueryHistoryV1(history);
-      // The falsy value is kept in the serialized plan.
-      const raw = decodeCanonicalCbor(bytes);
-      const rawPlan = raw.entries[0].plan;
-      assert.equal(Object.hasOwn(rawPlan, field), true, field);
-      assert.equal(
-        rawPlan[field],
-        falsy === 0 ? 0n : falsy,
-        field + ' ' + JSON.stringify(falsy)
-      );
+      assert.equal(Object.hasOwn(result.plan, field), true, field);
+      assert.equal(result.plan[field], falsy, field + ' ' + JSON.stringify(falsy));
       assert.throws(
-        () => deserializeKnowledgeQueryHistoryV1(bytes),
+        () =>
+          appendKnowledgeQueryHistoryV5(
+            createKnowledgeQueryHistoryV5(),
+            result,
+            1
+          ),
         {
           message:
             field === 'orderBy'
-              ? 'Malformed V5 query history record.'
+              ? 'Malformed V5 query history ordering.'
               : 'Malformed V5 query history joins.',
         },
         field + ' ' + JSON.stringify(falsy)

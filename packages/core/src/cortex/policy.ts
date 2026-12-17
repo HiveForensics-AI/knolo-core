@@ -1,7 +1,7 @@
 import { CortexError } from './errors.js';
 import type { CortexPolicyV1 } from './types.js';
 
-export const CORTEX_LIMITS = {
+export const CORTEX_LIMITS = Object.freeze({
   maxRounds: 8,
   maxCandidatesPerRound: 200,
   maxEvidenceInAnswer: 32,
@@ -9,19 +9,37 @@ export const CORTEX_LIMITS = {
   excerptChars: 500,
   maxAnswerChars: 8000,
   maxReasonChars: 500,
-} as const;
+} as const);
 
-export const CORTEX_DEFAULT_POLICY: CortexPolicyV1 = {
+export const CORTEX_DEFAULT_POLICY: Readonly<CortexPolicyV1> = Object.freeze({
   maxRounds: 4,
   maxCandidatesPerRound: 80,
   maxEvidenceInAnswer: 12,
   requireCitations: true,
   allowSemanticRerank: false,
   allowAbstain: true,
-};
+});
+
+function isBuiltInNonRecord(value: object): boolean {
+  return (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof WeakMap ||
+    value instanceof WeakSet ||
+    value instanceof Error ||
+    value instanceof Promise ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
+    value instanceof Number ||
+    value instanceof String ||
+    value instanceof Boolean
+  );
+}
 
 function assertPolicyObject(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || isBuiltInNonRecord(value)) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Policy must be an object.', 'policy');
   }
   return value as Record<string, unknown>;
@@ -34,15 +52,23 @@ function ownField<K extends keyof CortexPolicyV1>(
   return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
 
+function ownFieldOrDefault<K extends keyof CortexPolicyV1>(
+  record: Record<string, unknown>,
+  key: K,
+): unknown {
+  const value = ownField(record, key);
+  return value !== undefined ? value : CORTEX_DEFAULT_POLICY[key];
+}
+
 export function resolveCortexPolicy(input: Partial<CortexPolicyV1> = {}): CortexPolicyV1 {
   const record = assertPolicyObject(input);
   const policy = {
-    maxRounds: ownField(record, 'maxRounds') ?? CORTEX_DEFAULT_POLICY.maxRounds,
-    maxCandidatesPerRound: ownField(record, 'maxCandidatesPerRound') ?? CORTEX_DEFAULT_POLICY.maxCandidatesPerRound,
-    maxEvidenceInAnswer: ownField(record, 'maxEvidenceInAnswer') ?? CORTEX_DEFAULT_POLICY.maxEvidenceInAnswer,
-    requireCitations: ownField(record, 'requireCitations') ?? CORTEX_DEFAULT_POLICY.requireCitations,
-    allowSemanticRerank: ownField(record, 'allowSemanticRerank') ?? CORTEX_DEFAULT_POLICY.allowSemanticRerank,
-    allowAbstain: ownField(record, 'allowAbstain') ?? CORTEX_DEFAULT_POLICY.allowAbstain,
+    maxRounds: ownFieldOrDefault(record, 'maxRounds'),
+    maxCandidatesPerRound: ownFieldOrDefault(record, 'maxCandidatesPerRound'),
+    maxEvidenceInAnswer: ownFieldOrDefault(record, 'maxEvidenceInAnswer'),
+    requireCitations: ownFieldOrDefault(record, 'requireCitations'),
+    allowSemanticRerank: ownFieldOrDefault(record, 'allowSemanticRerank'),
+    allowAbstain: ownFieldOrDefault(record, 'allowAbstain'),
   } as CortexPolicyV1;
   return validateCortexPolicy(policy);
 }

@@ -11,12 +11,24 @@ export const KNOWLEDGE_CATEGORIES = [
 
 const IDS = new Set(KNOWLEDGE_CATEGORIES);
 
-export function normalizeCategories(values, { min = 1, max = KNOWLEDGE_CATEGORIES.length } = {}) {
+export function normalizeCategories(values, options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const min =
+    Object.hasOwn(opts, 'min') && opts.min !== undefined ? opts.min : 1;
+  const max =
+    Object.hasOwn(opts, 'max') && opts.max !== undefined
+      ? opts.max
+      : KNOWLEDGE_CATEGORIES.length;
+  if (
+    !Number.isSafeInteger(min) ||
+    !Number.isSafeInteger(max) ||
+    min < 0 ||
+    max < min
+  ) {
+    throw new RangeError('Category bounds min and max must be integers with 0 <= min <= max.');
+  }
   if (values == null) return null;
   const list = Array.isArray(values) ? values : [values];
-  if (list.length === 0) {
-    throw new Error(`Choose ${min} to ${max} categories.`);
-  }
   const seen = [];
   for (const value of list) {
     if (typeof value !== 'string' || !IDS.has(value)) {

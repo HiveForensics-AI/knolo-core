@@ -554,13 +554,17 @@ test('r5 M1: an array plan or an array result is rejected by the snapshot with i
   );
 });
 
-test('r5 m1 (Gemini), r7: a falsy joins value is ignored by the history, as by the query and on main', () => {
+test('r5 m1 (Gemini), r7: a falsy joins value is ignored by the query; since main #1230 the history rejects it', () => {
   for (const joins of ['', 0, false]) {
     const result = queryKnowledgeImageV5(image, planOf(null, { joins }));
-    assert.doesNotThrow(() => historyOf(result), JSON.stringify(joins));
+    assert.throws(
+      () => historyOf(result),
+      /Malformed V5 query history joins\./,
+      JSON.stringify(joins)
+    );
   }
   const ok = queryKnowledgeImageV5(image, planOf(null, { joins: null }));
-  assert.doesNotThrow(() => historyOf(ok));
+  assert.throws(() => historyOf(ok), /Malformed V5 query history joins\./);
 });
 
 test('r5 B2: policy evaluation authorizes the hits it verified, not a later read', () => {

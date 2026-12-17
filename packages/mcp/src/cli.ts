@@ -12,9 +12,55 @@ export async function startKnoloMcpCli(
   argv: readonly string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env
 ): Promise<void> {
-  if (argv.includes('--help') || argv.includes('-h')) {
+  if (!Array.isArray(argv)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP argv must be an array of argument strings.'
+    );
+  }
+  let help = false;
+  let seenConfig = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (typeof arg !== 'string') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `Unknown argument ${String(arg)}.`
+      );
+    }
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+      continue;
+    }
+    if (arg === '--config') {
+      if (seenConfig) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          '--config may only be specified once.'
+        );
+      }
+      const value = argv[index + 1];
+      if (typeof value !== 'string' || !value || value.startsWith('--')) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          '--config requires an absolute path.'
+        );
+      }
+      seenConfig = true;
+      index += 1;
+      continue;
+    }
+    throw new KnoloPluginError('QUERY_INVALID', `Unknown argument ${arg}.`);
+  }
+  if (help) {
     console.error(USAGE);
     return;
+  }
+  if (!env || typeof env !== 'object' || Array.isArray(env)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP environment must be an object.'
+    );
   }
   const configPath = configPathFromArgs(argv, env);
   const opened = await openKnoloMcp(configPath);

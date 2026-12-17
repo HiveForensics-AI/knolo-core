@@ -48,8 +48,13 @@ export class KnowledgeSyncReplayCacheV1 {
     if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw new Error('V5 sync replay cache capacity must be a positive safe integer.');
     this.maxEntries = maxEntries;
     this.onChange = options.onChange;
-    if (initialEntries.length > maxEntries || initialEntries.some((entry) => !isDigest(entry.requestId) || !Number.isSafeInteger(entry.expiresAt) || entry.expiresAt < 0)) throw new Error('Malformed V5 sync replay state entries.');
-    for (const entry of initialEntries) this.entries.set(entry.requestId, entry.expiresAt);
+    if (!Array.isArray(initialEntries) || initialEntries.length > maxEntries) throw new Error('Malformed V5 sync replay state entries.');
+    const seen = new Set<string>();
+    for (const entry of initialEntries) {
+      if (!entry || typeof entry !== 'object' || !isDigest(entry.requestId) || !isNonNegativeSafeInteger(entry.expiresAt) || seen.has(entry.requestId)) throw new Error('Malformed V5 sync replay state entries.');
+      seen.add(entry.requestId);
+      this.entries.set(entry.requestId, entry.expiresAt);
+    }
   }
 
   static fromState(state: KnowledgeSyncReplayStateV1, options: Omit<KnowledgeSyncReplayCacheOptionsV1, 'maxEntries'> = {}): KnowledgeSyncReplayCacheV1 {
@@ -106,6 +111,7 @@ export function deserializeKnowledgeSyncReplayStateV1(bytes: Uint8Array): Knowle
   const entries = Array.isArray(record.entries) ? record.entries.map((entry) => { const item = asRecord(entry); return { requestId: asDigest(item.requestId), expiresAt: asNumber(item.expiresAt) }; }) : (() => { throw new Error('Malformed V5 sync replay state entries.'); })();
   const state: KnowledgeSyncReplayStateV1 = { version: asNumber(record.version) as 1, maxEntries: asNumber(record.maxEntries), entries, cacheRoot: asDigest(record.cacheRoot) };
   validateReplayState(state);
+  if (!bytesEqual(serializeKnowledgeSyncReplayStateV1(state), bytes)) throw new Error('Non-canonical V5 sync replay state.');
   return state;
 }
 
@@ -202,10 +208,12 @@ export async function exchangeKnowledgeSyncImageOverTransportV5(
 }
 
 function validateDigest(value: Digest): void { digestBytes(value); }
-function validateNow(now: number): void { if (!Number.isSafeInteger(now)) throw new Error('V5 sync replay cache time must be a safe integer.'); }
+function validateNow(now: number): void { if (!isNonNegativeSafeInteger(now)) throw new Error('V5 sync replay cache time must be a non-negative safe integer.'); }
+function isNonNegativeSafeInteger(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0); }
+function bytesEqual(left: Uint8Array, right: Uint8Array): boolean { if (left.length !== right.length) return false; for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false; return true; }
 function asTransportBytes(input: ArrayBufferLike | Uint8Array): Uint8Array { return input instanceof Uint8Array ? input.slice() : new Uint8Array(input); }
 function replayState(maxEntries: number, entries: Map<Digest, number>): KnowledgeSyncReplayStateV1 { const ordered = [...entries].map(([requestId, expiresAt]) => ({ requestId, expiresAt })).sort((left, right) => compareUtf8(left.requestId, right.requestId)); const body = { entries: ordered, maxEntries, version: 1 as const }; return { ...body, cacheRoot: digestDomain('sync-replay-cache', canonicalCbor(body as unknown as CborValue)) }; }
-function validateReplayState(state: KnowledgeSyncReplayStateV1): void { if (!state || state.version !== 1 || !Number.isSafeInteger(state.maxEntries) || state.maxEntries < 1 || !Array.isArray(state.entries) || state.entries.length > state.maxEntries || !isDigest(state.cacheRoot)) throw new Error('Malformed V5 sync replay state.'); for (let i = 0; i < state.entries.length; i++) { const entry = state.entries[i]; if (!isDigest(entry.requestId) || !Number.isSafeInteger(entry.expiresAt) || entry.expiresAt < 0 || i > 0 && compareUtf8(state.entries[i - 1].requestId, entry.requestId) >= 0) throw new Error('Malformed V5 sync replay state entries.'); } const body = { entries: state.entries, maxEntries: state.maxEntries, version: 1 as const }; if (digestDomain('sync-replay-cache', canonicalCbor(body as unknown as CborValue)) !== state.cacheRoot) throw new Error('V5 sync replay state root mismatch.'); }
+function validateReplayState(state: KnowledgeSyncReplayStateV1): void { if (!state || typeof state !== 'object' || state.version !== 1 || !Number.isSafeInteger(state.maxEntries) || state.maxEntries < 1 || !Array.isArray(state.entries) || state.entries.length > state.maxEntries || !isDigest(state.cacheRoot)) throw new Error('Malformed V5 sync replay state.'); for (let i = 0; i < state.entries.length; i++) { const entry = state.entries[i]; if (!entry || typeof entry !== 'object' || !isDigest(entry.requestId) || !isNonNegativeSafeInteger(entry.expiresAt) || i > 0 && compareUtf8(state.entries[i - 1].requestId, entry.requestId) >= 0) throw new Error('Malformed V5 sync replay state entries.'); } const body = { entries: state.entries, maxEntries: state.maxEntries, version: 1 as const }; if (digestDomain('sync-replay-cache', canonicalCbor(body as unknown as CborValue)) !== state.cacheRoot) throw new Error('V5 sync replay state root mismatch.'); }
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
 function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) throw new Error('Malformed V5 sync replay state map.'); return value as Record<string, CborValue>; }

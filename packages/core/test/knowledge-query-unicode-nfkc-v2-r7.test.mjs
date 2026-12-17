@@ -476,13 +476,19 @@ test('r7 G-B6: a receipt bundle verifies exactly when its query result does, at 
   throwsMalformed(() => snapshotRecordOnceV1(nest(1100), MALFORMED), 'guard');
 });
 
-test('r7 G-M3: falsy orderBy and joins are handled the same by the query and the history', () => {
+test('r7 G-M3: falsy orderBy and joins are ignored by the query; since main #1230 the history rejects them', () => {
   for (const key of ['orderBy', 'joins']) {
     // An own key holding undefined is not canonical CBOR (a TypeError on main
     // too), so it is not listed.
     for (const value of [null, false, 0, '']) {
       const result = queryKnowledgeImageV5(image, planOf({ [key]: value }));
-      assert.doesNotThrow(() => historyOf(result), key + ' ' + String(value));
+      assert.throws(
+        () => historyOf(result),
+        key === 'orderBy'
+          ? /Malformed V5 query history ordering\./
+          : /Malformed V5 query history joins\./,
+        key + ' ' + String(value)
+      );
     }
     // NaN is not canonical CBOR: both reject it, at encoding.
     assert.throws(() => queryKnowledgeImageV5(image, planOf({ [key]: NaN })));

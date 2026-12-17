@@ -129,36 +129,78 @@ export type ReflexSessionV1 = {
     >;
 };
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 export async function openReflexSessionV1(
   imageBytes: Uint8Array,
   config: ReflexRuntimeConfig
 ): Promise<ReflexSessionV1> {
   if (
     !config ||
+    typeof config !== 'object' ||
+    Array.isArray(config) ||
+    !own(config, 'namespace') ||
     typeof config.namespace !== 'string' ||
     !config.namespace.trim()
   )
     throw new Error('Reflex runtime namespace is required.');
-  if (config.countTokens !== undefined) {
-    if (typeof config.countTokens !== 'function')
+  const countTokens = own(config, 'countTokens')
+    ? config.countTokens
+    : undefined;
+  const tokenizerId = own(config, 'tokenizerId')
+    ? config.tokenizerId
+    : undefined;
+  if (countTokens !== undefined) {
+    if (typeof countTokens !== 'function')
       throw new Error('Reflex runtime countTokens must be a function.');
-    if (typeof config.tokenizerId !== 'string' || !config.tokenizerId.trim())
+    if (typeof tokenizerId !== 'string' || !tokenizerId.trim())
       throw new Error(
         'Reflex runtime tokenizerId is required with a custom countTokens function.'
       );
   }
   for (const [name, value] of [
-    ['topK', config.topK],
-    ['maxContextAtoms', config.maxContextAtoms],
-    ['maxInputTokens', config.maxInputTokens],
+    ['topK', own(config, 'topK') ? config.topK : undefined],
+    [
+      'maxContextAtoms',
+      own(config, 'maxContextAtoms') ? config.maxContextAtoms : undefined,
+    ],
+    [
+      'maxInputTokens',
+      own(config, 'maxInputTokens') ? config.maxInputTokens : undefined,
+    ],
   ] as const) {
-    if (value !== undefined && (!Number.isInteger(value) || value < 0))
+    if (
+      value !== undefined &&
+      (typeof value !== 'number' ||
+        !Number.isSafeInteger(value) ||
+        value < 0 ||
+        Object.is(value, -0))
+    )
       throw new Error(`Reflex runtime ${name} must be a non-negative integer.`);
   }
-  if (config.mrsFrontier !== undefined) {
-    if (!config.mrs)
+  const availableInputs = own(config, 'availableInputs')
+    ? config.availableInputs
+    : undefined;
+  if (availableInputs !== undefined) {
+    if (!Array.isArray(availableInputs))
+      throw new Error('Reflex runtime availableInputs must be a string array.');
+    for (let i = 0; i < availableInputs.length; i += 1) {
+      if (!own(availableInputs, i) || typeof availableInputs[i] !== 'string')
+        throw new Error(
+          'Reflex runtime availableInputs must be a string array.'
+        );
+    }
+  }
+  const mrsFrontier = own(config, 'mrsFrontier')
+    ? config.mrsFrontier
+    : undefined;
+  const mrs = own(config, 'mrs') ? config.mrs : undefined;
+  if (mrsFrontier !== undefined) {
+    if (!mrs)
       throw new Error('Reflex runtime mrs is required with mrsFrontier.');
-    validateReflexMRSFrontierV1(config.mrsFrontier);
+    validateReflexMRSFrontierV1(mrsFrontier);
   }
 
   // Verify the behavior root before any untrusted object is used to construct

@@ -17,12 +17,14 @@ export function lintCegSource(
   const diagnostics: CegDiagnostic[] = [];
   const concepts = new Set(Object.keys(source.concepts));
   const relationKey = new Set<string>();
+  const validRelations: CegSourceV1['relations'] = [];
   for (const [index, relation] of source.relations.entries()) {
     const path = `relations[${index}]`;
     if (!relation || typeof relation.from !== 'string' || typeof relation.type !== 'string' || typeof relation.to !== 'string') {
       diagnostics.push(diagnostic('error', 'CEG_INVALID_RELATION', path, 'Relation is missing from, type, or to.'));
       continue;
     }
+    validRelations.push(relation);
     if (!concepts.has(relation.from)) {
       diagnostics.push(diagnostic('error', 'CEG_DANGLING_RELATION', `${path}.from`, `Unknown concept "${relation.from}".`));
     }
@@ -38,12 +40,14 @@ export function lintCegSource(
 
   const bindingKey = new Set<string>();
   const evidenceConcepts = new Map<string, Set<string>>();
+  const validBindings: CegSourceV1['bindings'] = [];
   for (const [index, binding] of source.bindings.entries()) {
     const path = `bindings[${index}]`;
     if (!binding || typeof binding.concept !== 'string' || typeof binding.evidence !== 'string' || !Array.isArray(binding.requirements)) {
       diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', path, 'Binding is missing concept, evidence, or requirements.'));
       continue;
     }
+    validBindings.push(binding);
     if (!concepts.has(binding.concept)) {
       diagnostics.push(diagnostic('error', 'CEG_UNKNOWN_CONCEPT', `${path}.concept`, `Unknown concept "${binding.concept}".`));
     }
@@ -72,9 +76,9 @@ export function lintCegSource(
     evidenceConcepts.set(binding.evidence, used);
   }
 
-  const bound = new Set(source.bindings.map((binding) => binding.concept));
+  const bound = new Set(validBindings.map((binding) => binding.concept));
   const incident = new Set<string>();
-  for (const relation of source.relations) {
+  for (const relation of validRelations) {
     incident.add(relation.from);
     incident.add(relation.to);
   }
@@ -86,7 +90,7 @@ export function lintCegSource(
     }
   }
 
-  const usedRequirements = new Set(source.bindings.flatMap((binding) => binding.requirements ?? []));
+  const usedRequirements = new Set(validBindings.flatMap((binding) => binding.requirements));
   for (const name of source.requirements ?? []) {
     if (!usedRequirements.has(name)) {
       diagnostics.push(diagnostic('warning', 'CEG_UNUSED_REQUIREMENT', `requirements`, `Requirement "${name}" is never bound.`));
@@ -104,10 +108,11 @@ export function lintCegSource(
     }
   }
 
-  if (hasCycle(source)) {
+  const validSource: CegSourceV1 = { ...source, relations: validRelations, bindings: validBindings };
+  if (hasCycle(validSource)) {
     diagnostics.push(diagnostic('info', 'CEG_CYCLE_PRESENT', 'relations', 'The relation graph contains a cycle. Cycles are allowed.'));
   }
-  const components = componentCount(source);
+  const components = componentCount(validSource);
   if (components > 1) {
     diagnostics.push(diagnostic(
       'warning',
@@ -125,7 +130,7 @@ export function lintCegSource(
       if (!resolved.ok) diagnostics.push(resolved.diagnostic);
     }
   }
-  if (options.plan !== undefined) lintPlan(source, options.plan, diagnostics);
+  if (options.plan !== undefined) lintPlan(validSource, options.plan, diagnostics);
   return sortDiagnostics(diagnostics);
 }
 

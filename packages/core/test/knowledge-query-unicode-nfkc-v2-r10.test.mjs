@@ -214,9 +214,14 @@ function keepProtoCanonicalizeJson(value) {
   return value;
 }
 const sha = (text) => createHash('sha256').update(text).digest('hex');
-const mainDigest = (body) => sha(JSON.stringify(mainCanonicalizeJson(body)));
+// Since main #1176 (receipt bundle canonicalization writes keys with
+// defineProperty on a null-prototype object), main's digest keeps an own
+// "__proto__" key.
+const mainDigest = (body) =>
+  sha(JSON.stringify(keepProtoCanonicalizeJson(body)));
+const dropProtoCanonicalizeJson = mainCanonicalizeJson;
 
-test('r10 A-M7: the evidence digest is main\'s, including a "__proto__" key', () => {
+test('r10 A-M7: the evidence digest is main\'s, including a "__proto__" key (kept since main #1176)', () => {
   const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');
   const bodyOf = (outcome) => ({
     version: 'knolo-mcp-evidence-receipt-v1',
@@ -253,15 +258,12 @@ test('r10 A-M7: the evidence digest is main\'s, including a "__proto__" key', ()
       true,
       text
     );
-    // A digest over the text that keeps "__proto__" is not main's digest.
+    // A digest over the text that drops "__proto__" is not main's digest.
     if (text.includes('__proto__')) {
-      // Same recursive canonicalization as main's, except that a
-      // "__proto__" key is kept (defined on a null-prototype object), so the
-      // two digests differ only by that key.
-      const kept = sha(JSON.stringify(keepProtoCanonicalizeJson(body)));
-      assert.notEqual(kept, digest);
+      const dropped = sha(JSON.stringify(dropProtoCanonicalizeJson(body)));
+      assert.notEqual(dropped, digest);
       assert.throws(
-        () => verifyKnoloReceiptBundleV1(bundleOf(body, kept), image.bytes),
+        () => verifyKnoloReceiptBundleV1(bundleOf(body, dropped), image.bytes),
         /Receipt bundle record digest mismatch\./,
         text
       );

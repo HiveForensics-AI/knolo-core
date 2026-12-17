@@ -22,6 +22,7 @@ import {
 // threat model there); this is a convention, not a defence.
 const arrayIsArray = Array.isArray;
 const reflectOwnKeys = Reflect.ownKeys;
+const reflectGetOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
 const numberIsSafeInteger = Number.isSafeInteger;
 const hasOwnPropertyV1 = Function.prototype.call.bind(
   Object.prototype.hasOwnProperty
@@ -126,6 +127,11 @@ function snapshotHistory(
   history: KnowledgeQueryHistoryV1
 ): KnowledgeQueryHistoryV1 {
   const malformed = 'Malformed V5 query history.';
+  // main (#1230) reports a hole in the entries array as an entry error.
+  // The snapshot rejects holes too, with the history message, so the hole is
+  // reported first, reading only data descriptors.
+  if (historyEntriesHaveHoleV1(history))
+    throw new Error('Malformed V5 query history entry.');
   const top = snapshotRecordOnceV1(history, malformed, {
     role: 'history',
     planMalformed: 'Malformed V5 query history plan.',
@@ -158,6 +164,7 @@ function snapshotHistory(
       entry.version !== 1 ||
       entry.sequence !== index + 1 ||
       !numberIsSafeInteger(entry.at) ||
+      Object.is(entry.at, -0) ||
       entry.at < previousAt ||
       !isDigest(entry.stateRoot) ||
       !isDigest(entry.planRoot) ||
@@ -307,6 +314,8 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
     kind: plan.kind === null ? null : asString(plan.kind),
     filters: filters.map((filter) => {
       const item = asRecord(filter);
+      if (item.op !== '=')
+        throw new Error('Malformed V5 query history filter.');
       return {
         field: asString(item.field),
         op: '=' as const,
@@ -315,7 +324,14 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
     }),
     search: plan.search === null ? null : asString(plan.search),
     limit: asNumber(plan.limit),
-    ...(plan.orderBy !== undefined ? { orderBy: asOrder(plan.orderBy) } : {}),
+    ...(plan.orderBy !== undefined
+      ? {
+          orderBy:
+            plan.orderBy === null
+              ? (null as unknown as KnowledgeQueryPlanV1['orderBy'])
+              : asOrder(plan.orderBy),
+        }
+      : {}),
     ...(joins !== undefined
       ? {
           joins: asJoinList(joins).map((join) => {
@@ -408,6 +424,7 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
     !arrayIsArray(plan.filters) ||
     (plan.search !== null && typeof plan.search !== 'string') ||
     !numberIsSafeInteger(plan.limit) ||
+    Object.is(plan.limit, -0) ||
     plan.limit < 1 ||
     plan.limit > 1000
   )
@@ -435,14 +452,15 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
   // of a null-prototype copy.
   const orderBy = plan.orderBy;
   if (
-    orderBy &&
-    (!isPlainRecord(orderBy) ||
+    orderBy !== undefined &&
+    (!orderBy ||
+      !isPlainRecord(orderBy) ||
       typeof orderBy.field !== 'string' ||
       (orderBy.direction !== 'asc' && orderBy.direction !== 'desc'))
   )
     throw new Error('Malformed V5 query history ordering.');
   const joins = plan.joins;
-  if (joins) {
+  if (joins !== undefined) {
     if (!arrayIsArray(joins))
       throw new Error('Malformed V5 query history joins.');
     for (let index = 0; index < joins.length; index++) {
@@ -506,7 +524,9 @@ function isScalar(value: unknown): value is null | boolean | number | string {
   return (
     value === null ||
     typeof value === 'boolean' ||
-    (typeof value === 'number' && numberIsSafeInteger(value)) ||
+    (typeof value === 'number' &&
+      numberIsSafeInteger(value) &&
+      !Object.is(value, -0)) ||
     typeof value === 'string'
   );
 }
@@ -540,7 +560,11 @@ function asString(value: CborValue | undefined): string {
   return value;
 }
 function asNumber(value: CborValue | undefined): number {
-  if (typeof value !== 'number' || !numberIsSafeInteger(value))
+  if (
+    typeof value !== 'number' ||
+    !numberIsSafeInteger(value) ||
+    Object.is(value, -0)
+  )
     throw new Error('Malformed V5 query history integer.');
   return value;
 }
@@ -563,8 +587,44 @@ function isDigest(value: unknown): value is Digest {
   }
 }
 function validateAt(at: number): void {
-  if (!numberIsSafeInteger(at) || at < 0)
+  if (!numberIsSafeInteger(at) || Object.is(at, -0) || at < 0)
     throw new Error(
       'V5 query history time must be a non-negative safe integer.'
     );
+}
+
+// True when the history's own entries property is a data property holding an
+// array with a missing index. Accessors are not called.
+function historyEntriesHaveHoleV1(history: unknown): boolean {
+  if (typeof history !== 'object' || history === null) return false;
+  try {
+    const entriesDescriptor = reflectGetOwnPropertyDescriptor(
+      history,
+      'entries'
+    );
+    if (
+      entriesDescriptor === undefined ||
+      !hasOwnPropertyV1(entriesDescriptor, 'value')
+    )
+      return false;
+    const entries: unknown = entriesDescriptor.value;
+    if (!arrayIsArray(entries)) return false;
+    const lengthDescriptor = reflectGetOwnPropertyDescriptor(
+      entries as object,
+      'length'
+    );
+    if (
+      lengthDescriptor === undefined ||
+      !hasOwnPropertyV1(lengthDescriptor, 'value')
+    )
+      return false;
+    const length: unknown = lengthDescriptor.value;
+    if (typeof length !== 'number' || !numberIsSafeInteger(length))
+      return false;
+    for (let index = 0; index < length; index++)
+      if (!hasOwnPropertyV1(entries as object, `${index}`)) return true;
+    return false;
+  } catch {
+    return false;
+  }
 }
