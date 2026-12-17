@@ -65,6 +65,11 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+Use `--type method` to retrieve a single class handler, including fields such
+as `saveDraft = async (text) => { ... }` or `static reset = function () { ... }`.
+The chunk spans the field declaration. An arrow passed to another function
+or stored inside an object literal does not create an extra method chunk.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.
