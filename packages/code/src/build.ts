@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   buildPack,
@@ -17,6 +17,8 @@ import {
 
 export const PACK_NAME = 'workspace.knolo';
 export const PIN_NAME = 'workspace.pin.json';
+export const MAX_PIN_BYTES = 64 * 1024;
+export const MAX_PACK_BYTES = 64 * 1024 * 1024;
 const SHA256_DIGEST_PATTERN = /^sha256-[a-f0-9]{64}$/u;
 
 export type CodePin = {
@@ -66,14 +68,17 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
 export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
   const resolved = path.resolve(root);
   const directory = path.join(resolved, '.knolo');
+  const packPath = path.join(directory, PACK_NAME);
+  const pinPath = path.join(directory, PIN_NAME);
   let packBytes: Buffer;
   let pinBytes: Buffer;
   try {
     [packBytes, pinBytes] = await Promise.all([
-      readFile(path.join(directory, PACK_NAME)),
-      readFile(path.join(directory, PIN_NAME)),
+      readRegularBounded(packPath, MAX_PACK_BYTES, 'CODE_PACK_INVALID', 'code image pack'),
+      readRegularBounded(pinPath, MAX_PIN_BYTES, 'CODE_PIN_MISMATCH', 'code image pin'),
     ]);
   } catch (error) {
+    if (error instanceof CodeImageError) throw error;
     if (isNotFound(error)) {
       throw new CodeImageError(
         'CODE_NOT_BUILT',
@@ -215,4 +220,33 @@ function isNotFound(error: unknown): boolean {
     'code' in error &&
     error.code === 'ENOENT'
   );
+}
+
+async function readRegularBounded(
+  filePath: string,
+  maxBytes: number,
+  invalidCode: string,
+  label: string
+): Promise<Buffer> {
+  const info = await lstat(filePath);
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new CodeImageError(
+      invalidCode,
+      `The ${label} must be a regular non-symlink file.`
+    );
+  }
+  if (info.size > maxBytes) {
+    throw new CodeImageError(
+      invalidCode,
+      `The ${label} exceeds the ${maxBytes}-byte limit.`
+    );
+  }
+  const bytes = await readFile(filePath);
+  if (bytes.byteLength > maxBytes) {
+    throw new CodeImageError(
+      invalidCode,
+      `The ${label} exceeds the ${maxBytes}-byte limit.`
+    );
+  }
+  return bytes;
 }

@@ -9,6 +9,8 @@ export {
 } from './scan.js';
 export type { CodeChunk, CodeKind } from './scan.js';
 export {
+  MAX_PACK_BYTES,
+  MAX_PIN_BYTES,
   PACK_NAME,
   PIN_NAME,
   buildCodeImage,
