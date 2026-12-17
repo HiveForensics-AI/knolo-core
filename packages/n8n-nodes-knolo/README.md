@@ -4,7 +4,7 @@
 verify, status, KAR, Cortex, and KITE. `n8n-nodes-knolo@0.1.2` is on npm and
 includes status, KAR, and Cortex; this tree adds KITE Evaluate and KITE
 Verify. `n8n-nodes-knolo@0.1.0` is search, get, and verify. It depends on
-`@knolo/core` `^6.2.1` and `@knolo/tools` `^0.2.1`. The license is
+`@knolo/core` `^6.2.1` and `@knolo/tools` `^0.2.2`. The license is
 Apache-2.0.
 
 n8n itself is under the Sustainable Use License. This package does not
@@ -105,7 +105,8 @@ verdict describes that contract; it does not describe real-world truth.
 `SATISFIED` is a KAR word and is not a KITE verdict. A matching certificate
 is an integrity check; it does not mean the claim is true. KITE operations
 use `evaluateKite` and `verifyKite` from `@knolo/tools`. `@knolo/tools`
-`0.2.1` does not include them; this tree builds against `0.2.4`.
+`0.2.1` does not include them; `0.2.2` is the first release that does, so
+this package requires `^0.2.2` and this tree builds against `0.2.4`.
 
 A receipt is an integrity check. It does not mean a claim is proven.
 

@@ -18,7 +18,7 @@ import {
   compileCegSource,
   parseCegSource,
 } from '@knolo/core/kar/authoring';
-import { KNOLO_SEARCH_DESCRIPTION } from '@knolo/tools';
+import { KNOLO_SEARCH_DESCRIPTION, KnoloOpenClawService } from '@knolo/tools';
 import { digestScopeSources } from '@knolo/box';
 
 const nodeRequire = createRequire(import.meta.url);
@@ -240,6 +240,33 @@ test('require of the tools module needs Node 22.12, or Node 20.19 in CI', () => 
   assert.equal(canRequireKnoloModules('22.12.0'), true);
   assert.equal(canRequireKnoloModules('24.11.0'), true);
   assert.equal(canRequireKnoloModules(process.versions.node), true);
+});
+
+function versionAtLeast(version, minimum) {
+  for (let index = 0; index < minimum.length; index += 1) {
+    if (version[index] !== minimum[index]) {
+      return version[index] > minimum[index];
+    }
+  }
+  return true;
+}
+
+test('the package requires a @knolo/tools release that exposes KITE', async () => {
+  const manifest = JSON.parse(
+    await readFile(new URL('../package.json', import.meta.url), 'utf8')
+  );
+  const range = manifest.dependencies?.['@knolo/tools'];
+  const match = /^\^(\d+)\.(\d+)\.(\d+)$/u.exec(range ?? '');
+  assert.ok(match, `unexpected @knolo/tools range: ${range}`);
+  // 0.2.2 is the first published @knolo/tools release with evaluateKite and
+  // verifyKite; 0.2.1 has neither, so a lower floor can break installed nodes.
+  assert.equal(
+    versionAtLeast(match.slice(1).map(Number), [0, 2, 2]),
+    true,
+    `@knolo/tools ${range} still allows 0.2.1 without the KITE methods`
+  );
+  assert.equal(typeof KnoloOpenClawService.prototype.evaluateKite, 'function');
+  assert.equal(typeof KnoloOpenClawService.prototype.verifyKite, 'function');
 });
 
 test('search returns a receipt, and an item cannot change the caller', async () => {
