@@ -1,0 +1,15 @@
+{
+  "name": "google-genai-js-example",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "smoke": "node smoke.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "3.11.1",
+    "@modelcontextprotocol/sdk": "1.26.0"
+  }
+}
