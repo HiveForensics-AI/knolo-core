@@ -69,14 +69,61 @@ type EventLimits = Required<
   Omit<VqfEventCodecLimits, 'maxEntries' | 'maxBytes'>
 > & { maxTableBytes: number };
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownField<T extends object, K extends keyof T>(
+  value: T,
+  key: K
+): T[K] | undefined {
+  return Object.prototype.hasOwnProperty.call(value, key)
+    ? value[key]
+    : undefined;
+}
+
+function rejectNegativeZero(value: unknown, name: string): void {
+  if (typeof value === 'number' && Object.is(value, -0)) {
+    throw new RangeError(`Invalid VQF event codec ${name} limit.`);
+  }
+}
+
+function extractLimitsOption(
+  options: { limits?: VqfEventCodecLimits }
+): VqfEventCodecLimits {
+  if (!isPlainObject(options)) {
+    throw new RangeError('Invalid VQF event codec options.');
+  }
+  const limits = ownField(options, 'limits');
+  if (limits === undefined) return {};
+  if (!isPlainObject(limits)) {
+    throw new RangeError('Invalid VQF event codec limits.');
+  }
+  return limits as VqfEventCodecLimits;
+}
+
 function codecLimits(options: VqfEventCodecLimits = {}): EventLimits {
-  const table = tableLimits(options);
-  const maxLogicalBytes = options.maxLogicalBytes ?? 512 * 1024 * 1024;
-  const maxPhysicalBytes = options.maxPhysicalBytes ?? 512 * 1024 * 1024;
-  const maxEvents = options.maxEvents ?? table.maxEntries;
-  const maxParents = options.maxParents ?? table.maxEntries;
-  const maxDigests = options.maxDigests ?? table.maxEntries;
-  const maxStrings = options.maxStrings ?? table.maxEntries;
+  if (!isPlainObject(options)) {
+    throw new RangeError('Invalid VQF event codec limits.');
+  }
+  const ownMaxEntries = ownField(options, 'maxEntries');
+  const ownMaxBytes = ownField(options, 'maxBytes');
+  rejectNegativeZero(ownMaxEntries, 'maxEntries');
+  rejectNegativeZero(ownMaxBytes, 'maxBytes');
+  const table = tableLimits({
+    ...(ownMaxEntries !== undefined ? { maxEntries: ownMaxEntries } : {}),
+    ...(ownMaxBytes !== undefined ? { maxBytes: ownMaxBytes } : {}),
+  });
+  const maxLogicalBytes =
+    ownField(options, 'maxLogicalBytes') ?? 512 * 1024 * 1024;
+  const maxPhysicalBytes =
+    ownField(options, 'maxPhysicalBytes') ?? 512 * 1024 * 1024;
+  const maxEvents = ownField(options, 'maxEvents') ?? table.maxEntries;
+  const maxParents = ownField(options, 'maxParents') ?? table.maxEntries;
+  const maxDigests = ownField(options, 'maxDigests') ?? table.maxEntries;
+  const maxStrings = ownField(options, 'maxStrings') ?? table.maxEntries;
+  rejectNegativeZero(maxLogicalBytes, 'maxLogicalBytes');
+  rejectNegativeZero(maxPhysicalBytes, 'maxPhysicalBytes');
   checkBufferLimit(maxLogicalBytes);
   checkBufferLimit(maxPhysicalBytes);
   for (const [name, value] of Object.entries({
@@ -85,7 +132,13 @@ function codecLimits(options: VqfEventCodecLimits = {}): EventLimits {
     maxDigests,
     maxStrings,
   })) {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000) {
+    if (
+      typeof value !== 'number' ||
+      Object.is(value, -0) ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > 1_000_000
+    ) {
       throw new RangeError(`Invalid VQF event codec ${name} limit.`);
     }
   }
@@ -281,7 +334,7 @@ export function encodeVqfEventPayload(
 ): VqfEncodedEventPayload {
   if (!(logicalPayload instanceof Uint8Array))
     throw new Error('Expected VQF logical event bytes.');
-  return encodeEvents(logicalPayload, codecLimits(options.limits));
+  return encodeEvents(logicalPayload, codecLimits(extractLimitsOption(options)));
 }
 
 function cborHeadLength(value: number | bigint): number {
@@ -327,7 +380,7 @@ export function decodeVqfEventPayload(
 ): { logicalPayload: Uint8Array; statistics: VqfEventStatistics } {
   if (!(physicalBody instanceof Uint8Array))
     throw new Error('Expected VQF event body bytes.');
-  const limits = codecLimits(options.limits);
+  const limits = codecLimits(extractLimitsOption(options));
   const reader = new VqfByteReader(physicalBody, limits.maxPhysicalBytes);
   if (reader.readByte() !== EVENT_CODEC_VERSION)
     throw new Error('Unsupported VQF event codec version.');
