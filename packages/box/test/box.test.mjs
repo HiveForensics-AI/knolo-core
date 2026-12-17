@@ -1045,6 +1045,91 @@ test('private-only images omit the shared config', async () => {
   }
 });
 
+test('Box keeps fenced comments with their instructions and refreshes old pins', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const config = defaultBoxConfig({ GROK_HOME: home }, home);
+  config.scopes.files.roots = [docs];
+  const text = [
+    '# Recovery',
+    '```sh',
+    '# Keep the backup',
+    'restore snapshot',
+    '```',
+    '## Cleanup',
+    'Remove the temporary directory.',
+  ].join('\r\n');
+  await mkdir(docs);
+  await writeFile(path.join(docs, 'guide.md'), text);
+  const pins = await buildBox(config);
+  const service = await openService(config.output);
+  const result = await service.search(
+    { query: 'recovery snapshot', imageIds: ['files'] },
+    { agentId: 'box' }
+  );
+  assert.equal(result.receipts[0].match, 'all');
+  assert.equal(result.hits.length, 1);
+  assert.match(result.hits[0].excerpt, /locator: lines 1-5/);
+  assert.doesNotMatch(result.hits[0].excerpt, /Cleanup/);
+  await service.verifyReceipt(result.receipts[0].receiptId);
+
+  // A pre-fix build used just the path and bytes, even for split examples.
+  const oldDigest = createHash('sha256')
+    .update(`docs/guide.md\0${text}\0`)
+    .digest('hex');
+  const old = structuredClone(pins);
+  old.scopes.files.sourceDigest = oldDigest;
+  await writeFile(path.join(config.output, 'pins.json'), JSON.stringify(old));
+  assert.equal((await boxStatus(config))[0].stale, true);
+  const refreshed = await buildBox(config);
+  assert.notEqual(refreshed.scopes.files.sourceDigest, oldDigest);
+  assert.equal((await boxStatus(config))[0].stale, false);
+  assert.deepEqual(
+    (await buildBox(config)).scopes.files,
+    refreshed.scopes.files
+  );
+});
+
+test('Box respects Markdown fence markers, closing lengths and line windows', async () => {
+  const { sliceText } = await import('../dist/chunk.js');
+  function ranges(lines, markdown = true) {
+    return sliceText(lines.join('\n'), markdown).slices.map(
+      ({ startLine, endLine }) => [startLine, endLine]
+    );
+  }
+  for (const marker of ['`', '~']) {
+    const fence = marker.repeat(4);
+    const lines = [
+      `   ${fence}example`,
+      '# comment',
+      marker.repeat(3),
+      marker === '`' ? '~~~~' : '````',
+      `${fence} extra`,
+      '## still code',
+      ` ${fence}${marker}\t`,
+      '# Outside',
+    ];
+    assert.deepEqual(ranges(lines), [
+      [1, 7],
+      [8, 8],
+    ]);
+    assert.deepEqual(ranges(lines, false), [[1, 8]]);
+  }
+  assert.deepEqual(ranges(['```inline`', '# Section']), [
+    [1, 1],
+    [2, 2],
+  ]);
+  assert.deepEqual(ranges(['    ~~~', '# Section']), [
+    [1, 1],
+    [2, 2],
+  ]);
+  assert.deepEqual(ranges(['~~~', ...Array(81).fill('# comment')]), [
+    [1, 80],
+    [81, 82],
+  ]);
+});
+
 test('strict verification survives a locale change but still detects source edits', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));

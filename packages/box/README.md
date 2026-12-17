@@ -30,6 +30,8 @@ Empty scopes are omitted. `MEMORY.md` is a generated index and is not indexed. S
 
 The builder refuses the build before it writes a new image when kept text contains a private-key header or a `ghp_` / `github_pat_` token. The previous images stay in place.
 
+Box splits Markdown at headings and limits each chunk to 80 lines. Inside a backtick or tilde fence, a line such as `# Keep the backup` stays with the example. The line limit still applies to long code blocks. On upgrade, run `knolo-box build` to refresh affected images even if the source files have not changed.
+
 Each chunk starts with `source` and `locator`, plus `when` and `agent` when the source has them. Search excerpts include that header. `locator` is `lines N-M` or `turn N`. `knolo_search` matches whole words and can label a hit `partial`. EQL `SEARCH` still matches every term as a substring. A search receipt records `caller.agentId`, `hitCount`, and `durationMs`. `agentId` comes from `box.config.json` when that field is set, otherwise from `KNOLO_BOX_AGENT_ID`, and otherwise it is `box`. `sessionId` uses the config field, then `KNOLO_BOX_SESSION_ID`. When `sessionId` is unset, the MCP client name remains the session fallback. The client name does not become the agent id. Tool arguments cannot set either value. One shared server process cannot see a different session id per chat. The rules and the stopword list are in [the box doc](../../docs/box/README.md).
 
 ## Files
