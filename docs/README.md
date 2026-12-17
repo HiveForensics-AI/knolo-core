@@ -127,6 +127,9 @@ operational guides for Knolo.
   published `@knolo/mcp@0.2.5` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
   were met.
+- [Pydantic Evals](../examples/pydantic_evals/README.md) — test retrieval
+  quality and replay query receipts for exact, partial, OR and empty
+  searches over local MCP without calling a model.
 - [AgentScope](integrations/agentscope.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.5` over stdio through AgentScope `MCPClient`.
   Knolo does not call a model. A search returns a query receipt.
