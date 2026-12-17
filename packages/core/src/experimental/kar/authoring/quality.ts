@@ -73,15 +73,19 @@ export type KarReadiness = {
 export function inspectKarReadiness(graphInput: unknown, plans: readonly unknown[]): { ok: true; readiness: KarReadiness } | { ok: false; diagnostics: CegDiagnostic[] } {
   const graph = graphFrom(graphInput);
   if (!graph) return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'graph', 'Readiness inspection requires a committed evidence graph.')] };
+  if (!Array.isArray(plans)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_PLAN_INVALID', 'plans', 'Readiness inspection requires an array of plans.')] };
+  }
   const diagnostics: CegDiagnostic[] = [];
   const symbols = [...new Set(graph.relations.map((relation) => relation.relation))].sort(compareText);
   const mapped = new Set<string>();
   const unmapped = new Set(symbols);
-  plans.forEach((planInput, index) => {
+  for (let index = 0; index < plans.length; index += 1) {
+    const planInput = Object.prototype.hasOwnProperty.call(plans, String(index)) ? plans[index] : undefined;
     const plan = validatePlan(planInput);
     if (!plan) {
       diagnostics.push(diagnostic('warning', 'CEG_PLAN_INVALID', `plans[${index}]`, 'Plan is not valid, so readiness skipped it.'));
-      return;
+      continue;
     }
     const counts = new Map<Frontier, number>();
     for (const frontier of FRONTIERS) counts.set(frontier, 0);
@@ -106,7 +110,7 @@ export function inspectKarReadiness(graphInput: unknown, plans: readonly unknown
         }
       }
     }
-  });
+  }
   for (const symbol of symbols) {
     if (!mapped.has(symbol)) {
       diagnostics.push(diagnostic('warning', 'CEG_PLAN_UNMAPPED_RELATION', symbol, `Relation "${symbol}" is not used by the supplied plans.`));
@@ -123,9 +127,12 @@ export function inspectKarReadiness(graphInput: unknown, plans: readonly unknown
 }
 
 function graphFrom(value: unknown): Graph | null {
-  if (!value || typeof value !== 'object') return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const record = value as { graph?: unknown };
-  return prepareGraph(record.graph ?? value);
+  const candidate = Object.prototype.hasOwnProperty.call(record, 'graph') && record.graph !== undefined
+    ? record.graph
+    : value;
+  return prepareGraph(candidate);
 }
 
 function summarize(values: number[]): { min: number; max: number; mean: number } {
