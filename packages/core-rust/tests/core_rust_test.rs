@@ -194,6 +194,36 @@ fn v5_eql_matches_shared_query_roots() {
 }
 
 #[test]
+fn v5_eql_uses_ecmascript_whitespace_between_tokens_and_in_literals() {
+    let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
+    let image = mount_knowledge_image(&bytes).unwrap();
+    let ordinary = query_knowledge_image_v5(&image, "FROM metadata SEARCH \"hello\" LIMIT 10").unwrap();
+    let padded = query_knowledge_image_v5(
+        &image,
+        "\u{feff}FROM\u{feff}metadata\u{a0}SEARCH \"\u{feff}hello\u{feff}\" LIMIT 10",
+    ).unwrap();
+    assert_eq!(padded.plan_root, ordinary.plan_root);
+    assert_eq!(padded.result_root, ordinary.result_root);
+    assert!(query_knowledge_image_v5(&image, "FROM\u{85}metadata").is_err());
+    assert!(query_knowledge_image_v5(&image, "FROM metadata SEARCH \"\u{feff}\"").is_err());
+}
+
+#[test]
+fn v5_eql_keeps_next_line_in_search_like_typescript() {
+    let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
+    let image = mount_knowledge_image(&bytes).unwrap();
+    // U+0085 is Unicode White_Space but not ECMAScript whitespace. Stripping
+    // it changes a zero-hit query into a match for the fixture's "hello".
+    let result = query_knowledge_image_v5(
+        &image,
+        "FROM metadata SEARCH \"\u{85}hello\u{85}\" LIMIT 10",
+    ).unwrap();
+    assert!(result.hits.is_empty());
+    assert_eq!(result.plan_root, "sha256-45e3e1377553af9088006e17cbc75d05548af8a07742bd1cdf95b47c5efbdb4f");
+    assert_eq!(result.result_root, "sha256-970c9b3355eb49780b4d0e991516f0fdc0a1b42c7203791b6a28ccd492ce1610");
+}
+
+#[test]
 fn v5_policy_matches_shared_authorization_root() {
     let bytes = decode_base64(include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64"));
     let image = mount_knowledge_image(&bytes).expect("shared V5 fixture should mount");
