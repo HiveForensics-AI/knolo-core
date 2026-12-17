@@ -9,6 +9,7 @@ import asyncio
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import agent
@@ -21,12 +22,12 @@ EXPECTED_TOOLS = [
 ]
 
 
-def blocked_config(config_path: Path) -> Path:
+def blocked_config(config_path: Path, work_dir: Path) -> Path:
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    blocker = config_path.parent / "not-a-directory"
+    blocker = work_dir / "not-a-directory"
     blocker.write_text("blocked", encoding="utf-8")
     config["auditDir"] = str(blocker / "audit")
-    blocked = config_path.parent / "knolo-mcp-blocked.json"
+    blocked = work_dir / "knolo-mcp-blocked.json"
     blocked.write_text(json.dumps(config), encoding="utf-8")
     return blocked
 
@@ -67,7 +68,7 @@ def tool_body(result: object) -> dict:
 
 
 async def assert_audit_unavailable(config_path: Path) -> None:
-    async with agent.knolo_tool(blocked_config(config_path)) as tool:
+    async with agent.knolo_tool(config_path) as tool:
         try:
             result = await tool.call_tool(
                 "knolo_search", query="refunds", limit=1
@@ -137,7 +138,8 @@ async def main() -> None:
             raise SystemExit(f"verify {verified!r}")
         if results[0].get("valid") is not True:
             raise SystemExit(f"verify {results[0]!r}")
-        await assert_audit_unavailable(config_path)
+        with tempfile.TemporaryDirectory(prefix="knolo-audit-") as tmp:
+            await assert_audit_unavailable(blocked_config(config_path, Path(tmp)))
         assert_bad_pin_exits(config_path)
         json.dump(
             {
