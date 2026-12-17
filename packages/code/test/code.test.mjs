@@ -617,3 +617,40 @@ test('class expressions and their methods are indexed without object-literal met
   assert.equal(structure.text.includes('static-marker'), false);
   assert.equal(structure.text.includes('default-ping-marker'), false);
 });
+
+test('loadCodeImage rejects malformed pin digests or empty chunkers and concurrent builds stay atomic', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'sample.ts'),
+    'export function add(a: number, b: number) { return a + b; }\n'
+  );
+  const [pinA, pinB] = await Promise.all([
+    code.buildCodeImage(dir),
+    code.buildCodeImage(dir),
+  ]);
+  assert.equal(pinA.fileSha256, pinB.fileSha256);
+  assert.equal(pinA.packDigest, pinB.packDigest);
+
+  const pinPath = path.join(dir, '.knolo', code.PIN_NAME);
+  const badDigestPin = { ...pinA, fileSha256: 'not-a-digest' };
+  await writeFile(pinPath, JSON.stringify(badDigestPin), 'utf8');
+  await assert.rejects(code.loadCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_PIN_MISMATCH');
+    return true;
+  });
+
+  const emptyChunkersPin = { ...pinA, chunkers: [] };
+  await writeFile(pinPath, JSON.stringify(emptyChunkersPin), 'utf8');
+  await assert.rejects(code.loadCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_PIN_MISMATCH');
+    return true;
+  });
+
+  const blankChunkerPin = { ...pinA, chunkers: ['   '] };
+  await writeFile(pinPath, JSON.stringify(blankChunkerPin), 'utf8');
+  await assert.rejects(code.loadCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_PIN_MISMATCH');
+    return true;
+  });
+});
