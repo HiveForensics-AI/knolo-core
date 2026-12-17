@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+import tempfile
 from typing import Any
 
 from strands import Agent
@@ -61,12 +62,12 @@ class NeverCalledModel(Model):
         yield  # pragma: no cover
 
 
-def blocked_config(config_path: Path) -> Path:
+def blocked_config(config_path: Path, work_dir: Path) -> Path:
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    blocker = config_path.parent / "not-a-directory"
+    blocker = work_dir / "not-a-directory"
     blocker.write_text("blocked", encoding="utf-8")
     config["auditDir"] = str(blocker / "audit")
-    blocked = config_path.parent / "knolo-mcp-blocked.json"
+    blocked = work_dir / "knolo-mcp-blocked.json"
     blocked.write_text(json.dumps(config), encoding="utf-8")
     return blocked
 
@@ -216,7 +217,7 @@ def assert_narrow_prefixed_registration(config_path: Path) -> list[str]:
 def assert_audit_unavailable(config_path: Path) -> None:
     with Agent(
         model=NeverCalledModel(),
-        tools=[server.mcp_client(blocked_config(config_path))],
+        tools=[server.mcp_client(config_path)],
         callback_handler=None,
     ) as agent:
         result = agent.tool.knolo_search(query="refunds", limit=1)
@@ -232,7 +233,8 @@ def main() -> None:
         raise SystemExit("Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.")
     names, excerpt, receipt_id = assert_agent_tools(config_path)
     narrow = assert_narrow_prefixed_registration(config_path)
-    assert_audit_unavailable(config_path)
+    with tempfile.TemporaryDirectory(prefix="knolo-audit-") as tmp:
+        assert_audit_unavailable(blocked_config(config_path, Path(tmp)))
     json.dump(
         {
             "tools": names,
