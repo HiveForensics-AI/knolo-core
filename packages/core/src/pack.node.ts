@@ -23,8 +23,10 @@ export async function mountPack(opts: MountOptions): Promise<Pack> {
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
-    if (!src.trim()) {
-      throw new Error('mountPack src path or URL must be a non-empty string.');
+    if (!src.trim() || src.includes('\0')) {
+      throw new Error(
+        'mountPack src path or URL must be a non-empty string without NUL bytes.'
+      );
     }
     const isFileURL = /^file:\//i.test(src);
     if (isFileURL || isLikelyLocalPath(src)) {
@@ -35,6 +37,18 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
         data.byteOffset,
         data.byteOffset + data.byteLength
       );
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(src);
+    } catch {
+      throw new Error(`Invalid mountPack URL: ${src}`);
+    }
+    if (parsed.protocol === 'javascript:' || parsed.protocol === 'data:') {
+      throw new Error(`Unsupported mountPack URL protocol: ${parsed.protocol}`);
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('mountPack URL must not include embedded credentials.');
     }
     const res = await fetch(src);
     if (!res.ok) {
