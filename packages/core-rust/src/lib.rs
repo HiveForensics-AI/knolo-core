@@ -639,7 +639,7 @@ fn decode_vqf_cbor_field(reader: &mut VqfReader<'_>, max_bytes: usize) -> Result
 
 #[allow(dead_code)]
 fn verify_vqf_object_identity(id: &str, kind: &str, bytes: &[u8], meta: CborValue) -> Result<(), KnoloError> {
-    if !id.starts_with("sha256-") || id.len() != 71 { return Err(KnoloError::InvalidPack("invalid VQF object digest".into())); }
+    if !is_v5_digest(id) { return Err(KnoloError::InvalidPack("invalid VQF object digest".into())); }
     let body = CborValue::Map(vec![
         ("bytes".into(), CborValue::Bytes(bytes.to_vec())),
         ("kind".into(), CborValue::Text(kind.into())),
@@ -2015,7 +2015,7 @@ fn parse_commit(value: &CborValue) -> Result<KnowledgeCommitV1, KnoloError> {
     Ok(KnowledgeCommitV1 { state_root: String::new(), commit_digest: String::new(), parents, object_root, event_root, policy_root, sequence, actor })
 }
 
-fn is_v5_digest(value: &str) -> bool { value.len() == 71 && value.starts_with("sha256-") && value.as_bytes()[7..].iter().all(u8::is_ascii_hexdigit) }
+fn is_v5_digest(value: &str) -> bool { value.len() == 71 && value.starts_with("sha256-") && value.as_bytes()[7..].iter().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) }
 fn map_digest(map: &[(String, CborValue)], key: &str) -> Result<String, KnoloError> { let value = map_text(map, key)?; if !is_v5_digest(&value) { return Err(KnoloError::InvalidPack(format!("V5 field is not a digest: {key}"))); } Ok(value) }
 fn map_digests(map: &[(String, CborValue)], key: &str) -> Result<Vec<String>, KnoloError> { let values = map_strings(map, key)?; if values.iter().any(|value| !is_v5_digest(value)) { return Err(KnoloError::InvalidPack(format!("V5 field is not a digest array: {key}"))); } Ok(values) }
 
@@ -2322,6 +2322,41 @@ mod v5_record_validation_tests {
         for (label, value) in [("text", text("not-a-map")), ("null", CborValue::Null), ("array", CborValue::Array(vec![]))] {
             assert!(mount_knowledge_image(&image(value, |_| {}, |_| {})).is_err(), "{label} meta was accepted");
         }
+    }
+
+    #[test]
+    fn rejects_uppercase_hex_digests_like_core() {
+        let upper = format!("sha256-{}", "AB".repeat(32));
+        let commit_cases: Vec<(&str, Box<dyn FnOnce(&mut Vec<(String, CborValue)>)>)> = vec![
+            ("uppercase policyRoot", Box::new({ let u = upper.clone(); move |c| set(c, "policyRoot", text(&u)) })),
+            ("uppercase parents", Box::new({ let u = upper.clone(); move |c| set(c, "parents", CborValue::Array(vec![text(&u)])) })),
+            ("uppercase views", Box::new({ let u = upper.clone(); move |c| set(c, "views", CborValue::Map(vec![("lexical".into(), text(&u))])) })),
+            ("uppercase transactionRoot", Box::new({ let u = upper.clone(); move |c| set(c, "transactionRoot", text(&u)) })),
+            ("uppercase schemaRoot", Box::new({ let u = upper.clone(); move |c| set(c, "schemaRoot", text(&u)) })),
+            ("uppercase runtimeContract", Box::new({ let u = upper.clone(); move |c| set(c, "runtimeContract", text(&u)) })),
+        ];
+        for (label, edit) in commit_cases {
+            let bytes = image(meta(), |_| {}, edit);
+            assert!(verify_knowledge_image(&bytes).is_err(), "{label}: verify accepted uppercase hex");
+            assert!(mount_knowledge_image(&bytes).is_err(), "{label}: mount accepted uppercase hex");
+        }
+
+        let event_cases: Vec<(&str, Box<dyn FnOnce(&mut Vec<(String, CborValue)>)>)> = vec![
+            ("uppercase event transactionId", Box::new({ let u = upper.clone(); move |e| set(e, "transactionId", text(&u)) })),
+            ("uppercase event target", Box::new({ let u = upper.clone(); move |e| set(e, "target", text(&u)) })),
+            ("uppercase event payload", Box::new({ let u = upper.clone(); move |e| set(e, "payload", text(&u)) })),
+            ("uppercase event parents", Box::new({ let u = upper.clone(); move |e| set(e, "parents", CborValue::Array(vec![text(&u)])) })),
+        ];
+        for (label, edit) in event_cases {
+            let bytes = image(meta(), edit, |_| {});
+            assert!(verify_knowledge_image(&bytes).is_err(), "{label}: verify accepted uppercase hex");
+        }
+
+        assert!(!is_v5_digest(&upper), "is_v5_digest accepted uppercase hex");
+        assert!(is_v5_digest(&format!("sha256-{}", "ab".repeat(32))), "is_v5_digest rejected valid lowercase hex");
+        let non_hex = format!("sha256-{}", "zz".repeat(32));
+        let err = verify_vqf_object_identity(&non_hex, "chunk", b"hi", meta()).unwrap_err();
+        assert!(err.to_string().contains("invalid VQF object digest"), "expected invalid VQF object digest, got {err}");
     }
 }
 
