@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -112,6 +119,107 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('check-export reports the same public images as export without creating output', async (t) => {
+  const { home, configPath, output } = await builtBox({
+    memory: 'Private note.',
+  });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const args = ['--config', configPath, '--license', 'Apache-2.0'];
+  const before = await readdir(home, { recursive: true });
+  const pins = await readFile(path.join(output, 'pins.json'));
+  const check = await runExport(home, ['check-export', ...args]);
+  assert.equal(check.code, 0, check.stderr);
+  const report = JSON.parse(check.stdout);
+  assert.equal(report.checkOnly, true);
+  assert.deepEqual(
+    report.images.map((image) => image.scope),
+    ['skills']
+  );
+  assert.equal(Object.hasOwn(report.images[0], 'path'), false);
+  assert.deepEqual(await readdir(home, { recursive: true }), before);
+  assert.deepEqual(await readFile(path.join(output, 'pins.json')), pins);
+
+  const copy = await runExport(home, [
+    'export',
+    ...args,
+    '--out',
+    path.join(home, 'share'),
+  ]);
+  assert.equal(copy.code, 0, copy.stderr);
+  const saved = JSON.parse(copy.stdout);
+  assert.equal(Object.hasOwn(saved, 'checkOnly'), false);
+  assert.ok(saved.images[0].path);
+  delete saved.images[0].path;
+  assert.deepEqual(report, { ...saved, checkOnly: true });
+});
+
+test('check-export honors scope and override rules but never takes a destination', async (t) => {
+  const { home, configPath } = await builtBox({ memory: 'Private note.' });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const args = [
+    'check-export',
+    '--config',
+    configPath,
+    '--license',
+    'Apache-2.0',
+    '--scope',
+    'skills',
+    '--scope',
+    'memory',
+  ];
+  const blocked = await runExport(home, [...args, '--allow-findings']);
+  assert.equal(blocked.code, 1);
+  const report = JSON.parse(blocked.stdout);
+  assert.equal(report.checkOnly, true);
+  assert.ok(
+    report.findings.some((finding) => finding.code === 'private-scope')
+  );
+  assert.match(blocked.stderr, /Nothing was written/);
+  const allowed = await runExport(home, [...args, '--allow-private']);
+  assert.equal(allowed.code, 0, allowed.stderr);
+  const preview = JSON.parse(allowed.stdout);
+  assert.deepEqual(preview.overrides, ['allow-private']);
+  assert.deepEqual(
+    preview.images.map((image) => image.scope),
+    ['skills', 'memory']
+  );
+  assert.ok(preview.images.every((image) => !Object.hasOwn(image, 'path')));
+
+  const out = path.join(home, 'share');
+  const refused = await runExport(home, [
+    ...args,
+    '--allow-private',
+    '--out',
+    out,
+  ]);
+  assert.equal(refused.code, 1);
+  assert.match(refused.stderr, /--out/);
+  await assert.rejects(readdir(out), { code: 'ENOENT' });
+});
+
+test('check-export detects a stale pin even with all overrides', async (t) => {
+  const { home, configPath, output } = await builtBox();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const pinsPath = path.join(output, 'pins.json');
+  const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+  pins.scopes.skills.sha256 = 'f'.repeat(64);
+  await writeFile(pinsPath, JSON.stringify(pins));
+  const check = await runExport(home, [
+    'check-export',
+    '--config',
+    configPath,
+    '--license',
+    'MIT',
+    '--allow-private',
+    '--allow-findings',
+  ]);
+  assert.equal(check.code, 1);
+  const report = JSON.parse(check.stdout);
+  assert.equal(report.ok, false);
+  assert.ok(report.findings.some((finding) => finding.code === 'pin'));
+  assert.match(check.stderr, /sha256 does not match/);
 });
 
 test('a private scope is refused unless the flag records it', async () => {

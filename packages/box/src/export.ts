@@ -37,20 +37,57 @@ export type BoxExportReport = {
   findings: BoxExportFinding[];
 };
 
-export async function exportBox(input: {
+type ExportOptions = {
   config: BoxConfig;
-  out: string | undefined;
   license: string | undefined;
   scopes: readonly string[];
   allowPrivate?: boolean;
   allowFindings?: boolean;
-}): Promise<BoxExportReport> {
+};
+
+/** Run the same pin and publish checks as export, without a destination. */
+export async function checkBoxExport(
+  input: ExportOptions
+): Promise<BoxExportReport & { checkOnly: true }> {
+  return { ...(await inspectExport(input)), checkOnly: true };
+}
+
+export async function exportBox(
+  input: ExportOptions & { out: string | undefined }
+): Promise<BoxExportReport> {
   if (!input.out?.trim()) {
     throw new BoxError(
       'BOX_EXPORT',
       'Missing --out directory. Pass --out <dir> to choose an export directory. Nothing was written.'
     );
   }
+  const out = path.resolve(input.out);
+  const copies: Array<{ image: BoxExportImage; bytes: Uint8Array }> = [];
+  const report = await inspectExport(input, (image, bytes) =>
+    copies.push({ image, bytes })
+  );
+  if (!report.ok) return report;
+
+  await mkdir(out, { recursive: true, mode: 0o700 });
+  for (const { image, bytes } of copies) {
+    const destination = path.join(out, `${image.scope}.v5`);
+    await writeFile(destination, bytes, { mode: 0o600 });
+    image.path = destination;
+  }
+  await writeFile(
+    path.join(out, 'export-report.json'),
+    `${JSON.stringify(report, null, 2)}\n`,
+    { mode: 0o600 }
+  );
+  return report;
+}
+
+// Only export needs to retain verified bytes until all scopes have passed.
+// Never reopen an image between checking it and copying it.
+async function inspectExport(
+  input: ExportOptions,
+  retain?: (image: BoxExportImage, bytes: Uint8Array) => void
+): Promise<BoxExportReport> {
   if (!input.license?.trim()) {
     throw new BoxError(
       'BOX_EXPORT',
@@ -59,12 +96,11 @@ export async function exportBox(input: {
   }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
-  const out = path.resolve(input.out);
   const findings: BoxExportFinding[] = [];
   const images: BoxExportImage[] = [];
   const overrides = new Set<string>();
   const confirmations: string[] = [];
-  const copies: Array<{ destination: string; bytes: Uint8Array }> = [];
+  let ok = true;
 
   for (const scope of selected) {
     const pin = readScopePin(pins, scope);
@@ -106,45 +142,26 @@ export async function exportBox(input: {
       if (!confirmations.includes(line)) confirmations.push(line);
     }
     findings.push(...report.findings);
-    const destination = path.join(out, `${scope}.v5`);
-    const accepted = pinMatches && report.ok;
-    images.push({
+    const image: BoxExportImage = {
       scope,
       sha256: report.sha256,
       stateRoot: report.stateRoot,
       bytes: report.bytes,
       chunks: report.chunks,
-      ...(accepted ? { path: destination } : {}),
-    });
-    if (accepted) copies.push({ destination, bytes });
+    };
+    images.push(image);
+    if (pinMatches && report.ok) retain?.(image, bytes);
+    else ok = false;
   }
 
-  const blocking = findings.some((finding) => {
-    if (finding.code === 'license' || finding.code === 'pin') return true;
-    if (finding.code === 'private-scope') return input.allowPrivate !== true;
-    return input.allowFindings !== true;
-  });
-  const ok = !blocking && copies.length === selected.length;
-  const report: BoxExportReport = {
+  return {
     ok,
     license: input.license.trim(),
     overrides: [...overrides],
     confirmations,
-    images: ok ? images : images.map(({ path: _omitted, ...image }) => image),
+    images,
     findings,
   };
-  if (!report.ok) return report;
-
-  await mkdir(out, { recursive: true, mode: 0o700 });
-  for (const copy of copies) {
-    await writeFile(copy.destination, copy.bytes, { mode: 0o600 });
-  }
-  await writeFile(
-    path.join(out, 'export-report.json'),
-    `${JSON.stringify(report, null, 2)}\n`,
-    { mode: 0o600 }
-  );
-  return report;
 }
 
 function selectScopes(
