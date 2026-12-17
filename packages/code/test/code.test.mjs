@@ -654,3 +654,81 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
     return true;
   });
 });
+
+test('loadCodeImage enforces pin.docs count and regular-file bounds, and build helpers validate root, sha256, and headingFor', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'calc.ts'),
+    'export function mul(a: number, b: number) { return a * b; }\n'
+  );
+  const pin = await code.buildCodeImage(dir);
+  const pinPath = path.join(dir, '.knolo', code.PIN_NAME);
+
+  // Forged pin.docs count must fail closed even when fileSha256 and packDigest match.
+  await writeFile(
+    pinPath,
+    JSON.stringify({ ...pin, docs: pin.docs + 5 }),
+    'utf8'
+  );
+  await assert.rejects(code.loadCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_PIN_MISMATCH');
+    return true;
+  });
+
+  // Oversized pin JSON must fail closed without unbounded memory reads.
+  await writeFile(pinPath, ' '.repeat(1024 * 1024 + 8), 'utf8');
+  await assert.rejects(code.loadCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_PIN_MISMATCH');
+    return true;
+  });
+
+  // Invalid workspace roots fail cleanly with CODE_QUERY instead of defaulting to cwd or throwing raw TypeError.
+  for (const badRoot of ['', '   ', 'bad\0root', null, 123]) {
+    await assert.rejects(code.buildCodeImage(badRoot), (error) => {
+      assert.equal(error.code, 'CODE_QUERY');
+      return true;
+    });
+    await assert.rejects(code.loadCodeImage(badRoot), (error) => {
+      assert.equal(error.code, 'CODE_QUERY');
+      return true;
+    });
+  }
+
+  // sha256 rejects detached Uint8Array, strings, and non-Uint8Array views.
+  const ab = new Uint8Array([1, 2, 3]).buffer;
+  const detached = new Uint8Array(ab);
+  structuredClone(ab, { transfer: [ab] });
+  for (const badBytes of [detached, 'hello', new Int32Array([1]), null]) {
+    assert.throws(
+      () => code.sha256(badBytes),
+      (error) => error.code === 'CODE_PACK_INVALID'
+    );
+  }
+
+  // headingFor rejects missing, inherited, bracket/newline-injected, or reversed line range chunks.
+  const validChunk = {
+    id: 'chunk/calc.ts#L1-L1/function/mul',
+    kind: 'function',
+    name: 'mul',
+    start: 1,
+    end: 1,
+  };
+  assert.equal(
+    code.headingFor(validChunk),
+    '[chunk/calc.ts#L1-L1/function/mul] function mul L1-L1'
+  );
+  for (const badChunk of [
+    {},
+    Object.create(validChunk),
+    { ...validChunk, id: 'bad]id' },
+    { ...validChunk, kind: 'bogus' },
+    { ...validChunk, start: 5, end: 2 },
+    { ...validChunk, start: 0, end: 1 },
+  ]) {
+    assert.throws(
+      () => code.headingFor(badChunk),
+      (error) => error.code === 'CODE_PACK_INVALID'
+    );
+  }
+});
