@@ -536,7 +536,8 @@ export function compressKnowledgeImageV5(
     throw new RangeError('Unsupported VQF compression profile.');
   }
   const original = asBytes(input);
-  const parsed = parseKnowledgeImage(original);
+  const expanded = new Map<number, Uint8Array>();
+  const parsed = parseKnowledgeImage(original, expanded);
   const compressObjects = options.objects !== false;
   const compressEvents = options.events !== false;
   const attachIndex = options.index === true;
@@ -570,7 +571,11 @@ export function compressKnowledgeImageV5(
         !attachIndex || segment.kind !== V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX
     )
     .map((segment) => {
-      const logicalPayload = readLogicalSegmentPayload(original, segment);
+      const logicalPayload = readLogicalSegmentPayload(
+        original,
+        segment,
+        expanded
+      );
       const shouldCompress =
         (segment.kind === OBJECT_SEGMENT && compressObjects) ||
         (segment.kind === EVENT_SEGMENT && compressEvents);
@@ -818,8 +823,11 @@ export async function migrateV4ToV5(
   return { image: created.bytes, receipt };
 }
 
+// Keep verified VQF payloads local to one parse. Compression can reuse them
+// while rewriting that same image, without exposing them in public headers.
 function parseKnowledgeImage(
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  expanded = new Map<number, Uint8Array>()
 ): Omit<KnowledgeImageV5, 'bytes'> {
   if (
     bytes.length <
@@ -853,7 +861,7 @@ function parseKnowledgeImage(
       throw new Error('V5 image exceeds the segment limit.');
     if (bytes.length - offset < KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE)
       throw new Error('Invalid V5 segment header bounds.');
-    const segment = readSegmentHeader(bytes, offset);
+    const segment = readSegmentHeader(bytes, offset, expanded);
     if (
       ![OBJECT_SEGMENT, EVENT_SEGMENT, COMMIT_SEGMENT].includes(segment.kind) &&
       segment.kind < OPTIONAL_SEGMENT_MIN
@@ -881,7 +889,11 @@ function parseKnowledgeImage(
   );
   if (!commitSegment || !objectSegment || !eventSegment)
     throw new Error('V5 image is missing a required segment.');
-  const commitPayload = readLogicalSegmentPayload(bytes, commitSegment);
+  const commitPayload = readLogicalSegmentPayload(
+    bytes,
+    commitSegment,
+    expanded
+  );
   const commit = decodeCommit(commitPayload);
   const commitDigest = digestDomain('commit', commitPayload);
   const state = digestDomain('state', digestBytes(commitDigest));
@@ -902,9 +914,11 @@ function parseKnowledgeImage(
   )
     throw new Error('V5 commit segment digest mismatch.');
   const objects = decodeObjects(
-    readLogicalSegmentPayload(bytes, objectSegment)
+    readLogicalSegmentPayload(bytes, objectSegment, expanded)
   );
-  const events = decodeEvents(readLogicalSegmentPayload(bytes, eventSegment));
+  const events = decodeEvents(
+    readLogicalSegmentPayload(bytes, eventSegment, expanded)
+  );
   if (
     digestDomain(
       'object-root',
@@ -1020,7 +1034,8 @@ function readSuperblock(
 
 function readSegmentHeader(
   bytes: Uint8Array,
-  offset: number
+  offset: number,
+  expanded: Map<number, Uint8Array>
 ): KnowledgeImageSegment {
   const raw = bytes.slice(
     offset,
@@ -1062,24 +1077,24 @@ function readSegmentHeader(
     const logicalPayload = decodeVqfEnvelope(payload, codecKind).logicalPayload;
     if (digest !== digestDomain('segment', logicalPayload))
       throw new Error(`V5 segment logical digest mismatch: ${kind}.`);
+    expanded.set(offset, logicalPayload);
   }
   return { kind, schema, flags, offset, length, payloadLength, digest };
 }
 
 function readLogicalSegmentPayload(
   bytes: Uint8Array,
-  segment: KnowledgeImageSegment
+  segment: KnowledgeImageSegment,
+  expanded: ReadonlyMap<number, Uint8Array>
 ): Uint8Array {
-  const payload = bytes.slice(
-    segment.offset + KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE,
-    segment.offset + segment.length
-  );
-  if (segment.flags === 0) return payload;
-  const codecKind =
-    segment.kind === OBJECT_SEGMENT
-      ? VQF_OBJECT_CODEC_KIND
-      : VQF_EVENT_CODEC_KIND;
-  return decodeVqfEnvelope(payload, codecKind).logicalPayload;
+  if (segment.flags === 0)
+    return bytes.slice(
+      segment.offset + KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE,
+      segment.offset + segment.length
+    );
+  const payload = expanded.get(segment.offset);
+  if (!payload) throw new Error('Missing verified VQF payload.');
+  return payload;
 }
 
 function decodeObjects(payload: Uint8Array): KnowledgeObjectV1[] {
