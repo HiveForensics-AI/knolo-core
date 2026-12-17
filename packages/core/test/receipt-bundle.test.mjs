@@ -272,6 +272,38 @@ function matches(
   return true;
 }
 
+test('bundle verification parses the input image once before replay', () => {
+  const image = imageWith('billing note');
+  for (const bundle of [queryBundle(image), evidenceBundle(image)]) {
+    let headerReads = 0;
+    // Count V5 magic reads on the original input only. Query replay may
+    // independently mount the owned copy created by the bundle verifier.
+    class TrackedBytes extends Uint8Array {
+      slice(start, end) {
+        if (this === input && start === 0 && end === 8) headerReads++;
+        return super.slice(start, end);
+      }
+    }
+    const input = new TrackedBytes(image.bytes);
+    const report = verifyKnoloReceiptBundleV1(bundle, input);
+    assert.equal(report.ok, true);
+    assert.equal(headerReads, 1, bundle.type);
+  }
+});
+
+test('a matching byte digest still requires a valid V5 image', () => {
+  const image = imageWith('billing note');
+  const truncated = image.bytes.slice(0, 8);
+  for (const source of [queryBundle(image), evidenceBundle(image)]) {
+    const bundle = redact(source);
+    bundle.pack.byteSha256 = bundle.receipt.byteSha256 = sha256(truncated);
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(bundle, truncated),
+      /truncated header/
+    );
+  }
+});
+
 test('a query bundle verifies on image bytes alone', () => {
   const image = imageWith('billing note');
   const bundle = queryBundle(image);
