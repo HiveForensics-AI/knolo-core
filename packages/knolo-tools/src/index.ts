@@ -23,7 +23,6 @@ import {
   type KnowledgePolicyV1,
   type KnowledgeQueryPlanV1,
   type KnowledgeQueryResultV1,
-  type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
 } from '@knolo/core';
 
@@ -432,24 +431,23 @@ export class KnoloOpenClawService {
         );
       }
       const started = Date.now();
-      let plan = textQueryPlan(query, limit);
+      const plan = textQueryPlan(query, limit);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
-      // Store partial on the plan so a later verify replays the same hits.
+      // One term cannot match partially. With multiple terms, 'partial'
+      // already matches any term and produces the plan we need for replay.
       if (
         plan.textQuery?.mode === 'all' &&
-        plan.textQuery.terms.length > 0 &&
+        plan.textQuery.terms.length > 1 &&
         queryResult.hits.length === 0
       ) {
-        const probe = queryKnowledgeImageV5(
-          mount.image,
-          textQueryPlan(query, limit, 'any')
-        );
-        if (probe.hits.length > 0) {
-          plan = textQueryPlan(query, limit, 'partial');
-          queryResult = queryKnowledgeImageV5(mount.image, plan);
-        }
+        const partial = queryKnowledgeImageV5(mount.image, {
+          ...plan,
+          textQuery: { ...plan.textQuery, mode: 'partial' },
+        });
+        // Keep the original 'all' plan and roots on a complete miss.
+        if (partial.hits.length > 0) queryResult = partial;
       }
-      const match = searchMatch(plan, queryResult.hits.length);
+      const match = searchMatch(queryResult.plan, queryResult.hits.length);
       const authorization = evaluateKnowledgeQueryPolicyV5(
         mount.image,
         queryResult,
@@ -1658,11 +1656,7 @@ function escapeEql(value: string): string {
   return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 }
 
-function textQueryPlan(
-  query: string,
-  limit: number,
-  mode?: KnowledgeTextQueryModeV1
-): KnowledgeQueryPlanV1 {
+function textQueryPlan(query: string, limit: number): KnowledgeQueryPlanV1 {
   const parsed = parseKnoloSearch(query);
   return {
     version: 1,
@@ -1672,7 +1666,7 @@ function textQueryPlan(
     search: null,
     limit,
     textQuery: {
-      mode: mode ?? parsed.mode,
+      mode: parsed.mode,
       terms: parsed.terms,
       rank: 'relevance',
     },
