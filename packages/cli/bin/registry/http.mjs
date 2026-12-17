@@ -3,6 +3,7 @@ import {
   RegistryNetworkError,
   registryErrorMessage,
 } from './errors.mjs';
+import { safeFetch } from './url-safety.mjs';
 
 function safeUrlString(url) {
   if (typeof url === 'string') return url;
@@ -99,21 +100,41 @@ function normalizeOptions(options) {
       Object.hasOwn(opts, 'headers') && opts.headers !== undefined
         ? opts.headers
         : {},
+    dnsLookup: Object.hasOwn(opts, 'dnsLookup') ? opts.dnsLookup : undefined,
+    connectDnsLookup: Object.hasOwn(opts, 'connectDnsLookup')
+      ? opts.connectDnsLookup
+      : undefined,
   };
 }
 
 export async function getJson(url, options = {}) {
-  const { fetchImpl, headers } = normalizeOptions(options);
-  return requestJson(url, { fetchImpl, headers, method: 'GET' });
+  const { fetchImpl, headers, dnsLookup, connectDnsLookup } =
+    normalizeOptions(options);
+  return requestJson(url, {
+    fetchImpl,
+    headers,
+    dnsLookup,
+    connectDnsLookup,
+    method: 'GET',
+  });
 }
 
 export async function postJson(url, body, options = {}) {
-  const { fetchImpl, headers } = normalizeOptions(options);
-  return requestJson(url, { fetchImpl, headers, method: 'POST', body });
+  const { fetchImpl, headers, dnsLookup, connectDnsLookup } =
+    normalizeOptions(options);
+  return requestJson(url, {
+    fetchImpl,
+    headers,
+    dnsLookup,
+    connectDnsLookup,
+    method: 'POST',
+    body,
+  });
 }
 
 export async function putBytes(url, bytes, options = {}) {
-  const { fetchImpl, headers } = normalizeOptions(options);
+  const { fetchImpl, headers, dnsLookup, connectDnsLookup } =
+    normalizeOptions(options);
   if (typeof fetchImpl !== 'function')
     throw new Error('This Node runtime does not provide fetch.');
 
@@ -125,13 +146,24 @@ export async function putBytes(url, bytes, options = {}) {
 
   let response;
   try {
-    response = await fetchImpl(url, {
-      method: 'PUT',
-      redirect: 'follow',
-      headers: mergedHeaders,
-      body: bytes,
-    });
+    response = await safeFetch(
+      url,
+      {
+        method: 'PUT',
+        headers: mergedHeaders,
+        body: bytes,
+      },
+      {
+        fetchImpl,
+        dnsLookup,
+        connectDnsLookup,
+        allowHttp: false,
+        allowPrivate: false,
+        allowLoopbackOrigin: false,
+      }
+    );
   } catch (error) {
+    if (error && typeof error.code === 'string' && error.code.startsWith('ERR_UNSAFE')) throw error;
     throw new RegistryNetworkError(
       `Could not upload artifact to ${formatUrlLabel(url)}.`,
       { url: urlText, cause: error }
@@ -189,6 +221,8 @@ async function requestJson(
     headers = {},
     method = 'GET',
     body: requestBody,
+    dnsLookup,
+    connectDnsLookup,
   } = {}
 ) {
   if (typeof fetchImpl !== 'function')
@@ -214,13 +248,24 @@ async function requestJson(
 
   let response;
   try {
-    response = await fetchImpl(url, {
-      method,
-      redirect: 'follow',
-      headers: mergedHeaders,
-      ...(serializedBody !== undefined ? { body: serializedBody } : {}),
-    });
+    response = await safeFetch(
+      url,
+      {
+        method,
+        headers: mergedHeaders,
+        ...(serializedBody !== undefined ? { body: serializedBody } : {}),
+      },
+      {
+        fetchImpl,
+        dnsLookup,
+        connectDnsLookup,
+        allowHttp: false,
+        allowPrivate: false,
+        allowLoopbackOrigin: true,
+      }
+    );
   } catch (error) {
+    if (error && typeof error.code === 'string' && error.code.startsWith('ERR_UNSAFE')) throw error;
     throw new RegistryNetworkError(
       `Could not reach registry at ${formatUrlLabel(url)}.`,
       { url: urlText, cause: error }

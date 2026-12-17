@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { safeFetch } from './url-safety.mjs';
 import { createWriteStream } from 'node:fs';
 import { chmod, copyFile, mkdir, readFile, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +12,8 @@ export async function downloadBlobToTemp(url, {
   tempDir,
   expectedSize = 0,
   fetchImpl = globalThis.fetch,
+  dnsLookup,
+  connectDnsLookup,
 } = {}) {
   const blobUrl = new URL(url);
   if (blobUrl.protocol !== 'https:') throw new Error('Blob URL must use HTTPS.');
@@ -18,10 +21,27 @@ export async function downloadBlobToTemp(url, {
   if (!Number.isSafeInteger(expectedSize) || expectedSize < 0) throw new Error('Manifest sizeBytes is invalid.');
   if (expectedSize > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds Hub’s 250 MB limit.');
 
+  // Hard block on credentials embedded in the blob URL.
+  if (blobUrl.username || blobUrl.password) {
+    throw new Error('Blob URL must not contain credentials.');
+  }
+
   let response;
   try {
-    response = await fetchImpl(blobUrl, { method: 'GET', redirect: 'follow' });
+    response = await safeFetch(
+      blobUrl,
+      { method: 'GET' },
+      {
+        fetchImpl,
+        dnsLookup,
+        connectDnsLookup,
+        allowHttp: false,
+        allowPrivate: false,
+        allowLoopbackOrigin: false,
+      },
+    );
   } catch (error) {
+    if (error && typeof error.code === 'string' && error.code.startsWith('ERR_UNSAFE')) throw error;
     throw new Error(`Could not download artifact from ${blobUrl.origin}.`, { cause: error });
   }
 
