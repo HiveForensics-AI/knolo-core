@@ -316,3 +316,97 @@ test('knolo kite rejects cross-subcommand flags, duplicate flags, and invalid UT
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('knolo kite rejects non-object JSON, own __proto__ keys, duplicate --json, and strips UTF-8 BOM', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kite-harden-'));
+  try {
+    const image = createKnowledgeImageV5({
+      actor: 'kite-cli',
+      sequence: 1,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: Buffer.from('The security policy forbids contractor access.\n'),
+          meta: { source: 'policy.md' },
+        },
+      ],
+    });
+    const imagePath = path.join(dir, 'policy.knolo');
+    writeFileSync(imagePath, Buffer.from(image.bytes));
+
+    const dupJson = run([
+      'kite',
+      'evaluate',
+      '--image',
+      imagePath,
+      '--contract',
+      path.join(example, 'contract.json'),
+      '--rules',
+      path.join(example, 'rules.json'),
+      '--json',
+      '--json',
+    ]);
+    assert.notEqual(dupJson.status, 0);
+    assert.match(dupJson.stderr, /Duplicate kite option "--json"/);
+
+    const arrayContract = path.join(dir, 'array-contract.json');
+    writeFileSync(arrayContract, '[]');
+    const badArr = run([
+      'kite',
+      'evaluate',
+      '--image',
+      imagePath,
+      '--contract',
+      arrayContract,
+      '--rules',
+      path.join(example, 'rules.json'),
+    ]);
+    assert.notEqual(badArr.status, 0);
+    assert.match(badArr.stderr, /must be a JSON object/);
+
+    const protoContract = path.join(dir, 'proto-contract.json');
+    writeFileSync(
+      protoContract,
+      '{"__proto__":{"tampered":true},"format":"knolo-kite-contract-1","question":"q","obligations":[]}'
+    );
+    const badProto = run([
+      'kite',
+      'evaluate',
+      '--image',
+      imagePath,
+      '--contract',
+      protoContract,
+      '--rules',
+      path.join(example, 'rules.json'),
+    ]);
+    assert.notEqual(badProto.status, 0);
+    assert.match(badProto.stderr, /must not contain an own __proto__ property/);
+
+    const bomContract = path.join(dir, 'bom-contract.json');
+    writeFileSync(
+      bomContract,
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        readFileSync(path.join(example, 'contract.json')),
+      ])
+    );
+    const bomOk = run([
+      'kite',
+      'evaluate',
+      '--image',
+      imagePath,
+      '--contract',
+      bomContract,
+      '--rules',
+      path.join(example, 'rules.json'),
+      '--completeness',
+      path.join(example, 'completeness.json'),
+      '--as-of',
+      '2026-11-10',
+      '--json',
+    ]);
+    assert.equal(bomOk.status, 0, bomOk.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

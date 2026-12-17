@@ -123,6 +123,32 @@ function optionsFrom(flags) {
 
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
+function hasOwnProtoKey(root) {
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        if (Object.prototype.hasOwnProperty.call(current, index)) {
+          stack.push(current[index]);
+        }
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+      return true;
+    }
+    for (const key of Object.keys(current)) {
+      stack.push(current[key]);
+    }
+  }
+  return false;
+}
+
 function readJson(file) {
   const bytes = readBounded(file, KAR_CLI_MAX_TEXT_BYTES);
   let text;
@@ -133,13 +159,25 @@ function readJson(file) {
       `KITE_CONTRACT_INVALID: ${path.basename(file)} is not valid UTF-8.`
     );
   }
+  let parsed;
   try {
-    return JSON.parse(text);
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(
       `KITE_CONTRACT_INVALID: ${path.basename(file)} is not JSON.`
     );
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(
+      `KITE_CONTRACT_INVALID: ${path.basename(file)} must be a JSON object.`
+    );
+  }
+  if (hasOwnProtoKey(parsed)) {
+    throw new Error(
+      `KITE_CONTRACT_INVALID: ${path.basename(file)} must not contain an own __proto__ property.`
+    );
+  }
+  return parsed;
 }
 
 function writeNew(file, body) {
@@ -243,6 +281,9 @@ function parseFlags(args) {
     const arg = args[index];
     if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--json') {
+      if (flags.seen.has('json')) {
+        throw new Error(`Duplicate kite option "--json".\n${USAGE}`);
+      }
       flags.json = true;
       flags.seen.set('json', '--json');
     } else if (VALUE_FLAGS.has(arg)) {
