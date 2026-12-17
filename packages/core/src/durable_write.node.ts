@@ -17,7 +17,8 @@ import { dirname } from 'node:path';
  */
 export function writeFileDurablySync(
   filePath: string,
-  bytes: Uint8Array
+  bytes: Uint8Array,
+  beforeCommit?: () => void
 ): void {
   const tempPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
   const dir = dirname(filePath);
@@ -25,6 +26,7 @@ export function writeFileDurablySync(
   try {
     writeFileSync(tempPath, bytes);
     flush(tempPath, 'r+');
+    beforeCommit?.();
     renameSync(tempPath, filePath);
     // Windows cannot flush a directory handle opened by Node. Elsewhere the
     // flush makes the rename durable, so its failure is still reported.

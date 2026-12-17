@@ -50,3 +50,10 @@ fail-closed replay, an Ed25519/WebCrypto signer/verifier, and an atomic Node
 keyring store. Authority envelopes can optionally carry this keyring root to
 bind a decision to the exact persisted rotation state. Other algorithms and
 external key custody remain host adapters.
+
+The Node keyring store accepts an optional writer lease, explicit expiry
+recovery and `renewLease(ttlMs?)`. A rotation whose asynchronous verification
+outlives its ownership cannot publish over a successor's state. Hosts must
+quiesce the former writer before recovery; the
+[coordination guide](../docs/V5_COORDINATION.md) describes the lifecycle and
+publication checks. Existing PID-lock opens and keyring bytes are unchanged.

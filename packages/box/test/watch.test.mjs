@@ -62,7 +62,12 @@ async function imageText(output, scope) {
 async function waitFor(predicate, label, timeoutMs = 8_000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    if (await predicate()) return;
+    try {
+      if (await predicate()) return;
+    } catch (error) {
+      // A scope image is absent between root removal and its next rebuild.
+      if (error?.code !== 'ENOENT') throw error;
+    }
     await delay(25);
   }
   assert.fail(`timed out waiting for ${label}`);

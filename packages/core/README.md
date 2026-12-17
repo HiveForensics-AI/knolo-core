@@ -111,8 +111,12 @@ tx.addObject({
 const next = tx.commit();
 ```
 
-Concurrent writers, stale-lock recovery, and model/tool execution remain
-intentionally deferred. Durable run journals, checkpointing, query indexes,
+Default PID locks require explicit host cleanup after a crashed writer. Image
+stores and the durable query index, query history, run, keyring and replay
+stores support opt-in leases with explicit expiry recovery. See
+[`V5_COORDINATION.md`](../../docs/V5_COORDINATION.md) for renewal, safe restart
+and filesystem requirements. Concurrent image writers and model/tool execution
+remain host-controlled. Durable run journals, checkpointing, query indexes,
 query history, synchronization, and conflict merging are bounded V5 foundation
 features. The byte-level contracts live under
 [`/spec`](../../spec/README.md).

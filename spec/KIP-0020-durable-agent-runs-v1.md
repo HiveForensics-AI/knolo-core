@@ -52,6 +52,12 @@ opening, writes through a temporary file with flush/rename semantics, and
 removes the lock on open failure. A failed update does not replace the current
 verified snapshot.
 
+The Node adapter also accepts an optional writer lease and exposes
+`renewLease(ttlMs?)`. A host can explicitly recover an expired lease after
+stopping the former writer and resume the verified committed journal. See the
+[coordination guide](../docs/V5_COORDINATION.md) for safe recovery and the
+publication boundary. The default remains an exclusive PID lock.
+
 ## Scope boundary
 
 This KIP makes run state durable and verifiable. The host remains responsible
