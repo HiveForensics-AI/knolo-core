@@ -83,13 +83,12 @@ export async function openKnoloMcp(configPath: string): Promise<{
         : []
     ),
   });
-  const rebuild = createRebuildRunner();
+  const rebuild = createRebuildRunner(
+    async () => (await loadKnoloMcpConfigFile(configPath)).autoRebuild
+  );
   const beforeRead = async (): Promise<void> => {
     try {
-      const current = await loadKnoloMcpConfigFile(configPath);
-      if (current.autoRebuild) {
-        await rebuild(current.autoRebuild);
-      }
+      await rebuild();
     } catch {
       // A hook that cannot be read leaves the loaded image in place.
     }
