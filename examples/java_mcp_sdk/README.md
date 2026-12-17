@@ -38,3 +38,9 @@ The integration page is [docs/integrations/java-mcp-sdk.md](../../docs/integrati
 ## License
 
 Apache-2.0
+
+The standalone smoke waits for both stdio clients to close before it removes
+the temporary audit config and stops Reactor's shared schedulers. When using
+the client in a long-lived host, leave scheduler shutdown to the application.
+To check cleanup, run the smoke without Maven's `-q` flag. It should exit
+without warnings about lingering threads.
