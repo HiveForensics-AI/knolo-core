@@ -4,12 +4,14 @@ import base64
 import hashlib
 import json
 import struct
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from knolo import (
     InvalidKnowledgeImageError,
+    KnowledgeObjectV5,
     mount_knowledge_image_v5,
     query_knowledge_image_v5,
     verify_knowledge_image_v5,
@@ -92,6 +94,36 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert result.hits[0].object_id == image.objects[0].id
     assert result.hits[0].kind == "metadata"
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
+
+
+def test_v5_eql_keeps_booleans_and_integers_apart(image_bytes: bytes):
+    # bool is a subclass of int in Python, but the query literals keep the two
+    # apart like @knolo/core does: true != 1 and false != 0, in WHERE and in
+    # JOIN.
+    metas = [
+        {"name": "a", "published": True, "count": 2},
+        {"name": "b", "published": False, "count": 1},
+        {"name": "c", "published": False, "count": 0},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "note", meta["name"].encode("utf-8"), meta)
+            for index, meta in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["name"] for obj in image.objects}
+
+    def run(expression: str) -> list[str]:
+        return [names[hit.object_id] for hit in query_knowledge_image_v5(image, expression).hits]
+
+    assert run("FROM note WHERE meta.published = true") == ["a"]
+    assert run("FROM note WHERE meta.published = 1") == []
+    assert run("FROM note WHERE meta.count = true") == []
+    assert run("FROM note WHERE meta.count = 1") == ["b"]
+    assert query_knowledge_image_v5(
+        image, "FROM note JOIN note ON meta.published = meta.count"
+    ).hits == ()
 
 
 @pytest.mark.parametrize("mutator", [lambda data: data[:-1], lambda data: data[:32] + bytes([data[32] ^ 1]) + data[33:]])
