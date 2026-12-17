@@ -1543,6 +1543,9 @@ pub fn parse_knowledge_query_v5(expression: &str) -> Result<KnowledgeQueryPlanV1
     if query_is_word(tokens.get(cursor), "LIMIT") {
         cursor += 1;
         let value = query_word(&tokens, &mut cursor, "LIMIT requires a positive integer")?;
+        if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(KnoloError::InvalidPack("invalid V5 EQL LIMIT".into()));
+        }
         limit = value.parse::<usize>().map_err(|_| KnoloError::InvalidPack("invalid V5 EQL LIMIT".into()))?;
         if !(1..=1000).contains(&limit) { return Err(KnoloError::InvalidPack("V5 EQL LIMIT must be between 1 and 1000".into())); }
     }
