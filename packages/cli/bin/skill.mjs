@@ -545,9 +545,7 @@ async function loadSkillDir(dirArg) {
 }
 
 function parseSkill(source) {
-  // A SKILL.md saved on Windows (or checked out with core.autocrlf) has CRLF
-  // line endings. The pin still covers the raw bytes; only parsing normalizes.
-  const text = source.replace(/\r\n/g, '\n');
+  const text = source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   if (!text.startsWith('---\n')) {
     throw new Error(
       'SKILL_FRONTMATTER: SKILL.md must start with a frontmatter block.'
