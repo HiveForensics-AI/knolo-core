@@ -115,11 +115,29 @@ export function checkKnowledgePublishV5(
   input: ArrayBufferLike | Uint8Array,
   options: KnowledgePublishCheckOptionsV5 = {}
 ): KnowledgePublishReportV5 {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new Error('Publish check options must be an object.');
+  }
+  const rawLicense = ownField(options, 'license');
+  if (rawLicense !== undefined && typeof rawLicense !== 'string') {
+    throw new Error('Publish check license option must be a string.');
+  }
+  const rawAllowPrivate = ownField(options, 'allowPrivate');
+  if (rawAllowPrivate !== undefined && typeof rawAllowPrivate !== 'boolean') {
+    throw new Error('Publish check allowPrivate option must be a boolean.');
+  }
+  const rawAllowFindings = ownField(options, 'allowFindings');
+  if (rawAllowFindings !== undefined && typeof rawAllowFindings !== 'boolean') {
+    throw new Error('Publish check allowFindings option must be a boolean.');
+  }
+  const allowPrivate = rawAllowPrivate === true;
+  const allowFindings = rawAllowFindings === true;
+
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const verified = verifyKnowledgeImageV5(bytes);
   const image = mountKnowledgeImageV5(bytes);
   const findings: KnowledgePublishFindingV5[] = [];
-  const license = options.license?.trim() ?? '';
+  const license = rawLicense?.trim() ?? '';
   if (!SPDX_LICENSE.test(license)) {
     findings.push({
       code: 'license',
@@ -223,18 +241,18 @@ export function checkKnowledgePublishV5(
   }
 
   const overrides: string[] = [];
-  if (options.allowPrivate) overrides.push('allow-private');
-  if (options.allowFindings) overrides.push('allow-findings');
+  if (allowPrivate) overrides.push('allow-private');
+  if (allowFindings) overrides.push('allow-findings');
   const confirmations: string[] = [];
-  if (options.allowPrivate && privateScopes.size > 0) {
+  if (allowPrivate && privateScopes.size > 0) {
     confirmations.push(
       `Private scopes included: ${[...privateScopes].sort().join(', ')}.`
     );
   }
   const blocking = findings.filter((finding) => {
     if (finding.code === 'license') return true;
-    if (finding.code === 'private-scope') return options.allowPrivate !== true;
-    return options.allowFindings !== true;
+    if (finding.code === 'private-scope') return !allowPrivate;
+    return !allowFindings;
   });
 
   return {
@@ -265,11 +283,20 @@ function pathFinding(
   };
 }
 
+function ownField<T extends object, K extends keyof T>(
+  value: T,
+  key: K
+): T[K] | undefined {
+  return Object.prototype.hasOwnProperty.call(value, key)
+    ? value[key]
+    : undefined;
+}
+
 function stringField(
   meta: Record<string, unknown>,
   key: string
 ): string | undefined {
-  const value = meta[key];
+  const value = ownField(meta, key);
   return typeof value === 'string' ? value : undefined;
 }
 
