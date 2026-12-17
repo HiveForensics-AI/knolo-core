@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 from google import genai
@@ -27,12 +28,12 @@ EXPECTED_TOOLS = [
 ]
 
 
-def blocked_config(config_path: Path) -> Path:
+def blocked_config(config_path: Path, work_dir: Path) -> Path:
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    blocker = config_path.parent / "not-a-directory"
+    blocker = work_dir / "not-a-directory"
     blocker.write_text("blocked", encoding="utf-8")
     config["auditDir"] = str(blocker / "audit")
-    blocked = config_path.parent / "knolo-mcp-blocked.json"
+    blocked = work_dir / "knolo-mcp-blocked.json"
     blocked.write_text(json.dumps(config), encoding="utf-8")
     return blocked
 
@@ -57,7 +58,7 @@ def tool_body(result: object, label: str) -> dict:
 
 
 async def assert_audit_unavailable(config_path: Path) -> None:
-    params = server.server_params(blocked_config(config_path))
+    params = server.server_params(config_path)
     async with stdio_client(params) as (read_stream, write_stream):
         async with ClientSession(read_stream, write_stream) as session:
             await session.initialize()
@@ -194,7 +195,8 @@ async def main() -> None:
 
             live_text = await run_live(session) if live_mode else None
 
-    await assert_audit_unavailable(config_path)
+    with tempfile.TemporaryDirectory(prefix="knolo-audit-") as tmp:
+        await assert_audit_unavailable(blocked_config(config_path, Path(tmp)))
 
     summary: dict[str, object] = {
         "tools": names,
