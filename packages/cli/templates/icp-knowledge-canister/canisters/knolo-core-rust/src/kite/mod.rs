@@ -177,6 +177,7 @@ fn derive_world(world: &World) -> KiteDerivation {
         Ok(value) => value,
         Err(_) => {
             return empty_bound(
+                world,
                 obligation_ids,
                 source_partitions,
                 negative_collections,
@@ -187,6 +188,7 @@ fn derive_world(world: &World) -> KiteDerivation {
     };
     if count > world.bounds.max_variants {
         return empty_bound(
+            world,
             obligation_ids,
             source_partitions,
             negative_collections,
@@ -231,6 +233,7 @@ fn derive_world(world: &World) -> KiteDerivation {
 }
 
 fn empty_bound(
+    world: &World,
     obligation_ids: Vec<String>,
     source_partitions: Vec<String>,
     negative_collections: Vec<String>,
@@ -240,10 +243,10 @@ fn empty_bound(
     KiteDerivation {
         verdict: "BOUND_EXCEEDED".into(),
         base_world: None,
-        question: String::new(),
-        as_of: None,
-        state_root: String::new(),
-        semantic_root: None,
+        question: world.question.clone(),
+        as_of: world.as_of.clone(),
+        state_root: world.state_root.clone(),
+        semantic_root: world.semantic_root.clone(),
         agrees: false,
         witness: None,
         worlds_checked: 0,
@@ -677,6 +680,19 @@ fn parse_certificate(value: &Json) -> Result<KiteDerivation, String> {
     if text(value, "format")? != "knolo-kite-certificate-1" {
         return Err("certificate format is not knolo-kite-certificate-1".into());
     }
+    // Match parseKiteCertificate: equality with a replay cannot establish
+    // identity if both the world and the claim supply the same empty string.
+    let required = |key: &str| {
+        let field = text(value, key)?;
+        if field.is_empty() {
+            return Err(format!("certificate.{key} must not be empty"));
+        }
+        Ok(field)
+    };
+    let nullable = |key: &str| match get(value, key)? {
+        Json::Null => Ok(None),
+        _ => required(key).map(Some),
+    };
     let verdict = text(value, "verdict")?;
     if verdict == "BOUND_EXCEEDED" {
         return Err("An unfinished search is not a certificate.".into());
@@ -684,16 +700,16 @@ fn parse_certificate(value: &Json) -> Result<KiteDerivation, String> {
     Ok(KiteDerivation {
         verdict,
         base_world: Some(text(value, "baseWorld")?),
-        question: text(value, "question")?,
-        as_of: optional_text_json(get(value, "asOf")?)?,
-        state_root: text(value, "stateRoot")?,
-        semantic_root: optional_text_json(get(value, "semanticRoot")?)?,
+        question: required("question")?,
+        as_of: nullable("asOf")?,
+        state_root: required("stateRoot")?,
+        semantic_root: nullable("semanticRoot")?,
         agrees: boolean(value, "agrees")?,
         witness: optional_string_array(get(value, "witness")?)?,
         worlds_checked: integer(value, "worldsChecked")?,
         variants_checked: integer(value, "variantsChecked")?,
         counterfactual_changes: integer(value, "counterfactualChanges")?,
-        invariance_root: Some(text(value, "invarianceRoot")?),
+        invariance_root: Some(required("invarianceRoot")?),
         negative_collections: string_array(get(value, "negativeCollections")?)?,
         obligation_ids: string_array(get(value, "obligationIds")?)?,
         source_partitions: string_array(get(value, "sourcePartitions")?)?,
@@ -773,6 +789,54 @@ fn optional_string_array(value: &Json) -> Result<Option<Vec<String>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture_world(id: &str) -> Json {
+        let fixtures = parse_json(include_str!("../../tests/fixtures/kite-v1/cases.json")).unwrap();
+        let cases = array(fixtures.get("cases").unwrap()).unwrap();
+        let case = cases.iter().find(|case| case.get("id").and_then(Json::as_str) == Some(id)).unwrap();
+        case.get("world").unwrap().clone()
+    }
+
+    #[test]
+    fn replay_rejects_empty_identity_even_with_a_recomputed_root() {
+        let original = fixture_world("warranted");
+        for key in ["question", "stateRoot", "asOf", "semanticRoot"] {
+            let mut world = original.clone();
+            if let Json::Object(fields) = &mut world {
+                fields.iter_mut().find(|(name, _)| name == key).unwrap().1 = Json::String(String::new());
+            }
+            // Recompute the root, so this cannot pass merely because the root went stale.
+            let derived = derive_world(&parse_world(&world).unwrap());
+            let certificate = certificate_json(&world, &derived);
+            let result = verify_kite_certificate(&crate::kar::json::stringify(&world), &certificate);
+            assert!(!result.ok, "accepted an empty {key}");
+            assert_eq!(result.code, "KITE_CERTIFICATE_MISMATCH");
+        }
+    }
+
+    #[test]
+    fn unfinished_replay_preserves_the_world_identity() {
+        let mut world = fixture_world("bound");
+        let semantic_root = format!("sha256-{}", "cd".repeat(32));
+        if let Json::Object(fields) = &mut world {
+            for (key, value) in fields {
+                match key.as_str() {
+                    "asOf" => *value = Json::String("2026-11-10".into()),
+                    "semanticRoot" => *value = Json::String(semantic_root.clone()),
+                    _ => {}
+                }
+            }
+        }
+        let result = derive_kite_world(&crate::kar::json::stringify(&world)).unwrap();
+        assert_eq!(result.verdict, "BOUND_EXCEEDED");
+        assert_eq!(result.question, text_of(&world, "question"));
+        assert_eq!(result.state_root, text_of(&world, "stateRoot"));
+        assert_eq!(result.as_of.as_deref(), Some("2026-11-10"));
+        assert_eq!(result.semantic_root, Some(semantic_root));
+        assert_eq!(result.worlds_checked, 0);
+        assert!(result.invariance_root.is_none());
+        assert!(result.base_world.is_none());
+    }
 
     #[test]
     fn typescript_fixtures_replay() {
