@@ -2,8 +2,9 @@
 
 `n8n-nodes-knolo` is an n8n community node for a pinned Knolo V5 Knowledge
 Image. `n8n-nodes-knolo@0.1.2` is on npm and includes status, KAR evaluate,
-KAR verify, and Cortex verify. `n8n-nodes-knolo@0.1.0` is search, get, and
-verify. Knolo does not call a model and does not read an API key.
+KAR verify, and Cortex verify; this tree adds KITE Evaluate and KITE Verify.
+`n8n-nodes-knolo@0.1.0` is search, get, and verify. Knolo does not call a
+model and does not read an API key.
 
 The node asks for Node.js 22.12 or newer. Synchronous `require()` of the
 `@knolo/tools` ES module is on by default from that release. n8n loads the
@@ -23,12 +24,12 @@ export N8N_CUSTOM_EXTENSIONS=/absolute/path/to/packages/n8n-nodes-knolo
 
 ## Operations
 
-Search, Get, Verify, Status, KAR Evaluate, KAR Verify, and Cortex Verify read
-one mounted image. The mount is configuration on the node: image path,
-SHA-256, state root, policy path, audit directory, mount id, principal, and
-agent id. The KAR graph path, KAR graph SHA-256, and source-tree fields are
-configuration too. n8n does not evaluate those fields as item expressions, so
-an item cannot change the caller or the pin.
+Search, Get, Verify, Status, KAR Evaluate, KAR Verify, Cortex Verify, KITE
+Evaluate, and KITE Verify read one mounted image. The mount is configuration
+on the node: image path, SHA-256, state root, policy path, audit directory,
+mount id, principal, and agent id. The KAR graph path, KAR graph SHA-256, and
+source-tree fields are configuration too. n8n does not evaluate those fields
+as item expressions, so an item cannot change the caller or the pin.
 
 Caller identity is the Agent ID parameter. An item field named `agentId` is
 ignored. Search and get arguments cannot set the caller.
@@ -66,8 +67,23 @@ The example is [kar-branch.json](../../examples/n8n/kar-branch.json).
 Cortex Verify checks a trace from the Trace parameter or the item fields
 `trace` or `answer`. `ok` true and `status` `verified` mean the trace matches
 the image. They do not mean the answer is true. A tampered trace returns
-`ok` false and still writes an `er_` receipt. This node does not add KITE
-operations.
+`ok` false and still writes an `er_` receipt.
+
+KITE Evaluate and KITE Verify enable the mount's KITE opt-in. Contract and
+rules are JSON object parameters, or item fields `contract` and `rules` when
+the parameter is empty. Optional JSON object parameters `completeness`,
+`changes`, `bounds`, and `graph` follow the same rule, as do the string
+parameters `question` and `asOf`. KITE Verify also takes a required
+`certificate` JSON object. Each call writes an `er_` evidence receipt and
+returns `receiptId`. KITE Evaluate returns `verdict`, `met`, `unmet`,
+`invarianceRoot`, and `certificate`; `BOUND_EXCEEDED` returns no
+certificate. KITE Verify returns `ok`, plus `verdict` and `invarianceRoot`
+on success, or `code` and `message` on failure. A KITE verdict describes
+that contract; it does not describe real-world truth. `SATISFIED` is a KAR
+word and is not a KITE verdict. A matching certificate is an integrity
+check; it does not mean the claim is true. KITE operations use
+`evaluateKite` and `verifyKite` from `@knolo/tools`. `@knolo/tools` `0.2.1`
+does not include them; this tree builds against `0.2.4`.
 
 `SATISFIED` is not a search result, and it does not mean a claim is proven.
 
