@@ -629,13 +629,11 @@ export class KnoloOpenClawService {
     const mounts = imageId
       ? [this.requireMount(imageId, caller)]
       : this.selectMounts(undefined, caller);
+    const { maxImageBytes, grokHome } = this.#config;
     const results: KnoloVerification[] = [];
     for (const mount of mounts) {
-      const checked = await loadMount(mount.config, this.#config.maxImageBytes);
-      const fresh = await sourceFreshness(
-        checked.config,
-        this.#config.grokHome
-      );
+      const checked = await loadMount(mount.config, maxImageBytes);
+      const fresh = await sourceFreshness(checked.config, grokHome);
       results.push({
         imageId: checked.config.id,
         byteSha256: checked.byteSha256,
