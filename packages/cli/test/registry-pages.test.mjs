@@ -516,3 +516,56 @@ test('RegistryError, RegistryNetworkError, and registryErrorMessage handle falsy
     'Registry resource not found.'
   );
 });
+
+test('RegistryError, RegistryNetworkError, and registryErrorMessage read own fields only, preserve structured body.error.message, and format safely', async () => {
+  const { RegistryNetworkError, registryErrorMessage } = await import(
+    '../bin/registry/errors.mjs'
+  );
+
+  // Structured { error: { code, message } } body preserves error.message.
+  assert.equal(
+    registryErrorMessage({
+      status: 400,
+      body: { error: { code: 'invalid_query', message: '  Bad query  ' } },
+      url: 'https://hub.example',
+    }),
+    'Bad query'
+  );
+
+  // Inherited fields on details/options or structured body.error must not leak.
+  assert.equal(
+    registryErrorMessage(Object.create({ status: 401, code: 'unauthenticated' })),
+    'Registry request failed.'
+  );
+  assert.equal(
+    registryErrorMessage({
+      status: 400,
+      body: { error: Object.create({ message: 'inherited message' }) },
+      url: 'https://hub.example',
+    }),
+    'Registry request failed with HTTP 400: https://hub.example'
+  );
+  const inheritedOpts = Object.create({
+    status: 500,
+    code: 'boom',
+    url: 'https://spoof.example',
+    body: { error: 'spoof' },
+    cause: 'spoof',
+  });
+  const regErr = new RegistryError('msg', inheritedOpts);
+  assert.equal(regErr.status, undefined);
+  assert.equal(regErr.code, undefined);
+  assert.equal(regErr.url, undefined);
+  assert.equal(regErr.body, undefined);
+  assert.equal(regErr.cause, undefined);
+
+  const netErr = new RegistryNetworkError('net', Object.create({ url: 'https://spoof.example', cause: 'x' }));
+  assert.equal(netErr.url, undefined);
+  assert.equal(netErr.cause, undefined);
+
+  // Unprintable status/url values must not crash string interpolation.
+  assert.equal(
+    registryErrorMessage({ status: Symbol('s'), url: Object.create(null) }),
+    'Registry request failed.'
+  );
+});
