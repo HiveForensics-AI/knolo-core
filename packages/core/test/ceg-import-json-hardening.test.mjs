@@ -37,3 +37,13 @@ test('importJsonGraph requires own properties for paths, rows, mappings, and den
   assert.equal(sparseRes.ok, false);
   assert.equal(hasDiag(sparseRes, 'CEG_IMPORT_FIELD', 'reqs'), true);
 });
+
+test('non-object rows are reported instead of silently dropped', () => {
+  const res = importJsonGraph(
+    { e: [{ s: 'a', t: 'r', o: 'b' }, 'not-an-object', 42] },
+    { format: FMT, relations: { path: 'e', from: 's', type: 't', to: 'o' } }
+  );
+  assert.equal(res.ok, false);
+  assert.equal(hasDiag(res, 'CEG_IMPORT_FIELD', 'e[1]'), true);
+  assert.equal(hasDiag(res, 'CEG_IMPORT_FIELD', 'e[2]'), true);
+});

@@ -158,7 +158,15 @@ function rowsAt(input: unknown, path: string, label: string, diagnostics: CegDia
     diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Mapping path "${path}" for ${label} is not an array.`));
     return null;
   }
-  return value.filter((item, index): item is Record<string, unknown> => Object.prototype.hasOwnProperty.call(value, index) && isRecord(item));
+  const rows: Record<string, unknown>[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, index) || !isRecord(value[index])) {
+      diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', `${path}[${index}]`, `Mapping path "${path}" for ${label} must contain objects.`));
+      continue;
+    }
+    rows.push(value[index] as Record<string, unknown>);
+  }
+  return rows;
 }
 
 function valueAt(input: unknown, path: string): unknown {
