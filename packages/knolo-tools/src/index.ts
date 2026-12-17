@@ -682,7 +682,9 @@ export class KnoloOpenClawService {
     if (!/^qr_[a-f0-9]{24}$/u.test(receiptId)) {
       throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
     }
-    const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
+    const { auditDir, maxImageBytes, maxExcerptBytes } = this.#config;
+    const mounts = this.#mounts;
+    const receiptPath = path.join(auditDir, `${receiptId}.json`);
     let receipt: KnoloQueryReceiptV1;
     try {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
@@ -707,17 +709,14 @@ export class KnoloOpenClawService {
         'Knolo receipt envelope is invalid.'
       );
     }
-    const configuredMount = this.#mounts.get(receipt.imageId);
+    const configuredMount = mounts.get(receipt.imageId);
     if (!configuredMount) {
       throw new KnoloPluginError(
         'IMAGE_UNAVAILABLE',
         'The receipt image is not mounted.'
       );
     }
-    const mount = await loadMount(
-      configuredMount.config,
-      this.#config.maxImageBytes
-    );
+    const mount = await loadMount(configuredMount.config, maxImageBytes);
     if (mount.image.stateRoot !== receipt.stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
@@ -829,12 +828,7 @@ export class KnoloOpenClawService {
           'Knolo receipt contains an invalid evidence range.'
         );
       }
-      readExcerpt(
-        object.bytes,
-        entry.start,
-        entry.end,
-        this.#config.maxExcerptBytes
-      );
+      readExcerpt(object.bytes, entry.start, entry.end, maxExcerptBytes);
     }
   }
 
