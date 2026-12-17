@@ -1,6 +1,6 @@
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { durableFilePath, writeFileDurablySync } from './durable_write.node.js';
 import {
   applyKnowledgeKeyRotationV5,
   applyKnowledgeKeyRotationV5Async,
@@ -22,6 +22,7 @@ export class DurableAuthorityKeyringStoreV5 {
   }
 
   static open(filePath: string, initial?: KnowledgeAuthorityKeyringV1): DurableAuthorityKeyringStoreV5 {
+    filePath = durableFilePath(filePath);
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
     let lockFd: number;

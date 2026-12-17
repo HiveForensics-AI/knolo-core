@@ -1,6 +1,6 @@
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { durableFilePath, writeFileDurablySync } from './durable_write.node.js';
 import { canonicalCbor, type CborValue } from './knowledge_image_v5.js';
 import {
   checkpointKnowledgeRunV1,
@@ -24,6 +24,7 @@ export class DurableKnowledgeRunStoreV5 {
   }
 
   static open(filePath: string, initial?: KnowledgeRunV1): DurableKnowledgeRunStoreV5 {
+    filePath = durableFilePath(filePath);
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
     let lockFd: number;

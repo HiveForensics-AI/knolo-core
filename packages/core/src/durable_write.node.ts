@@ -8,7 +8,15 @@ import {
   rmSync,
   writeSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
+
+/** Anchor a durable handle before deriving its lock or registering callbacks. */
+export function durableFilePath(filePath: string): string {
+  // Windows also has drive-relative paths. On POSIX, preserve the kernel's
+  // handling of ".." after a symlink instead of collapsing it lexically.
+  if (process.platform === 'win32') return resolve(filePath);
+  return isAbsolute(filePath) ? filePath : `${process.cwd()}/${filePath}`;
+}
 
 let tempCounter = 0;
 

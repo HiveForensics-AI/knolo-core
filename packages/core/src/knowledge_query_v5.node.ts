@@ -1,6 +1,6 @@
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { durableFilePath, writeFileDurablySync } from './durable_write.node.js';
 import { mountKnowledgeImageV5, type KnowledgeImageV5 } from './knowledge_image_v5.js';
 import {
   createKnowledgeQueryIndexV5,
@@ -24,6 +24,7 @@ export class DurableKnowledgeQueryIndexStoreV5 {
   private constructor(private readonly filePath: string, private current: KnowledgeQueryIndexV1) {}
 
   static open(filePath: string, imageInput: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, initial?: KnowledgeQueryIndexV1): DurableKnowledgeQueryIndexStoreV5 {
+    filePath = durableFilePath(filePath);
     const image = isImage(imageInput) ? imageInput : mountKnowledgeImageV5(imageInput);
     const lockPath = acquireLock(filePath);
     try {
@@ -70,6 +71,7 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
   private constructor(private readonly filePath: string, private current: KnowledgeQueryHistoryV1) {}
 
   static open(filePath: string, initial?: KnowledgeQueryHistoryV1): DurableKnowledgeQueryHistoryStoreV5 {
+    filePath = durableFilePath(filePath);
     const lockPath = acquireLock(filePath);
     try {
       const bytes = readFileSync(filePath);

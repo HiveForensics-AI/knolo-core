@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { durableFilePath, writeFileDurablySync } from './durable_write.node.js';
 import {
   KnowledgeImageStoreV5,
   KnowledgeTransactionV5,
@@ -49,6 +49,7 @@ export class DurableKnowledgeImageStoreV5 {
     initial?: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
     options: DurableKnowledgeImageStoreOptionsV5 = {}
   ): DurableKnowledgeImageStoreV5 {
+    filePath = durableFilePath(filePath);
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
     const lease = options.lease
