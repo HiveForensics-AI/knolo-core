@@ -75,6 +75,32 @@ test('an exact rule over its match cap fails the run instead of truncating', () 
   assert.equal(overCap.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'), true);
 });
 
+test('authority after the old hard-coded scan cap still counts toward ambiguity', () => {
+  const text = 'authority 10 '.repeat(20) + 'authority 20';
+  const image = imageFrom('ceg-producers', [{ source: 'doc.md', text }]);
+  const interpreted = interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'authority-cap',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [
+      { id: 'bind.v1', kind: 'phrase', pattern: 'authority', autoAccept: true, binding: { concept: 'record', requirements: [] } },
+      { id: 'auth.v1', kind: 'authority', authorityMetadata: 'authority', autoAccept: true },
+    ],
+    planTemplates: {},
+  });
+  assert.equal(interpreted.ok, true);
+  const ran = runRuleProducer({ pack: interpreted.pack, image: image.bytes });
+  assert.equal(ran.ok, true);
+  assert.equal(
+    ran.run.diagnostics.some((item) => item.code === 'CEG_PRODUCER_AMBIGUOUS_AUTHORITY'),
+    true
+  );
+  assert.equal(ran.run.fragment.bindings.every((binding) => binding.authority === undefined), true);
+});
+
 test('rule order, metadata key order, and cache hits stay byte-identical', () => {
   const loaded = domain('contracts');
   const image = imageFrom('ceg-producers', [

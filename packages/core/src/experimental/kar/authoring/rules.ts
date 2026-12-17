@@ -213,7 +213,7 @@ function matchRule(rule: DomainRule, evidence: EvidenceObject, limits: ProducerL
   const cap = rule.maxMatches ?? limits.maxMatchesPerRule;
   let hits: Hit[] = [];
   if (rule.kind === 'metadata') hits = matchMetadata(rule, evidence);
-  else if (rule.kind === 'authority') hits = matchAuthority(rule, evidence);
+  else if (rule.kind === 'authority') hits = matchAuthority(rule, evidence, cap, diagnostics);
   else if (!rule.pattern) hits = [];
   else if (rule.kind === 'clause') hits = matchClause(rule, evidence, cap, diagnostics);
   else if (rule.kind === 'heading' || rule.kind === 'section') hits = matchHeading(rule, evidence, cap, diagnostics);
@@ -234,14 +234,18 @@ function matchMetadata(rule: DomainRule, evidence: EvidenceObject): Hit[] {
   return [hitOf(rule, evidence, 0, 0, '')];
 }
 
-function matchAuthority(rule: DomainRule, evidence: EvidenceObject): Hit[] {
+function matchAuthority(rule: DomainRule, evidence: EvidenceObject, cap: number, diagnostics: CegDiagnostic[]): Hit[] {
   const hits: Hit[] = [];
   if (rule.authorityMetadata) {
     const raw = evidence.meta[rule.authorityMetadata];
     const parsed = parseAuthority(raw);
     if (parsed !== undefined) hits.push({ ...hitOf(rule, evidence, 0, 0, raw ?? ''), authority: parsed });
   }
-  const textHits = findExact(evidence.text, 'authority', 20);
+  // One past the cap, so an authority after the cap still counts toward ambiguity.
+  const textHits = findExact(evidence.text, 'authority', cap + 1);
+  if (textHits.length > cap) {
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
+  }
   for (const span of textHits) {
     const window = evidence.text.slice(span.end, span.end + 16);
     const match = /^[ \t]+([0-9]+)/.exec(window);
