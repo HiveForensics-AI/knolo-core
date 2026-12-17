@@ -4,13 +4,28 @@ import type { MountOptions, Pack } from './pack.runtime.js';
 export { hasSemantic } from './pack.runtime.js';
 export type { MountOptions, PackMeta, Pack } from './pack.runtime.js';
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export async function mountPack(opts: MountOptions): Promise<Pack> {
+  if (
+    !isPlainObject(opts) ||
+    !Object.prototype.hasOwnProperty.call(opts, 'src')
+  ) {
+    throw new TypeError('mountPack options must be a plain object with src.');
+  }
   const buf = await resolveToBuffer(opts.src);
   return mountPackFromBuffer(buf);
 }
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
+    if (!src.trim()) {
+      throw new Error('mountPack src path or URL must be a non-empty string.');
+    }
     const isFileURL = /^file:\//i.test(src);
     if (isFileURL || isLikelyLocalPath(src)) {
       const { readFile } = await import('node:fs/promises');
@@ -30,6 +45,18 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
     }
     return await res.arrayBuffer();
   }
+  if (
+    !(src instanceof Uint8Array) &&
+    !(src instanceof ArrayBuffer) &&
+    !(
+      typeof SharedArrayBuffer !== 'undefined' &&
+      src instanceof SharedArrayBuffer
+    )
+  ) {
+    throw new TypeError(
+      'mountPack src must be a string, Uint8Array, or ArrayBuffer.'
+    );
+  }
   return toArrayBuffer(src);
 }
 
@@ -41,7 +68,7 @@ function isLikelyLocalPath(value: string): boolean {
     value.startsWith('~')
   )
     return true;
-  if (/^[A-Za-z]:[\\/]/.test(value)) return true;
+  if (/^[A-Za-z]:(?!\/\/)/.test(value)) return true;
   if (/^[A-Za-z][A-Za-z\d+.-]*:/.test(value)) return false;
   return true;
 }
