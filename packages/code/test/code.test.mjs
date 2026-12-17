@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -411,6 +411,52 @@ test('jsx files are scanned', async () => {
   const structure = chunks.find((chunk) => chunk.kind === 'structure');
   assert.equal(structure.text.includes('jsx-body-marker'), false);
   assert.equal(structure.text.includes('function View'), true);
+});
+
+test('bracketed routes keep their literal paths through structure, query and expand', async (t) => {
+  const root = await mkdirTemp();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const route = 'app/[shop]/[[...slug]]/page.tsx';
+  const other = 'pages/[shop] archive/[id].tsx';
+  for (const file of [route, other]) {
+    await mkdir(path.dirname(path.join(root, file)), { recursive: true });
+    await writeFile(
+      path.join(root, file),
+      `export function Storefront() { return <div>orchard ${file}</div>; }`
+    );
+  }
+  const pin = await code.buildCodeImage(root);
+  assert.equal((await code.buildCodeImage(root)).fileSha256, pin.fileSha256);
+  for (const file of [route, other]) {
+    const structure = await code.codeImageStructure(file, root);
+    assert.equal(structure.ok, true);
+    assert.equal(structure.chunks[0].path, file);
+    assert.equal(structure.receipt.id, `structure/${file}`);
+    const query = await code.codeImageQuery({
+      root,
+      query: 'orchard',
+      path: file,
+      type: 'function',
+    });
+    assert.equal(query.ok, true);
+    assert.equal(query.receipt.verified, true);
+    assert.equal(query.chunks.length, 1);
+    const [hit] = query.chunks;
+    assert.equal(hit.path, file);
+    assert.equal(hit.id, `chunk/${file}#L1-L1/function/Storefront`);
+    const expanded = await code.codeImageExpand({ root, chunkId: hit.id });
+    assert.equal(expanded.ok, true);
+    assert.equal(expanded.receipt.id, hit.id);
+    assert.equal(expanded.chunks[0].text, hit.text);
+    assert.ok(hit.text.includes(file));
+  }
+});
+
+test('a route cannot contain the chunk line separator', async (t) => {
+  const root = await mkdirTemp();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(path.join(root, '[id]#copy.ts'), 'export const id = 1;');
+  await assert.rejects(code.buildCodeImage(root), { code: 'CODE_PATH_ESCAPE' });
 });
 
 test('expand returns one verified range', async () => {

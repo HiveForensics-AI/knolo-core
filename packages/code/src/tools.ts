@@ -367,8 +367,10 @@ function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
 function parseHeading(
   heading: string
 ): Omit<CodeToolChunk, 'text'> | undefined {
+  // The final "] " separates the id from the metadata. Route segments such
+  // as [id] and [[...slug]] are part of the literal path inside the id.
   const match =
-    /^\[(structure\/[^\]]+|chunk\/[^\]]+)\] (structure|class|method|function|export) ([A-Za-z0-9_$]+) L(\d+)-L(\d+)$/u.exec(
+    /^\[((?:structure|chunk)\/[^\r\n\0]+)\] (structure|class|method|function|export) ([A-Za-z0-9_$]+) L(\d+)-L(\d+)$/u.exec(
       heading
     );
   if (!match) return undefined;
@@ -416,8 +418,12 @@ function verifyBlockReceipt(
 
 function blockIdOf(pack: Pack, id: string): number {
   const headings = pack.headings ?? [];
+  const prefix = `[${id}] `;
   for (let index = 0; index < headings.length; index += 1) {
-    if ((headings[index] ?? '').startsWith(`[${id}] `)) return index;
+    const heading = headings[index] ?? '';
+    if (heading.startsWith(prefix) && parseHeading(heading)?.id === id) {
+      return index;
+    }
   }
   throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
 }
