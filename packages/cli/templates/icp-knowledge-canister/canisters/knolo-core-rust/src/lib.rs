@@ -95,6 +95,7 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
 
     let post_count = read_u32(bytes, &mut cursor)? as usize;
     let postings = read_u32_array(bytes, &mut cursor, post_count)?;
+    validate_postings(&postings)?;
 
     let blocks_len = read_u32(bytes, &mut cursor)? as usize;
     let blocks_json = read_slice(bytes, &mut cursor, blocks_len)?;
@@ -506,6 +507,35 @@ fn read_u32_array(bytes: &[u8], cursor: &mut usize, len: usize) -> Result<Vec<u3
         out.push(read_u32(bytes, cursor)?);
     }
     Ok(out)
+}
+
+/// Walk the postings stream (`termId, blockId+1, pos+1..., 0, ..., 0`) so a
+/// truncated stream fails at mount instead of silently yielding partial hits.
+fn validate_postings(postings: &[u32]) -> Result<(), KnoloError> {
+    let truncated = || KnoloError::InvalidPack("unexpected end of postings stream".into());
+    let mut i = 0usize;
+    while i < postings.len() {
+        let tid = postings[i];
+        i += 1;
+        if tid == 0 {
+            continue;
+        }
+        loop {
+            let encoded_bid = *postings.get(i).ok_or_else(truncated)?;
+            i += 1;
+            if encoded_bid == 0 {
+                break;
+            }
+            loop {
+                let position = *postings.get(i).ok_or_else(truncated)?;
+                i += 1;
+                if position == 0 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn read_slice<'a>(bytes: &'a [u8], cursor: &mut usize, len: usize) -> Result<&'a [u8], KnoloError> {
