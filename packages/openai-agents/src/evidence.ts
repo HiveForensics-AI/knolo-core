@@ -58,12 +58,18 @@ export function requireGraph(
 function bindsGraph(answer: unknown): boolean {
   if (!answer || typeof answer !== 'object' || Array.isArray(answer))
     return false;
-  const { karEvaluations, image } = answer as {
-    karEvaluations?: unknown;
-    image?: { knowledgeRoot?: unknown } | null;
-  };
+  const record = answer as Record<string, unknown>;
+  const karEvaluations = Object.hasOwn(record, 'karEvaluations')
+    ? record.karEvaluations
+    : undefined;
   if (Array.isArray(karEvaluations) && karEvaluations.length > 0) return true;
-  return typeof image?.knowledgeRoot === 'string';
+  const image = Object.hasOwn(record, 'image') ? record.image : undefined;
+  if (!image || typeof image !== 'object' || Array.isArray(image)) return false;
+  const imageRecord = image as Record<string, unknown>;
+  return (
+    Object.hasOwn(imageRecord, 'knowledgeRoot') &&
+    typeof imageRecord.knowledgeRoot === 'string'
+  );
 }
 
 function questionOf(answer: unknown, supplied: string | undefined): string {
@@ -71,10 +77,11 @@ function questionOf(answer: unknown, supplied: string | undefined): string {
   if (
     answer &&
     typeof answer === 'object' &&
-    'question' in answer &&
-    typeof answer.question === 'string'
+    !Array.isArray(answer) &&
+    Object.hasOwn(answer, 'question') &&
+    typeof (answer as Record<string, unknown>).question === 'string'
   ) {
-    return answer.question;
+    return (answer as Record<string, unknown>).question as string;
   }
   return '';
 }
@@ -117,6 +124,39 @@ export async function evaluateEvidence(input: {
   };
 }
 
+function readDossier(dossier: Record<string, unknown>) {
+  const manifest = Object.hasOwn(dossier, 'manifest')
+    ? dossier.manifest
+    : undefined;
+  const certificate = Object.hasOwn(dossier, 'certificate')
+    ? dossier.certificate
+    : undefined;
+  const evaluation = Object.hasOwn(dossier, 'evaluation')
+    ? dossier.evaluation
+    : undefined;
+  const evidenceMarkdown = Object.hasOwn(dossier, 'evidenceMarkdown')
+    ? dossier.evidenceMarkdown
+    : undefined;
+  if (
+    evidenceMarkdown !== undefined &&
+    evidenceMarkdown !== null &&
+    typeof evidenceMarkdown !== 'string'
+  ) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'evidenceMarkdown must be a string.'
+    );
+  }
+  return {
+    manifest,
+    certificate,
+    ...(evaluation === undefined || evaluation === null ? {} : { evaluation }),
+    ...(evidenceMarkdown === undefined || evidenceMarkdown === null
+      ? {}
+      : { evidenceMarkdown }),
+  };
+}
+
 export async function verifyEvidence(input: {
   service: KnoloOpenClawService;
   graphs: ReadonlyMap<string, PinnedKarGraph>;
@@ -129,7 +169,7 @@ export async function verifyEvidence(input: {
     manifest: unknown;
     certificate: unknown;
     evaluation?: unknown;
-    evidenceMarkdown?: string;
+    evidenceMarkdown?: string | null;
   };
 }) {
   assertPlanSize(input.plan);
@@ -139,23 +179,16 @@ export async function verifyEvidence(input: {
       'Provide exactly one of result or dossier.'
     );
   }
+  const dossier = input.dossier ? readDossier(input.dossier) : undefined;
   const mount = input.service.readAuthorizedMount(input.mountId, input.caller);
   const pinned = requireGraph(input.graphs, input.mountId);
-  const dossier = input.dossier;
   const verdict = dossier
     ? verifyKarDossier({
         image: mount.image,
         graph: pinned.graph,
         plan: input.plan,
         proposition: input.proposition,
-        manifest: dossier.manifest,
-        certificate: dossier.certificate,
-        ...(dossier.evaluation === undefined
-          ? {}
-          : { evaluation: dossier.evaluation }),
-        ...(dossier.evidenceMarkdown === undefined
-          ? {}
-          : { evidenceMarkdown: dossier.evidenceMarkdown }),
+        ...dossier,
       })
     : verifyKar({
         image: mount.image,
