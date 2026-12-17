@@ -581,3 +581,39 @@ test('object-literal methods and accessors inside class bodies are not indexed a
     .map((chunk) => chunk.name);
   assert.deepEqual(methods, ['createHandler']);
 });
+
+test('class expressions and their methods are indexed without object-literal methods', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'expr.ts'),
+    [
+      'export const Service = (class {',
+      '  config = { build() { return "obj-marker"; } };',
+      '  static { void { fake() { return "static-marker"; } }; }',
+      '  run() { return { handle() { return "service-run-marker"; } }; }',
+      '} as any);',
+      'export const Checked = class { check() { return 1; } } satisfies object;',
+      'const Local = class { compute() { return "local-marker"; } } as any;',
+      'const Alias = class Named { get ready() { return true; } };',
+      'class Outer { Inner = class { nested() { return 2; } }; }',
+      'const holder = { Held: class { hold() { return 3; } } };',
+      'export default (class { ping() { return "default-ping-marker"; } } as any);',
+      'void Local; void Alias; void Outer; void holder;',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const nonStructure = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.kind}:${chunk.name}`)
+    .sort();
+  assert.deepEqual(nonStructure, [
+    ...['class:Checked', 'class:Held', 'class:Inner', 'class:Local'],
+    ...['class:Named', 'class:Outer', 'class:Service', 'class:default'],
+    ...['method:check', 'method:compute', 'method:hold', 'method:nested'],
+    ...['method:ping', 'method:ready', 'method:run'],
+  ]);
+  const structure = chunks.find((chunk) => chunk.kind === 'structure');
+  assert.equal(structure.text.includes('service-run-marker'), false);
+  assert.equal(structure.text.includes('static-marker'), false);
+  assert.equal(structure.text.includes('default-ping-marker'), false);
+});
