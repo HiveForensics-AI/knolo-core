@@ -61,10 +61,10 @@ function stable(value) {
   return value;
 }
 
-function imageWith(text = 'billing note') {
+function imageWith(text = 'billing note', imagePolicy = policy) {
   return core.createKnowledgeImageV5({
     actor: 'receipt-test',
-    policy,
+    policy: imagePolicy,
     objects: [
       {
         kind: 'chunk',
@@ -75,13 +75,13 @@ function imageWith(text = 'billing note') {
   });
 }
 
-function queryReceipt(image) {
+function queryReceipt(image, imagePolicy = policy) {
   const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
   const queryResult = core.queryKnowledgeImageV5(image, expression);
   const authorization = core.evaluateKnowledgeQueryPolicyV5(
     image,
     queryResult,
-    policy,
+    imagePolicy,
     'box:reader',
     'query'
   );
@@ -1029,6 +1029,87 @@ test('batch export (--all) fails closed and writes nothing when any qualifying q
     assert.equal(result.stdout, '');
     assert.match(result.stderr, /Nothing was written/);
     await assert.rejects(access(path.join(cwd, 'should-not-exist')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('offline export checks the query policy before printing a redacted bundle', async () => {
+  const { cwd, home, exportArgs } = await outputFixture();
+  try {
+    const lines = [];
+    const options = {
+      core,
+      cwd,
+      homeDir: home,
+      print: (line) => lines.push(line),
+    };
+    const policyPath = path.join(cwd, 'policy.json');
+    await writeFile(
+      policyPath,
+      JSON.stringify({ ...policy, default: 'allow' })
+    );
+    await assert.rejects(
+      runReceiptCli([...exportArgs, '--redact'], options),
+      /policy root.*Nothing was written/
+    );
+    assert.deepEqual(lines, []);
+
+    await writeFile(
+      policyPath,
+      JSON.stringify({ ...policy, rules: [...policy.rules].reverse() })
+    );
+    await runReceiptCli([...exportArgs, '--redact'], options);
+    const bundle = JSON.parse(lines[0]);
+    assert.equal(bundle.receipt.caller, undefined);
+    const bytes = await readFile(path.join(cwd, 'skills.v5'));
+    assert.equal(core.verifyKnoloReceiptBundleV1(bundle, bytes).ok, true);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('offline batch export writes nothing when the second query uses another policy', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const first = queryReceiptWithId(
+      imageWith(),
+      'qr_000000000000000000000001'
+    );
+    const nextPolicy = { ...policy, default: 'allow' };
+    const next = imageWith('billing update', nextPolicy);
+    const second = queryReceipt(next, nextPolicy);
+    await mkdir(path.join(cwd, 'audit'));
+    for (const receipt of [first, second]) {
+      await writeFile(
+        path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+        JSON.stringify(receipt)
+      );
+    }
+    await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+    const lines = [];
+    const options = {
+      core,
+      cwd,
+      homeDir: home,
+      print: (line) => lines.push(line),
+    };
+    const flags = ['--audit-dir', 'audit', '--policy', 'policy.json'];
+    await assert.rejects(
+      runReceiptCli(['export', '--all', ...flags, '--out', 'batch'], options),
+      new RegExp(`${second.receiptId}.*policy root.*Nothing was written`)
+    );
+    assert.deepEqual(lines, []);
+    await assert.rejects(access(path.join(cwd, 'batch')), { code: 'ENOENT' });
+
+    await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(nextPolicy));
+    const bundle = await runReceiptCli(
+      ['export', second.receiptId, ...flags],
+      options
+    );
+    assert.equal(core.verifyKnoloReceiptBundleV1(bundle, next.bytes).ok, true);
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
