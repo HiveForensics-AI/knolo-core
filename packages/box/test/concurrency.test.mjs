@@ -644,6 +644,55 @@ test('interleaved staging cannot publish one corpus with another corpus pin', as
   assert.equal(bResult.error, undefined);
 });
 
+test('concurrent exports keep both public images consistent with the final report', async (t) => {
+  const { home, config, note } = await fixture(t);
+  const skills = path.join(home, 'skills');
+  await mkdir(path.join(skills, 'tram'), { recursive: true });
+  config.scopes.skills.roots = [skills];
+  const out = path.join(home, 'share');
+  const pack = async (name) => {
+    await writeFile(
+      path.join(skills, 'tram', 'SKILL.md'),
+      `${name} tram schedule.`
+    );
+    await writeFile(note, `${name} bus schedule.`);
+    const source = { ...config, output: path.join(home, name) };
+    await buildBox(source);
+    return { operation: 'export', config: source, out };
+  };
+  const north = await pack('North');
+  const south = await pack('South');
+
+  // Hold the first writer between the two images until the other finishes or contends.
+  const a = start(t, { ...north, pauseStage: 'files.v5' });
+  await a.until(['paused']);
+  const b = start(t, south);
+  await b.until(['contended', 'result']);
+  a.child.send('release');
+  const [first, second] = await Promise.all([a.result(), b.result()]);
+  assert.equal(first.error, undefined);
+  assert.equal(second.error, undefined);
+  assert.equal(first.result.ok, true);
+  assert.equal(second.result.ok, true);
+  const report = JSON.parse(
+    await readFile(path.join(out, 'export-report.json'), 'utf8')
+  );
+  assert.deepEqual(
+    report.images.map((image) => image.scope),
+    ['skills', 'files']
+  );
+  for (const image of report.images) {
+    const bytes = await readFile(path.join(out, `${image.scope}.v5`));
+    assert.equal(
+      createHash('sha256').update(bytes).digest('hex'),
+      image.sha256
+    );
+    assert.equal(mountKnowledgeImageV5(bytes).stateRoot, image.stateRoot);
+  }
+  assert.deepEqual(report, second.result);
+  assert.equal((await readdir(out)).includes('.build.lock'), false);
+});
+
 test('CLI builds and ensure-fresh processes share writer exclusion', async (t) => {
   const { config, note, home } = await fixture(t);
   const configPath = path.join(home, 'box.json');
