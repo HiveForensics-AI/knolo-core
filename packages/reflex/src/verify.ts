@@ -34,6 +34,9 @@ export function verifyReflexImageV1(
   input: ArrayBufferLike | Uint8Array,
   limits: ReflexVerificationLimits = {}
 ): ReflexVerificationResult {
+  if (!isValidBinaryImageInput(input)) {
+    throw new Error('Reflex image input must be a Uint8Array or ArrayBuffer.');
+  }
   if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
     throw new Error('Invalid Reflex verification limits.');
   }
@@ -72,16 +75,17 @@ export function verifyReflexImageV1(
   }
   const objectIds = new Set(image.objects.map((object) => object.id));
   const manifests = image.objects.filter(
-    (object) => object.meta.reflex_role === 'manifest'
+    (object) => ownMeta(object, 'reflex_role') === 'manifest'
   );
   if (manifests.length !== 1)
     throw new Error('Reflex image must contain exactly one manifest.');
   const manifestObject = manifests[0];
   if (manifestObject.kind !== 'metadata')
     throw new Error('Reflex manifest object has an invalid kind.');
+  const manifestSchema = ownMeta(manifestObject, 'reflex_schema');
   if (
-    manifestObject.meta.reflex_schema !== undefined &&
-    manifestObject.meta.reflex_schema !== REFLEX_SCHEMA_VERSIONS.manifest
+    manifestSchema !== undefined &&
+    manifestSchema !== REFLEX_SCHEMA_VERSIONS.manifest
   ) {
     throw new Error('Reflex manifest schema metadata mismatch.');
   }
@@ -114,6 +118,62 @@ export function verifyReflexImageV1(
   };
 }
 
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function isValidBinaryImageInput(
+  value: unknown
+): value is ArrayBufferLike | Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) === 'Uint8Array') return true;
+    } catch {
+      // Not a TypedArray.
+    }
+  } else if (value instanceof Uint8Array) {
+    return true;
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // Not an ArrayBuffer.
+    }
+  } else if (value instanceof ArrayBuffer) {
+    return true;
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // Not a SharedArrayBuffer.
+    }
+  }
+  return false;
+}
+
+function ownMeta(object: KnowledgeObjectV1, key: string): unknown {
+  const meta = object.meta as Record<string, unknown> | null | undefined;
+  if (!meta || typeof meta !== 'object') return undefined;
+  return Object.prototype.hasOwnProperty.call(meta, key)
+    ? meta[key]
+    : undefined;
+}
+
 function ownLimit(record: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(record, key)
     ? record[key]
@@ -142,24 +202,36 @@ function validateObjectRoles(
   const byId = new Map(objects.map((object) => [object.id, object]));
   for (const id of manifest.atomIds) {
     const object = byId.get(id);
-    if (object?.kind !== 'metadata' || object.meta.reflex_role !== 'atom')
+    if (
+      object?.kind !== 'metadata' ||
+      ownMeta(object, 'reflex_role') !== 'atom'
+    )
       throw new Error('Reflex atom reference has an invalid object role.');
   }
   for (const id of manifest.bundleIds) {
     const object = byId.get(id);
-    if (object?.kind !== 'metadata' || object.meta.reflex_role !== 'bundle')
+    if (
+      object?.kind !== 'metadata' ||
+      ownMeta(object, 'reflex_role') !== 'bundle'
+    )
       throw new Error('Reflex bundle reference has an invalid object role.');
   }
   for (const id of manifest.projectionIds) {
     const object = byId.get(id);
-    if (object?.kind !== 'chunk' || object.meta.reflex_role !== 'projection')
+    if (
+      object?.kind !== 'chunk' ||
+      ownMeta(object, 'reflex_role') !== 'projection'
+    )
       throw new Error(
         'Reflex projection reference has an invalid object role.'
       );
   }
   for (const id of manifest.sourceIds) {
     const object = byId.get(id);
-    if (object?.kind !== 'source' || object.meta.reflex_role !== 'evidence')
+    if (
+      object?.kind !== 'source' ||
+      ownMeta(object, 'reflex_role') !== 'evidence'
+    )
       throw new Error('Reflex source reference has an invalid object role.');
   }
 }
@@ -173,7 +245,7 @@ function validateDeclaredReflexObjects(
   const projectionIds = new Set(manifest.projectionIds);
   const sourceIds = new Set(manifest.sourceIds);
   for (const object of objects) {
-    const role = object.meta.reflex_role;
+    const role = ownMeta(object, 'reflex_role');
     if (role === 'atom' && !atomIds.has(object.id)) {
       throw new Error('Reflex image contains an undeclared atom object.');
     }
