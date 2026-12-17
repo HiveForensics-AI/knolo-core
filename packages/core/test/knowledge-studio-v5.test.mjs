@@ -77,17 +77,27 @@ test('V5 Studio management verification rejects tampering and stale inputs', () 
   );
 });
 
-test('V5 Studio management ignores inherited optional inputs and rejects malformed/extra-field snapshots', () => {
+test('V5 Studio management rejects non-plain inputs and malformed/extra-field snapshots', () => {
   const input = fixture();
   const queryIndex = createKnowledgeQueryIndexV5(input.image);
 
-  // Prototype-inherited optional input fields must not falsely flip capability booleans.
+  // Non-plain prototype inputs carrying inherited optional fields must fail closed.
   const inheritedInput = Object.assign(Object.create({ queryIndex }), {
     image: input.image,
   });
-  const inspected = inspectKnowledgeStudioManagementV5(inheritedInput);
+  assert.throws(
+    () => inspectKnowledgeStudioManagementV5(inheritedInput),
+    /malformed v5 runtime diagnostics input/i
+  );
+
+  // Null-prototype and explicit-undefined plain inputs succeed without falsely enabling panels.
+  const nullProtoInput = Object.assign(Object.create(null), {
+    image: input.image,
+    queryIndex: undefined,
+  });
+  const inspected = inspectKnowledgeStudioManagementV5(nullProtoInput);
   assert.equal(inspected.capabilities.inspectQueryIndex, false);
-  verifyKnowledgeStudioManagementV5(inheritedInput, inspected);
+  verifyKnowledgeStudioManagementV5(nullProtoInput, inspected);
 
   // Prototype-inherited snapshot fields, extra keys, invalid managementRoot, and non-CBOR nested values fail closed cleanly.
   const inheritedSnapshot = Object.create(inspected);
