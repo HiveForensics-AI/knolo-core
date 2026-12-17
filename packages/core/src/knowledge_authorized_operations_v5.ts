@@ -64,14 +64,9 @@ export function executeKnowledgeAuthorizedOperationV5<T>(
     authorize.call(boundary, buildRequestPayload(snapshot)) === true;
   const auditEvent = buildRequestPayload(snapshot);
   defineOwnDataProperty(auditEvent, 'allowed', allowed);
-  audit.call(
-    boundary,
-    auditEvent as KnowledgeAuthorizedOperationAuditEventV1
-  );
+  audit.call(boundary, auditEvent as KnowledgeAuthorizedOperationAuditEventV1);
   if (!allowed) {
-    throw new Error(
-      `V5 ${snapshot.operation} operation authorization denied.`
-    );
+    throw new Error(`V5 ${snapshot.operation} operation authorization denied.`);
   }
   return mutation();
 }
@@ -110,7 +105,7 @@ function snapshotRequest(request: unknown): RequestSnapshot {
     defineOwnDataProperty(snapshot, key, request[key]);
   }
   const actor = hasOwn(snapshot, 'actor') ? snapshot.actor : undefined;
-  if (!actor || typeof actor !== 'string') {
+  if (typeof actor !== 'string' || !actor.trim()) {
     throw new Error('V5 authorized operation actor is required.');
   }
   const operation = hasOwn(snapshot, 'operation')
@@ -121,6 +116,22 @@ function snapshotRequest(request: unknown): RequestSnapshot {
     !VALID_OPERATIONS.has(operation as KnowledgeAuthorizedOperationV1)
   ) {
     throw new Error('V5 authorized operation kind is invalid.');
+  }
+  const stateRoot = hasOwn(snapshot, 'stateRoot')
+    ? snapshot.stateRoot
+    : undefined;
+  if (
+    stateRoot !== undefined &&
+    (typeof stateRoot !== 'string' || !stateRoot.trim())
+  ) {
+    throw new Error('V5 authorized operation stateRoot must be a string.');
+  }
+  const planRoot = hasOwn(snapshot, 'planRoot') ? snapshot.planRoot : undefined;
+  if (
+    planRoot !== undefined &&
+    (typeof planRoot !== 'string' || !planRoot.trim())
+  ) {
+    throw new Error('V5 authorized operation planRoot must be a string.');
   }
   const rawDetails = hasOwn(snapshot, 'details') ? snapshot.details : undefined;
   const details =
