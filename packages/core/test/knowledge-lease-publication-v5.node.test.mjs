@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import {
+  copyFileSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -275,4 +278,174 @@ test('acquire rejects lease tokens containing path separators or NUL bytes befor
   } finally {
     rmSync(parent, { recursive: true, force: true });
   }
+});
+
+test('hard-link recovery preserves unrelated names and a separately linked copy', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    const stale = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ttlMs: 1,
+      now: () => 0,
+      token: 'with.dots',
+      publication: 'hardlink',
+    });
+    held.push(stale);
+    const alias = `${leasePath}.123.other.record`;
+    const copy = `${leasePath}.${process.pid + 1}.with.dots.record`;
+    linkSync(leasePath, alias);
+    copyFileSync(leasePath, copy);
+    linkSync(copy, join(directory, 'other.lock'));
+
+    assert.equal(recoverStaleWriterLeaseV5(leasePath, 1), true);
+    assert.equal(existsSync(leasePath), false);
+    for (const path of [alias, copy]) {
+      assert.deepEqual(
+        JSON.parse(readFileSync(path, 'utf8')),
+        stale.snapshot()
+      );
+    }
+    assert.deepEqual(
+      records(directory).sort(),
+      [
+        `knowledge.v5.lock.123.other.record`,
+        `knowledge.v5.lock.${process.pid + 1}.with.dots.record`,
+      ].sort()
+    );
+  });
+});
+
+test('hard-link recovery refuses to remove a same-token successor acquired during clock evaluation', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    const stale = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'same-owner',
+      token: 'same-token',
+      ttlMs: 10,
+      now: () => 0,
+      publication: 'hardlink',
+    });
+    held.push(stale);
+
+    let successor;
+    assert.throws(
+      () =>
+        recoverStaleWriterLeaseV5(leasePath, () => {
+          stale.release();
+          successor = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+            ownerId: 'same-owner',
+            token: 'same-token',
+            ttlMs: 10,
+            now: () => 0,
+            publication: 'hardlink',
+          });
+          held.push(successor);
+          return 20;
+        }),
+      /changed during stale recovery/
+    );
+
+    assert.equal(existsSync(leasePath), true);
+    assert.deepEqual(
+      JSON.parse(readFileSync(leasePath, 'utf8')),
+      successor.snapshot()
+    );
+    assert.equal(records(directory).length, 1);
+    successor.release();
+    assert.equal(existsSync(leasePath), false);
+    assert.deepEqual(records(directory), []);
+  });
+});
+
+test('hard-link recovery rejects ambiguous matching candidates and concurrent rename replacement', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    const stale = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'owner-a',
+      token: 'dup-token',
+      ttlMs: 5,
+      now: () => 0,
+      publication: 'hardlink',
+    });
+    held.push(stale);
+
+    const extraMatchingLink = `${leasePath}.${process.pid + 99}.dup-token.record`;
+    linkSync(leasePath, extraMatchingLink);
+    assert.throws(
+      () => recoverStaleWriterLeaseV5(leasePath, 10),
+      /changed during stale recovery/
+    );
+    assert.equal(existsSync(leasePath), true);
+    rmSync(extraMatchingLink, { force: true });
+
+    const staged = join(directory, 'staged-replacement.lock');
+    const replacement = DurableKnowledgeWriterLeaseV5.acquire(staged, {
+      ownerId: 'owner-a',
+      token: 'dup-token',
+      ttlMs: 5,
+      now: () => 0,
+      publication: 'hardlink',
+    });
+    held.push(replacement);
+
+    const movedAside = join(directory, 'moved-aside.lock');
+    assert.throws(
+      () =>
+        recoverStaleWriterLeaseV5(leasePath, () => {
+          renameSync(leasePath, movedAside);
+          renameSync(staged, leasePath);
+          return 10;
+        }),
+      /changed during stale recovery/
+    );
+    assert.equal(existsSync(leasePath), true);
+    assert.deepEqual(
+      JSON.parse(readFileSync(leasePath, 'utf8')),
+      replacement.snapshot()
+    );
+    rmSync(movedAside, { force: true });
+  });
+});
+
+test('assertActive, renew, and release detect ownership loss against an identical hard-link replacement', () => {
+  const { directory, leasePath } = workspace();
+  const held = [];
+  withCleanup(directory, held, () => {
+    let now = 0;
+    const stale = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'shared',
+      token: 'identical',
+      ttlMs: 100,
+      now: () => now,
+      publication: 'hardlink',
+    });
+    held.push(stale);
+
+    const backupLease = join(directory, 'old-lease-removed');
+    const oldRecord = join(directory, records(directory)[0]);
+    const backupRecord = join(directory, 'old-record-removed');
+    renameSync(leasePath, backupLease);
+    renameSync(oldRecord, backupRecord);
+    const successor = DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+      ownerId: 'shared',
+      token: 'identical',
+      ttlMs: 100,
+      now: () => now,
+      publication: 'hardlink',
+    });
+    held.push(successor);
+
+    assert.throws(() => stale.assertActive(), /ownership was lost/);
+    assert.throws(() => stale.renew(), /ownership was lost/);
+    assert.throws(() => stale.release(), /ownership was lost/);
+    assert.equal(existsSync(leasePath), true);
+    successor.assertActive();
+    successor.release();
+    rmSync(backupLease, { force: true });
+    rmSync(backupRecord, { force: true });
+    assert.equal(existsSync(leasePath), false);
+    assert.deepEqual(records(directory), []);
+  });
 });
