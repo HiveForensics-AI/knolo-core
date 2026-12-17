@@ -7,10 +7,26 @@ type ClaimNodeOp = Extract<ClaimOp, { op: 'upsert_node' }>;
 type ClaimEdgeOp = Extract<ClaimOp, { op: 'add_edge' }>;
 
 export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
+  if (!memory || typeof memory !== 'object' || Array.isArray(memory)) {
+    throw new Error('Memory engram must be an object.');
+  }
+  const memoryLabel = memoryNodeLabel(memory.id);
+  if (!memoryLabel) {
+    throw new Error('Memory id must be a non-empty string.');
+  }
+  if (!Number.isFinite(memory.ts)) {
+    throw new Error('Memory timestamp must be a finite number.');
+  }
+  if (typeof memory.actor !== 'string') {
+    throw new Error('Memory actor must be a string.');
+  }
+  if (!Array.isArray(memory.links)) {
+    throw new Error('Memory links must be an array.');
+  }
+
   const nodeOps = new Map<string, ClaimNodeOp>();
   const edgeOps = new Map<string, ClaimEdgeOp>();
 
-  const memoryLabel = memoryNodeLabel(memory.id);
   upsertNode(nodeOps, memoryLabel, memory.ts, memory.actor);
 
   for (const label of validateMemoryLabels(memory.labels)) {
@@ -25,6 +41,7 @@ export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
     if (!relation) continue;
 
     const targetLabel = memoryNodeLabel(link.to);
+    if (!targetLabel) continue;
     upsertNode(nodeOps, targetLabel, link.ts, link.actor);
     upsertEdge(edgeOps, memoryLabel, relation, targetLabel, link.ts, link.actor);
   }
@@ -33,7 +50,10 @@ export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
 }
 
 function memoryNodeLabel(id: string): string {
-  return normalizeClaimLabel(`memory ${id}`);
+  if (typeof id !== 'string') return '';
+  const normalizedId = normalizeClaimLabel(id);
+  if (!normalizedId) return '';
+  return normalizeClaimLabel(`memory ${normalizedId}`);
 }
 
 function upsertNode(
@@ -80,7 +100,24 @@ function upsertEdge(
 }
 
 function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
-  return [...memoryLinks].sort((a, b) =>
+  const copy = [...memoryLinks];
+  for (const link of copy) {
+    if (!link || typeof link !== 'object' || Array.isArray(link)) {
+      throw new Error('Memory link must be an object.');
+    }
+    if (!Number.isFinite(link.ts)) {
+      throw new Error('Memory link timestamp must be a finite number.');
+    }
+    if (
+      typeof link.actor !== 'string' ||
+      typeof link.relation !== 'string' ||
+      typeof link.to !== 'string' ||
+      typeof link.id !== 'string'
+    ) {
+      throw new Error('Memory link fields must be strings.');
+    }
+  }
+  return copy.sort((a, b) =>
     a.ts - b.ts ||
     a.actor.localeCompare(b.actor) ||
     a.relation.localeCompare(b.relation) ||
