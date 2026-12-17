@@ -2826,6 +2826,38 @@ test('an intra-root file symlink and overlapping roots index a file once', async
   }
 });
 
+test('overlapping file roots keep the parent citation and pin in either order', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const guides = path.join(docs, 'guides');
+  const file = path.join(guides, 'route.md');
+  await mkdir(guides, { recursive: true });
+  await writeFile(file, 'Public tram timetable.');
+  const config = defaultBoxConfig({}, home);
+  const now = new Date('2026-12-01T00:00:00.000Z');
+  const build = async (name, roots) => {
+    config.output = path.join(home, name);
+    config.scopes.files.roots = roots;
+    const pins = await buildBox(config, now);
+    const bytes = await readFile(path.join(config.output, 'files.v5'));
+    const { objects } = mountKnowledgeImageV5(bytes);
+    assert.deepEqual(
+      objects.map((object) => object.meta.path),
+      ['docs/guides/route.md']
+    );
+    return pins.scopes.files;
+  };
+  const parent = await build('parent', [docs]);
+  assert.deepEqual(await build('outer-first', [docs, guides]), parent);
+  const reversed = Object.freeze([guides, docs]);
+  assert.deepEqual(await build('inner-first', reversed), parent);
+  config.scopes.files.roots = [docs, guides];
+  assert.equal((await boxStatus(config))[0].stale, false);
+  await writeFile(file, 'Revised public tram timetable.');
+  assert.equal((await boxStatus(config))[0].stale, true);
+});
+
 test('a secret added to an unpinned scope is detected as blocked on rebuild', async () => {
   const home = await tempHome();
   try {

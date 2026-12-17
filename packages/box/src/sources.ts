@@ -197,19 +197,20 @@ async function collectFiles(
   }> = [];
   const seenFiles = new Set<string>();
   const seenImages = new Set<string>();
+  const realRoots = new Set<string>();
   for (const root of config.scopes[scope].roots) {
-    let realRoot: string;
     try {
-      const info = await lstat(root);
-      if (!info.isDirectory()) {
-        skipped.push({ path: root, reason: 'missing-root' });
+      if ((await lstat(root)).isDirectory()) {
+        realRoots.add(await realpath(root));
         continue;
       }
-      realRoot = await realpath(root);
     } catch {
-      skipped.push({ path: root, reason: 'missing-root' });
-      continue;
+      // Missing and unreadable roots are reported together.
     }
+    skipped.push({ path: root, reason: 'missing-root' });
+  }
+  // A parent sorts before its descendants and supplies the citation on first visit.
+  for (const realRoot of [...realRoots].sort()) {
     await walk(realRoot, async (abs) => {
       if (!wantedFile(scope, realRoot, abs)) return;
       if (seenFiles.has(abs)) return;
