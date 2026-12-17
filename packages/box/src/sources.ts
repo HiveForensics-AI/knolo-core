@@ -36,6 +36,7 @@ export type ScopeCorpus = {
   chunks: IndexedChunk[];
   sourceDigest: string;
   skipped: SkippedPath[];
+  excludedPrivate?: boolean;
 };
 
 const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
@@ -136,12 +137,18 @@ export async function collectCorpora(
     ...config,
     grokHome: await realpathOrSelf(config.grokHome),
   };
+  // Memory and transcripts stay out of the shared files image even when a
+  // files root contains one of their roots.
+  const privateRoots = await existingRealpaths([
+    ...config.scopes.memory.roots,
+    ...config.scopes.transcripts.roots,
+  ]);
   const corpora: ScopeCorpus[] = [];
   for (const scope of ['skills', 'files', 'memory', 'transcripts'] as const) {
     const corpus =
       scope === 'transcripts'
         ? await collectTranscripts(resolved)
-        : await collectFiles(resolved, scope);
+        : await collectFiles(resolved, scope, privateRoots);
     assertNoSecrets(corpus.chunks);
     corpora.push(corpus);
   }
@@ -186,7 +193,8 @@ function sessionTimestamp(value: string): number {
 
 async function collectFiles(
   config: BoxConfig,
-  scope: 'files' | 'skills' | 'memory'
+  scope: 'files' | 'skills' | 'memory',
+  privateRoots: readonly string[]
 ): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
   const files: Array<{
@@ -194,6 +202,7 @@ async function collectFiles(
     source: string;
     root: string;
     key: Buffer;
+    insidePrivateRoot: boolean;
   }> = [];
   const seenFiles = new Set<string>();
   const seenImages = new Set<string>();
@@ -223,12 +232,21 @@ async function collectFiles(
         return;
       }
       const source = displayPath(abs, config, realRoot);
-      files.push({ abs, source, root: realRoot, key: Buffer.from(source) });
+      files.push({
+        abs,
+        source,
+        root: realRoot,
+        key: Buffer.from(source),
+        insidePrivateRoot:
+          scope === 'files' &&
+          privateRoots.some((privateRoot) => isInsideRoot(privateRoot, abs)),
+      });
     });
   }
   // The digest depends on order. Sort by the exact bytes fed into the hash.
   files.sort((left, right) => Buffer.compare(left.key, right.key));
   const chunks: IndexedChunk[] = [];
+  const privateChunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
     const text = await readFile(file.abs, 'utf8');
@@ -237,6 +255,24 @@ async function collectFiles(
     digest.update(text);
     digest.update('\0');
     const markdown = file.abs.endsWith('.txt') === false;
+    // Still fingerprinted and secret-scanned so verify and watch, which digest
+    // only this scope's roots, stay aligned with build, while private text stays
+    // out of the shared files image.
+    if (file.insidePrivateRoot) {
+      for (const slice of sliceText(text, markdown)) {
+        privateChunks.push({
+          scope,
+          source: file.source,
+          locator: `lines ${slice.startLine}-${slice.endLine}`,
+          text: citationHeader({
+            source: file.source,
+            locator: `lines ${slice.startLine}-${slice.endLine}`,
+            body: slice.text,
+          }),
+        });
+      }
+      continue;
+    }
     for (const slice of sliceText(text, markdown)) {
       chunks.push({
         scope,
@@ -262,11 +298,13 @@ async function collectFiles(
       );
     }
   }
+  assertNoSecrets(privateChunks);
   return {
     scope,
     chunks,
     sourceDigest: digest.digest('hex'),
     skipped,
+    ...(privateChunks.length > 0 ? { excludedPrivate: true } : {}),
   };
 }
 
@@ -667,6 +705,20 @@ async function resolveAllowedSidecar(
 function deniedResolvedPath(root: string, target: string): boolean {
   const relative = path.relative(root, target);
   return relative !== '' && isDeniedPath(relative);
+}
+
+async function existingRealpaths(
+  targets: readonly string[]
+): Promise<string[]> {
+  const found: string[] = [];
+  for (const target of targets) {
+    try {
+      found.push(await realpath(target));
+    } catch {
+      // A missing private root holds nothing to keep out.
+    }
+  }
+  return found;
 }
 
 async function realpathOrSelf(target: string): Promise<string> {

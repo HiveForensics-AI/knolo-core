@@ -85,6 +85,13 @@ async function indexedText(output) {
   return parts.join('\n');
 }
 
+async function imageText(file) {
+  const image = mountKnowledgeImageV5(await readFile(file));
+  return image.objects
+    .map((object) => Buffer.from(object.bytes).toString('utf8'))
+    .join('\n');
+}
+
 async function openService(output) {
   const raw = JSON.parse(
     await readFile(path.join(output, 'knolo-mcp.json'), 'utf8')
@@ -1040,6 +1047,79 @@ test('private-only images omit the shared config', async () => {
       raw.mounts.map((mount) => mount.id),
       ['memory']
     );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a files root that contains memory or transcripts keeps them out of files', async () => {
+  const home = await tempHome();
+  try {
+    const workspace = path.join(home, 'workspace');
+    const memory = path.join(workspace, 'agent-data', 'memory-v2');
+    const sessions = path.join(workspace, 'agent-data', 'sessions');
+    await mkdir(path.join(workspace, 'notes'), { recursive: true });
+    await mkdir(path.join(memory, 'topics'), { recursive: true });
+    await mkdir(path.join(sessions, 'demo'), { recursive: true });
+    await writeFile(
+      path.join(workspace, 'notes', 'readme.md'),
+      'BOX_SHARED_NOTE\n'
+    );
+    await writeFile(
+      path.join(memory, 'topics', 'health.md'),
+      'BOX_PRIVATE_MEMORY_NOTE\n'
+    );
+    await writeFile(
+      path.join(sessions, 'demo', 'plan.md'),
+      'BOX_PRIVATE_SESSION_NOTE\n'
+    );
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: path.join(home, 'grok'),
+      agents: ['box', 'publisher'],
+      scopes: {
+        files: { roots: [workspace] },
+        skills: { roots: [] },
+        memory: { roots: [memory] },
+        transcripts: { roots: [sessions] },
+      },
+    };
+    const pins = await buildBox(config);
+    const filesText = await imageText(path.join(config.output, 'files.v5'));
+    assert.match(filesText, /BOX_SHARED_NOTE/);
+    assert.doesNotMatch(filesText, /BOX_PRIVATE_MEMORY_NOTE/);
+    assert.doesNotMatch(filesText, /BOX_PRIVATE_SESSION_NOTE/);
+    assert.match(
+      await imageText(path.join(config.output, 'memory.v5')),
+      /BOX_PRIVATE_MEMORY_NOTE/
+    );
+
+    const exported = await box.exportBox({
+      config,
+      out: path.join(home, 'export'),
+      license: 'MIT',
+      scopes: [],
+    });
+    assert.equal(exported.ok, true);
+    assert.deepEqual(
+      exported.images.map((image) => image.scope),
+      ['files']
+    );
+    assert.doesNotMatch(
+      await imageText(path.join(home, 'export', 'files.v5')),
+      /BOX_PRIVATE_MEMORY_NOTE/
+    );
+
+    // The fingerprint still covers every file under the files root, so a
+    // digest of that root alone matches the pin and strict verify passes.
+    const digest = await box.digestScopeSources({
+      scope: 'files',
+      roots: [workspace],
+      grokHome: config.grokHome,
+    });
+    assert.equal(digest.sourceDigest, pins.scopes.files.sourceDigest);
+    const report = await box.verifyBox(config, { strict: true });
+    assert.equal(report.ok, true, report.reason);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
@@ -3382,6 +3462,124 @@ test('relative paths in a box config resolve against the config file directory',
       await indexedText(path.join(project, 'out')),
       /RELATIVE_ROOT_PHRASE/
     );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a secret in a private-root file under a files root still fails the build with BOX_SECRET', async () => {
+  const home = await tempHome();
+  try {
+    const grokHome = path.join(home, '.grok');
+    const sessionPlan = path.join(
+      grokHome,
+      'agent-data',
+      'sessions',
+      'demo',
+      'plan.md'
+    );
+    await mkdir(path.dirname(sessionPlan), { recursive: true });
+    await mkdir(path.join(home, 'notes'), { recursive: true });
+    await writeFile(
+      path.join(home, 'notes', 'public.md'),
+      '# Public\n\nClean note.\n'
+    );
+    const fakeToken = ['ghp', '1234567890abcdef1234567890abcdef1234'].join('_');
+    await writeFile(sessionPlan, `token = ${fakeToken}\n`);
+    const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
+    await mkdir(path.dirname(configPath), { recursive: true });
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        output: path.join(home, '.knolo', 'box'),
+        grokHome,
+        scopes: {
+          files: { roots: [home] },
+          skills: { roots: [] },
+          memory: { roots: [path.join(grokHome, 'memory-v2')] },
+          transcripts: {
+            roots: [path.join(grokHome, 'agent-data', 'sessions')],
+          },
+        },
+      })}\n`
+    );
+    const config = await loadBoxConfig(configPath, {}, home);
+    await assert.rejects(
+      () => buildBox(config, new Date('2026-11-04T05:00:00.000Z')),
+      (error) => error && error.code === 'BOX_SECRET'
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('rebuilding after adding private roots under a files root replaces a stale leaked files image', async () => {
+  const home = await tempHome();
+  try {
+    const grokHome = path.join(home, '.grok');
+    const memoryTopic = path.join(
+      grokHome,
+      'memory-v2',
+      'topics',
+      'secret-plan.md'
+    );
+    await mkdir(path.dirname(memoryTopic), { recursive: true });
+    await mkdir(path.join(home, 'notes'), { recursive: true });
+    await writeFile(
+      path.join(home, 'notes', 'public.md'),
+      '# Public\n\nSHARED_PUBLIC_NOTE\n'
+    );
+    await writeFile(memoryTopic, '# Memory\n\nBOX_PRIVATE_MEMORY_NOTE\n');
+
+    const output = path.join(home, '.knolo', 'box');
+    const configPath = path.join(output, 'box.config.json');
+    await mkdir(output, { recursive: true });
+
+    // First build without private roots configured (simulates an older leaked files.v5)
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        output,
+        grokHome,
+        scopes: {
+          files: { roots: [home] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      })}\n`
+    );
+    const oldConfig = await loadBoxConfig(configPath, {}, home);
+    await buildBox(oldConfig, new Date('2026-11-04T05:00:00.000Z'));
+    const leakedBefore = await readFile(path.join(output, 'files.v5'));
+    assert.equal(
+      leakedBefore.includes(Buffer.from('BOX_PRIVATE_MEMORY_NOTE')),
+      true
+    );
+
+    // Now configure memory root and rebuild: sourceDigest of files is unchanged,
+    // so buildBox must NOT reuse the stale leaked files.v5.
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        output,
+        grokHome,
+        scopes: {
+          files: { roots: [home] },
+          skills: { roots: [] },
+          memory: { roots: [path.join(grokHome, 'memory-v2')] },
+          transcripts: { roots: [] },
+        },
+      })}\n`
+    );
+    const newConfig = await loadBoxConfig(configPath, {}, home);
+    await buildBox(newConfig, new Date('2026-11-04T05:01:00.000Z'));
+    const cleanAfter = await readFile(path.join(output, 'files.v5'));
+    assert.equal(
+      cleanAfter.includes(Buffer.from('BOX_PRIVATE_MEMORY_NOTE')),
+      false
+    );
+    assert.equal(cleanAfter.includes(Buffer.from('SHARED_PUBLIC_NOTE')), true);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
