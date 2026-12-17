@@ -63,14 +63,82 @@ type ObjectLimits = Required<
   Omit<VqfObjectCodecLimits, 'maxEntries' | 'maxBytes'>
 > & { maxTableBytes: number };
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownField<T extends object, K extends keyof T>(
+  value: T,
+  key: K
+): T[K] | undefined {
+  return Object.prototype.hasOwnProperty.call(value, key)
+    ? value[key]
+    : undefined;
+}
+
+function rejectNegativeZero(value: unknown, name: string): void {
+  if (typeof value === 'number' && Object.is(value, -0)) {
+    throw new RangeError(`Invalid VQF object codec ${name} limit.`);
+  }
+}
+
+function extractEncodeOptions(options: VqfObjectCodecOptions): {
+  sourceSpans: boolean;
+  limits: VqfObjectCodecLimits;
+} {
+  if (!isPlainObject(options)) {
+    throw new RangeError('Invalid VQF object codec options.');
+  }
+  const rawSourceSpans = ownField(options, 'sourceSpans');
+  if (rawSourceSpans !== undefined && typeof rawSourceSpans !== 'boolean') {
+    throw new RangeError('Invalid VQF object codec sourceSpans option.');
+  }
+  const rawLimits = ownField(options, 'limits');
+  if (rawLimits !== undefined && !isPlainObject(rawLimits)) {
+    throw new RangeError('Invalid VQF object codec limits.');
+  }
+  return {
+    sourceSpans: rawSourceSpans === true,
+    limits: (rawLimits as VqfObjectCodecLimits | undefined) ?? {},
+  };
+}
+
+function extractDecodeLimits(
+  options: { limits?: VqfObjectCodecLimits }
+): VqfObjectCodecLimits {
+  if (!isPlainObject(options)) {
+    throw new RangeError('Invalid VQF object codec options.');
+  }
+  const rawLimits = ownField(options, 'limits');
+  if (rawLimits === undefined) return {};
+  if (!isPlainObject(rawLimits)) {
+    throw new RangeError('Invalid VQF object codec limits.');
+  }
+  return rawLimits as VqfObjectCodecLimits;
+}
+
 function codecLimits(options: VqfObjectCodecLimits = {}): ObjectLimits {
-  const table = tableLimits(options);
-  const maxLogicalBytes = options.maxLogicalBytes ?? 512 * 1024 * 1024;
-  const maxPhysicalBytes = options.maxPhysicalBytes ?? 512 * 1024 * 1024;
-  const maxObjects = options.maxObjects ?? table.maxEntries;
-  const maxDigests = options.maxDigests ?? table.maxEntries;
-  const maxStrings = options.maxStrings ?? table.maxEntries;
-  const maxBlobs = options.maxBlobs ?? table.maxEntries;
+  if (!isPlainObject(options)) {
+    throw new RangeError('Invalid VQF object codec limits.');
+  }
+  const ownMaxEntries = ownField(options, 'maxEntries');
+  const ownMaxBytes = ownField(options, 'maxBytes');
+  rejectNegativeZero(ownMaxEntries, 'maxEntries');
+  rejectNegativeZero(ownMaxBytes, 'maxBytes');
+  const table = tableLimits({
+    ...(ownMaxEntries !== undefined ? { maxEntries: ownMaxEntries } : {}),
+    ...(ownMaxBytes !== undefined ? { maxBytes: ownMaxBytes } : {}),
+  });
+  const maxLogicalBytes =
+    ownField(options, 'maxLogicalBytes') ?? 512 * 1024 * 1024;
+  const maxPhysicalBytes =
+    ownField(options, 'maxPhysicalBytes') ?? 512 * 1024 * 1024;
+  const maxObjects = ownField(options, 'maxObjects') ?? table.maxEntries;
+  const maxDigests = ownField(options, 'maxDigests') ?? table.maxEntries;
+  const maxStrings = ownField(options, 'maxStrings') ?? table.maxEntries;
+  const maxBlobs = ownField(options, 'maxBlobs') ?? table.maxEntries;
+  rejectNegativeZero(maxLogicalBytes, 'maxLogicalBytes');
+  rejectNegativeZero(maxPhysicalBytes, 'maxPhysicalBytes');
   checkBufferLimit(maxLogicalBytes);
   checkBufferLimit(maxPhysicalBytes);
   for (const [name, value] of Object.entries({
@@ -79,7 +147,13 @@ function codecLimits(options: VqfObjectCodecLimits = {}): ObjectLimits {
     maxStrings,
     maxBlobs,
   })) {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000) {
+    if (
+      typeof value !== 'number' ||
+      Object.is(value, -0) ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > 1_000_000
+    ) {
       throw new RangeError(`Invalid VQF object codec ${name} limit.`);
     }
   }
@@ -176,7 +250,7 @@ function chooseSpans(
   const sources = sourceBytesById(objects);
   return objects.map((object) => {
     if (!enabled || object.kind !== 'chunk') return undefined;
-    const sourceId = object.meta.sourceObject;
+    const sourceId = ownField(object.meta, 'sourceObject');
     if (typeof sourceId !== 'string') return undefined;
     const source = sources.get(sourceId);
     if (!source) return undefined;
@@ -321,11 +395,12 @@ export function encodeVqfObjectPayload(
   logicalPayload: Uint8Array,
   options: VqfObjectCodecOptions = {}
 ): VqfEncodedObjectPayload {
-  const limits = codecLimits(options.limits);
+  const parsed = extractEncodeOptions(options);
+  const limits = codecLimits(parsed.limits);
   if (!(logicalPayload instanceof Uint8Array)) {
     throw new Error('Expected VQF logical object bytes.');
   }
-  return encodeObjects(logicalPayload, options.sourceSpans === true, limits);
+  return encodeObjects(logicalPayload, parsed.sourceSpans, limits);
 }
 
 function cborHeadLength(value: number | bigint): number {
@@ -372,7 +447,7 @@ export function decodeVqfObjectPayload(
   if (!(physicalBody instanceof Uint8Array)) {
     throw new Error('Expected VQF object body bytes.');
   }
-  const limits = codecLimits(options.limits);
+  const limits = codecLimits(extractDecodeLimits(options));
   const reader = new VqfByteReader(physicalBody, limits.maxPhysicalBytes);
   if (reader.readByte() !== OBJECT_CODEC_VERSION)
     throw new Error('Unsupported VQF object codec version.');
