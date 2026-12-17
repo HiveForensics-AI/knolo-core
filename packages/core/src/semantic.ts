@@ -1,27 +1,56 @@
 export type QuantizedVector = { q: Int8Array; scale: number };
 
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
+function isNumericVector(value: unknown): value is ArrayLike<number> {
+  if (Array.isArray(value)) return true;
+  if (!ArrayBuffer.isView(value)) return false;
+  const tag = typedArrayTagGetter ? typedArrayTagGetter.call(value) : undefined;
+  return typeof tag === 'string' && tag !== 'BigInt64Array' && tag !== 'BigUint64Array';
+}
+
 export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedVector {
+  if (!isNumericVector(embedding)) {
+    throw new TypeError('Embedding input must be a numeric array or typed array.');
+  }
   const dims = embedding.length;
-  const normalized = new Float32Array(dims);
-
-  let normSq = 0;
-  for (let i = 0; i < dims; i++) normSq += embedding[i] * embedding[i];
-  const norm = Math.sqrt(normSq);
-
-  if (norm === 0) {
+  let maxInputAbs = 0;
+  for (let i = 0; i < dims; i++) {
+    const v = embedding[i];
+    if (typeof v !== 'number' || !Number.isFinite(v)) {
+      return { q: new Int8Array(dims), scale: 0 };
+    }
+    const abs = Math.abs(v);
+    if (abs > maxInputAbs) maxInputAbs = abs;
+  }
+  if (maxInputAbs === 0) {
     return { q: new Int8Array(dims), scale: 0 };
   }
 
+  let normSq = 0;
+  for (let i = 0; i < dims; i++) {
+    const scaled = embedding[i] / maxInputAbs;
+    normSq += scaled * scaled;
+  }
+  const scaledNorm = Math.sqrt(normSq);
+  if (!Number.isFinite(scaledNorm) || scaledNorm === 0) {
+    return { q: new Int8Array(dims), scale: 0 };
+  }
+
+  const normalized = new Float32Array(dims);
   let maxAbs = 0;
   for (let i = 0; i < dims; i++) {
-    const value = embedding[i] / norm;
+    const value = embedding[i] / maxInputAbs / scaledNorm;
     normalized[i] = value;
     const abs = Math.abs(value);
     if (abs > maxAbs) maxAbs = abs;
   }
 
   const scale = maxAbs / 127;
-  if (scale === 0) {
+  if (!Number.isFinite(scale) || scale === 0) {
     return { q: new Int8Array(dims), scale: 0 };
   }
 
@@ -35,10 +64,19 @@ export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedV
 }
 
 export function encodeScaleF16(scale: number): number {
+  if (typeof scale !== 'number') {
+    throw new TypeError('Scale must be a number.');
+  }
   return float32ToFloat16(scale);
 }
 
 export function decodeScaleF16(encoded: number): number {
+  if (typeof encoded !== 'number') {
+    throw new TypeError('Encoded float16 value must be a number.');
+  }
+  if (!Number.isInteger(encoded) || encoded < 0 || encoded > 0xffff) {
+    throw new RangeError('Encoded float16 value must be an integer between 0 and 65535.');
+  }
   return float16ToFloat32(encoded);
 }
 
