@@ -908,6 +908,69 @@ test('an empty selection fails closed', () => {
   }
 });
 
+test('attestation-args rejects unmatched quotes and preserves embedded quoted spaces', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-args-'));
+  const captureFile = path.join(dir, 'argv.json');
+  const fakeBin = path.join(dir, 'fake-knolo.mjs');
+  try {
+    writeFileSync(path.join(dir, 'attestation.json'), '{}\n');
+    writeFileSync(
+      fakeBin,
+      `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(captureFile)}, JSON.stringify(process.argv.slice(2)));
+console.log('VERIFIED');
+`
+    );
+
+    for (const badArgs of [
+      '--public-key "unclosed',
+      "--public-key 'unclosed",
+      '--public-key="/tmp/unclosed key.json',
+    ]) {
+      const rejected = runRunner(
+        dir,
+        {
+          attestations: 'attestation.json',
+          'attestation-args': badArgs,
+        },
+        fakeBin
+      );
+      assert.equal(rejected.status, 1, `expected failure for ${badArgs}`);
+      assert.match(rejected.output, /passed=false/);
+      assert.equal(rejected.results[0]?.status, 'fail');
+      assert.match(rejected.results[0]?.detail ?? '', /unmatched quote/i);
+      assert.equal(
+        readOptional(captureFile),
+        null,
+        `CLI should not run for ${badArgs}`
+      );
+    }
+
+    const ok = runRunner(
+      dir,
+      {
+        attestations: 'attestation.json',
+        'attestation-args':
+          '--public-key="/tmp/my keys/pub.json" --now \'1760000000000\' --empty ""',
+      },
+      fakeBin
+    );
+    assert.equal(ok.status, 0, ok.stderr || JSON.stringify(ok.results));
+    const captured = JSON.parse(readFileSync(captureFile, 'utf8'));
+    assert.deepEqual(captured, [
+      'verify-attestation',
+      path.join(dir, 'attestation.json'),
+      '--public-key=/tmp/my keys/pub.json',
+      '--now',
+      '1760000000000',
+      '--empty',
+      '',
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function spawnRunner(workspace, temp, inputs) {
   const summary = path.join(temp, `summary-${inputs.packs}.md`);
   const output = path.join(temp, `output-${inputs.packs}.txt`);

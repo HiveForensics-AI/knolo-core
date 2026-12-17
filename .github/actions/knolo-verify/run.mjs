@@ -20,8 +20,15 @@ const workspace = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd());
 const input = readInputs();
 const failOnDiff = booleanInput(input['fail-on-diff'], false);
 const wantSummary = booleanInput(input.summary, true);
-const attestationArgs = splitArgs(String(input['attestation-args'] ?? ''));
 const rows = [];
+let attestationArgs = [];
+let attestationArgsError = null;
+try {
+  attestationArgs = splitArgs(String(input['attestation-args'] ?? ''));
+} catch (error) {
+  attestationArgsError = error;
+  rows.push(failed('(attestation-args)', 'verify-attestation', error));
+}
 
 collect('packs', input.packs, (file) => {
   rows.push(check('pack verify', file, ['verify', file], acceptPack));
@@ -82,16 +89,18 @@ collect('compositions', input.compositions, (file) => {
     )
   );
 });
-collect('attestations', input.attestations, (file) => {
-  rows.push(
-    check(
-      'verify-attestation',
-      file,
-      ['verify-attestation', file, ...attestationArgs],
-      acceptExact(['VERIFIED', 'VERIFIED content-only'])
-    )
-  );
-});
+if (!attestationArgsError) {
+  collect('attestations', input.attestations, (file) => {
+    rows.push(
+      check(
+        'verify-attestation',
+        file,
+        ['verify-attestation', file, ...attestationArgs],
+        acceptExact(['VERIFIED', 'VERIFIED content-only'])
+      )
+    );
+  });
+}
 collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
   const [image, answer, graph] = pair(entry, [2, 3], 'cortex-traces');
   const args = ['cortex', 'verify', '--image', image, '--answer', answer];
@@ -295,23 +304,40 @@ function pair(entry, count, label) {
 
 function splitArgs(text) {
   const args = [];
-  const source = String(text ?? '').trim();
-  if (!source) return args;
-  const pattern = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  let match;
-  let consumed = 0;
-  while ((match = pattern.exec(source))) {
-    if (
-      match.index !== consumed &&
-      source.slice(consumed, match.index).trim() !== ''
-    ) {
-      throw new Error('attestation-args could not be split.');
+  const source = String(text ?? '');
+  let current = '';
+  let inToken = false;
+  let quote = null;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (quote !== null) {
+      if (char === quote) {
+        quote = null;
+      } else {
+        current += char;
+      }
+      continue;
     }
-    args.push(match[1] ?? match[2] ?? match[3]);
-    consumed = pattern.lastIndex;
+    if (char === '"' || char === "'") {
+      quote = char;
+      inToken = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (inToken) {
+        args.push(current);
+        current = '';
+        inToken = false;
+      }
+      continue;
+    }
+    current += char;
+    inToken = true;
   }
-  if (source.slice(consumed).trim() !== '')
+  if (quote !== null) {
     throw new Error('attestation-args has an unmatched quote.');
+  }
+  if (inToken) args.push(current);
   return args;
 }
 
