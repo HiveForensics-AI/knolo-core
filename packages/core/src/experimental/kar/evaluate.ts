@@ -32,20 +32,45 @@ export type BoundInputs = {
   semanticRoot?: string;
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
 /**
  * Frozen evaluation order. Indexes are execution-only.
  * Roots are hashed from the canonical objects, not from the indexes.
  */
 export function evaluateBound(input: BoundInputs): KarResult {
-  const queryRoot = digest(typeof input.query === 'string' ? input.query : null);
-  const planRoot = digest(input.planInput ?? null);
-  const preparedImage = input.prepared;
-  const knowledgeRoot = input.knowledgeRoot
-    ?? (preparedImage ? preparedImage.knowledgeRoot : digest({ invalidImage: true, image: input.imageInput ?? null }));
-  const graph = input.graph;
-  const semanticRoot = input.semanticRoot
-    ?? (graph ? semanticRootOf(graph) : digest({ invalid: true, graph: input.graphInput ?? null }));
-  const plan = validatePlan(input.planInput);
+  if (!isPlainRecord(input)) {
+    throw new TypeError('evaluateBound requires a plain BoundInputs object.');
+  }
+  const query = ownProp(input, 'query');
+  const planInput = ownProp(input, 'planInput');
+  const preparedImage = (ownProp(input, 'prepared') ?? null) as PreparedImage | null;
+  const graph = (ownProp(input, 'graph') ?? null) as Graph | null;
+  const indexes = (ownProp(input, 'indexes') ?? null) as KarIndexes | null;
+  const imageInput = ownProp(input, 'imageInput');
+  const graphInput = ownProp(input, 'graphInput');
+  const rawKnowledgeRoot = ownProp(input, 'knowledgeRoot');
+  const rawSemanticRoot = ownProp(input, 'semanticRoot');
+  if (rawKnowledgeRoot !== undefined && (typeof rawKnowledgeRoot !== 'string' || rawKnowledgeRoot.trim().length === 0)) {
+    throw new TypeError('evaluateBound knowledgeRoot must be a non-empty string when provided.');
+  }
+  if (rawSemanticRoot !== undefined && (typeof rawSemanticRoot !== 'string' || rawSemanticRoot.trim().length === 0)) {
+    throw new TypeError('evaluateBound semanticRoot must be a non-empty string when provided.');
+  }
+
+  const queryRoot = digest(typeof query === 'string' ? query : null);
+  const planRoot = digest(planInput ?? null);
+  const knowledgeRoot = rawKnowledgeRoot
+    ?? (preparedImage ? preparedImage.knowledgeRoot : digest({ invalidImage: true, image: imageInput ?? null }));
+  const semanticRoot = rawSemanticRoot
+    ?? (graph ? semanticRootOf(graph) : digest({ invalid: true, graph: graphInput ?? null }));
+  const plan = validatePlan(planInput);
 
   const emit = (
     status: Status,
@@ -56,13 +81,14 @@ export function evaluateBound(input: BoundInputs): KarResult {
     decision?: Decision,
     commitment: AnchorCommitment = EMPTY_ANCHOR,
   ): KarResult => {
-    const decided: Decision = decision ?? {
-      status,
-      profile: plan?.profile ?? '',
-      cardinality: 0,
-      coverage: plan ? requiredCoverage(plan) : zeroCoverage(),
-    };
-    if (decided.status !== status) decided.status = status;
+    const decided: Decision = decision
+      ? { ...decision, status }
+      : {
+          status,
+          profile: plan?.profile ?? '',
+          cardinality: 0,
+          coverage: plan ? requiredCoverage(plan) : zeroCoverage(),
+        };
     const anchor = anchorRoot(commitment);
     const frontier = frontierRoot(frontiers);
     const witness = frontierWitnessRoot(witnesses);
@@ -101,7 +127,7 @@ export function evaluateBound(input: BoundInputs): KarResult {
     };
   };
 
-  if (!plan || typeof input.query !== 'string') return emit('PLAN_INVALID');
+  if (!plan || typeof query !== 'string') return emit('PLAN_INVALID');
   if (!preparedImage || !graph) return emit('GRAPH_INVALID');
   if (graph.knowledgeRoot !== preparedImage.knowledgeRoot || unresolvedEvidence(graph, preparedImage.texts)) {
     return emit('GRAPH_NOT_BOUND');
@@ -112,14 +138,14 @@ export function evaluateBound(input: BoundInputs): KarResult {
     }
   }
 
-  const nodeIds = input.indexes?.nodeById ?? new Set(graph.nodes.map((node) => node.id));
-  const resolved = resolveAnchor(input.query, nodeIds, plan.anchor);
+  const nodeIds = indexes?.nodeById ?? new Set(graph.nodes.map((node) => node.id));
+  const resolved = resolveAnchor(query, nodeIds, plan.anchor);
   if (plan.anchor.mode === 'recompute' && plan.anchor.procedure !== 'member-id-v1') {
     return emit('PLAN_INVALID', [], emptyFrontiers(), [], [], undefined, resolved.commitment);
   }
   if (resolved.rejected) return emit('ANCHOR_REJECTED', [], emptyFrontiers(), [], [], undefined, resolved.commitment);
 
-  const closed = closeFrontiers(graph, plan, resolved.commitment.nodes, input.indexes ?? undefined);
+  const closed = closeFrontiers(graph, plan, resolved.commitment.nodes, indexes ?? undefined);
   if (!closed.ok) return emit('CLOSURE_BOUND_EXCEEDED', [], emptyFrontiers(), [], [], undefined, resolved.commitment);
 
   const cover = selectCover(plan, closed.admissions, preparedImage.texts);
