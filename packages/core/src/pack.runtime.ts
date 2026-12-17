@@ -71,12 +71,45 @@ export function hasSemantic(pack: Pack): boolean {
   );
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownField<T extends object, K extends keyof T>(
+  value: T,
+  key: K
+): T[K] | undefined {
+  return Object.prototype.hasOwnProperty.call(value, key)
+    ? value[key]
+    : undefined;
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
 export async function mountPack(opts: MountOptions): Promise<Pack> {
-  const buf = await resolveToBuffer(opts.src);
+  if (
+    !isPlainObject(opts) ||
+    !Object.prototype.hasOwnProperty.call(opts, 'src')
+  ) {
+    throw new TypeError(
+      'mountPack requires an options object with an own src property.'
+    );
+  }
+  const buf = await resolveToBuffer(opts.src as MountOptions['src']);
   return mountPackFromBuffer(buf);
 }
 
 export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
+  if (!(buf instanceof ArrayBuffer)) {
+    throw new TypeError('Invalid pack buffer: expected ArrayBuffer.');
+  }
   if (isPackV4(buf)) return parsePackV4(buf);
   if (buf.byteLength < 16)
     throw new Error('Invalid or truncated pack: missing legacy header.');
@@ -88,31 +121,49 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   offset += 4;
   const metaJson = dec.decode(new Uint8Array(buf, offset, metaLen));
   offset += metaLen;
-  const meta: PackMeta = JSON.parse(metaJson);
-  if (
-    !meta ||
-    !Number.isInteger(meta.version) ||
-    meta.version < 1 ||
-    meta.version > 3
-  )
-    throw new Error(
-      `Unsupported legacy pack version: ${String(meta?.version)}.`
-    );
-  if (meta.agents) {
-    validateAgentRegistry(meta.agents);
+  const parsedMeta: unknown = JSON.parse(metaJson);
+  if (!isPlainObject(parsedMeta)) {
+    throw new Error('Invalid legacy pack metadata.');
+  }
+  const meta = parsedMeta as unknown as PackMeta;
+  const metaVersion = ownField(meta, 'version');
+  if (!isNonNegativeSafeInt(metaVersion) || metaVersion < 1 || metaVersion > 3)
+    throw new Error(`Unsupported legacy pack version: ${String(metaVersion)}.`);
+  const metaAgents = ownField(meta, 'agents');
+  if (metaAgents) {
+    validateAgentRegistry(metaAgents);
   }
 
   const lexLen = readLength(dv, offset, buf.byteLength, 'lexicon');
   offset += 4;
   const lexJson = dec.decode(new Uint8Array(buf, offset, lexLen));
   offset += lexLen;
-  const lexEntries: Array<[string, number]> = JSON.parse(lexJson);
-  const lexicon = new Map<string, number>(lexEntries);
+  const lexEntries: unknown = JSON.parse(lexJson);
+  if (!Array.isArray(lexEntries)) {
+    throw new Error('Invalid legacy pack lexicon.');
+  }
+  const lexicon = new Map<string, number>();
+  for (let i = 0; i < lexEntries.length; i++) {
+    const entry = lexEntries[i];
+    if (
+      !Array.isArray(entry) ||
+      entry.length !== 2 ||
+      typeof entry[0] !== 'string' ||
+      !isNonNegativeSafeInt(entry[1])
+    ) {
+      throw new Error('Invalid legacy pack lexicon entry.');
+    }
+    lexicon.set(entry[0], entry[1]);
+  }
 
-  const postCount = readLength(dv, offset, buf.byteLength, 'postings');
+  if (offset + 4 > buf.byteLength)
+    throw new Error('Invalid or truncated pack: missing postings length.');
+  const postCount = dv.getUint32(offset, true);
   if (postCount > 128 * 1024 * 1024)
     throw new Error('Legacy postings declaration exceeds safety limit.');
   offset += 4;
+  if (postCount * 4 > buf.byteLength - offset)
+    throw new Error('Invalid or truncated pack: postings exceeds payload.');
   const postings = new Uint32Array(postCount);
   for (let i = 0; i < postCount; i++) {
     postings[i] = dv.getUint32(offset, true);
@@ -257,17 +308,29 @@ function looksLikeSemanticJson(parsed: unknown): boolean {
 function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
   const vectors = sem?.blocks?.vectors;
   const scales = sem?.blocks?.scales;
+  const vecOffset = vectors?.byteOffset ?? 0;
+  const vecLen = vectors?.length ?? 0;
+  if (
+    !isNonNegativeSafeInt(vecOffset) ||
+    !isNonNegativeSafeInt(vecLen) ||
+    vecOffset + vecLen > blob.byteLength
+  ) {
+    throw new Error('Invalid legacy pack semantic vector bounds.');
+  }
 
-  const vecs = new Int8Array(
-    blob.buffer,
-    blob.byteOffset + Number(vectors?.byteOffset ?? 0),
-    Number(vectors?.length ?? 0)
-  );
+  const vecs = new Int8Array(blob.buffer, blob.byteOffset + vecOffset, vecLen);
 
   let scaleView: Uint16Array | undefined;
   if (scales) {
-    const scaleLen = Number(scales.length ?? 0);
-    const scaleOffset = Number(scales.byteOffset ?? 0);
+    const scaleLen = scales.length ?? 0;
+    const scaleOffset = scales.byteOffset ?? 0;
+    if (
+      !isNonNegativeSafeInt(scaleOffset) ||
+      !isNonNegativeSafeInt(scaleLen) ||
+      scaleOffset + scaleLen * 2 > blob.byteLength
+    ) {
+      throw new Error('Invalid legacy pack semantic scale bounds.');
+    }
     const dv = new DataView(
       blob.buffer,
       blob.byteOffset + scaleOffset,
@@ -292,25 +355,45 @@ function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
+    let res: Response;
     try {
-      const res = await fetch(src);
-      return await res.arrayBuffer();
+      res = await fetch(src);
     } catch {
       throw new Error(
         'mountPack({src: string}) expects a URL in React Native. For local files, load bytes in your app and pass Uint8Array/ArrayBuffer.'
       );
     }
+    if (!res.ok) {
+      throw new Error(`Failed to fetch pack: HTTP ${res.status}.`);
+    }
+    return await res.arrayBuffer();
   }
   return toArrayBuffer(src);
 }
 
 export function toArrayBuffer(src: ArrayBufferLike | Uint8Array): ArrayBuffer {
   if (src instanceof Uint8Array) {
-    if (src.byteOffset === 0 && src.byteLength === src.buffer.byteLength) {
-      return src.buffer as ArrayBuffer;
+    if (
+      src.buffer instanceof ArrayBuffer &&
+      src.byteOffset === 0 &&
+      src.byteLength === src.buffer.byteLength
+    ) {
+      return src.buffer;
     }
-    const copy = src.slice();
-    return copy.buffer as ArrayBuffer;
+    const copy = new Uint8Array(src.byteLength);
+    copy.set(src);
+    return copy.buffer;
   }
-  return src as ArrayBuffer;
+  if (src instanceof ArrayBuffer) {
+    return src;
+  }
+  if (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    src instanceof SharedArrayBuffer
+  ) {
+    const copy = new Uint8Array(src.byteLength);
+    copy.set(new Uint8Array(src));
+    return copy.buffer;
+  }
+  throw new TypeError('Expected pack bytes as Uint8Array or ArrayBuffer.');
 }
