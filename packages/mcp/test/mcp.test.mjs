@@ -486,6 +486,47 @@ test('an unwritable audit directory returns no hits', async () => {
   }
 });
 
+test('cancelling a queued MCP search preserves the last usable receipt', async (t) => {
+  const { root, config } = await fixture({ maxAuditRecords: 1 });
+  const { client, service } = await connected(config);
+  try {
+    const first = await call(client, 'knolo_search', { query: 'refunds' });
+    const [{ receiptId }] = first.structuredContent.receipts;
+    const controller = new AbortController();
+    const search = service.search.bind(service);
+    let pending;
+    // Cancel via the real MCP client after search queues its receipt but
+    // before the audit writer can make space. No timer or filesystem race.
+    t.mock.method(
+      service,
+      'search',
+      (...args) => {
+        pending = search(...args);
+        controller.abort('stop search');
+        return pending;
+      },
+      { times: 1 }
+    );
+    await assert.rejects(
+      client.callTool(
+        { name: 'knolo_search', arguments: { query: 'monthly' } },
+        { signal: controller.signal }
+      ),
+      /stop search/
+    );
+    // The client rejects immediately, before server-side I/O has settled.
+    await assert.rejects(pending, { code: 'AUDIT_UNAVAILABLE' });
+    assert.deepEqual(await readdir(config.auditDir), [`${receiptId}.json`]);
+    await service.verifyReceipt(receiptId);
+
+    const next = await call(client, 'knolo_search', { query: 'monthly' });
+    await service.verifyReceipt(next.structuredContent.receipts[0].receiptId);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('audit retention removes the oldest receipt and it no longer verifies', async () => {
   const { root, config } = await fixture({ maxAuditRecords: 2 });
   const { client, service } = await connected(config);
