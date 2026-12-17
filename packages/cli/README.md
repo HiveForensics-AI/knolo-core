@@ -346,7 +346,10 @@ knolo v5 info ./dist/knowledge.v5 --index ./dist/query-index.v5 --history ./dist
 These commands verify the V5 image and optional state-root-bound runtime
 artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
-availability and a management root. All variants are read-only.
+availability and a management root. All three commands are read-only and
+print JSON to stdout. To save a report, redirect stdout, for example
+`knolo v5 health ./dist/knowledge.v5 > health.json`. Only `v5 compress`
+and `v5 decompress` take `--out`. Use `--receipt` with `v5 query`.
 
 ### ICP Canister Workflow (LIVE)
 
