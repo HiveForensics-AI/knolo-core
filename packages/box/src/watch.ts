@@ -184,11 +184,24 @@ export async function watchBox(
     }
     const entry = { watcher, dev: info.dev, ino: info.ino };
     handles.set(root, entry);
-    watcher.on('change', (_event, name) => {
+    watcher.on('change', (event, name) => {
       // A nonrecursive parent watch observes deletion and recreation of a
       // configured root, including a root absent for longer than the debounce.
       if (names) {
         if (!name || names.has(String(name))) schedule();
+        return;
+      }
+      // On Windows, removing a recursively watched directory emits repeated
+      // `rename` events with a `\\?\` path instead of an `error` event, which
+      // would otherwise reset the debounce timer indefinitely.
+      if (
+        event === 'rename' &&
+        typeof name === 'string' &&
+        name.startsWith('\\\\?\\')
+      ) {
+        watcher.close();
+        if (handles.get(root) === entry) handles.delete(root);
+        schedule();
         return;
       }
       if (name && insideOutput(path.resolve(root, String(name)), output)) {
