@@ -66,10 +66,30 @@ export function parseKiteCertificate(input: unknown): KiteCertificate {
     );
   }
   const record = input as Record<string, unknown>;
-  const keys = Object.keys(record).sort().join(',');
+  const expectedKeys = [
+    'agrees',
+    'asOf',
+    'baseWorld',
+    'counterfactualChanges',
+    'format',
+    'invarianceRoot',
+    'met',
+    'negativeCollections',
+    'obligationIds',
+    'question',
+    'semanticRoot',
+    'sourcePartitions',
+    'stateRoot',
+    'unmet',
+    'variantsChecked',
+    'verdict',
+    'witness',
+    'worldsChecked',
+  ];
+  const keys = Object.keys(record).sort();
   if (
-    keys !==
-    'agrees,asOf,baseWorld,counterfactualChanges,format,invarianceRoot,met,negativeCollections,obligationIds,question,semanticRoot,sourcePartitions,stateRoot,unmet,variantsChecked,verdict,witness,worldsChecked'
+    keys.length !== expectedKeys.length ||
+    !expectedKeys.every((key, index) => keys[index] === key)
   ) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
