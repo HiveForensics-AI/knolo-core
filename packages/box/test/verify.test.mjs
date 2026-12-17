@@ -6,6 +6,7 @@ import test from 'node:test';
 
 const { buildBox, verifyBox } = await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
+const { isDeniedInitPath, isDeniedPath } = await import('../dist/deny.js');
 
 async function setup({ autoRebuild } = {}) {
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-verify-'));
@@ -214,4 +215,43 @@ test('--strict fails when a scope with no image gains text after the build', asy
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('deny path filters strip NTFS alternate data streams and avoid quadratic trimming', () => {
+  for (const denied of [
+    'auth.json::$DATA',
+    'auth.json. ::$DATA',
+    '.env:$DATA',
+    'certs/server.key::$DATA',
+    '.ssh::$DATA/config',
+    'keys/id_rsa:Zone.Identifier',
+    'C:auth.json',
+    'C:.env::$DATA',
+  ]) {
+    assert.equal(isDeniedPath(denied), true, denied);
+    assert.equal(isDeniedInitPath(denied), true, denied);
+  }
+
+  for (const deniedInit of [
+    'secrets::$DATA/token.txt',
+    'cookie-seed.txt::$DATA',
+    'C:secrets/token.txt',
+  ]) {
+    assert.equal(isDeniedInitPath(deniedInit), true, deniedInit);
+  }
+
+  for (const allowed of [
+    'C:\\Users\\alice\\notes.md',
+    'docs/2026-01-01T12:00:00Z.md',
+    'notes/summary.md',
+  ]) {
+    assert.equal(isDeniedPath(allowed), false, allowed);
+    assert.equal(isDeniedInitPath(allowed), false, allowed);
+  }
+
+  const adversarial = `${'. '.repeat(25_000)}x`;
+  const started = performance.now();
+  assert.equal(isDeniedPath(adversarial), false);
+  assert.equal(isDeniedInitPath(adversarial), false);
+  assert.ok(performance.now() - started < 500);
 });
