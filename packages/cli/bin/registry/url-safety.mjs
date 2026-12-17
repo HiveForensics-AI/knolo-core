@@ -110,6 +110,10 @@ export function isPrivateOrLocalIp(hostname) {
   );
 }
 
+function isPrivateOrLocalHost(hostname) {
+  return isPrivateOrLocalIp(hostname) || isLocalOnlyHostname(hostname);
+}
+
 /**
  * Validate a URL is safe to fetch (SSRF mitigation):
  * - must be https
@@ -118,16 +122,53 @@ export function isPrivateOrLocalIp(hostname) {
 export function assertSafeRemoteUrl(value, label = 'URL') {
   let url;
   try {
-    url = new URL(value);
+    url = value instanceof URL ? value : new URL(value);
   } catch {
     throw new Error(`${label} is invalid.`);
   }
   if (url.protocol !== 'https:') {
     throw new Error(`${label} must use HTTPS.`);
   }
-  const hostname = url.hostname.toLowerCase();
-  if (isPrivateOrLocalIp(hostname) || isLocalOnlyHostname(hostname)) {
+  if (isPrivateOrLocalHost(url.hostname)) {
     throw new Error(`${label} must not point to a private or local address.`);
   }
   return url;
+}
+
+/**
+ * Validate a redirect target while preserving local/HTTP registry support:
+ * - target must stay HTTP(S)
+ * - an HTTPS URL must not downgrade to HTTP
+ * - a redirect may only target a private/local host if the original URL
+ *   itself already pointed at a private/local host (e.g. local dev registry)
+ */
+export function assertSafeRedirectTarget(currentUrl, location, { initialUrl } = {}) {
+  let current;
+  let next;
+  let initial;
+  try {
+    current = currentUrl instanceof URL ? currentUrl : new URL(currentUrl);
+    next = new URL(location, current);
+    initial =
+      initialUrl instanceof URL
+        ? initialUrl
+        : initialUrl !== undefined
+          ? new URL(initialUrl)
+          : current;
+  } catch {
+    throw new Error('Redirect URL is invalid.');
+  }
+  if (!['http:', 'https:'].includes(next.protocol)) {
+    throw new Error('Redirect target must use HTTP or HTTPS.');
+  }
+  if (initial.protocol === 'https:' && next.protocol !== 'https:') {
+    throw new Error('Redirect target must remain HTTPS.');
+  }
+  if (
+    isPrivateOrLocalHost(next.hostname) &&
+    !isPrivateOrLocalHost(initial.hostname)
+  ) {
+    throw new Error('Redirect target must not point to a private or local address.');
+  }
+  return next;
 }

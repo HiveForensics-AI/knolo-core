@@ -3,7 +3,23 @@ import {
   RegistryNetworkError,
   registryErrorMessage,
 } from './errors.mjs';
-import { assertSafeRemoteUrl } from './url-safety.mjs';
+import { assertSafeRedirectTarget } from './url-safety.mjs';
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+
+function readRedirectLocation(response) {
+  return (
+    response.headers?.get?.('location') ??
+    response.headers?.get?.('Location') ??
+    response.headers?.location
+  );
+}
+
+function cancelResponseBody(response) {
+  try {
+    void Promise.resolve(response.body?.cancel?.()).catch(() => {});
+  } catch {}
+}
 
 function formatUrlLabel(url) {
   try {
@@ -73,47 +89,44 @@ export async function putBytes(url, bytes, options = {}) {
   const { fetchImpl, headers } = normalizeOptions(options);
   if (typeof fetchImpl !== 'function')
     throw new Error('This Node runtime does not provide fetch.');
-  const initialUrl = assertSafeRemoteUrl(url, 'Upload URL');
 
   let response;
-  let currentUrl = initialUrl;
+  let currentUrl = url;
+  let method = 'PUT';
+  let body = bytes;
   const maxRedirects = 5;
   try {
     for (let redirects = 0; ; redirects += 1) {
       response = await fetchImpl(currentUrl, {
-        method: 'PUT',
+        method,
         redirect: 'manual',
         headers: mergeHeaders(
-          { 'content-type': 'application/octet-stream' },
+          body !== undefined
+            ? { 'content-type': 'application/octet-stream' }
+            : {},
           headers
         ),
-        body: bytes,
+        ...(body !== undefined ? { body } : {}),
       });
-      if ([301, 302, 303, 307, 308].includes(response.status)) {
-        if (redirects >= maxRedirects) {
-          try { void Promise.resolve(response.body?.cancel?.()).catch(() => {}); } catch {}
-          throw new RegistryNetworkError('Too many redirects during upload.', { url: String(url) });
-        }
-        const location =
-          response.headers?.get?.('location') ??
-          response.headers?.get?.('Location') ??
-          response.headers?.location;
-        if (!location || typeof location !== 'string') {
-          try { void Promise.resolve(response.body?.cancel?.()).catch(() => {}); } catch {}
-          throw new RegistryNetworkError('Upload redirect missing Location header.', { url: String(url) });
-        }
-        try { void Promise.resolve(response.body?.cancel?.()).catch(() => {}); } catch {}
-        let next;
-        try { next = new URL(location, currentUrl); } catch {
-          throw new RegistryNetworkError('Upload redirect URL is invalid.', { url: String(url) });
-        }
-        currentUrl = assertSafeRemoteUrl(next, 'Upload redirect URL');
-        continue;
+      if (!REDIRECT_STATUSES.has(response.status)) break;
+      cancelResponseBody(response);
+      if (redirects >= maxRedirects) {
+        throw new Error('Too many redirects during upload.');
       }
-      break;
+      const location = readRedirectLocation(response);
+      if (!location || typeof location !== 'string') {
+        throw new Error('Upload redirect missing Location header.');
+      }
+      const next = assertSafeRedirectTarget(currentUrl, location, {
+        initialUrl: url,
+      });
+      if (response.status === 303) {
+        method = 'GET';
+        body = undefined;
+      }
+      currentUrl = next;
     }
   } catch (error) {
-    if (error instanceof RegistryNetworkError) throw error;
     throw new RegistryNetworkError(
       `Could not upload artifact to ${formatUrlLabel(url)}.`,
       { url: String(url), cause: error }
@@ -173,60 +186,52 @@ async function requestJson(
 ) {
   if (typeof fetchImpl !== 'function')
     throw new Error('This Node runtime does not provide fetch.');
-  const initialUrl = assertSafeRemoteUrl(url, 'Registry URL');
 
   let response;
-  let currentUrl = initialUrl;
+  let currentUrl = url;
+  let currentMethod = method;
+  let currentBody =
+    requestBody !== undefined ? JSON.stringify(requestBody) : undefined;
   const maxRedirects = 5;
   try {
     for (let redirects = 0; ; redirects += 1) {
       response = await fetchImpl(currentUrl, {
-        method,
+        method: currentMethod,
         redirect: 'manual',
         headers: mergeHeaders(
           {
             accept: 'application/json',
-            ...(requestBody !== undefined && method !== 'GET' && method !== 'HEAD'
+            ...(currentBody !== undefined
               ? { 'content-type': 'application/json' }
-              : requestBody !== undefined
-                ? { 'content-type': 'application/json' }
-                : {}),
+              : {}),
           },
           headers
         ),
-        ...(requestBody !== undefined
-          ? { body: JSON.stringify(requestBody) }
-          : {}),
+        ...(currentBody !== undefined ? { body: currentBody } : {}),
       });
-      if ([301, 302, 303, 307, 308].includes(response.status)) {
-        if (redirects >= maxRedirects) {
-          try { void Promise.resolve(response.body?.cancel?.()).catch(() => {}); } catch {}
-          throw new RegistryNetworkError('Too many redirects while contacting registry.', {
-            url: String(url),
-          });
-        }
-        const location =
-          response.headers?.get?.('location') ??
-          response.headers?.get?.('Location') ??
-          response.headers?.location;
-        if (!location || typeof location !== 'string') {
-          try { void Promise.resolve(response.body?.cancel?.()).catch(() => {}); } catch {}
-          throw new RegistryNetworkError('Registry redirect missing Location header.', {
-            url: String(url),
-          });
-        }
-        try { void Promise.resolve(response.body?.cancel?.()).catch(() => {}); } catch {}
-        let next;
-        try { next = new URL(location, currentUrl); } catch {
-          throw new RegistryNetworkError('Registry redirect URL is invalid.', { url: String(url) });
-        }
-        currentUrl = assertSafeRemoteUrl(next, 'Registry redirect URL');
-        continue;
+      if (!REDIRECT_STATUSES.has(response.status)) break;
+      cancelResponseBody(response);
+      if (redirects >= maxRedirects) {
+        throw new Error('Too many redirects while contacting registry.');
       }
-      break;
+      const location = readRedirectLocation(response);
+      if (!location || typeof location !== 'string') {
+        throw new Error('Registry redirect missing Location header.');
+      }
+      const next = assertSafeRedirectTarget(currentUrl, location, {
+        initialUrl: url,
+      });
+      if (
+        response.status === 303 ||
+        ((response.status === 301 || response.status === 302) &&
+          currentMethod === 'POST')
+      ) {
+        currentMethod = 'GET';
+        currentBody = undefined;
+      }
+      currentUrl = next;
     }
   } catch (error) {
-    if (error instanceof RegistryNetworkError || error instanceof RegistryError) throw error;
     throw new RegistryNetworkError(
       `Could not reach registry at ${formatUrlLabel(url)}.`,
       { url: String(url), cause: error }

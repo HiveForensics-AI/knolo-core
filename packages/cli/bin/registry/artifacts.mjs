@@ -74,6 +74,9 @@ export async function downloadBlobToTemp(url, {
         `Artifact download failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`
       );
     }
+    if (response.url) {
+      assertSafeRemoteUrl(response.url, 'Blob redirect URL');
+    }
 
     contentLength = readContentLength(response);
     if (contentLength !== undefined && contentLength > MAX_ARTIFACT_BYTES) {
