@@ -1,0 +1,38 @@
+name: node-platform-unit-tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: "Node packages on ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install pinned workspace dependencies
+        run: npm ci
+      - name: Test @knolo/core
+        run: npm run test --workspace @knolo/core
+      - name: Build @knolo/box CLI test fixture
+        run: npm run build --workspace @knolo/box
+      - name: Test @knolo/cli
+        run: npm run test --workspace @knolo/cli
+      - name: Test @knolo/mcp
+        run: npm run test --workspace @knolo/mcp
+      - name: Test @knolo/box
+        run: npm run test --workspace @knolo/box
+      - name: Verify the cross-platform workflow contract
+        run: node --test .github/workflows/test/node-platform-unit-tests.test.mjs

@@ -57,7 +57,9 @@ async function addMount(args, options) {
   const bytes = await readImage(resolved.filePath);
   const sha256 = digest(bytes);
   if (sha256 !== resolved.sha256) {
-    throw new Error('Image bytes do not match the pin. Nothing was written.');
+    throw new Error(
+      `Image bytes do not match the pin (expected ${resolved.sha256}, got ${sha256}). Check --path or re-pin the image before retrying. Nothing was written.`
+    );
   }
   let image;
   try {
@@ -73,7 +75,7 @@ async function addMount(args, options) {
   }
   if (resolved.stateRoot && resolved.stateRoot !== image.stateRoot) {
     throw new Error(
-      'Image stateRoot does not match the pin. Nothing was written.'
+      `Image stateRoot does not match the pin (expected ${resolved.stateRoot}, got ${image.stateRoot}). Check knolo.lock.json and the image file before retrying. Nothing was written.`
     );
   }
   const policy = await readPolicy(policyPath);
@@ -87,13 +89,23 @@ async function addMount(args, options) {
   }
   if (policyRoot !== image.commit.policyRoot) {
     throw new Error(
-      'Policy root does not match the image. Nothing was written.'
+      `Policy root does not match the image (policy ${policyRoot}, image ${image.commit.policyRoot}). Check that --policy points to the exact policy JSON used when building this image. Nothing was written.`
     );
   }
   const principal = readerPrincipal(policy);
   const identity = mountIdentity(loaded.value, flags.agent);
   const id = flags.id ?? resolved.id;
   assertId(id, 'mount id');
+  // Every sha256: reference defaults to the id "pack". Without this check a
+  // second digest mount would silently take the place of the first one.
+  if (loaded.existed && !flags.id && DIGEST_PATTERN.test(ref)) {
+    const current = mountsOf(loaded.value).find((item) => item.id === id);
+    if (current && current.sha256 !== sha256) {
+      throw new Error(
+        `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
+      );
+    }
+  }
   const mount = {
     id,
     path: resolved.filePath,
@@ -259,7 +271,8 @@ async function defaultAddPack(ref, options) {
     cwd: options.cwd ?? process.cwd(),
     homeDir: options.homeDir ?? homedir(),
     env: options.env ?? process.env,
-    print: options.print ?? console.log,
+    // Keep stdout a single mount report, just as on a cache hit.
+    print: () => {},
   });
 }
 
@@ -280,19 +293,22 @@ function readerPrincipal(policy) {
     if (typeof rule?.principal === 'string' && rule.principal)
       named.add(rule.principal);
   }
-  if (named.size === 0 && policy.default === 'allow') named.add('mcp:reader');
   const matches = [...named]
     .filter(
       (principal) =>
         allows(policy, principal, 'query') && allows(policy, principal, 'read')
     )
     .sort();
-  if (matches.length === 0) {
-    throw new Error(
-      'Policy allows no principal for query and read. Nothing was written.'
-    );
+  if (matches.length > 0) return matches[0];
+  if (
+    allows(policy, 'mcp:reader', 'query') &&
+    allows(policy, 'mcp:reader', 'read')
+  ) {
+    return 'mcp:reader';
   }
-  return matches[0];
+  throw new Error(
+    'Policy allows no principal for query and read. Check --policy and add allow rules for both action "query" and action "read" on kind "chunk" for the same principal (for example "box:reader"). Nothing was written.'
+  );
 }
 
 function allows(policy, principal, action) {
@@ -352,17 +368,33 @@ function mountsOf(config) {
   return config.mounts;
 }
 
-async function readPolicy(policyPath) {
-  let text;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
+
+function decodeUtf8OrThrow(bytes, label) {
   try {
-    text = await readFile(policyPath, 'utf8');
+    return FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(`${label} is not valid UTF-8. Nothing was written.`);
+  }
+}
+
+async function readPolicy(policyPath) {
+  let bytes;
+  try {
+    const metadata = await stat(policyPath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error('policy must be a regular file no larger than 32 MB.');
+    }
+    bytes = await readFile(policyPath);
   } catch (error) {
     throw new Error(
       `Could not read policy: ${messageOf(error)} Nothing was written.`
     );
   }
+  const text = decodeUtf8OrThrow(bytes, 'Policy');
   try {
-    const policy = JSON.parse(text);
+    const policy = JSON.parse(text.replace(/^\uFEFF/, ''));
     if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
       throw new Error('policy must be a JSON object');
     }
@@ -401,13 +433,20 @@ async function assertPresent(filePath, missingMessage) {
 }
 
 async function readConfig(configPath) {
-  let text;
+  let bytes;
   try {
-    text = await readFile(configPath, 'utf8');
+    const metadata = await stat(configPath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error(
+        'knolo-mcp.json must be a regular file no larger than 32 MB. Nothing was written.'
+      );
+    }
+    bytes = await readFile(configPath);
   } catch (error) {
     if (error?.code === 'ENOENT') return { existed: false, value: null };
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, 'knolo-mcp.json');
   try {
     // Windows editors and PowerShell save UTF-8 with a byte order mark, which
     // readFile keeps and JSON.parse rejects. @knolo/mcp serves such a config,
@@ -424,21 +463,32 @@ async function readConfig(configPath) {
 
 async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
-  let text;
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error(
+        'knolo.lock.json must be a regular file no larger than 32 MB. Nothing was written.'
+      );
+    }
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, 'knolo.lock.json');
   let value;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('knolo.lock.json is invalid JSON. Nothing was written.');
   }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('knolo.lock.json must be a JSON object. Nothing was written.');
+  }
   const packs =
-    value?.packs &&
+    Object.hasOwn(value, 'packs') &&
+    value.packs &&
     typeof value.packs === 'object' &&
     !Array.isArray(value.packs)
       ? value.packs

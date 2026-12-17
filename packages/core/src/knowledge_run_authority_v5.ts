@@ -45,7 +45,7 @@ export type KnowledgeRunAuthorityAsyncVerificationOptionsV1 = Omit<KnowledgeRunA
 };
 
 export function runAuthorityPayloadV1(envelope: KnowledgeRunAuthorityEnvelopeV1): Uint8Array {
-  return canonicalCbor({ algorithm: envelope.algorithm, expiresAt: envelope.expiresAt, imageStateRoot: envelope.imageStateRoot, issuedAt: envelope.issuedAt, issuer: envelope.issuer, keyId: envelope.keyId ?? null, keyringRoot: envelope.keyringRoot ?? null, runId: envelope.runId, runRoot: envelope.runRoot, subject: envelope.subject, version: envelope.version } as unknown as CborValue);
+  return canonicalCbor({ algorithm: envelope.algorithm, expiresAt: envelope.expiresAt, imageStateRoot: envelope.imageStateRoot, issuedAt: envelope.issuedAt, issuer: envelope.issuer, keyId: ownField(envelope, 'keyId') ?? null, keyringRoot: ownField(envelope, 'keyringRoot') ?? null, runId: envelope.runId, runRoot: envelope.runRoot, subject: envelope.subject, version: envelope.version } as unknown as CborValue);
 }
 
 export function runAuthorityRootV1(envelope: KnowledgeRunAuthorityEnvelopeV1): Digest {
@@ -56,8 +56,10 @@ export function verifyKnowledgeRunAuthorityV5(run: KnowledgeRunV1, envelope: Kno
   verifyKnowledgeRunV1(run);
   validateEnvelope(envelope, options.now);
   assertBinding(run, envelope, options.expectedKeyringRoot);
-  const key = options.resolveKey(envelope.issuer, envelope.algorithm, envelope.keyId);
-  if (!(key instanceof Uint8Array) || !options.verifySignature(envelope.algorithm, key, runAuthorityPayloadV1(envelope), envelope.signature)) throw new Error('V5 run authority signature verification failed.');
+  const key = options.resolveKey(envelope.issuer, envelope.algorithm, ownField(envelope, 'keyId'));
+  if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 run authority signature verification failed.');
+  const verified = options.verifySignature(envelope.algorithm, key, runAuthorityPayloadV1(envelope), envelope.signature);
+  if (verified !== true) throw new Error('V5 run authority signature verification failed.');
   return result(envelope);
 }
 
@@ -65,19 +67,51 @@ export async function verifyKnowledgeRunAuthorityV5Async(run: KnowledgeRunV1, en
   verifyKnowledgeRunV1(run);
   validateEnvelope(envelope, options.now);
   assertBinding(run, envelope, options.expectedKeyringRoot);
-  const key = options.resolveKey(envelope.issuer, envelope.algorithm, envelope.keyId);
-  if (!(key instanceof Uint8Array) || !await options.verifySignature(envelope.algorithm, key, runAuthorityPayloadV1(envelope), envelope.signature)) throw new Error('V5 run authority signature verification failed.');
-  return result(envelope);
+  const key = options.resolveKey(envelope.issuer, envelope.algorithm, ownField(envelope, 'keyId'));
+  if (!(key instanceof Uint8Array) || key.length === 0) throw new Error('V5 run authority signature verification failed.');
+  const payload = runAuthorityPayloadV1(envelope);
+  const verifiedResult = result(envelope);
+  const verified = await options.verifySignature(envelope.algorithm, key, payload, envelope.signature);
+  if (verified !== true) throw new Error('V5 run authority signature verification failed.');
+  return verifiedResult;
+}
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField<T extends object, K extends keyof T>(value: T, key: K): T[K] | undefined {
+  return hasOwn(value, String(key)) ? value[key] : undefined;
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
 }
 
 function validateEnvelope(envelope: KnowledgeRunAuthorityEnvelopeV1, now: number): void {
-  if (!envelope || envelope.version !== 1 || !envelope.issuer || !envelope.subject || !envelope.algorithm || !isDigest(envelope.runId) || !isDigest(envelope.runRoot) || !isDigest(envelope.imageStateRoot) || (envelope.keyringRoot !== undefined && !isDigest(envelope.keyringRoot)) || (envelope.keyId !== undefined && !envelope.keyId) || !(envelope.signature instanceof Uint8Array) || envelope.signature.length === 0 || !Number.isSafeInteger(now) || !Number.isSafeInteger(envelope.issuedAt) || !Number.isSafeInteger(envelope.expiresAt) || envelope.issuedAt > now || now >= envelope.expiresAt) throw new Error('Malformed or expired V5 run authority envelope.');
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) throw new Error('Malformed or expired V5 run authority envelope.');
+  const version = ownField(envelope, 'version');
+  const issuer = ownField(envelope, 'issuer');
+  const subject = ownField(envelope, 'subject');
+  const algorithm = ownField(envelope, 'algorithm');
+  const runId = ownField(envelope, 'runId');
+  const runRoot = ownField(envelope, 'runRoot');
+  const imageStateRoot = ownField(envelope, 'imageStateRoot');
+  const keyringRoot = ownField(envelope, 'keyringRoot');
+  const keyId = ownField(envelope, 'keyId');
+  const signature = ownField(envelope, 'signature');
+  const issuedAt = ownField(envelope, 'issuedAt');
+  const expiresAt = ownField(envelope, 'expiresAt');
+  if (version !== 1 || typeof issuer !== 'string' || !issuer || typeof subject !== 'string' || !subject || typeof algorithm !== 'string' || !algorithm || !isDigest(runId) || !isDigest(runRoot) || !isDigest(imageStateRoot) || (keyringRoot !== undefined && !isDigest(keyringRoot)) || (keyId !== undefined && (typeof keyId !== 'string' || !keyId)) || !(signature instanceof Uint8Array) || signature.length === 0 || !isNonNegativeSafeInt(now) || !isNonNegativeSafeInt(issuedAt) || !isNonNegativeSafeInt(expiresAt) || issuedAt > now || now >= expiresAt) throw new Error('Malformed or expired V5 run authority envelope.');
 }
 
 function assertBinding(run: KnowledgeRunV1, envelope: KnowledgeRunAuthorityEnvelopeV1, expectedKeyringRoot?: Digest): void {
   if (envelope.runId !== run.runId || envelope.runRoot !== run.runRoot || envelope.imageStateRoot !== run.imageStateRoot) throw new Error('V5 run authority binding mismatch.');
-  if (envelope.keyringRoot !== undefined && expectedKeyringRoot !== envelope.keyringRoot) throw new Error('V5 run authority keyring root mismatch.');
+  if (ownField(envelope, 'keyringRoot') !== expectedKeyringRoot) throw new Error('V5 run authority keyring root mismatch.');
 }
 
-function result(envelope: KnowledgeRunAuthorityEnvelopeV1): KnowledgeRunAuthorityVerificationV1 { return { valid: true, envelopeRoot: runAuthorityRootV1(envelope), issuer: envelope.issuer, subject: envelope.subject, runId: envelope.runId, runRoot: envelope.runRoot, imageStateRoot: envelope.imageStateRoot, ...(envelope.keyringRoot === undefined ? {} : { keyringRoot: envelope.keyringRoot }) }; }
+function result(envelope: KnowledgeRunAuthorityEnvelopeV1): KnowledgeRunAuthorityVerificationV1 {
+  const keyringRoot = ownField(envelope, 'keyringRoot');
+  return { valid: true, envelopeRoot: runAuthorityRootV1(envelope), issuer: envelope.issuer, subject: envelope.subject, runId: envelope.runId, runRoot: envelope.runRoot, imageStateRoot: envelope.imageStateRoot, ...(keyringRoot === undefined ? {} : { keyringRoot }) };
+}
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }

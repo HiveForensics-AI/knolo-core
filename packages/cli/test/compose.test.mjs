@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash, webcrypto } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -87,6 +87,16 @@ test('compose create, verify, attest, and refuse overwrite', async () => {
     const expired = run(['verify-attestation', 'signed.json', '--public-key', 'key.json', '--now', '1800000000000'], dir);
     assert.equal(expired.status, 1);
     assert.match(expired.stdout, /ATTESTATION_EXPIRED/);
+    const { signature: _signature, ...unsignedRecord } = JSON.parse(readFileSync(signedOut, 'utf8'));
+    writeFileSync(path.join(dir, 'unsigned.json'), `${JSON.stringify(unsignedRecord, null, 2)}\n`);
+    for (const command of [['verify-attestation'], ['attest', 'verify']]) {
+      const unsigned = run([...command, 'unsigned.json', '--public-key', 'key.json', '--now', '1700000001000'], dir);
+      assert.equal(unsigned.status, 1, unsigned.stdout);
+      assert.equal(unsigned.stdout.trim(), 'ATTESTATION_UNSIGNED');
+    }
+    const unsignedContent = run(['verify-attestation', 'unsigned.json', '--public-key', 'key.json', '--content-only'], dir);
+    assert.equal(unsignedContent.status, 0, unsignedContent.stderr || unsignedContent.stdout);
+    assert.equal(unsignedContent.stdout.trim(), 'VERIFIED');
     const tampered = JSON.parse(readFileSync(signedOut, 'utf8'));
     const raw = Buffer.from(tampered.signature.signature, 'base64');
     raw[0] ^= 1;
@@ -185,6 +195,234 @@ test('excerpt bytes, composition roots, and keyring roots fail closed', async ()
     const revoked = run(['verify-attestation', 'signed.json', '--keyring', 'keyring.json', '--now', String(revokedAt)], dir);
     assert.equal(revoked.status, 1);
     assert.match(revoked.stdout, /ATTESTATION_KEY_MISMATCH/);
+    const unsignedOnly = run(['verify-attestation', 'cited.json', '--keyring', 'keyring.json', '--now', '1700000000400'], dir);
+    assert.equal(unsignedOnly.status, 1, unsignedOnly.stdout);
+    assert.equal(unsignedOnly.stdout.trim(), 'ATTESTATION_UNSIGNED');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('compose verify supports directory --member overrides and checks nested composition bundle digests', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-override-'));
+  try {
+    const host = createKnowledgeImageV5({
+      actor: 'cli-host',
+      sequence: 1,
+      objects: [{ kind: 'chunk', bytes: encoder.encode('Host sentence for nested composition.'), meta: { source: 'host.txt' } }],
+    });
+    const leaf = createKnowledgeImageV5({
+      actor: 'cli-leaf',
+      sequence: 1,
+      objects: [{ kind: 'chunk', bytes: encoder.encode('Leaf sentence for nested composition.'), meta: { source: 'leaf.txt' } }],
+    });
+    writeFileSync(path.join(dir, 'host.knolo'), host.bytes);
+    writeFileSync(path.join(dir, 'leaf.knolo'), leaf.bytes);
+    writeFileSync(path.join(dir, 'child-members.json'), `${JSON.stringify({
+      format: 'composition-members-1',
+      version: 1,
+      members: [{ alias: 'leaf', kind: 'v5-image', path: 'leaf.knolo' }],
+    }, null, 2)}\n`);
+    const childCreated = run(['compose', 'create', '--members', 'child-members.json', '--out', 'child', '--host', 'host.knolo', '--availability', 'digest'], dir);
+    assert.equal(childCreated.status, 0, childCreated.stderr || childCreated.stdout);
+
+    const domainDir = path.resolve(process.cwd(), '../../domains/contracts');
+    writeFileSync(path.join(dir, 'parent-members.json'), `${JSON.stringify({
+      format: 'composition-members-1',
+      version: 1,
+      members: [
+        { alias: 'child', kind: 'composition', path: 'child' },
+        { alias: 'rules', kind: 'domain-pack', path: domainDir },
+      ],
+    }, null, 2)}\n`);
+    const parentCreated = run(['compose', 'create', '--members', 'parent-members.json', '--out', 'parent'], dir);
+    assert.equal(parentCreated.status, 0, parentCreated.stderr || parentCreated.stdout);
+
+    const overrideVerified = run([
+      'compose',
+      'verify',
+      'parent',
+      '--member',
+      'child=child',
+      '--member',
+      `rules=${domainDir}`,
+    ], dir);
+    assert.equal(overrideVerified.status, 0, overrideVerified.stderr || overrideVerified.stdout);
+    assert.equal(overrideVerified.stdout.trim(), 'VERIFIED');
+
+    const nestedRecordPath = path.join(dir, 'parent/members/child/composition.json');
+    const nestedRecord = readFileSync(nestedRecordPath, 'utf8');
+    writeFileSync(nestedRecordPath, `${nestedRecord} `);
+    const tamperedNested = run(['compose', 'verify', 'parent'], dir);
+    assert.equal(tamperedNested.status, 1);
+    assert.match(tamperedNested.stdout, /COMPOSITION_DIGEST_MISMATCH/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('compose/attest reject empty flag values and malformed timestamps instead of failing open', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-flags-'));
+  try {
+    const encoder = new TextEncoder();
+    const host = createKnowledgeImageV5({
+      actor: 'cli-host',
+      sequence: 1,
+      objects: [{ kind: 'chunk', bytes: encoder.encode('Host sentence.'), meta: { source: 'host.txt' } }],
+    });
+    writeFileSync(path.join(dir, 'host.knolo'), host.bytes);
+    writeFileSync(path.join(dir, 'members.json'), `${JSON.stringify({
+      format: 'composition-members-1',
+      version: 1,
+      members: [{ alias: 'host-copy', kind: 'v5-image', path: 'host.knolo' }],
+    }, null, 2)}\n`);
+    assert.equal(run(['compose', 'create', '--members', 'members.json', '--out', 'composition'], dir).status, 0);
+
+    const unsigned = run([
+      'attest',
+      'create',
+      '--composition',
+      'composition',
+      '--subject',
+      'composition',
+      '--statement',
+      'mount',
+      '--out',
+      'unsigned.json',
+    ], dir);
+    assert.equal(unsigned.status, 0, unsigned.stderr || unsigned.stdout);
+
+    // Empty flag values must fail closed instead of skipping key/composition verification.
+    for (const badArgs of [
+      ['verify-attestation', 'unsigned.json', '--public-key', ''],
+      ['verify-attestation', 'unsigned.json', '--keyring', ''],
+      ['attest', 'verify', 'unsigned.json', '--composition', ''],
+    ]) {
+      const res = run(badArgs, dir);
+      assert.equal(res.status, 1, badArgs.join(' '));
+      assert.match(res.stderr, /Missing value for --/);
+    }
+
+    const pair = await webcrypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+    const privateKey = Buffer.from(await webcrypto.subtle.exportKey('pkcs8', pair.privateKey)).toString('base64');
+    const publicKey = Buffer.from(await webcrypto.subtle.exportKey('raw', pair.publicKey)).toString('base64');
+    writeFileSync(path.join(dir, 'key.json'), `${JSON.stringify({
+      principal: 'knolo:test',
+      keyId: 'key-1',
+      privateKey,
+      publicKey,
+    }, null, 2)}\n`);
+
+    const badSign = run([
+      'attest',
+      'create',
+      '--composition',
+      'composition',
+      '--subject',
+      'composition',
+      '--statement',
+      'mount',
+      '--out',
+      'bad-ts.json',
+      '--sign-key',
+      'key.json',
+      '--issued-at',
+      '   ',
+      '--expires-at',
+      '1800000000000',
+    ], dir);
+    assert.equal(badSign.status, 1);
+    assert.equal(existsSync(path.join(dir, 'bad-ts.json')), false);
+
+    const signed = run([
+      'attest',
+      'create',
+      '--composition',
+      'composition',
+      '--subject',
+      'composition',
+      '--statement',
+      'mount',
+      '--out',
+      'signed.json',
+      '--sign-key',
+      'key.json',
+      '--issued-at',
+      '1700000000000',
+      '--expires-at',
+      '1800000000000',
+    ], dir);
+    assert.equal(signed.status, 0, signed.stderr || signed.stdout);
+
+    for (const badNow of ['   ', '0x10', '1e12', '-1', '1700000000000.5']) {
+      const res = run(['verify-attestation', 'signed.json', '--public-key', 'key.json', '--now', badNow], dir);
+      assert.equal(res.status, 1, `bad --now=${badNow}`);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('compose and attest reject unknown, cross-subcommand, duplicate, and stray arguments', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-strict-'));
+  try {
+    const unknownCases = [
+      ['compose', 'create', '--members', 'm.json', '--out', 'out', '--unknown', '1'],
+      ['compose', 'create', '--members', 'm.json', '--out', 'out', '--__proto__', 'polluted'],
+      ['compose', 'verify', 'comp', '-q'],
+      ['attest', 'verify', 'att.json', '--bogus', '1'],
+      ['verify-attestation', 'att.json', '-x'],
+    ];
+    for (const args of unknownCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Unknown flag /, args.join(' '));
+    }
+
+    const crossCases = [
+      ['compose', 'create', '--members', 'm.json', '--out', 'out', '--require-material'],
+      ['compose', 'verify', 'comp', '--json'],
+      ['compose', 'verify', 'comp', '--out', 'ignored'],
+      ['compose', 'excerpt', '--image', 'a.knolo', '--object', 'o1', '--out', 'e.json', '--json'],
+      ['compose', 'query', '--composition', 'comp', '--out', 'ignored'],
+      ['attest', 'create', '--composition', 'comp', '--subject', 'composition', '--statement', 'mount', '--out', 'a.json', '--content-only'],
+      ['attest', 'verify', 'a.json', '--out', 'ignored'],
+      ['verify-attestation', 'a.json', '--statement', 'mount'],
+    ];
+    for (const args of crossCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Unknown flag --.+ for /, args.join(' '));
+    }
+
+    const dupCases = [
+      ['compose', 'create', '--members', 'm.json', '--out', 'a', '--out', 'b'],
+      ['compose', 'verify', 'comp', '--host', 'a.knolo', '--host', 'b.knolo'],
+      ['compose', 'excerpt', '--image', 'a.knolo', '--image', 'b.knolo', '--object', 'o1', '--out', 'e.json'],
+      ['compose', 'query', '--composition', 'c1', '--composition', 'c2'],
+      ['attest', 'create', '--composition', 'c', '--subject', 'composition', '--statement', 'mount', '--statement', 'used', '--out', 'a.json'],
+      ['verify-attestation', 'a.json', '--now', '100', '--now', '200'],
+    ];
+    for (const args of dupCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Duplicate flag --/, args.join(' '));
+    }
+
+    const strayPosCases = [
+      ['compose', 'create', 'extra', '--members', 'm.json', '--out', 'out'],
+      ['compose', 'verify', 'comp1', 'comp2'],
+      ['compose', 'excerpt', 'extra', '--image', 'a.knolo', '--object', 'o1', '--out', 'e.json'],
+      ['compose', 'query', 'extra', '--composition', 'comp'],
+      ['attest', 'create', 'extra', '--composition', 'comp', '--subject', 'composition', '--statement', 'mount', '--out', 'a.json'],
+      ['attest', 'verify', 'a1.json', 'a2.json'],
+      ['verify-attestation', 'a1.json', 'a2.json'],
+    ];
+    for (const args of strayPosCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Unexpected argument/, args.join(' '));
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -8,13 +8,19 @@ function tryParseJson(input: string): unknown | null {
   }
 }
 
-function findBalancedJsonObject(text: string): string | null {
+// Find the next top-level `{...}` group at or after `from`. String state is only
+// tracked inside a group, so a stray `"` in the prose before the JSON (for
+// example `12" pipe`) cannot hide a later object.
+function findBalancedJsonObject(
+  text: string,
+  from = 0
+): { start: number; end: number } | null {
   let depth = 0;
   let start = -1;
   let inString = false;
   let escaped = false;
 
-  for (let i = 0; i < text.length; i++) {
+  for (let i = from; i < text.length; i++) {
     const char = text[i];
 
     if (inString) {
@@ -32,23 +38,27 @@ function findBalancedJsonObject(text: string): string | null {
       continue;
     }
 
+    if (depth === 0) {
+      if (char === '{') {
+        start = i;
+        depth = 1;
+      }
+      continue;
+    }
+
     if (char === '"') {
       inString = true;
       continue;
     }
 
     if (char === '{') {
-      if (depth === 0) start = i;
       depth += 1;
       continue;
     }
 
     if (char === '}') {
-      if (depth === 0) continue;
       depth -= 1;
-      if (depth === 0 && start >= 0) {
-        return text.slice(start, i + 1);
-      }
+      if (depth === 0) return { start, end: i + 1 };
     }
   }
 
@@ -78,17 +88,25 @@ function parseFromMarkerLine(text: string): ToolCallV1 | null {
     const tail = line.slice(markerIndex + 'TOOL_CALL:'.length).trim();
     if (!tail) continue;
 
-    const objectText = findBalancedJsonObject(tail) ?? tail;
+    const found = findBalancedJsonObject(tail);
+    const objectText = found ? tail.slice(found.start, found.end) : tail;
     const parsed = parseToolCallCandidate(objectText);
     if (parsed) return parsed;
   }
   return null;
 }
 
-function parseFirstJsonObject(text: string): unknown | null {
-  const objectText = findBalancedJsonObject(text);
-  if (!objectText) return null;
-  return tryParseJson(objectText);
+// Try each top-level `{...}` group in order, so an unrelated brace group such
+// as `{query}` or `{"note":"hi"}` before the call does not end the search.
+function parseFromJsonObjects(text: string): ToolCallV1 | null {
+  let from = 0;
+  for (;;) {
+    const found = findBalancedJsonObject(text, from);
+    if (!found) return null;
+    const parsed = parseToolCallCandidate(text.slice(found.start, found.end));
+    if (parsed) return parsed;
+    from = found.end;
+  }
 }
 
 export function parseToolCallV1FromText(text: string): ToolCallV1 | null {
@@ -103,6 +121,5 @@ export function parseToolCallV1FromText(text: string): ToolCallV1 | null {
   const marker = parseFromMarkerLine(text);
   if (marker) return marker;
 
-  const firstObject = parseFirstJsonObject(text);
-  return isToolCallV1(firstObject) ? firstObject : null;
+  return parseFromJsonObjects(text);
 }

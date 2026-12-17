@@ -25,15 +25,27 @@ export const COMPOSITION_CODES = [
 
 export type CompositionCode = (typeof COMPOSITION_CODES)[number];
 
+const COMPOSITION_CODE_SET = new Set<string>(COMPOSITION_CODES);
+
 export class CompositionError extends Error {
   readonly code: CompositionCode;
   readonly path?: string;
 
   constructor(code: CompositionCode, message: string, path?: string, cause?: unknown) {
+    if (typeof code !== 'string' || !COMPOSITION_CODE_SET.has(code)) {
+      throw new RangeError(`Unknown CompositionError code: ${String(code)}.`);
+    }
     super(message);
     this.name = 'CompositionError';
     this.code = code;
     this.path = path;
-    if (cause !== undefined) Object.defineProperty(this, 'cause', { value: cause });
+    if (cause !== undefined) {
+      Object.defineProperty(this, 'cause', {
+        value: cause,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+    }
   }
 }

@@ -99,8 +99,8 @@ async function produceModel(authoring, flags) {
   const image = flags.image ? readBytes(flags.image) : undefined;
   let catalog;
   if (image) {
-    const catalogModule = await loadCatalog();
-    const opened = catalogModule.openEvidenceCatalog(image);
+    const openEvidenceCatalog = authoring.openEvidenceCatalog ?? (await loadCatalog()).openEvidenceCatalog;
+    const opened = openEvidenceCatalog(image);
     if (!opened.ok) return fail(flags, opened.diagnostics);
     catalog = opened.catalog;
   }
@@ -211,16 +211,21 @@ export function loadDomainDirectory(authoring, directory) {
       else rules.push(item.value);
     }
   }
-  if (Array.isArray(value.rules)) rules.push(...value.rules);
-  value.rules = rules;
-  const planTemplates = value.planTemplates && typeof value.planTemplates === 'object' ? { ...value.planTemplates } : {};
+  if (value.rules === undefined) value.rules = rules;
+  else if (Array.isArray(value.rules)) value.rules = [...rules, ...value.rules];
+  const planTemplates = Object.create(null);
+  const inlinePlans = value.planTemplates;
+  const hasValidInlinePlans = Boolean(
+    inlinePlans && typeof inlinePlans === 'object' && !Array.isArray(inlinePlans)
+  );
+  if (hasValidInlinePlans) Object.assign(planTemplates, inlinePlans);
   const plansDir = path.join(resolved, 'plans');
   if (existsSync(plansDir)) {
     for (const name of readdirSync(plansDir).filter((entry) => entry.endsWith('.json')).sort()) {
       planTemplates[name.replace(/\.json$/, '')] = readBoundedJson(path.join(plansDir, name));
     }
   }
-  value.planTemplates = planTemplates;
+  if (inlinePlans === undefined || hasValidInlinePlans) value.planTemplates = planTemplates;
   const fixtures = [];
   const fixturesDir = path.join(resolved, 'fixtures');
   if (existsSync(fixturesDir)) {

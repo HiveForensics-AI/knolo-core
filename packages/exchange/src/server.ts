@@ -1,6 +1,6 @@
 import { createServer } from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
@@ -129,21 +129,26 @@ async function handle(
     return;
   }
   if (request.method === 'GET' && offerMatch) {
-    sendBytes(
-      response,
-      200,
-      'application/cbor',
-      await readOfferFile(config.storePath, offerMatch[1])
+    const { bytes } = await loadVerifiedStoredOffer(
+      config,
+      identity,
+      offerMatch[1],
+      now()
     );
+    sendBytes(response, 200, 'application/cbor', bytes);
     return;
   }
   if (request.method === 'POST' && decisionMatch) {
-    const offer = decodeKnowledgeExchangeOfferV1(
-      await readOfferFile(config.storePath, decisionMatch[1])
+    const currentNow = now();
+    const { offer } = await loadVerifiedStoredOffer(
+      config,
+      identity,
+      decisionMatch[1],
+      currentNow
     );
     const body = await readBody(request, 1024 * 1024);
     const decision = decodeKnowledgeExchangeDecisionV1(body);
-    await verifyDecision(identity, offer, decision, now());
+    await verifyDecision(identity, offer, decision, currentNow);
     if (decision.offerId !== offer.offerId)
       throw new HttpFailure(
         400,
@@ -194,10 +199,14 @@ async function sendBlob(
   const decision = decodeKnowledgeExchangeDecisionV1(
     new Uint8Array(decisionBytes)
   );
-  const offer = decodeKnowledgeExchangeOfferV1(
-    await readOfferFile(config.storePath, decision.offerId)
+  const currentNow = now();
+  const { offer } = await loadVerifiedStoredOffer(
+    config,
+    identity,
+    decision.offerId,
+    currentNow
   );
-  await verifyDecision(identity, offer, decision, now());
+  await verifyDecision(identity, offer, decision, currentNow);
   if (decision.decision !== 'accept')
     throw new HttpFailure(
       403,
@@ -234,13 +243,47 @@ async function sendBlob(
   const truncated = truncateAfter !== undefined && slice.length > truncateAfter;
   const payload = truncated ? slice.subarray(0, truncateAfter) : slice;
   if (full && !truncated) {
-    await writeSenderReceipt(config, identity, homeDir, now, offer, decision);
+    await writeSenderReceipt(
+      config,
+      identity,
+      homeDir,
+      () => currentNow,
+      offer,
+      decision
+    );
   }
   response.writeHead(
     full && !truncated ? 200 : 206,
     contentHeaders(full && !truncated, bytes.length, range, payload.length)
   );
   response.end(Buffer.from(payload));
+}
+
+async function loadVerifiedStoredOffer(
+  config: ExchangeConfig,
+  identity: ExchangeIdentity,
+  expectedOfferId: string,
+  currentNow: number
+): Promise<{ offer: KnowledgeExchangeOfferV1; bytes: Uint8Array }> {
+  const bytes = await readOfferFile(config.storePath, expectedOfferId);
+  const offer = decodeKnowledgeExchangeOfferV1(bytes);
+  if (offer.offerId !== expectedOfferId) {
+    throw new HttpFailure(400, 'V5 exchange offer ID mismatch.', 'binding');
+  }
+  await verifyKnowledgeExchangeOfferWithEd25519(
+    offer,
+    identity.keyring,
+    currentNow,
+    globalThis.crypto
+  );
+  if (offer.sender !== config.identity.principal) {
+    throw new HttpFailure(
+      403,
+      'V5 exchange offer sender is not this host.',
+      'unauthorized-recipient'
+    );
+  }
+  return { offer, bytes };
 }
 
 async function verifyDecision(
@@ -259,6 +302,13 @@ async function verifyDecision(
     );
   } catch (error) {
     throw mapCoreError(error);
+  }
+  if (decision.expiresAt > offer.expiresAt) {
+    throw new HttpFailure(
+      400,
+      'V5 exchange decision expires after the offer.',
+      'binding'
+    );
   }
 }
 
@@ -332,13 +382,24 @@ async function writeSenderReceipt(
   );
 }
 
+export function constantTimeBearerMatch(
+  header: string | undefined,
+  adminToken: string | undefined
+): boolean {
+  if (!adminToken || typeof header !== 'string') return false;
+  const expected = Buffer.from(`Bearer ${adminToken}`, 'utf8');
+  const actual = Buffer.from(header, 'utf8');
+  if (expected.length !== actual.length) return false;
+  return timingSafeEqual(expected, actual);
+}
+
 function assertAdmin(config: ExchangeConfig, request: IncomingMessage): void {
   const remote = request.socket.remoteAddress;
   const loopback =
     remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1';
   if (loopback) return;
   const header = request.headers.authorization;
-  if (config.adminToken && header === `Bearer ${config.adminToken}`) return;
+  if (constantTimeBearerMatch(header, config.adminToken)) return;
   throw new HttpFailure(
     401,
     'V5 exchange offer publication is local.',
@@ -346,7 +407,7 @@ function assertAdmin(config: ExchangeConfig, request: IncomingMessage): void {
   );
 }
 
-function parseRange(
+export function parseRange(
   header: string | string[] | undefined,
   size: number
 ): { start: number; end: number } {
@@ -358,8 +419,8 @@ function parseRange(
   const start = Number(match[1]);
   const end = match[2] ? Number(match[2]) : size - 1;
   if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
     start < 0 ||
     end < start ||
     end >= size
@@ -394,10 +455,18 @@ function readBody(
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let settled = false;
+    const finish = (error?: Error, body?: Uint8Array) => {
+      if (settled) return;
+      settled = true;
+      if (error) reject(error);
+      else resolve(body ?? new Uint8Array());
+    };
     request.on('data', (chunk: Buffer) => {
+      if (settled) return;
       size += chunk.length;
       if (size > limit) {
-        reject(
+        finish(
           new HttpFailure(
             413,
             'V5 exchange body exceeds the size limit.',
@@ -409,8 +478,10 @@ function readBody(
       }
       chunks.push(chunk);
     });
-    request.on('end', () => resolve(new Uint8Array(Buffer.concat(chunks))));
-    request.on('error', reject);
+    request.on('end', () =>
+      finish(undefined, new Uint8Array(Buffer.concat(chunks)))
+    );
+    request.on('error', (error: Error) => finish(error));
   });
 }
 

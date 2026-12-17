@@ -11,7 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
-import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
+import { KAR_CLI_MAX_IMAGE_BYTES, KAR_CLI_MAX_TEXT_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -35,20 +35,102 @@ statement used means a query or KAR evaluation ran. It does not mean the claim i
 Hub attested: true is a listing flag, not this attestation root.
 Signing requires caller-supplied issued-at and expires-at. The CLI does not read the clock.`;
 
+const SUBCOMMAND_SPECS = new Map([
+  [
+    'compose create',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--members',
+        '--out',
+        '--host',
+        '--host-knowledge-root',
+        '--host-state-root',
+        '--host-object-root',
+        '--host-commit-digest',
+        '--availability',
+        '--policy',
+        '--json',
+      ]),
+    },
+  ],
+  [
+    'compose verify',
+    {
+      maxPositionals: 1,
+      flags: new Set(['--member', '--host', '--require-material']),
+    },
+  ],
+  [
+    'compose excerpt',
+    {
+      maxPositionals: 0,
+      flags: new Set(['--image', '--object', '--out']),
+    },
+  ],
+  [
+    'compose query',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--composition',
+        '--eql',
+        '--question',
+        '--policy',
+        '--principal',
+        '--json',
+        '--require-queryable',
+        '--require-policy',
+      ]),
+    },
+  ],
+  [
+    'attest create',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--composition',
+        '--subject',
+        '--statement',
+        '--out',
+        '--alias',
+        '--kar-root',
+        '--knowledge-root',
+        '--state-root',
+        '--sign-key',
+        '--principal',
+        '--key-id',
+        '--issued-at',
+        '--expires-at',
+        '--keyring',
+      ]),
+    },
+  ],
+  [
+    'attest verify',
+    {
+      maxPositionals: 1,
+      flags: new Set(['--composition', '--public-key', '--keyring', '--now', '--content-only']),
+    },
+  ],
+]);
+
 export async function runComposeCli(command, args) {
-  if (command === 'verify-attestation') return attestVerify(parseFlags(args));
+  if (command === 'verify-attestation') {
+    return attestVerify(parseFlags(args, 'attest verify', ATTEST_USAGE));
+  }
   if (command === 'attest') {
     const sub = args[0];
-    if (sub === 'create') return attestCreate(parseFlags(args.slice(1)));
-    if (sub === 'verify') return attestVerify(parseFlags(args.slice(1)));
+    if (sub === 'create') return attestCreate(parseFlags(args.slice(1), 'attest create', ATTEST_USAGE));
+    if (sub === 'verify') return attestVerify(parseFlags(args.slice(1), 'attest verify', ATTEST_USAGE));
     throw new Error(`Unknown attest command.\n${ATTEST_USAGE}`);
   }
   if (command !== 'compose') throw new Error(`Unknown command ${command}`);
   const sub = args[0];
-  if (sub === 'create') return composeCreate(parseFlags(args.slice(1)));
-  if (sub === 'verify') return composeVerify(parseFlags(args.slice(1)));
-  if (sub === 'excerpt') return composeExcerpt(parseFlags(args.slice(1)));
-  if (sub === 'query') return composeQuery(parseFlags(args.slice(1)));
+  if (sub === 'create') return composeCreate(parseFlags(args.slice(1), 'compose create', COMPOSE_USAGE));
+  if (sub === 'verify') return composeVerify(parseFlags(args.slice(1), 'compose verify', COMPOSE_USAGE));
+  if (sub === 'excerpt') return composeExcerpt(parseFlags(args.slice(1), 'compose excerpt', COMPOSE_USAGE));
+  if (sub === 'query') return composeQuery(parseFlags(args.slice(1), 'compose query', COMPOSE_USAGE));
   throw new Error(`Unknown compose command.\n${COMPOSE_USAGE}`);
 }
 
@@ -271,13 +353,28 @@ async function attestVerify(flags) {
     }
   }
   const verdict = await api.verifyCompositionAttestation(attestation, {
-    ...(flags.now !== undefined ? { now: Number(flags.now) } : {}),
+    ...(flags.now !== undefined
+      ? {
+          now: parseUnixMs(
+            flags.now,
+            '--now must be a non-negative integer unix millisecond timestamp.'
+          ),
+        }
+      : {}),
     checkSignature: flags['content-only'] ? false : true,
     ...(flags['public-key'] ? { publicKey: loadPublicKey(flags['public-key']) } : {}),
     ...(flags.keyring ? { keyring: loadKeyring(flags.keyring) } : {}),
   });
   if (!verdict.ok) {
     console.log(verdict.code);
+    process.exitCode = 1;
+    return;
+  }
+  // A key asks for a signature check. The signature is not part of
+  // attestationRoot, so an attestation with no envelope would otherwise
+  // pass that check with nothing checked.
+  if (verdict.signature === 'absent' && !flags['content-only'] && (flags['public-key'] || flags.keyring)) {
+    console.log('ATTESTATION_UNSIGNED');
     process.exitCode = 1;
     return;
   }
@@ -428,7 +525,7 @@ function collectMemberFiles(item, files, bundleMembers, record) {
 
 function loadMemberBytes(dir, bundle, member, overrides) {
   const override = overrides.get(member.alias);
-  if (override) return bytesForKind(member, readBounded(override, KAR_CLI_MAX_IMAGE_BYTES), override);
+  if (override) return loadOverrideMember(member, override);
   const listed = bundle?.members?.find((item) => item.alias === member.alias);
   if (!listed) {
     if (member.kind === 'v5-image' || member.kind === 'v4-pack' || member.kind === 'kar-sidecar') {
@@ -445,14 +542,14 @@ function loadMemberBytes(dir, bundle, member, overrides) {
     return { files };
   }
   if (member.kind === 'composition') {
-    const record = readBoundedJson(safeJoin(dir, listed.path));
+    const record = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const directory = listed.path.split('/').slice(0, -1).join('/');
     const hostPath = directory ? `${directory}/host.knolo` : 'host.knolo';
     const hostFile = (bundle.files ?? []).find((file) => file.path === hostPath);
     return { record, ...(hostFile ? { hostBytes: readBundleFile(dir, bundle, hostPath) } : {}) };
   }
   if (member.kind === 'excerpt') {
-    const excerpt = JSON.parse(readBundleFile(dir, bundle, listed.path).toString('utf8'));
+    const excerpt = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const parentPath = `excerpts/${member.alias}.parent.knolo`;
     const parentFile = (bundle.files ?? []).find((file) => file.path === parentPath);
     return { excerpt, ...(parentFile ? { parentBytes: readBundleFile(dir, bundle, parentPath) } : {}) };
@@ -460,16 +557,24 @@ function loadMemberBytes(dir, bundle, member, overrides) {
   return { bytes: readBundleFile(dir, bundle, listed.path) };
 }
 
-function bytesForKind(member, bytes, file) {
+function loadOverrideMember(member, file) {
   if (member.kind === 'domain-pack') return { files: readDomainFiles(file) };
-  if (member.kind === 'composition') return { record: readBoundedJson(file) };
+  if (member.kind === 'composition') {
+    const directory = resolve(file);
+    const directoryRecord = existsSync(path.join(directory, 'composition.json'));
+    const nestedPath = directoryRecord ? path.join(directory, 'composition.json') : directory;
+    const record = readBoundedJson(nestedPath);
+    const hostFile = directoryRecord ? path.join(directory, 'host.knolo') : undefined;
+    const hostBytes = hostFile && existsSync(hostFile) ? readBounded(hostFile, KAR_CLI_MAX_IMAGE_BYTES) : undefined;
+    return { record, ...(hostBytes ? { hostBytes } : {}) };
+  }
   if (member.kind === 'excerpt') return { excerpt: readBoundedJson(file) };
-  return { bytes };
+  return { bytes: readBounded(file, KAR_CLI_MAX_IMAGE_BYTES) };
 }
 
-function readBundleFile(dir, bundle, relative) {
+function readBundleFile(dir, bundle, relative, maxBytes = KAR_CLI_MAX_IMAGE_BYTES) {
   const file = (bundle.files ?? []).find((item) => item.path === relative);
-  const bytes = readFileSync(safeJoin(dir, relative));
+  const bytes = readBounded(safeJoin(dir, relative), maxBytes);
   if (file && digest(bytes) !== file.sha256) {
     const error = new Error(`${relative} does not match bundle.json.`);
     error.code = 'COMPOSITION_DIGEST_MISMATCH';
@@ -552,12 +657,15 @@ async function signAttestation(api, attestation, flags) {
   const key = readBoundedJson(flags['sign-key']);
   const principal = flags.principal ?? key.principal;
   const keyId = flags['key-id'] ?? key.keyId;
-  const issuedAt = Number(flags['issued-at'] ?? key.issuedAt);
-  const expiresAt = Number(flags['expires-at'] ?? key.expiresAt);
+  const issuedAt = parseUnixMs(
+    flags['issued-at'] ?? key.issuedAt,
+    'Signing requires --issued-at and --expires-at as unix milliseconds. The CLI does not read the clock.'
+  );
+  const expiresAt = parseUnixMs(
+    flags['expires-at'] ?? key.expiresAt,
+    'Signing requires --issued-at and --expires-at as unix milliseconds. The CLI does not read the clock.'
+  );
   if (!principal || !keyId) throw new Error('Signing requires --principal and --key-id.');
-  if (!Number.isSafeInteger(issuedAt) || !Number.isSafeInteger(expiresAt)) {
-    throw new Error('Signing requires --issued-at and --expires-at as unix milliseconds. The CLI does not read the clock.');
-  }
   const privateKey = decodeBase64(key.privateKey ?? key.seed);
   let keyringRoot = typeof key.keyringRoot === 'string' ? key.keyringRoot : undefined;
   if (flags.keyring) {
@@ -655,28 +763,58 @@ function failClosed(error) {
   throw error;
 }
 
-function parseFlags(args) {
-  const flags = { _: [] };
+const BOOLEAN_FLAGS = new Set([
+  '--json',
+  '--require-material',
+  '--content-only',
+  '--require-queryable',
+  '--require-policy',
+]);
+
+function parseFlags(args, label, usage) {
+  const spec = SUBCOMMAND_SPECS.get(label);
+  const flags = Object.assign(Object.create(null), { _: [] });
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === '--json' || arg === '--require-material' || arg === '--content-only' || arg === '--require-queryable' || arg === '--require-policy') {
+    if (BOOLEAN_FLAGS.has(arg)) {
+      if (!spec.flags.has(arg)) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
       flags[arg.slice(2)] = true;
       continue;
     }
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      if (!key || key === '_') throw new Error(`Invalid flag ${arg}`);
+      if (!spec.flags.has(arg)) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
       const value = args[index + 1];
-      if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
+      if (!value || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
       index += 1;
       if (key === 'member' || key === 'object') {
         flags[key] = flags[key] ?? [];
         flags[key].push(value);
-      } else flags[key] = value;
+      } else {
+        if (Object.hasOwn(flags, key)) throw new Error(`Duplicate flag --${key}.\n${usage}`);
+        flags[key] = value;
+      }
       continue;
     }
+    if (arg.startsWith('-')) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
     flags._.push(arg);
   }
+  if (flags._.length > spec.maxPositionals) {
+    throw new Error(`Unexpected argument "${flags._[spec.maxPositionals]}".\n${usage}`);
+  }
   return flags;
+}
+
+function parseUnixMs(raw, message) {
+  if (typeof raw === 'number') {
+    if (!Number.isSafeInteger(raw) || raw < 0) throw new Error(message);
+    return raw;
+  }
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) throw new Error(message);
+  const value = Number(raw.trim());
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error(message);
+  return value;
 }
 
 function required(flags, name) {

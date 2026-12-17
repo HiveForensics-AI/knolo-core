@@ -5,6 +5,7 @@ import {
   cpSync,
   mkdtempSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -488,7 +489,24 @@ test('a reported diff stays changed until fail-on-diff is set', async () => {
   }
 });
 
-test('diff-base compares a pack with the committed bytes', async () => {
+function runDiffBase(workspace, packs, failOnDiff) {
+  // Isolate os.tmpdir() from the results in RUNNER_TEMP and other tests.
+  const temp = mkdtempSync(path.join(workspace, 'tmp-'));
+  mkdirSync(path.join(temp, 'knolo-verify-other'));
+  const result = runRunner(
+    workspace,
+    { packs, 'diff-base': 'HEAD', 'fail-on-diff': failOnDiff },
+    cli,
+    { TMPDIR: temp, TMP: temp, TEMP: temp }
+  );
+  assert.deepEqual(
+    readdirSync(temp).filter((name) => name.startsWith('knolo-verify-')),
+    ['knolo-verify-other']
+  );
+  return result;
+}
+
+test('diff-base compares committed bytes and cleans up on change or failure', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-git-'));
   try {
     const pack = await buildPack([
@@ -510,11 +528,7 @@ test('diff-base compares a pack with the committed bytes', async () => {
       'base',
     ]);
     writeFileSync(path.join(dir, 'notes.knolo'), other);
-    const reported = runRunner(dir, {
-      packs: 'notes.knolo',
-      'diff-base': 'HEAD',
-      'fail-on-diff': false,
-    });
+    const reported = runDiffBase(dir, 'notes.knolo', false);
     assert.equal(
       reported.status,
       0,
@@ -528,6 +542,45 @@ test('diff-base compares a pack with the committed bytes', async () => {
       reported.results.find((row) => row.check === 'pack diff').status,
       'changed'
     );
+    const denied = runDiffBase(dir, 'notes.knolo', true);
+    assert.equal(denied.status, 1);
+    assert.equal(
+      denied.results.find((row) => row.check === 'pack diff').detail,
+      'diff reported changes'
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('diff-base reads a committed pack larger than one MiB', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-large-'));
+  try {
+    const docs = Array.from({ length: 100 }, (_, index) => ({
+      id: `doc-${index}`,
+      text: Array.from(
+        { length: 120 },
+        (_, word) => `term${index}x${word} billing ledger refund`
+      ).join(' '),
+    }));
+    const pack = await buildPack(docs);
+    assert.ok(pack.length > 1024 * 1024, `pack is ${pack.length} bytes`);
+    writeFileSync(path.join(dir, 'large.knolo'), pack);
+    git(dir, ['init']);
+    git(dir, ['add', 'large.knolo']);
+    git(dir, [
+      '-c',
+      'user.email=knolo-verify@example.com',
+      '-c',
+      'user.name=Knolo Verify',
+      'commit',
+      '-m',
+      'base',
+    ]);
+    const reported = runDiffBase(dir, 'large.knolo', true);
+    const row = reported.results.find((item) => item.check === 'pack diff');
+    assert.equal(row.status, 'pass', row.detail);
+    assert.equal(reported.status, 0, JSON.stringify(reported.results));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

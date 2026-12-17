@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { createKarSession, KarError, type KarSession } from '@knolo/core/kar';
 import { KnoloPluginError, type KnoloOpenClawService } from '@knolo/tools';
 import type { KnoloAiSdkConfig } from './config.js';
@@ -18,17 +18,42 @@ export async function pinConfiguredGraphs(
 ): Promise<Map<string, PinnedKarGraph>> {
   const pinned = new Map<string, PinnedKarGraph>();
   for (const mount of config.mounts) {
-    if (!mount.kar) continue;
+    if (!mount.kar || !mount.agents.includes(agentId)) continue;
     const authorized = service.readAuthorizedMount(mount.id, { agentId });
     let bytes: Uint8Array;
     try {
-      bytes = new Uint8Array(await readFile(mount.kar.graphPath));
+      const handle = await open(mount.kar.graphPath, 'r');
+      try {
+        const metadata = await handle.stat({ bigint: true });
+        if (!metadata.isFile()) {
+          throw new KnoloPluginError(
+            'IMAGE_INVALID',
+            `KAR graph for ${mount.id} is not a regular file.`
+          );
+        }
+        if (metadata.size > BigInt(config.maxImageBytes)) {
+          throw new KnoloPluginError(
+            'IMAGE_INVALID',
+            `KAR graph for ${mount.id} exceeds maxImageBytes (${config.maxImageBytes}).`
+          );
+        }
+        bytes = new Uint8Array(await handle.readFile());
+      } finally {
+        await handle.close();
+      }
     } catch (error) {
+      if (error instanceof KnoloPluginError) throw error;
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         `Could not read KAR graph for ${mount.id}: ${
           error instanceof Error ? error.message : 'unknown error'
         }`
+      );
+    }
+    if (bytes.byteLength > config.maxImageBytes) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `KAR graph for ${mount.id} exceeds maxImageBytes (${config.maxImageBytes}).`
       );
     }
     const graphSha256 = createHash('sha256').update(bytes).digest('hex');
@@ -40,7 +65,8 @@ export async function pinConfiguredGraphs(
     }
     let graph: unknown;
     try {
-      graph = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+      const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      graph = JSON.parse(text) as unknown;
     } catch {
       throw new KnoloPluginError(
         'IMAGE_INVALID',

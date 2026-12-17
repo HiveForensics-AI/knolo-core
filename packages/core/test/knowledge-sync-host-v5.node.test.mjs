@@ -49,6 +49,7 @@ function fixture() {
     wantObjectIds: [],
     wantEventIds: [],
     algorithm: 'test',
+    keyringRoot,
     nonce: Uint8Array.from([1, 2, 3]),
     issuedAt: 100,
     expiresAt: 300,
@@ -64,6 +65,7 @@ function fixture() {
     objectIds: remote.objects.map((object) => object.id).sort(),
     eventIds: remote.events.map((event) => event.id).sort(),
     algorithm: 'test',
+    keyringRoot,
     issuedAt: 100,
     expiresAt: 300,
   });

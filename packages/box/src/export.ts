@@ -45,11 +45,17 @@ export async function exportBox(input: {
   allowPrivate?: boolean;
   allowFindings?: boolean;
 }): Promise<BoxExportReport> {
-  if (!input.out) {
-    throw new BoxError('BOX_EXPORT', '--out needs a directory.');
+  if (!input.out?.trim()) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      'Missing --out directory. Pass --out <dir> to choose an export directory. Nothing was written.'
+    );
   }
   if (!input.license?.trim()) {
-    throw new BoxError('BOX_EXPORT', '--license needs an SPDX id.');
+    throw new BoxError(
+      'BOX_EXPORT',
+      'Missing --license SPDX identifier (for example --license Apache-2.0 or --license MIT). Pass --license <SPDX> and rerun knolo-box export. Nothing was written.'
+    );
   }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
@@ -61,7 +67,7 @@ export async function exportBox(input: {
   const copies: Array<{ destination: string; bytes: Uint8Array }> = [];
 
   for (const scope of selected) {
-    const pin = pins.scopes[scope];
+    const pin = readScopePin(pins, scope);
     if (!pin) {
       throw new BoxError('BOX_EXPORT', `Scope ${scope} is not pinned.`);
     }
@@ -85,14 +91,14 @@ export async function exportBox(input: {
       findings.push({
         code: 'pin',
         scope,
-        detail: 'file sha256 does not match pins.json',
+        detail: `file sha256 does not match pins.json (pinned ${pin.sha256}, actual ${sha256}); run knolo-box verify or knolo-box build to refresh pins.json`,
       });
     }
     if (report.stateRoot !== pin.stateRoot) {
       findings.push({
         code: 'pin',
         scope,
-        detail: 'stateRoot does not match pins.json',
+        detail: `stateRoot does not match pins.json (pinned ${pin.stateRoot}, actual ${report.stateRoot}); run knolo-box verify or knolo-box build to refresh pins.json`,
       });
     }
     for (const override of report.overrides) overrides.add(override);
@@ -118,12 +124,13 @@ export async function exportBox(input: {
     if (finding.code === 'private-scope') return input.allowPrivate !== true;
     return input.allowFindings !== true;
   });
+  const ok = !blocking && copies.length === selected.length;
   const report: BoxExportReport = {
-    ok: !blocking && copies.length === selected.length,
+    ok,
     license: input.license.trim(),
     overrides: [...overrides],
     confirmations,
-    images,
+    images: ok ? images : images.map(({ path: _omitted, ...image }) => image),
     findings,
   };
   if (!report.ok) return report;
@@ -152,7 +159,11 @@ function selectScopes(
           }
           return name;
         })
-      : SHAREABLE_SCOPES.filter((name) => pins.scopes[name]);
+      : SHAREABLE_SCOPES.filter(
+          (name) =>
+            Object.prototype.hasOwnProperty.call(pins.scopes, name) &&
+            pins.scopes[name] !== undefined
+        );
   if (names.length === 0) {
     throw new BoxError(
       'BOX_EXPORT',
@@ -169,7 +180,12 @@ function isScopeName(value: string): value is BoxScopeName {
 async function readPins(output: string): Promise<BoxPins> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(path.join(output, 'pins.json'), 'utf8'));
+    parsed = JSON.parse(
+      (await readFile(path.join(output, 'pins.json'), 'utf8')).replace(
+        /^\uFEFF/,
+        ''
+      )
+    );
   } catch {
     throw new BoxError(
       'BOX_EXPORT',
@@ -183,11 +199,38 @@ async function readPins(output: string): Promise<BoxPins> {
   if (
     record.version !== 1 ||
     !record.scopes ||
-    typeof record.scopes !== 'object'
+    typeof record.scopes !== 'object' ||
+    Array.isArray(record.scopes)
   ) {
     throw new BoxError('BOX_EXPORT', 'pins.json is not a box pin file.');
   }
   return parsed as BoxPins;
+}
+
+function readScopePin(
+  pins: BoxPins,
+  scope: BoxScopeName
+): { sha256: string; stateRoot: string } | undefined {
+  if (!Object.prototype.hasOwnProperty.call(pins.scopes, scope)) {
+    return undefined;
+  }
+  const raw = pins.scopes[scope] as unknown;
+  if (raw === undefined) return undefined;
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    typeof (raw as { sha256?: unknown }).sha256 !== 'string' ||
+    !(raw as { sha256: string }).sha256.trim() ||
+    typeof (raw as { stateRoot?: unknown }).stateRoot !== 'string' ||
+    !(raw as { stateRoot: string }).stateRoot.trim()
+  ) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      `pins.json entry for scope ${scope} is malformed. Run knolo-box build.`
+    );
+  }
+  return raw as { sha256: string; stateRoot: string };
 }
 
 async function readScopeImage(
