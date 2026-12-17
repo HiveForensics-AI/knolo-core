@@ -122,6 +122,34 @@ def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_byte
     assert run("FROM note ORDER BY meta.rank DESC LIMIT 1") == ["two"]
 
 
+def test_v5_eql_where_keeps_booleans_distinct_from_numbers(image_bytes: bytes):
+    # V5 scalars distinguish booleans from numbers (matching the TypeScript
+    # reference `===`). Python's True == 1 must not make `flag = true` match
+    # an integer 1 (or `flag = 1` match a boolean true).
+    metas = [
+        {"id": "bool-true", "flag": True},
+        {"id": "bool-false", "flag": False},
+        {"id": "int-one", "flag": 1},
+        {"id": "int-zero", "flag": 0},
+    ]
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{i:064x}", "note", m["id"].encode(), m)
+            for i, m in enumerate(metas, start=1)
+        ),
+    )
+    names = {obj.id: obj.meta["id"] for obj in image.objects}
+
+    def run(expr: str) -> list[str]:
+        return [names[h.object_id] for h in query_knowledge_image_v5(image, expr).hits]
+
+    assert run("FROM note WHERE meta.flag = true") == ["bool-true"]
+    assert run("FROM note WHERE meta.flag = false") == ["bool-false"]
+    assert run("FROM note WHERE meta.flag = 1") == ["int-one"]
+    assert run("FROM note WHERE meta.flag = 0") == ["int-zero"]
+
+
 @pytest.mark.parametrize("mutator", [lambda data: data[:-1], lambda data: data[:32] + bytes([data[32] ^ 1]) + data[33:]])
 def test_v5_verification_fails_closed_on_truncation_or_corruption(image_bytes: bytes, mutator):
     with pytest.raises(InvalidKnowledgeImageError):
