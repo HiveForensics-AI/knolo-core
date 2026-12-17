@@ -1,0 +1,40 @@
+# rmcp_rust
+
+An example connecting the official [Rust MCP SDK](https://github.com/modelcontextprotocol/rust-sdk) (`rmcp@3.16.0`) to a pinned Knolo V5 Knowledge Image through `@knolo/mcp@0.2.5` over stdio. The host owns any model. This smoke does not call a model and needs no API key.
+
+[`src/main.rs`](src/main.rs) connects via `TokioChildProcess` and `rmcp::ServiceExt` using `KNOLO_MCP_CONFIG`. A search returns hits and an `openclaw-knolo-query-v1` receipt id.
+
+Verification checks the image pin and policy. It does not decide that a claim is true. `SATISFIED`, on the KAR tools, means evidence requirements were met.
+
+## Run the offline smoke
+
+Rust 1.85 or newer (Cargo), from the repository root with `@knolo/core` and `@knolo/mcp` already built:
+
+```bash
+config="$(node examples/google_adk_python/prepare-fixture.mjs)"
+export KNOLO_MCP_CONFIG="$config"
+export KNOLO_MCP_COMMAND=node
+export KNOLO_MCP_ARGS="[\"$(pwd)/packages/mcp/bin/knolo-mcp.mjs\"]"
+cargo run --manifest-path examples/rmcp_rust/Cargo.toml
+```
+
+`prepare-fixture.mjs` writes a two-chunk image, a deny-default policy, and `knolo-mcp.json` under a temporary directory. Omit `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` to launch the published server instead:
+
+```bash
+npx -y @knolo/mcp@0.2.5 --config "$KNOLO_MCP_CONFIG"
+```
+
+The offline smoke verifies:
+
+- Only the four read-only V5 tools (`knolo_get`, `knolo_search`, `knolo_status`, `knolo_verify`) are exposed when no `kar` block is pinned.
+- `knolo_search` returns the expected refunds excerpt and writes an `openclaw-knolo-query-v1` receipt to `auditDir`.
+- `knolo_get` fetches the returned `objectId` and `knolo_verify` passes with matching `stateRoot`.
+- Pointing `auditDir` at an unwritable path inside an isolated temporary directory fails closed with `AUDIT_UNAVAILABLE`.
+
+The integration page is [docs/integrations/rmcp-rust.md](../../docs/integrations/rmcp-rust.md). Server config is in the [`@knolo/mcp` README](../../packages/mcp/README.md).
+
+---
+
+## License
+
+Apache-2.0
