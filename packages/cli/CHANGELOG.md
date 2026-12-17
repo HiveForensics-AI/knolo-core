@@ -6,6 +6,19 @@ This file does not publish the package.
 
 ## Unreleased
 
+### Added
+
+- `knolo receipt sign` creates detached Ed25519 signatures. Receipt
+  verification accepts a trusted public key or keyring and can require
+  a signature. `knolo receipt capabilities` reports the supported
+  signature format to callers.
+
+### Fixed
+
+- KITE and persona use the shared Core module loader to recover transient
+  dependency import failures. Permanent failures retain the underlying error
+  after bounded retries.
+
 ### Changed
 
 - `knolo search`, `knolo skill list`, and `knolo skill search` follow

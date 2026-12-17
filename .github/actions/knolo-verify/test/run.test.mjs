@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync } from 'node:crypto';
 import {
   cpSync,
   mkdtempSync,
@@ -858,6 +858,171 @@ test('receipt-bundles verifies real bundles, rejects tampering, and requires CLI
     assert.equal(good.results[0].check, 'receipt bundle verify');
     assert.equal(good.results[0].status, 'pass');
 
+    const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+    writeFileSync(
+      path.join(dir, 'signer.pem'),
+      privateKey.export({ format: 'pem', type: 'pkcs8' })
+    );
+    writeJson(path.join(dir, 'trusted key.json'), {
+      keyId: 'release-1',
+      publicKey: Buffer.from(
+        publicKey.export({ format: 'jwk' }).x,
+        'base64url'
+      ).toString('hex'),
+    });
+    const sign = (name) =>
+      cliRun(
+        [
+          'receipt',
+          'sign',
+          name + '.json',
+          '--sign-key',
+          'signer.pem',
+          '--key-id',
+          'release-1',
+          '--out',
+          name + ' signature.json',
+        ],
+        dir
+      );
+    sign('bundle');
+    const signedInputs = {
+      'cli-version': '6.2.11',
+      'receipt-bundles': 'bundle.json=image.v5=bundle signature.json',
+      'receipt-trusted-key': 'trusted key.json',
+      'require-receipt-signatures': 'true',
+    };
+    const signed = runRunner(dir, signedInputs);
+    assert.equal(
+      signed.status,
+      0,
+      signed.stderr || JSON.stringify(signed.results)
+    );
+    assert.deepEqual(signed.results[0].receiptVerification, {
+      signature: { status: 'verified', keyId: 'release-1' },
+      replay: { status: 'verified' },
+      authorization: { status: 'verified', decision: 'allow' },
+    });
+
+    const { caller, recordDigest, ...redactedReceipt } = receipt;
+    for (const { name, record, replay, authorization, detail } of [
+      {
+        name: 'invalid-replay',
+        record: { ...redactedReceipt, queryResult: {} },
+        replay: 'failed',
+        authorization: 'unverified',
+        detail: /query result mismatch/,
+      },
+      {
+        name: 'invalid-authorization',
+        record: {
+          ...redactedReceipt,
+          authorization: { ...redactedReceipt.authorization, decision: 'deny' },
+        },
+        replay: 'verified',
+        authorization: 'failed',
+        detail: /authorization mismatch/,
+      },
+    ]) {
+      writeJson(path.join(dir, name + '.json'), {
+        ...bundle,
+        redacted: { caller: true },
+        receipt: record,
+      });
+      sign(name);
+      const failed = runRunner(dir, {
+        ...signedInputs,
+        'receipt-bundles': name + '.json=image.v5=' + name + ' signature.json',
+      });
+      assert.equal(failed.status, 1);
+      assert.match(failed.results[0].detail, detail);
+      assert.deepEqual(failed.results[0].receiptVerification, {
+        signature: { status: 'verified', keyId: 'release-1' },
+        replay: { status: replay },
+        authorization: { status: authorization },
+      });
+    }
+    const missing = runRunner(dir, {
+      ...signedInputs,
+      'receipt-bundles': 'bundle.json=image.v5',
+    });
+    assert.equal(missing.status, 1);
+    assert.match(
+      missing.results[0].detail,
+      /requires a bundle=image=signature entry/
+    );
+    const missingTrust = runRunner(dir, {
+      ...signedInputs,
+      'receipt-trusted-key': '',
+    });
+    assert.equal(missingTrust.status, 1);
+    assert.match(missingTrust.results[0].detail, /requires exactly one/);
+    const emptySidecar = runRunner(dir, {
+      'cli-version': '6.2.11',
+      'receipt-bundles': 'bundle.json=image.v5=',
+    });
+    assert.equal(emptySidecar.status, 1);
+    assert.match(emptySidecar.results[0].detail, /must contain 2 or 3/);
+    const unsignedOnlyCli = path.join(dir, 'unsigned-only.mjs');
+    const unexpectedVerify = path.join(dir, 'unexpected-verify.json');
+    writeFileSync(
+      unsignedOnlyCli,
+      `import { writeFileSync } from 'node:fs';
+if (process.argv[3] === 'capabilities') process.exit(1);
+writeFileSync(process.env.KNOLO_VERIFY_MARKER, 'called');
+console.log(JSON.stringify({ ok: true }));
+`
+    );
+    const downgrade = runRunner(dir, signedInputs, unsignedOnlyCli, {
+      KNOLO_VERIFY_MARKER: unexpectedVerify,
+    });
+    assert.equal(downgrade.status, 1);
+    assert.match(
+      downgrade.results[0].detail,
+      /requires a pinned @knolo\/cli release with Ed25519 receipt signature support/
+    );
+    assert.equal(readOptional(unexpectedVerify), null);
+
+    const fakeCapableCli = path.join(dir, 'signature-capable.mjs');
+    writeFileSync(
+      fakeCapableCli,
+      `if (process.argv[3] === 'capabilities') {
+  console.log(JSON.stringify({ signature: 'knolo-receipt-bundle-signature-v1' }));
+} else {
+  console.log(process.env.KNOLO_TEST_RECEIPT_RESULT);
+}
+`
+    );
+    const noSignature = runRunner(dir, signedInputs, fakeCapableCli, {
+      KNOLO_TEST_RECEIPT_RESULT: JSON.stringify({ ok: true }),
+    });
+    assert.equal(noSignature.status, 1);
+    assert.match(
+      noSignature.results[0].detail,
+      /did not report a verified signature/
+    );
+    const inconsistent = runRunner(dir, signedInputs, fakeCapableCli, {
+      KNOLO_TEST_RECEIPT_RESULT: JSON.stringify({
+        ok: true,
+        integrity: 'record-and-replay',
+        signature: { status: 'verified', keyId: 'release-1' },
+        replay: { status: 'failed' },
+        authorization: { status: 'unverified' },
+      }),
+    });
+    assert.equal(inconsistent.status, 1);
+    assert.match(inconsistent.results[0].detail, /successful bundle checks/);
+    const evidence = runRunner(dir, signedInputs, fakeCapableCli, {
+      KNOLO_TEST_RECEIPT_RESULT: JSON.stringify({
+        ok: true,
+        integrity: 'record-and-pins',
+        signature: { status: 'verified', keyId: 'release-1' },
+        replay: { status: 'not-replayed' },
+        authorization: { status: 'not-applicable' },
+      }),
+    });
+    assert.equal(evidence.status, 0, JSON.stringify(evidence.results));
+
     const tampered = {
       ...bundle,
       pack: { ...bundle.pack, byteSha256: '0'.repeat(64) },
@@ -869,6 +1034,16 @@ test('receipt-bundles verifies real bundles, rejects tampering, and requires CLI
     });
     assert.equal(bad.status, 1);
     assert.equal(bad.results[0].status, 'fail');
+    const signedBad = runRunner(dir, {
+      ...signedInputs,
+      'receipt-bundles': 'tampered.json=image.v5=bundle signature.json',
+    });
+    assert.equal(signedBad.status, 1);
+    assert.equal(
+      signedBad.results[0].receiptVerification.signature.status,
+      'unverified'
+    );
+    assert.match(signedBad.results[0].detail, /byte digest mismatch/);
 
     const marker = path.join(dir, 'invocation.json');
     const fake = path.join(dir, 'fake-knolo.mjs');

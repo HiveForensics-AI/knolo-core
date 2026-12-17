@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 const workspace = path.resolve(process.env.GITHUB_WORKSPACE || process.cwd());
+const RECEIPT_SIGNATURE_VERSION = 'knolo-receipt-bundle-signature-v1';
 
 const input = readInputs();
 const failOnDiff = booleanInput(input['fail-on-diff'], false);
@@ -98,17 +99,59 @@ collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
   if (graph) args.push('--graph', graph);
   rows.push(check('cortex verify', label([image, answer]), args, acceptCortex));
 });
+const requireReceiptSignatures = booleanInput(
+  input['require-receipt-signatures'],
+  false
+);
+const receiptTrustedKey = String(input['receipt-trusted-key'] ?? '').trim();
+const receiptKeyring = String(input['receipt-keyring'] ?? '').trim();
+const receiptTrustConfigured = Boolean(receiptTrustedKey || receiptKeyring);
+const requireSignedReceipts =
+  requireReceiptSignatures || receiptTrustConfigured;
+let receiptSignatureSupported;
+if (requireSignedReceipts && lines(input['receipt-bundles']).length === 0) {
+  rows.push(
+    failed(
+      'receipt-bundles',
+      'receipt bundle verify',
+      new Error(
+        'Receipt signature verification requires at least one receipt-bundles entry.'
+      )
+    )
+  );
+}
 collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
   if (!versionAtLeast(input['cli-version'], '6.2.11')) {
     throw new Error('receipt-bundles requires @knolo/cli 6.2.11 or later.');
   }
-  const [bundle, image] = pair(entry, 2, 'receipt-bundles');
+  const [bundle, image, signature] = pair(entry, [2, 3], 'receipt-bundles', {
+    strict: true,
+  });
+  if (requireSignedReceipts && !signature) {
+    throw new Error(
+      'Receipt signature verification requires a bundle=image=signature entry.'
+    );
+  }
+  const args = ['receipt', 'verify', bundle, '--pack', image];
+  if (signature) {
+    if (Boolean(receiptTrustedKey) === Boolean(receiptKeyring)) {
+      throw new Error(
+        'Receipt signature verification requires exactly one of receipt-trusted-key or receipt-keyring.'
+      );
+    }
+    receiptSignatureSupported ??= supportsReceiptSignatures();
+    if (!receiptSignatureSupported) {
+      throw new Error(
+        'Signed receipt verification requires a pinned @knolo/cli release with Ed25519 receipt signature support.'
+      );
+    }
+    args.push('--signature', signature, '--require-signature');
+    if (receiptKeyring) args.push('--keyring', receiptKeyring);
+    else args.push('--trusted-key', receiptTrustedKey);
+  }
   rows.push(
-    check(
-      'receipt bundle verify',
-      label([bundle, image]),
-      ['receipt', 'verify', bundle, '--pack', image],
-      acceptReceiptBundle
+    check('receipt bundle verify', label([bundle, image]), args, (result) =>
+      acceptReceiptBundle(result, Boolean(signature))
     )
   );
 });
@@ -279,13 +322,13 @@ function globToRegExp(segment) {
   return new RegExp(`${pattern}$`);
 }
 
-function pair(entry, count, label) {
-  const parts = String(entry)
+function pair(entry, count, label, { strict = false } = {}) {
+  const segments = String(entry)
     .split('=')
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
+    .map((part) => part.trim());
+  const parts = strict ? segments : segments.filter(Boolean);
   const allowed = Array.isArray(count) ? count : [count];
-  if (!allowed.includes(parts.length)) {
+  if (!allowed.includes(parts.length) || parts.some((part) => !part)) {
     throw new Error(
       `${label} entry must contain ${allowed.join(' or ')} "="-separated paths.`
     );
@@ -344,6 +387,9 @@ function check(name, artifact, args, accept) {
     check: name,
     status: accepted.status ?? (accepted.ok ? 'pass' : 'fail'),
     root: accepted.root ?? extractRoot(stdout) ?? '',
+    ...(accepted.receiptVerification && {
+      receiptVerification: accepted.receiptVerification,
+    }),
     detail:
       accepted.ok || accepted.status === 'changed'
         ? ''
@@ -447,10 +493,31 @@ function acceptExact(markers) {
   };
 }
 
-function acceptReceiptBundle({ code, stdout }) {
-  if (code !== 0) return { ok: false };
+function supportsReceiptSignatures() {
+  const result = knolo(['receipt', 'capabilities']);
+  if (result.status !== 0) return false;
+  try {
+    return (
+      parseJson(result.stdout, 'receipt capabilities output was not JSON')
+        .signature === RECEIPT_SIGNATURE_VERSION
+    );
+  } catch {
+    return false;
+  }
+}
+
+function acceptReceiptBundle({ code, stdout }, requireSignature) {
+  if (code !== 0 && (!requireSignature || !stdout.trim())) return { ok: false };
   const json = parseJson(stdout, 'receipt verify output was not JSON');
-  if (json.ok !== true) {
+  const receiptVerification =
+    requireSignature && json.signature
+      ? {
+          signature: json.signature,
+          replay: json.replay,
+          authorization: json.authorization,
+        }
+      : undefined;
+  if (code !== 0 || json.ok !== true) {
     return {
       ok: false,
       detail:
@@ -458,9 +525,45 @@ function acceptReceiptBundle({ code, stdout }) {
           ? json.message
           : 'receipt verification did not report ok',
       root: rootOf(json),
+      receiptVerification,
     };
   }
-  return { ok: true, root: rootOf(json) };
+  if (
+    requireSignature &&
+    (json.signature?.status !== 'verified' ||
+      typeof json.signature.keyId !== 'string' ||
+      !json.signature.keyId)
+  ) {
+    return {
+      ok: false,
+      detail: 'receipt verification did not report a verified signature',
+      receiptVerification,
+    };
+  }
+  if (requireSignature && !acceptSignedReceiptChecks(json)) {
+    return {
+      ok: false,
+      detail:
+        'signed receipt verification did not report successful bundle checks',
+      receiptVerification,
+    };
+  }
+  return { ok: true, root: rootOf(json), receiptVerification };
+}
+
+function acceptSignedReceiptChecks(report) {
+  if (report.integrity === 'record-and-pins') {
+    return (
+      report.replay?.status === 'not-replayed' &&
+      report.authorization?.status === 'not-applicable'
+    );
+  }
+  return (
+    report.integrity === 'record-and-replay' &&
+    report.replay?.status === 'verified' &&
+    report.authorization?.status === 'verified' &&
+    ['allow', 'partial', 'deny'].includes(report.authorization.decision)
+  );
 }
 
 function versionAtLeast(actual, minimum) {

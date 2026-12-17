@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/knolo-receipt-bundle-keyring-v1.schema.json",
+  "title": "Knolo receipt bundle trusted keyring",
+  "description": "Configure this keyring independently of any signed artifacts. Key identifiers and raw public keys must be unique.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "keys"],
+  "properties": {
+    "version": {
+      "const": "knolo-receipt-bundle-keyring-v1"
+    },
+    "keys": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/key"
+      }
+    }
+  },
+  "$defs": {
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["keyId", "publicKey"],
+      "properties": {
+        "keyId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$"
+        },
+        "publicKey": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Raw 32-byte Ed25519 public key as lowercase hex."
+        },
+        "notBefore": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Inclusive start in Unix milliseconds."
+        },
+        "notAfter": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Exclusive end in Unix milliseconds. Must follow notBefore when both are present."
+        },
+        "revokedAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Revocation takes effect at this Unix millisecond."
+        }
+      }
+    }
+  }
+}

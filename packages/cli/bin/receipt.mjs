@@ -1,4 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
+import {
+  createHash,
+  createPrivateKey,
+  randomUUID,
+  webcrypto,
+} from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   mkdir,
@@ -27,7 +32,20 @@ const HEX_64 = /^[a-f0-9]{64}$/;
 
 export async function runReceiptCli(args, options = {}) {
   const action = args[0];
+  if (action === 'capabilities' && args.length === 1) {
+    const core = options.core;
+    const report = {
+      signature:
+        typeof core?.signKnoloReceiptBundleV1 === 'function' &&
+        typeof core?.verifyKnoloReceiptBundleSignatureV1 === 'function'
+          ? (core.KNOLO_RECEIPT_BUNDLE_SIGNATURE_VERSION ?? null)
+          : null,
+    };
+    (options.print ?? console.log)(JSON.stringify(report));
+    return report;
+  }
   if (action === 'export') return exportReceipt(args.slice(1), options);
+  if (action === 'sign') return signBundle(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
@@ -36,12 +54,16 @@ export async function runReceiptCli(args, options = {}) {
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt sign <bundle.json> --sign-key <private.pem> --key-id <id> --out <signature.json>
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version> [--signature <signature.json> (--trusted-key <key.json> | --keyring <keyring.json>)] [--require-signature]
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt capabilities
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+Sign writes a detached Ed25519 signature over the exact bundle bytes.
+Signature verification uses a public key or keyring configured by the verifier.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -347,8 +369,66 @@ async function assertDirectoryTarget(outDir) {
   }
 }
 
+async function signBundle(args, options) {
+  const { positional, flags } = parseFlags(args, ['--sign-key', '--key-id']);
+  const [bundlePath] = positional;
+  if (
+    positional.length !== 1 ||
+    !flags['sign-key'] ||
+    !flags['key-id'] ||
+    !flags.out
+  ) {
+    throw new Error(usage());
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const core = requiredCore(options.core);
+  if (typeof core.signKnoloReceiptBundleV1 !== 'function') {
+    throw new Error(
+      'Receipt signing requires a version of @knolo/core with receipt signature support.'
+    );
+  }
+  const absolute = path.resolve(cwd, bundlePath);
+  const raw = await readBytes(absolute, 'Receipt bundle');
+  const bundle = parseJson(raw, absolute, 'Receipt bundle');
+  if (bundle?.version !== BUNDLE_VERSION) {
+    throw new Error('Receipt sign requires a portable v1 receipt bundle.');
+  }
+  const pem = await readBytes(
+    path.resolve(cwd, flags['sign-key']),
+    'Signing key'
+  );
+  const key = createPrivateKey(pem);
+  if (key.asymmetricKeyType !== 'ed25519') {
+    throw new Error('Receipt signing key must be an Ed25519 private key.');
+  }
+  const { subtle } = webcrypto;
+  const privateKey = await subtle.importKey(
+    'pkcs8',
+    key.export({ format: 'der', type: 'pkcs8' }),
+    'Ed25519',
+    false,
+    ['sign']
+  );
+  const signature = await core.signKnoloReceiptBundleV1(
+    raw,
+    flags['key-id'],
+    privateKey,
+    { subtle }
+  );
+  await writeNewFile(
+    path.resolve(cwd, flags.out),
+    JSON.stringify(signature, null, 2) + '\n'
+  );
+  (options.print ?? console.log)(JSON.stringify(signature, null, 2));
+  return signature;
+}
+
 async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(
+    args,
+    ['--signature', '--trusted-key', '--keyring'],
+    ['--require-signature']
+  );
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
@@ -358,11 +438,115 @@ async function verifyBundle(args, options) {
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
-  const bundle = await readJson(
-    path.resolve(cwd, bundlePath),
-    'Receipt bundle'
+  const absolute = path.resolve(cwd, bundlePath);
+  const wantSignature =
+    flags.signature ||
+    flags['require-signature'] ||
+    flags['trusted-key'] ||
+    flags.keyring;
+  if (
+    wantSignature &&
+    typeof core.verifyKnoloReceiptBundleSignatureV1 !== 'function'
+  ) {
+    throw new Error(
+      'Receipt signature verification requires a version of @knolo/core with receipt signature support.'
+    );
+  }
+  const print = options.print ?? console.log;
+  let signature = { status: flags.signature ? 'unverified' : 'missing' };
+  let report;
+  try {
+    if (wantSignature) assertSignatureInputs(flags);
+    const raw = await readBytes(absolute, 'Receipt bundle');
+    if (wantSignature)
+      signature = await verifyBundleSignature(core, raw, cwd, flags);
+    const bundle = parseJson(raw, absolute, 'Receipt bundle');
+    const bytes = await readBundlePack(core, bundle, flags.pack, cwd, homeDir);
+    report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
+  } catch (error) {
+    if (wantSignature) {
+      const phase =
+        error instanceof core.KnoloReceiptBundleVerificationError
+          ? error.phase
+          : undefined;
+      print(
+        JSON.stringify(
+          {
+            ok: false,
+            signature,
+            replay: {
+              status:
+                phase === 'replay'
+                  ? 'failed'
+                  : phase === 'authorization'
+                    ? 'verified'
+                    : 'unverified',
+            },
+            authorization: {
+              status: phase === 'authorization' ? 'failed' : 'unverified',
+            },
+            message: messageOf(error),
+          },
+          null,
+          2
+        )
+      );
+    }
+    throw error;
+  }
+  if (wantSignature) {
+    report = {
+      ...report,
+      signature,
+      replay: {
+        status: report.toolReplayed === false ? 'not-replayed' : 'verified',
+      },
+      authorization:
+        report.decision === undefined
+          ? { status: 'not-applicable' }
+          : { status: 'verified', decision: report.decision },
+    };
+  }
+  print(JSON.stringify(report, null, 2));
+  return report;
+}
+
+function assertSignatureInputs(flags) {
+  if (!flags.signature)
+    throw new Error('Receipt signature verification requires --signature.');
+  if (Boolean(flags['trusted-key']) === Boolean(flags.keyring)) {
+    throw new Error(
+      'Receipt signature verification requires exactly one of --trusted-key or --keyring.'
+    );
+  }
+}
+
+async function verifyBundleSignature(core, raw, cwd, flags) {
+  const envelope = await readJson(
+    path.resolve(cwd, flags.signature),
+    'Receipt signature'
   );
-  const resolved = await resolvePack(flags.pack, cwd, homeDir);
+  const trustedKeyring = flags.keyring
+    ? await readJson(path.resolve(cwd, flags.keyring), 'Receipt keyring')
+    : {
+        version: core.KNOLO_RECEIPT_BUNDLE_KEYRING_VERSION,
+        keys: [
+          await readJson(
+            path.resolve(cwd, flags['trusted-key']),
+            'Trusted receipt key'
+          ),
+        ],
+      };
+  return core.verifyKnoloReceiptBundleSignatureV1(
+    raw,
+    envelope,
+    trustedKeyring,
+    { subtle: webcrypto.subtle }
+  );
+}
+
+async function readBundlePack(core, bundle, spec, cwd, homeDir) {
+  const resolved = await resolvePack(spec, cwd, homeDir);
   if (
     bundle?.pack?.reference &&
     resolved.reference &&
@@ -386,9 +570,7 @@ async function verifyBundle(args, options) {
       throw new Error('Image stateRoot does not match the lockfile pin.');
     }
   }
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
-  (options.print ?? console.log)(JSON.stringify(report, null, 2));
-  return report;
+  return bytes;
 }
 
 async function citeBundle(args, options) {
@@ -404,47 +586,9 @@ async function citeBundle(args, options) {
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
   const absolute = path.resolve(cwd, bundlePath);
-  let raw;
-  try {
-    raw = await readFile(absolute);
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      throw new Error(`Receipt bundle was not found: ${absolute}`);
-    }
-    throw error;
-  }
-  let bundle;
-  try {
-    // Windows editors often save JSON with a UTF-8 byte order mark.
-    // Keep hashing `raw` unchanged so bundleSha256 matches the file bytes on disk.
-    bundle = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
-  } catch {
-    throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
-  }
-  const resolved = await resolvePack(flags.pack, cwd, homeDir);
-  if (
-    bundle?.pack?.reference &&
-    resolved.reference &&
-    bundle.pack.reference !== resolved.reference
-  ) {
-    throw new Error('Receipt bundle pack reference does not match --pack.');
-  }
-  const bytes = await readImage(resolved.filePath);
-  const sha256 = digest(bytes);
-  if (resolved.sha256 && resolved.sha256 !== sha256) {
-    throw new Error('Image bytes do not match the lockfile pin.');
-  }
-  if (resolved.stateRoot) {
-    let image;
-    try {
-      image = core.mountKnowledgeImageV5(bytes);
-    } catch (error) {
-      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
-    }
-    if (image.stateRoot !== resolved.stateRoot) {
-      throw new Error('Image stateRoot does not match the lockfile pin.');
-    }
-  }
+  const raw = await readBytes(absolute, 'Receipt bundle');
+  const bundle = parseJson(raw, absolute, 'Receipt bundle');
+  const bytes = await readBundlePack(core, bundle, flags.pack, cwd, homeDir);
   try {
     core.verifyKnoloReceiptBundleV1(bundle, bytes);
   } catch (error) {
@@ -600,18 +744,24 @@ async function readImage(filePath) {
   return bytes;
 }
 
-async function readJson(filePath, label) {
-  let text;
+async function readBytes(filePath, label) {
   try {
-    text = await readFile(filePath, 'utf8');
+    return await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
   }
+}
+
+async function readJson(filePath, label) {
+  return parseJson(await readBytes(filePath, label), filePath, label);
+}
+
+function parseJson(bytes, filePath, label) {
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
-    return JSON.parse(text.replace(/^\uFEFF/, ''));
+    return JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`${label} is invalid JSON: ${filePath}`);
   }
@@ -671,7 +821,7 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, valueOptions = [], switches = []) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
@@ -684,6 +834,10 @@ function parseFlags(args) {
       flags.all = true;
       continue;
     }
+    if (switches.includes(arg)) {
+      flags[arg.slice(2)] = true;
+      continue;
+    }
     if (
       arg === '--audit-dir' ||
       arg === '--config' ||
@@ -692,7 +846,8 @@ function parseFlags(args) {
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
-      arg === '--pack'
+      arg === '--pack' ||
+      valueOptions.includes(arg)
     ) {
       const value = args[index + 1];
       if (!value || value.startsWith('--'))

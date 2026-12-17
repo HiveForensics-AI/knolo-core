@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -10,7 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createKnowledgeImageV5 } from '../../core/dist/index.js';
 
 const root = path.resolve(
@@ -29,6 +31,148 @@ function run(args) {
     encoding: 'utf8',
   });
 }
+
+function loaderFixture(t, { permanent = false, installed = false } = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kite-loader-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'packages/cli/bin');
+  const dist = path.join(dir, 'packages/core/dist');
+  const packageRoot = path.join(dir, 'node_modules/@knolo/core');
+  const kiteDist = installed
+    ? path.join(packageRoot, 'dist/kite')
+    : path.join(dist, 'kite');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(dist, { recursive: true });
+  mkdirSync(kiteDist, { recursive: true });
+  writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+  if (installed) {
+    writeFileSync(
+      path.join(packageRoot, 'package.json'),
+      JSON.stringify({
+        name: '@knolo/core',
+        type: 'module',
+        exports: { './kite': './dist/kite/index.js' },
+      })
+    );
+  }
+  for (const name of [
+    'kite.mjs',
+    'persona.mjs',
+    'kar-limits.mjs',
+    'load-core.mjs',
+    'core-load-hook.mjs',
+  ]) {
+    copyFileSync(
+      path.join(root, 'packages/cli/bin', name),
+      path.join(bin, name)
+    );
+  }
+  const core = pathToFileURL(
+    path.join(root, 'packages/core/dist/index.js')
+  ).href;
+  const kite = pathToFileURL(
+    path.join(root, 'packages/core/dist/kite/index.js')
+  ).href;
+  const attempts = path.join(dir, 'attempts.txt');
+  writeFileSync(
+    path.join(dist, 'index.js'),
+    `export * from ${JSON.stringify(core)};`
+  );
+  writeFileSync(
+    path.join(kiteDist, 'index.js'),
+    "export * from './dependency.js';"
+  );
+  writeFileSync(
+    path.join(kiteDist, 'dependency.js'),
+    `import { appendFileSync, existsSync } from 'node:fs';
+const attempts = ${JSON.stringify(attempts)};
+const first = !existsSync(attempts);
+appendFileSync(attempts, 'attempt\\n');
+if (first || ${permanent}) throw new Error('controlled KITE import failure');
+export * from ${JSON.stringify(kite)};`
+  );
+  const launcher = path.join(bin, 'fixture.mjs');
+  writeFileSync(
+    launcher,
+    `import { runKiteCli } from './kite.mjs';
+import { runPersonaCli } from './persona.mjs';
+try {
+  const [command, ...args] = process.argv.slice(2);
+  await (command === 'kite' ? runKiteCli(args) : runPersonaCli(args));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}`
+  );
+  function runFixture(args) {
+    return spawnSync(process.execPath, [launcher, ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 15000,
+    });
+  }
+  function commandArgs(command) {
+    if (command === 'persona') {
+      const initialized = runFixture(['persona', 'init', 'test-voice']);
+      assert.equal(initialized.status, 0, initialized.stderr);
+      return ['persona', 'build', path.join(dir, 'test-voice'), '--json'];
+    }
+    const imagePath = path.join(dir, 'image.v5');
+    writeFileSync(
+      imagePath,
+      createKnowledgeImageV5({ actor: 'loader', objects: [] }).bytes
+    );
+    return [
+      'kite',
+      'evaluate',
+      '--image',
+      imagePath,
+      '--contract',
+      path.join(example, 'contract.json'),
+      '--rules',
+      path.join(example, 'rules.json'),
+      '--json',
+    ];
+  }
+  return { attempts, runFixture, commandArgs };
+}
+
+test('KITE and persona recover a transient dependency import failure', async (t) => {
+  for (const installed of [false, true]) {
+    for (const command of ['kite', 'persona']) {
+      await t.test(
+        `${command} from ${installed ? 'package' : 'checkout'}`,
+        (t) => {
+          const fixture = loaderFixture(t, { installed });
+          const result = fixture.runFixture(fixture.commandArgs(command));
+          assert.equal(result.status, 0, result.stderr);
+          assert.doesNotThrow(() => JSON.parse(result.stdout));
+          assert.equal(
+            readFileSync(fixture.attempts, 'utf8'),
+            'attempt\nattempt\n'
+          );
+        }
+      );
+    }
+  }
+});
+
+test('KITE and persona report a permanent import failure after bounded retries', async (t) => {
+  for (const command of ['kite', 'persona']) {
+    await t.test(command, (t) => {
+      const fixture = loaderFixture(t, { permanent: true });
+      const result = fixture.runFixture(fixture.commandArgs(command));
+      assert.equal(result.status, 1);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /Could not load @knolo\/core\/kite/);
+      assert.match(result.stderr, /controlled KITE import failure/);
+      assert.equal(
+        readFileSync(fixture.attempts, 'utf8'),
+        'attempt\nattempt\nattempt\n'
+      );
+    });
+  }
+});
 
 test('knolo kite evaluates and verifies the policy example', () => {
   const help = run(['kite', '--help']);

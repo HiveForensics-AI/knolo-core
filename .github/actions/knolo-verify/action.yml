@@ -53,7 +53,19 @@ inputs:
     required: false
     default: ''
   receipt-bundles:
-    description: Newline-separated bundle=image pairs for knolo receipt verify. Requires CLI 6.2.11 or later.
+    description: Newline-separated bundle=image or bundle=image=signature entries for knolo receipt verify.
+    required: false
+    default: ''
+  require-receipt-signatures:
+    description: Require a detached Ed25519 signature and configured trust for every receipt bundle.
+    required: false
+    default: 'false'
+  receipt-trusted-key:
+    description: Path to a verifier-controlled trusted receipt public key JSON file.
+    required: false
+    default: ''
+  receipt-keyring:
+    description: Path to a verifier-controlled trusted receipt keyring JSON file.
     required: false
     default: ''
   diff-pairs:
