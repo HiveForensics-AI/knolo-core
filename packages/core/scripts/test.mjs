@@ -456,6 +456,26 @@ async function testPhase4ReceiptVerification() {
   );
 }
 
+async function testReceiptTokenSpans() {
+  for (const [text, term, expected] of [
+    ['The officer opened the office.', 'office', 'office'],
+    ['The oﬃce hired an officer.', 'office', 'oﬃce'],
+    ['The café serves cafeteria food.', 'cafe', 'café'],
+    ['A cafe\u0301 in town.', 'cafe', 'cafe\u0301'],
+  ]) {
+    const pack = await mountPack({
+      src: await buildPack([{ id: 'doc', text }]),
+    });
+    const { receipt } = queryWithReceipt(pack, term);
+    const [span] = receipt.hits[0].spans;
+    const start = text.lastIndexOf(expected);
+    assert.equal(span.start, start);
+    assert.equal(span.end, start + expected.length);
+    assert.equal(span.text, expected);
+    verifyReceipt(receipt, pack);
+  }
+}
+
 async function testRetrievalIdentityBindsOptionsAndPackState() {
   const pack = await mountPack({
     src: await buildPack([
@@ -2047,6 +2067,7 @@ await testHardConstraintsSurviveQueryExpansion();
 await testSourceTextIsPreserved();
 await testPhase3AnalyzerAndRetrievalPlan();
 await testPhase4ReceiptVerification();
+await testReceiptTokenSpans();
 await testRetrievalIdentityBindsOptionsAndPackState();
 await testSourceFiltering();
 await testMinScoreFiltering();
