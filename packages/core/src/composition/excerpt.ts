@@ -53,7 +53,18 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
     if (excerptRootOf(parsed) !== parsed.excerptRoot) {
       return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'excerptRoot' };
     }
-    const image = options.image ?? (options.imageBytes ? mountKnowledgeImageV5(options.imageBytes) : undefined);
+    const fromObject = options.image !== undefined ? verifiedMountedImage(options.image) : undefined;
+    const fromBytes = options.imageBytes !== undefined ? mountBytes(options.imageBytes) : undefined;
+    if (fromObject && fromBytes) {
+      if (
+        fromObject.stateRoot !== fromBytes.stateRoot ||
+        fromObject.commitDigest !== fromBytes.commitDigest ||
+        fromObject.commit.objectRoot !== fromBytes.commit.objectRoot
+      ) {
+        return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'parent' };
+      }
+    }
+    const image = fromObject ?? fromBytes;
     if (!image) {
       if (parsed.inclusion === 'included') return { ok: false, code: 'EXCERPT_PARENT_MISSING', path: 'parent' };
       return { ok: true, excerptRoot: parsed.excerptRoot, inclusion: parsed.inclusion };
@@ -137,14 +148,33 @@ function excerptBody(excerpt: Pick<ExcerptRecord, 'parent' | 'inclusion' | 'obje
   } as unknown as CborValue;
 }
 
-function mounted(image: Uint8Array | KnowledgeImageV5): KnowledgeImageV5 {
-  if (image instanceof Uint8Array) {
-    try {
-      return mountKnowledgeImageV5(image);
-    } catch (error) {
-      throw new CompositionError('EXCERPT_INVALID', error instanceof Error ? error.message : String(error), 'image', error);
-    }
+function verifiedMountedImage(image: KnowledgeImageV5): KnowledgeImageV5 {
+  if (!image || typeof image !== 'object' || !(image.bytes instanceof Uint8Array)) {
+    throw new CompositionError('EXCERPT_INVALID', 'Excerpt image must be V5 bytes or a mounted image.', 'image');
   }
-  if (image?.bytes instanceof Uint8Array && typeof image.stateRoot === 'string') return mountKnowledgeImageV5(image.bytes);
-  throw new CompositionError('EXCERPT_INVALID', 'Excerpt image must be V5 bytes or a mounted image.', 'image');
+  const remounted = mountBytes(image.bytes);
+  if (
+    image.stateRoot !== remounted.stateRoot ||
+    image.commitDigest !== remounted.commitDigest ||
+    image.commit?.objectRoot !== remounted.commit.objectRoot
+  ) {
+    throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', 'Mounted image metadata does not match its bytes.', 'image');
+  }
+  return remounted;
+}
+
+function mountBytes(bytes: Uint8Array): KnowledgeImageV5 {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new CompositionError('EXCERPT_INVALID', 'Excerpt image bytes must be a Uint8Array.', 'image');
+  }
+  try {
+    return mountKnowledgeImageV5(bytes);
+  } catch (error) {
+    throw new CompositionError('EXCERPT_INVALID', error instanceof Error ? error.message : String(error), 'image', error);
+  }
+}
+
+function mounted(image: Uint8Array | KnowledgeImageV5): KnowledgeImageV5 {
+  if (image instanceof Uint8Array) return mountBytes(image);
+  return verifiedMountedImage(image);
 }

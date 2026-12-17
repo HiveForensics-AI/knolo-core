@@ -97,6 +97,9 @@ export function decodeBase64(value: unknown, path: string): Uint8Array {
   }
   const out = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) out[index] = binary.charCodeAt(index);
+  if (encodeBase64(out) !== value) {
+    throw new CompositionError('ATTESTATION_INVALID', `${path} must be canonical base64.`, path);
+  }
   return out;
 }
 
