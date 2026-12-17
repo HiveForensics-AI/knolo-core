@@ -5,7 +5,7 @@
  * take an API key. Verification recomputes roots. It does not mean the
  * answer is true.
  */
-import { writeFileSync } from 'node:fs';
+import { lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -73,6 +73,7 @@ async function writeTrace(result) {
   const json = `${JSON.stringify(result.trace, null, 2)}\n`;
   if (result.flags.out) {
     const out = path.resolve(process.cwd(), result.flags.out);
+    assertOutputPathAbsent(out);
     try {
       writeFileSync(out, json, { flag: 'wx', mode: 0o600 });
     } catch (error) {
@@ -85,6 +86,16 @@ async function writeTrace(result) {
     return;
   }
   console.log(json);
+}
+
+function assertOutputPathAbsent(out) {
+  try {
+    lstatSync(out);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ENOENT') return;
+    throw error;
+  }
+  throw new Error(`Refusing to overwrite ${out}`);
 }
 
 async function explain(flags) {
