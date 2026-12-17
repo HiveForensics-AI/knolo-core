@@ -10,6 +10,11 @@ Caller identity is an argument of `search`, `get`, `verify`, `status`, and
 `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
+When embedding the service, `create(config)` and `reload(config)` resolve
+relative image, policy and audit paths from the working directory at that
+call. Verification and `reload()` reuse the resolved paths even if the host
+changes directories. MCP config files still require absolute paths.
+
 `readAuthorizedMount` returns the mounted image after the caller is allowed
 and the mount principal may query `chunk` objects. Deny wins, then allow,
 then the policy default. `writeEvidenceReceipt` appends
