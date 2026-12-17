@@ -206,6 +206,53 @@ test('a secret keeps the previous image, and the next clean edit recovers', asyn
   }
 });
 
+test('watch follows missing parent directories as they appear without polling', async () => {
+  const home = await tempHome();
+  const { config } = await memoryBox(home);
+  const project = path.join(home, 'project');
+  const notes = path.join(project, 'archive', 'notes');
+  const file = path.join(notes, 'guide.md');
+  const extra = path.join(home, 'team', 'memory');
+  config.scopes.files.roots = [notes];
+  config.scopes.memory.roots.push(extra);
+  await buildBox(config);
+  let checks = 0;
+  const watcher = startWatch(config, {
+    now() {
+      checks += 1;
+      return new Date();
+    },
+  });
+  try {
+    await waitFor(() => checks > 0, 'initial watch check');
+    await mkdir(project);
+    await waitFor(() => checks > 1, 'first missing parent');
+    await mkdir(notes, { recursive: true });
+    await writeFile(file, 'WATCH_PHRASE first note.\n');
+    await waitFor(() => watcher.events.length >= 1, 'new root rebuild');
+    assert.match(await imageText(config.output, 'files'), /first note/);
+    await writeFile(file, 'WATCH_PHRASE later edit.\n');
+    await waitFor(() => watcher.events.length >= 2, 'later edit');
+    assert.match(await imageText(config.output, 'files'), /later edit/);
+    await delay(200);
+    const before = checks;
+    await writeFile(path.join(project, 'sibling.md'), 'unrelated');
+    await delay(300);
+    assert.equal(checks, before);
+
+    await mkdir(path.join(extra, 'topics'), { recursive: true });
+    await writeFile(
+      path.join(extra, 'topics', 'team.md'),
+      'Shared ancestor.\n'
+    );
+    await waitFor(() => watcher.events.length >= 3, 'second root rebuild');
+    assert.match(await imageText(config.output, 'memory'), /Shared ancestor/);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('the interval picks up a root created after the watch started', async () => {
   const home = await tempHome();
   const { config } = await memoryBox(home);
