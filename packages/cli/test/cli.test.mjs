@@ -3319,3 +3319,108 @@ test('knolo v5 rejects missing flag values instead of swallowing the next flag',
     );
   }
 });
+
+test('knolo semantic commands reject missing flag values and unknown flags', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-semantic-flags-'));
+
+  assert.throws(
+    () => runCli(['semantic:index', '--pack', '--out', 'a.json'], cwd),
+    /Missing value for --pack/
+  );
+  assert.throws(
+    () => runCli(['semantic:index', '--out'], cwd),
+    /Missing value for --out/
+  );
+  assert.throws(
+    () =>
+      runCli(
+        ['semantic:index', '--model', '--endpoint', 'http://localhost:11434'],
+        cwd
+      ),
+    /Missing value for --model/
+  );
+  assert.throws(
+    () => runCli(['semantic:index', '--endpoint'], cwd),
+    /Missing value for --endpoint/
+  );
+  assert.throws(
+    () => runCli(['semantic:index', '--modeel', 'qwen3-embedding:4b'], cwd),
+    /Unknown flag for semantic:index: --modeel/
+  );
+  assert.throws(
+    () => runCli(['semantic:index', '--__proto__', 'polluted'], cwd),
+    /Unknown flag for semantic:index: --__proto__/
+  );
+
+  assert.throws(
+    () => runCli(['semantic:inspect', '--sidecar', '--bogus'], cwd),
+    /Missing value for --sidecar.*Usage: knolo semantic:inspect --sidecar <path>/
+  );
+  assert.throws(
+    () => runCli(['semantic:inspect', '--bogus', '1'], cwd),
+    /Unknown flag for semantic:inspect: --bogus/
+  );
+
+  assert.throws(
+    () =>
+      runCli(
+        ['semantic:validate', '--pack', '--sidecar', 's.json', '--model', 'm'],
+        cwd
+      ),
+    /Missing value for --pack/
+  );
+  assert.throws(
+    () => runCli(['semantic:validate', '--sidecar'], cwd),
+    /Missing value for --sidecar.*Usage: knolo semantic:validate --pack <path> --sidecar <path> --model <id>/
+  );
+  assert.throws(
+    () => runCli(['semantic:validate', '--sidecar', 's.json', '--model'], cwd),
+    /Missing value for --model/
+  );
+  assert.throws(
+    () => runCli(['semantic:validate', '--bogus', '1'], cwd),
+    /Unknown flag for semantic:validate: --bogus/
+  );
+});
+
+test('knolo direct mode rejects missing flag values instead of ignoring them or swallowing the next flag', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-direct-flags-'));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'doc-1', text: 'alpha billing policy' }])
+  );
+
+  assert.throws(
+    () => runCli(['docs.json', 'out.knolo', '--agents'], cwd),
+    /Missing value for --agents/
+  );
+  assert.equal(existsSync(path.join(cwd, 'out.knolo')), false);
+
+  assert.throws(
+    () => runCli(['docs.json', 'out.knolo', '--embeddings'], cwd),
+    /Missing value for --embeddings/
+  );
+  assert.equal(existsSync(path.join(cwd, 'out.knolo')), false);
+
+  assert.throws(
+    () => runCli(['docs.json', 'out.knolo', '--model-id'], cwd),
+    /Missing value for --model-id/
+  );
+  assert.equal(existsSync(path.join(cwd, 'out.knolo')), false);
+
+  assert.throws(
+    () =>
+      runCli(
+        ['docs.json', 'out.knolo', '--embeddings', '--model-id', 'm'],
+        cwd
+      ),
+    /Missing value for --embeddings/
+  );
+  assert.equal(existsSync(path.join(cwd, 'out.knolo')), false);
+
+  assert.throws(
+    () => runCli(['docs.json', 'out.knolo', '--agents', '--help'], cwd),
+    /Missing value for --agents/
+  );
+  assert.equal(existsSync(path.join(cwd, 'out.knolo')), false);
+});

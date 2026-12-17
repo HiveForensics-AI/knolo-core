@@ -1656,12 +1656,23 @@ async function cmdV5(core, args) {
   else console.log(JSON.stringify(diagnostics, null, 2));
 }
 
-function parseKeyValueArgs(args) {
-  const out = {};
+function parseKeyValueArgs(args, command, allowedFlags, missingFlagUsage = {}) {
+  const out = Object.create(null);
+  const allowed = allowedFlags ? new Set(allowedFlags) : null;
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (!key.startsWith('--')) throw createError(`Unexpected argument: ${key}`);
-    out[key.slice(2)] = args[++i];
+    if (allowed && !allowed.has(key)) {
+      throw createError(`Unknown flag for ${command}: ${key}`);
+    }
+    const value = args[++i];
+    if (!value || value.startsWith('--')) {
+      const usage = Object.hasOwn(missingFlagUsage, key)
+        ? `. ${missingFlagUsage[key]}`
+        : '';
+      throw createError(`Missing value for ${key}${usage}`);
+    }
+    out[key.slice(2)] = value;
   }
   return out;
 }
@@ -1679,7 +1690,12 @@ async function loadOllamaProvider() {
 }
 
 async function cmdSemanticIndex(core, args) {
-  const flags = parseKeyValueArgs(args);
+  const flags = parseKeyValueArgs(args, 'semantic:index', [
+    '--pack',
+    '--out',
+    '--model',
+    '--endpoint',
+  ]);
   const packPath = path.resolve(
     process.cwd(),
     flags.pack || 'dist/knowledge.knolo'
@@ -1721,7 +1737,9 @@ async function cmdSemanticIndex(core, args) {
 }
 
 async function cmdSemanticInspect(core, args) {
-  const flags = parseKeyValueArgs(args);
+  const flags = parseKeyValueArgs(args, 'semantic:inspect', ['--sidecar'], {
+    '--sidecar': 'Usage: knolo semantic:inspect --sidecar <path>',
+  });
   if (!flags.sidecar)
     throw createError('Usage: knolo semantic:inspect --sidecar <path>');
   const sidecarPath = path.resolve(process.cwd(), flags.sidecar);
@@ -1744,7 +1762,15 @@ async function cmdSemanticInspect(core, args) {
 }
 
 async function cmdSemanticValidate(core, args) {
-  const flags = parseKeyValueArgs(args);
+  const flags = parseKeyValueArgs(
+    args,
+    'semantic:validate',
+    ['--pack', '--sidecar', '--model'],
+    {
+      '--sidecar':
+        'Usage: knolo semantic:validate --pack <path> --sidecar <path> --model <id>',
+    }
+  );
   const packPath = path.resolve(
     process.cwd(),
     flags.pack || 'dist/knowledge.knolo'
@@ -2066,10 +2092,14 @@ function parseDirectModeArgs(args) {
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--embeddings') flags.embeddingsPath = args[++i];
-    else if (arg === '--model-id') flags.modelId = args[++i];
-    else if (arg === '--agents') flags.agentsDir = args[++i];
-    else if (arg === '--help' || arg === '-h') flags.help = true;
+    if (arg === '--embeddings' || arg === '--model-id' || arg === '--agents') {
+      const value = args[++i];
+      if (!value || value.startsWith('--') || value === '-h')
+        throw createError(`Missing value for ${arg}`);
+      if (arg === '--embeddings') flags.embeddingsPath = value;
+      else if (arg === '--model-id') flags.modelId = value;
+      else flags.agentsDir = value;
+    } else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg.startsWith('--')) throw createError(`Unknown flag: ${arg}`);
     else positional.push(arg);
   }
