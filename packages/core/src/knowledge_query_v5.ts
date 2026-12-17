@@ -299,7 +299,7 @@ export function verifyKnowledgeQueryResultV5(
   // enumerable field stays in the canonical bytes, so an extra field fails.
   const normalizeHits = (hits: readonly object[]): CborValue[] =>
     hits.map((hit) => {
-      const normalized: { [key: string]: CborValue } = {};
+      const normalized: { [key: string]: CborValue } = Object.create(null);
       for (const [key, value] of Object.entries(hit)) {
         if (value !== undefined) normalized[key] = value as CborValue;
       }
