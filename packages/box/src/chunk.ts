@@ -6,12 +6,17 @@ export type TextSlice = {
   text: string;
 };
 
-export function sliceText(text: string, markdown: boolean): TextSlice[] {
+export function sliceText(text: string, markdown: boolean) {
   const lines = text.split(/\r?\n/u);
   const breaks = [0];
+  let headingSpacingChanged = false;
   if (markdown) {
     for (let index = 1; index < lines.length; index += 1) {
-      if (/^#{1,6}\s+\S/u.test(lines[index] ?? '')) breaks.push(index);
+      const line = lines[index] ?? '';
+      const heading = /^ {0,3}#{1,6}[ \t]\s*\S/u.test(line);
+      if (heading) breaks.push(index);
+      // Only invalidate old pins when the previous heading rule disagrees.
+      if (heading !== /^#{1,6}\s+\S/u.test(line)) headingSpacingChanged = true;
     }
   }
   const slices: TextSlice[] = [];
@@ -29,7 +34,7 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
       });
     }
   }
-  return slices;
+  return { slices, headingSpacingChanged };
 }
 
 export function citationHeader(input: {
