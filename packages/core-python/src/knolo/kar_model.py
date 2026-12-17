@@ -326,7 +326,10 @@ def _normalize_binding(
     authority_json = item.get("authority")
     if authority_json is None:
         authority = None
-    elif authority_json.kind == "int":
+    elif (
+        authority_json.kind == "int"
+        and -_MAX_SAFE <= authority_json.as_int() <= _MAX_SAFE  # type: ignore[operator]
+    ):
         authority = authority_json.as_int()
     else:
         return None
@@ -374,10 +377,16 @@ def _optional_date(value: Json | None) -> str | None | object:
     return _MISSING
 
 
+def _is_ascii_digits(value: str) -> bool:
+    return bool(value) and all("0" <= char <= "9" for char in value)
+
+
 def _is_date(value: str) -> bool:
     if len(value) != 10 or value[4] != "-" or value[7] != "-":
         return False
-    return all(index in (4, 7) or char.isdigit() for index, char in enumerate(value))
+    return all(
+        index in (4, 7) or ("0" <= char <= "9") for index, char in enumerate(value)
+    )
 
 
 def graph_json(graph: Graph) -> Json:
@@ -740,15 +749,20 @@ def _validate_floors(value: Json) -> list[tuple[str, str]] | None:
 
 
 def floor_micros(floor: str) -> int | None:
+    if not isinstance(floor, str):
+        return None
     pieces = floor.split(".")
     if len(pieces) > 2:
         return None
     whole = pieces[0]
-    fraction = pieces[1] if len(pieces) == 2 else ""
-    if not whole or not whole.isdigit():
+    if not _is_ascii_digits(whole):
         return None
-    if fraction and (len(fraction) > 6 or not fraction.isdigit()):
-        return None
+    if len(pieces) == 2:
+        fraction = pieces[1]
+        if len(fraction) == 0 or len(fraction) > 6 or not _is_ascii_digits(fraction):
+            return None
+    else:
+        fraction = ""
     whole_number = int(whole)
     if whole_number > _MAX_SAFE:
         return None
