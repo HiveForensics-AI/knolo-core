@@ -309,8 +309,8 @@ export function toArrayBuffer(src: ArrayBufferLike | Uint8Array): ArrayBuffer {
     if (src.byteOffset === 0 && src.byteLength === src.buffer.byteLength) {
       return src.buffer as ArrayBuffer;
     }
-    const copy = src.slice();
-    return copy.buffer as ArrayBuffer;
+    // Node Buffer.slice() is a view and would expose the entire backing store.
+    return new Uint8Array(src).buffer;
   }
   return src as ArrayBuffer;
 }

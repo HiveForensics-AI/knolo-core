@@ -695,8 +695,10 @@ export function stateRoot(
 export async function migrateV4ToV5(
   input: ArrayBufferLike | Uint8Array
 ): Promise<{ image: Uint8Array; receipt: MigrationReceiptV1 }> {
-  const bytes = asBytes(input);
-  const pack = mountPackFromBuffer(bytes.slice().buffer);
+  // Use one exact copy for the parser, source digest and claims section.
+  // Buffer.slice() would retain any framing bytes outside the input view.
+  const bytes = new Uint8Array(asBytes(input));
+  const pack = mountPackFromBuffer(bytes.buffer);
   // The receipt identifies the verified source artifact itself. Using the raw
   // bytes keeps this digest stable across runtimes and V4 parser versions.
   const sourceDigest = `sha256-${sha256Hex(bytes)}`;
@@ -769,7 +771,7 @@ export async function migrateV4ToV5(
   }
   if (pack.claimGraph) {
     const section = isV4Artifact(bytes)
-      ? inspectPackV4(bytes.slice().buffer).sections.find(
+      ? inspectPackV4(bytes.buffer).sections.find(
           (entry) => entry.name === 'claims'
         )
       : undefined;
