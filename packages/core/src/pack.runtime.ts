@@ -182,7 +182,16 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   let namespaces: (string | null)[] | undefined;
   let blockTokenLens: number[] | undefined;
 
-  if (Array.isArray(parsed) && parsed.length && typeof parsed[0] === 'string') {
+  let blocksAreStrings = Array.isArray(parsed);
+  if (blocksAreStrings) {
+    for (let index = 0; index < parsed.length; index += 1) {
+      if (!Object.prototype.hasOwnProperty.call(parsed, index) || typeof parsed[index] !== 'string') {
+        blocksAreStrings = false;
+        break;
+      }
+    }
+  }
+  if (blocksAreStrings) {
     blocks = parsed as string[];
   } else if (Array.isArray(parsed)) {
     blocks = [];

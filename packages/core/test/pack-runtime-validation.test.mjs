@@ -139,3 +139,13 @@ test('pack.runtime mounts valid legacy packs and rejects postings byte-length ov
     assert.deepEqual([...new Uint8Array(converted)], [1, 2, 3, 4]);
   }
 });
+
+test('a mixed legacy blocks array is normalized element by element', () => {
+  const pack = mountPackFromBuffer(
+    buildLegacyPack({
+      meta: { version: 2, stats: { docs: 1, blocks: 3, terms: 1 } },
+      blocks: ['hello world', { text: 'second' }, 42],
+    })
+  );
+  assert.deepEqual(pack.blocks, ['hello world', 'second', '42']);
+});
