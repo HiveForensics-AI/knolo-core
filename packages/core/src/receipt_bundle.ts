@@ -190,7 +190,10 @@ function verifyQuery(
       `Receipt bundle authorization mismatch: ${messageOf(error)}`
     );
   }
-  if (JSON.stringify(expected) !== JSON.stringify(authorization)) {
+  if (
+    JSON.stringify(canonicalizeJson(expected)) !==
+    JSON.stringify(canonicalizeJson(authorization))
+  ) {
     throw new Error('Receipt bundle authorization mismatch.');
   }
   checkQueryExtras(receipt, image, expected, queryResult);
