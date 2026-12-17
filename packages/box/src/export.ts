@@ -25,6 +25,7 @@ export type BoxExportImage = {
   stateRoot: string;
   bytes: number;
   chunks: number;
+  /** Absolute by default, or relative to export-report.json when requested. */
   path?: string;
 };
 
@@ -44,6 +45,8 @@ export async function exportBox(input: {
   scopes: readonly string[];
   allowPrivate?: boolean;
   allowFindings?: boolean;
+  /** Report image paths relative to the export directory. Leaves writes unchanged. */
+  relativeReportPaths?: boolean;
 }): Promise<BoxExportReport> {
   if (!input.out?.trim()) {
     throw new BoxError(
@@ -106,7 +109,10 @@ export async function exportBox(input: {
       if (!confirmations.includes(line)) confirmations.push(line);
     }
     findings.push(...report.findings);
-    const destination = path.join(out, `${scope}.v5`);
+    const filename = `${scope}.v5`;
+    const destination = path.join(out, filename);
+    const reportPath =
+      input.relativeReportPaths === true ? filename : destination;
     const accepted = pinMatches && report.ok;
     images.push({
       scope,
@@ -114,7 +120,7 @@ export async function exportBox(input: {
       stateRoot: report.stateRoot,
       bytes: report.bytes,
       chunks: report.chunks,
-      ...(accepted ? { path: destination } : {}),
+      ...(accepted ? { path: reportPath } : {}),
     });
     if (accepted) copies.push({ destination, bytes });
   }
