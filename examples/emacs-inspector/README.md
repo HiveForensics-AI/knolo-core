@@ -1,4 +1,4 @@
-# Inspect a Knolo query in Emacs
+# Emacs evidence inspector
 
 Search a pinned local image and press **RET** on a receipt ID to inspect
 the evidence for that hit. Two hits can share a receipt. Each button uses
@@ -27,10 +27,10 @@ git -C ../mcp.el checkout 8ecabce10c587df514da08a5082e66d3dbcb2856
 The test itself runs offline:
 
 ```sh
-emacs -Q --batch -L ../mcp.el -L examples/emacs -l smoke.el -f ert-run-tests-batch-and-exit
+emacs -Q --batch -L ../mcp.el -L examples/emacs-inspector -l knolo-inspector-test.el -f ert-run-tests-batch-and-exit
 ```
 
-[The ERT test](smoke.el) mounts the [Glama fixture](../glama/README.md)
+[The ERT test](knolo-inspector-test.el) mounts the [Glama fixture](../glama/README.md)
 in a temporary configuration. It discovers the four tools, checks the
 image pins with `knolo_verify`, matches the receipt to the local audit
 file, and opens a hit through `knolo_get`. It also tests a stale root,
@@ -39,10 +39,10 @@ The test stops the child process and removes the temporary directory.
 
 ## Try it in the editor
 
-Load [knolo-example.el](knolo-example.el) with the same client:
+Load [knolo-inspector.el](knolo-inspector.el) with the same client:
 
 ```sh
-emacs -Q -L ../mcp.el -L examples/emacs -l knolo-example -l mcp-hub
+emacs -Q -L ../mcp.el -L examples/emacs-inspector -l knolo-inspector -l mcp-hub
 ```
 
 Evaluate this in the scratch buffer after replacing both paths. Use an
@@ -59,7 +59,7 @@ The server configuration determines the agent identity.
 ```
 
 1. Run `M-x mcp-hub`, select `knolo` and press `s` to start it.
-2. Run `M-x knolo-example-search`. Enter the mount ID and a query.
+2. Run `M-x knolo-inspector-search`. Enter the mount ID and a query.
    For the test fixture these are `demo` and `enterprise refunds`.
 3. In `*Knolo hits*`, check the match label. A partial hit can omit a
    search term. Use **TAB** to move and **RET** to open the selected

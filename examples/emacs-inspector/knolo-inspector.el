@@ -1,10 +1,10 @@
-;;; knolo-example.el --- Inspect pinned Knolo hits in Emacs -*- lexical-binding: t; -*-
+;;; knolo-inspector.el --- Inspect pinned Knolo hits in Emacs -*- lexical-binding: t; -*-
 
 (require 'button)
 (require 'mcp)
 (require 'seq)
 
-(defun knolo-example--call (tool args)
+(defun knolo-inspector--call (tool args)
   "Call TOOL with ARGS on the running knolo server."
   (let ((connection (gethash "knolo" mcp-server-connections)))
     (unless (and connection (jsonrpc-running-p connection))
@@ -16,12 +16,12 @@
       (or (plist-get reply :structuredContent)
           (error "%s returned no structured content" tool)))))
 
-(defun knolo-example--open (hit)
+(defun knolo-inspector--open (hit)
   "Read HIT at its original state root, even after a mount refresh."
   (let* ((image (plist-get hit :imageId))
          (object (plist-get hit :objectId))
          (root (plist-get hit :stateRoot))
-         (data (knolo-example--call
+         (data (knolo-inspector--call
                 "knolo_get" (list :imageId image :objectId object :stateRoot root
                                   :start (plist-get hit :start) :end (plist-get hit :end)))))
     (unless (and (equal image (plist-get data :imageId))
@@ -40,10 +40,10 @@
         (special-mode))
       (display-buffer (current-buffer)))))
 
-(defun knolo-example-search (image query)
+(defun knolo-inspector-search (image query)
   "Search one mounted IMAGE for QUERY and make each hit inspectable."
   (interactive "sKnolo image ID: \nsQuery: ")
-  (let* ((data (knolo-example--call
+  (let* ((data (knolo-inspector--call
                 "knolo_search" (list :imageIds (vector image) :query query :limit 5)))
          (hits (plist-get data :hits)))
     (with-current-buffer (get-buffer-create "*Knolo hits*")
@@ -61,11 +61,11 @@
              (plist-get hit :receiptId)
              'knolo-hit hit 'follow-link t
              'action (lambda (button)
-                       (knolo-example--open (button-get button 'knolo-hit))))
+                       (knolo-inspector--open (button-get button 'knolo-hit))))
             (insert "\n" (plist-get hit :excerpt) "\n\n")))
         (goto-char (point-min))
         (when (> (length hits) 0) (forward-button 1))))
     (pop-to-buffer "*Knolo hits*")))
 
-(provide 'knolo-example)
-;;; knolo-example.el ends here
+(provide 'knolo-inspector)
+;;; knolo-inspector.el ends here
