@@ -813,6 +813,85 @@ function queryReceiptWithId(
   };
 }
 
+test('batch export reads each resolved policy once per invocation', async () => {
+  const { cwd, home, run } = await outputFixture();
+  const read = fsPromises.readFile;
+  const first = path.join(cwd, 'policy.json');
+  const second = path.join(cwd, 'other.json');
+  const reads = [];
+  try {
+    const image = imageWith();
+    const other = imageWith('billing terms');
+    await writeFile(second, JSON.stringify(policy));
+    await writeFile(path.join(cwd, 'other.v5'), other.bytes);
+    for (const receipt of [
+      queryReceiptWithId(image, 'qr_000000000000000000000001'),
+      queryReceiptWithId(other, 'qr_000000000000000000000002'),
+    ]) {
+      await writeFile(
+        path.join(cwd, 'audit', receipt.receiptId + '.json'),
+        JSON.stringify(receipt)
+      );
+    }
+    await writeFile(
+      path.join(cwd, 'config.json'),
+      JSON.stringify({
+        auditDir: 'audit',
+        mounts: [
+          {
+            sha256: sha256(image.bytes),
+            path: 'skills.v5',
+            policyPath: 'policy.json',
+          },
+          {
+            sha256: sha256(other.bytes),
+            path: 'other.v5',
+            policyPath: 'other.json',
+          },
+        ],
+      })
+    );
+
+    // Replace the first file after reading it, without a timer or a race.
+    fsPromises.readFile = async (file, ...args) => {
+      const contents = await read(file, ...args);
+      if (file === first || file === second) reads.push(file);
+      if (file === first) await writeFile(first, '[]');
+      return contents;
+    };
+    syncBuiltinESMExports();
+
+    const args = ['export', '--all', '--config', 'config.json', '--out'];
+    const manifest = await run([...args, 'batch']);
+    assert.equal(manifest.exportedCount, 3);
+    assert.deepEqual(reads, [first, second]);
+    for (const entry of manifest.entries) {
+      const pack =
+        entry.pack.byteSha256 === sha256(image.bytes)
+          ? 'skills.v5'
+          : 'other.v5';
+      const report = await run([
+        'verify',
+        path.join('batch', entry.file),
+        '--pack',
+        pack,
+      ]);
+      assert.equal(report.ok, true);
+    }
+
+    await assert.rejects(
+      () => run([...args, 'next']),
+      /Policy must be a JSON object/
+    );
+    await assert.rejects(access(path.join(cwd, 'next')), { code: 'ENOENT' });
+  } finally {
+    fsPromises.readFile = read;
+    syncBuiltinESMExports();
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('batch export (--all) on an empty auditDir writes an empty manifest', async () => {
   const { cwd, home } = await layout();
   try {

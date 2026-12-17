@@ -121,6 +121,7 @@ async function exportAllReceipts(flags, options) {
   const outExisted = await assertDirectoryTarget(outDir);
 
   const imageCache = new Map();
+  const policyCache = new Map();
   const prepared = [];
   const skipped = [];
 
@@ -188,6 +189,7 @@ async function exportAllReceipts(flags, options) {
       cwd,
       core,
       imageCache,
+      policyCache,
     });
     const fileName = `${record.receiptId}.receipt.json`;
     const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
@@ -262,10 +264,10 @@ async function exportAllReceipts(flags, options) {
 
 async function buildAndValidateBundle(
   receipt,
-  { config, flags, cwd, core, imageCache }
+  { config, flags, cwd, core, imageCache, policyCache }
 ) {
   const mount = findMount(config, receipt);
-  const policy = await loadPolicy(flags, mount, cwd);
+  const policy = await loadPolicy(flags, mount, cwd, policyCache);
   const principal = resolvePrincipal(receipt, flags);
   if (flags.packRef && !PACK_REF.test(flags.packRef)) {
     throw new Error(
@@ -531,7 +533,7 @@ function findMount(config, receipt) {
   );
 }
 
-async function loadPolicy(flags, mount, cwd) {
+async function loadPolicy(flags, mount, cwd, policyCache) {
   const policyPath = flags.policy
     ? path.resolve(cwd, flags.policy)
     : typeof mount?.policyPath === 'string'
@@ -542,10 +544,14 @@ async function loadPolicy(flags, mount, cwd) {
       'Pass --policy or a config mount with policyPath. Nothing was written.'
     );
   }
+  // Like mounted images, each policy is a snapshot for this batch only.
+  const cached = policyCache?.get(policyPath);
+  if (cached) return cached;
   const policy = await readJson(policyPath, 'Policy');
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
     throw new Error('Policy must be a JSON object. Nothing was written.');
   }
+  policyCache?.set(policyPath, policy);
   return policy;
 }
 
