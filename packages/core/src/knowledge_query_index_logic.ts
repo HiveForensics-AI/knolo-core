@@ -205,7 +205,7 @@ export function candidateObjectIdsForKnowledgeQueryIndexV1(
     if (!candidate) candidate = new Set(ids);
     else candidate = new Set(ids.filter((id) => candidate?.has(id)));
   };
-  if (plan.kind !== null) intersect(index.kindPostings[plan.kind]);
+  if (plan.kind !== null) intersect(ownPostings(index.kindPostings, plan.kind));
   for (const filter of plan.filters)
     intersect(filterPostings(index, filter.field, filter.value));
   return candidate ?? new Set(index.objectIds);
@@ -220,21 +220,51 @@ function filterPostings(
     (typeof value !== 'number' || !Number.isSafeInteger(value)) &&
     typeof value !== 'bigint'
   )
-    return index.fieldPostings[indexKey(field, value)];
+    return ownPostings(index.fieldPostings, indexKey(field, value));
   // Mounted images decode CBOR integers as bigint, while EQL literals parse
   // as numbers, so an integer can sit under either key.
-  const asNumber = index.fieldPostings[indexKey(field, Number(value))];
-  const asBigint = index.fieldPostings[indexKey(field, BigInt(value))];
+  const asNumber = ownPostings(
+    index.fieldPostings,
+    indexKey(field, Number(value))
+  );
+  const asBigint = ownPostings(
+    index.fieldPostings,
+    indexKey(field, BigInt(value))
+  );
   if (!asNumber || !asBigint) return asNumber ?? asBigint;
   return [...new Set([...asNumber, ...asBigint])];
 }
 
+// Posting keys come from object kinds and metadata, so names such as
+// `constructor` or `__proto__` must never resolve to Object.prototype members.
+function ownPostings(
+  postings: Record<string, Digest[]>,
+  key: string
+): Digest[] | undefined {
+  return Object.prototype.hasOwnProperty.call(postings, key)
+    ? postings[key]
+    : undefined;
+}
+function setPostings(
+  postings: Record<string, Digest[]>,
+  key: string,
+  ids: Digest[]
+): void {
+  Object.defineProperty(postings, key, {
+    value: ids,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
 function addPosting(
   postings: Record<string, Digest[]>,
   key: string,
   id: Digest
 ): void {
-  (postings[key] ??= []).push(id);
+  const ids = ownPostings(postings, key);
+  if (ids) ids.push(id);
+  else setPostings(postings, key, [id]);
 }
 function addFieldPosting(
   postings: Record<string, Digest[]>,
@@ -317,7 +347,8 @@ function asIds(value: CborValue | undefined): Digest[] {
 function asPostings(value: CborValue | undefined): Record<string, Digest[]> {
   const record = asRecord(value as CborValue);
   const out: Record<string, Digest[]> = {};
-  for (const [key, ids] of Object.entries(record)) out[key] = asIds(ids);
+  for (const [key, ids] of Object.entries(record))
+    setPostings(out, key, asIds(ids));
   return out;
 }
 function validateSortedIds(ids: Digest[], label: string): void {
