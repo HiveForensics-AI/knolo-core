@@ -29,6 +29,7 @@ The offline smoke verifies:
 
 - Only the four read-only V5 tools (`knolo_get`, `knolo_search`, `knolo_status`, `knolo_verify`) are exposed when no `kar` block is pinned.
 - `@google/genai`'s `mcpToTool(client)` resolves all four MCP tool schemas into valid Gemini `FunctionDeclaration`s.
+- The smoke dispatches SDK function calls through `mcpToTool(client).callTool()` and checks the returned `functionResponse` envelopes, including the audit error.
 - `knolo_search` returns the expected refunds excerpt and writes an `openclaw-knolo-query-v1` receipt to `auditDir`.
 - `knolo_get` fetches the returned `objectId` and `knolo_verify` passes with matching `stateRoot`.
 - Pointing `auditDir` at an unwritable path fails closed with `AUDIT_UNAVAILABLE`.

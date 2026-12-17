@@ -5,9 +5,10 @@
  * Pass --live with GEMINI_API_KEY set to invoke Gemini with mcpToTool(client).
  */
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { GoogleGenAI, mcpToTool } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import {
   buildGenerateConfig,
   connectKnoloClient,
@@ -21,8 +22,7 @@ const EXPECTED_TOOLS = [
   'knolo_verify',
 ];
 
-function blockedConfig(configPath) {
-  const dir = path.dirname(configPath);
+function blockedConfig(configPath, dir) {
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   const blocker = path.join(dir, 'not-a-directory');
   writeFileSync(blocker, 'blocked', 'utf8');
@@ -36,7 +36,10 @@ function toolBody(result, label) {
   if (result?.isError) {
     throw new Error(`${label} returned error: ${JSON.stringify(result)}`);
   }
-  if (result?.structuredContent && typeof result.structuredContent === 'object') {
+  if (
+    result?.structuredContent &&
+    typeof result.structuredContent === 'object'
+  ) {
     return result.structuredContent;
   }
   const text = result?.content?.[0]?.text;
@@ -47,18 +50,25 @@ function toolBody(result, label) {
   throw new Error(`${label} returned no structured JSON body`);
 }
 
+// Use the same callable tool as the live SDK, including its function-response
+// envelope. A raw MCP call would bypass the host's dispatch and error mapping.
+async function dispatch(tool, name, args) {
+  const parts = await tool.callTool([{ name, args }]);
+  assert.equal(parts.length, 1);
+  assert.equal(parts[0].functionResponse?.name, name);
+  return parts[0].functionResponse.response;
+}
+
 async function assertAuditUnavailable(configPath) {
-  const client = await connectKnoloClient(blockedConfig(configPath));
+  const client = await connectKnoloClient(configPath);
   try {
-    const result = await client.callTool({
-      name: 'knolo_search',
-      arguments: { query: 'refunds', limit: 1 },
+    const [tool] = buildGenerateConfig(client).tools;
+    const response = await dispatch(tool, 'knolo_search', {
+      query: 'refunds',
+      limit: 1,
     });
-    const combined = JSON.stringify(result);
-    assert.ok(
-      combined.includes('AUDIT_UNAVAILABLE'),
-      `expected AUDIT_UNAVAILABLE, got ${combined}`
-    );
+    assert.equal(response.error?.isError, true);
+    assert.match(JSON.stringify(response.error), /AUDIT_UNAVAILABLE/);
   } finally {
     await client.close();
   }
@@ -96,7 +106,7 @@ try {
 
   // Verify @google/genai's official mcpToTool bridge converts every Knolo MCP
   // tool into valid Gemini FunctionDeclarations offline.
-  const callableTool = mcpToTool(client);
+  const [callableTool] = buildGenerateConfig(client).tools;
   const geminiTool = await callableTool.tool();
   const declNames = (geminiTool.functionDeclarations ?? [])
     .map((decl) => decl.name)
@@ -110,9 +120,9 @@ try {
 
   // Execute read-only search, get, and verify over stdio.
   const searchData = toolBody(
-    await client.callTool({
-      name: 'knolo_search',
-      arguments: { query: 'enterprise refunds', limit: 4 },
+    await dispatch(callableTool, 'knolo_search', {
+      query: 'enterprise refunds',
+      limit: 4,
     }),
     'knolo_search'
   );
@@ -132,7 +142,10 @@ try {
     `missing hit identity fields: ${JSON.stringify(hit)}`
   );
   const receiptId = searchData.receipts?.[0]?.receiptId;
-  assert.ok(typeof receiptId === 'string' && receiptId.length > 0, 'missing receiptId');
+  assert.ok(
+    typeof receiptId === 'string' && receiptId.length > 0,
+    'missing receiptId'
+  );
 
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
   const receiptPath = path.join(config.auditDir, `${receiptId}.json`);
@@ -140,13 +153,10 @@ try {
   assert.equal(receipt.version, 'openclaw-knolo-query-v1');
 
   const getData = toolBody(
-    await client.callTool({
-      name: 'knolo_get',
-      arguments: {
-        imageId: hit.imageId,
-        stateRoot: hit.stateRoot,
-        objectId: hit.objectId,
-      },
+    await dispatch(callableTool, 'knolo_get', {
+      imageId: hit.imageId,
+      stateRoot: hit.stateRoot,
+      objectId: hit.objectId,
     }),
     'knolo_get'
   );
@@ -156,10 +166,7 @@ try {
   );
 
   const verifyData = toolBody(
-    await client.callTool({
-      name: 'knolo_verify',
-      arguments: { imageId: hit.imageId },
-    }),
+    await dispatch(callableTool, 'knolo_verify', { imageId: hit.imageId }),
     'knolo_verify'
   );
   assert.equal(verifyData.results?.length, 1);
@@ -183,5 +190,10 @@ try {
   await client.close();
 }
 
-await assertAuditUnavailable(configPath);
+const dir = mkdtempSync(path.join(tmpdir(), 'knolo-audit-'));
+try {
+  await assertAuditUnavailable(blockedConfig(configPath, dir));
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
 console.log(JSON.stringify(summary));
