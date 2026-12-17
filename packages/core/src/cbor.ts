@@ -11,9 +11,9 @@ export type CborValue =
   CborPrimitive | CborValue[] | { [key: string]: CborValue };
 
 export function canonicalCbor(value: CborValue): Uint8Array {
-  const out: number[] = [];
+  const out = new CborWriter();
   encodeCbor(value, out);
-  return Uint8Array.from(out);
+  return out.finish();
 }
 
 export function digestDomain(domain: string, payload: Uint8Array): Digest {
@@ -46,27 +46,27 @@ function isCborContainer(value: CborValue): boolean {
   );
 }
 
-function encodeCbor(value: CborValue, out: number[], depth = 1): void {
+function encodeCbor(value: CborValue, out: CborWriter, depth = 1): void {
   if (isCborContainer(value) && depth > V5_MAX_CBOR_DEPTH) {
     throw new Error('V5 CBOR nesting exceeds the limit.');
   }
   if (value === null) {
-    out.push(0xf6);
+    out.writeByte(0xf6);
     return;
   }
   if (typeof value === 'boolean') {
-    out.push(value ? 0xf5 : 0xf4);
+    out.writeByte(value ? 0xf5 : 0xf4);
     return;
   }
   if (typeof value === 'string') {
     const bytes = getTextEncoder().encode(value);
     encodeLength(3, bytes.length, out);
-    appendBytes(out, bytes);
+    out.writeBytes(bytes);
     return;
   }
   if (value instanceof Uint8Array) {
     encodeLength(2, value.length, out);
-    appendBytes(out, value);
+    out.writeBytes(value);
     return;
   }
   if (typeof value === 'number' || typeof value === 'bigint') {
@@ -82,52 +82,92 @@ function encodeCbor(value: CborValue, out: number[], depth = 1): void {
     for (const item of value) encodeCbor(item, out, depth + 1);
     return;
   }
-  const entries = Object.entries(value).sort(([a], [b]) => compareUtf8(a, b));
+  // Encode keys once. The same bytes define map order and go on the wire.
+  const encoder = getTextEncoder();
+  const entries = Object.entries(value).map(([key, item]) => ({
+    key: encoder.encode(key),
+    item,
+  }));
+  entries.sort((a, b) => compareBytes(a.key, b.key));
   encodeLength(5, entries.length, out);
-  for (const [key, item] of entries) {
-    encodeCbor(key, out, depth + 1);
+  for (const { key, item } of entries) {
+    encodeLength(3, key.length, out);
+    out.writeBytes(key);
     encodeCbor(item, out, depth + 1);
   }
 }
 
-// Spreading into push() passes one argument per byte and overflows the call
-// stack for large payloads.
-function appendBytes(out: number[], bytes: Uint8Array): void {
-  for (let i = 0; i < bytes.length; i++) out.push(bytes[i]);
+// Logical CBOR values do not have the VQF writer's physical segment limit.
+// Copy byte strings eagerly so later fields can reuse the same backing store.
+class CborWriter {
+  private bytes = new Uint8Array(64);
+  private cursor = 0;
+
+  private grow(required: number): void {
+    // Keep the former Array length limit even on wider typed array runtimes.
+    if (required > 0xffffffff) throw new RangeError('Invalid array length');
+    const next = new Uint8Array(
+      Math.max(required, Math.min(0xffffffff, this.bytes.length * 2))
+    );
+    next.set(this.bytes);
+    this.bytes = next;
+  }
+
+  writeByte(byte: number): void {
+    if (this.cursor === this.bytes.length) this.grow(this.cursor + 1);
+    this.bytes[this.cursor++] = byte;
+  }
+
+  writeBytes(bytes: Uint8Array): void {
+    const end = this.cursor + bytes.length;
+    if (end > this.bytes.length) this.grow(end);
+    this.bytes.set(bytes, this.cursor);
+    this.cursor = end;
+  }
+
+  finish(): Uint8Array {
+    return this.cursor === this.bytes.length
+      ? this.bytes
+      : this.bytes.slice(0, this.cursor);
+  }
 }
 
 function encodeLength(
   major: number,
   length: number | bigint,
-  out: number[]
+  out: CborWriter
 ): void {
   const n = BigInt(length);
   if (n < 0n || n > 0xffffffffffffffffn) {
     throw new Error('V5 CBOR integer exceeds 64-bit range.');
   }
   if (n < 24n) {
-    out.push((major << 5) | Number(n));
+    out.writeByte((major << 5) | Number(n));
   } else if (n <= 0xffn) {
-    out.push((major << 5) | 24, Number(n));
+    out.writeByte((major << 5) | 24);
+    out.writeByte(Number(n));
   } else if (n <= 0xffffn) {
-    out.push((major << 5) | 25, Number(n >> 8n), Number(n & 0xffn));
+    out.writeByte((major << 5) | 25);
+    out.writeByte(Number(n >> 8n));
+    out.writeByte(Number(n & 0xffn));
   } else if (n <= 0xffffffffn) {
-    out.push(
-      (major << 5) | 26,
-      Number((n >> 24n) & 0xffn),
-      Number((n >> 16n) & 0xffn),
-      Number((n >> 8n) & 0xffn),
-      Number(n & 0xffn)
-    );
+    out.writeByte((major << 5) | 26);
+    out.writeByte(Number((n >> 24n) & 0xffn));
+    out.writeByte(Number((n >> 16n) & 0xffn));
+    out.writeByte(Number((n >> 8n) & 0xffn));
+    out.writeByte(Number(n & 0xffn));
   } else {
-    out.push((major << 5) | 27);
+    out.writeByte((major << 5) | 27);
     for (let shift = 56n; shift >= 0n; shift -= 8n)
-      out.push(Number((n >> shift) & 0xffn));
+      out.writeByte(Number((n >> shift) & 0xffn));
   }
 }
 export function compareUtf8(a: string, b: string): number {
-  const aa = getTextEncoder().encode(a),
-    bb = getTextEncoder().encode(b);
+  const encoder = getTextEncoder();
+  return compareBytes(encoder.encode(a), encoder.encode(b));
+}
+
+function compareBytes(aa: Uint8Array, bb: Uint8Array): number {
   for (let i = 0; i < Math.min(aa.length, bb.length); i++)
     if (aa[i] !== bb[i]) return aa[i] - bb[i];
   return aa.length - bb.length;
