@@ -86,13 +86,24 @@ def test_dates_and_binding_authority_enforce_ascii_digits_and_safe_int_bounds() 
     assert prepare_graph(parse_json(json.dumps(_sample_graph()))) is not None
     assert validate_plan(parse_json(json.dumps(_sample_plan()))) is not None
 
-    # Non-ASCII digits in validFrom, validUntil, and asOf must fail closed.
+    # Non-ASCII digits and impossible calendar dates must fail closed.
     arabic_date = "\u0662\u0660\u0662\u0666-\u0660\u0661-\u0660\u0661"
     superscript_date = "\u00b2\u2070\u00b2\u2076-\u2070\u00b9-\u2070\u00b9"
-    for bad_date in (arabic_date, superscript_date):
+    for bad_date in (
+        arabic_date,
+        superscript_date,
+        "2026-00-01",
+        "2026-13-01",
+        "2026-02-30",
+        "2025-02-29",
+        "2026-04-31",
+    ):
         assert prepare_graph(parse_json(json.dumps(_sample_graph({"validFrom": bad_date})))) is None
         assert prepare_graph(parse_json(json.dumps(_sample_graph({"validUntil": bad_date})))) is None
         assert validate_plan(parse_json(json.dumps(_sample_plan({"asOf": bad_date})))) is None
+
+    # Leap-day Feb 29 on a leap year remains valid.
+    assert validate_plan(parse_json(json.dumps(_sample_plan({"asOf": "2024-02-29"})))) is not None
 
     # Trailing-dot and non-ASCII floors in plans must fail closed.
     for bad_floor in ("1.", "\u00b2", "\u0661", "0.\u0665"):

@@ -6,6 +6,7 @@ Indexes are execution-only. They are not hashed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 
 from .jsoncanon import Json, digest_json, utf16_cmp
 
@@ -384,9 +385,15 @@ def _is_ascii_digits(value: str) -> bool:
 def _is_date(value: str) -> bool:
     if len(value) != 10 or value[4] != "-" or value[7] != "-":
         return False
-    return all(
+    if not all(
         index in (4, 7) or ("0" <= char <= "9") for index, char in enumerate(value)
-    )
+    ):
+        return False
+    try:
+        date(int(value[0:4]), int(value[5:7]), int(value[8:10]))
+    except ValueError:
+        return False
+    return True
 
 
 def graph_json(graph: Graph) -> Json:
