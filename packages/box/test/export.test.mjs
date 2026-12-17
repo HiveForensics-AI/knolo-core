@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createKnowledgeImageV5 } from '@knolo/core';
+import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
 import { BoxError, buildBox, exportBox } from '../dist/index.js';
 import { main } from '../dist/cli.js';
 
@@ -73,6 +73,42 @@ async function runExport(home, args) {
     console.error = error;
   }
 }
+
+test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR', async () => {
+  const lines = ['# First', 'Alpha', '## Second', 'Beta'];
+  const endings = { LF: '\n', CRLF: '\r\n', CR: '\r' };
+  const source = 'source: skills/refund-notes/SKILL.md';
+  for (const [name, eol] of Object.entries(endings)) {
+    const { home, output } = await builtBox({ skill: lines.join(eol) });
+    try {
+      const image = mountKnowledgeImageV5(
+        await readFile(path.join(output, 'skills.v5'))
+      );
+      const chunks = image.objects
+        .map(({ meta, bytes }) => ({
+          locator: meta.locator,
+          text: Buffer.from(bytes).toString('utf8'),
+        }))
+        .sort((a, b) => a.locator.localeCompare(b.locator));
+      assert.deepEqual(
+        chunks,
+        [
+          {
+            locator: 'lines 1-2',
+            text: `${source}\nlocator: lines 1-2\n\n# First\nAlpha`,
+          },
+          {
+            locator: 'lines 3-4',
+            text: `${source}\nlocator: lines 3-4\n\n## Second\nBeta`,
+          },
+        ],
+        name
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
 
 test('export copies the pinned skills bytes and leaves memory behind', async () => {
   const { home, output, configPath } = await builtBox({

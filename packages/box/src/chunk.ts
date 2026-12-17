@@ -7,7 +7,7 @@ export type TextSlice = {
 };
 
 export function sliceText(text: string, markdown: boolean): TextSlice[] {
-  const lines = text.split(/\r?\n/u);
+  const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
     for (let index = 1; index < lines.length; index += 1) {
