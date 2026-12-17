@@ -338,7 +338,12 @@ function splitArgs(text) {
     throw new Error('attestation-args has an unmatched quote.');
   }
   if (inToken) args.push(current);
-  return args;
+  // verify-attestation takes separate flag and value arguments. Split only
+  // known value flags, retaining any further equals signs in the path.
+  return args.flatMap((arg) => {
+    const match = /^(--(?:composition|public-key|keyring|now))=/.exec(arg);
+    return match ? [match[1], arg.slice(match[0].length)] : [arg];
+  });
 }
 
 function label(parts) {

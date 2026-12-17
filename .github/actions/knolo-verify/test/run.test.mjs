@@ -908,6 +908,33 @@ test('an empty selection fails closed', () => {
   }
 });
 
+test('quoted composition paths reach the real verify-attestation CLI', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-quoted-'));
+  try {
+    materialize(dir);
+    const target = path.join(dir, 'proof = local');
+    cpSync(path.join(dir, 'composition'), target, { recursive: true });
+    const verify = (args) =>
+      runRunner(dir, {
+        attestations: 'attestation.json',
+        'attestation-args': args,
+      });
+    for (const args of [
+      '--composition="proof = local" --now=1760000000000',
+      "--composition 'proof = local'",
+    ]) {
+      const result = verify(args);
+      assert.equal(result.status, 0, JSON.stringify(result.results));
+      assert.equal(result.results[0].status, 'pass');
+    }
+    // A missing path must reach the CLI too, never silently drop the flag.
+    assert.equal(verify('--composition="no such directory"').status, 1);
+    assert.equal(verify('--public-key=""').status, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('attestation-args rejects unmatched quotes and preserves embedded quoted spaces', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-args-'));
   const captureFile = path.join(dir, 'argv.json');
@@ -960,7 +987,8 @@ console.log('VERIFIED');
     assert.deepEqual(captured, [
       'verify-attestation',
       path.join(dir, 'attestation.json'),
-      '--public-key=/tmp/my keys/pub.json',
+      '--public-key',
+      '/tmp/my keys/pub.json',
       '--now',
       '1760000000000',
       '--empty',
