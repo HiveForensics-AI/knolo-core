@@ -44,6 +44,16 @@ and evaluate:
 Look for the returned `qr_` ID under your configured `auditDir`. Stop just
 this server with `(mcp-stop-server "knolo")`.
 
+## Keep references with an Org note
+
+Place point on the heading for your research note, run
+`M-x knolo-emacs-org-receipt`, and paste the search receipt ID.
+The heading's `KNOLO_RECEIPTS` property collects distinct IDs without
+copying queries, excerpts or local paths. Save the buffer as usual.
+To find the evidence later, look up `<ID>.json` in the same audit
+directory. Keep that directory with your project. This command checks
+the ID format only. It does not verify or embed the receipt.
+
 ## Offline smoke test
 
 After the build, run from the repository root. Point `-L` to a checkout of
@@ -58,6 +68,8 @@ emacs -Q --batch -L /absolute/mcp.el -L examples/emacs \
 The test uses the [Glama fixture](../glama/README.md), a temporary config
 with spaces in its path and a private temporary audit directory. It
 checks the tool list, performs a real search and matches the receipt
-ID to the file on disk. It also checks that remote, relative and missing
+ID to the file on disk. It saves that ID on a temporary Org heading and
+checks duplicate and malformed input, multiple IDs and adjacent headings.
+It also checks that remote, relative and missing
 paths are rejected. To test an installed server instead of the workspace
 build, set `KNOLO_MCP_ENTRY` to the absolute path of its `knolo-mcp.mjs`.

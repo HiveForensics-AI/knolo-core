@@ -27,5 +27,15 @@ file ENTRY with Node.  Both file arguments must be absolute and local."
           :args (append (when entry (list (knolo-emacs--local-file entry)))
                         (list "--config" path)))))
 
+(defun knolo-emacs-org-receipt (id)
+  "Attach Knolo receipt ID to the Org heading at point."
+  (interactive "sKnolo receipt ID: ")
+  (unless (and (derived-mode-p 'org-mode) (org-at-heading-p))
+    (user-error "Place point on an Org heading"))
+  (let ((case-fold-search nil))
+    (unless (string-match-p "\\`qr_[a-f0-9]\\{24\\}\\'" id)
+      (user-error "Expected a Knolo query receipt ID")))
+  (org-entry-add-to-multivalued-property nil "KNOLO_RECEIPTS" id))
+
 (provide 'knolo-emacs)
 ;;; knolo-emacs.el ends here

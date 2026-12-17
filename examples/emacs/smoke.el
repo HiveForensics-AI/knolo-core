@@ -4,6 +4,20 @@
 (require 'json)
 (require 'mcp-hub)
 (require 'knolo-emacs)
+(require 'org)
+
+(ert-deftest knolo-org-rejects-invalid-capture ()
+  (with-temp-buffer
+    (org-mode)
+    (insert "* Note\n")
+    (goto-char (point-min))
+    (dolist (id '("qr_short" "qr_AAAAAAAAAAAAAAAAAAAAAAAA"
+                  "qr_0123456789abcdef01234567\n:OTHER: value"))
+      (should-error (knolo-emacs-org-receipt id) :type 'user-error))
+    (forward-line)
+    (should-error (knolo-emacs-org-receipt "qr_0123456789abcdef01234567")
+                  :type 'user-error)
+    (should (equal (buffer-string) "* Note\n"))))
 
 (defconst knolo-test-examples
   (expand-file-name "../" (file-name-directory load-file-name)))
@@ -60,7 +74,26 @@
               (should (string-match-p "Annual enterprise refunds" (plist-get hit :excerpt)))
               (should (string-match-p "\\`qr_[a-f0-9]\\{24\\}\\'" id))
               (should (file-regular-p
-                       (expand-file-name (concat id ".json") audit))))))
+                       (expand-file-name (concat id ".json") audit)))
+              (with-temp-buffer
+                (org-mode)
+                (insert "* Note\n* Other\n")
+                (goto-char (point-min))
+                (knolo-emacs-org-receipt id)
+                (knolo-emacs-org-receipt id)
+                (let ((saved (buffer-string)))
+                  (erase-buffer)
+                  (insert saved))
+                (goto-char (point-min))
+                (should (equal (org-entry-get nil "KNOLO_RECEIPTS") id))
+                (let ((other "qr_0123456789abcdef01234567"))
+                  (knolo-emacs-org-receipt other)
+                  (let ((ids (org-entry-get-multivalued-property nil "KNOLO_RECEIPTS")))
+                    (should (= 2 (length ids)))
+                    (should (member id ids))
+                    (should (member other ids))))
+                (org-next-visible-heading 1)
+                (should-not (org-entry-get nil "KNOLO_RECEIPTS"))))))
       (mcp-stop-server "knolo")
       (delete-directory dir t))))
 
