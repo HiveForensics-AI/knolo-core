@@ -1496,6 +1496,13 @@ function parseV5Args(args, subcommand) {
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
+    if (
+      subcommand === 'decompress' &&
+      (arg === '--attach-index' || arg === '--mode' || arg === '--index')
+    )
+      throw createError(
+        `v5 decompress does not take ${arg}. Use v5 compress with --mode or --attach-index to change compression settings or attach an index.`
+      );
     if (arg === '--attach-index') flags.attachIndex = true;
     else if (arg === '--json') flags.json = true;
     else if (subcommand === 'compress' && arg === '--index')
