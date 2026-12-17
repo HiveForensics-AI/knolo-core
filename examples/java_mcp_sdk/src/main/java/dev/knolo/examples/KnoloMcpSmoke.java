@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import reactor.core.scheduler.Schedulers;
 
 public final class KnoloMcpSmoke {
   private static final List<String> EXPECTED_TOOLS =
@@ -64,7 +65,18 @@ public final class KnoloMcpSmoke {
     return ServerParameters.builder(command).args(args).build();
   }
 
-  private static McpSyncClient connectClient(Path configPath, String clientName)
+  // McpSyncClient.close() initiates asynchronous shutdown. Wait for the
+  // stdio child to exit before deleting its config or stopping Reactor.
+  private record Connection(McpSyncClient client) implements AutoCloseable {
+    @Override
+    public void close() {
+      if (!client.closeGracefully()) {
+        throw new IllegalStateException("Timed out closing the MCP client");
+      }
+    }
+  }
+
+  private static Connection connectClient(Path configPath, String clientName)
       throws IOException {
     StdioClientTransport transport =
         new StdioClientTransport(serverParameters(configPath), JSON);
@@ -73,8 +85,13 @@ public final class KnoloMcpSmoke {
             .clientInfo(new McpSchema.Implementation(clientName, "1.0.0"))
             .requestTimeout(Duration.ofSeconds(30))
             .build();
-    client.initialize();
-    return client;
+    try {
+      client.initialize();
+      return new Connection(client);
+    } catch (RuntimeException failure) {
+      client.closeGracefully();
+      throw failure;
+    }
   }
 
   private static String extractText(McpSchema.CallToolResult result) {
@@ -136,7 +153,8 @@ public final class KnoloMcpSmoke {
       Files.write(blockedConfig, JSON.writeValueAsBytes(cfg));
 
       String combined;
-      try (McpSyncClient client = connectClient(blockedConfig, "knolo-java-mcp-audit")) {
+      try (Connection connection = connectClient(blockedConfig, "knolo-java-mcp-audit")) {
+        McpSyncClient client = connection.client();
         try {
           McpSchema.CallToolResult res =
               client.callTool(
@@ -163,7 +181,8 @@ public final class KnoloMcpSmoke {
     String excerpt;
     String receiptId;
 
-    try (McpSyncClient client = connectClient(configPath, "knolo-java-mcp-smoke")) {
+    try (Connection connection = connectClient(configPath, "knolo-java-mcp-smoke")) {
+      McpSyncClient client = connection.client();
       McpSchema.ListToolsResult listed = client.listTools();
       names = new ArrayList<>();
       for (McpSchema.Tool tool : listed.tools()) {
@@ -253,12 +272,13 @@ public final class KnoloMcpSmoke {
     System.out.println(JSON.writeValueAsString(summary));
   }
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws Exception {
     try {
       run();
-    } catch (Exception err) {
-      System.err.println(err.getMessage() != null ? err.getMessage() : err.toString());
-      System.exit(1);
+    } finally {
+      // Only the standalone smoke owns these pools. An embedded client must
+      // leave shared Reactor schedulers under the host application's control.
+      Schedulers.shutdownNow();
     }
   }
 }
