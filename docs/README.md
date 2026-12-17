@@ -136,6 +136,9 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.5` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
+- [fast-agent](integrations/fast-agent.md) — read a search hit at its pinned
+  state root over stdio, reject a stale read, then replay the search receipt
+  after the MCP server exits.
 - [CrewAI](integrations/crewai.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.5` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
