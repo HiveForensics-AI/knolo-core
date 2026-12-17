@@ -553,19 +553,28 @@ export function factorLexicalPhrases(
         phraseKey(right.candidate.termIds)
       );
     });
-    const next = ranked.shift();
-    if (!next) break;
-    if (next.occurrences.length < parameters.minPhraseFrequency) continue;
-    if (next.gain < parameters.minPhraseGainBytes) continue;
-    const terms = uniqueTermIds(next.candidate.termIds);
-    if (
-      terms.some(
-        (termId) =>
-          (fanout.get(termId) ?? 0) + 1 > parameters.maxPhraseFanoutPerTerm
-      )
-    ) {
-      continue;
+    // Rejections change neither coverage nor costs. Only selecting a phrase
+    // can change the ranking, and gains are already in descending order.
+    let winner = -1;
+    for (let i = 0; i < ranked.length; i++) {
+      const entry = ranked[i];
+      if (entry.gain < parameters.minPhraseGainBytes) break;
+      if (entry.occurrences.length < parameters.minPhraseFrequency) continue;
+      if (
+        entry.candidate.termIds.some(
+          (termId) =>
+            (fanout.get(termId) ?? 0) >= parameters.maxPhraseFanoutPerTerm
+        )
+      ) {
+        continue;
+      }
+      winner = i;
+      break;
     }
+    if (winner < 0) break;
+    const next = ranked[winner];
+    ranked.splice(0, winner + 1);
+    const terms = uniqueTermIds(next.candidate.termIds);
     const phraseIndex = selected.length;
     selected.push({
       termIds: next.candidate.termIds,
