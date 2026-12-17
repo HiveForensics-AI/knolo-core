@@ -281,6 +281,62 @@ test('a pin mismatch writes nothing', async () => {
   }
 });
 
+test('export with no public pins recommends rebuilding before selecting a scope', async (t) => {
+  const { home, configPath } = await builtBox({ skill: '' });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const out = path.join(home, 'export');
+  const args = [
+    'export',
+    '--config',
+    configPath,
+    '--out',
+    out,
+    '--license',
+    'MIT',
+  ];
+  for (const extra of [[], ['--scope', 'files']]) {
+    const result = await runExport(home, [...args, ...extra]);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /knolo-box build/);
+    assert.doesNotMatch(result.stderr, /--scope/);
+    assert.match(result.stderr, /Nothing was written/);
+  }
+  await assert.rejects(readFile(path.join(out, 'export-report.json')), {
+    code: 'ENOENT',
+  });
+});
+
+test('export suggests a pinned public scope when the requested one is absent', async (t) => {
+  const { home, configPath } = await builtBox();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const out = path.join(home, 'export');
+  const args = [
+    'export',
+    '--config',
+    configPath,
+    '--out',
+    out,
+    '--license',
+    'MIT',
+  ];
+  const result = await runExport(home, [...args, '--scope', 'files']);
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /Scope files is not pinned/);
+  assert.match(result.stderr, /--scope skills/);
+  assert.match(result.stderr, /Nothing was written/);
+  await assert.rejects(readFile(path.join(out, 'skills.v5')), {
+    code: 'ENOENT',
+  });
+  const retry = await runExport(home, [...args, '--scope', 'skills']);
+  assert.equal(retry.code, 0, retry.stderr);
+  assert.deepEqual(
+    JSON.parse(retry.stdout).images.map((image) => image.scope),
+    ['skills']
+  );
+});
+
 test('missing --license fails with an actionable message and writes nothing', async () => {
   const { home, configPath } = await builtBox();
   const out = path.join(home, 'export');
