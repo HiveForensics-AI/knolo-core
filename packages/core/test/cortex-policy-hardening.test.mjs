@@ -302,3 +302,165 @@ test('normalizeCortexQuestion fails closed on non-strings, whitespace DoS, and p
     String.prototype.replace = origReplace;
   }
 });
+
+test('resolveCortexPolicy and validateCortexPolicy reject non-enumerable allowed fields and Proxy-hidden allowed fields', () => {
+  const nonEnum = {};
+  Object.defineProperty(nonEnum, 'maxRounds', {
+    value: 2,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  assert.throws(() => resolveCortexPolicy(nonEnum), isPolicyInvalid);
+  assert.throws(
+    () =>
+      validateCortexPolicy(
+        Object.defineProperty({ ...CORTEX_DEFAULT_POLICY }, 'maxRounds', {
+          value: 4,
+          enumerable: false,
+          configurable: true,
+          writable: true,
+        })
+      ),
+    isPolicyInvalid
+  );
+
+  // Resist Object.prototype.enumerable pollution
+  const nullDesc = (obj) => Object.assign(Object.create(null), obj);
+  try {
+    Object.defineProperty(
+      Object.prototype,
+      'enumerable',
+      nullDesc({ value: true, configurable: true, writable: true })
+    );
+    assert.throws(() => resolveCortexPolicy(nonEnum), isPolicyInvalid);
+  } finally {
+    delete Object.prototype.enumerable;
+  }
+
+  // Proxy whose ownKeys returns [] cannot hide an allowed key and fall back to defaults
+  const hidingProxy = new Proxy(
+    { maxRounds: 999 },
+    {
+      ownKeys() {
+        return [];
+      },
+    }
+  );
+  assert.throws(() => resolveCortexPolicy(hidingProxy), isPolicyInvalid);
+  assert.throws(() => validateCortexPolicy(hidingProxy), isPolicyInvalid);
+
+  // Proxy whose getOwnPropertyDescriptor throws on an allowed key hidden from ownKeys
+  const throwingProxy = new Proxy(
+    {},
+    {
+      ownKeys() {
+        return [];
+      },
+      getOwnPropertyDescriptor(_target, prop) {
+        if (prop === 'maxRounds') {
+          throw new Error('descriptor trap exploded');
+        }
+        return undefined;
+      },
+    }
+  );
+  assert.throws(() => resolveCortexPolicy(throwingProxy), isPolicyInvalid);
+});
+
+test('resolveCortexPolicy and validateCortexPolicy never invoke Symbol.toStringTag getters, resist Object.prototype[Symbol.toStringTag] pollution, and reject cross-realm built-ins', async () => {
+  const vm = await import('node:vm');
+
+  let tagGetterCalls = 0;
+  const tagged = { maxRounds: 2 };
+  Object.defineProperty(tagged, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      tagGetterCalls += 1;
+      return 'Object';
+    },
+  });
+  assert.throws(() => resolveCortexPolicy(tagged), isPolicyInvalid);
+  assert.throws(() => validateCortexPolicy(tagged), isPolicyInvalid);
+  assert.equal(tagGetterCalls, 0);
+
+  // Polluting Object.prototype[Symbol.toStringTag] does not DoS valid policies
+  try {
+    Object.defineProperty(Object.prototype, Symbol.toStringTag, {
+      value: 'Polluted',
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(resolveCortexPolicy({}), CORTEX_DEFAULT_POLICY);
+    assert.deepEqual(
+      validateCortexPolicy(CORTEX_DEFAULT_POLICY),
+      CORTEX_DEFAULT_POLICY
+    );
+  } finally {
+    delete Object.prototype[Symbol.toStringTag];
+  }
+
+  // Cross-realm built-ins (including with forged Symbol.toStringTag on prototype) are rejected
+  const crossRealmBuiltins = [
+    'new Date()',
+    'new Map()',
+    'new Set()',
+    '/a/',
+    'Promise.resolve(1)',
+    'new ArrayBuffer(4)',
+    'new Uint8Array(4)',
+    'new DataView(new ArrayBuffer(4))',
+    'new WeakMap()',
+    'new WeakSet()',
+    'new Error("boom")',
+    'new Number(1)',
+    'new String("a")',
+    'new Boolean(true)',
+    'Object(1n)',
+    'Object(Symbol("s"))',
+    '(() => { const d = new Date(); Object.defineProperty(Date.prototype, Symbol.toStringTag, { value: "Object", configurable: true }); return d; })()',
+  ];
+  for (const expr of crossRealmBuiltins) {
+    const val = vm.runInNewContext(expr);
+    assert.throws(() => resolveCortexPolicy(val), isPolicyInvalid, expr);
+    assert.throws(() => validateCortexPolicy(val), isPolicyInvalid, expr);
+  }
+
+  // Objects inheriting from built-in prototypes are rejected
+  assert.throws(
+    () => resolveCortexPolicy(Object.create(Date.prototype)),
+    isPolicyInvalid
+  );
+  assert.throws(
+    () => resolveCortexPolicy(Object.create(Map.prototype)),
+    isPolicyInvalid
+  );
+
+  // Cross-realm plain objects remain accepted
+  const crossRealmPlain = vm.runInNewContext('({ maxRounds: 2 })');
+  assert.equal(resolveCortexPolicy(crossRealmPlain).maxRounds, 2);
+});
+
+test('normalizeCortexQuestion resists RegExp.prototype[Symbol.replace] pollution and reports raw char limit on overflow', () => {
+  assert.throws(
+    () => normalizeCortexQuestion(' '.repeat(70_000) + 'a'),
+    (err) =>
+      isPolicyInvalid(err) &&
+      err.path === 'question' &&
+      /65536/.test(err.message)
+  );
+
+  const origSymReplace = RegExp.prototype[Symbol.replace];
+  const origExec = RegExp.prototype.exec;
+  try {
+    RegExp.prototype[Symbol.replace] = () => 'hijacked-by-regexp';
+    RegExp.prototype.exec = () => null;
+    assert.equal(
+      normalizeCortexQuestion('  hello\u00A0\u2003\n\t  world\u3000!  '),
+      'hello world !'
+    );
+  } finally {
+    RegExp.prototype[Symbol.replace] = origSymReplace;
+    RegExp.prototype.exec = origExec;
+  }
+});

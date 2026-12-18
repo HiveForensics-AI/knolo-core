@@ -2,16 +2,91 @@ import { CortexError } from './errors.js';
 import type { CortexPolicyV1 } from './types.js';
 
 const hasOwn = Object.prototype.hasOwnProperty;
-const objectToString = Object.prototype.toString;
-const stringTrim = String.prototype.trim;
-const stringReplace = String.prototype.replace;
+const objectPrototype = Object.prototype;
+const objectCreate = Object.create;
+const getPrototypeOf = Object.getPrototypeOf;
+const stringCharCodeAt = String.prototype.charCodeAt;
+const stringSlice = String.prototype.slice;
 const arrayIsArray = Array.isArray;
+const arrayBufferIsView = ArrayBuffer.isView;
 const reflectApply = Reflect.apply;
 const reflectOwnKeys = Reflect.ownKeys;
 const getOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
 const isSafeInteger = Number.isSafeInteger;
 const objectIs = Object.is;
 
+const dateGetTime = Date.prototype.getTime;
+const regExpDotAllGet = getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'dotAll'
+)?.get;
+const mapSizeGet = getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const setSizeGet = getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const promiseThen = Promise.prototype.then;
+const arrayBufferByteLengthGet = getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGet =
+  typeof SharedArrayBuffer === 'function'
+    ? getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const numberValueOf = Number.prototype.valueOf;
+const stringValueOf = String.prototype.valueOf;
+const booleanValueOf = Boolean.prototype.valueOf;
+const bigIntValueOf = BigInt.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const weakRefDeref =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const urlHrefGet =
+  typeof URL === 'function'
+    ? getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+const urlSearchParamsHas =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.has
+    : undefined;
+const errorIsError: ((value: unknown) => boolean) | undefined =
+  typeof (Error as unknown as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+
+const BRAND_PROBE = Object.freeze({});
+const NOOP = (): void => {};
+
+const BUILTIN_PROTOTYPES: readonly object[] = Object.freeze(
+  [
+    Array.prototype,
+    Date.prototype,
+    RegExp.prototype,
+    Map.prototype,
+    Set.prototype,
+    WeakMap.prototype,
+    WeakSet.prototype,
+    Error.prototype,
+    Promise.prototype,
+    ArrayBuffer.prototype,
+    DataView.prototype,
+    getPrototypeOf(Uint8Array.prototype),
+    Number.prototype,
+    String.prototype,
+    Boolean.prototype,
+    BigInt.prototype,
+    Symbol.prototype,
+    typeof SharedArrayBuffer === 'function'
+      ? SharedArrayBuffer.prototype
+      : null,
+    typeof WeakRef === 'function' ? WeakRef.prototype : null,
+    typeof URL === 'function' ? URL.prototype : null,
+    typeof URLSearchParams === 'function' ? URLSearchParams.prototype : null,
+  ].filter(
+    (proto): proto is object => proto !== null && typeof proto === 'object'
+  )
+);
+
+const MAX_PROTO_CHAIN_DEPTH = 32;
 const MAX_RAW_QUESTION_CHARS = 65_536;
 
 export const CORTEX_LIMITS = Object.freeze({
@@ -33,32 +108,121 @@ export const CORTEX_DEFAULT_POLICY: Readonly<CortexPolicyV1> = Object.freeze({
   allowAbstain: true,
 });
 
-function isBuiltInNonRecord(value: object): boolean {
-  return (
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof WeakMap ||
-    value instanceof WeakSet ||
-    value instanceof Error ||
-    value instanceof Promise ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value) ||
-    value instanceof Number ||
-    value instanceof String ||
-    value instanceof Boolean
-  );
-}
-
-const ALLOWED_POLICY_KEYS = new Set<string>([
+const ALLOWED_POLICY_KEYS_LIST = Object.freeze([
   'maxRounds',
   'maxCandidatesPerRound',
   'maxEvidenceInAnswer',
   'requireCitations',
   'allowSemanticRerank',
   'allowAbstain',
-]);
+] as const);
+
+const ALLOWED_POLICY_KEY_MAP: Record<string, true> = objectCreate(null);
+for (let i = 0; i < ALLOWED_POLICY_KEYS_LIST.length; i += 1) {
+  ALLOWED_POLICY_KEY_MAP[ALLOWED_POLICY_KEYS_LIST[i]] = true;
+}
+
+function probeBrand(fn: (() => unknown) | undefined, value: object): boolean {
+  if (!fn) {
+    return false;
+  }
+  try {
+    reflectApply(fn, value, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltInBrand(value: object): boolean {
+  if (arrayIsArray(value) || arrayBufferIsView(value)) {
+    return true;
+  }
+  if (errorIsError ? errorIsError(value) : value instanceof Error) {
+    return true;
+  }
+  if (
+    probeBrand(dateGetTime, value) ||
+    probeBrand(mapSizeGet, value) ||
+    probeBrand(setSizeGet, value) ||
+    probeBrand(arrayBufferByteLengthGet, value) ||
+    probeBrand(sharedArrayBufferByteLengthGet, value) ||
+    probeBrand(numberValueOf, value) ||
+    probeBrand(stringValueOf, value) ||
+    probeBrand(booleanValueOf, value) ||
+    probeBrand(bigIntValueOf, value) ||
+    probeBrand(symbolValueOf, value) ||
+    probeBrand(weakRefDeref, value) ||
+    probeBrand(urlHrefGet, value)
+  ) {
+    return true;
+  }
+  if (regExpDotAllGet) {
+    try {
+      if (typeof reflectApply(regExpDotAllGet, value, []) === 'boolean') {
+        return true;
+      }
+    } catch {
+      // Not a RegExp
+    }
+  }
+  try {
+    reflectApply(weakMapHas, value, [BRAND_PROBE]);
+    return true;
+  } catch {
+    // Not a WeakMap
+  }
+  try {
+    reflectApply(weakSetHas, value, [BRAND_PROBE]);
+    return true;
+  } catch {
+    // Not a WeakSet
+  }
+  try {
+    reflectApply(promiseThen, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise
+  }
+  if (urlSearchParamsHas) {
+    try {
+      reflectApply(urlSearchParamsHas, value, ['']);
+      return true;
+    } catch {
+      // Not a URLSearchParams
+    }
+  }
+  return false;
+}
+
+function isKnownBuiltInPrototype(proto: object): boolean {
+  for (let i = 0; i < BUILTIN_PROTOTYPES.length; i += 1) {
+    if (BUILTIN_PROTOTYPES[i] === proto) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isBuiltInNonRecord(value: object): boolean {
+  if (hasBuiltInBrand(value) || isKnownBuiltInPrototype(value)) {
+    return true;
+  }
+  let proto = getPrototypeOf(value) as object | null;
+  let depth = 0;
+  while (proto !== null && proto !== objectPrototype) {
+    if (
+      depth >= MAX_PROTO_CHAIN_DEPTH ||
+      isKnownBuiltInPrototype(proto) ||
+      hasBuiltInBrand(proto)
+    ) {
+      return true;
+    }
+    proto = getPrototypeOf(proto) as object | null;
+    depth += 1;
+  }
+  return false;
+}
 
 function assertAndSnapshotPolicyObject(
   value: unknown
@@ -70,18 +234,18 @@ function assertAndSnapshotPolicyObject(
       'policy'
     );
   }
+
+  const record = value as Record<string, unknown>;
+  let ownKeys: Array<string | symbol>;
   try {
-    if (
-      arrayIsArray(value) ||
-      isBuiltInNonRecord(value) ||
-      reflectApply(objectToString, value, []) !== '[object Object]'
-    ) {
+    if (arrayIsArray(record)) {
       throw new CortexError(
         'CORTEX_POLICY_INVALID',
         'Policy must be an object.',
         'policy'
       );
     }
+    ownKeys = reflectOwnKeys(record);
   } catch (error) {
     if (error instanceof CortexError) throw error;
     throw new CortexError(
@@ -91,20 +255,9 @@ function assertAndSnapshotPolicyObject(
     );
   }
 
-  const record = value as Record<string, unknown>;
-  let ownKeys: Array<string | symbol>;
-  try {
-    ownKeys = reflectOwnKeys(record);
-  } catch {
-    throw new CortexError(
-      'CORTEX_POLICY_INVALID',
-      'Policy must be an object.',
-      'policy'
-    );
-  }
-
-  const snapshot = Object.create(null) as Record<string, unknown>;
-  for (const key of ownKeys) {
+  const snapshot = objectCreate(null) as Record<string, unknown>;
+  for (let i = 0; i < ownKeys.length; i += 1) {
+    const key = ownKeys[i];
     if (typeof key !== 'string') {
       throw new CortexError(
         'CORTEX_POLICY_INVALID',
@@ -112,7 +265,7 @@ function assertAndSnapshotPolicyObject(
         'policy'
       );
     }
-    if (!ALLOWED_POLICY_KEYS.has(key)) {
+    if (!ALLOWED_POLICY_KEY_MAP[key]) {
       throw new CortexError(
         'CORTEX_POLICY_INVALID',
         `Unknown policy field: ${key}.`,
@@ -131,18 +284,63 @@ function assertAndSnapshotPolicyObject(
     }
     if (
       desc === undefined ||
+      !reflectApply(hasOwn, desc, ['enumerable']) ||
+      desc.enumerable !== true ||
       reflectApply(hasOwn, desc, ['get']) ||
       reflectApply(hasOwn, desc, ['set']) ||
       !reflectApply(hasOwn, desc, ['value'])
     ) {
       throw new CortexError(
         'CORTEX_POLICY_INVALID',
-        `Policy field ${key} must be a data property.`,
+        `Policy field ${key} must be an enumerable data property.`,
         key
       );
     }
     snapshot[key] = desc.value;
   }
+
+  // Probe every allowed key directly so a Proxy hiding keys from ownKeys cannot silently fall back to defaults.
+  for (let i = 0; i < ALLOWED_POLICY_KEYS_LIST.length; i += 1) {
+    const key = ALLOWED_POLICY_KEYS_LIST[i];
+    if (reflectApply(hasOwn, snapshot, [key])) {
+      continue;
+    }
+    let hiddenDesc: PropertyDescriptor | undefined;
+    try {
+      hiddenDesc = getOwnPropertyDescriptor(record, key);
+    } catch {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        `Unable to read policy field: ${key}.`,
+        key
+      );
+    }
+    if (hiddenDesc !== undefined) {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        `Hidden policy field: ${key}.`,
+        key
+      );
+    }
+  }
+
+  try {
+    if (isBuiltInNonRecord(record)) {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        'Policy must be an object.',
+        'policy'
+      );
+    }
+  } catch (error) {
+    if (error instanceof CortexError) throw error;
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Policy must be an object.',
+      'policy'
+    );
+  }
+
   return snapshot;
 }
 
@@ -154,23 +352,9 @@ function ownFieldOrDefault<K extends keyof CortexPolicyV1>(
   return value !== undefined ? value : CORTEX_DEFAULT_POLICY[key];
 }
 
-export function resolveCortexPolicy(
-  input: Partial<CortexPolicyV1> = {}
+function validatePolicySnapshot(
+  snapshot: Record<string, unknown>
 ): CortexPolicyV1 {
-  const snapshot = assertAndSnapshotPolicyObject(input);
-  const policy = {
-    maxRounds: ownFieldOrDefault(snapshot, 'maxRounds'),
-    maxCandidatesPerRound: ownFieldOrDefault(snapshot, 'maxCandidatesPerRound'),
-    maxEvidenceInAnswer: ownFieldOrDefault(snapshot, 'maxEvidenceInAnswer'),
-    requireCitations: ownFieldOrDefault(snapshot, 'requireCitations'),
-    allowSemanticRerank: ownFieldOrDefault(snapshot, 'allowSemanticRerank'),
-    allowAbstain: ownFieldOrDefault(snapshot, 'allowAbstain'),
-  } as CortexPolicyV1;
-  return validateCortexPolicy(policy);
-}
-
-export function validateCortexPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
-  const snapshot = assertAndSnapshotPolicyObject(policy);
   const maxRounds = snapshot['maxRounds'] as number;
   const maxCandidatesPerRound = snapshot['maxCandidatesPerRound'] as number;
   const maxEvidenceInAnswer = snapshot['maxEvidenceInAnswer'] as number;
@@ -203,6 +387,80 @@ export function validateCortexPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
   };
 }
 
+export function resolveCortexPolicy(
+  input: Partial<CortexPolicyV1> = {}
+): CortexPolicyV1 {
+  const snapshot = assertAndSnapshotPolicyObject(input);
+  const resolved = objectCreate(null) as Record<string, unknown>;
+  resolved['maxRounds'] = ownFieldOrDefault(snapshot, 'maxRounds');
+  resolved['maxCandidatesPerRound'] = ownFieldOrDefault(
+    snapshot,
+    'maxCandidatesPerRound'
+  );
+  resolved['maxEvidenceInAnswer'] = ownFieldOrDefault(
+    snapshot,
+    'maxEvidenceInAnswer'
+  );
+  resolved['requireCitations'] = ownFieldOrDefault(
+    snapshot,
+    'requireCitations'
+  );
+  resolved['allowSemanticRerank'] = ownFieldOrDefault(
+    snapshot,
+    'allowSemanticRerank'
+  );
+  resolved['allowAbstain'] = ownFieldOrDefault(snapshot, 'allowAbstain');
+  return validatePolicySnapshot(resolved);
+}
+
+export function validateCortexPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
+  const snapshot = assertAndSnapshotPolicyObject(policy);
+  return validatePolicySnapshot(snapshot);
+}
+
+function isEcmaWhitespaceCode(code: number): boolean {
+  return (
+    code === 0x0020 ||
+    (code >= 0x0009 && code <= 0x000d) ||
+    code === 0x00a0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+}
+
+function collapseUnicodeWhitespace(value: string): string {
+  const len = value.length;
+  let out = '';
+  let tokenStart = -1;
+  for (let i = 0; i < len; i += 1) {
+    const code = reflectApply(stringCharCodeAt, value, [i]);
+    if (isEcmaWhitespaceCode(code)) {
+      if (tokenStart !== -1) {
+        if (out.length > 0) {
+          out += ' ';
+        }
+        out += reflectApply(stringSlice, value, [tokenStart, i]);
+        tokenStart = -1;
+      }
+    } else if (tokenStart === -1) {
+      tokenStart = i;
+    }
+  }
+  if (tokenStart !== -1) {
+    if (out.length > 0) {
+      out += ' ';
+    }
+    out += reflectApply(stringSlice, value, [tokenStart, len]);
+  }
+  return out;
+}
+
 export function normalizeCortexQuestion(question: string): string {
   if (typeof question !== 'string') {
     throw new CortexError(
@@ -214,12 +472,11 @@ export function normalizeCortexQuestion(question: string): string {
   if (question.length > MAX_RAW_QUESTION_CHARS) {
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
-      'Question exceeds 4000 characters.',
+      `Question exceeds ${MAX_RAW_QUESTION_CHARS} raw characters.`,
       'question'
     );
   }
-  const trimmed = reflectApply(stringTrim, question, []);
-  const normalized = reflectApply(stringReplace, trimmed, [/\s+/gu, ' ']);
+  const normalized = collapseUnicodeWhitespace(question);
   if (!normalized)
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
