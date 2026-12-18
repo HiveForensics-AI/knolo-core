@@ -238,11 +238,11 @@ test('cycles, bigint, non-finite numbers, -0, and class instances in manifest, c
   cyclicEvaluation.evaluation.plan.loop = cyclicEvaluation.evaluation;
   assertFailsClosed(cyclicEvaluation, 'cyclic evaluation');
   const shared = baseInput();
-  const sharedArray = ['F_S'];
-  shared.certificate.evidenceIds = sharedArray;
-  shared.certificate.frontiers.F_Q = sharedArray;
+  const sharedEmpty = [];
+  shared.certificate.frontiers.F_Q = sharedEmpty;
+  shared.certificate.frontiers.F_T = sharedEmpty;
   // Shared (non-circular) references stay acceptable when the content matches.
-  verifyNoThrow(shared);
+  assert.equal(verifyNoThrow(shared).ok, true);
 
   const bigintManifest = baseInput();
   bigintManifest.manifest.queryDigest = 1n;
@@ -385,7 +385,6 @@ test('sparse arrays and arrays with extra properties are rejected without pre-al
   sparseEvidence.certificate.evidenceIds = new Array(1);
   assertFailsClosed(sparseEvidence, 'sparse evidenceIds');
   const sparseEvaluation = baseInput();
-  sparseEvaluation.evaluation.selectedEvidence = [undefined].concat(sparseEvaluation.evaluation.selectedEvidence);
   sparseEvaluation.evaluation.selectedEvidence = clone(dossier.evaluation.selectedEvidence);
   delete sparseEvaluation.evaluation.selectedEvidence[0];
   assertFailsClosed(sparseEvaluation, 'sparse selectedEvidence');
@@ -543,14 +542,127 @@ test('throwing getters, revoked proxies, and hostile thrown values fail closed',
       throw new TypeError('graph getter exploded');
     },
   });
-  verifyNoThrow(throwingGraph);
+  assertFailsClosed(throwingGraph, 'throwing graph getter');
 });
 
 test('graph and plan snapshots preserve accepted optional undefined fields and cycles fail closed', () => {
   const optional = baseInput();
   optional.graph.graph.bindings[0].authority = undefined;
-  verifyNoThrow(optional);
+  assert.equal(verifyNoThrow(optional).ok, true);
   const cyclicGraph = baseInput();
-  cyclicGraph.graph.self = cyclicGraph.graph;
-  verifyNoThrow(cyclicGraph);
+  cyclicGraph.graph.graph.nodes[0].self = cyclicGraph.graph.graph.nodes[0];
+  assertFailsClosed(cyclicGraph, 'cyclic graph node');
+});
+
+test('giant sparse arrays in graph and plan, deep nesting, and DAGs fail closed promptly', () => {
+  const sparseGraph = baseInput();
+  sparseGraph.graph.graph.nodes = new Array(2 ** 32 - 1);
+  const t0 = process.hrtime.bigint();
+  assertFailsClosed(sparseGraph, 'giant sparse graph.graph.nodes');
+  const ms0 = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert.ok(ms0 < 2000, 'giant sparse graph array took ' + ms0 + 'ms');
+
+  const sparsePlan = baseInput();
+  sparsePlan.plan.requirements.F_S = new Array(50_000_000);
+  const t1 = process.hrtime.bigint();
+  assertFailsClosed(sparsePlan, 'giant sparse plan.requirements.F_S');
+  const ms1 = Number(process.hrtime.bigint() - t1) / 1e6;
+  assert.ok(ms1 < 2000, 'giant sparse plan array took ' + ms1 + 'ms');
+
+  // Deep nesting (>64) in certificate and graph fails closed without RangeError stack overflow.
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 200; i += 1) deep = { next: deep };
+  const deepCert = baseInput();
+  deepCert.certificate = deep;
+  assertFailsClosed(deepCert, 'deep certificate');
+  const deepGraph = baseInput();
+  deepGraph.graph = deep;
+  assertFailsClosed(deepGraph, 'deep graph');
+
+  // 40-level acyclic DAG fails closed promptly without exponential blowup.
+  let dag = { v: 1 };
+  for (let i = 0; i < 40; i += 1) dag = { a: dag, b: dag };
+  const t2 = process.hrtime.bigint();
+  const dagCert = baseInput();
+  dagCert.certificate = dag;
+  assertFailsClosed(dagCert, 'DAG certificate');
+  const ms2 = Number(process.hrtime.bigint() - t2) / 1e6;
+  assert.ok(ms2 < 2000, 'DAG certificate took ' + ms2 + 'ms');
+});
+
+test('fake Uint8Array, fake ArrayBuffer, and unrecognized image objects fail closed safely', () => {
+  // Fake Uint8Array with giant length must not allocate 500MB.
+  const fakeU8 = Object.create(Uint8Array.prototype);
+  Object.defineProperty(fakeU8, 'length', { value: 500_000_000, enumerable: true, configurable: true });
+  const vU8 = assertFailsClosed({ ...baseInput(), image: fakeU8 }, 'fake Uint8Array');
+  assert.equal(vU8.code, 'KAR_IMAGE_REJECTED');
+
+  // Fake ArrayBuffer with overridden .slice must never execute attacker .slice.
+  let sliceCalled = false;
+  const fakeBuf = Object.create(ArrayBuffer.prototype);
+  fakeBuf.slice = () => {
+    sliceCalled = true;
+    return built.image.bytes;
+  };
+  const vBuf = assertFailsClosed({ ...baseInput(), image: fakeBuf }, 'fake ArrayBuffer');
+  assert.equal(vBuf.code, 'KAR_IMAGE_REJECTED');
+  assert.equal(sliceCalled, false);
+
+  // Unknown image object is rejected instead of passed uncopied downstream.
+  const vObj = assertFailsClosed({ ...baseInput(), image: { unknown: true } }, 'unknown image object');
+  assert.equal(vObj.code, 'KAR_IMAGE_REJECTED');
+});
+
+test('fake Error/KarError spoofing, Proxy ownKeys bypass, manifest array code, and Object.prototype pollution fail closed', () => {
+  // Fake Error with spoofed code='VERIFIED' and non-string message thrown by getter.
+  const fakeErrInput = baseInput();
+  Object.defineProperty(fakeErrInput, 'certificate', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      const fake = Object.create(Error.prototype);
+      fake.code = 'VERIFIED';
+      fake.message = { evil: true };
+      throw fake;
+    },
+  });
+  const vFakeErr = assertFailsClosed(fakeErrInput, 'fake Error from getter');
+  assert.equal(vFakeErr.code, 'KAR_RESULT_INVALID');
+  assert.equal(typeof vFakeErr.reason, 'string');
+
+  // Proxy hiding index '0' from ownKeys but returning non-enumerable descriptor on getOwnPropertyDescriptor.
+  const proxyArrInput = baseInput();
+  const realIds = [...proxyArrInput.certificate.evidenceIds];
+  proxyArrInput.certificate.evidenceIds = new Proxy(realIds, {
+    ownKeys(target) {
+      return Reflect.ownKeys(target).filter((k) => k !== '0');
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === '0') {
+        return { value: target[0], enumerable: false, configurable: true, writable: true };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+  assertFailsClosed(proxyArrInput, 'proxy ownKeys bypass in snapshotDossierArray');
+
+  // manifest: [] returns KAR_RESULT_INVALID (closed-key object check rejects arrays).
+  const arrayManifest = baseInput();
+  arrayManifest.manifest = [];
+  const vArrManifest = assertFailsClosed(arrayManifest, 'array manifest');
+  assert.equal(vArrManifest.code, 'KAR_RESULT_INVALID');
+
+  // Object.prototype pollution on optional fields (evaluation / evidenceMarkdown) must not affect valid verification.
+  Object.defineProperty(Object.prototype, 'evaluation', {
+    value: { polluted: true },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    const cleanInput = baseInput();
+    delete cleanInput.evaluation;
+    assert.equal(verifyNoThrow(cleanInput).ok, true);
+  } finally {
+    delete Object.prototype.evaluation;
+  }
 });
