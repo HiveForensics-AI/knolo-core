@@ -76,7 +76,7 @@ export class LivePack {
         nextOverlay,
         nextTombstones,
         this.graph,
-        this.base.meta.agents
+        this.base.meta
       );
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
@@ -107,7 +107,7 @@ export class LivePack {
         nextOverlay,
         nextTombstones,
         this.graph,
-        this.base.meta.agents
+        this.base.meta
       );
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
@@ -137,7 +137,7 @@ export class LivePack {
         nextOverlay,
         nextTombstones,
         this.graph,
-        this.base.meta.agents
+        this.base.meta
       );
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
@@ -154,22 +154,7 @@ export class LivePack {
   public async serialize(): Promise<Uint8Array> {
     await this.mutationQueue;
     const docs = this.collectMergedDocs();
-    const buildOpts: Parameters<typeof buildPack>[1] = this.graph.enabled
-      ? {
-          graph: {
-            enabled: true,
-            ...(this.graph.maxEdgesPerDoc !== undefined
-              ? { maxEdgesPerDoc: this.graph.maxEdgesPerDoc }
-              : {}),
-          },
-          ...(this.base.meta.agents ? { agents: this.base.meta.agents } : {}),
-        }
-      : {
-          graph: { enabled: false },
-          ...(this.base.meta.agents ? { agents: this.base.meta.agents } : {}),
-        };
-
-    return await buildPack(docs, buildOpts);
+    return buildPack(docs, createBuildPackOptions(this.graph, this.base.meta));
   }
 
   /** Return the append-only mutation stream since this LivePack was created. */
@@ -434,10 +419,10 @@ async function buildMergedPack(
   overlay: Map<string, LiveDoc>,
   tombstones: Set<string>,
   graph: NormalizedLivePackOptions['graph'],
-  agents?: BuildPackOptions['agents']
+  meta: Pack['meta']
 ): Promise<Pack> {
   const docs = collectMergedDocsFromState(baseEntries, overlay, tombstones);
-  const bytes = await buildPack(docs, createBuildPackOptions(graph, agents));
+  const bytes = await buildPack(docs, createBuildPackOptions(graph, meta));
   return await mountPack({ src: bytes });
 }
 
@@ -474,22 +459,13 @@ function collectMergedDocsFromState(
 
 function createBuildPackOptions(
   graph: NormalizedLivePackOptions['graph'],
-  agents?: BuildPackOptions['agents']
+  meta: Pack['meta']
 ): BuildPackOptions {
-  return graph.enabled
-    ? {
-        graph: {
-          enabled: true,
-          ...(graph.maxEdgesPerDoc !== undefined
-            ? { maxEdgesPerDoc: graph.maxEdgesPerDoc }
-            : {}),
-        },
-        ...(agents ? { agents } : {}),
-      }
-    : {
-        graph: { enabled: false },
-        ...(agents ? { agents } : {}),
-      };
+  return {
+    graph,
+    analyzer: meta.analyzer?.id as BuildPackOptions['analyzer'],
+    ...(meta.agents ? { agents: meta.agents } : {}),
+  };
 }
 
 function normalizeLiveId(id: unknown, context: string): string {

@@ -148,6 +148,28 @@ test('roundtrip probe', async () => {
   assert.equal(roundTrip.namespaces?.[roundTrip.docIds?.findIndex((id) => id === 'shared') ?? -1], 'live');
 });
 
+test('live snapshots preserve the base analyzer before and after edits', async () => {
+  for (const analyzer of [
+    'knolo-analyzer/code-typescript-v1',
+    'knolo-analyzer/multilingual-general-v1',
+  ]) {
+    const base = await mountPack({
+      src: await buildPack([{ id: 'guide', text: 'Original guide' }], { analyzer }),
+    });
+    const live = await createLivePack(base);
+    const snapshot = async () => mountPack({ src: await live.serialize() });
+    assert.equal(base.meta.analyzer.id, analyzer);
+    assert.deepEqual((await snapshot()).meta.analyzer, base.meta.analyzer);
+
+    await live.addDocument({ id: 'note', text: 'Draft note' });
+    await live.updateDocument({ id: 'note', text: 'Revised note' });
+    await live.removeDocument('guide');
+    const edited = await snapshot();
+    assert.deepEqual(edited.blocks, ['Revised note']);
+    assert.deepEqual(edited.meta.analyzer, base.meta.analyzer);
+  }
+});
+
 test('merged corpus probe', async () => {
   const base = await mountPack({
     src: await buildPack([

@@ -372,7 +372,7 @@ Use it when you want stable-id document edits without rebuilding the immutable b
 - `addDocument()` inserts or replaces a live doc by stable id
 - `updateDocument()` merges partial fields onto the last known full doc
 - `removeDocument()` tombstones a doc id and hides the base copy
-- `serialize()` materializes the merged live state as a normal `.knolo` snapshot
+- `serialize()` materializes the merged live state as a normal `.knolo` snapshot with the base pack's analyzer profile
 
 ```ts
 import { createLivePack, mountPack } from '@knolo/core';
@@ -514,7 +514,7 @@ It is designed for document-style live updates:
 - `updateDocument()` merges partial fields onto the last known full doc and shadows any base copy
 - `removeDocument()` tombstones a doc id and hides the base copy
 - `query()` returns the same `Hit[]` shape as `query(pack, ...)`
-- `serialize()` materializes the merged live state as a normal `.knolo` snapshot
+- `serialize()` materializes the merged live state as a normal `.knolo` snapshot with the base pack's analyzer profile
 - repeated `serialize()` calls on the same state are byte-identical
 
 Live querying in v1 stays lexical/graph-only.
