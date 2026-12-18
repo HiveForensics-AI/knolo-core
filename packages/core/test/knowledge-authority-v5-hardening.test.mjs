@@ -249,7 +249,7 @@ test('verifyKnowledgeAuthorityEnvelopeV5 rejects bad expectedKeyringRoot, -0 max
 
   // Detached image buffer and detached signature/key buffers fail closed.
   const detachedImg = new Uint8Array(image.bytes);
-  detachedImg.buffer.transfer();
+  structuredClone(detachedImg.buffer, { transfer: [detachedImg.buffer] });
   assert.throws(
     () =>
       verifyKnowledgeAuthorityEnvelopeV5(
@@ -264,7 +264,7 @@ test('verifyKnowledgeAuthorityEnvelopeV5 rejects bad expectedKeyringRoot, -0 max
   );
 
   const detachedSig = Uint8Array.from([1, 2, 3]);
-  detachedSig.buffer.transfer();
+  structuredClone(detachedSig.buffer, { transfer: [detachedSig.buffer] });
   assert.throws(
     () =>
       verifyKnowledgeAuthorityEnvelopeV5(
@@ -279,7 +279,7 @@ test('verifyKnowledgeAuthorityEnvelopeV5 rejects bad expectedKeyringRoot, -0 max
   );
 
   const detachedKey = Uint8Array.from([9, 8, 7]);
-  detachedKey.buffer.transfer();
+  structuredClone(detachedKey.buffer, { transfer: [detachedKey.buffer] });
   assert.throws(
     () =>
       verifyKnowledgeAuthorityEnvelopeV5(image, query, policy, authorization, envelope, {

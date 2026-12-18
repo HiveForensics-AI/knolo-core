@@ -108,7 +108,6 @@ export function delegationPayloadV1(delegation: KnowledgeDelegationV1): Uint8Arr
   const snapshot = snapshotDelegationForPayload(delegation, false);
   return encodeDelegationPayload(snapshot);
 }
-}
 
 export function authorityEnvelopeRootV1(envelope: KnowledgeAuthorityEnvelopeV1): Digest {
   const snapshot = snapshotEnvelopeForPayload(envelope, true);
@@ -599,11 +598,19 @@ function delegationRootPayload(delegation: KnowledgeDelegationV1): Digest {
 }
 
 function isDetachedArrayBuffer(buffer: unknown): boolean {
-  if (!buffer || typeof buffer !== 'object' || !ARRAY_BUFFER_DETACHED_GETTER) return false;
+  if (!buffer || typeof buffer !== 'object') return false;
+  if (ARRAY_BUFFER_DETACHED_GETTER) {
+    try {
+      return ARRAY_BUFFER_DETACHED_GETTER.call(buffer) === true;
+    } catch {
+      return false;
+    }
+  }
   try {
-    return ARRAY_BUFFER_DETACHED_GETTER.call(buffer) === true;
-  } catch {
+    new DataView(buffer as ArrayBufferLike);
     return false;
+  } catch {
+    return true;
   }
 }
 
