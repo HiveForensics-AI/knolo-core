@@ -81,19 +81,253 @@ export function certificateFromResult(
   };
 }
 
+export interface KiteArraySlot {
+  present: boolean;
+  value: unknown;
+}
+
+export interface KiteArrayReadEntry {
+  hasLength: boolean;
+  length: number;
+  slots: Map<number, KiteArraySlot>;
+}
+
+export type KiteArrayReadCache = WeakMap<
+  readonly unknown[],
+  KiteArrayReadEntry
+>;
+
+export type KitePropertyReadCache = WeakMap<object, Map<string, unknown>>;
+
+export interface KiteReadCache {
+  arrays: KiteArrayReadCache;
+  properties: KitePropertyReadCache;
+}
+
+export function createKiteReadCache(): KiteReadCache {
+  return {
+    arrays: new WeakMap(),
+    properties: new WeakMap(),
+  };
+}
+
+export function readCachedProperty(
+  cache: KiteReadCache,
+  target: unknown,
+  key: string
+): unknown {
+  if (target === null || target === undefined) return undefined;
+  if (typeof target !== 'object' && typeof target !== 'function') {
+    return (target as Record<string, unknown>)[key];
+  }
+  const objectTarget = target as object;
+  let props = cache.properties.get(objectTarget);
+  if (!props) {
+    props = new Map();
+    cache.properties.set(objectTarget, props);
+  }
+  if (!props.has(key)) {
+    props.set(key, (target as Record<string, unknown>)[key]);
+  }
+  return props.get(key);
+}
+
+/**
+ * Single-pass equivalent of Object.keys(record) + descriptor capture:
+ * invokes Reflect.ownKeys once and Reflect.getOwnPropertyDescriptor at most
+ * once per string key, eliminating the double descriptor lookup and TOCTOU
+ * window between Object.keys() and a follow-up getOwnPropertyDescriptor pass.
+ */
+export function captureOwnEnumerableDescriptors(
+  record: Record<string, unknown>
+): { keys: string[]; descriptors: Map<string, PropertyDescriptor> } {
+  const ownKeys = Reflect.ownKeys(record);
+  const keys: string[] = [];
+  const descriptors = new Map<string, PropertyDescriptor>();
+  for (const key of ownKeys) {
+    if (typeof key !== 'string') continue;
+    const descriptor = Reflect.getOwnPropertyDescriptor(record, key);
+    if (descriptor && descriptor.enumerable === true) {
+      keys.push(key);
+      descriptors.set(key, descriptor);
+    }
+  }
+  keys.sort();
+  return { keys, descriptors };
+}
+
+export function readCachedOwnDescriptor(
+  cache: KiteReadCache,
+  target: object,
+  key: string,
+  descriptor: PropertyDescriptor
+): unknown {
+  let props = cache.properties.get(target);
+  if (!props) {
+    props = new Map();
+    cache.properties.set(target, props);
+  }
+  if (!props.has(key)) {
+    let value: unknown;
+    if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      value = descriptor.value;
+    } else if (typeof descriptor.get === 'function') {
+      const getter = descriptor.get;
+      value = Reflect.apply(getter, target, []);
+    } else {
+      value = undefined;
+    }
+    props.set(key, value);
+  }
+  return props.get(key);
+}
+
+function getArrayEntry(
+  cache: KiteArrayReadCache,
+  value: readonly unknown[]
+): KiteArrayReadEntry {
+  let entry = cache.get(value);
+  if (!entry) {
+    entry = {
+      hasLength: false,
+      length: 0,
+      slots: new Map(),
+    };
+    cache.set(value, entry);
+  }
+  return entry;
+}
+
+export function readCachedArrayLength(
+  cache: KiteArrayReadCache,
+  value: readonly unknown[]
+): number {
+  const entry = getArrayEntry(cache, value);
+  if (!entry.hasLength) {
+    entry.length = value.length;
+    entry.hasLength = true;
+  }
+  return entry.length;
+}
+
+/**
+ * Atomically checks own-index presence and resolves the slot value from a
+ * single Reflect.getOwnPropertyDescriptor lookup, so a Proxy cannot report an
+ * index present and then delete it before value reading to fall back onto an
+ * inherited prototype property. When a Proxy defines divergent traps, the own
+ * descriptor is authoritative; accessor getters are invoked once via
+ * Reflect.apply(getter, value, []).
+ */
+export function readCachedArraySlot(
+  cache: KiteArrayReadCache,
+  value: readonly unknown[],
+  index: number
+): KiteArraySlot {
+  const entry = getArrayEntry(cache, value);
+  const existing = entry.slots.get(index);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const descriptor = Reflect.getOwnPropertyDescriptor(value, String(index));
+  if (!descriptor) {
+    const missing: KiteArraySlot = { present: false, value: undefined };
+    entry.slots.set(index, missing);
+    return missing;
+  }
+  let slotValue: unknown;
+  if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    slotValue = descriptor.value;
+  } else if (typeof descriptor.get === 'function') {
+    const getter = descriptor.get;
+    slotValue = Reflect.apply(getter, value, []);
+  } else {
+    slotValue = undefined;
+  }
+  const slot: KiteArraySlot = { present: true, value: slotValue };
+  entry.slots.set(index, slot);
+  return slot;
+}
+
+const CERTIFICATE_KEYS = [
+  'agrees',
+  'asOf',
+  'baseWorld',
+  'counterfactualChanges',
+  'format',
+  'invarianceRoot',
+  'met',
+  'negativeCollections',
+  'obligationIds',
+  'question',
+  'semanticRoot',
+  'sourcePartitions',
+  'stateRoot',
+  'unmet',
+  'variantsChecked',
+  'verdict',
+  'witness',
+  'worldsChecked',
+] as const;
+
+function readCertificateProp(
+  cache: KiteReadCache,
+  record: Record<string, unknown>,
+  descriptors: Map<string, PropertyDescriptor>,
+  key: string,
+  message: string,
+  path: string
+): unknown {
+  const descriptor = descriptors.get(key);
+  if (!descriptor) {
+    throw new KiteError('KITE_CERTIFICATE_MISMATCH', message, path);
+  }
+  try {
+    return readCachedOwnDescriptor(cache, record, key, descriptor);
+  } catch {
+    throw new KiteError('KITE_CERTIFICATE_MISMATCH', message, path);
+  }
+}
+
 export function parseKiteCertificate(input: unknown): KiteCertificate {
-  if (!isPlainRecord(input)) {
+  return parseKiteCertificateWithCache(input, createKiteReadCache());
+}
+
+export function parseKiteCertificateWithCache(
+  input: unknown,
+  cache: KiteReadCache
+): KiteCertificate {
+  let plain = false;
+  try {
+    plain = isPlainRecord(input);
+  } catch {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate must be an object.',
       'certificate'
     );
   }
-  const record = input;
-  const keys = Object.keys(record).sort().join(',');
+  if (!plain) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate must be an object.',
+      'certificate'
+    );
+  }
+  const record = input as Record<string, unknown>;
+  let keys: string[];
+  let descriptors: Map<string, PropertyDescriptor>;
+  try {
+    ({ keys, descriptors } = captureOwnEnumerableDescriptors(record));
+  } catch {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate must be an object.',
+      'certificate'
+    );
+  }
   if (
-    keys !==
-    'agrees,asOf,baseWorld,counterfactualChanges,format,invarianceRoot,met,negativeCollections,obligationIds,question,semanticRoot,sourcePartitions,stateRoot,unmet,variantsChecked,verdict,witness,worldsChecked'
+    keys.length !== CERTIFICATE_KEYS.length ||
+    !CERTIFICATE_KEYS.every((key, index) => keys[index] === key)
   ) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
@@ -101,34 +335,100 @@ export function parseKiteCertificate(input: unknown): KiteCertificate {
       'certificate'
     );
   }
-  if (record.format !== KITE_CERTIFICATE_FORMAT) {
+  const rawFormat = readCertificateProp(
+    cache,
+    record,
+    descriptors,
+    'format',
+    'Certificate format is not knolo-kite-certificate-1.',
+    'certificate.format'
+  );
+  if (rawFormat !== KITE_CERTIFICATE_FORMAT) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate format is not knolo-kite-certificate-1.',
       'certificate.format'
     );
   }
-  if (record.verdict === 'BOUND_EXCEEDED') {
+  const rawVerdict = readCertificateProp(
+    cache,
+    record,
+    descriptors,
+    'verdict',
+    'Certificate verdict is not a KITE verdict.',
+    'certificate.verdict'
+  );
+  if (rawVerdict === 'BOUND_EXCEEDED') {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'An unfinished search is not a certificate.',
       'certificate.verdict'
     );
   }
-  const verdict = verdictOf(record.verdict);
-  const baseWorld = labelOf(record.baseWorld);
+  const verdict = verdictOf(rawVerdict);
+  const baseWorld = labelOf(
+    readCertificateProp(
+      cache,
+      record,
+      descriptors,
+      'baseWorld',
+      'Certificate base world is not a KITE world label.',
+      'certificate.baseWorld'
+    )
+  );
   const worldsChecked = positiveCountOf(
-    record.worldsChecked,
+    readCertificateProp(
+      cache,
+      record,
+      descriptors,
+      'worldsChecked',
+      'Certificate count is invalid.',
+      'certificate.worldsChecked'
+    ),
     'certificate.worldsChecked'
   );
-  const agrees = booleanOf(record.agrees, 'certificate.agrees');
-  const witness = witnessOf(record.witness);
+  const agrees = booleanOf(
+    readCertificateProp(
+      cache,
+      record,
+      descriptors,
+      'agrees',
+      'Certificate flag must be a boolean.',
+      'certificate.agrees'
+    ),
+    'certificate.agrees'
+  );
+  const witness = witnessOf(
+    readCertificateProp(
+      cache,
+      record,
+      descriptors,
+      'witness',
+      'Certificate list is invalid.',
+      'certificate.witness'
+    ),
+    cache.arrays
+  );
   const variantsChecked = positiveCountOf(
-    record.variantsChecked,
+    readCertificateProp(
+      cache,
+      record,
+      descriptors,
+      'variantsChecked',
+      'Certificate count is invalid.',
+      'certificate.variantsChecked'
+    ),
     'certificate.variantsChecked'
   );
   const counterfactualChanges = countOf(
-    record.counterfactualChanges,
+    readCertificateProp(
+      cache,
+      record,
+      descriptors,
+      'counterfactualChanges',
+      'Certificate count is invalid.',
+      'certificate.counterfactualChanges'
+    ),
     'certificate.counterfactualChanges'
   );
   if (worldsChecked !== variantsChecked) {
@@ -157,29 +457,125 @@ export function parseKiteCertificate(input: unknown): KiteCertificate {
     format: KITE_CERTIFICATE_FORMAT,
     verdict,
     baseWorld,
-    question: textOf(record.question, 'certificate.question'),
-    asOf: nullableIsoDateOf(record.asOf, 'certificate.asOf'),
-    stateRoot: rootOf(record.stateRoot, 'certificate.stateRoot'),
+    question: textOf(
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'question',
+        'Certificate text is missing.',
+        'certificate.question'
+      ),
+      'certificate.question'
+    ),
+    asOf: nullableIsoDateOf(
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'asOf',
+        'Certificate asOf must be an ISO calendar date.',
+        'certificate.asOf'
+      ),
+      'certificate.asOf'
+    ),
+    stateRoot: rootOf(
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'stateRoot',
+        'Certificate root must be a sha256 digest.',
+        'certificate.stateRoot'
+      ),
+      'certificate.stateRoot'
+    ),
     semanticRoot: nullableRootOf(
-      record.semanticRoot,
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'semanticRoot',
+        'Certificate root must be a sha256 digest.',
+        'certificate.semanticRoot'
+      ),
       'certificate.semanticRoot'
     ),
-    invarianceRoot: rootOf(record.invarianceRoot, 'certificate.invarianceRoot'),
+    invarianceRoot: rootOf(
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'invarianceRoot',
+        'Certificate root must be a sha256 digest.',
+        'certificate.invarianceRoot'
+      ),
+      'certificate.invarianceRoot'
+    ),
     worldsChecked,
     agrees,
     witness,
     variantsChecked,
     counterfactualChanges,
-    met: stringsOf(record.met, 'certificate.met'),
-    unmet: stringsOf(record.unmet, 'certificate.unmet'),
-    negativeCollections: stringsOf(
-      record.negativeCollections,
-      'certificate.negativeCollections'
+    met: stringsOf(
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'met',
+        'Certificate list is invalid.',
+        'certificate.met'
+      ),
+      'certificate.met',
+      cache.arrays
     ),
-    obligationIds: stringsOf(record.obligationIds, 'certificate.obligationIds'),
+    unmet: stringsOf(
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'unmet',
+        'Certificate list is invalid.',
+        'certificate.unmet'
+      ),
+      'certificate.unmet',
+      cache.arrays
+    ),
+    negativeCollections: stringsOf(
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'negativeCollections',
+        'Certificate list is invalid.',
+        'certificate.negativeCollections'
+      ),
+      'certificate.negativeCollections',
+      cache.arrays
+    ),
+    obligationIds: stringsOf(
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'obligationIds',
+        'Certificate list is invalid.',
+        'certificate.obligationIds'
+      ),
+      'certificate.obligationIds',
+      cache.arrays
+    ),
     sourcePartitions: stringsOf(
-      record.sourcePartitions,
-      'certificate.sourcePartitions'
+      readCertificateProp(
+        cache,
+        record,
+        descriptors,
+        'sourcePartitions',
+        'Certificate list is invalid.',
+        'certificate.sourcePartitions'
+      ),
+      'certificate.sourcePartitions',
+      cache.arrays
     ),
   };
 }
@@ -324,8 +720,45 @@ function positiveCountOf(value: unknown, path: string): number {
   return count;
 }
 
-function stringsOf(value: unknown, path: string): string[] {
-  if (!Array.isArray(value)) {
+function stringsOf(
+  value: unknown,
+  path: string,
+  cache: KiteArrayReadCache
+): string[] {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate list is invalid.',
+      path
+    );
+  }
+  if (!isArr) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate list is invalid.',
+      path
+    );
+  }
+  let length: unknown;
+  try {
+    length = readCachedArrayLength(cache, value as readonly unknown[]);
+  } catch {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate list is invalid.',
+      path
+    );
+  }
+  if (
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0) ||
+    length > 0xffffffff
+  ) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate list is invalid.',
@@ -333,26 +766,34 @@ function stringsOf(value: unknown, path: string): string[] {
     );
   }
   const out: string[] = [];
-  for (let index = 0; index < value.length; index += 1) {
-    if (
-      !Object.prototype.hasOwnProperty.call(value, index) ||
-      typeof value[index] !== 'string' ||
-      value[index].trim().length === 0
-    ) {
+  const raw = value as readonly unknown[];
+  for (let index = 0; index < length; index += 1) {
+    let slot: KiteArraySlot;
+    try {
+      slot = readCachedArraySlot(cache, raw, index);
+    } catch {
       throw new KiteError(
         'KITE_CERTIFICATE_MISMATCH',
         'Certificate list is invalid.',
         path
       );
     }
-    out.push(value[index]);
+    const item = slot.value;
+    if (!slot.present || typeof item !== 'string' || item.trim().length === 0) {
+      throw new KiteError(
+        'KITE_CERTIFICATE_MISMATCH',
+        'Certificate list is invalid.',
+        path
+      );
+    }
+    out.push(item);
   }
   return out;
 }
 
-function witnessOf(value: unknown): string[] | null {
+function witnessOf(value: unknown, cache: KiteArrayReadCache): string[] | null {
   if (value === null) return null;
-  const items = stringsOf(value, 'certificate.witness');
+  const items = stringsOf(value, 'certificate.witness', cache);
   if (items.length === 0) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',

@@ -1,4 +1,13 @@
-import { parseKiteCertificate } from './certificate.js';
+import {
+  captureOwnEnumerableDescriptors,
+  createKiteReadCache,
+  parseKiteCertificateWithCache,
+  readCachedArrayLength,
+  readCachedArraySlot,
+  readCachedOwnDescriptor,
+  type KiteArrayReadCache,
+  type KiteReadCache,
+} from './certificate.js';
 import { KiteError } from './errors.js';
 import { parseKiteDelta } from './rules.js';
 import {
@@ -20,6 +29,17 @@ type SnappedNextResult = {
 
 const VALID_VERDICTS = new Set<string>(KITE_VERDICTS);
 
+const DELTA_KEYS = [
+  'changedObligationIds',
+  'format',
+  'fromStateRoot',
+  'insertedCollections',
+  'retractedSources',
+  'toStateRoot',
+] as const;
+
+const DELTA_TOKEN = /^[a-z][a-z0-9-]{0,63}$/;
+
 export function reviewKiteDelta(input: {
   certificate: unknown;
   delta: unknown;
@@ -37,13 +57,35 @@ export function reviewKiteDelta(input: {
       'input'
     );
   }
-  const rawCertificate = ownField(input, 'certificate');
-  const rawDelta = ownField(input, 'delta');
-  const rawNext = ownField(input, 'next');
+  const readCache = createKiteReadCache();
+  const rawCertificate = readCachedOwnField(
+    readCache,
+    input,
+    'certificate',
+    'KITE_CERTIFICATE_MISMATCH',
+    'Certificate must be an object.',
+    'certificate'
+  );
+  const rawDelta = readCachedOwnField(
+    readCache,
+    input,
+    'delta',
+    'KITE_DELTA_INVALID',
+    'Expected an object.',
+    'delta'
+  );
+  const rawNext = readCachedOwnField(
+    readCache,
+    input,
+    'next',
+    'KITE_DELTA_INVALID',
+    'Next result must be an object.',
+    'next'
+  );
 
-  const certificate = parseKiteCertificate(rawCertificate);
-  const delta = parseKiteDelta(rawDelta);
-  const next = snapshotNextResult(rawNext);
+  const certificate = parseKiteCertificateWithCache(rawCertificate, readCache);
+  const delta = parseKiteDelta(snapshotDeltaForParse(rawDelta, readCache));
+  const next = snapshotNextResult(rawNext, readCache);
 
   if (delta.fromStateRoot !== certificate.stateRoot) {
     throw new KiteError(
@@ -74,22 +116,89 @@ export function reviewKiteDelta(input: {
   };
 }
 
-function own(value: object, key: string | number): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-function ownField(value: object, key: string | number): unknown {
-  return own(value, key)
-    ? (value as Record<string | number, unknown>)[key]
-    : undefined;
-}
-
 function isObjectRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
-function snapshotDenseStringList(value: unknown, path: string): string[] {
-  if (!Array.isArray(value)) {
+function readCachedOwnField(
+  readCache: KiteReadCache,
+  target: object,
+  key: string,
+  code: 'KITE_DELTA_INVALID' | 'KITE_CERTIFICATE_MISMATCH',
+  message: string,
+  path: string
+): unknown {
+  const existing = readCache.properties.get(target);
+  if (existing && existing.has(key)) {
+    return existing.get(key);
+  }
+  let descriptor: PropertyDescriptor | undefined;
+  try {
+    descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+  } catch {
+    throw new KiteError(code, message, path);
+  }
+  if (!descriptor) {
+    let props = existing;
+    if (!props) {
+      props = new Map();
+      readCache.properties.set(target, props);
+    }
+    props.set(key, undefined);
+    return undefined;
+  }
+  try {
+    return readCachedOwnDescriptor(readCache, target, key, descriptor);
+  } catch {
+    throw new KiteError(code, message, path);
+  }
+}
+
+function snapshotDenseStringList(
+  value: unknown,
+  path: string,
+  arrayCache: KiteArrayReadCache
+): string[] {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new KiteError(
+      'KITE_DELTA_INVALID',
+      `${path} must be a string array.`,
+      path
+    );
+  }
+  if (!isArr) {
+    throw new KiteError(
+      'KITE_DELTA_INVALID',
+      `${path} must be a string array.`,
+      path
+    );
+  }
+  const raw = value as readonly unknown[];
+  let length: unknown;
+  try {
+    length = readCachedArrayLength(arrayCache, raw);
+  } catch {
+    throw new KiteError(
+      'KITE_DELTA_INVALID',
+      `${path} must be a string array.`,
+      path
+    );
+  }
+  if (
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0) ||
+    length > 0xffffffff
+  ) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
       `${path} must be a string array.`,
@@ -97,15 +206,25 @@ function snapshotDenseStringList(value: unknown, path: string): string[] {
     );
   }
   const copy: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    if (!own(value, i)) {
+  for (let i = 0; i < length; i += 1) {
+    let slot: { present: boolean; value: unknown };
+    try {
+      slot = readCachedArraySlot(arrayCache, raw, i);
+    } catch {
+      throw new KiteError(
+        'KITE_DELTA_INVALID',
+        `${path} must contain only strings.`,
+        path
+      );
+    }
+    if (!slot.present) {
       throw new KiteError(
         'KITE_DELTA_INVALID',
         `${path} must not be sparse.`,
         path
       );
     }
-    const item = value[i];
+    const item = slot.value;
     if (typeof item !== 'string') {
       throw new KiteError(
         'KITE_DELTA_INVALID',
@@ -118,7 +237,10 @@ function snapshotDenseStringList(value: unknown, path: string): string[] {
   return copy;
 }
 
-function snapshotNextResult(value: unknown): SnappedNextResult {
+function snapshotNextResult(
+  value: unknown,
+  readCache: KiteReadCache
+): SnappedNextResult {
   if (!isObjectRecord(value)) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -126,7 +248,14 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next'
     );
   }
-  const stateRoot = ownField(value, 'stateRoot');
+  const stateRoot = readCachedOwnField(
+    readCache,
+    value,
+    'stateRoot',
+    'KITE_DELTA_INVALID',
+    'Next result stateRoot must be a non-empty string.',
+    'next.stateRoot'
+  );
   if (typeof stateRoot !== 'string' || stateRoot.length === 0) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -134,7 +263,14 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next.stateRoot'
     );
   }
-  const question = ownField(value, 'question');
+  const question = readCachedOwnField(
+    readCache,
+    value,
+    'question',
+    'KITE_DELTA_INVALID',
+    'Next result question must be a string.',
+    'next.question'
+  );
   if (typeof question !== 'string') {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -142,7 +278,14 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next.question'
     );
   }
-  const asOf = ownField(value, 'asOf');
+  const asOf = readCachedOwnField(
+    readCache,
+    value,
+    'asOf',
+    'KITE_DELTA_INVALID',
+    'Next result asOf must be a string or null.',
+    'next.asOf'
+  );
   if (asOf !== null && typeof asOf !== 'string') {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -150,7 +293,14 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next.asOf'
     );
   }
-  const semanticRoot = ownField(value, 'semanticRoot');
+  const semanticRoot = readCachedOwnField(
+    readCache,
+    value,
+    'semanticRoot',
+    'KITE_DELTA_INVALID',
+    'Next result semanticRoot must be a string or null.',
+    'next.semanticRoot'
+  );
   if (semanticRoot !== null && typeof semanticRoot !== 'string') {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -158,7 +308,14 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next.semanticRoot'
     );
   }
-  const verdict = ownField(value, 'verdict');
+  const verdict = readCachedOwnField(
+    readCache,
+    value,
+    'verdict',
+    'KITE_DELTA_INVALID',
+    'Next result verdict must be a valid KITE verdict.',
+    'next.verdict'
+  );
   if (typeof verdict !== 'string' || !VALID_VERDICTS.has(verdict)) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -166,7 +323,14 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
       'next.verdict'
     );
   }
-  const dependencies = ownField(value, 'dependencies');
+  const dependencies = readCachedOwnField(
+    readCache,
+    value,
+    'dependencies',
+    'KITE_DELTA_INVALID',
+    'Next result dependencies must be an object.',
+    'next.dependencies'
+  );
   if (!isObjectRecord(dependencies)) {
     throw new KiteError(
       'KITE_DELTA_INVALID',
@@ -175,12 +339,28 @@ function snapshotNextResult(value: unknown): SnappedNextResult {
     );
   }
   const obligationIds = snapshotDenseStringList(
-    ownField(dependencies, 'obligationIds'),
-    'next.obligationIds'
+    readCachedOwnField(
+      readCache,
+      dependencies,
+      'obligationIds',
+      'KITE_DELTA_INVALID',
+      'next.obligationIds must be a string array.',
+      'next.obligationIds'
+    ),
+    'next.obligationIds',
+    readCache.arrays
   );
   const negativeCollections = snapshotDenseStringList(
-    ownField(dependencies, 'negativeCollections'),
-    'next.negativeCollections'
+    readCachedOwnField(
+      readCache,
+      dependencies,
+      'negativeCollections',
+      'KITE_DELTA_INVALID',
+      'next.negativeCollections must be a string array.',
+      'next.negativeCollections'
+    ),
+    'next.negativeCollections',
+    readCache.arrays
   );
   return {
     stateRoot,
@@ -250,4 +430,203 @@ function sameList(left: readonly string[], right: readonly string[]): boolean {
 function overlaps(left: readonly string[], right: readonly string[]): boolean {
   const known = new Set(right);
   return left.some((item) => known.has(item));
+}
+
+/**
+ * Mirrors the element checks of stringList (retractedSources) and tokenList
+ * (insertedCollections, changedObligationIds) in parseKiteDelta, tracking
+ * duplicates. Only used to stop copying early; parseKiteDelta still performs
+ * the authoritative validation on the copy.
+ */
+function isAcceptableDeltaElement(
+  element: unknown,
+  kind: 'sources' | 'tokens',
+  seen: Set<string>
+): boolean {
+  if (typeof element !== 'string' || seen.has(element)) return false;
+  if (kind === 'sources') {
+    if (element.length === 0 || element.length > 200) return false;
+  } else if (!DELTA_TOKEN.test(element)) {
+    return false;
+  }
+  seen.add(element);
+  return true;
+}
+
+function snapshotDeltaArray(
+  value: unknown,
+  arrayCache: KiteArrayReadCache,
+  message: string,
+  path: string,
+  kind: 'sources' | 'tokens'
+): unknown {
+  let isArr: boolean;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new KiteError('KITE_DELTA_INVALID', message, path);
+  }
+  if (!isArr) return value;
+  try {
+    const raw = value as readonly unknown[];
+    const length: unknown = readCachedArrayLength(arrayCache, raw);
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      Object.is(length, -0) ||
+      length > 0xffffffff
+    ) {
+      throw new KiteError('KITE_DELTA_INVALID', message, path);
+    }
+    const copy: unknown[] = [];
+    const seen = new Set<string>();
+    for (let index = 0; index < length; index += 1) {
+      const slot = readCachedArraySlot(arrayCache, raw, index);
+      if (!slot.present) {
+        copy.length = index + 1;
+        return copy;
+      }
+      const element = slot.value;
+      copy[index] = element;
+      if (!isAcceptableDeltaElement(element, kind, seen)) {
+        return copy;
+      }
+    }
+    return copy;
+  } catch {
+    throw new KiteError('KITE_DELTA_INVALID', message, path);
+  }
+}
+
+/**
+ * Reads delta's property and array fields through the same readCache used by
+ * certificate and next contract checks, so a shared container or array with
+ * stateful getters cannot return different values across phases.
+ */
+function snapshotDeltaForParse(
+  rawDelta: unknown,
+  readCache: KiteReadCache
+): unknown {
+  let isArr: boolean;
+  try {
+    isArr = Array.isArray(rawDelta);
+  } catch {
+    throw new KiteError('KITE_DELTA_INVALID', 'Expected an object.', 'delta');
+  }
+  if (!rawDelta || typeof rawDelta !== 'object' || isArr) {
+    return rawDelta;
+  }
+  const record = rawDelta as Record<string, unknown>;
+  let keys: string[];
+  let descriptors: Map<string, PropertyDescriptor>;
+  try {
+    ({ keys, descriptors } = captureOwnEnumerableDescriptors(record));
+  } catch {
+    throw new KiteError('KITE_DELTA_INVALID', 'Expected an object.', 'delta');
+  }
+  if (
+    keys.length !== DELTA_KEYS.length ||
+    !DELTA_KEYS.every((key, index) => keys[index] === key)
+  ) {
+    const observed: Record<string, unknown> = Object.create(null);
+    for (const key of keys) {
+      Object.defineProperty(observed, key, {
+        value: undefined,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+    return observed;
+  }
+  const readDeltaProp = (key: string, path: string): unknown => {
+    const descriptor = descriptors.get(key);
+    if (!descriptor) {
+      throw new KiteError(
+        'KITE_DELTA_INVALID',
+        'Expected a valid delta field.',
+        path
+      );
+    }
+    try {
+      return readCachedOwnDescriptor(readCache, record, key, descriptor);
+    } catch {
+      throw new KiteError(
+        'KITE_DELTA_INVALID',
+        'Expected a valid delta field.',
+        path
+      );
+    }
+  };
+  const format = readDeltaProp('format', 'delta.format');
+  if (format !== 'knolo-kite-delta-1') {
+    return {
+      format,
+      fromStateRoot: '',
+      toStateRoot: '',
+      retractedSources: [],
+      insertedCollections: [],
+      changedObligationIds: [],
+    };
+  }
+  const snapshot: Record<string, unknown> = {
+    format,
+  };
+  const lazyField = (key: string, load: () => unknown): void => {
+    let cached = false;
+    let cachedValue: unknown;
+    Object.defineProperty(snapshot, key, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (!cached) {
+          cachedValue = load();
+          cached = true;
+        }
+        return cachedValue;
+      },
+    });
+  };
+  lazyField('fromStateRoot', () =>
+    readDeltaProp('fromStateRoot', 'delta.fromStateRoot')
+  );
+  lazyField('toStateRoot', () =>
+    readDeltaProp('toStateRoot', 'delta.toStateRoot')
+  );
+  const lazyArray = (
+    key: string,
+    message: string,
+    path: string,
+    kind: 'sources' | 'tokens'
+  ): void => {
+    lazyField(key, () =>
+      snapshotDeltaArray(
+        readDeltaProp(key, path),
+        readCache.arrays,
+        message,
+        path,
+        kind
+      )
+    );
+  };
+  lazyArray(
+    'retractedSources',
+    'Expected an array of strings.',
+    'delta.retractedSources',
+    'sources'
+  );
+  lazyArray(
+    'insertedCollections',
+    'Expected an array of tokens.',
+    'delta.insertedCollections',
+    'tokens'
+  );
+  lazyArray(
+    'changedObligationIds',
+    'Expected an array of tokens.',
+    'delta.changedObligationIds',
+    'tokens'
+  );
+  return snapshot;
 }
