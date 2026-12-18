@@ -666,3 +666,139 @@ test('fake Error/KarError spoofing, Proxy ownKeys bypass, manifest array code, a
     delete Object.prototype.evaluation;
   }
 });
+
+test('Uint8Array and ArrayBuffer cloning never invokes constructor[Symbol.species]', () => {
+  const input1 = baseInput();
+  let u8SpeciesCalls = 0;
+  class SpeciesUint8Array extends Uint8Array {
+    static get [Symbol.species]() {
+      u8SpeciesCalls += 1;
+      return Uint8Array;
+    }
+  }
+  const realBytes = input1.image instanceof Uint8Array ? input1.image : new Uint8Array(input1.image);
+  const evilU8 = new SpeciesUint8Array(realBytes.length);
+  evilU8.set(realBytes);
+  input1.image = evilU8;
+  const v1 = verifyNoThrow(input1);
+  assert.equal(v1.ok, true);
+  assert.equal(u8SpeciesCalls, 0);
+
+  const input2 = baseInput();
+  let abSpeciesCalls = 0;
+  class SpeciesArrayBuffer extends ArrayBuffer {
+    static get [Symbol.species]() {
+      abSpeciesCalls += 1;
+      return ArrayBuffer;
+    }
+  }
+  const evilAb = new SpeciesArrayBuffer(realBytes.byteLength);
+  new Uint8Array(evilAb).set(realBytes);
+  input2.image = evilAb;
+  const v2 = verifyNoThrow(input2);
+  assert.equal(v2.ok, true);
+  assert.equal(abSpeciesCalls, 0);
+});
+
+test('cycles and exponential DAGs in graph and plan fail closed with KAR_RESULT_INVALID', () => {
+  // Cyclic sidecar on graph must fail closed, never VERIFIED.
+  const cyclicGraph = baseInput();
+  cyclicGraph.graph.self = cyclicGraph.graph;
+  const vCyclic = assertFailsClosed(cyclicGraph, 'cyclic graph sidecar');
+  assert.equal(vCyclic.code, 'KAR_RESULT_INVALID');
+
+  // 40-level binary DAG inside graph must exceed MAX_DOSSIER_NODES and fail closed promptly.
+  let dagNode = { leaf: 1 };
+  for (let i = 0; i < 40; i += 1) {
+    dagNode = { left: dagNode, right: dagNode };
+  }
+  const dagGraph = baseInput();
+  dagGraph.graph.provenance = dagNode;
+  const t0 = performance.now();
+  const vDagGraph = assertFailsClosed(dagGraph, '40-level DAG in graph');
+  assert.equal(vDagGraph.code, 'KAR_RESULT_INVALID');
+  assert.ok(performance.now() - t0 < 2000, 'DAG rejection in graph should be prompt');
+
+  // 40-level binary DAG inside plan must also fail closed promptly.
+  const dagPlan = baseInput();
+  dagPlan.plan.extraDag = dagNode;
+  const vDagPlan = assertFailsClosed(dagPlan, '40-level DAG in plan');
+  assert.equal(vDagPlan.code, 'KAR_RESULT_INVALID');
+});
+
+test('pre-captured descriptors prevent sparse-array getter TOCTOU, missing descriptors, giant flat DoS, non-object manifests, and non-enumerable mounted images', () => {
+  // Getter on index 0 deleting this[1] must not cause a missing-descriptor skip or sparse hole.
+  const toctouArr = ['first', 'second'];
+  let deleted = false;
+  Object.defineProperty(toctouArr, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      if (!deleted) {
+        deleted = true;
+        delete toctouArr[1];
+      }
+      return 'first';
+    },
+  });
+  const toctouInput = baseInput();
+  toctouInput.graph.sidecarArray = toctouArr;
+  // Pre-capture reads descriptor for '1' before getter '0' executes; verification succeeds without sparse hole.
+  const vToctou = verifyNoThrow(toctouInput);
+  assert.equal(vToctou.ok, true);
+  assert.equal(deleted, true);
+
+  // Deceptive Proxy returning a key in ownKeys whose descriptor is undefined must fail closed in snapshotDossierRecord.
+  const phantomKeyInput = baseInput();
+  phantomKeyInput.certificate = new Proxy(phantomKeyInput.certificate, {
+    ownKeys(target) {
+      return [...Reflect.ownKeys(target), 'phantom'];
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === 'phantom') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+  const vPhantom = assertFailsClosed(phantomKeyInput, 'phantom ownKeys descriptor in certificate');
+  assert.equal(vPhantom.code, 'KAR_RESULT_INVALID');
+
+  // Giant flat array exceeding MAX_DOSSIER_NODES fails closed promptly via early budget check.
+  const giantFlat = baseInput();
+  giantFlat.certificate.evidenceIds = new Array(150_000).fill('e1');
+  const t0 = performance.now();
+  const vGiant = assertFailsClosed(giantFlat, 'giant flat array in certificate');
+  assert.equal(vGiant.code, 'KAR_RESULT_INVALID');
+  assert.ok(performance.now() - t0 < 2000, 'giant flat array rejection should be prompt');
+
+  // manifest: null / primitives and manifest.image: null must fail with KAR_RESULT_INVALID (not KAR_RESULT_MISMATCH).
+  for (const badManifest of [null, 'bad', 42, true]) {
+    const inp = baseInput();
+    inp.manifest = badManifest;
+    const v = assertFailsClosed(inp, 'non-object manifest ' + String(badManifest));
+    assert.equal(v.code, 'KAR_RESULT_INVALID');
+  }
+  const nullImgManifest = baseInput();
+  nullImgManifest.manifest.image = null;
+  const vNullImg = assertFailsClosed(nullImgManifest, 'manifest.image: null');
+  assert.equal(vNullImg.code, 'KAR_RESULT_INVALID');
+
+  // Mounted image object with non-enumerable bytes must be rejected with KAR_IMAGE_REJECTED.
+  const nonEnumImgInput = baseInput();
+  const realBytes = nonEnumImgInput.image instanceof Uint8Array
+    ? nonEnumImgInput.image
+    : new Uint8Array(nonEnumImgInput.image);
+  const sneakyMounted = {
+    stateRoot: 'sha256-' + '0'.repeat(64),
+    commitDigest: 'sha256-' + '1'.repeat(64),
+    commit: {},
+    objects: [],
+  };
+  Object.defineProperty(sneakyMounted, 'bytes', {
+    value: realBytes,
+    enumerable: false,
+    configurable: true,
+  });
+  nonEnumImgInput.image = sneakyMounted;
+  const vNonEnumImg = assertFailsClosed(nonEnumImgInput, 'non-enumerable bytes on mounted image');
+  assert.equal(vNonEnumImg.code, 'KAR_IMAGE_REJECTED');
+});
