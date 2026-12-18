@@ -1,5 +1,6 @@
 import {
   KNOLO_SEARCH_DESCRIPTION,
+  KnoloPluginError,
   type KnoloOpenClawService,
 } from '@knolo/tools';
 import { type McpServer } from '@modelcontextprotocol/server';
@@ -40,6 +41,12 @@ export function registerKnoloTools(
     refresh,
     beforeRead,
   } = options;
+  if (!Number.isInteger(maxHits) || maxHits < 1) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'maxHits must be a positive integer.'
+    );
+  }
   const prepare = async () => {
     if (beforeRead) {
       await beforeRead();
@@ -68,9 +75,10 @@ export function registerKnoloTools(
             ...(imageIds === undefined || imageIds === null
               ? {}
               : { imageIds }),
-            ...(limit === undefined || limit === null
-              ? {}
-              : { limit: Math.min(limit, maxHits) }),
+            limit:
+              limit === undefined || limit === null
+                ? maxHits
+                : Math.min(limit, maxHits),
           },
           callerFrom(server, agentId, sessionId)
         );

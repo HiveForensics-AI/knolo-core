@@ -14,21 +14,21 @@ mcpServers:
     command: npx
     args:
       - -y
-      - '@knolo/mcp@0.2.4'
+      - '@knolo/mcp@0.2.5'
     env:
       KNOLO_MCP_CONFIG: /absolute/knolo-mcp.json
 ```
 
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP
 config that points at a pinned local Knowledge Image. A missing or relative
-path fails closed. `@knolo/mcp@0.2.4` is the npm release. The server does
+path fails closed. `@knolo/mcp@0.2.5` is the npm release. The server does
 not listen on a port.
 
 That process is the same command the other host docs run, with the config
 path in the environment:
 
 ```bash
-KNOLO_MCP_CONFIG=/absolute/knolo-mcp.json npx -y @knolo/mcp@0.2.4
+KNOLO_MCP_CONFIG=/absolute/knolo-mcp.json npx -y @knolo/mcp@0.2.5
 ```
 
 A LibreChat stdio server starts once and is shared by every chat. `agentId`

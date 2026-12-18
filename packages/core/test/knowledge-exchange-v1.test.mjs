@@ -18,8 +18,11 @@ import {
   signKnowledgeExchangeDecisionWithEd25519,
   signKnowledgeExchangeOfferWithEd25519,
   signKnowledgeExchangeReceiptWithEd25519,
+  verifyKnowledgeExchangeDecisionV1,
   verifyKnowledgeExchangeDecisionWithEd25519,
+  verifyKnowledgeExchangeOfferV1,
   verifyKnowledgeExchangeOfferWithEd25519,
+  verifyKnowledgeExchangeReceiptV1,
   verifyKnowledgeExchangeReceiptWithEd25519,
 } from '../dist/index.js';
 import { runExchangeConformance } from '../../../conformance/exchange/v1/run.mjs';
@@ -509,4 +512,108 @@ test('KIP-0028 Ed25519 exchange verifier rejects malformed key timestamps, inver
     webcrypto,
     'agent-b'
   );
+});
+
+test('KIP-0028 exchange verifiers require strict boolean true from verifySignature', async () => {
+  const fx = await makeExchangeFixture();
+  const offer = await signKnowledgeExchangeOfferWithEd25519(
+    createKnowledgeExchangeOfferV1({
+      sender: 'agent-a',
+      recipient: 'agent-b',
+      artifactKind: 'knowledge-image',
+      sha256: fx.described.sha256,
+      stateRoot: fx.described.stateRoot,
+      sizeBytes: fx.described.sizeBytes,
+      algorithm: 'Ed25519',
+      keyId: 'agent-a-1',
+      nonce: Uint8Array.from([21, 22, 23, 24]),
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    fx.sender.privateKey,
+    webcrypto
+  );
+  const decision = await signKnowledgeExchangeDecisionWithEd25519(
+    createKnowledgeExchangeDecisionV1({
+      offer,
+      decision: 'accept',
+      algorithm: 'Ed25519',
+      keyId: 'agent-b-1',
+      nonce: Uint8Array.from([25, 26, 27, 28]),
+      issuedAt: 110,
+      expiresAt: 300,
+    }),
+    fx.recipient.privateKey,
+    webcrypto
+  );
+  const receipt = await signKnowledgeExchangeReceiptWithEd25519(
+    createKnowledgeExchangeReceiptV1({
+      offer,
+      role: 'recipient',
+      decision: 'accept',
+      verification: 'verified',
+      policy: 'default-allow',
+      algorithm: 'Ed25519',
+      keyId: 'agent-b-1',
+      nonce: Uint8Array.from([29, 30, 31, 32]),
+      issuedAt: 120,
+      expiresAt: 300,
+    }),
+    fx.recipient.privateKey,
+    webcrypto
+  );
+
+  for (const verifySignature of [
+    async () => 'false',
+    async () => 1,
+    async () => ({}),
+    () => 'true',
+  ]) {
+    await assert.rejects(
+      () =>
+        verifyKnowledgeExchangeOfferV1(offer, {
+          now: 150,
+          expectedRecipient: 'agent-b',
+          resolveKey: () => fx.senderPublicKey,
+          verifySignature,
+        }),
+      /signature verification failed/
+    );
+    await assert.rejects(
+      () =>
+        verifyKnowledgeExchangeDecisionV1(offer, decision, {
+          now: 150,
+          resolveKey: () => fx.recipientPublicKey,
+          verifySignature,
+        }),
+      /signature verification failed/
+    );
+    await assert.rejects(
+      () =>
+        verifyKnowledgeExchangeReceiptV1(offer, receipt, {
+          now: 150,
+          resolveKey: () => fx.recipientPublicKey,
+          verifySignature,
+        }),
+      /signature verification failed/
+    );
+  }
+
+  // Strict boolean true still passes for offer, decision, and receipt.
+  await verifyKnowledgeExchangeOfferV1(offer, {
+    now: 150,
+    expectedRecipient: 'agent-b',
+    resolveKey: () => fx.senderPublicKey,
+    verifySignature: async () => true,
+  });
+  await verifyKnowledgeExchangeDecisionV1(offer, decision, {
+    now: 150,
+    resolveKey: () => fx.recipientPublicKey,
+    verifySignature: async () => true,
+  });
+  await verifyKnowledgeExchangeReceiptV1(offer, receipt, {
+    now: 150,
+    resolveKey: () => fx.recipientPublicKey,
+    verifySignature: () => true,
+  });
 });

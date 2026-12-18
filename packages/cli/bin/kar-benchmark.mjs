@@ -57,14 +57,13 @@ export function runKarBenchmark(args, flags) {
 
 function annotate(flags) {
   const packet = readPacket(required(flags, 'packet'));
-  const decisions = readJson(required(flags, 'decisions'));
+  const decisions = readDecisions(required(flags, 'decisions'));
   const role = roleOf(flags);
   const reviewerId = required(flags, 'reviewer-id');
   assertRole(role, reviewerId);
   const items = [];
   const incomplete = [];
-  const decisionItems = Array.isArray(decisions.items) ? decisions.items : [];
-  for (const decision of decisionItems) {
+  for (const decision of decisions.items) {
     const block = blockOf(packet, decision.evidenceId);
     if (decision.action === 'skip') continue;
     if (decision.action === 'incomplete') {
@@ -105,9 +104,9 @@ function adjudicate(flags) {
   if (role !== 'human-adjudicator' && role !== 'domain-expert' && role !== 'model-assistant') {
     throw new Error('Adjudication requires role human-adjudicator, domain-expert, or model-assistant.');
   }
-  const decisions = readJson(required(flags, 'decisions'));
+  const decisions = readDecisions(required(flags, 'decisions'));
   const items = [];
-  for (const decision of decisions.items ?? []) {
+  for (const decision of decisions.items) {
     const block = blockOf(packet, decision.evidenceId);
     if (decision.action === 'incomplete') continue;
     items.push(labelOf(packet.domain, { ...decision, action: 'label' }, block));
@@ -205,7 +204,7 @@ function keyOf(item, fields) {
 function labelOf(domain, decision, block) {
   const quote = quoteOf(decision, block);
   if (!RELATIONS.includes(decision.relation)) throw new Error(`Relation "${decision.relation ?? ''}" is not in Annotation Guide v3.`);
-  const kinds = KINDS[domain];
+  const kinds = typeof domain === 'string' && Object.hasOwn(KINDS, domain) ? KINDS[domain] : undefined;
   if (!kinds) throw new Error(`Domain "${domain}" is not in Annotation Guide v3.`);
   if (!kinds.includes(decision.fromKind) || !kinds.includes(decision.toKind)) {
     throw new Error('Concept kind is not in the domain taxonomy.');
@@ -246,29 +245,57 @@ function quoteOf(decision, block) {
   return decision.quote;
 }
 
+function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const parsed = new Date(0);
+  parsed.setUTCFullYear(year, month - 1, day);
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() + 1 === month && parsed.getUTCDate() === day;
+}
+
 function isoInQuote(value, quote) {
-  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && quote.includes(value);
+  return isValidIsoDate(value) && new RegExp(`(?<!\\d)${value}(?!\\d)`).test(quote);
 }
 
 function authorityInQuote(value, quote) {
-  return Number.isInteger(value) && value >= 0 && new RegExp(`authority\\s+${value}(?!\\d)`, 'i').test(quote);
+  return Number.isSafeInteger(value) && value >= 0 && new RegExp(`authority\\s+${value}(?!\\d)`, 'i').test(quote);
 }
 
 function isToken(value) {
   return typeof value === 'string' && /^[a-z][a-z0-9-]{0,80}$/.test(value);
 }
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function readDecisions(file) {
+  const decisions = readJson(file);
+  if (!isRecord(decisions) || !Array.isArray(decisions.items)) {
+    throw new Error('Decisions file must be a JSON object with an items array.');
+  }
+  for (const decision of decisions.items) {
+    if (!isRecord(decision)) throw new Error('Each decision must be a JSON object.');
+  }
+  return decisions;
+}
+
 function readPacket(file) {
   const packet = readJson(file);
-  if (packet.format !== 'kar-annotation-packet-1') throw new Error('Packet format must be kar-annotation-packet-1.');
-  if (packet.proposals || packet.gold || packet.producer || packet.kar) {
+  if (!isRecord(packet) || packet.format !== 'kar-annotation-packet-1') {
+    throw new Error('Packet format must be kar-annotation-packet-1.');
+  }
+  if (['proposals', 'gold', 'producer', 'kar'].some((key) => Object.hasOwn(packet, key))) {
     throw new Error('Packet contains producer or answer-key fields.');
   }
-  if (!isToken(packet.documentId) || !KINDS[packet.domain]) throw new Error('Packet document id or domain is invalid.');
+  if (!isToken(packet.documentId) || typeof packet.domain !== 'string' || !Object.hasOwn(KINDS, packet.domain)) {
+    throw new Error('Packet document id or domain is invalid.');
+  }
   if (!Array.isArray(packet.blocks) || packet.blocks.length === 0) throw new Error('Packet has no evidence blocks.');
   const seen = new Set();
   for (const block of packet.blocks) {
-    if (!isToken(block.evidenceId) || typeof block.text !== 'string' || block.text.length === 0) {
+    if (!isRecord(block) || !isToken(block.evidenceId) || typeof block.text !== 'string' || block.text.length === 0) {
       throw new Error('Each evidence block needs an id and text.');
     }
     if (seen.has(block.evidenceId)) throw new Error(`Duplicate evidence id ${block.evidenceId}.`);
@@ -285,10 +312,15 @@ function blockOf(packet, evidenceId) {
 
 function readPass(file) {
   const pass = readJson(file);
-  if (pass.format !== 'kar-annotation-pass-1' && pass.format !== 'kar-adjudicated-gold-1') {
+  if (!isRecord(pass) || (pass.format !== 'kar-annotation-pass-1' && pass.format !== 'kar-adjudicated-gold-1')) {
     throw new Error('Annotation file format is not recognized.');
   }
   if (!Array.isArray(pass.items)) throw new Error('Annotation file has no items.');
+  for (const item of pass.items) {
+    if (!isRecord(item) || (item.requirements !== undefined && (!Array.isArray(item.requirements) || item.requirements.some((req) => typeof req !== 'string')))) {
+      throw new Error('Each annotation item must be a JSON object with string requirements.');
+    }
+  }
   return pass;
 }
 

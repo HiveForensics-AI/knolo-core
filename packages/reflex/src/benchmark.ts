@@ -47,15 +47,28 @@ export type ReflexBenchmarkDatasetClassV1 =
   | 'synthetic-test-only'
   | 'exploratory';
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 /** Classify evidence without allowing unclassified data to become production evidence. */
 export function classifyReflexBenchmarkDatasetV1(
   taskCount: number,
   datasetKind: ReflexBenchmarkDatasetKindV1,
   minimumTasks = 500
 ): ReflexBenchmarkDatasetClassV1 {
-  if (!Number.isInteger(taskCount) || taskCount < 0)
+  if (
+    typeof taskCount !== 'number' ||
+    !Number.isSafeInteger(taskCount) ||
+    taskCount < 0 ||
+    Object.is(taskCount, -0)
+  )
     throw new Error('Benchmark taskCount must be a non-negative integer.');
-  if (!Number.isInteger(minimumTasks) || minimumTasks <= 0)
+  if (
+    typeof minimumTasks !== 'number' ||
+    !Number.isSafeInteger(minimumTasks) ||
+    minimumTasks <= 0
+  )
     throw new Error('Benchmark minimumTasks must be a positive integer.');
   if (datasetKind === 'production' && taskCount >= minimumTasks)
     return 'production-candidate';
@@ -68,47 +81,66 @@ export function classifyReflexBenchmarkDatasetV1(
 export function validateReflexBenchmarkDatasetEnvelopeV1(
   value: unknown
 ): asserts value is ReflexBenchmarkDatasetEnvelopeV1 {
-  if (!isRecord(value) || value.schema !== 'knolo.reflex.benchmark-dataset/v1')
+  if (
+    !isRecord(value) ||
+    !own(value, 'schema') ||
+    value.schema !== 'knolo.reflex.benchmark-dataset/v1'
+  )
     throw new Error('Invalid Reflex benchmark dataset envelope schema.');
-  if (!['production', 'public-seed', 'synthetic-test'].includes(value.kind))
+  const kind = own(value, 'kind') ? value.kind : undefined;
+  if (
+    typeof kind !== 'string' ||
+    !['production', 'public-seed', 'synthetic-test'].includes(kind)
+  )
     throw new Error(
       'Benchmark dataset kind must be production, public-seed, or synthetic-test.'
     );
+  const taskType = own(value, 'taskType') ? value.taskType : undefined;
   if (
-    value.taskType !== undefined &&
-    !['support-response', 'intent-classification'].includes(value.taskType)
+    taskType !== undefined &&
+    (typeof taskType !== 'string' ||
+      !['support-response', 'intent-classification'].includes(taskType))
   )
     throw new Error(
       'Benchmark dataset taskType must be support-response or intent-classification.'
     );
-  if (!Array.isArray(value.tasks))
+  const tasks = own(value, 'tasks') ? value.tasks : undefined;
+  if (!Array.isArray(tasks))
     throw new Error('Benchmark dataset envelope requires a tasks array.');
-  if (value.kind === 'production') {
-    if (!isRecord(value.source))
+  if (kind === 'production') {
+    const source = own(value, 'source') ? value.source : undefined;
+    if (!isRecord(source))
       throw new Error(
         'Production benchmark datasets require an object source with id, revision, and owner.'
       );
     for (const field of ['id', 'revision', 'owner']) {
       if (
-        typeof value.source[field] !== 'string' ||
-        !value.source[field].trim()
+        !own(source, field) ||
+        typeof source[field] !== 'string' ||
+        !(source[field] as string).trim()
       )
         throw new Error(
           `Production benchmark dataset source requires a non-empty ${field}.`
         );
     }
   }
-  validateTasks(value.tasks as ReflexEvaluationTaskV1[]);
-  if (
-    value.taskType === 'intent-classification' &&
-    value.tasks.some(
-      (task) =>
-        typeof task.expectedIntent !== 'string' || !task.expectedIntent.trim()
-    )
-  )
-    throw new Error(
-      'Intent-classification datasets require expectedIntent on every task.'
-    );
+  for (let i = 0; i < tasks.length; i += 1) {
+    if (!own(tasks, i))
+      throw new Error('Benchmark dataset tasks must not be sparse.');
+  }
+  validateTasks(tasks as ReflexEvaluationTaskV1[]);
+  if (taskType === 'intent-classification') {
+    for (const task of tasks as ReflexEvaluationTaskV1[]) {
+      if (
+        !own(task, 'expectedIntent') ||
+        typeof task.expectedIntent !== 'string' ||
+        !task.expectedIntent.trim()
+      )
+        throw new Error(
+          'Intent-classification datasets require expectedIntent on every task.'
+        );
+    }
+  }
 }
 
 /** Assign frozen 60/20/20 calibration/development/test splits by task digest. */

@@ -5,6 +5,7 @@ import {
   computeReflexTeacherRecordRootV1,
   distillReflexBehaviorV1,
   distillReflexFrozenExtractionsV1,
+  validateReflexExtractionRecordV1,
   validateReflexTeacherRecordV1,
 } from '../dist/index.js';
 
@@ -238,5 +239,45 @@ test('creates separate bounded bundles for distinct behavior signatures', async 
   assert.equal(
     new Set(result.extractionRecords.map((item) => item.clusterId)).size,
     2
+  );
+});
+
+test('verifies extraction record clusterId and omits whitespace-only behaviorSignature', async () => {
+  const record = {
+    schema: 'knolo.reflex.teacher-record/v1',
+    id: 'ws-signature-record',
+    family: 'recovery',
+    query: 'recover account',
+    teacherOutput: 'Use the approved path.',
+    provenance,
+  };
+  const extracted = await distillReflexBehaviorV1([record], {
+    namespace: 'support',
+    extractor: () => ({
+      atoms: [atom('support.recovery')],
+      behaviorSignature: '   ',
+    }),
+  });
+  assert.equal(extracted.extractionRecords.length, 1);
+  assert.equal(
+    'behaviorSignature' in extracted.extractionRecords[0].extraction,
+    false
+  );
+  validateReflexExtractionRecordV1(extracted.extractionRecords[0]);
+
+  const replayed = await distillReflexFrozenExtractionsV1(
+    extracted.extractionRecords,
+    { namespace: 'support' }
+  );
+  assert.deepEqual(replayed.bundles, extracted.bundles);
+
+  assert.throws(
+    () =>
+      validateReflexExtractionRecordV1({
+        ...extracted.extractionRecords[0],
+        clusterId:
+          'sha256-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+      }),
+    /cluster ID mismatch/
   );
 });

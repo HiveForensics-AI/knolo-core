@@ -1,4 +1,4 @@
-import { readdir, readFile, realpath } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import { CodeImageError } from './errors.js';
@@ -64,6 +64,13 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   for (const file of files) {
     const relative = toPosix(path.relative(resolved, file));
     assertPortablePath(relative);
+    const info = await stat(file);
+    if (info.size > MAX_FILE_BYTES) {
+      throw new CodeImageError(
+        'CODE_FILE_TOO_LARGE',
+        `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
+      );
+    }
     const bytes = await readFile(file);
     if (bytes.byteLength > MAX_FILE_BYTES) {
       throw new CodeImageError(
@@ -71,7 +78,15 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is larger than ${MAX_FILE_BYTES} bytes.`
       );
     }
-    const text = bytes.toString('utf8');
+    let text: string;
+    try {
+      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new CodeImageError(
+        'CODE_INVALID_UTF8',
+        `${relative} is not valid UTF-8.`
+      );
+    }
     const extracted =
       path.extname(file) === '.py'
         ? scanPython(relative, text)
@@ -176,10 +191,20 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     scriptKind(filePath)
   );
   const chunks: CodeChunk[] = [];
+  const handledClasses = new Set<ts.Node>();
   const visit = (node: ts.Node, insideClass: boolean) => {
     if (ts.isClassDeclaration(node)) {
       const name = nodeName(node.name, 'default');
       chunks.push(nodeChunk(source, filePath, node, 'class', name));
+      ts.forEachChild(node, (child) => visit(child, true));
+      return;
+    }
+    if (ts.isClassExpression(node)) {
+      if (!handledClasses.has(node)) {
+        chunks.push(
+          nodeChunk(source, filePath, node, 'class', classExpressionName(node))
+        );
+      }
       ts.forEachChild(node, (child) => visit(child, true));
       return;
     }
@@ -223,24 +248,86 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     } else if (ts.isVariableStatement(node) && hasExport(node)) {
       for (const declaration of node.declarationList.declarations) {
         const name = nodeName(declaration.name, 'default');
-        const kind = exportKind(declaration.initializer);
-        chunks.push(nodeChunk(source, filePath, node, kind, name));
+        const initializer = unwrapExpression(declaration.initializer);
+        if (initializer && ts.isClassExpression(initializer)) {
+          handledClasses.add(initializer);
+        }
+        chunks.push(
+          nodeChunk(source, filePath, node, exportKind(initializer), name)
+        );
       }
     } else if (ts.isExportAssignment(node)) {
       const name = node.isExportEquals ? 'exports' : 'default';
-      const kind = exportKind(node.expression);
-      chunks.push(nodeChunk(source, filePath, node, kind, name));
+      const expression = unwrapExpression(node.expression);
+      if (expression && ts.isClassExpression(expression)) {
+        handledClasses.add(expression);
+      }
+      chunks.push(
+        nodeChunk(source, filePath, node, exportKind(expression), name)
+      );
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
     }
-    ts.forEachChild(node, (child) => visit(child, insideClass));
+    ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
   return chunks;
 }
 
+function isExpressionWrapper(
+  node: ts.Node
+): node is
+  | ts.ParenthesizedExpression
+  | ts.AsExpression
+  | ts.SatisfiesExpression
+  | ts.TypeAssertion
+  | ts.NonNullExpression {
+  return (
+    ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isTypeAssertionExpression(node) ||
+    ts.isNonNullExpression(node)
+  );
+}
+
+function unwrapExpression(
+  value: ts.Expression | undefined
+): ts.Expression | undefined {
+  let current = value;
+  while (current && isExpressionWrapper(current)) current = current.expression;
+  return current;
+}
+
+function classExpressionName(node: ts.ClassExpression): string {
+  if (node.name) return nodeName(node.name, 'anon');
+  let current: ts.Node = node;
+  let parent: ts.Node | undefined = node.parent;
+  while (
+    parent &&
+    isExpressionWrapper(parent) &&
+    parent.expression === current
+  ) {
+    current = parent;
+    parent = parent.parent;
+  }
+  if (
+    parent &&
+    (ts.isVariableDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isPropertyAssignment(parent)) &&
+    parent.initializer === current
+  ) {
+    return nodeName(parent.name, 'anon');
+  }
+  return 'anon';
+}
+
 function exportKind(value: ts.Expression | undefined): CodeKind {
-  return value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))
+  const unwrapped = unwrapExpression(value);
+  if (!unwrapped) return 'export';
+  if (ts.isClassExpression(unwrapped)) return 'class';
+  return ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped)
     ? 'function'
     : 'export';
 }

@@ -92,10 +92,9 @@ export function inspectPackV4(buf: ArrayBuffer): { format: 4; version: number; f
 
 export function parsePackV4(buf: ArrayBuffer): Pack {
   const { sections, manifestDigest, packDigest: storedPackDigest } = readVerifiedContainer(buf);
-  const dec = getTextDecoder();
   const json = (name: string) => {
     try {
-      return JSON.parse(dec.decode(sections.get(name)!));
+      return JSON.parse(decodeStrictUtf8(sections.get(name)!));
     } catch {
       throw new Error(`Invalid v4 ${name} section JSON.`);
     }
@@ -111,7 +110,21 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
   const postings = new Uint32Array(postingsBytes.byteLength / 4);
   const pdv = new DataView(postingsBytes.buffer, postingsBytes.byteOffset, postingsBytes.byteLength);
   for (let i = 0; i < postings.length; i++) postings[i] = pdv.getUint32(i * 4, true);
-  if (chunks.some((x: unknown) => !isPlainObject(x) || typeof x.text !== 'string')) {
+  if (
+    chunks.some(
+      (x: unknown) =>
+        !isPlainObject(x) ||
+        typeof x.text !== 'string' ||
+        !isOptionalNullableString(x.heading) ||
+        !isOptionalNullableString(x.docId) ||
+        !isOptionalNullableString(x.namespace) ||
+        (x.len !== undefined &&
+          (typeof x.len !== 'number' ||
+            !Number.isSafeInteger(x.len) ||
+            x.len < 0 ||
+            Object.is(x.len, -0)))
+    )
+  ) {
     throw new Error('Invalid v4 chunk or lexicon schema.');
   }
   const parsedChunks = chunks as PackChunk[];
@@ -119,19 +132,27 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
   const headings = parsedChunks.map((x) => x.heading ?? null);
   const docIds = parsedChunks.map((x) => x.docId ?? null);
   const namespaces = parsedChunks.map((x) => x.namespace ?? null);
-  const blockTokenLens = parsedChunks.map((x) => Number(x.len ?? 0));
-  if (
-    blocks.length !== (meta.stats as { blocks?: unknown } | undefined)?.blocks ||
-    entries.some(
-      (x: unknown) =>
-        !Array.isArray(x) ||
-        x.length !== 2 ||
-        typeof x[0] !== 'string' ||
-        !Number.isSafeInteger(x[1]) ||
-        x[1] < 1
-    )
-  ) {
+  const blockTokenLens = parsedChunks.map((x) => x.len ?? 0);
+  if (blocks.length !== (meta.stats as { blocks?: unknown } | undefined)?.blocks) {
     throw new Error('Invalid v4 chunk or lexicon schema.');
+  }
+  const lexicon = new Map<string, number>();
+  const seenTermIds = new Set<number>();
+  for (const x of entries) {
+    if (
+      !Array.isArray(x) ||
+      x.length !== 2 ||
+      typeof x[0] !== 'string' ||
+      typeof x[1] !== 'number' ||
+      !Number.isSafeInteger(x[1]) ||
+      x[1] < 1 ||
+      lexicon.has(x[0]) ||
+      seenTermIds.has(x[1])
+    ) {
+      throw new Error('Invalid v4 chunk or lexicon schema.');
+    }
+    lexicon.set(x[0], x[1]);
+    seenTermIds.add(x[1]);
   }
   let semantic: Pack['semantic'];
   if (sections.has('semantic')) {
@@ -139,6 +160,8 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
     if (
       !isPlainObject(value) ||
       value.encoding !== 'int8_l2norm' ||
+      (value.modelId !== undefined && typeof value.modelId !== 'string') ||
+      (value.perVectorScale !== undefined && typeof value.perVectorScale !== 'boolean') ||
       !Array.isArray(value.vecs) ||
       !Number.isSafeInteger(value.dims) ||
       (value.dims as number) < 1 ||
@@ -153,10 +176,10 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
     }
     semantic = {
       version: 1,
-      modelId: String(value.modelId ?? ''),
+      modelId: value.modelId ?? '',
       dims: value.dims as number,
       encoding: 'int8_l2norm',
-      perVectorScale: Boolean(value.perVectorScale),
+      perVectorScale: value.perVectorScale ?? false,
       vecs: Int8Array.from(value.vecs as number[]),
       scales: Array.isArray(value.scales) ? Uint16Array.from(value.scales as number[]) : undefined,
     };
@@ -171,7 +194,7 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
   meta.packDigest = storedPackDigest;
   return {
     meta: meta as Pack['meta'],
-    lexicon: new Map(entries as Array<[string, number]>),
+    lexicon,
     postings,
     blocks,
     headings,
@@ -196,7 +219,6 @@ function readVerifiedContainer(buf: ArrayBuffer): {
   if (!isPackV4(buf)) throw new Error('Not a v4 pack.');
   if (buf.byteLength < FIXED_HEADER) throw new Error('Invalid v4 pack header.');
   const dv = new DataView(buf);
-  const dec = getTextDecoder();
   const version = dv.getUint16(8, true);
   const flags = dv.getUint16(10, true);
   if (version !== 4) throw new Error('Unsupported pack format version.');
@@ -228,8 +250,8 @@ function readVerifiedContainer(buf: ArrayBuffer): {
   let manifest: unknown;
   let directory: unknown;
   try {
-    manifest = JSON.parse(dec.decode(headerManifestBytes));
-    directory = JSON.parse(dec.decode(new Uint8Array(buf, dirStart, directoryLength)));
+    manifest = JSON.parse(decodeStrictUtf8(headerManifestBytes));
+    directory = JSON.parse(decodeStrictUtf8(new Uint8Array(buf, dirStart, directoryLength)));
   } catch {
     throw new Error('Invalid v4 pack manifest or section directory.');
   }
@@ -306,6 +328,21 @@ function readVerifiedContainer(buf: ArrayBuffer): {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isOptionalNullableString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string';
+}
+
+const STRICT_UTF8_DECODER =
+  typeof TextDecoder !== 'undefined'
+    ? new TextDecoder('utf-8', { fatal: true })
+    : undefined;
+
+function decodeStrictUtf8(bytes: Uint8Array): string {
+  return STRICT_UTF8_DECODER
+    ? STRICT_UTF8_DECODER.decode(bytes)
+    : getTextDecoder().decode(bytes);
 }
 
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
