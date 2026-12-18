@@ -1117,12 +1117,7 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   // A caller can pass a plan object directly, so check what the EQL parser
   // would have checked (as on main #1654), without skipping the version 2
   // and textQuery rules below.
-  if (
-    !numberIsSafeInteger(plan.limit) ||
-    Object.is(plan.limit, -0) ||
-    plan.limit < 1 ||
-    plan.limit > 1000
-  )
+  if (!numberIsSafeInteger(plan.limit) || plan.limit < 1 || plan.limit > 1000)
     throw new Error('V5 query plan limit must be between 1 and 1000.');
   if (
     (plan.kind !== null && typeof plan.kind !== 'string') ||

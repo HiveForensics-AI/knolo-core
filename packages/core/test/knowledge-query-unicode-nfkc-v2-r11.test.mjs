@@ -802,3 +802,69 @@ test('empty and non-empty entries and returned arrays whose Reflect.ownKeys thro
     Error
   );
 });
+
+test('entries and receipt.returned reject a Proxy whose ownKeys puts extra key before length', () => {
+  const result = queryKnowledgeImageV5(image, 'FROM chunk');
+  const validHistory = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    result,
+    1
+  );
+  const extraBeforeLength = (target) =>
+    new Proxy(target, {
+      ownKeys() {
+        return ['extra', 'length'];
+      },
+      getOwnPropertyDescriptor(obj, key) {
+        if (key === 'extra') {
+          return {
+            value: 1,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(obj, key);
+      },
+    });
+
+  assert.throws(
+    () =>
+      verifyKnowledgeQueryHistoryV5({
+        ...validHistory,
+        entries: extraBeforeLength([structuredClone(validHistory.entries[0])]),
+      }),
+    { message: 'Malformed V5 query history.' }
+  );
+
+  assert.throws(
+    () =>
+      verifyKnoloReceiptBundleV1(
+        {
+          version: 'knolo-receipt-bundle-v1',
+          type: 'openclaw-knolo-query-v1',
+          pack: {
+            byteSha256: image.byteSha256,
+            stateRoot: image.stateRoot,
+          },
+          receipt: {
+            version: 1,
+            type: 'openclaw-knolo-query-v1',
+            receiptId: 'qr_test',
+            returned: extraBeforeLength([
+              {
+                objectId: result.hits[0].objectId,
+                kind: result.hits[0].kind,
+                score: result.hits[0].score,
+              },
+            ]),
+          },
+        },
+        { packBytes: image.bytes }
+      ),
+    {
+      message:
+        'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
+    }
+  );
+});
