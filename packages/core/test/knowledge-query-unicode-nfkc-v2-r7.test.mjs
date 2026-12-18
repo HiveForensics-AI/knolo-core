@@ -476,26 +476,34 @@ test('r7 G-B6: a receipt bundle verifies exactly when its query result does, at 
   throwsMalformed(() => snapshotRecordOnceV1(nest(1100), MALFORMED), 'guard');
 });
 
-test('r7 G-M3: falsy orderBy and joins are ignored by the query; since main #1230 the history rejects them', () => {
-  for (const key of ['orderBy', 'joins']) {
-    // An own key holding undefined is not canonical CBOR (a TypeError on main
-    // too), so it is not listed.
-    for (const value of [null, false, 0, '']) {
-      const result = queryKnowledgeImageV5(image, planOf({ [key]: value }));
-      assert.throws(
-        () => historyOf(result),
-        key === 'orderBy'
-          ? /Malformed V5 query history ordering\./
-          : /Malformed V5 query history joins\./,
-        key + ' ' + String(value)
-      );
-    }
-    // NaN is not canonical CBOR: both reject it, at encoding.
-    assert.throws(() => queryKnowledgeImageV5(image, planOf({ [key]: NaN })));
+test('r7 G-M3: falsy joins is ignored by the query while falsy orderBy is rejected (since main #1654); history rejects both', () => {
+  const baseResult = queryKnowledgeImageV5(image, planOf());
+  for (const value of [null, false, 0, '']) {
+    assert.throws(
+      () => queryKnowledgeImageV5(image, planOf({ orderBy: value })),
+      /Malformed V5 query plan ordering\./,
+      'orderBy ' + String(value)
+    );
+    assert.throws(
+      () =>
+        historyOf({
+          ...baseResult,
+          plan: { ...baseResult.plan, orderBy: value },
+        }),
+      /Malformed V5 query history ordering\./,
+      'orderBy ' + String(value)
+    );
+    const result = queryKnowledgeImageV5(image, planOf({ joins: value }));
+    assert.throws(
+      () => historyOf(result),
+      /Malformed V5 query history joins\./,
+      'joins ' + String(value)
+    );
   }
-  const result = queryKnowledgeImageV5(image, planOf());
-  const nanPlan = { ...result.plan, orderBy: NaN };
-  assert.throws(() => historyOf({ ...result, plan: nanPlan }));
+  assert.throws(() => queryKnowledgeImageV5(image, planOf({ orderBy: NaN })));
+  assert.throws(() => queryKnowledgeImageV5(image, planOf({ joins: NaN })));
+  const nanPlan = { ...baseResult.plan, orderBy: NaN };
+  assert.throws(() => historyOf({ ...baseResult, plan: nanPlan }));
 });
 
 test('r7 C-m1: the prototype of each object is read once', () => {

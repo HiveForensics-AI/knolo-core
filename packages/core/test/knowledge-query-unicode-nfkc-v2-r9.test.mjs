@@ -489,7 +489,14 @@ test('r9 sweep: the query checks the shape of every plan field it reads', () => 
   for (const [key, value] of cases)
     assert.throws(
       () => queryKnowledgeImageV5(image, { ...barePlan(), [key]: value }),
-      { message: 'Malformed V5 query plan.' },
+      {
+        message:
+          key === 'orderBy'
+            ? 'Malformed V5 query plan ordering.'
+            : key === 'limit'
+              ? 'V5 query plan limit must be between 1 and 1000.'
+              : 'Malformed V5 query plan.',
+      },
       key + ' ' + JSON.stringify(value)
     );
   // Falsy joins (0, false) mean no join, as on main.

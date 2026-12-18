@@ -211,33 +211,38 @@ test('r12 B2: a hit field whose value is undefined is omitted, "__proto__" inclu
   });
 });
 
-test('r12 B3: falsy orderBy and joins are ignored by the query; since main #1230 the history rejects them in memory', () => {
+test('r12 B3: falsy joins is ignored by the query while falsy orderBy is rejected (since main #1654); history rejects both in memory', () => {
   const base = queryKnowledgeImageV5(image, 'FROM chunk').plan;
+  const baseResult = queryKnowledgeImageV5(image, base);
   for (const falsy of [null, false, 0, '']) {
-    for (const field of ['orderBy', 'joins']) {
-      const result = queryKnowledgeImageV5(image, { ...base, [field]: falsy });
-      assert.equal(Object.hasOwn(result.plan, field), true, field);
-      assert.equal(
-        result.plan[field],
-        falsy,
-        field + ' ' + JSON.stringify(falsy)
-      );
-      assert.throws(
-        () =>
-          appendKnowledgeQueryHistoryV5(
-            createKnowledgeQueryHistoryV5(),
-            result,
-            1
-          ),
-        {
-          message:
-            field === 'orderBy'
-              ? 'Malformed V5 query history ordering.'
-              : 'Malformed V5 query history joins.',
-        },
-        field + ' ' + JSON.stringify(falsy)
-      );
-    }
+    assert.throws(
+      () => queryKnowledgeImageV5(image, { ...base, orderBy: falsy }),
+      { message: 'Malformed V5 query plan ordering.' },
+      'orderBy ' + JSON.stringify(falsy)
+    );
+    assert.throws(
+      () =>
+        appendKnowledgeQueryHistoryV5(
+          createKnowledgeQueryHistoryV5(),
+          { ...baseResult, plan: { ...baseResult.plan, orderBy: falsy } },
+          1
+        ),
+      { message: 'Malformed V5 query history ordering.' },
+      'orderBy ' + JSON.stringify(falsy)
+    );
+    const result = queryKnowledgeImageV5(image, { ...base, joins: falsy });
+    assert.equal(Object.hasOwn(result.plan, 'joins'), true, 'joins');
+    assert.equal(result.plan.joins, falsy, 'joins ' + JSON.stringify(falsy));
+    assert.throws(
+      () =>
+        appendKnowledgeQueryHistoryV5(
+          createKnowledgeQueryHistoryV5(),
+          result,
+          1
+        ),
+      { message: 'Malformed V5 query history joins.' },
+      'joins ' + JSON.stringify(falsy)
+    );
   }
   // An empty join list is a list, not a falsy value: it round-trips.
   const result = queryKnowledgeImageV5(image, { ...base, joins: [] });
@@ -532,4 +537,132 @@ test('r14 m1: deserialized falsy orderBy and joins, and CBOR floats, get the mes
       message: 'Malformed V5 query history filter.',
     });
   }
+});
+
+test('entries and receipt.returned reject extra string, symbol, accessor and non-enumerable keys on empty and non-empty arrays without calling getters', () => {
+  const result = queryKnowledgeImageV5(image, 'FROM chunk');
+  const validHistory = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    result,
+    1
+  );
+  const sampleEntry = validHistory.entries[0];
+  const sampleReturned = {
+    objectId: result.hits[0].objectId,
+    kind: result.hits[0].kind,
+    score: result.hits[0].score,
+  };
+  const sym = Symbol('extra');
+  let getterCalls = 0;
+
+  const variants = [
+    {
+      name: 'extra string key',
+      mutate: (arr) => {
+        arr.extra = 1;
+      },
+    },
+    {
+      name: 'symbol key',
+      mutate: (arr) => {
+        arr[sym] = 1;
+      },
+    },
+    {
+      name: 'accessor property',
+      mutate: (arr) => {
+        Object.defineProperty(arr, 'trap', {
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            return 1;
+          },
+        });
+      },
+    },
+    {
+      name: 'non-enumerable property',
+      mutate: (arr) => {
+        Object.defineProperty(arr, 'hidden', {
+          enumerable: false,
+          value: 1,
+        });
+      },
+    },
+  ];
+
+  for (const empty of [true, false]) {
+    for (const variant of variants) {
+      const entries = empty ? [] : [structuredClone(sampleEntry)];
+      variant.mutate(entries);
+      assert.throws(
+        () =>
+          verifyKnowledgeQueryHistoryV5({
+            ...validHistory,
+            entries,
+          }),
+        { message: 'Malformed V5 query history.' },
+        `entries empty=${empty} ${variant.name}`
+      );
+
+      const returned = empty ? [] : [structuredClone(sampleReturned)];
+      variant.mutate(returned);
+      const bundle = {
+        version: 'knolo-receipt-bundle-v1',
+        type: 'openclaw-knolo-query-v1',
+        pack: {
+          byteSha256: image.byteSha256,
+          stateRoot: image.stateRoot,
+        },
+        receipt: {
+          version: 1,
+          type: 'openclaw-knolo-query-v1',
+          receiptId: 'qr_test',
+          returned,
+        },
+      };
+      assert.throws(
+        () => verifyKnoloReceiptBundleV1(bundle, { packBytes: image.bytes }),
+        { message: 'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.' },
+        `returned empty=${empty} ${variant.name}`
+      );
+    }
+  }
+  assert.equal(getterCalls, 0);
+});
+
+test('root receipt bundle version and type descriptors are read at most once even on error', () => {
+  let versionDescriptorReads = 0;
+  let typeDescriptorReads = 0;
+  const target = {
+    version: 'knolo-receipt-bundle-v1',
+    type: 'openclaw-knolo-query-v1',
+    redacted: Object.create({ caller: 'inherited' }),
+  };
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(obj, key) {
+      if (key === 'version') {
+        versionDescriptorReads += 1;
+        return {
+          value:
+            versionDescriptorReads === 1
+              ? 'knolo-receipt-bundle-v1'
+              : 'tampered',
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        };
+      }
+      if (key === 'type') {
+        typeDescriptorReads += 1;
+      }
+      return Reflect.getOwnPropertyDescriptor(obj, key);
+    },
+  });
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(proxy, { packBytes: image.bytes }),
+    { message: 'Receipt bundle redaction must name the caller.' }
+  );
+  assert.equal(versionDescriptorReads, 1);
+  assert.equal(typeDescriptorReads, 1);
 });

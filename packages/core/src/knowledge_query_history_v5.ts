@@ -22,7 +22,6 @@ import {
 // threat model there); this is a convention, not a defence.
 const arrayIsArray = Array.isArray;
 const reflectOwnKeys = Reflect.ownKeys;
-const reflectGetOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
 const numberIsSafeInteger = Number.isSafeInteger;
 const hasOwnPropertyV1 = Function.prototype.call.bind(
   Object.prototype.hasOwnProperty
