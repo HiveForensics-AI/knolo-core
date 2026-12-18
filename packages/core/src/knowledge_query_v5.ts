@@ -968,6 +968,18 @@ function snapshotValueV1(
   return copy;
 }
 
+function isBundleTopLevelKeyV1(key: string): boolean {
+  return (
+    key === 'version' ||
+    key === 'type' ||
+    key === 'pack' ||
+    key === 'principal' ||
+    key === 'policy' ||
+    key === 'redacted' ||
+    key === 'receipt'
+  );
+}
+
 function snapshotRecordV1(
   value: object,
   malformed: string,
@@ -986,6 +998,9 @@ function snapshotRecordV1(
   for (let index = 0; index < count; index++) {
     const key = keys[index];
     if (typeof key === 'symbol') throw snapshotErrorV1(malformed);
+    if (ctx.role === 'bundle' && !isBundleTopLevelKeyV1(key)) {
+      throw snapshotErrorV1(`Receipt bundle has unknown field ${key}.`);
+    }
     // A plan inside a result or a history entry is snapshotted like any other
     // value, with the plan error message, chosen before its descriptor is
     // checked so an accessor or a non-enumerable "plan" gets it too.
@@ -1079,6 +1094,12 @@ function snapshotArrayV1(
   const length: unknown = lengthDescriptor.value;
   if (typeof length !== 'number' || !numberIsSafeInteger(length) || length < 0)
     throw snapshotErrorV1(malformed);
+  // Reject oversized dense arrays in O(1) before Reflect.ownKeys allocates an
+  // index-string array proportional to length.
+  const keepHoles = ctx.role === 'entries' || ctx.role === 'bundleReturned';
+  if (!keepHoles && length > SNAPSHOT_MAX_PRIMITIVES_V1 - state.primitives) {
+    throw snapshotErrorV1(malformed);
+  }
   let keys: readonly PropertyKey[];
   let keysThrew = false;
   try {
@@ -1108,13 +1129,6 @@ function snapshotArrayV1(
   // keep their holes in the copy (an index that is not an own enumerable data
   // property stays absent), and the verifier reports them where main does,
   // after the checks that come first on main. Every other array stays dense.
-  const keepHoles = ctx.role === 'entries' || ctx.role === 'bundleReturned';
-  if (
-    !keepHoles &&
-    length > SNAPSHOT_MAX_PRIMITIVES_V1 - state.primitives
-  ) {
-    throw snapshotErrorV1(malformed);
-  }
   // Any non-index own key (string, symbol, accessor or non-enumerable) on an
   // array appears after "length" in Reflect.ownKeys and is rejected here,
   // including for empty entries/returned arrays.
@@ -1159,6 +1173,7 @@ function snapshotArrayV1(
   const perEntryBudget = ctx.role === 'entries';
   const savedVisits = state.visits;
   const savedPrimitives = state.primitives;
+  let sparseEntryVisits = 0;
   for (let at = 0; at < positions; at++) {
     if (perEntryBudget) {
       state.visits = 0;
@@ -1168,9 +1183,15 @@ function snapshotArrayV1(
     let descriptor: PropertyDescriptor | undefined;
     if (holes) {
       // Bounded by the visit budget, unlike a walk over a huge length.
-      state.visits += 1;
-      if (state.visits > SNAPSHOT_MAX_VISITS_V1)
-        throw snapshotErrorV1(malformed);
+      if (perEntryBudget) {
+        sparseEntryVisits += 1;
+        if (sparseEntryVisits > SNAPSHOT_MAX_VISITS_V1)
+          throw snapshotErrorV1(malformed);
+      } else {
+        state.visits += 1;
+        if (state.visits > SNAPSHOT_MAX_VISITS_V1)
+          throw snapshotErrorV1(malformed);
+      }
       try {
         descriptor = reflectGetOwnPropertyDescriptor(value, key);
       } catch {
@@ -1703,9 +1724,14 @@ function relevanceScoreFromFolded(
 ): RelevanceScore {
   const lineBreak = /\r?\n/u.exec(folded);
   const firstLine = lineBreak ? folded.slice(0, lineBreak.index) : folded;
-  const bodyText = lineBreak
+  const rawBodyText = lineBreak
     ? folded.slice(lineBreak.index + lineBreak[0].length)
     : '';
+  // Preserve legacy-v1 parity with lines.slice(1).join('\n') on CRLF documents.
+  const bodyText =
+    !textQuery.v2 && rawBodyText.includes('\r\n')
+      ? rawBodyText.replace(/\r\n/gu, '\n')
+      : rawBodyText;
   const title = `${textQuery.fold(pathSegment(object))}\n${firstLine}`;
   return {
     matched,
@@ -1761,6 +1787,7 @@ function pathSegment(object: KnowledgeObjectV1): string {
 type PreparedTextQuery = {
   mode: KnowledgeTextQueryModeV1;
   terms: KnowledgeTextQueryTermV1[];
+  v2: boolean;
   fold(text: string): string;
   foldObject(object: KnowledgeObjectV1): string;
   // Prepares folded text once for all terms (White_Space collapse for v2).
@@ -1789,6 +1816,7 @@ function prepareTextQuery(textQuery: KnowledgeTextQueryV5): PreparedTextQuery {
   return {
     mode: textQuery.mode,
     terms,
+    v2,
     fold,
     foldObject(object) {
       return fold(decodeText(object));

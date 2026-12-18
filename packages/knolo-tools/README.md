@@ -50,9 +50,10 @@ with an older core, `KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2` is `false` and
 matcher keeps working. In `unicode-nfkc-v2` mode the query is folded with the
 frozen Unicode 17.0 fold that @knolo/core exports, never the host's
 `normalize('NFKC')` or `toLowerCase()`, and `verifyReceipt` checks the query
-text the same way. The public `KnoloTextMatcher` type is declared here, so the
-type declarations compile against an older @knolo/core with `skipLibCheck`
-off. Version skew: older @knolo/core releases without matcher support reject the `version: 2` plans that
+text the same way. The public `KnoloTextMatcher`, `KnoloTextQueryV2`, `KnoloQueryPlanV2`,
+and `KnoloQueryResultV2` types are declared here from `KnowledgeQueryPlanV1`
+and `KnowledgeQueryResultV1`, so the generated type declarations compile
+against an older @knolo/core with `skipLibCheck` off. Version skew: older @knolo/core releases without matcher support reject the `version: 2` plans that
 `unicode-nfkc-v2` uses (see the [@knolo/core README](../core/README.md)).
 
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not

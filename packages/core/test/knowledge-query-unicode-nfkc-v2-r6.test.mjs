@@ -364,6 +364,7 @@ test("r6 B3: a Proxy on receipt.queryResult.plan that shows 'cafe' to descriptor
     () => verifyKnoloReceiptBundleV1(forged, receiptImage.bytes),
     /query text does not match its plan|mismatch|plain object/
   );
+  assert.equal(gets, 0);
 });
 
 test('r6 M2: getters on receipt and receipt.authorization are rejected, not called', () => {

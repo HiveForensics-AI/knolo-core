@@ -151,17 +151,6 @@ export function verifyKnoloReceiptBundleV1(
   // message; a malformed value that is not an accessor (a null query result
   // or plan, an EQL string as plan, for example) is reported later by the
   // replay, with the replay's message, for both receipt versions.
-  // Reject unknown top-level keys before the snapshot copies anything, so a
-  // huge unknown field costs one key scan instead of a deep copy.
-  if (bundle !== null && typeof bundle === 'object' && !Array.isArray(bundle)) {
-    for (const key of Reflect.ownKeys(bundle)) {
-      if (typeof key !== 'string' || !BUNDLE_TOP_LEVEL_KEYS.includes(key)) {
-        throw new Error(
-          'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
-        );
-      }
-    }
-  }
   const parsed = parseBundle(
     snapshotRecordOnceV1(
       bundle,
@@ -383,16 +372,6 @@ function verifyEvidence(
     toolReplayed: false,
   };
 }
-
-const BUNDLE_TOP_LEVEL_KEYS: readonly string[] = [
-  'version',
-  'type',
-  'pack',
-  'principal',
-  'policy',
-  'redacted',
-  'receipt',
-];
 
 function parseBundle(value: unknown): ParsedBundle {
   const bundle = record(value, 'Receipt bundle');

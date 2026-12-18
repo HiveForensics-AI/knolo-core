@@ -15,6 +15,7 @@ import {
   createKnowledgeQueryHistoryV5,
   deserializeKnowledgeQueryHistoryV1,
   digestDomain,
+  evaluateKnowledgeQueryPolicyV5,
   mountKnowledgeImageV5,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
@@ -879,13 +880,56 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
         },
         image.bytes
       ),
-    /Receipt bundle must be a plain object/
+    /Receipt bundle has unknown field extraHuge\./
   );
   assert.ok(performance.now() - startedPrim < 500);
 
-  // Oversize receipt.query (> 64 KiB) is rejected before Unicode folding.
-  const hugeQuery = 'cafe ' + '\uFDFA'.repeat(30_000);
-  const startedQuery = performance.now();
+  // Hostile Proxy on bundle whose ownKeys trap throws must never leak its raw error.
+  const hostileBundle = new Proxy(
+    {},
+    {
+      ownKeys() {
+        throw new Error('HOSTILE_OWN_KEYS_ERROR');
+      },
+    }
+  );
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(hostileBundle, image.bytes),
+    (err) => {
+      assert.ok(err instanceof Error);
+      assert.ok(!err.message.includes('HOSTILE_OWN_KEYS_ERROR'));
+      assert.match(
+        err.message,
+        /Receipt bundle must be a plain object|Unsupported receipt bundle\./
+      );
+      return true;
+    }
+  );
+
+  // M2: Oversize dense primitive array (6_000_000 elements) in a KNOWN field is
+  // rejected in O(1) before Reflect.ownKeys allocates millions of index strings.
+  const startedKnownHuge = performance.now();
+  assert.throws(
+    () =>
+      queryKnowledgeImageV5(image, {
+        version: 2,
+        source: 'knowledge-image-v5',
+        kind: 'chunk',
+        filters: hugePrimitives,
+        search: null,
+        limit: 10,
+        textQuery: {
+          mode: 'all',
+          rank: 'relevance',
+          matcher: 'unicode-nfkc-v2',
+          terms: [{ text: 'cafe', phrase: false }],
+        },
+      }),
+    /Malformed V5 query plan\./
+  );
+  assert.ok(performance.now() - startedKnownHuge < 500);
+
+  const startedPolicyHuge = performance.now();
   assert.throws(
     () =>
       verifyKnoloReceiptBundleV1(
@@ -897,7 +941,7 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
             stateRoot: image.stateRoot,
           },
           principal: 'agent',
-          policy,
+          policy: { version: 1, default: 'allow', rules: hugePrimitives },
           redacted: { caller: true },
           receipt: {
             version: 'openclaw-knolo-query-v2',
@@ -906,7 +950,7 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
             imageId: 'img-1',
             byteSha256: createHash('sha256').update(image.bytes).digest('hex'),
             stateRoot: image.stateRoot,
-            query: hugeQuery,
+            query: 'cafe',
             queryResult: res,
             authorization: {
               version: 1,
@@ -925,9 +969,118 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
         },
         image.bytes
       ),
-    /Receipt bundle/
+    /Receipt bundle must be a plain object/
+  );
+  assert.ok(performance.now() - startedPolicyHuge < 500);
+
+  // M3: Oversize receipt.query (> 64 KiB) is rejected before Unicode folding on
+  // an otherwise completely valid bundle (policy + authorization + image match).
+  const policyImage = createKnowledgeImageV5({
+    actor: 'test',
+    policy,
+    objects: [{ kind: 'chunk', bytes: Buffer.from('café\n') }],
+  });
+  const policyByteSha = createHash('sha256')
+    .update(policyImage.bytes)
+    .digest('hex');
+  const policyRes = queryKnowledgeImageV5(policyImage, {
+    version: 2,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 10,
+    textQuery: {
+      mode: 'all',
+      rank: 'relevance',
+      matcher: 'unicode-nfkc-v2',
+      terms: [{ text: 'cafe', phrase: false }],
+    },
+  });
+  const policyAuth = evaluateKnowledgeQueryPolicyV5(
+    policyImage,
+    policyRes,
+    policy,
+    'agent',
+    'query'
+  );
+  const makeValidRedactedBundle = (queryText) => ({
+    version: 'knolo-receipt-bundle-v1',
+    type: 'openclaw-knolo-query-v2',
+    pack: {
+      byteSha256: policyByteSha,
+      stateRoot: policyImage.stateRoot,
+    },
+    principal: 'agent',
+    policy,
+    redacted: { caller: true },
+    receipt: {
+      version: 'openclaw-knolo-query-v2',
+      receiptId: 'qr_0123456789abcdef01234567',
+      createdAt: '2026-12-18T00:00:00Z',
+      imageId: 'img-1',
+      byteSha256: policyByteSha,
+      stateRoot: policyImage.stateRoot,
+      query: queryText,
+      queryResult: policyRes,
+      authorization: policyAuth,
+      returned: [],
+    },
+  });
+  assert.doesNotThrow(() =>
+    verifyKnoloReceiptBundleV1(
+      makeValidRedactedBundle('café'),
+      policyImage.bytes
+    )
+  );
+  const hugeQuery = 'cafe ' + '\uFDFA'.repeat(30_000);
+  const startedQuery = performance.now();
+  assert.throws(
+    () =>
+      verifyKnoloReceiptBundleV1(
+        makeValidRedactedBundle(hugeQuery),
+        policyImage.bytes
+      ),
+    /Receipt bundle query text exceeds maximum byte length\./
   );
   assert.ok(performance.now() - startedQuery < 500);
+});
+
+test('legacy-v1 body relevance scoring normalizes CRLF to LF for parity with main', () => {
+  const crlfImage = createKnowledgeImageV5({
+    actor: 'test',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('header\r\nalpha\r\nbeta\r\n'),
+        meta: { path: 'a.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('header\r\nalpha\r\nbeta\r\nalpha\r\nbeta\r\n'),
+        meta: { path: 'b.md' },
+      },
+    ],
+  });
+  const res = queryKnowledgeImageV5(crlfImage, {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 10,
+    textQuery: {
+      mode: 'all',
+      rank: 'relevance',
+      terms: [{ text: 'alpha\nbeta', phrase: true }],
+    },
+  });
+  // With CRLF normalized to LF in bodyText, b.md has 2 body occurrences vs 1 for a.md.
+  assert.equal(res.hits.length, 2);
+  const hitPaths = res.hits.map(
+    (h) => crlfImage.objects.find((o) => o.id === h.objectId)?.meta?.path
+  );
+  assert.deepEqual(hitPaths, ['b.md', 'a.md']);
 });
 
 test('foldUnicodeNfkcCasefoldV2 and collapseUnicode17WhiteSpace stay bounded under a 256 MiB heap on multi-MB BMP, supplementary, Hangul, ignorable, and whitespace runs', () => {

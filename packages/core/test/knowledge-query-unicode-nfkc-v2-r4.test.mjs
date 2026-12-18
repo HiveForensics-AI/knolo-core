@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import {
   appendKnowledgeQueryHistoryV5,
@@ -242,8 +239,6 @@ test('r4 m1: version 2 without a textQuery names the missing textQuery', () => {
 
 // ---- receipt query-text check -------------------------------------------
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-void here;
 const policy = {
   version: 1,
   default: 'deny',

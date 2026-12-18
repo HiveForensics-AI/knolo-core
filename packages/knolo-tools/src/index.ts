@@ -21,8 +21,8 @@ import {
   type KnowledgeAuthorizationResultV1,
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
-  type KnowledgeQueryPlanV5,
-  type KnowledgeQueryResultV5,
+  type KnowledgeQueryPlanV1,
+  type KnowledgeQueryResultV1,
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
 } from '@knolo/core';
@@ -41,6 +41,32 @@ export const KNOLO_TEXT_MATCHER_CORE_REQUIREMENT =
  * false) against an @knolo/core that predates the matcher.
  */
 export type KnoloTextMatcher = 'legacy-v1' | 'unicode-nfkc-v2';
+
+/**
+ * Local V2 textQuery/plan/result types derived from KnowledgeQueryPlanV1 and
+ * KnowledgeQueryResultV1 so generated declarations compile with
+ * skipLibCheck: false against older @knolo/core releases that predate V5/V2
+ * type exports.
+ */
+export type KnoloTextQueryV2 = {
+  mode: KnowledgeTextQueryModeV1;
+  terms: KnowledgeTextQueryTermV1[];
+  rank: 'id' | 'relevance';
+  matcher: 'unicode-nfkc-v2';
+};
+
+export type KnoloQueryPlanV2 = Omit<
+  KnowledgeQueryPlanV1,
+  'version' | 'search' | 'textQuery'
+> & {
+  version: 2;
+  search: null;
+  textQuery: KnoloTextQueryV2;
+};
+
+export type KnoloQueryResultV2 = Omit<KnowledgeQueryResultV1, 'plan'> & {
+  plan: KnoloQueryPlanV2;
+};
 const CORE_TEXT_QUERY_MATCHERS: readonly unknown[] = (() => {
   const value: unknown = (knoloCore as unknown as Record<string, unknown>)
     .KNOWLEDGE_TEXT_QUERY_MATCHERS_V1;
@@ -312,7 +338,7 @@ export type KnoloQueryReceiptV1 = {
   match?: KnoloSearchMatch;
   hitCount?: number;
   durationMs?: number;
-  queryResult: KnowledgeQueryResultV5;
+  queryResult: KnowledgeQueryResultV1;
   authorization: KnowledgeAuthorizationResultV1;
   returned: Array<{ objectId: string; start: number; end: number }>;
 };
@@ -330,7 +356,7 @@ export type KnoloQueryReceiptV2 = {
   match?: KnoloSearchMatch;
   hitCount?: number;
   durationMs?: number;
-  queryResult: KnowledgeQueryResultV5;
+  queryResult: KnoloQueryResultV2;
   authorization: KnowledgeAuthorizationResultV1;
   returned: Array<{ objectId: string; start: number; end: number }>;
 };
@@ -1242,7 +1268,8 @@ export class KnoloOpenClawService {
     const receiptId = `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
     const body = {
       version:
-        input.queryResult.plan.textQuery?.matcher === 'unicode-nfkc-v2'
+        input.queryResult.plan.version === 2 &&
+        input.queryResult.plan.textQuery.matcher === 'unicode-nfkc-v2'
           ? OPENCLAW_KNOLO_RECEIPT_VERSION_V2
           : OPENCLAW_KNOLO_RECEIPT_VERSION,
       receiptId,
@@ -1815,7 +1842,7 @@ function textQueryPlan(
   matcher: KnoloTextMatcher,
   mode?: KnowledgeTextQueryModeV1,
   source?: string
-): KnowledgeQueryPlanV5 {
+): KnowledgeQueryPlanV1 | KnoloQueryPlanV2 {
   const parsed = parseKnoloSearch(query, matcher, source);
   if (matcher === 'unicode-nfkc-v2') {
     // unicode-nfkc-v2 plans use plan version 2, which older cores without matcher support reject.
@@ -1852,7 +1879,7 @@ function textQueryPlan(
 }
 
 function searchMatch(
-  plan: KnowledgeQueryPlanV5,
+  plan: KnowledgeQueryPlanV1 | KnoloQueryPlanV2,
   hitCount: number
 ): KnoloSearchMatch {
   const terms = plan.textQuery?.terms.length ?? 0;

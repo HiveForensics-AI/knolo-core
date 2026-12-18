@@ -341,15 +341,14 @@ test('the v1 receipt schema is unchanged and the v2 schema is strict', () => {
   assert.equal(validates('openclaw-knolo-query-v1.schema.json', v1), true);
   // Full (unredacted) v1 bundle carrying matcher: 'legacy-v1' is rejected by
   // both the bundle schema and the runtime verifier.
-  const v1BundleWithMatcher = bundle({ version: V1, matcher: null });
-  v1BundleWithMatcher.receipt.queryResult.plan.textQuery.matcher = 'legacy-v1';
+  const v1BundleWithMatcher = bundle({ version: V1, matcher: 'legacy-v1' });
   assert.equal(
     validates('knolo-receipt-bundle-v1.schema.json', v1BundleWithMatcher),
     false
   );
   assert.throws(
     () => verifyKnoloReceiptBundleV1(v1BundleWithMatcher, image.bytes),
-    /version does not match the text query matcher|Malformed V5 query plan|record digest mismatch/
+    /Query receipt version does not match the text query matcher\./
   );
   // v2 schema rejects terms containing only Unicode White_Space (U+0085) or
   // default-ignorable U+00AD, matching runtime rejection.

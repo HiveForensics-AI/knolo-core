@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -189,5 +192,86 @@ test('r4 M3: the service rejects a recorded query that does not name the plan te
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('M4: @knolo/tools declarations compile with skipLibCheck: false against a legacy @knolo/core stub', async () => {
+  const require = createRequire(import.meta.url);
+  const tscBin = require.resolve('typescript/bin/tsc');
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-skiplib-'));
+  try {
+    const toolsDist = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../dist/index.d.ts'
+    );
+    const legacyCoreDir = path.join(dir, 'node_modules', '@knolo', 'core');
+    await mkdir(legacyCoreDir, { recursive: true });
+    await writeFile(
+      path.join(legacyCoreDir, 'package.json'),
+      JSON.stringify({
+        name: '@knolo/core',
+        version: '6.2.3',
+        types: 'index.d.ts',
+      })
+    );
+    // Minimal pre-PR @knolo/core declaration surface: NO KnowledgeQueryPlanV5,
+    // NO KnowledgeQueryResultV5, NO KnowledgeTextQueryMatcherV1.
+    await writeFile(
+      path.join(legacyCoreDir, 'index.d.ts'),
+      [
+        "export type KnowledgeTextQueryModeV1 = 'all' | 'any' | 'partial';",
+        'export type KnowledgeTextQueryTermV1 = { text: string; phrase: boolean };',
+        'export type KnowledgeQueryPlanV1 = {',
+        '  version: 1;',
+        "  source: 'knowledge-image-v5';",
+        '  kind: string | null;',
+        '  filters: unknown[];',
+        '  search: string | null;',
+        '  limit: number;',
+        '  textQuery?: { mode: KnowledgeTextQueryModeV1; terms: KnowledgeTextQueryTermV1[]; rank: "id" | "relevance" };',
+        '};',
+        'export type KnowledgeQueryResultV1 = {',
+        '  version: 1;',
+        '  stateRoot: string;',
+        '  plan: KnowledgeQueryPlanV1;',
+        '  planRoot: string;',
+        '  hits: unknown[];',
+        '  resultRoot: string;',
+        '};',
+        'export type KnowledgeAuthorizationResultV1 = { version: 1 };',
+        'export type KnowledgeImageV5 = { stateRoot: string };',
+        'export type KnowledgePolicyV1 = { version: 1 };',
+      ].join('\n')
+    );
+    await writeFile(
+      path.join(dir, 'consumer.ts'),
+      [
+        `import type { KnoloQueryReceipt, KnoloQueryReceiptV1, KnoloQueryReceiptV2, KnoloTextMatcher } from ${JSON.stringify(toolsDist)};`,
+        'export type Check = [KnoloQueryReceipt, KnoloQueryReceiptV1, KnoloQueryReceiptV2, KnoloTextMatcher];',
+      ].join('\n')
+    );
+    await writeFile(
+      path.join(dir, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          strict: true,
+          noEmit: true,
+          skipLibCheck: false,
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          target: 'ES2022',
+        },
+        files: ['consumer.ts'],
+      })
+    );
+    execFileSync(
+      process.execPath,
+      [tscBin, '-p', path.join(dir, 'tsconfig.json')],
+      {
+        stdio: 'pipe',
+      }
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });
