@@ -493,3 +493,181 @@ test('V5 production sync applies a verified remote-ahead image only after host a
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('V5 host deployment rejects malformed explicit peerId and discovered peers', async () => {
+  const value = fixture();
+  const adapter = new InMemoryKnowledgeSyncHostAdapterV5([
+    { peerId: 'remote', handler: () => responseFor(value) },
+  ]);
+
+  for (const badPeerId of ['', '   ', 42]) {
+    await assert.rejects(
+      () =>
+        executeKnowledgeSyncHostDeploymentV5({
+          request: value.request,
+          discovery: adapter,
+          transport: adapter,
+          verification: verification(new KnowledgeSyncReplayCacheV1()),
+          now: 150,
+          peerId: badPeerId,
+        }),
+      /peerId must be a non-empty string/
+    );
+  }
+
+  const sparse = [];
+  sparse[1] = { peerId: 'remote' };
+  const inheritedPeer = Object.create({ peerId: 'remote' });
+  const malformedDiscoveries = [
+    sparse,
+    [{ peerId: '   ' }],
+    [{ peerId: 123 }],
+    [inheritedPeer],
+    [['remote']],
+  ];
+
+  for (const peers of malformedDiscoveries) {
+    await assert.rejects(
+      () =>
+        executeKnowledgeSyncHostDeploymentV5({
+          request: value.request,
+          discovery: { discover: () => peers },
+          transport: adapter,
+          verification: verification(new KnowledgeSyncReplayCacheV1()),
+          now: 150,
+        }),
+      /malformed peers/
+    );
+  }
+});
+
+test('V5 host deployment rejects malformed, inherited, negative-zero, and extra-field checkpoints', async () => {
+  const value = fixture();
+  const adapter = new InMemoryKnowledgeSyncHostAdapterV5([
+    { peerId: 'remote', handler: () => responseFor(value) },
+  ]);
+
+  const inheritedCheckpoint = Object.create({
+    requestId: value.request.requestId,
+    offset: 16,
+  });
+  const inheritedTotalBytes = Object.assign(
+    Object.create({ totalBytes: value.remote.bytes.length }),
+    { requestId: value.request.requestId, offset: 16 }
+  );
+
+  const malformedCheckpoints = [
+    null,
+    false,
+    0,
+    '',
+    [],
+    inheritedCheckpoint,
+    inheritedTotalBytes,
+    { requestId: value.request.requestId, offset: -0 },
+    {
+      requestId: value.request.requestId,
+      offset: 0,
+      totalBytes: -0,
+    },
+  ];
+
+  for (const badCheckpoint of malformedCheckpoints) {
+    await assert.rejects(
+      () =>
+        executeKnowledgeSyncHostDeploymentV5({
+          request: value.request,
+          discovery: adapter,
+          transport: adapter,
+          verification: verification(new KnowledgeSyncReplayCacheV1()),
+          now: 150,
+          peerId: 'remote',
+          checkpointStore: {
+            load: () => badCheckpoint,
+            save: () => {},
+          },
+        }),
+      /Malformed V5 host transfer checkpoint/
+    );
+  }
+
+  let savedErrorCheckpoint;
+  let calls = 0;
+  const extraFieldAdapter = new InMemoryKnowledgeSyncHostAdapterV5([
+    {
+      peerId: 'remote',
+      handler: () => {
+        calls += 1;
+        if (calls === 1) {
+          throw new KnowledgeSyncTransferErrorV1('interrupted', {
+            requestId: value.request.requestId,
+            offset: 32,
+            totalBytes: value.remote.bytes.length,
+            extra: 'untrusted',
+          });
+        }
+        return responseFor(value);
+      },
+    },
+  ]);
+
+  await executeKnowledgeSyncHostDeploymentV5({
+    request: value.request,
+    discovery: extraFieldAdapter,
+    transport: extraFieldAdapter,
+    verification: verification(new KnowledgeSyncReplayCacheV1()),
+    now: 150,
+    peerId: 'remote',
+    maxAttempts: 2,
+    checkpointStore: {
+      load: () => undefined,
+      save: (_key, checkpoint) => {
+        if (!savedErrorCheckpoint) savedErrorCheckpoint = checkpoint;
+      },
+    },
+  });
+  assert.deepEqual(savedErrorCheckpoint, {
+    requestId: value.request.requestId,
+    offset: 32,
+    totalBytes: value.remote.bytes.length,
+  });
+  assert.equal('extra' in savedErrorCheckpoint, false);
+
+  const nullErrorCheckpointAdapter = new InMemoryKnowledgeSyncHostAdapterV5([
+    {
+      peerId: 'remote',
+      handler: () => {
+        throw new KnowledgeSyncTransferErrorV1('bad checkpoint', null);
+      },
+    },
+  ]);
+  await assert.rejects(
+    () =>
+      executeKnowledgeSyncHostDeploymentV5({
+        request: value.request,
+        discovery: nullErrorCheckpointAdapter,
+        transport: nullErrorCheckpointAdapter,
+        verification: verification(new KnowledgeSyncReplayCacheV1()),
+        now: 150,
+        peerId: 'remote',
+        maxAttempts: 2,
+      }),
+    /Malformed V5 host transfer checkpoint/
+  );
+});
+
+test('InMemoryKnowledgeSyncHostAdapterV5 rejects blank peer IDs and non-function handlers', () => {
+  const adapter = new InMemoryKnowledgeSyncHostAdapterV5();
+  for (const badPeerId of ['', '   ', 42, null]) {
+    assert.throws(
+      () => adapter.addPeer(badPeerId, () => ({})),
+      /invalid or already registered/
+    );
+  }
+  for (const badHandler of [null, undefined, {}, 'fn']) {
+    assert.throws(
+      () => adapter.addPeer('valid-peer', badHandler),
+      /handler must be a function/
+    );
+  }
+});

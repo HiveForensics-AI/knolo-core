@@ -165,11 +165,27 @@ export class KnowledgeSyncTransferErrorV1 extends Error {
 export async function executeKnowledgeSyncHostDeploymentV5(
   options: KnowledgeSyncHostDeploymentOptionsV1
 ): Promise<KnowledgeSyncHostDeploymentResultV1> {
-  const maxAttempts = options.maxAttempts ?? 3;
-  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1) {
+  if (!isPlainRecord(options)) {
+    throw new Error('V5 host deployment options must be an object.');
+  }
+  const rawMaxAttempts = hasOwn(options, 'maxAttempts')
+    ? options.maxAttempts
+    : undefined;
+  const maxAttempts = rawMaxAttempts === undefined ? 3 : rawMaxAttempts;
+  if (
+    typeof maxAttempts !== 'number' ||
+    !Number.isSafeInteger(maxAttempts) ||
+    maxAttempts < 1
+  ) {
     throw new Error(
       'V5 host deployment attempt limit must be a positive safe integer.'
     );
+  }
+  const requestedPeerId = hasOwn(options, 'peerId')
+    ? options.peerId
+    : undefined;
+  if (requestedPeerId !== undefined && !isNonEmptyString(requestedPeerId)) {
+    throw new Error('V5 host deployment peerId must be a non-empty string.');
   }
 
   await options.monitor?.({
@@ -186,7 +202,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
       sender: options.request.sender,
       summaryRoot: options.request.summary.summaryRoot,
     });
-    peer = selectPeer(peers, options.peerId);
+    peer = selectPeer(peers, requestedPeerId);
   } catch (error) {
     await options.monitor?.({
       kind: 'peer.discovery.failed',
@@ -206,7 +222,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
     requestId: options.request.requestId,
     peerId: peer.peerId,
   });
-  if (checkpoint) {
+  if (checkpoint !== undefined) {
     checkpoint = validateCheckpoint(checkpoint, options.request.requestId);
   }
   let lastError: unknown;
@@ -252,7 +268,10 @@ export async function executeKnowledgeSyncHostDeploymentV5(
         });
         throw error;
       }
-      if (error instanceof KnowledgeSyncTransferErrorV1 && error.checkpoint) {
+      if (
+        error instanceof KnowledgeSyncTransferErrorV1 &&
+        error.checkpoint !== undefined
+      ) {
         checkpoint = validateCheckpoint(
           error.checkpoint,
           options.request.requestId
@@ -320,13 +339,31 @@ function selectPeer(
   peers: KnowledgeSyncPeerV1[],
   peerId?: string
 ): KnowledgeSyncPeerV1 {
-  if (!Array.isArray(peers) || peers.some((peer) => !peer?.peerId)) {
+  if (!Array.isArray(peers)) {
     throw new Error('V5 host peer discovery returned malformed peers.');
   }
-  const unique = [
-    ...new Map(peers.map((peer) => [peer.peerId, peer])).values(),
-  ].sort((left, right) => left.peerId.localeCompare(right.peerId));
-  if (peerId) {
+  const byId = new Map<string, KnowledgeSyncPeerV1>();
+  for (let index = 0; index < peers.length; index++) {
+    if (!hasOwn(peers, index)) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    const candidate: unknown = peers[index];
+    if (!isPlainRecord(candidate) || !hasOwn(candidate, 'peerId')) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    const peerName = candidate.peerId;
+    if (!isNonEmptyString(peerName)) {
+      throw new Error('V5 host peer discovery returned malformed peers.');
+    }
+    byId.set(peerName, candidate as KnowledgeSyncPeerV1);
+  }
+  const unique = [...byId.values()].sort((left, right) =>
+    compareCodeUnits(left.peerId, right.peerId)
+  );
+  if (peerId !== undefined) {
+    if (!isNonEmptyString(peerId)) {
+      throw new Error('V5 host deployment peerId must be a non-empty string.');
+    }
     const selected = unique.find((peer) => peer.peerId === peerId);
     if (!selected)
       throw new Error(`V5 host peer was not discovered: ${peerId}.`);
@@ -341,20 +378,61 @@ function selectPeer(
 }
 
 function validateCheckpoint(
-  checkpoint: KnowledgeSyncTransferCheckpointV1,
+  checkpoint: unknown,
   requestId: Digest
 ): KnowledgeSyncTransferCheckpointV1 {
   if (
-    checkpoint.requestId !== requestId ||
-    !Number.isSafeInteger(checkpoint.offset) ||
-    checkpoint.offset < 0 ||
-    (checkpoint.totalBytes !== undefined &&
-      (!Number.isSafeInteger(checkpoint.totalBytes) ||
-        checkpoint.totalBytes < checkpoint.offset))
+    !isPlainRecord(checkpoint) ||
+    !hasOwn(checkpoint, 'requestId') ||
+    !hasOwn(checkpoint, 'offset')
   ) {
     throw new Error('Malformed V5 host transfer checkpoint.');
   }
-  return { ...checkpoint };
+  const checkpointRequestId = checkpoint.requestId;
+  const offset = checkpoint.offset;
+  if (checkpointRequestId !== requestId || !isNonNegativeSafeInteger(offset)) {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
+  if ('totalBytes' in checkpoint && !hasOwn(checkpoint, 'totalBytes')) {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
+  const totalBytes = hasOwn(checkpoint, 'totalBytes')
+    ? checkpoint.totalBytes
+    : undefined;
+  if (
+    totalBytes !== undefined &&
+    (!isNonNegativeSafeInteger(totalBytes) || totalBytes < offset)
+  ) {
+    throw new Error('Malformed V5 host transfer checkpoint.');
+  }
+  return totalBytes === undefined
+    ? { requestId: checkpointRequestId, offset }
+    : { requestId: checkpointRequestId, offset, totalBytes };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isNonNegativeSafeInteger(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function isExpiredError(error: unknown): boolean {
