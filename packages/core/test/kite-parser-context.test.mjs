@@ -444,3 +444,92 @@ test('rules parsers safely handle getters throwing a revoked Proxy, Symbol lengt
     rulesError('Tokens must be short and unique.', 'rules.support')
   );
 });
+
+test('parseKiteRules memoizes aliased arrays (support/oppose) and repeated contract obligations within one call', () => {
+  let sharedReads = 0;
+  const shared = [];
+  shared.length = 1;
+  Object.defineProperty(shared, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      sharedReads += 1;
+      return sharedReads === 1 ? 'a' : 'b';
+    },
+  });
+
+  const parsed = parseKiteRules(
+    {
+      format: 'knolo-kite-rules-1',
+      proposition: 'shared list memoization',
+      support: shared,
+      oppose: shared,
+      require: [],
+      conflicts: [],
+      completeness: [],
+    },
+    { obligations: [{ id: 'a' }, { id: 'b' }] }
+  );
+  assert.equal(sharedReads, 1);
+  assert.deepEqual(parsed.support, ['a']);
+  assert.deepEqual(parsed.oppose, ['a']);
+  assert.notEqual(parsed.support, parsed.oppose);
+
+  // Repeating the same obligation object in contract.obligations reads its id once,
+  // so it cannot mint a second known id 'b' on re-read.
+  let obIdReads = 0;
+  const mutatingObligation = {
+    get id() {
+      obIdReads += 1;
+      return obIdReads === 1 ? 'a' : 'b';
+    },
+  };
+  assert.throws(
+    () =>
+      parseKiteRules(
+        {
+          format: 'knolo-kite-rules-1',
+          proposition: 'repeated obligation',
+          support: ['a'],
+          oppose: ['b'],
+          require: [],
+          conflicts: [],
+          completeness: [],
+        },
+        { obligations: [mutatingObligation, mutatingObligation] }
+      ),
+    rulesError('A rule id must name an obligation in the contract.', 'rules.oppose')
+  );
+  assert.equal(obIdReads, 1);
+});
+
+test('parseKiteCompleteness memoizes repeated context rules so one reference cannot yield two rule ids', () => {
+  let ruleIdReads = 0;
+  let ruleColReads = 0;
+  const repeatedRule = {
+    get id() {
+      ruleIdReads += 1;
+      return ruleIdReads === 1 ? 'r1' : 'r2';
+    },
+    get collection() {
+      ruleColReads += 1;
+      return 'approvals';
+    },
+  };
+  assert.throws(
+    () =>
+      parseKiteCompleteness(
+        {
+          format: 'knolo-kite-completeness-1',
+          declarations: [{ id: 'r2', collection: 'approvals', signed: true }],
+        },
+        { completeness: [repeatedRule, repeatedRule] }
+      ),
+    rulesError(
+      'A declaration must name one completeness rule once.',
+      'completeness.declarations.0.id'
+    )
+  );
+  assert.equal(ruleIdReads, 1);
+  assert.equal(ruleColReads, 1);
+});
