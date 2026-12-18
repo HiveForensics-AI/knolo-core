@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -29,6 +30,7 @@ export async function runReceiptCli(args, options = {}) {
   const action = args[0];
   if (action === 'export') return exportReceipt(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
+  if (action === 'diff') return diffBundles(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
   throw new Error(usage());
 }
@@ -37,11 +39,13 @@ function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
+       knolo receipt diff <before.json> <after.json> --before-pack <image> --after-pack <image>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
+diff compares authorized object IDs for the same query plan, principal, and policy.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
@@ -352,8 +356,19 @@ async function verifyBundle(args, options) {
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
-  if (/^https?:\/\//i.test(flags.pack)) {
-    throw new Error('Receipt verify does not contact a registry.');
+  const { report } = await verifyInput(
+    bundlePath,
+    flags.pack,
+    'verify',
+    options
+  );
+  (options.print ?? console.log)(JSON.stringify(report, null, 2));
+  return report;
+}
+
+async function verifyInput(bundlePath, pack, action, options) {
+  if (/^https?:\/\//i.test(pack)) {
+    throw new Error(`Receipt ${action} does not contact a registry.`);
   }
   const cwd = options.cwd ?? process.cwd();
   const homeDir = options.homeDir ?? homedir();
@@ -362,14 +377,68 @@ async function verifyBundle(args, options) {
     path.resolve(cwd, bundlePath),
     'Receipt bundle'
   );
-  const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
+  const bytes = await readBundleImage(bundle, pack, action, {
     cwd,
     homeDir,
     core,
   });
-  const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
-  (options.print ?? console.log)(JSON.stringify(report, null, 2));
-  return report;
+  return { report: core.verifyKnoloReceiptBundleV1(bundle, bytes), bundle };
+}
+
+async function diffBundles(args, options) {
+  const packOption = { type: 'string', multiple: true };
+  const { positionals, values } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { 'before-pack': packOption, 'after-pack': packOption },
+  });
+  if (
+    positionals.length !== 2 ||
+    values['before-pack']?.length !== 1 ||
+    values['after-pack']?.length !== 1
+  )
+    throw new Error(usage());
+
+  async function readSide(side, file) {
+    const pack = values[`${side}-pack`][0];
+    const { report, bundle } = await verifyInput(file, pack, 'diff', options);
+    if (report.type !== QUERY_VERSION) {
+      throw new Error('Receipt diff requires two query bundles.');
+    }
+    const { allowedHits, principal, policyRoot, planRoot } =
+      bundle.receipt.authorization;
+    return {
+      principal,
+      policyRoot,
+      planRoot,
+      ids: new Set(allowedHits.map((hit) => hit.objectId)),
+      stateRoot: report.stateRoot,
+    };
+  }
+
+  const before = await readSide('before', positionals[0]);
+  const after = await readSide('after', positionals[1]);
+  if (
+    before.planRoot !== after.planRoot ||
+    before.principal !== after.principal ||
+    before.policyRoot !== after.policyRoot
+  ) {
+    throw new Error(
+      'Receipt diff requires the same query plan, principal, and policy.'
+    );
+  }
+  const added = [...after.ids].filter((id) => !before.ids.has(id));
+  const removed = [...before.ids].filter((id) => !after.ids.has(id));
+  const result = {
+    version: 'knolo-receipt-diff-v1',
+    before: { stateRoot: before.stateRoot, count: before.ids.size },
+    after: { stateRoot: after.stateRoot, count: after.ids.size },
+    changed: added.length > 0 || removed.length > 0,
+    added,
+    removed,
+  };
+  (options.print ?? console.log)(JSON.stringify(result, null, 2));
+  return result;
 }
 
 async function citeBundle(args, options) {
