@@ -47,6 +47,19 @@ node packages/mcp/bin/knolo-mcp.mjs --config examples/python-environment-pack/kn
 
 Use `knolo_search` with `{"query":"venvselector","imageIds":["files"]}`. This returns the interpreter-selection note; `knolo_get` retrieves it using the returned object ID and pinned state root. Ordinary questions can use other words from the notes. The marker makes the test deterministic, not a claim about natural-language answer quality.
 
+## Diagnose the actual interpreter
+
+The pack explains the diagnosis; `diagnose.py` performs the read-only metadata check with Python 3.10+ and no third-party dependencies:
+
+```bash
+python examples/python-environment-pack/diagnose.py pip
+python -m unittest discover -s examples/python-environment-pack -p 'test_*.py' -v
+```
+
+Run the script with the **same executable that runs the failing application**. Its JSON gives that executable, environment prefixes, whether it is a virtual environment, and the requested distribution's version/location or `installed: false`. A missing distribution is a normal diagnostic result (exit 0); invalid usage exits 2. A distribution name can differ from its import name, such as Pillow and PIL.
+
+It reads installation metadata without importing the inspected package, installing packages, executing a shell command or attempting repairs. The synthetic installed-package test contains an `__init__.py` that raises if imported. Other tests cover missing distributions, invalid usage and environment-prefix detection. This optional diagnostic is separate from the Node-only MCP smoke. Its output contains local paths: review it before sharing, and do not add private machine reports to the public pack.
+
 ## License and limits
 
 All notes and example code are original contribution material under the [Apache-2.0 license](LICENSE). The pack has the same license; no third-party documentation is redistributed. See the [source notes](sources/interpreter-selection.md) before using their advice. Review commands before applying them to a real machine; the example does not install or delete anything on the user's behalf.

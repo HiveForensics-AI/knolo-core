@@ -1,0 +1,56 @@
+"""Report Python installation identity without importing the inspected package."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.metadata
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def diagnose(distribution: str) -> dict[str, Any]:
+    """Inspect distribution metadata for the interpreter running this function.
+
+    This neither imports package code nor installs, removes or repairs anything.
+    Distribution names (for example Pillow) need not equal import names (PIL).
+    """
+    report: dict[str, Any] = {
+        "executable": sys.executable,
+        "prefix": sys.prefix,
+        "base_prefix": sys.base_prefix,
+        "virtual_environment": sys.prefix != sys.base_prefix,
+        "distribution": distribution,
+        "installed": False,
+    }
+    try:
+        installed = importlib.metadata.distribution(distribution)
+    except importlib.metadata.PackageNotFoundError:
+        return report
+    report.update(
+        installed=True,
+        version=installed.version,
+        location=str(Path(installed.locate_file("")).resolve()),
+    )
+    return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Print one JSON report; a missing distribution is a result, not a crash."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("distribution", help="Installed distribution name, not a Python import expression")
+    args = parser.parse_args(argv)
+    if not args.distribution.strip():
+        parser.error("distribution must not be blank")
+    try:
+        report = diagnose(args.distribution)
+    except (OSError, ValueError) as exc:
+        print(f"Cannot read distribution metadata: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
