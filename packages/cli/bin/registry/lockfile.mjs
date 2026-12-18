@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { normalizeRegistryUrl } from './config.mjs';
 
 export const LOCKFILE_NAME = 'knolo.lock.json';
 
@@ -26,18 +27,27 @@ export async function validateLockfileUpdate({
 } = {}) {
   const targetPath = lockfilePath(cwd);
   const current = await readLockfile(targetPath);
-  if (current.registry && current.registry !== registry && !force) {
-    throw new Error(
-      `Lockfile registry is ${current.registry}; refusing to mix registries without --force.`
-    );
-  }
-
   const packs =
     current.packs &&
     typeof current.packs === 'object' &&
     !Array.isArray(current.packs)
       ? current.packs
       : {};
+  if (
+    current.registry &&
+    normalizeRegistryUrl(current.registry) !== normalizeRegistryUrl(registry)
+  ) {
+    if (Object.keys(packs).some((name) => name !== manifest.name)) {
+      throw new Error(
+        `Lockfile pins other packs to ${current.registry}. Use a separate project directory for ${registry}.`
+      );
+    }
+    if (!force) {
+      throw new Error(
+        `Lockfile registry is ${current.registry}; use --force to switch registries.`
+      );
+    }
+  }
   const existing = Object.hasOwn(packs, manifest.name)
     ? packs[manifest.name]
     : undefined;

@@ -201,6 +201,11 @@ Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
+A lockfile records one registry for all its packs. `knolo add --force` can
+switch registries when replacing the only pack, but not when other packs
+would move with it. To use a second registry, run `knolo add` in a separate
+project directory with its own lockfile.
+
 `knolo outdated` compares those pins with the registry and reports a newer
 version. It uses the registry recorded in the lockfile. It does not download
 bytes or change the lockfile.
