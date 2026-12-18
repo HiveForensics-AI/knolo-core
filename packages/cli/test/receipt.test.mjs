@@ -700,6 +700,94 @@ async function exportQuery(cwd, home, { packRef = true } = {}) {
   return image;
 }
 
+test('verify and cite point V4 and V5 query receipts to explain', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const run = (...args) =>
+      spawnSync(process.execPath, [cliPath, ...args], {
+        cwd,
+        encoding: 'utf8',
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+      });
+    const pack = await core.buildPack(
+      [{ id: 'note.md', text: 'billing note' }],
+      { format: 4 }
+    );
+    await writeFile(path.join(cwd, 'notes.knolo'), Buffer.from(pack.buffer));
+    await writeFile(path.join(cwd, 'skills.v5'), imageWith().bytes);
+    for (const [file, query, hint] of [
+      ['notes.knolo', 'billing', /knolo explain .*--pack <pack\.knolo>/],
+      [
+        'skills.v5',
+        'FROM chunk SEARCH "billing" LIMIT 5',
+        /knolo explain .*--pack <image\.v5>/,
+      ],
+    ]) {
+      const result = file + '.json';
+      const args = [result, '--pack', file];
+      const saved = run('query', query, '--json', '--receipt', ...args);
+      assert.equal(saved.status, 0, saved.stderr);
+      for (const action of ['verify', 'cite']) {
+        const rejected = run('receipt', action, ...args);
+        assert.equal(rejected.status, 1, rejected.stderr);
+        assert.equal(rejected.stdout, '');
+        assert.match(rejected.stderr, hint);
+        assert.doesNotMatch(rejected.stderr, /billing/);
+      }
+      const explained = run('explain', ...args);
+      assert.equal(explained.status, 0, explained.stderr);
+      assert.equal(JSON.parse(explained.stdout).verified, true);
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify and cite identify audit records and citations before reading the image', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = await exportQuery(cwd, home);
+    const query = queryReceipt(image);
+    const citation = await runReceiptCli(
+      ['cite', 'refund.receipt.json', '--pack', 'skills.v5'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    for (const [input, hint] of [
+      [query, /knolo receipt export <receipt-id> --config/],
+      [evidenceReceipt(image), /knolo receipt export .*--principal/],
+      [citation, /original receipt bundle/],
+    ]) {
+      await writeFile(path.join(cwd, 'input.json'), JSON.stringify(input));
+      for (const action of ['verify', 'cite']) {
+        const args = [action, 'input.json', '--pack', 'missing.v5'];
+        if (action === 'cite') args.push('--out', 'answer.json');
+        const output = [];
+        await assert.rejects(
+          runReceiptCli(args, {
+            core,
+            cwd,
+            homeDir: home,
+            print: (s) => output.push(s),
+          }),
+          (error) => {
+            assert.match(error.message, hint);
+            assert.doesNotMatch(error.message, /billing|box:reader|qr_|er_0/);
+            return true;
+          }
+        );
+        assert.deepEqual(output, []);
+        await assert.rejects(access(path.join(cwd, 'answer.json')), {
+          code: 'ENOENT',
+        });
+      }
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('verify and cite check the reference before opening the cached image', async () => {
   const { cwd, home } = await layout();
   try {
