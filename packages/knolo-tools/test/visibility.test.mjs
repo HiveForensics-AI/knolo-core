@@ -240,3 +240,13 @@ test('a caller with zero visible mounts fails closed without revealing mount IDs
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('KnoloPluginError keeps the original error as its cause', () => {
+  const cause = new Error('disk full');
+  const error = new KnoloPluginError('AUDIT_UNAVAILABLE', 'could not persist', {
+    cause,
+  });
+  assert.equal(error.cause, cause);
+  assert.equal(error.code, 'AUDIT_UNAVAILABLE');
+  assert.equal(new KnoloPluginError('NOT_FOUND', 'missing').cause, undefined);
+});
