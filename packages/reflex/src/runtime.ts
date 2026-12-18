@@ -1,4 +1,4 @@
-import {
+﻿import {
   buildPack,
   canonicalCbor,
   decodeCanonicalCbor,
@@ -730,7 +730,10 @@ function validateAgainstSchema(
     !schema.enum.some((item) => Object.is(item, value))
   )
     errors.push(`${path} must match one of the declared values.`);
-  if (Object.hasOwn(schema, 'const') && !Object.is(schema.const, value))
+  if (
+    Object.prototype.hasOwnProperty.call(schema, 'const') &&
+    !Object.is(schema.const, value)
+  )
     errors.push(`${path} must match the declared constant.`);
   if (typeof schema.type === 'string' && !matchesType(value, schema.type)) {
     errors.push(`${path} must be a ${schema.type}.`);
@@ -739,12 +742,18 @@ function validateAgainstSchema(
   if (schema.type === 'object' && isRecord(value)) {
     const required = Array.isArray(schema.required) ? schema.required : [];
     for (const field of required) {
-      if (typeof field === 'string' && !Object.hasOwn(value, field))
+      if (
+        typeof field === 'string' &&
+        !Object.prototype.hasOwnProperty.call(value, field)
+      )
         errors.push(`${path}.${field} is required.`);
     }
     const properties = isRecord(schema.properties) ? schema.properties : {};
     for (const [key, childSchema] of Object.entries(properties)) {
-      if (Object.hasOwn(value, key) && isRecord(childSchema))
+      if (
+        Object.prototype.hasOwnProperty.call(value, key) &&
+        isRecord(childSchema)
+      )
         validateAgainstSchema(
           value[key],
           childSchema,
@@ -754,7 +763,8 @@ function validateAgainstSchema(
     }
     if (schema.additionalProperties === false) {
       for (const key of Object.keys(value)) {
-        if (!Object.hasOwn(properties, key)) errors.push(`${path}.${key} is not allowed.`);
+        if (!Object.prototype.hasOwnProperty.call(properties, key))
+          errors.push(`${path}.${key} is not allowed.`);
       }
     }
   }
