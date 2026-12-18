@@ -3520,3 +3520,200 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     await rm(home, { recursive: true, force: true });
   }
 });
+
+async function captureMainCli(argv, home) {
+  const stdout = [];
+  const stderr = [];
+  const origLog = console.log;
+  const origErr = console.error;
+  console.log = (value) => stdout.push(String(value));
+  console.error = (value) => stderr.push(String(value));
+  try {
+    const code = await main(argv, {}, home);
+    return { code, stdout: stdout.join('\n'), stderr: stderr.join('\n') };
+  } finally {
+    console.log = origLog;
+    console.error = origErr;
+  }
+}
+
+test('CLI rejects unknown flags, misspelled flags, cross-command flags, and stray positionals', async () => {
+  const home = await tempHome();
+  try {
+    const skills = path.join(home, 'skills', 'demo');
+    await mkdir(skills, { recursive: true });
+    await writeFile(path.join(skills, 'SKILL.md'), 'Demo skill note.\n');
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: path.join(home, 'grok'),
+      agents: ['box'],
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [path.join(home, 'skills')] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    await buildBox(config);
+    const configPath = path.join(home, 'box.json');
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`);
+
+    const typoVerify = await captureMainCli(
+      ['verify', '--config', configPath, '--stric'],
+      home
+    );
+    assert.equal(typoVerify.code, 1);
+    assert.match(
+      typoVerify.stderr,
+      /BOX_CONFIG: Unknown option --stric for verify/
+    );
+
+    const crossCommand = await captureMainCli(
+      ['build', '--config', configPath, '--strict'],
+      home
+    );
+    assert.equal(crossCommand.code, 1);
+    assert.match(
+      crossCommand.stderr,
+      /BOX_CONFIG: Unknown option --strict for build/
+    );
+
+    const typoExport = await captureMainCli(
+      [
+        'export',
+        '--config',
+        configPath,
+        '--out',
+        path.join(home, 'exp'),
+        '--license',
+        'Apache-2.0',
+        '--allow-privte',
+      ],
+      home
+    );
+    assert.equal(typoExport.code, 1);
+    assert.match(
+      typoExport.stderr,
+      /BOX_CONFIG: Unknown option --allow-privte for export/
+    );
+
+    const strayPositional = await captureMainCli(
+      ['status', '--config', configPath, 'extra-arg'],
+      home
+    );
+    assert.equal(strayPositional.code, 1);
+    assert.match(
+      strayPositional.stderr,
+      /BOX_CONFIG: Unexpected argument extra-arg for status/
+    );
+
+    const missingScopeValue = await captureMainCli(
+      [
+        'export',
+        '--config',
+        configPath,
+        '--out',
+        path.join(home, 'exp'),
+        '--license',
+        'Apache-2.0',
+        '--scope',
+      ],
+      home
+    );
+    assert.equal(missingScopeValue.code, 1);
+    assert.match(missingScopeValue.stderr, /BOX_CONFIG: --scope needs a value/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('CLI rejects unknown commands (including Object.prototype names) before loading config', async () => {
+  const home = await tempHome();
+  try {
+    for (const cmd of ['bogus', 'constructor', 'toString']) {
+      const result = await captureMainCli(
+        [cmd, '--config', path.join(home, 'does-not-exist.json')],
+        home
+      );
+      assert.equal(result.code, 1);
+      assert.match(
+        result.stderr,
+        new RegExp(`BOX_CONFIG: Unknown command ${cmd}`)
+      );
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('CLI rejects unsafe integer watch durations before loading config', async () => {
+  const home = await tempHome();
+  try {
+    const huge = await captureMainCli(
+      [
+        'watch',
+        '--config',
+        path.join(home, 'missing.json'),
+        '--debounce',
+        '99999999999999999999999',
+      ],
+      home
+    );
+    assert.equal(huge.code, 1);
+    assert.match(
+      huge.stderr,
+      /BOX_CONFIG: --debounce needs a whole number of milliseconds/
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('CLI supports subcommand --help/-h without masking missing --config values', async () => {
+  const home = await tempHome();
+  try {
+    const buildHelp = await captureMainCli(['build', '--help'], home);
+    assert.equal(buildHelp.code, 0);
+    assert.equal(buildHelp.stdout, '');
+    assert.match(buildHelp.stderr, /knolo-box build\|status\|mcp\|init/);
+
+    const exportShortHelp = await captureMainCli(['export', '-h'], home);
+    assert.equal(exportShortHelp.code, 0);
+    assert.match(exportShortHelp.stderr, /knolo-box build\|status\|mcp\|init/);
+
+    const missingConfigValue = await captureMainCli(
+      ['build', '--config', '--help'],
+      home
+    );
+    assert.equal(missingConfigValue.code, 1);
+    assert.match(
+      missingConfigValue.stderr,
+      /BOX_CONFIG: --config needs a path/
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('CLI accepts single-dash values for value flags', async () => {
+  const home = await tempHome();
+  const configPath = path.join(home, 'box.json');
+  try {
+    const result = await captureMainCli(
+      [
+        'init',
+        '--config',
+        configPath,
+        '--tolerant',
+        '--agent',
+        '-custom-agent',
+      ],
+      home
+    );
+    assert.equal(result.code, 0, result.stderr);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.agentId, '-custom-agent');
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
