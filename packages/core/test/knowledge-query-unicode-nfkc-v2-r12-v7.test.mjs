@@ -715,7 +715,9 @@ test('exact CBOR byte budget accepts realistic 300k events, 600k objects, and Ty
 
   // TypedArrays are accounted in O(1) via byteLength rather than Object.keys.
   const startedTyped = performance.now();
-  const typedBudget = assertWithinSerializationBudget(new Int32Array(2_000_000));
+  const typedBudget = assertWithinSerializationBudget(
+    new Int32Array(2_000_000)
+  );
   assert.equal(typedBudget.work, 1);
   assert.ok(typedBudget.bytes >= 8_000_000 && typedBudget.bytes < 8_000_016);
   assert.ok(performance.now() - startedTyped < 100);
@@ -852,7 +854,7 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
           redacted: { caller: true },
           receipt: {
             version: 'openclaw-knolo-query-v2',
-            receiptId: 'r-1',
+            receiptId: 'qr_0123456789abcdef01234567',
             createdAt: '2026-12-18T00:00:00Z',
             imageId: 'img-1',
             byteSha256: createHash('sha256').update(image.bytes).digest('hex'),
@@ -899,7 +901,7 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
           redacted: { caller: true },
           receipt: {
             version: 'openclaw-knolo-query-v2',
-            receiptId: 'r-2',
+            receiptId: 'qr_0123456789abcdef01234567',
             createdAt: '2026-12-18T00:00:00Z',
             imageId: 'img-1',
             byteSha256: createHash('sha256').update(image.bytes).digest('hex'),
@@ -959,7 +961,7 @@ test('foldUnicodeNfkcCasefoldV2 and collapseUnicode17WhiteSpace stay bounded und
     const ws1 = 'abcd '.repeat(4_000_000);
     const out1 = collapseUnicode17WhiteSpace(ws1);
     if (out1.length !== 20_000_000 - 1) throw new Error('ws1 len: ' + out1.length);
-    const ws2 = 'abcd\t\n\u00a0'.repeat(4_000_000);
+    const ws2 = 'abcd\\t\\n\\u00a0'.repeat(4_000_000);
     const out2 = collapseUnicode17WhiteSpace(ws2);
     if (out2.length !== 20_000_000 - 1) throw new Error('ws2 len: ' + out2.length);
     process.stdout.write('OK');

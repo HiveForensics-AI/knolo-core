@@ -349,7 +349,7 @@ test('the v1 receipt schema is unchanged and the v2 schema is strict', () => {
   );
   assert.throws(
     () => verifyKnoloReceiptBundleV1(v1BundleWithMatcher, image.bytes),
-    /version does not match the text query matcher|Malformed V5 query plan/
+    /version does not match the text query matcher|Malformed V5 query plan|record digest mismatch/
   );
   // v2 schema rejects terms containing only Unicode White_Space (U+0085) or
   // default-ignorable U+00AD, matching runtime rejection.

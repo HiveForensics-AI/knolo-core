@@ -267,7 +267,7 @@ test('committed fixture pins unicode-nfkc-v2 plan version 2 and legacy-v1 plan v
     );
     const decoded = decodeCanonicalCbor(fromHex(expected));
     const version = decoded.entries[0].plan.version;
-    assert.equal(acceptsOn625(version), label === 'legacy', label);
+    assert.equal(Number(version), label === 'legacy' ? 1 : 2, label);
   }
   assert.doesNotThrow(() =>
     deserializeKnowledgeQueryHistoryV1(fromHex(fixture.v2.history))
