@@ -94,11 +94,23 @@ export function assertWithinSerializationBudget(
     let bytes = 16;
     let childHeight = -1;
     if (Array.isArray(node)) {
-      for (let i = 0; i < node.length; i++) {
-        // Stop at the first hole: encodeCbor rejects sparse arrays in O(1)
-        // at that index, so a huge sparse array is never scanned here.
-        if (!Object.prototype.hasOwnProperty.call(node, i)) {
-          break;
+      // Measure every own array index that is present, including
+      // non-enumerable ones and entries after a hole: canonicalizeJson's
+      // Array.prototype.map skips holes but still expands later entries, so
+      // stopping at the first hole would let [, dag] bypass the budget.
+      // Object.getOwnPropertyNames only lists present keys, so a huge sparse
+      // array such as new Array(0xffffffff) is still measured in O(1).
+      const names = Object.getOwnPropertyNames(node);
+      for (let k = 0; k < names.length; k++) {
+        const name = names[k];
+        const i = Number(name);
+        if (
+          !Number.isInteger(i) ||
+          i < 0 ||
+          i >= node.length ||
+          String(i) !== name
+        ) {
+          continue;
         }
         const child = measure(node[i], depth + 1);
         if (child.height >= 0) {

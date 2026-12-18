@@ -111,6 +111,38 @@ function bundle({ version = V2, matcher = 'unicode-nfkc-v2' } = {}) {
 // instead of stopping at the recordDigest comparison. Redacted bundles
 // carry no recordDigest and are returned unchanged.
 function redigest(b) {
+  // The plan inside queryResult was mutated: re-execute it when it is still
+  // executable and refresh planRoot/resultRoot/hits, the authorization and
+  // the derived match/hitCount, so verification judges the mutated plan
+  // itself instead of stopping at a stale planRoot (V5 query result root
+  // mismatch) or a stale authorization. A plan that core rejects on
+  // execution is left as is; the replay then reports that rejection.
+  const queryResult = b.receipt.queryResult;
+  let replayed;
+  try {
+    replayed = queryKnowledgeImageV5(image, structuredClone(queryResult.plan));
+  } catch {
+    replayed = undefined;
+  }
+  if (replayed !== undefined) {
+    queryResult.planRoot = replayed.planRoot;
+    queryResult.resultRoot = replayed.resultRoot;
+    queryResult.hits = replayed.hits;
+    const authorization = evaluateKnowledgeQueryPolicyV5(
+      image,
+      replayed,
+      b.policy,
+      b.principal,
+      'query'
+    );
+    b.receipt.authorization = authorization;
+    if (b.receipt.match !== undefined) {
+      b.receipt.match = authorization.allowedHits.length ? 'all' : 'none';
+    }
+    if (b.receipt.hitCount !== undefined) {
+      b.receipt.hitCount = authorization.allowedHits.length;
+    }
+  }
   if (b.receipt.recordDigest === undefined) return b;
   const body = { ...b.receipt };
   delete body.recordDigest;
@@ -120,8 +152,6 @@ function redigest(b) {
   );
   return b;
 }
-
-const QUERY_RESULT_MISMATCH = /Receipt bundle query result mismatch: /;
 
 function redact(value) {
   const receipt = { ...value.receipt };
@@ -386,35 +416,40 @@ test('openclaw-knolo-query-v2 and bundle schemas reject every plan variant that 
       (plan) => {
         plan.version = 1;
       },
+      /Receipt bundle query result mismatch: V5 query plan version must be 2 when textQuery\.matcher is 'unicode-nfkc-v2'\.$/,
     ],
     [
       'missing version',
       (plan) => {
         delete plan.version;
       },
+      /Receipt bundle query result mismatch: Malformed V5 query plan\.$/,
     ],
     [
       'limit 1001',
       (plan) => {
         plan.limit = 1001;
       },
+      /Receipt bundle query result mismatch: V5 query plan limit must be between 1 and 1000\.$/,
     ],
     [
       'non-null search with textQuery',
       (plan) => {
         plan.search = 'café';
       },
+      /Receipt bundle query result mismatch: V5 query plan cannot set search and textQuery together\.$/,
     ],
     [
       'empty first term text',
       (plan) => {
         plan.textQuery.terms[0].text = '';
       },
+      /Receipt bundle query result mismatch: Malformed V5 text query term\.$/,
     ],
   ];
 
   for (const redacted of [false, true]) {
-    for (const [label, mutate] of variants) {
+    for (const [label, mutate, expected] of variants) {
       const b = redacted ? redact(bundle()) : bundle();
       assert.equal(
         validates('knolo-receipt-bundle-v1.schema.json', b),
@@ -438,7 +473,7 @@ test('openclaw-knolo-query-v2 and bundle schemas reject every plan variant that 
       }
       assert.throws(
         () => verifyKnoloReceiptBundleV1(b, image.bytes),
-        QUERY_RESULT_MISMATCH,
+        expected,
         `core must reject ${label} (${redacted ? 'redacted' : 'full'})`
       );
     }
@@ -453,7 +488,10 @@ test('Draft 2020-12 receipt schemas and runtime verifier agree in both direction
     validates('knolo-receipt-bundle-v1.schema.json', badAuth),
     false
   );
-  assert.throws(() => verifyKnoloReceiptBundleV1(badAuth, image.bytes));
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(badAuth, image.bytes),
+    /Receipt bundle authorization mismatch\./
+  );
 
   const badReturned = redact(bundle());
   badReturned.receipt.returned = ['bad'];
@@ -461,7 +499,10 @@ test('Draft 2020-12 receipt schemas and runtime verifier agree in both direction
     validates('knolo-receipt-bundle-v1.schema.json', badReturned),
     false
   );
-  assert.throws(() => verifyKnoloReceiptBundleV1(badReturned, image.bytes));
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(badReturned, image.bytes),
+    /Query receipt span must be an object\./
+  );
 
   // 2. Full v2 receipt with unknown top-level field or unknown caller field: both schema and runtime reject.
   const fullExtra = bundle();
@@ -478,7 +519,10 @@ test('Draft 2020-12 receipt schemas and runtime verifier agree in both direction
     validates('knolo-receipt-bundle-v1.schema.json', fullExtra),
     false
   );
-  assert.throws(() => verifyKnoloReceiptBundleV1(fullExtra, image.bytes));
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(fullExtra, image.bytes),
+    /Query receipt has unknown field extra\./
+  );
 
   const fullExtraCaller = bundle();
   const extraCallerBody = {
@@ -497,7 +541,10 @@ test('Draft 2020-12 receipt schemas and runtime verifier agree in both direction
     validates('knolo-receipt-bundle-v1.schema.json', fullExtraCaller),
     false
   );
-  assert.throws(() => verifyKnoloReceiptBundleV1(fullExtraCaller, image.bytes));
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(fullExtraCaller, image.bytes),
+    /Receipt caller has unknown field extra\./
+  );
 
   // 3. v2 plan with non-integer filter value or whitespace-only term: both schema and runtime reject.
   // A non-integer filter value cannot be re-encoded canonically, so the full
@@ -544,7 +591,7 @@ test('Draft 2020-12 receipt schemas and runtime verifier agree in both direction
     }
     assert.throws(
       () => verifyKnoloReceiptBundleV1(wsTerm, image.bytes),
-      QUERY_RESULT_MISMATCH
+      /Receipt bundle query text does not match its plan\./
     );
   }
 });
