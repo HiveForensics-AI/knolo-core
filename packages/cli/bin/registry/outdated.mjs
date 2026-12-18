@@ -34,8 +34,12 @@ export async function runHubOutdated(
     flags.registry,
     env
   );
+  if (flags.pack !== undefined && !Object.hasOwn(packs, flags.pack)) {
+    throw new Error(`Pack ${flags.pack} is not in ${LOCKFILE_NAME}.`);
+  }
   const headers = await optionalHubHeaders(registry, { env, homeDir });
-  const names = Object.keys(packs).sort();
+  const names =
+    flags.pack === undefined ? Object.keys(packs).sort() : [flags.pack];
   const rows = [];
   for (const name of names) {
     const pinned = pinFromEntry(name, packs[name]);
@@ -176,6 +180,15 @@ function parseOutdatedArgs(args) {
       flags.json = true;
       continue;
     }
+    if (arg === '--pack') {
+      if (flags.pack !== undefined)
+        throw new Error('Duplicate flag for outdated: --pack');
+      const value = args[++index];
+      if (!value?.trim() || value.startsWith('--'))
+        throw new Error('Missing value for --pack');
+      flags.pack = parsePackName(value).name;
+      continue;
+    }
     if (arg === '--registry') {
       if (flags.registry !== undefined)
         throw new Error(`Duplicate flag for outdated: ${arg}`);
@@ -188,7 +201,7 @@ function parseOutdatedArgs(args) {
     }
     if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
       throw new Error(`Unknown flag for outdated: ${arg}`);
-    throw new Error('Usage: knolo outdated [--json] [--registry <url>]');
+    throw new Error('Usage: knolo outdated [--pack <publisher/slug>] [--json] [--registry <url>]');
   }
   return flags;
 }
