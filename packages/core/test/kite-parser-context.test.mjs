@@ -21,6 +21,11 @@ const rules = {
   conflicts: [],
   completeness: [],
 };
+const completeness = {
+  format: 'knolo-kite-completeness-1',
+  declarations: [],
+};
+const changes = { format: 'knolo-kite-changes-1', changes: [] };
 
 function rulesError(message, path) {
   return (error) =>
@@ -38,7 +43,7 @@ test('parseKiteRules and parseKiteChanges report a contract they cannot read', (
       String(value)
     );
     assert.throws(
-      () => parseKiteChanges(undefined, value),
+      () => parseKiteChanges(changes, value),
       rulesError('contract must be an object.', 'contract'),
       String(value)
     );
@@ -52,11 +57,7 @@ test('parseKiteRules and parseKiteChanges report a contract they cannot read', (
       )
     );
     assert.throws(
-      () =>
-        parseKiteChanges(
-          { format: 'knolo-kite-changes-1', changes: [] },
-          value
-        ),
+      () => parseKiteChanges(changes, value),
       rulesError(
         'contract.obligations must be an array.',
         'contract.obligations'
@@ -68,24 +69,69 @@ test('parseKiteRules and parseKiteChanges report a contract they cannot read', (
 test('parseKiteCompleteness reports rules it cannot read', () => {
   for (const value of [null, undefined, []]) {
     assert.throws(
-      () => parseKiteCompleteness(undefined, value),
+      () => parseKiteCompleteness(completeness, value),
       rulesError('rules must be an object.', 'rules'),
       String(value)
     );
   }
   assert.throws(
+    () => parseKiteCompleteness(completeness, { completeness: 'x' }),
+    rulesError('rules.completeness must be an array.', 'rules.completeness')
+  );
+});
+
+test('the default results and the input errors keep priority over the context', () => {
+  for (const value of [null, undefined, [], {}]) {
+    assert.deepEqual(
+      parseKiteCompleteness(undefined, value),
+      { format: 'knolo-kite-completeness-1', declarations: [] },
+      String(value)
+    );
+    assert.deepEqual(
+      parseKiteChanges(undefined, value),
+      { format: 'knolo-kite-changes-1', changes: [] },
+      String(value)
+    );
+    assert.throws(
+      () => parseKiteRules(null, value),
+      rulesError('Expected an object.', 'rules'),
+      String(value)
+    );
+    assert.throws(
+      () => parseKiteCompleteness(null, value),
+      rulesError('Expected an object.', 'completeness'),
+      String(value)
+    );
+    assert.throws(
+      () => parseKiteChanges(null, value),
+      rulesError('Expected an object.', 'changes'),
+      String(value)
+    );
+  }
+  assert.throws(
+    () => parseKiteChanges({ format: 'x', changes: [] }, {}),
+    rulesError('Changes format is not knolo-kite-changes-1.', 'changes.format')
+  );
+  assert.throws(
     () =>
       parseKiteCompleteness(
-        { format: 'knolo-kite-completeness-1', declarations: [] },
-        { completeness: 'x' }
+        { format: 'knolo-kite-completeness-1', declarations: 'x' },
+        {}
       ),
-    rulesError('rules.completeness must be an array.', 'rules.completeness')
+    rulesError(
+      'Completeness declarations must be an array.',
+      'completeness.declarations'
+    )
   );
 });
 
 test('readable contexts keep the parsed results and the input errors', () => {
   assert.deepEqual(parseKiteRules(rules, contract).support, ['a']);
   assert.deepEqual(parseKiteChanges(undefined, contract), {
+    format: 'knolo-kite-changes-1',
+    changes: [],
+  });
+  assert.deepEqual(parseKiteChanges(changes, contract), {
     format: 'knolo-kite-changes-1',
     changes: [],
   });

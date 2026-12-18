@@ -22,7 +22,8 @@ const DIGEST = /^sha256-[0-9a-f]{64}$/u;
 /**
  * The parsers read contract.obligations or rules.completeness from their
  * second argument. A context that cannot be read is reported as an invalid
- * context instead of a TypeError.
+ * context instead of a TypeError. The check runs just before that read, so
+ * the default results and the input errors that come first stay the same.
  */
 function assertParserContext(
   value: unknown,
@@ -49,7 +50,6 @@ export function parseKiteRules(
   input: unknown,
   contract: KiteContract
 ): KiteRules {
-  assertParserContext(contract, 'obligations', 'contract');
   const record = objectKeys(
     input,
     [
@@ -73,6 +73,7 @@ export function parseKiteRules(
     );
   }
   const proposition = normalizeProposition(record.proposition);
+  assertParserContext(contract, 'obligations', 'contract');
   const known = new Set(contract.obligations.map((item) => item.id));
   const support = idList(record.support, 'rules.support', known);
   const oppose = idList(record.oppose, 'rules.oppose', known);
@@ -94,7 +95,6 @@ export function parseKiteCompleteness(
   input: unknown,
   rules: KiteRules
 ): KiteCompleteness {
-  assertParserContext(rules, 'completeness', 'rules');
   if (input === undefined) {
     return { format: KITE_COMPLETENESS_FORMAT, declarations: [] };
   }
@@ -119,6 +119,7 @@ export function parseKiteCompleteness(
       'completeness.declarations'
     );
   }
+  assertParserContext(rules, 'completeness', 'rules');
   const byId = new Map(rules.completeness.map((rule) => [rule.id, rule]));
   const seen = new Set<string>();
   const declarations: KiteCompleteness['declarations'] = [];
@@ -169,7 +170,6 @@ export function parseKiteChanges(
   input: unknown,
   contract: KiteContract
 ): KiteChangeSet {
-  assertParserContext(contract, 'obligations', 'contract');
   if (input === undefined) {
     return { format: KITE_CHANGES_FORMAT, changes: [] };
   }
@@ -194,6 +194,7 @@ export function parseKiteChanges(
       'changes.changes'
     );
   }
+  assertParserContext(contract, 'obligations', 'contract');
   const known = new Set(contract.obligations.map((item) => item.id));
   const seen = new Set<string>();
   const changes: KiteChange[] = [];
