@@ -665,6 +665,36 @@ export function compressKnowledgeImageV5(
       );
     }
   }
+  for (let i = 0; i < 2; i++) {
+    const superblockOffset =
+      KNOWLEDGE_IMAGE_V5_HEADER_SIZE + i * KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE;
+    const candidate = readSuperblock(
+      original,
+      superblockOffset,
+      i === 0 ? 'A' : 'B'
+    );
+    if (!candidate) continue;
+    const wasRewritten =
+      candidate.commitOffset === originalCommit.offset &&
+      candidate.commitLength === originalCommit.length &&
+      candidate.commitDigest === parsed.commitDigest &&
+      candidate.stateRoot === parsed.stateRoot;
+    if (wasRewritten) continue;
+    // A stale slot that now describes the relocated commit could outrank the
+    // active slot after a later write, so keep it unusable instead.
+    if (
+      candidate.commitOffset === commitOffset &&
+      candidate.commitLength === commitSegment.length &&
+      candidate.commitDigest === parsed.commitDigest &&
+      candidate.stateRoot === parsed.stateRoot
+    ) {
+      output.fill(
+        0,
+        superblockOffset,
+        superblockOffset + KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE
+      );
+    }
+  }
   return mountKnowledgeImageV5(output);
 }
 
