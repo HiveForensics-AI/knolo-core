@@ -183,16 +183,16 @@ test('r10 B-M3 / A-m2: policy messages differ between evaluation and bundles, as
     );
 });
 
-// main's evidence digest (5ef4042, receipt_bundle.ts canonicalizeJson), as
-// the evidence writer computes it: a "__proto__" key is dropped by the
-// assignment into the sorted copy.
-function mainCanonicalizeJson(value) {
-  if (Array.isArray(value)) return value.map(mainCanonicalizeJson);
+// The evidence digest as it was before main #1176 (5ef4042,
+// receipt_bundle.ts canonicalizeJson): a "__proto__" key is dropped by the
+// assignment into the sorted copy. Since #1176 main keeps that key.
+function dropProtoCanonicalizeJson(value) {
+  if (Array.isArray(value)) return value.map(dropProtoCanonicalizeJson);
   if (value && typeof value === 'object') {
     const sorted = {};
     for (const key of Object.keys(value).sort())
       if (value[key] !== undefined)
-        sorted[key] = mainCanonicalizeJson(value[key]);
+        sorted[key] = dropProtoCanonicalizeJson(value[key]);
     return sorted;
   }
   return value;
@@ -219,7 +219,6 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 // "__proto__" key.
 const mainDigest = (body) =>
   sha(JSON.stringify(keepProtoCanonicalizeJson(body)));
-const dropProtoCanonicalizeJson = mainCanonicalizeJson;
 
 test('r10 A-M7: the evidence digest is main\'s, including a "__proto__" key (kept since main #1176)', () => {
   const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');

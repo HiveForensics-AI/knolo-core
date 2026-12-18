@@ -143,11 +143,6 @@ export function verifyKnoloReceiptBundleV1(
   bundle: unknown,
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
-  // main (#1176) rejects an inherited bundle version with its own message,
-  // and a hole in receipt.returned as an invalid returned entry. The
-  // snapshot rejects both too, with the snapshot message, so they are
-  // reported first, reading only data descriptors.
-  reportMainBundleRejectionsV1(bundle);
   // One snapshot of the whole bundle, taken before any other read: the pack,
   // the policy, the receipt, its query result (plan included) and its
   // authorization that are checked are the ones the caller passed.
@@ -158,7 +153,12 @@ export function verifyKnoloReceiptBundleV1(
   const parsed = parseBundle(
     snapshotRecordOnceV1(
       bundle,
-      'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
+      'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
+      {
+        role: 'bundle',
+        planMalformed:
+          'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
+      }
     )
   );
   const bytes = asBytes(image);
@@ -502,8 +502,19 @@ function checkQueryExtras(
   if (!Array.isArray(receipt.returned)) {
     throw new Error('Query receipt returned entries are invalid.');
   }
+  // The snapshot copy is an ordinary array whose holes are absent indices.
+  // Walking its own keys, not its length, keeps this bounded when a Proxy
+  // reported a huge length and no index.
+  const returnedKeys = Reflect.ownKeys(receipt.returned);
+  const returnedPresent =
+    returnedKeys[returnedKeys.length - 1] === 'length'
+      ? returnedKeys.length - 1
+      : returnedKeys.length;
   for (let index = 0; index < receipt.returned.length; index += 1) {
-    if (!own(receipt.returned, index)) {
+    if (
+      (index >= returnedPresent || returnedKeys[index] !== `${index}`) &&
+      (index >= returnedPresent || !own(receipt.returned, index))
+    ) {
       throw new Error('Query receipt returned entries are invalid.');
     }
     const entry = receipt.returned[index];
@@ -800,77 +811,4 @@ function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-const rbReflectGetPrototypeOfV1 = Reflect.getPrototypeOf;
-
-function dataValueOfV1(
-  target: object,
-  key: string
-): { found: boolean; value: unknown } {
-  const descriptor = rbReflectGetOwnPropertyDescriptorV1(target, key);
-  if (
-    descriptor === undefined ||
-    !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-  )
-    return { found: false, value: undefined };
-  return { found: true, value: descriptor.value };
-}
-
-function reportMainBundleRejectionsV1(bundle: unknown): void {
-  if (typeof bundle !== 'object' || bundle === null || Array.isArray(bundle))
-    return;
-  try {
-    const prototype = rbReflectGetPrototypeOfV1(bundle);
-    const version = dataValueOfV1(bundle, 'version');
-    if (
-      prototype !== Object.prototype &&
-      prototype !== null &&
-      !(version.found && version.value !== undefined)
-    )
-      throw new Error('Unsupported receipt bundle.');
-    const receipt = dataValueOfV1(bundle, 'receipt');
-    if (
-      !receipt.found ||
-      typeof receipt.value !== 'object' ||
-      receipt.value === null ||
-      Array.isArray(receipt.value)
-    )
-      return;
-    const redacted = dataValueOfV1(bundle, 'redacted');
-    if (
-      redacted.found &&
-      typeof redacted.value === 'object' &&
-      redacted.value !== null &&
-      !Array.isArray(redacted.value)
-    ) {
-      const redactedPrototype = rbReflectGetPrototypeOfV1(redacted.value);
-      const caller = dataValueOfV1(redacted.value, 'caller');
-      if (
-        redactedPrototype !== Object.prototype &&
-        redactedPrototype !== null &&
-        !(caller.found && caller.value !== undefined)
-      )
-        throw new Error('Receipt bundle redaction must name the caller.');
-    }
-    const returned = dataValueOfV1(receipt.value, 'returned');
-    if (!returned.found || !Array.isArray(returned.value)) return;
-    const length = dataValueOfV1(returned.value, 'length');
-    if (typeof length.value !== 'number' || !Number.isSafeInteger(length.value))
-      return;
-    for (let index = 0; index < length.value; index++)
-      if (!Object.prototype.hasOwnProperty.call(returned.value, index)) {
-        // Only when every entry position is otherwise readable as data: a
-        // hole is what main reports here.
-        throw new Error('Query receipt returned entries are invalid.');
-      }
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.message === 'Unsupported receipt bundle.' ||
-        error.message === 'Query receipt returned entries are invalid.' ||
-        error.message === 'Receipt bundle redaction must name the caller.')
-    )
-      throw error;
-  }
 }

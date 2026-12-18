@@ -643,8 +643,59 @@ function snapshotErrorMessageV1(error: unknown): string | undefined {
 // them never consults Object.prototype.
 type SnapshotContextV1 = {
   planMalformed: string | undefined;
-  role: 'plain' | 'result' | 'history' | 'entries' | 'entry' | 'plan';
+  role:
+    | 'plain'
+    | 'result'
+    | 'history'
+    | 'entries'
+    | 'entry'
+    | 'plan'
+    | 'bundle'
+    | 'bundleReceipt'
+    | 'bundleRedacted'
+    | 'bundleReturned'
+    // Inside the returned spans of a query receipt.
+    | 'bundleReturnedItem';
+  // Set when an earlier value of the same snapshot already failed with one
+  // of the messages that main reports, so the first failure in walk order
+  // keeps its message.
+  mainMessage?: string;
 };
+// A child context shares the root context's record of main's messages.
+function childContextV1(
+  parent: SnapshotContextV1,
+  role: SnapshotContextV1['role']
+): SnapshotContextV1 {
+  const ctx = snapshotContextV1(role, parent.planMalformed);
+  if (parent.mainMessage !== undefined) ctx.mainMessage = parent.mainMessage;
+  // Children write into the root record through the same object.
+  return shareMainMessageV1(parent, ctx);
+}
+
+const mainMessageOwnersV1 = new WeakMapV1<object, SnapshotContextV1>();
+function shareMainMessageV1(
+  parent: SnapshotContextV1,
+  child: SnapshotContextV1
+): SnapshotContextV1 {
+  const owner =
+    (weakMapGet(mainMessageOwnersV1, parent) as
+      SnapshotContextV1 | undefined) ?? parent;
+  weakMapSet(mainMessageOwnersV1, child, owner);
+  return child;
+}
+function mainMessageOfV1(ctx: SnapshotContextV1): string | undefined {
+  const owner =
+    (weakMapGet(mainMessageOwnersV1, ctx) as SnapshotContextV1 | undefined) ??
+    ctx;
+  return owner.mainMessage;
+}
+function setMainMessageV1(ctx: SnapshotContextV1, message: string): void {
+  const owner =
+    (weakMapGet(mainMessageOwnersV1, ctx) as SnapshotContextV1 | undefined) ??
+    ctx;
+  if (owner.mainMessage === undefined) owner.mainMessage = message;
+}
+
 function snapshotContextV1(
   role: SnapshotContextV1['role'],
   planMalformed: string | undefined
@@ -680,8 +731,50 @@ function snapshotRootV1(
     state.heights = new WeakMapV1<object, number>();
     return snapshotValueV1(value, malformed, 0, state, ctx);
   } catch (error) {
-    throw new ErrorV1(snapshotErrorMessageV1(error) ?? malformed);
+    const mainMessage = mainMessageOfV1(ctx);
+    if (
+      mainMessage === 'Receipt bundle redaction must name the caller.' &&
+      ctx.role === 'bundle'
+    ) {
+      // main checks the bundle version and type before the redaction, and
+      // reads the bundle itself even when its prototype is not plain.
+      const envelope = bundleEnvelopeMessageV1(value);
+      if (envelope !== undefined) throw new ErrorV1(envelope);
+    } else if (mainMessage === undefined && ctx.role === 'bundle') {
+      const envelope = bundleEnvelopeMessageV1(value);
+      if (envelope === 'Unsupported receipt bundle.')
+        throw new ErrorV1(envelope);
+    }
+    throw new ErrorV1(
+      mainMessage ?? snapshotErrorMessageV1(error) ?? malformed
+    );
   }
+}
+
+// The message main gives to a bundle whose own version or type is missing or
+// unsupported, read from data descriptors only; undefined when both are fine
+// or cannot be read.
+function bundleEnvelopeMessageV1(bundle: unknown): string | undefined {
+  if (bundle === null || typeof bundle !== 'object') return undefined;
+  try {
+    const version = reflectGetOwnPropertyDescriptor(bundle, 'version');
+    if (
+      !isDataDescriptorV1(version) ||
+      version.value !== 'knolo-receipt-bundle-v1'
+    )
+      return 'Unsupported receipt bundle.';
+    const type = reflectGetOwnPropertyDescriptor(bundle, 'type');
+    if (
+      !isDataDescriptorV1(type) ||
+      (type.value !== 'openclaw-knolo-query-v1' &&
+        type.value !== 'openclaw-knolo-query-v2' &&
+        type.value !== 'knolo-mcp-evidence-receipt-v1')
+    )
+      return 'Unsupported receipt bundle type.';
+  } catch {
+    return undefined;
+  }
+  return undefined;
 }
 
 // The height of a value already snapshotted: 0 for a primitive.
@@ -726,6 +819,33 @@ function snapshotValueV1(
     (proto !== objectPrototype && proto !== null) ||
     arrayBufferIsView(value)
   ) {
+    // main rejects an inherited bundle version with 'Unsupported receipt
+    // bundle.' and an inherited redaction caller with 'Receipt bundle
+    // redaction must name the caller.'. The snapshot reads the prototype
+    // once, here, and reports the same messages.
+    if (
+      ctx.mainMessage === undefined &&
+      proto !== objectPrototype &&
+      proto !== null &&
+      !arrayBufferIsView(value) &&
+      (ctx.role === 'bundle' || ctx.role === 'bundleRedacted')
+    ) {
+      const field = ctx.role === 'bundle' ? 'version' : 'caller';
+      let own = false;
+      try {
+        const descriptor = reflectGetOwnPropertyDescriptor(value, field);
+        own = isDataDescriptorV1(descriptor) && descriptor.value !== undefined;
+      } catch {
+        own = false;
+      }
+      if (!own)
+        setMainMessageV1(
+          ctx,
+          ctx.role === 'bundle'
+            ? 'Unsupported receipt bundle.'
+            : 'Receipt bundle redaction must name the caller.'
+        );
+    }
     throw snapshotErrorV1(malformed);
   }
   weakMapSet(state.copies, value, IN_PROGRESS_V1);
@@ -761,9 +881,15 @@ function snapshotRecordV1(
     let childRole: SnapshotContextV1['role'] =
       ctx.role === 'history' && key === 'entries'
         ? 'entries'
-        : ctx.role === 'plan'
-          ? 'plan'
-          : 'plain';
+        : ctx.role === 'bundle' && key === 'receipt'
+          ? 'bundleReceipt'
+          : ctx.role === 'bundle' && key === 'redacted'
+            ? 'bundleRedacted'
+            : ctx.role === 'bundleReceipt' && key === 'returned'
+              ? 'bundleReturned'
+              : ctx.role === 'plan'
+                ? 'plan'
+                : 'plain';
     if (
       key === 'plan' &&
       ctx.planMalformed !== undefined &&
@@ -787,7 +913,7 @@ function snapshotRecordV1(
         childMalformed,
         depth + 1,
         state,
-        snapshotContextV1(childRole, ctx.planMalformed)
+        childContextV1(ctx, childRole)
       );
     } catch (error) {
       // Keep the message chosen deeper down (a plan inside an entry); a value
@@ -810,32 +936,106 @@ function snapshotArrayV1(
   state: SnapshotStateV1,
   ctx: SnapshotContextV1
 ): unknown[] {
-  const itemCtx = snapshotContextV1(
-    ctx.role === 'entries' ? 'entry' : ctx.role === 'plan' ? 'plan' : 'plain',
-    ctx.planMalformed
+  const itemCtx = childContextV1(
+    ctx,
+    ctx.role === 'entries'
+      ? 'entry'
+      : ctx.role === 'bundleReturned'
+        ? 'bundleReturnedItem'
+        : ctx.role === 'plan'
+          ? 'plan'
+          : 'plain'
   );
   const lengthDescriptor = reflectGetOwnPropertyDescriptor(value, 'length');
   if (!isDataDescriptorV1(lengthDescriptor)) throw snapshotErrorV1(malformed);
   const length: unknown = lengthDescriptor.value;
   if (typeof length !== 'number' || !numberIsSafeInteger(length) || length < 0)
     throw snapshotErrorV1(malformed);
-  const keys = reflectOwnKeys(value);
+  let keys: readonly PropertyKey[];
+  try {
+    keys = reflectOwnKeys(value);
+  } catch (error) {
+    // A Proxy that leaves "length" out of its own keys breaks the Proxy
+    // invariant, so Reflect.ownKeys throws. main never lists the keys of a
+    // history entries array or of receipt.returned: it reads indices, sees
+    // holes and reports them later. Such an array is taken as all holes.
+    if (ctx.role !== 'entries' && ctx.role !== 'bundleReturned') throw error;
+    keys = [];
+  }
   // The whole key set is checked, not only its size: exactly the indices
   // 0..length-1 in order, then "length", as Reflect.ownKeys reports them for
   // an ordinary array. No hole, no symbol, no other own key (a Proxy that
   // reports another key in place of an index is rejected), and no descriptor
   // beyond "length" and one per index is requested.
-  if (keys.length !== length + 1 || keys[length] !== 'length')
+  // main reports a hole in a history entries array as an entry error, and a
+  // hole in receipt.returned as an invalid returned entry. Those two arrays
+  // keep their holes in the copy (an index that is not an own enumerable data
+  // property stays absent), and the verifier reports them where main does,
+  // after the checks that come first on main. Every other array stays dense.
+  const keepHoles = ctx.role === 'entries' || ctx.role === 'bundleReturned';
+  // A Proxy may omit "length" from its own keys. For the two arrays that may
+  // keep holes, the keys are then all indices, checked below.
+  let listed = keys[keys.length - 1] === 'length' ? keys.length - 1 : -1;
+  if (listed < 0) {
+    if (!keepHoles) throw snapshotErrorV1(malformed);
+    // Such a Proxy reports no index either: every position is a hole.
+    listed = 0;
+  }
+  const listedCount = listed < 0 ? keys.length : listed;
+  if (!keepHoles && keys.length !== length + 1)
     throw snapshotErrorV1(malformed);
-  for (let index = 0; index < length; index++)
-    if (keys[index] !== `${index}`) throw snapshotErrorV1(malformed);
+  let holes = false;
+  if (!keepHoles) {
+    for (let index = 0; index < length; index++)
+      if (keys[index] !== `${index}`) throw snapshotErrorV1(malformed);
+  } else {
+    // Walk the own keys, not the length: every key before "length" must be
+    // a canonical index below length, in increasing order. A missing index is
+    // a hole. This stays bounded by the number of own keys.
+    let previous = -1;
+    for (let at = 0; at < listedCount; at++) {
+      const key = keys[at];
+      if (typeof key !== 'string') throw snapshotErrorV1(malformed);
+      const index = Number(key);
+      if (
+        !numberIsSafeInteger(index) ||
+        index < 0 ||
+        `${index}` !== key ||
+        index >= length ||
+        index <= previous
+      )
+        throw snapshotErrorV1(malformed);
+      previous = index;
+    }
+    holes = listedCount !== length;
+  }
   const out: unknown[] = [];
+  // Keep trailing holes: the copy has the same length as the array.
+  if (holes) out.length = length;
   let height = 0;
-  for (let index = 0; index < length; index++) {
-    const key = `${index}`;
-    const descriptor = reflectGetOwnPropertyDescriptor(value, key);
-    if (!isDataDescriptorV1(descriptor) || descriptor.enumerable !== true)
+  const positions = holes ? listedCount : length;
+  for (let at = 0; at < positions; at++) {
+    const key = holes ? (keys[at] as string) : `${at}`;
+    let descriptor: PropertyDescriptor | undefined;
+    if (holes) {
+      // Bounded by the visit budget, unlike a walk over a huge length.
+      state.visits += 1;
+      if (state.visits > SNAPSHOT_MAX_VISITS_V1)
+        throw snapshotErrorV1(malformed);
+      try {
+        descriptor = reflectGetOwnPropertyDescriptor(value, key);
+      } catch {
+        throw snapshotErrorV1(malformed);
+      }
+      if (descriptor === undefined) continue;
+    } else {
+      descriptor = reflectGetOwnPropertyDescriptor(value, key);
+    }
+    if (!isDataDescriptorV1(descriptor) || descriptor.enumerable !== true) {
+      // An accessor or a non-enumerable entry is not a hole: it keeps the
+      // snapshot message, as it does on a dense array.
       throw snapshotErrorV1(malformed);
+    }
     const source: unknown = descriptor.value;
     defineDataV1(
       out,
@@ -856,7 +1056,10 @@ function snapshotArrayV1(
 export function snapshotRecordOnceV1(
   value: unknown,
   malformed: string,
-  envelope?: { role: 'result' | 'history'; planMalformed: string }
+  envelope?: {
+    role: 'result' | 'history' | 'bundle';
+    planMalformed: string;
+  }
 ): unknown {
   return snapshotRootV1(
     value,

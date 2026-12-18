@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
-
-import { decodeCanonicalCbor } from '../dist/index.js';
 
 import {
   appendKnowledgeQueryHistoryV5,
+  canonicalCbor,
+  decodeCanonicalCbor,
+  evaluateKnowledgeQueryPolicyV5,
+  verifyKnoloReceiptBundleV1,
   createKnowledgeImageV5,
   createKnowledgeQueryHistoryV5,
   deserializeKnowledgeQueryHistoryV1,
@@ -214,7 +217,11 @@ test('r12 B3: falsy orderBy and joins are ignored by the query; since main #1230
     for (const field of ['orderBy', 'joins']) {
       const result = queryKnowledgeImageV5(image, { ...base, [field]: falsy });
       assert.equal(Object.hasOwn(result.plan, field), true, field);
-      assert.equal(result.plan[field], falsy, field + ' ' + JSON.stringify(falsy));
+      assert.equal(
+        result.plan[field],
+        falsy,
+        field + ' ' + JSON.stringify(falsy)
+      );
       assert.throws(
         () =>
           appendKnowledgeQueryHistoryV5(
@@ -256,4 +263,273 @@ test('r12 B4: a history entry that is an array with the entry fields is rejected
   assert.throws(() => verifyKnowledgeQueryHistoryV5(history), {
     message: 'Malformed V5 query history.',
   });
+});
+
+// Conflict resolution onto main (051d5ff): the bundle and the history are
+// each snapshotted once, and the snapshot reports what main reports, where
+// main reports it, without walking an array by its length.
+
+const bundlePolicy = {
+  version: 1,
+  default: 'deny',
+  rules: [
+    {
+      effect: 'allow',
+      action: 'query',
+      principal: 'box:reader',
+      kind: 'chunk',
+    },
+    { effect: 'allow', action: 'read', principal: 'box:reader', kind: 'chunk' },
+  ],
+};
+const bundleImage = createKnowledgeImageV5({
+  actor: 'r11-bundle',
+  policy: bundlePolicy,
+  objects: [
+    {
+      kind: 'chunk',
+      bytes: encoder.encode('billing note'),
+      meta: { path: 'skills/SKILL.md' },
+    },
+  ],
+});
+const bundleExpression = 'FROM chunk SEARCH "billing" LIMIT 5';
+
+function makeBundle() {
+  const queryResult = queryKnowledgeImageV5(bundleImage, bundleExpression);
+  const authorization = evaluateKnowledgeQueryPolicyV5(
+    bundleImage,
+    queryResult,
+    bundlePolicy,
+    'box:reader',
+    'query'
+  );
+  const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const hit = authorization.allowedHits[0];
+  return {
+    version: 'knolo-receipt-bundle-v1',
+    type: 'openclaw-knolo-query-v1',
+    pack: {
+      byteSha256: sha256(bundleImage.bytes),
+      stateRoot: bundleImage.stateRoot,
+    },
+    principal: 'box:reader',
+    policy: bundlePolicy,
+    redacted: { caller: true },
+    receipt: {
+      version: 'openclaw-knolo-query-v1',
+      receiptId: 'qr_0123456789abcdef01234567',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      imageId: 'skills',
+      byteSha256: sha256(bundleImage.bytes),
+      stateRoot: bundleImage.stateRoot,
+      query: bundleExpression,
+      match: 'all',
+      hitCount: authorization.allowedHits.length,
+      durationMs: 4,
+      queryResult,
+      authorization,
+      returned: [{ objectId: hit.objectId, start: 0, end: 7 }],
+    },
+  };
+}
+
+const sparse = (length) => {
+  const array = [];
+  array.length = length;
+  return array;
+};
+
+// An array whose length is 2^32 - 1 but that owns no index: walking it by
+// its length would take billions of steps.
+const lengthBomb = (fill) => {
+  const target = [];
+  target.length = 0xffffffff;
+  return new Proxy(target, {
+    getOwnPropertyDescriptor(t, key) {
+      if (key === 'length') return Reflect.getOwnPropertyDescriptor(t, key);
+      return fill === undefined
+        ? undefined
+        : { value: fill, enumerable: true, writable: true, configurable: true };
+    },
+    ownKeys() {
+      return fill === undefined ? [] : ['length'];
+    },
+  });
+};
+
+const verifyBundle = (bundle) =>
+  verifyKnoloReceiptBundleV1(bundle, bundleImage.bytes);
+
+test('r14 B1: a hostile error thrown by a bundle trap is neither inspected nor rethrown', () => {
+  let messageReads = 0;
+  const thrown = new Error('trap');
+  Object.defineProperty(thrown, 'message', {
+    get() {
+      messageReads += 1;
+      return 'Unsupported receipt bundle.';
+    },
+  });
+  const bundle = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        throw thrown;
+      },
+    }
+  );
+  assert.throws(
+    () => verifyBundle(bundle),
+    (error) => {
+      assert.notEqual(error, thrown);
+      assert.equal(error.message, 'Unsupported receipt bundle.');
+      return true;
+    }
+  );
+  assert.equal(messageReads, 0);
+});
+
+test('r14 B2: array length bombs in receipt.returned and history entries are rejected quickly', () => {
+  const span = makeBundle().receipt.returned[0];
+  for (const fill of [undefined, span]) {
+    const bundle = makeBundle();
+    bundle.receipt.returned = lengthBomb(
+      fill === undefined ? undefined : { ...span }
+    );
+    const started = Date.now();
+    assert.throws(() => verifyBundle(bundle));
+    assert.ok(Date.now() - started < 5000);
+  }
+  const history = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    queryKnowledgeImageV5(image, 'FROM chunk'),
+    1
+  );
+  for (const fill of [undefined, 0]) {
+    const started = Date.now();
+    assert.throws(
+      () =>
+        verifyKnowledgeQueryHistoryV5({
+          ...history,
+          entries: lengthBomb(fill),
+        }),
+      { message: 'Malformed V5 query history entry.' }
+    );
+    assert.ok(Date.now() - started < 5000);
+  }
+});
+
+test('r14 M1: main messages and their order are kept for inherited envelopes and sparse arrays', () => {
+  assert.equal(verifyBundle(makeBundle()).ok, true);
+  assert.throws(() => verifyBundle(Object.create(makeBundle())), {
+    message: 'Unsupported receipt bundle.',
+  });
+  const inheritedRedacted = makeBundle();
+  inheritedRedacted.redacted = Object.create({ caller: true });
+  assert.throws(() => verifyBundle(inheritedRedacted), {
+    message: 'Receipt bundle redaction must name the caller.',
+  });
+  const badVersionRedacted = makeBundle();
+  badVersionRedacted.version = 'bad';
+  badVersionRedacted.redacted = Object.create({ caller: true });
+  assert.throws(() => verifyBundle(badVersionRedacted), {
+    message: 'Unsupported receipt bundle.',
+  });
+  const sparseReturned = makeBundle();
+  sparseReturned.receipt.returned = sparse(1);
+  assert.throws(() => verifyBundle(sparseReturned), {
+    message: 'Query receipt returned entries are invalid.',
+  });
+  const badVersionSparse = makeBundle();
+  badVersionSparse.version = 'bad';
+  badVersionSparse.type = 'knolo-mcp-evidence-receipt-v1';
+  badVersionSparse.receipt.returned = sparse(1);
+  assert.throws(() => verifyBundle(badVersionSparse), {
+    message: 'Unsupported receipt bundle.',
+  });
+  const evidenceSparse = makeBundle();
+  evidenceSparse.type = 'knolo-mcp-evidence-receipt-v1';
+  evidenceSparse.receipt.returned = sparse(1);
+  assert.throws(() => verifyBundle(evidenceSparse), {
+    message: 'Receipt version does not match the bundle type.',
+  });
+
+  const result = queryKnowledgeImageV5(image, 'FROM chunk');
+  const history = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    result,
+    1
+  );
+  verifyKnowledgeQueryHistoryV5(history);
+  const sparseEntries = new Array(2);
+  sparseEntries[0] = history.entries[0];
+  assert.throws(
+    () => verifyKnowledgeQueryHistoryV5({ ...history, entries: sparseEntries }),
+    { message: 'Malformed V5 query history entry.' }
+  );
+  assert.throws(
+    () =>
+      verifyKnowledgeQueryHistoryV5({
+        ...history,
+        version: 2,
+        entries: new Array(1),
+        historyRoot: 'bad',
+      }),
+    { message: 'Malformed V5 query history.' }
+  );
+});
+
+test('r14 m1: deserialized falsy orderBy and joins, and CBOR floats, get the messages of main #1230', () => {
+  const result = queryKnowledgeImageV5(image, 'FROM chunk');
+  const history = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    result,
+    1
+  );
+  const decoded = () =>
+    decodeCanonicalCbor(serializeKnowledgeQueryHistoryV1(history));
+  for (const falsy of [null, false, 0n, '']) {
+    const orderBy = decoded();
+    orderBy.entries[0].plan.orderBy = falsy;
+    assert.throws(
+      () => deserializeKnowledgeQueryHistoryV1(canonicalCbor(orderBy)),
+      { message: 'Malformed V5 query history record.' }
+    );
+    const joins = decoded();
+    joins.entries[0].plan.joins = falsy;
+    assert.throws(
+      () => deserializeKnowledgeQueryHistoryV1(canonicalCbor(joins)),
+      { message: 'Malformed V5 query history joins.' }
+    );
+  }
+  const withFilter = queryKnowledgeImageV5(image, {
+    ...result.plan,
+    filters: [{ field: 'path', op: '=', value: 'a.md' }],
+  });
+  const filtered = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    withFilter,
+    1
+  );
+  const bytes = Buffer.from(serializeKnowledgeQueryHistoryV1(filtered));
+  const value = Buffer.from(canonicalCbor('a.md'));
+  const at = bytes.indexOf(value);
+  assert.ok(at > 0);
+  // CBOR float64 1.5: the decoder rejects floats before the history is read.
+  const floated = Buffer.concat([
+    bytes.subarray(0, at),
+    Buffer.from([0xfb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0]),
+    bytes.subarray(at + value.length),
+  ]);
+  assert.throws(
+    () => deserializeKnowledgeQueryHistoryV1(new Uint8Array(floated)),
+    { message: 'Unsupported V5 CBOR value.' }
+  );
+  for (const bad of [1.5, -0, NaN]) {
+    const inMemory = structuredClone(filtered);
+    inMemory.entries[0].plan.filters[0].value = bad;
+    assert.throws(() => verifyKnowledgeQueryHistoryV5(inMemory), {
+      message: 'Malformed V5 query history filter.',
+    });
+  }
 });

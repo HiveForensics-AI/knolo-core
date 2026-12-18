@@ -127,11 +127,9 @@ function snapshotHistory(
   history: KnowledgeQueryHistoryV1
 ): KnowledgeQueryHistoryV1 {
   const malformed = 'Malformed V5 query history.';
-  // main (#1230) reports a hole in the entries array as an entry error.
-  // The snapshot rejects holes too, with the history message, so the hole is
-  // reported first, reading only data descriptors.
-  if (historyEntriesHaveHoleV1(history))
-    throw new Error('Malformed V5 query history entry.');
+  // One snapshot of the history, taken before any other read. A hole in the
+  // entries array is kept in the copy and reported below, where main reports
+  // it, after the history envelope is checked.
   const top = snapshotRecordOnceV1(history, malformed, {
     role: 'history',
     planMalformed: 'Malformed V5 query history plan.',
@@ -145,7 +143,20 @@ function snapshotHistory(
   let previousAt = -1;
   const entries: KnowledgeQueryHistoryEntryV1[] = [];
   const count = entriesInput.length;
+  // The snapshot copy is an ordinary array whose holes are absent indices.
+  // Walking its own keys, not its length, keeps this bounded when a Proxy
+  // reported a huge length and no index.
+  const entryKeys = reflectOwnKeys(entriesInput);
+  const present =
+    entryKeys[entryKeys.length - 1] === 'length'
+      ? entryKeys.length - 1
+      : entryKeys.length;
   for (let index = 0; index < count; index++) {
+    // main (#1230) reports a hole in the entries array as an entry error.
+    if (index >= present || entryKeys[index] !== `${index}`) {
+      if (index >= present || !hasOwnPropertyV1(entriesInput, `${index}`))
+        throw new Error('Malformed V5 query history entry.');
+    }
     const source = entriesInput[index];
     // An entry must be a record: the copy of an array keeps Array.prototype,
     // so reading an entry field from it could consult that prototype.
@@ -304,50 +315,49 @@ function asEntry(value: CborValue): KnowledgeQueryHistoryEntryV1 {
 }
 function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
   const plan = asRecord(value as CborValue);
-  const filters = plan.filters;
+  // Fields are read as own fields, as on main (#1230).
+  const own = (key: string): CborValue | undefined =>
+    hasOwnPropertyV1(plan, key) ? plan[key] : undefined;
+  const filters = own('filters');
   if (!Array.isArray(filters))
     throw new Error('Malformed V5 query history plan filters.');
-  const joins = plan.joins;
   const result: KnowledgeQueryPlanV1 = {
-    version: asNumber(plan.version) as 1,
-    source: asString(plan.source) as 'knowledge-image-v5',
-    kind: plan.kind === null ? null : asString(plan.kind),
+    version: asNumber(own('version')) as 1,
+    source: asString(own('source')) as 'knowledge-image-v5',
+    kind: own('kind') === null ? null : asString(own('kind')),
     filters: filters.map((filter) => {
       const item = asRecord(filter);
-      if (item.op !== '=')
+      const ownItem = (key: string): CborValue | undefined =>
+        hasOwnPropertyV1(item, key) ? item[key] : undefined;
+      if (ownItem('op') !== '=')
         throw new Error('Malformed V5 query history filter.');
       return {
-        field: asString(item.field),
+        field: asString(ownItem('field')),
         op: '=' as const,
-        value: scalar(item.value),
+        value: scalar(ownItem('value')),
       };
     }),
-    search: plan.search === null ? null : asString(plan.search),
-    limit: asNumber(plan.limit),
-    ...(plan.orderBy !== undefined
-      ? {
-          orderBy:
-            plan.orderBy === null
-              ? (null as unknown as KnowledgeQueryPlanV1['orderBy'])
-              : asOrder(plan.orderBy),
-        }
-      : {}),
-    ...(joins !== undefined
-      ? {
-          joins: asJoinList(joins).map((join) => {
-            const item = asRecord(join);
-            return {
-              kind: item.kind === null ? null : asString(item.kind),
-              leftField: asString(item.leftField),
-              rightField: asString(item.rightField),
-            };
-          }),
-        }
-      : {}),
-    ...(plan.textQuery !== undefined
-      ? { textQuery: asTextQuery(plan.textQuery) }
-      : {}),
+    search: own('search') === null ? null : asString(own('search')),
+    limit: asNumber(own('limit')),
   };
+  // orderBy: null is not a record, as on main (#1230).
+  if (own('orderBy') !== undefined)
+    result.orderBy = asOrder(own('orderBy') as CborValue);
+  const joins = own('joins');
+  if (joins !== undefined) {
+    result.joins = asJoinList(joins).map((join) => {
+      const item = asRecord(join);
+      const ownItem = (key: string): CborValue | undefined =>
+        hasOwnPropertyV1(item, key) ? item[key] : undefined;
+      return {
+        kind: ownItem('kind') === null ? null : asString(ownItem('kind')),
+        leftField: asString(ownItem('leftField')),
+        rightField: asString(ownItem('rightField')),
+      };
+    });
+  }
+  if (own('textQuery') !== undefined)
+    result.textQuery = asTextQuery(own('textQuery'));
   validatePlan(result);
   return result;
 }
@@ -361,9 +371,11 @@ function asOrder(value: CborValue): {
   direction: 'asc' | 'desc';
 } {
   const order = asRecord(value);
+  const own = (key: string): CborValue | undefined =>
+    hasOwnPropertyV1(order, key) ? order[key] : undefined;
   return {
-    field: asString(order.field),
-    direction: asString(order.direction) as 'asc' | 'desc',
+    field: asString(own('field')),
+    direction: asString(own('direction')) as 'asc' | 'desc',
   };
 }
 function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
@@ -508,13 +520,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function scalar(
   value: CborValue | undefined
 ): null | boolean | number | string {
-  if (
-    value === null ||
-    typeof value === 'boolean' ||
-    typeof value === 'number' ||
-    typeof value === 'string'
-  )
-    return value;
+  // Same rule as main (#1230): -0, a non-integer and NaN are not scalars.
+  if (isScalar(value)) return value;
   throw new Error('Malformed V5 query history scalar.');
 }
 function isScalar(value: unknown): value is null | boolean | number | string {
@@ -588,40 +595,4 @@ function validateAt(at: number): void {
     throw new Error(
       'V5 query history time must be a non-negative safe integer.'
     );
-}
-
-// True when the history's own entries property is a data property holding an
-// array with a missing index. Accessors are not called.
-function historyEntriesHaveHoleV1(history: unknown): boolean {
-  if (typeof history !== 'object' || history === null) return false;
-  try {
-    const entriesDescriptor = reflectGetOwnPropertyDescriptor(
-      history,
-      'entries'
-    );
-    if (
-      entriesDescriptor === undefined ||
-      !hasOwnPropertyV1(entriesDescriptor, 'value')
-    )
-      return false;
-    const entries: unknown = entriesDescriptor.value;
-    if (!arrayIsArray(entries)) return false;
-    const lengthDescriptor = reflectGetOwnPropertyDescriptor(
-      entries as object,
-      'length'
-    );
-    if (
-      lengthDescriptor === undefined ||
-      !hasOwnPropertyV1(lengthDescriptor, 'value')
-    )
-      return false;
-    const length: unknown = lengthDescriptor.value;
-    if (typeof length !== 'number' || !numberIsSafeInteger(length))
-      return false;
-    for (let index = 0; index < length; index++)
-      if (!hasOwnPropertyV1(entries as object, `${index}`)) return true;
-    return false;
-  } catch {
-    return false;
-  }
 }
