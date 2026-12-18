@@ -103,7 +103,13 @@ depend on the host's Unicode data.
 
 `unicode-nfkc-v2` uses frozen Unicode 17.0.0 tables in `@knolo/core` and never calls
 `String.prototype.normalize`, `toLowerCase` or a Unicode property regular expression,
-so every host gives the same result:
+so every host gives the same text-matching result (reference fixture:
+`conformance/v5/query-v2-text-matcher.fixture.json`). Note that metadata
+`where` filters, `joins`, `orderBy`, and index scalar keys retain v1 host
+`toLowerCase()` semantics; mixed plans combining `textQuery` with non-ASCII
+metadata filters on characters whose case folding changed across Unicode
+versions (for example U+1C89/U+1C8A between Unicode 15 and 17) remain
+host-dependent on the metadata leg:
 
 1. **Stream-Safe.** UAX #15 Stream-Safe Text Format: a U+034F COMBINING
    GRAPHEME JOINER is inserted before a code point when the run of
