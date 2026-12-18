@@ -152,7 +152,7 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.5` over stdio. Knolo does not call a model. A search
   returns a query receipt. `SATISFIED` means evidence requirements were met.
 - [Flowise](integrations/flowise.md) — a Flowise Custom MCP node value for
-  published `@knolo/mcp@0.2.4` over stdio. A Python smoke calls the same
+  published `@knolo/mcp@0.2.5` over stdio. A Python smoke calls the same
   server. Knolo does not call a model. A search returns a query receipt.
   `SATISFIED` means evidence requirements were met.
 - [Dify](integrations/dify.md) — Dify 1.19.0 registers an MCP server by
