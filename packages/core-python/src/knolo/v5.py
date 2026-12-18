@@ -325,12 +325,9 @@ def _parse_literal(token: tuple[str, str]) -> Any:
 
 def _matches_filter(obj: KnowledgeObjectV5, item: dict[str, Any]) -> bool:
     actual = _query_field(obj, item["field"])
-    expected = item["value"]
     if not _is_scalar(actual):
         return False
-    if isinstance(actual, str) and isinstance(expected, str):
-        return _normalize_query_text(actual) == expected
-    return actual == expected
+    return _same_scalar(actual, item["value"])
 
 
 def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObjectV5, joins: list[dict[str, Any]]) -> list[str] | None:
@@ -394,6 +391,10 @@ def _is_scalar(value: Any) -> bool:
 
 
 def _same_scalar(left: Any, right: Any) -> bool:
+    # bool is a subclass of int in Python, but the EQL literals keep the two
+    # apart the way @knolo/core does: true != 1 and false != 0.
+    if isinstance(left, bool) != isinstance(right, bool):
+        return False
     if isinstance(left, str) and isinstance(right, str):
         return _normalize_query_text(left) == _normalize_query_text(right)
     return left == right
