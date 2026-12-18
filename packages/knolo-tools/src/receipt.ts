@@ -6,6 +6,8 @@ import {
   type KnoloReceiptBundleV1,
 } from '@knolo/core';
 
+export type { KnoloReceiptBundleReportV1 } from '@knolo/core';
+
 /**
  * Version tag of the portable answer object produced by {@link citeReceiptBundle}.
  * Mirrors `knolo receipt cite` in @knolo/cli so adapters can emit the same shape.
@@ -121,6 +123,23 @@ function sameJsonValue(left: unknown, right: unknown, depth = 0): boolean {
 }
 
 /**
+ * Verify a portable receipt bundle against image bytes and return the core
+ * report. This is the verify-only counterpart to {@link citeReceiptBundle}:
+ * it returns the verification result (integrity, decision, tool, receipt id)
+ * without building a `knolo-verified-answer-v1` object, reading a path,
+ * contacting a registry, or shelling out. Throws on any mismatch.
+ *
+ * @param bundle     Parsed `knolo-receipt-bundle-v1` object.
+ * @param imageBytes The Knowledge Image V5 bytes the bundle pins.
+ */
+export function verifyKnoloReceiptBundle(
+  bundle: KnoloReceiptBundleV1,
+  imageBytes: ArrayBufferLike | Uint8Array
+): KnoloReceiptBundleReportV1 {
+  return verifyKnoloReceiptBundleV1(bundle, imageBytes);
+}
+
+/**
  * Verify a portable receipt bundle against image bytes and produce a
  * `knolo-verified-answer-v1` object. Throws on any mismatch, including when
  * `rawBundle` does not decode to the verified `bundle`; nothing is returned
@@ -137,7 +156,7 @@ export function citeReceiptBundle(
   imageBytes: ArrayBufferLike | Uint8Array,
   rawBundle: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleCitation {
-  const report = verifyKnoloReceiptBundleV1(bundle, imageBytes);
+  const report = verifyKnoloReceiptBundle(bundle, imageBytes);
   const answer = buildVerifiedAnswer(bundle, rawBundle);
   return { report, answer };
 }
