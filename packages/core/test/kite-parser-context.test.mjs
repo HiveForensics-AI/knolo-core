@@ -198,3 +198,139 @@ test('parsers read contract.obligations and rules.completeness only once', () =>
   });
   assert.equal(changesReads, 1);
 });
+
+test('parsers memoize validated fields so mutating getters cannot alter returned values', () => {
+  let changeObReads = 0;
+  const parsedChanges = parseKiteChanges(
+    {
+      format: 'knolo-kite-changes-1',
+      changes: [
+        {
+          id: 'one',
+          kind: 'retract',
+          get obligationId() {
+            changeObReads += 1;
+            return changeObReads === 1 ? 'a' : 'other';
+          },
+        },
+      ],
+    },
+    contract
+  );
+  assert.deepEqual(parsedChanges.changes, [
+    { id: 'one', kind: 'retract', obligationId: 'a' },
+  ]);
+  assert.equal(changeObReads, 1);
+
+  let compObReads = 0;
+  let conflictRightReads = 0;
+  const twoObligationContract = {
+    ...contract,
+    obligations: [
+      { id: 'a', kind: 'evidence', term: 't1' },
+      { id: 'b', kind: 'evidence', term: 't2' },
+    ],
+  };
+  const parsedRules = parseKiteRules(
+    {
+      ...rules,
+      conflicts: [
+        {
+          left: 'a',
+          get right() {
+            conflictRightReads += 1;
+            return conflictRightReads === 1 ? 'b' : 'tampered';
+          },
+        },
+      ],
+      completeness: [
+        {
+          id: 'r1',
+          collection: 'c1',
+          get obligationId() {
+            compObReads += 1;
+            return compObReads === 1 ? 'a' : 'tampered';
+          },
+        },
+      ],
+    },
+    twoObligationContract
+  );
+  assert.deepEqual(parsedRules.conflicts, [{ left: 'a', right: 'b' }]);
+  assert.deepEqual(parsedRules.completeness, [
+    { id: 'r1', collection: 'c1', obligationId: 'a' },
+  ]);
+  assert.equal(conflictRightReads, 1);
+  assert.equal(compObReads, 1);
+
+  let declIdReads = 0;
+  const parsedComp = parseKiteCompleteness(
+    {
+      format: 'knolo-kite-completeness-1',
+      declarations: [
+        {
+          get id() {
+            declIdReads += 1;
+            return declIdReads === 1 ? 'r1' : 'tampered';
+          },
+          collection: 'c1',
+          signed: true,
+        },
+      ],
+    },
+    parsedRules
+  );
+  assert.deepEqual(parsedComp.declarations, [
+    { id: 'r1', collection: 'c1', signed: true },
+  ]);
+  assert.equal(declIdReads, 1);
+});
+
+test('parsers convert null context elements, throwing getters, and revoked Proxies into KITE_RULES_INVALID', () => {
+  assert.throws(
+    () => parseKiteRules(rules, { obligations: [null] }),
+    rulesError(
+      'contract.obligations element must be an object with a string id.',
+      'contract.obligations.0'
+    )
+  );
+  assert.throws(
+    () => parseKiteChanges(changes, { obligations: [null] }),
+    rulesError(
+      'contract.obligations element must be an object with a string id.',
+      'contract.obligations.0'
+    )
+  );
+  assert.throws(
+    () =>
+      parseKiteCompleteness(
+        { format: 'knolo-kite-completeness-1', declarations: [] },
+        { completeness: [null] }
+      ),
+    rulesError(
+      'rules.completeness element must be an object with string id and collection.',
+      'rules.completeness.0'
+    )
+  );
+  assert.throws(
+    () =>
+      parseKiteRules(rules, {
+        get obligations() {
+          throw new Error('boom');
+        },
+      }),
+    rulesError('contract.obligations must be an array.', 'contract.obligations')
+  );
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.throws(
+    () => parseKiteRules(rules, revoked.proxy),
+    rulesError('contract must be an object.', 'contract')
+  );
+  const revokedList = Proxy.revocable([], {});
+  revokedList.revoke();
+  assert.throws(
+    () => parseKiteChanges(changes, { obligations: revokedList.proxy }),
+    rulesError('contract.obligations must be an array.', 'contract.obligations')
+  );
+});
