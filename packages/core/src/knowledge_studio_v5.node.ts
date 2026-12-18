@@ -64,6 +64,9 @@ function isNormalizedAbsolutePath(value: unknown): value is string {
 export function createKnowledgeStudioServiceV5(
   options: KnowledgeStudioServiceOptionsV1
 ): KnowledgeStudioServiceV1 {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new Error('V5 Studio service options must be an object.');
+  }
   const path = options.path ?? DEFAULT_STUDIO_PATH;
   if (!isNormalizedAbsolutePath(path)) {
     throw new Error(

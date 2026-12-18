@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createKnowledgeImageV5 } from '../dist/index.js';
 import { createKnowledgeStudioServiceV5 } from '../dist/node.js';
 
 const service = () =>
@@ -47,4 +48,27 @@ test('handle keeps its responses for real requests and invalid URLs', async () =
     method: 'get',
   });
   assert.equal(lower.status, 503);
+});
+
+test('handle still serves the snapshot for GET and HEAD', async () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('studio service'),
+        meta: {},
+      },
+    ],
+  });
+  const s = createKnowledgeStudioServiceV5({
+    load: () => ({ image: image.bytes }),
+  });
+  const get = await s.handle(new Request('https://studio.invalid/studio/v5'));
+  assert.equal(get.status, 200);
+  assert.equal((await get.json()).readOnly, true);
+  const head = await s.handle(
+    new Request('https://studio.invalid/studio/v5', { method: 'HEAD' })
+  );
+  assert.equal(head.status, 200);
+  assert.equal(await head.text(), '');
 });
