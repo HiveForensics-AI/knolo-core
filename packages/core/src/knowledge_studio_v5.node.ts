@@ -92,16 +92,23 @@ export function createKnowledgeStudioServiceV5(
     });
 
   const handle = async (request: Request): Promise<Response> => {
+    let requestUrl: string;
     let pathname: string;
     try {
-      pathname = new URL(request.url).pathname;
+      requestUrl = request.url;
+      pathname = new URL(requestUrl).pathname;
     } catch {
       return json({ error: 'invalid_request_url' }, 400);
     }
 
-    // A request-like object whose method is not a string is answered like an
-    // invalid URL, instead of throwing a TypeError from toUpperCase.
-    const requestMethod: unknown = request.method;
+    // A request-like object whose method is unreadable or not a string is
+    // answered like an invalid URL, instead of rejecting with an exception.
+    let requestMethod: unknown;
+    try {
+      requestMethod = request.method;
+    } catch {
+      return json({ error: 'invalid_request_method' }, 400);
+    }
     if (typeof requestMethod !== 'string') {
       return json({ error: 'invalid_request_method' }, 400);
     }
@@ -113,9 +120,10 @@ export function createKnowledgeStudioServiceV5(
       });
     }
 
+    const authorizeRead = options.authorizeRead;
     if (
-      options.authorizeRead &&
-      (await options.authorizeRead({ method, url: request.url })) !== true
+      authorizeRead &&
+      (await authorizeRead.call(options, { method, url: requestUrl })) !== true
     ) {
       return json({ error: 'studio_read_not_authorized' }, 403);
     }

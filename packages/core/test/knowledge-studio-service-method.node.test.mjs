@@ -86,3 +86,85 @@ test('handle reads request.method only once', async () => {
   assert.equal(response.status, 404);
   assert.equal(reads, 1);
 });
+
+test('V5 Studio service reads request.url and options.authorizeRead once so routing and auth see the same URL', async () => {
+  let urlReads = 0;
+  let authorizeReadPropReads = 0;
+  let authorizedUrl = null;
+  const options = {
+    load: () => ({
+      image: {
+        format: 'knolo-image-v5',
+        stateRoot: 'sha256-' + '0'.repeat(64),
+      },
+      leases: [],
+      sync: { peers: [] },
+      receipts: [],
+    }),
+    get authorizeRead() {
+      authorizeReadPropReads += 1;
+      return ({ url }) => {
+        authorizedUrl = url;
+        return false;
+      };
+    },
+  };
+  const service = createKnowledgeStudioServiceV5(options);
+  const response = await service.handle({
+    method: 'GET',
+    get url() {
+      urlReads += 1;
+      return urlReads === 1
+        ? 'https://studio.invalid/studio/v5'
+        : 'https://studio.invalid/other';
+    },
+  });
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), {
+    error: 'studio_read_not_authorized',
+  });
+  assert.equal(urlReads, 1);
+  assert.equal(authorizeReadPropReads, 1);
+  assert.equal(authorizedUrl, 'https://studio.invalid/studio/v5');
+});
+
+test('V5 Studio service returns 400 when request.method throws or is refused by a Proxy without calling load or authorizeRead', async () => {
+  let loadCalled = false;
+  let authorizeCalled = false;
+  const service = createKnowledgeStudioServiceV5({
+    load: () => {
+      loadCalled = true;
+      throw new Error('should not load');
+    },
+    authorizeRead: () => {
+      authorizeCalled = true;
+      return true;
+    },
+  });
+
+  const throwingRequest = {
+    url: 'https://studio.invalid/studio/v5',
+    get method() {
+      throw new Error('boom method');
+    },
+  };
+  const res1 = await service.handle(throwingRequest);
+  assert.equal(res1.status, 400);
+  assert.deepEqual(await res1.json(), { error: 'invalid_request_method' });
+
+  const proxyRequest = new Proxy(
+    { url: 'https://studio.invalid/studio/v5' },
+    {
+      get(target, prop, receiver) {
+        if (prop === 'method') throw new TypeError('refused');
+        return Reflect.get(target, prop, receiver);
+      },
+    }
+  );
+  const res2 = await service.handle(proxyRequest);
+  assert.equal(res2.status, 400);
+  assert.deepEqual(await res2.json(), { error: 'invalid_request_method' });
+
+  assert.equal(loadCalled, false);
+  assert.equal(authorizeCalled, false);
+});
