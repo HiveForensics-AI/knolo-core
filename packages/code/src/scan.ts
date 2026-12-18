@@ -254,7 +254,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
           ? source.text.slice(node.getStart(source), declarations.pos)
           : undefined;
       for (const declaration of declarations) {
-        const name = nodeName(declaration.name, 'default');
+        const name = bindingName(declaration.name, 'default');
         const initializer = unwrapExpression(declaration.initializer);
         if (initializer && ts.isClassExpression(initializer)) {
           handledClasses.add(initializer);
@@ -539,14 +539,20 @@ function compareChunks(left: CodeChunk, right: CodeChunk): number {
 }
 
 function assignUniqueIds(chunks: CodeChunk[]): void {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
   for (const chunk of chunks) {
-    const count = seen.get(chunk.id) ?? 0;
-    seen.set(chunk.id, count + 1);
-    if (count === 0) continue;
-    const suffix = `-${count + 1}`;
-    const base = chunk.id.slice(0, Math.max(1, 200 - suffix.length));
-    chunk.id = `${base}${suffix}`;
+    if (!used.has(chunk.id)) {
+      used.add(chunk.id);
+      continue;
+    }
+    let suffix = 2;
+    let candidate = `${chunk.id}-${suffix}`;
+    while (used.has(candidate)) {
+      suffix += 1;
+      candidate = `${chunk.id}-${suffix}`;
+    }
+    chunk.id = candidate;
+    used.add(candidate);
   }
 }
 
@@ -569,6 +575,33 @@ function lineRange(
   const endPosition = Math.max(node.getStart(source), node.getEnd() - 1);
   const end = source.getLineAndCharacterOfPosition(endPosition).line + 1;
   return { start, end: Math.max(start, end) };
+}
+
+function bindingName(name: ts.BindingName, fallback: string): string {
+  if (ts.isIdentifier(name)) return name.text;
+  const collected: string[] = [];
+  collectBindingIdentifiers(name, collected);
+  return collected.length > 0 ? collected.join('_') : fallback;
+}
+
+function collectBindingIdentifiers(
+  name: ts.BindingName,
+  target: string[]
+): void {
+  if (ts.isIdentifier(name)) {
+    target.push(name.text);
+    return;
+  }
+  if (ts.isObjectBindingPattern(name)) {
+    for (const element of name.elements) {
+      collectBindingIdentifiers(element.name, target);
+    }
+    return;
+  }
+  for (const element of name.elements) {
+    if (ts.isOmittedExpression(element)) continue;
+    collectBindingIdentifiers(element.name, target);
+  }
 }
 
 function nodeName(name: ts.Node | undefined, fallback: string): string {
