@@ -64,3 +64,35 @@ test('local model adapter normalizes trailing slashes and rejects null/non-JSON 
     );
   }
 });
+
+test('local model adapter rejects invalid endpoints, blank models, inherited fields, and non-object JSON outputs', async () => {
+  for (const badEndpoint of ['', '   ', 'file:///etc/passwd', 'ftp://ollama.test', 'http://user:pass@ollama.test', 'http://ollama.test?q=1', 'http://ollama.test#frag']) {
+    await assert.rejects(
+      () => proposeCegWithOllama({ evidence: [], schema: {}, endpoint: badEndpoint, fetchImpl: async () => { throw new Error('should not fetch'); } }),
+      /Ollama CEG endpoint must be a valid http\(s\) URL/,
+    );
+  }
+
+  for (const badModel of ['', '   ']) {
+    await assert.rejects(
+      () => proposeCegWithOllama({ evidence: [], schema: {}, model: badModel, fetchImpl: async () => { throw new Error('should not fetch'); } }),
+      /Ollama CEG model must be a non-empty string/,
+    );
+  }
+
+  const inheritedBody = Object.create({ message: { content: '{"concepts":[]}' } });
+  const inheritedContent = { message: Object.create({ content: '{"concepts":[]}' }) };
+  for (const payload of [inheritedBody, inheritedContent]) {
+    await assert.rejects(
+      () => proposeCegWithOllama({ evidence: [], schema: {}, fetchImpl: async () => ({ ok: true, async json() { return payload; } }) }),
+      /CEG_PRODUCER_OUTPUT_INVALID/,
+    );
+  }
+
+  for (const nonObject of ['null', '[]', '42', '"text"', 'true']) {
+    await assert.rejects(
+      () => proposeCegWithOllama({ evidence: [], schema: {}, fetchImpl: async () => ({ ok: true, async json() { return { message: { content: nonObject } }; } }) }),
+      /CEG_PRODUCER_OUTPUT_INVALID/,
+    );
+  }
+});

@@ -344,3 +344,45 @@ test('flight CLI rejects unknown flags, cross-subcommand flags, empty values, an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('flight CLI rejects duplicate value flags, invalid UTF-8 events, and accepts BOM-prefixed events JSON', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-harden-'));
+  try {
+    const rawEvents = readFileSync(path.join(fixture, 'events.json'));
+    const rawLog = readFileSync(path.join(fixture, 'sample.log'));
+    writeFileSync(path.join(dir, 'events.json'), rawEvents);
+    writeFileSync(path.join(dir, 'sample.log'), rawLog);
+
+    const dup = run(
+      ['flight', 'ingest', '--events', 'events.json', '--events', 'events.json', '--log', 'sample.log', '--out', 'dup.knolo'],
+      dir
+    );
+    assert.equal(dup.status, 1);
+    assert.match(dup.stderr, /Duplicate flight option "--events"/);
+    assert.equal(existsSync(path.join(dir, 'dup.knolo')), false);
+
+    // Invalid UTF-8 inside a JSON string must fail closed instead of substituting U+FFFD.
+    const idx = rawEvents.indexOf(Buffer.from('flight-events-1'));
+    assert.ok(idx > 0);
+    const badUtf8 = Buffer.concat([rawEvents.subarray(0, idx), Buffer.from([0xff]), rawEvents.subarray(idx + 1)]);
+    writeFileSync(path.join(dir, 'bad-utf8.json'), badUtf8);
+    const rejected = run(
+      ['flight', 'ingest', '--events', 'bad-utf8.json', '--log', 'sample.log', '--out', 'bad.knolo'],
+      dir
+    );
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /FLIGHT_EVENTS_INVALID/);
+    assert.equal(existsSync(path.join(dir, 'bad.knolo')), false);
+
+    // UTF-8 BOM-prefixed valid events.json should ingest cleanly.
+    writeFileSync(path.join(dir, 'bom-events.json'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), rawEvents]));
+    const bom = run(
+      ['flight', 'ingest', '--events', 'bom-events.json', '--log', 'sample.log', '--out', 'bom.knolo'],
+      dir
+    );
+    assert.equal(bom.status, 0, bom.stderr);
+    assert.equal(existsSync(path.join(dir, 'bom.knolo')), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

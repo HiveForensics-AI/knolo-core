@@ -199,3 +199,120 @@ test('knolo kite rejects a value flag with a missing value', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('knolo kite rejects cross-subcommand flags, duplicate flags, and invalid UTF-8 JSON', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-kite-harden-'));
+  const runIn = (args) =>
+    spawnSync(process.execPath, [cliPath, 'kite', ...args], {
+      cwd: dir,
+      encoding: 'utf8',
+    });
+  try {
+    const imagePath = path.join(dir, 'policy.knolo');
+    writeFileSync(
+      imagePath,
+      Buffer.from(
+        createKnowledgeImageV5({
+          actor: 'kite-cli',
+          sequence: 1,
+          objects: [
+            {
+              kind: 'chunk',
+              bytes: Buffer.from(
+                'The security policy forbids contractor access.\n'
+              ),
+              meta: { source: 'policy.md' },
+            },
+          ],
+        }).bytes
+      )
+    );
+    const base = [
+      '--image',
+      imagePath,
+      '--contract',
+      path.join(example, 'contract.json'),
+      '--rules',
+      path.join(example, 'rules.json'),
+    ];
+
+    const evalWithCert = runIn([
+      'evaluate',
+      ...base,
+      '--certificate',
+      path.join(dir, 'cert.json'),
+    ]);
+    assert.equal(evalWithCert.status, 1);
+    assert.match(
+      evalWithCert.stderr,
+      /Option "--certificate" is not supported by kite evaluate\./
+    );
+
+    const verifyWithOut = runIn([
+      'verify',
+      ...base,
+      '--certificate',
+      path.join(dir, 'cert.json'),
+      '--out',
+      path.join(dir, 'result.json'),
+    ]);
+    assert.equal(verifyWithOut.status, 1);
+    assert.match(
+      verifyWithOut.stderr,
+      /Option "--out" is not supported by kite verify\./
+    );
+
+    const verifyWithJson = runIn([
+      'verify',
+      ...base,
+      '--certificate',
+      path.join(dir, 'cert.json'),
+      '--json',
+    ]);
+    assert.equal(verifyWithJson.status, 1);
+    assert.match(
+      verifyWithJson.stderr,
+      /Option "--json" is not supported by kite verify\./
+    );
+
+    const dupFlag = runIn([
+      'evaluate',
+      ...base,
+      '--as-of',
+      '2026-11-10',
+      '--as-of',
+      '2026-11-11',
+    ]);
+    assert.equal(dupFlag.status, 1);
+    assert.match(dupFlag.stderr, /Duplicate kite option "--as-of"\./);
+
+    const badUtf8Contract = path.join(dir, 'bad-utf8.json');
+    const rawContract = readFileSync(
+      path.join(example, 'contract.json'),
+      'utf8'
+    );
+    // Inject an invalid UTF-8 byte (0xff) inside a JSON string value.
+    const rawBuf = Buffer.from(rawContract, 'utf8');
+    const idx = rawBuf.indexOf(Buffer.from('contractor'));
+    assert.ok(idx > 0);
+    const corrupted = Buffer.concat([
+      rawBuf.subarray(0, idx),
+      Buffer.from([0xff]),
+      rawBuf.subarray(idx + 1),
+    ]);
+    writeFileSync(badUtf8Contract, corrupted);
+    const badUtf8 = runIn([
+      'evaluate',
+      '--image',
+      imagePath,
+      '--contract',
+      badUtf8Contract,
+      '--rules',
+      path.join(example, 'rules.json'),
+    ]);
+    assert.equal(badUtf8.status, 1);
+    assert.match(badUtf8.stderr, /KITE_CONTRACT_INVALID: .*not valid UTF-8\./);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

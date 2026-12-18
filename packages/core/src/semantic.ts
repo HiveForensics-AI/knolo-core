@@ -48,25 +48,26 @@ function clampInt8(value: number): number {
   return value;
 }
 
+const F32_SCRATCH = new Float32Array(1);
+const U32_SCRATCH = new Uint32Array(F32_SCRATCH.buffer);
+
 function float32ToFloat16(value: number): number {
   if (Number.isNaN(value)) return 0x7e00;
   if (value === Infinity) return 0x7c00;
   if (value === -Infinity) return 0xfc00;
 
-  const f32 = new Float32Array(1);
-  const u32 = new Uint32Array(f32.buffer);
-  f32[0] = value;
-  const bits = u32[0];
+  F32_SCRATCH[0] = value;
+  const bits = U32_SCRATCH[0];
 
   const sign = (bits >>> 16) & 0x8000;
-  let exp = (bits >>> 23) & 0xff;
+  const exp = (bits >>> 23) & 0xff;
   let mantissa = bits & 0x7fffff;
 
   if (exp === 0xff) {
     return sign | (mantissa ? 0x7e00 : 0x7c00);
   }
 
-  const halfExp = exp - 127 + 15;
+  let halfExp = exp - 127 + 15;
 
   if (halfExp >= 0x1f) {
     return sign | 0x7c00;
@@ -83,8 +84,8 @@ function float32ToFloat16(value: number): number {
     mantissa += 0x2000;
     if (mantissa & 0x800000) {
       mantissa = 0;
-      exp += 1;
-      if (exp > 142) return sign | 0x7c00;
+      halfExp += 1;
+      if (halfExp >= 0x1f) return sign | 0x7c00;
     }
   }
 

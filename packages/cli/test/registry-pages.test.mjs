@@ -486,3 +486,33 @@ test('command help and the docs describe registry list pagination', () => {
     assert.ok(text.includes(describeRegistryListPages('packs')), relativePath);
   }
 });
+
+test('RegistryError, RegistryNetworkError, and registryErrorMessage handle falsy causes, missing options, and inherited body.error', async () => {
+  const { RegistryNetworkError, registryErrorMessage } = await import(
+    '../bin/registry/errors.mjs'
+  );
+  const errZero = new RegistryError('boom', { status: 500, cause: 0 });
+  assert.equal(errZero.cause, 0);
+  const errEmpty = new RegistryNetworkError('net', {
+    url: 'https://hub.example',
+    cause: '',
+  });
+  assert.equal(errEmpty.cause, '');
+  assert.equal(new RegistryError('null-opts', null).status, undefined);
+  assert.equal(new RegistryNetworkError('null-opts', null).url, undefined);
+
+  assert.equal(registryErrorMessage(), 'Registry request failed.');
+  assert.equal(registryErrorMessage(null), 'Registry request failed.');
+
+  const inheritedBody = Object.create({ error: 'spoofed prototype error' });
+  assert.equal(
+    registryErrorMessage({ status: 404, body: inheritedBody }),
+    'Registry resource not found.'
+  );
+  const arrayBody = [];
+  arrayBody.error = 'array error';
+  assert.equal(
+    registryErrorMessage({ status: 404, body: arrayBody }),
+    'Registry resource not found.'
+  );
+});

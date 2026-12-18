@@ -490,6 +490,64 @@ test('a second sha256 mount without --id does not replace the first', async () =
   }
 });
 
+test('mount add prints one JSON report on both a cache miss and a hit', async (t) => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const { digest, policyPath } = await writeImage(cwd, image);
+    const registry = 'https://hub.example.test';
+    const artifact = 'https://files.example.test/notes.v5';
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      requests.push(String(url));
+      if (String(url) === artifact) return new Response(image.bytes);
+      return Response.json({
+        name: 'acme/notes',
+        version: '1.0.0',
+        format: 'V5',
+        sha256: digest,
+        stateRoot: image.stateRoot,
+        sizeBytes: image.bytes.length,
+        url: artifact,
+      });
+    });
+
+    for (const config of ['first.json', 'second.json']) {
+      const stdout = [];
+      const report = await runMountCli(
+        [
+          'add',
+          'acme/notes@1.0.0',
+          '--config',
+          config,
+          '--policy',
+          policyPath,
+          '--audit-dir',
+          'audit',
+        ],
+        {
+          core,
+          cwd,
+          homeDir: home,
+          env: { KNOLO_HUB_URL: registry },
+          print: (line) => stdout.push(line),
+        }
+      );
+      assert.deepEqual(JSON.parse(stdout.join('\n')), report);
+      assert.equal(report.action, 'add');
+      assert.equal(report.path, cachePath(home, digest));
+      assert.equal(report.stateRoot, image.stateRoot);
+    }
+    assert.deepEqual(requests, [
+      `${registry}/api/v1/packs/acme/notes/1.0.0`,
+      artifact,
+    ]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a missing pack reference runs add, and a failed add writes nothing', async () => {
   const { cwd, home } = await layout();
   try {

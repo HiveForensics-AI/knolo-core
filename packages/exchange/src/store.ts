@@ -6,23 +6,25 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const ID = /^sha256-[0-9a-f]{64}$/;
 
 export function blobPath(store: string, sha256: string): string {
-  if (!SHA256.test(sha256)) throw new Error('Malformed V5 exchange sha256.');
+  if (typeof sha256 !== 'string' || !SHA256.test(sha256))
+    throw new Error('Malformed V5 exchange sha256.');
   return path.join(store, 'blobs', `${sha256}.knolo`);
 }
 
 export function offerPath(store: string, offerId: string): string {
-  if (!ID.test(offerId)) throw new Error('Malformed V5 exchange offer id.');
+  if (typeof offerId !== 'string' || !ID.test(offerId))
+    throw new Error('Malformed V5 exchange offer id.');
   return path.join(store, 'offers', `${offerId}.cbor`);
 }
 
 export function decisionPath(store: string, decisionId: string): string {
-  if (!ID.test(decisionId))
+  if (typeof decisionId !== 'string' || !ID.test(decisionId))
     throw new Error('Malformed V5 exchange decision id.');
   return path.join(store, 'decisions', `${decisionId}.cbor`);
 }
 
 export function servedPath(store: string, decisionId: string): string {
-  if (!ID.test(decisionId))
+  if (typeof decisionId !== 'string' || !ID.test(decisionId))
     throw new Error('Malformed V5 exchange decision id.');
   return path.join(store, 'served', `${decisionId}`);
 }
@@ -59,19 +61,36 @@ export async function writeEndpoint(store: string, url: string): Promise<void> {
 }
 
 export async function readEndpoint(store: string): Promise<string> {
-  const parsed = JSON.parse(
-    await readFile(endpointPath(store), 'utf8')
-  ) as unknown;
+  const text = new TextDecoder('utf-8', { fatal: true })
+    .decode(await readFile(endpointPath(store)))
+    .replace(/^\uFEFF/, '');
+  const parsed = JSON.parse(text) as unknown;
   if (
     !parsed ||
     typeof parsed !== 'object' ||
     Array.isArray(parsed) ||
+    !Object.prototype.hasOwnProperty.call(parsed, 'url') ||
     typeof (parsed as { url?: unknown }).url !== 'string'
   ) {
     throw new Error('V5 exchange endpoint file is malformed.');
   }
   const url = (parsed as { url: string }).url;
-  if (!url.startsWith('https://'))
+  if (/[\x00-\x1f\x7f]/.test(url)) {
     throw new Error('V5 exchange endpoint url must be https.');
+  }
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new Error('V5 exchange endpoint url must be https.');
+  }
+  if (
+    parsedUrl.protocol !== 'https:' ||
+    !parsedUrl.hostname ||
+    parsedUrl.username ||
+    parsedUrl.password
+  ) {
+    throw new Error('V5 exchange endpoint url must be https.');
+  }
   return url.replace(/\/$/, '');
 }
