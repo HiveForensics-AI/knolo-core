@@ -409,6 +409,8 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     digest.update('\0');
     digest.update(summaryBody);
     digest.update('\0');
+    // Old pins could omit the creation-time citation for this same summary body.
+    if (!summary.updated_at && when) digest.update('box:created-at-v1\0');
     if (summaryBody) {
       const lines = summaryBody.split('\n').length;
       chunks.push(
@@ -545,7 +547,9 @@ async function readSummary(filePath: string): Promise<SessionSummary> {
     'updated_at',
   ] as const) {
     const value = record[key];
-    if (typeof value === 'string') summary[key] = value;
+    if (typeof value !== 'string') continue;
+    if (key === 'updated_at' && !value.trim()) continue;
+    summary[key] = value;
   }
   const info = record.info;
   if (info && typeof info === 'object' && !Array.isArray(info)) {
