@@ -150,6 +150,11 @@ does not copy the image and it does not write `knolo.lock.json`.
 
 ## Mount the copied image
 
+With `knolo mount add publisher/slug@latest`, the first install records the
+resolved version in `knolo.lock.json`. Subsequent mounts use that pin, even
+when the cache needs to be refilled. Use `knolo outdated` to check for a
+newer version. Share the exact version or digest with another project.
+
 Copy `skills.v5` and `policy.json`. Check the copy with `knolo verify`.
 `knolo mount add` writes `knolo-mcp.json` with the absolute path, the pin,
 and the principal the policy allows. For this image that principal is
