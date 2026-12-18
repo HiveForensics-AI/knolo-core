@@ -64,7 +64,11 @@ function isNormalizedAbsolutePath(value: unknown): value is string {
 export function createKnowledgeStudioServiceV5(
   options: KnowledgeStudioServiceOptionsV1
 ): KnowledgeStudioServiceV1 {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (
+    !options ||
+    (typeof options !== 'object' && typeof options !== 'function') ||
+    Array.isArray(options)
+  ) {
     throw new Error('V5 Studio service options must be an object.');
   }
   const path = options.path ?? DEFAULT_STUDIO_PATH;
@@ -97,10 +101,11 @@ export function createKnowledgeStudioServiceV5(
 
     // A request-like object whose method is not a string is answered like an
     // invalid URL, instead of throwing a TypeError from toUpperCase.
-    if (typeof request.method !== 'string') {
+    const requestMethod: unknown = request.method;
+    if (typeof requestMethod !== 'string') {
       return json({ error: 'invalid_request_method' }, 400);
     }
-    const method = request.method.toUpperCase();
+    const method = requestMethod.toUpperCase();
     if (pathname !== path) return json({ error: 'not_found' }, 404);
     if (method !== 'GET' && method !== 'HEAD') {
       return json({ error: 'studio_management_is_read_only' }, 405, {

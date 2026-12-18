@@ -36,3 +36,13 @@ test('createKnowledgeStudioServiceV5 still rejects a non-normalized path', () =>
     { message: 'V5 Studio service path must be an absolute, normalized path.' }
   );
 });
+
+test('createKnowledgeStudioServiceV5 still accepts function options carrying load', async () => {
+  function fnOptions() {}
+  fnOptions.load = async () => ({});
+  const service = createKnowledgeStudioServiceV5(fnOptions);
+  const response = await service.handle(
+    new Request('https://studio.invalid/other')
+  );
+  assert.equal(response.status, 404);
+});

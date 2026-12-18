@@ -72,3 +72,17 @@ test('handle still serves the snapshot for GET and HEAD', async () => {
   assert.equal(head.status, 200);
   assert.equal(await head.text(), '');
 });
+
+test('handle reads request.method only once', async () => {
+  const s = service();
+  let reads = 0;
+  const response = await s.handle({
+    url: 'https://studio.invalid/other',
+    get method() {
+      reads += 1;
+      return reads === 1 ? 'GET' : 1;
+    },
+  });
+  assert.equal(response.status, 404);
+  assert.equal(reads, 1);
+});
