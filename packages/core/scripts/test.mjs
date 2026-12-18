@@ -1960,6 +1960,19 @@ async function testClaimGraphPackRoundTrip() {
   );
 }
 
+async function testClaimGraphDistinctEdgeBudget() {
+  const links = '[[Alpha]] [[Beta]]';
+  const graph = { enabled: true, maxEdgesPerDoc: 2 };
+  const docs = [{ id: 'guide', text: `${links} ${links}` }];
+  const pack = await mountPack({ src: await buildPack(docs, { graph }) });
+  const expected = buildClaimGraph([{ id: 'guide', text: links }]);
+  assert.equal(expected.edges.length, 2);
+  assert.deepEqual(getClaimGraph(pack).edges, expected.edges);
+  assert.equal(expandQueryWithGraph(pack, 'guide'), 'guide alpha beta');
+  const capped = buildClaimGraph(docs, { maxEdgesPerDoc: 1 });
+  assert.deepEqual(capped.edges, expected.edges.slice(0, 1));
+}
+
 async function testClaimGraphMountToleratesUnknownTrailingBytes() {
   const base = await buildPack([{ id: 'x', text: 'plain text' }], {
     graph: { enabled: false },
@@ -2026,6 +2039,7 @@ async function testClaimGraphQueryExpansionDeterministic() {
 
 await testClaimGraphDeterministicBuild();
 await testClaimGraphPackRoundTrip();
+await testClaimGraphDistinctEdgeBudget();
 await testClaimGraphMountToleratesUnknownTrailingBytes();
 await testClaimGraphLogMergeAndTombstone();
 await testClaimGraphQueryExpansionDeterministic();
