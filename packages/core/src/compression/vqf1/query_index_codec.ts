@@ -153,7 +153,9 @@ function asPostings(
   const keys = Object.keys(record).sort(compareUtf8);
   if (keys.length > limits.maxKeys)
     throw new RangeError(`VQF ${label} exceed their key limit.`);
-  const out: Record<string, string[]> = {};
+  // A null prototype keeps a "__proto__" posting key as data instead of
+  // silently rewriting the map's prototype and dropping the key.
+  const out: Record<string, string[]> = Object.create(null);
   for (const key of keys) {
     encodeString(key, limits.maxLogicalBytes);
     const ids = asSortedDigests(
@@ -282,7 +284,8 @@ function readPostings(
   postingCount: { value: number }
 ): Record<string, string[]> {
   const keyCount = reader.readUVarintNumber(limits.maxKeys);
-  const out: Record<string, string[]> = {};
+  // See asPostings: own "__proto__" keys must stay data, not a prototype.
+  const out: Record<string, string[]> = Object.create(null);
   let previousKey: string | undefined;
   for (let i = 0; i < keyCount; i++) {
     const key = stringTable.readValue(reader);
