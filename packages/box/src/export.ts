@@ -57,9 +57,21 @@ export async function exportBox(input: {
       'Missing --license SPDX identifier (for example --license Apache-2.0 or --license MIT). Pass --license <SPDX> and rerun knolo-box export. Nothing was written.'
     );
   }
+  const out = path.resolve(input.out);
+  const canonicalOut = await canonicalPath(out);
+  const canonicalBoxOutput = await canonicalPath(input.config.output);
+  if (
+    canonicalOut === canonicalBoxOutput ||
+    (process.platform === 'win32' &&
+      canonicalOut.toLowerCase() === canonicalBoxOutput.toLowerCase())
+  ) {
+    throw new BoxError(
+      'BOX_EXPORT',
+      'Export directory must differ from box output directory. Choose another --out path. Nothing was written.'
+    );
+  }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
-  const out = path.resolve(input.out);
   const findings: BoxExportFinding[] = [];
   const images: BoxExportImage[] = [];
   const overrides = new Set<string>();
@@ -178,18 +190,33 @@ function isScopeName(value: string): value is BoxScopeName {
 }
 
 async function readPins(output: string): Promise<BoxPins> {
+  let raw: string;
+  try {
+    raw = await readFile(path.join(output, 'pins.json'), 'utf8');
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === 'ENOENT'
+    ) {
+      throw new BoxError(
+        'BOX_EXPORT',
+        'pins.json is missing. Run knolo-box build.'
+      );
+    }
+    throw new BoxError(
+      'BOX_EXPORT',
+      'Could not read pins.json. Run knolo-box build.'
+    );
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(
-      (await readFile(path.join(output, 'pins.json'), 'utf8')).replace(
-        /^\uFEFF/,
-        ''
-      )
-    );
+    parsed = JSON.parse(raw.replace(/^\uFEFF/, ''));
   } catch {
     throw new BoxError(
       'BOX_EXPORT',
-      'pins.json is missing. Run knolo-box build.'
+      'pins.json is invalid JSON. Run knolo-box build.'
     );
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -244,5 +271,23 @@ async function readScopeImage(
       'BOX_EXPORT',
       `Missing ${scope}.v5 for the pinned scope.`
     );
+  }
+}
+
+async function canonicalPath(target: string): Promise<string> {
+  const { realpath } = await import('node:fs/promises');
+  const resolved = path.resolve(target);
+  const pending: string[] = [];
+  let current = resolved;
+  for (;;) {
+    try {
+      const base = await realpath(current);
+      return pending.length > 0 ? path.join(base, ...pending) : base;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return resolved;
+      pending.unshift(path.basename(current));
+      current = parent;
+    }
   }
 }
