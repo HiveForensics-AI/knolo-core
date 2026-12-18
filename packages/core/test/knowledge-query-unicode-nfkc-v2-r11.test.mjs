@@ -1011,3 +1011,55 @@ test('entries and receipt.returned reject a Proxy whose ownKeys puts extra key b
     }
   );
 });
+
+test('sparse array aliased between receipt.returned and a dense array field rejects identically regardless of key order', () => {
+  const sparse = new Array(1);
+  const expectedMsg =
+    'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.';
+
+  // Case 1: returned visited BEFORE policy.rules (sparse array cached during bundleReturned)
+  const bundleReturnedFirst = {
+    version: 'knolo-receipt-bundle-v1',
+    type: 'openclaw-knolo-query-v1',
+    pack: {
+      byteSha256: image.byteSha256,
+      stateRoot: image.stateRoot,
+    },
+    receipt: {
+      version: 1,
+      type: 'openclaw-knolo-query-v1',
+      receiptId: 'qr_sparse_alias_1',
+      returned: sparse,
+    },
+    policy: {
+      rules: sparse,
+    },
+  };
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(bundleReturnedFirst, image.bytes),
+    { message: expectedMsg }
+  );
+
+  // Case 2: policy.rules visited BEFORE returned
+  const bundleDenseFirst = {
+    version: 'knolo-receipt-bundle-v1',
+    type: 'openclaw-knolo-query-v1',
+    pack: {
+      byteSha256: image.byteSha256,
+      stateRoot: image.stateRoot,
+    },
+    policy: {
+      rules: sparse,
+    },
+    receipt: {
+      version: 1,
+      type: 'openclaw-knolo-query-v1',
+      receiptId: 'qr_sparse_alias_2',
+      returned: sparse,
+    },
+  };
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(bundleDenseFirst, image.bytes),
+    { message: expectedMsg }
+  );
+});

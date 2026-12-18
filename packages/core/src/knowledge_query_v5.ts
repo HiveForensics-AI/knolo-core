@@ -582,6 +582,13 @@ const weakMapGet = uncurryThisV1(
 const weakMapSet = uncurryThisV1(
   WeakMap.prototype.set as (this: never, key: object, value: unknown) => unknown
 );
+const WeakSetV1 = WeakSet;
+const weakSetHas = uncurryThisV1(
+  WeakSet.prototype.has as (this: never, value: object) => boolean
+);
+const weakSetAdd = uncurryThisV1(
+  WeakSet.prototype.add as (this: never, value: object) => unknown
+);
 const ErrorV1 = Error;
 const objectPrototype = Object.prototype;
 const arrayPrototype = Array.prototype;
@@ -681,6 +688,10 @@ type SnapshotStateV1 = {
   visits: number;
   // Caller object -> its copy, or IN_PROGRESS while it is being copied.
   copies: WeakMap<object, unknown>;
+  // Caller arrays copied with holes (entries / bundleReturned) so reusing the
+  // same sparse array where a dense array is required always fails regardless
+  // of key order.
+  sparseArrays: WeakSet<object>;
   // Caller object -> the number of nested objects on its deepest path (1 for
   // an object that holds no object), so a shared object reached again deeper
   // down is checked against the depth limit without being walked again.
@@ -707,6 +718,7 @@ function snapshotRootV1(
   const state = objectCreate(null) as SnapshotStateV1;
   state.visits = 0;
   state.copies = new WeakMapV1<object, unknown>();
+  state.sparseArrays = new WeakSetV1<object>();
   state.heights = new WeakMapV1<object, number>();
   state.mainMessage = undefined;
   state.bundleVersionState = 'unread';
@@ -817,6 +829,12 @@ function snapshotValueV1(
   const seen = weakMapGet(state.copies, value);
   if (seen === IN_PROGRESS_V1) throw snapshotErrorV1(malformed); // a cycle
   if (seen !== undefined) {
+    if (
+      ctx.role !== 'entries' &&
+      ctx.role !== 'bundleReturned' &&
+      weakSetHas(state.sparseArrays, value)
+    )
+      throw snapshotErrorV1(malformed);
     if (depth + snapshotHeightV1(state, value) > SNAPSHOT_MAX_DEPTH_V1)
       throw snapshotErrorV1(malformed);
     return seen;
@@ -1049,7 +1067,10 @@ function snapshotArrayV1(
   }
   const out: unknown[] = [];
   // Keep trailing holes: the copy has the same length as the array.
-  if (holes) out.length = length;
+  if (holes) {
+    weakSetAdd(state.sparseArrays, value);
+    out.length = length;
+  }
   let height = 0;
   const positions = holes ? listedCount : length;
   for (let at = 0; at < positions; at++) {
