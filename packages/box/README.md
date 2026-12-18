@@ -36,6 +36,8 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).
 
+Export stages the images and report under `--out` while holding that directory's `.build.lock`. If publication fails before the report is in place, Box restores the previous images and removes newly added ones. If restoration itself fails, the error names the staging directory containing the remaining `.prev` backups. Stop writers and recover those files before retrying. Wait for a successful export before reading the copies: the files do not change all at once.
+
 `knolo-box build` writes:
 
 - `skills.v5`, `files.v5`, `memory.v5`, `transcripts.v5` for scopes that had text
