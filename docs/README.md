@@ -202,7 +202,7 @@ operational guides for Knolo.
   receipt. `SATISFIED` means evidence requirements were met.
   `@knolo/mastra@0.1.2` is published. `@knolo/mastra@0.1.0` does not include the KITE host tools.
 - [n8n](integrations/n8n.md) — `n8n-nodes-knolo` search, get, verify,
-  status, KAR, and Cortex for a pinned Knowledge Image. Knolo does not call a model. A search
+  status, KAR, Cortex, and KITE for a pinned Knowledge Image. Knolo does not call a model. A search
   returns a query receipt. A receipt is an integrity check. `SATISFIED`
   is not a search result. `n8n-nodes-knolo@0.1.2` is on npm. `n8n-nodes-knolo@0.1.0` is search, get, and verify.
 - [Box](box/README.md) — pinned V5 images of skills, opted-in notes, private
