@@ -1,7 +1,7 @@
 # flowise
 
 One [Flowise](https://flowiseai.com/) Agentflow reads a pinned Knolo V5
-Knowledge Image through `@knolo/mcp@0.2.4`. The server is stdio only. The
+Knowledge Image through `@knolo/mcp@0.2.5`. The server is stdio only. The
 host owns the model. This example does not call one, and it does not read
 an API key.
 
@@ -13,17 +13,19 @@ with the config path left as the placeholder `/absolute/knolo-mcp.json`:
 ```json
 {
   "command": "npx",
-  "args": ["-y", "@knolo/mcp@0.2.4", "--config", "/absolute/knolo-mcp.json"]
+  "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
 }
 ```
 
-In an Agentflow, add a Custom MCP node, paste that JSON as its MCP
-Server Config, and replace the placeholder with the absolute path of a
-`knolo-mcp.json` whose image, policy, and audit paths are absolute. Wire
-the node's tools to the agent node. Leave the agent's model and API key
-to the host; this repository does not run that step, and it does not
-commit a Flowise flow export — the node value above is the whole Knolo
-surface a flow needs.
+`flow.json` in this directory is that wiring as an importable Flowise
+chatflow: a Custom MCP node carrying the same JSON value, connected to
+a Tool Agent whose system message answers only from `knolo_search`
+results and cites the receipt id and stateRoot. Import it, replace the
+placeholder with the absolute path of a `knolo-mcp.json` whose image,
+policy, and audit paths are absolute, and set the agent's model and API
+key on the host; this repository does not run that step. Building the
+flow by hand works too: add a Custom MCP node, paste the JSON above as
+its MCP Server Config, and wire the node's tools to the agent node.
 
 The fixture has no pinned graph, so the server exposes `knolo_search`,
 `knolo_get`, `knolo_verify`, and `knolo_status`.
@@ -47,7 +49,11 @@ Server config is in the [`@knolo/mcp` README](../../packages/mcp/README.md).
 
 The smoke does not start Flowise. It starts the server named in
 `mcp.json` with the MCP Python SDK, lists the tools a Custom MCP node
-would receive, and runs one search. From the repository root, with
+would receive, runs one search, verifies the image, reads the hit back
+with `knolo_get`, and checks that a search fails closed with
+`AUDIT_UNAVAILABLE` when the audit directory cannot be written. It also
+checks that `flow.json` carries the same Custom MCP value as
+`mcp.json`. From the repository root, with
 `@knolo/core` and `@knolo/mcp` already built. Python 3.11 or newer:
 
 ```bash
@@ -64,14 +70,16 @@ and `knolo-mcp.json` under a temporary directory. Omit `KNOLO_MCP_COMMAND`
 and `KNOLO_MCP_ARGS` to start the published server instead:
 
 ```bash
-npx -y @knolo/mcp@0.2.4 --config "$KNOLO_MCP_CONFIG"
+npx -y @knolo/mcp@0.2.5 --config "$KNOLO_MCP_CONFIG"
 ```
 
-The smoke checks the published pin in `mcp.json`, lists the four tools,
-checks that the graph tools are absent, then searches for
-`enterprise refunds`. It expects the refunds excerpt, an object id, a
-`sha256-` state root, and a `qr_` receipt id. It does not build a flow
-and it does not call a model.
+The smoke checks the published pin in `mcp.json` and `flow.json`, lists
+the four tools, checks that the graph tools are absent, then searches
+for `enterprise refunds`. It expects the refunds excerpt, an object id,
+a `sha256-` state root, and a `qr_` receipt id, a valid `knolo_verify`,
+a ready `knolo_status`, the hit content from `knolo_get`, and an
+`AUDIT_UNAVAILABLE` error with no hits when the receipt cannot be
+persisted. It does not start Flowise and it does not call a model.
 
 ---
 
