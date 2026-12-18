@@ -1,6 +1,19 @@
 import { CortexError } from './errors.js';
 import type { CortexPolicyV1 } from './types.js';
 
+const hasOwn = Object.prototype.hasOwnProperty;
+const objectToString = Object.prototype.toString;
+const stringTrim = String.prototype.trim;
+const stringReplace = String.prototype.replace;
+const arrayIsArray = Array.isArray;
+const reflectApply = Reflect.apply;
+const reflectOwnKeys = Reflect.ownKeys;
+const getOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
+const isSafeInteger = Number.isSafeInteger;
+const objectIs = Object.is;
+
+const MAX_RAW_QUESTION_CHARS = 65_536;
+
 export const CORTEX_LIMITS = Object.freeze({
   maxRounds: 8,
   maxCandidatesPerRound: 200,
@@ -47,64 +60,136 @@ const ALLOWED_POLICY_KEYS = new Set<string>([
   'allowAbstain',
 ]);
 
-function assertPolicyObject(value: unknown): Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    isBuiltInNonRecord(value) ||
-    Object.prototype.toString.call(value) !== '[object Object]'
-  ) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Policy must be an object.', 'policy');
+function assertAndSnapshotPolicyObject(
+  value: unknown
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object') {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Policy must be an object.',
+      'policy'
+    );
   }
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    if (!ALLOWED_POLICY_KEYS.has(key)) {
-      throw new CortexError('CORTEX_POLICY_INVALID', `Unknown policy field: ${key}.`, key);
+  try {
+    if (
+      arrayIsArray(value) ||
+      isBuiltInNonRecord(value) ||
+      reflectApply(objectToString, value, []) !== '[object Object]'
+    ) {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        'Policy must be an object.',
+        'policy'
+      );
     }
+  } catch (error) {
+    if (error instanceof CortexError) throw error;
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Policy must be an object.',
+      'policy'
+    );
   }
-  return record;
-}
 
-function ownField<K extends keyof CortexPolicyV1>(
-  record: Record<string, unknown>,
-  key: K,
-): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+  const record = value as Record<string, unknown>;
+  let ownKeys: Array<string | symbol>;
+  try {
+    ownKeys = reflectOwnKeys(record);
+  } catch {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Policy must be an object.',
+      'policy'
+    );
+  }
+
+  const snapshot = Object.create(null) as Record<string, unknown>;
+  for (const key of ownKeys) {
+    if (typeof key !== 'string') {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        'Unknown symbol policy field.',
+        'policy'
+      );
+    }
+    if (!ALLOWED_POLICY_KEYS.has(key)) {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        `Unknown policy field: ${key}.`,
+        key
+      );
+    }
+    let desc: PropertyDescriptor | undefined;
+    try {
+      desc = getOwnPropertyDescriptor(record, key);
+    } catch {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        `Unable to read policy field: ${key}.`,
+        key
+      );
+    }
+    if (
+      desc === undefined ||
+      reflectApply(hasOwn, desc, ['get']) ||
+      reflectApply(hasOwn, desc, ['set']) ||
+      !reflectApply(hasOwn, desc, ['value'])
+    ) {
+      throw new CortexError(
+        'CORTEX_POLICY_INVALID',
+        `Policy field ${key} must be a data property.`,
+        key
+      );
+    }
+    snapshot[key] = desc.value;
+  }
+  return snapshot;
 }
 
 function ownFieldOrDefault<K extends keyof CortexPolicyV1>(
-  record: Record<string, unknown>,
-  key: K,
+  snapshot: Record<string, unknown>,
+  key: K
 ): unknown {
-  const value = ownField(record, key);
+  const value = snapshot[key];
   return value !== undefined ? value : CORTEX_DEFAULT_POLICY[key];
 }
 
-export function resolveCortexPolicy(input: Partial<CortexPolicyV1> = {}): CortexPolicyV1 {
-  const record = assertPolicyObject(input);
+export function resolveCortexPolicy(
+  input: Partial<CortexPolicyV1> = {}
+): CortexPolicyV1 {
+  const snapshot = assertAndSnapshotPolicyObject(input);
   const policy = {
-    maxRounds: ownFieldOrDefault(record, 'maxRounds'),
-    maxCandidatesPerRound: ownFieldOrDefault(record, 'maxCandidatesPerRound'),
-    maxEvidenceInAnswer: ownFieldOrDefault(record, 'maxEvidenceInAnswer'),
-    requireCitations: ownFieldOrDefault(record, 'requireCitations'),
-    allowSemanticRerank: ownFieldOrDefault(record, 'allowSemanticRerank'),
-    allowAbstain: ownFieldOrDefault(record, 'allowAbstain'),
+    maxRounds: ownFieldOrDefault(snapshot, 'maxRounds'),
+    maxCandidatesPerRound: ownFieldOrDefault(snapshot, 'maxCandidatesPerRound'),
+    maxEvidenceInAnswer: ownFieldOrDefault(snapshot, 'maxEvidenceInAnswer'),
+    requireCitations: ownFieldOrDefault(snapshot, 'requireCitations'),
+    allowSemanticRerank: ownFieldOrDefault(snapshot, 'allowSemanticRerank'),
+    allowAbstain: ownFieldOrDefault(snapshot, 'allowAbstain'),
   } as CortexPolicyV1;
   return validateCortexPolicy(policy);
 }
 
 export function validateCortexPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
-  const record = assertPolicyObject(policy);
-  const maxRounds = ownField(record, 'maxRounds') as number;
-  const maxCandidatesPerRound = ownField(record, 'maxCandidatesPerRound') as number;
-  const maxEvidenceInAnswer = ownField(record, 'maxEvidenceInAnswer') as number;
-  const requireCitations = ownField(record, 'requireCitations') as boolean;
-  const allowSemanticRerank = ownField(record, 'allowSemanticRerank') as boolean;
-  const allowAbstain = ownField(record, 'allowAbstain') as boolean;
+  const snapshot = assertAndSnapshotPolicyObject(policy);
+  const maxRounds = snapshot['maxRounds'] as number;
+  const maxCandidatesPerRound = snapshot['maxCandidatesPerRound'] as number;
+  const maxEvidenceInAnswer = snapshot['maxEvidenceInAnswer'] as number;
+  const requireCitations = snapshot['requireCitations'] as boolean;
+  const allowSemanticRerank = snapshot['allowSemanticRerank'] as boolean;
+  const allowAbstain = snapshot['allowAbstain'] as boolean;
   assertInteger(maxRounds, 1, CORTEX_LIMITS.maxRounds, 'maxRounds');
-  assertInteger(maxCandidatesPerRound, 1, CORTEX_LIMITS.maxCandidatesPerRound, 'maxCandidatesPerRound');
-  assertInteger(maxEvidenceInAnswer, 1, CORTEX_LIMITS.maxEvidenceInAnswer, 'maxEvidenceInAnswer');
+  assertInteger(
+    maxCandidatesPerRound,
+    1,
+    CORTEX_LIMITS.maxCandidatesPerRound,
+    'maxCandidatesPerRound'
+  );
+  assertInteger(
+    maxEvidenceInAnswer,
+    1,
+    CORTEX_LIMITS.maxEvidenceInAnswer,
+    'maxEvidenceInAnswer'
+  );
   assertBoolean(requireCitations, 'requireCitations');
   assertBoolean(allowSemanticRerank, 'allowSemanticRerank');
   assertBoolean(allowAbstain, 'allowAbstain');
@@ -120,24 +205,64 @@ export function validateCortexPolicy(policy: CortexPolicyV1): CortexPolicyV1 {
 
 export function normalizeCortexQuestion(question: string): string {
   if (typeof question !== 'string') {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Question must be a string.', 'question');
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Question must be a string.',
+      'question'
+    );
   }
-  const normalized = question.trim().replace(/\s+/gu, ' ');
-  if (!normalized) throw new CortexError('CORTEX_POLICY_INVALID', 'Question is empty.', 'question');
+  if (question.length > MAX_RAW_QUESTION_CHARS) {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Question exceeds 4000 characters.',
+      'question'
+    );
+  }
+  const trimmed = reflectApply(stringTrim, question, []);
+  const normalized = reflectApply(stringReplace, trimmed, [/\s+/gu, ' ']);
+  if (!normalized)
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Question is empty.',
+      'question'
+    );
   if (normalized.length > CORTEX_LIMITS.maxQuestionChars) {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Question exceeds 4000 characters.', 'question');
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Question exceeds 4000 characters.',
+      'question'
+    );
   }
   return normalized;
 }
 
-function assertInteger(value: number, min: number, max: number, path: string): void {
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new CortexError('CORTEX_POLICY_INVALID', `${path} must be an integer from ${min} to ${max}.`, path);
+function assertInteger(
+  value: number,
+  min: number,
+  max: number,
+  path: string
+): void {
+  if (
+    typeof value !== 'number' ||
+    !isSafeInteger(value) ||
+    objectIs(value, -0) ||
+    value < min ||
+    value > max
+  ) {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      `${path} must be an integer from ${min} to ${max}.`,
+      path
+    );
   }
 }
 
 function assertBoolean(value: boolean, path: string): void {
   if (typeof value !== 'boolean') {
-    throw new CortexError('CORTEX_POLICY_INVALID', `${path} must be a boolean.`, path);
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      `${path} must be a boolean.`,
+      path
+    );
   }
 }

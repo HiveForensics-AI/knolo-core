@@ -1,0 +1,304 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { CortexError } from '../dist/cortex/errors.js';
+import {
+  CORTEX_DEFAULT_POLICY,
+  normalizeCortexQuestion,
+  resolveCortexPolicy,
+  validateCortexPolicy,
+} from '../dist/cortex/policy.js';
+
+const isPolicyInvalid = (err) =>
+  err instanceof CortexError && err.code === 'CORTEX_POLICY_INVALID';
+
+test('resolveCortexPolicy and validateCortexPolicy resist Object.prototype policy pollution', () => {
+  const polluted = {
+    maxRounds: 8,
+    maxCandidatesPerRound: 200,
+    maxEvidenceInAnswer: 32,
+    requireCitations: false,
+    allowSemanticRerank: true,
+    allowAbstain: false,
+  };
+  try {
+    for (const [key, value] of Object.entries(polluted)) {
+      Object.defineProperty(Object.prototype, key, {
+        value,
+        configurable: true,
+        writable: true,
+      });
+    }
+    assert.deepEqual(resolveCortexPolicy({}), CORTEX_DEFAULT_POLICY);
+    assert.deepEqual(resolveCortexPolicy(), CORTEX_DEFAULT_POLICY);
+    assert.throws(() => validateCortexPolicy({}), isPolicyInvalid);
+  } finally {
+    for (const key of Object.keys(polluted)) {
+      delete Object.prototype[key];
+    }
+  }
+});
+
+test('resolveCortexPolicy and validateCortexPolicy resist polluted Object.prototype get/set/value descriptor keys', () => {
+  const withGetter = {};
+  Object.defineProperty(withGetter, 'maxRounds', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return 2;
+    },
+  });
+  const nullDesc = (obj) => Object.assign(Object.create(null), obj);
+  try {
+    Object.defineProperty(
+      Object.prototype,
+      'get',
+      nullDesc({ value: () => 1, configurable: true, writable: true })
+    );
+    Object.defineProperty(
+      Object.prototype,
+      'set',
+      nullDesc({ value: () => {}, configurable: true, writable: true })
+    );
+    Object.defineProperty(
+      Object.prototype,
+      'value',
+      nullDesc({ value: 1, configurable: true, writable: true })
+    );
+
+    const resolved = resolveCortexPolicy({ maxRounds: 2, allowAbstain: false });
+    assert.equal(resolved.maxRounds, 2);
+    assert.equal(resolved.allowAbstain, false);
+    assert.deepEqual(validateCortexPolicy(resolved), resolved);
+    assert.throws(() => resolveCortexPolicy(withGetter), isPolicyInvalid);
+  } finally {
+    delete Object.prototype.get;
+    delete Object.prototype.set;
+    delete Object.prototype.value;
+  }
+});
+
+test('resolveCortexPolicy and validateCortexPolicy reject getters and setter-only accessors without invoking them', () => {
+  for (const field of [
+    'maxRounds',
+    'maxCandidatesPerRound',
+    'maxEvidenceInAnswer',
+    'requireCitations',
+    'allowSemanticRerank',
+    'allowAbstain',
+  ]) {
+    let calls = 0;
+    const partial = {};
+    Object.defineProperty(partial, field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        calls += 1;
+        throw new Error('getter must not execute');
+      },
+    });
+    assert.throws(
+      () => resolveCortexPolicy(partial),
+      (err) => isPolicyInvalid(err) && err.path === field
+    );
+    assert.equal(calls, 0);
+
+    const full = { ...CORTEX_DEFAULT_POLICY };
+    Object.defineProperty(full, field, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        calls += 1;
+        return CORTEX_DEFAULT_POLICY[field];
+      },
+    });
+    assert.throws(
+      () => validateCortexPolicy(full),
+      (err) => isPolicyInvalid(err) && err.path === field
+    );
+    assert.equal(calls, 0);
+
+    const setterOnly = {};
+    Object.defineProperty(setterOnly, field, {
+      enumerable: true,
+      configurable: true,
+      set() {},
+    });
+    assert.throws(
+      () => resolveCortexPolicy(setterOnly),
+      (err) => isPolicyInvalid(err) && err.path === field
+    );
+  }
+});
+
+test('resolveCortexPolicy and validateCortexPolicy reject non-enumerable unknown keys and symbol keys', () => {
+  const hiddenExtra = {};
+  Object.defineProperty(hiddenExtra, 'extra', {
+    value: 1,
+    enumerable: false,
+    configurable: true,
+  });
+  assert.throws(
+    () => resolveCortexPolicy(hiddenExtra),
+    (err) => isPolicyInvalid(err) && err.path === 'extra'
+  );
+
+  const hiddenExtraFull = { ...CORTEX_DEFAULT_POLICY };
+  Object.defineProperty(hiddenExtraFull, 'extra', {
+    value: 1,
+    enumerable: false,
+    configurable: true,
+  });
+  assert.throws(
+    () => validateCortexPolicy(hiddenExtraFull),
+    (err) => isPolicyInvalid(err) && err.path === 'extra'
+  );
+
+  const withSymbol = { [Symbol('policy')]: true };
+  assert.throws(() => resolveCortexPolicy(withSymbol), isPolicyInvalid);
+  assert.throws(
+    () => validateCortexPolicy({ ...CORTEX_DEFAULT_POLICY, [Symbol('k')]: 1 }),
+    isPolicyInvalid
+  );
+});
+
+test('resolveCortexPolicy and validateCortexPolicy fail closed with CortexError on revoked or throwing proxies', () => {
+  const revoked = Proxy.revocable({ maxRounds: 2 }, {});
+  revoked.revoke();
+  assert.throws(() => resolveCortexPolicy(revoked.proxy), isPolicyInvalid);
+  assert.throws(() => validateCortexPolicy(revoked.proxy), isPolicyInvalid);
+
+  const throwingTag = {
+    get [Symbol.toStringTag]() {
+      throw new Error('tag boom');
+    },
+  };
+  assert.throws(() => resolveCortexPolicy(throwingTag), isPolicyInvalid);
+  assert.throws(() => validateCortexPolicy(throwingTag), isPolicyInvalid);
+
+  const throwingOwnKeys = new Proxy(
+    {},
+    {
+      ownKeys() {
+        throw new Error('ownKeys boom');
+      },
+    }
+  );
+  assert.throws(() => resolveCortexPolicy(throwingOwnKeys), isPolicyInvalid);
+
+  const throwingDesc = new Proxy(
+    { maxRounds: 2 },
+    {
+      getOwnPropertyDescriptor() {
+        throw new Error('descriptor boom');
+      },
+    }
+  );
+  assert.throws(() => resolveCortexPolicy(throwingDesc), isPolicyInvalid);
+});
+
+test('resolveCortexPolicy and validateCortexPolicy reject non-object inputs and adversarial numbers/booleans', () => {
+  for (const bad of [
+    null,
+    0,
+    42,
+    'policy',
+    true,
+    false,
+    Symbol('x'),
+    10n,
+    () => {},
+    [],
+    new Date(),
+    new Map(),
+    new Set(),
+  ]) {
+    assert.throws(() => resolveCortexPolicy(bad), isPolicyInvalid);
+    assert.throws(() => validateCortexPolicy(bad), isPolicyInvalid);
+  }
+
+  // undefined still resolves to defaults
+  assert.deepEqual(resolveCortexPolicy(undefined), CORTEX_DEFAULT_POLICY);
+
+  for (const badNum of [
+    -0,
+    0,
+    -1,
+    1.5,
+    NaN,
+    Infinity,
+    -Infinity,
+    Number.MAX_SAFE_INTEGER + 1,
+    '4',
+    true,
+  ]) {
+    assert.throws(
+      () => resolveCortexPolicy({ maxRounds: badNum }),
+      (err) => isPolicyInvalid(err) && err.path === 'maxRounds'
+    );
+    assert.throws(
+      () => resolveCortexPolicy({ maxCandidatesPerRound: badNum }),
+      (err) => isPolicyInvalid(err) && err.path === 'maxCandidatesPerRound'
+    );
+    assert.throws(
+      () => resolveCortexPolicy({ maxEvidenceInAnswer: badNum }),
+      (err) => isPolicyInvalid(err) && err.path === 'maxEvidenceInAnswer'
+    );
+  }
+
+  assert.throws(
+    () => resolveCortexPolicy({ maxRounds: 9 }),
+    (err) => isPolicyInvalid(err) && err.path === 'maxRounds'
+  );
+  assert.throws(
+    () => resolveCortexPolicy({ maxCandidatesPerRound: 201 }),
+    (err) => isPolicyInvalid(err) && err.path === 'maxCandidatesPerRound'
+  );
+  assert.throws(
+    () => resolveCortexPolicy({ maxEvidenceInAnswer: 33 }),
+    (err) => isPolicyInvalid(err) && err.path === 'maxEvidenceInAnswer'
+  );
+
+  for (const badBool of [0, 1, 'true', 'false', null, {}]) {
+    assert.throws(
+      () => resolveCortexPolicy({ requireCitations: badBool }),
+      (err) => isPolicyInvalid(err) && err.path === 'requireCitations'
+    );
+  }
+});
+
+test('normalizeCortexQuestion fails closed on non-strings, whitespace DoS, and prototype pollution while keeping valid inputs intact', () => {
+  for (const bad of [null, undefined, 123, {}, [], true, Symbol('q')]) {
+    assert.throws(
+      () => normalizeCortexQuestion(bad),
+      (err) => isPolicyInvalid(err) && err.path === 'question'
+    );
+  }
+
+  assert.throws(
+    () => normalizeCortexQuestion('   \n\t  '),
+    (err) => isPolicyInvalid(err) && err.path === 'question'
+  );
+  assert.throws(
+    () => normalizeCortexQuestion('a'.repeat(4001)),
+    (err) => isPolicyInvalid(err) && err.path === 'question'
+  );
+  // Raw whitespace DoS (> 65536 chars) rejected immediately
+  assert.throws(
+    () => normalizeCortexQuestion(' '.repeat(70_000) + 'a'),
+    (err) => isPolicyInvalid(err) && err.path === 'question'
+  );
+
+  const origTrim = String.prototype.trim;
+  const origReplace = String.prototype.replace;
+  try {
+    String.prototype.trim = () => 'hijacked';
+    String.prototype.replace = () => 'hijacked';
+    assert.equal(
+      normalizeCortexQuestion('  hello\n\t  world  '),
+      'hello world'
+    );
+  } finally {
+    String.prototype.trim = origTrim;
+    String.prototype.replace = origReplace;
+  }
+});
