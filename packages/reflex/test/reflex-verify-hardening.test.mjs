@@ -1,0 +1,398 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import vm from 'node:vm';
+import { createKnowledgeImageV5, openKnowledgeImageV5 } from '@knolo/core';
+import { buildReflexImageV1, verifyReflexImageV1 } from '../dist/index.js';
+
+function buildSampleReflexBytes() {
+  const built = buildReflexImageV1({
+    namespace: 'support',
+    atoms: [],
+    bundles: [],
+  });
+  return built.image.bytes;
+}
+
+function nullProtoDesc(fields) {
+  return Object.assign(Object.create(null), fields);
+}
+
+test('verifyReflexImageV1 rejects getter and setter accessors on limits without invoking them', () => {
+  const bytes = buildSampleReflexBytes();
+
+  let getterCalls = 0;
+  const withGetter = Object.defineProperty({}, 'maxObjects', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 100;
+    },
+  });
+  assert.throws(
+    () => verifyReflexImageV1(bytes, withGetter),
+    /Reflex verification limit maxObjects must be a data property/
+  );
+  assert.equal(getterCalls, 0);
+
+  const withSetterOnly = Object.defineProperty({}, 'maxAtoms', {
+    enumerable: true,
+    set() {
+      throw new Error('setter should not be invoked');
+    },
+  });
+  assert.throws(
+    () => verifyReflexImageV1(bytes, withSetterOnly),
+    /Reflex verification limit maxAtoms must be a data property/
+  );
+
+  let nonEnumGetterCalls = 0;
+  const withNonEnumGetter = Object.defineProperty({}, 'maxBundles', {
+    enumerable: false,
+    get() {
+      nonEnumGetterCalls += 1;
+      return 10;
+    },
+  });
+  assert.throws(
+    () => verifyReflexImageV1(bytes, withNonEnumGetter),
+    /Reflex verification limit maxBundles must be a data property/
+  );
+  assert.equal(nonEnumGetterCalls, 0);
+
+  const withNonEnumUnknown = Object.defineProperty({}, 'unknownHidden', {
+    enumerable: false,
+    value: 1,
+  });
+  assert.throws(
+    () => verifyReflexImageV1(bytes, withNonEnumUnknown),
+    /Unknown Reflex verification limit: unknownHidden/
+  );
+});
+
+test('verifyReflexImageV1 resists Object.prototype.get/set/value pollution during descriptor checks', () => {
+  const bytes = buildSampleReflexBytes();
+  const proto = Object.prototype;
+  const origGet = Object.getOwnPropertyDescriptor(proto, 'get');
+  const origSet = Object.getOwnPropertyDescriptor(proto, 'set');
+  const origValue = Object.getOwnPropertyDescriptor(proto, 'value');
+
+  try {
+    Object.defineProperty(
+      proto,
+      'get',
+      nullProtoDesc({ configurable: true, writable: true, value: () => 999 })
+    );
+    Object.defineProperty(
+      proto,
+      'set',
+      nullProtoDesc({ configurable: true, writable: true, value: () => {} })
+    );
+    Object.defineProperty(
+      proto,
+      'value',
+      nullProtoDesc({ configurable: true, writable: true, value: 0 })
+    );
+
+    // Limits snapshot must not treat data properties as accessors or inherit
+    // Object.prototype.value when get/set/value are polluted.
+    assert.throws(
+      () => verifyReflexImageV1(bytes, { maxObjects: -1 }),
+      /non-negative safe integer/
+    );
+    assert.throws(
+      () =>
+        verifyReflexImageV1(new Uint8Array([1, 2, 3, 4]), {
+          maxObjects: 10,
+          maxAtoms: 0,
+          maxBundles: 0,
+          maxProjections: 0,
+          maxObjectBytes: 4096,
+        }),
+      (err) =>
+        err instanceof Error &&
+        !/must be a data property|Invalid Reflex verification limits|Unknown Reflex verification limit/.test(
+          err.message
+        )
+    );
+
+    // Clear get/set so @knolo/core's CBOR Object.defineProperty can run, and
+    // verify full end-to-end verification under Object.prototype.value = 0.
+    delete proto.get;
+    delete proto.set;
+    const verified = verifyReflexImageV1(bytes, {});
+    assert.equal(verified.valid, true);
+    assert.equal(verified.objects, 1);
+  } finally {
+    if (origGet) Object.defineProperty(proto, 'get', nullProtoDesc(origGet));
+    else delete proto.get;
+    if (origSet) Object.defineProperty(proto, 'set', nullProtoDesc(origSet));
+    else delete proto.set;
+    if (origValue)
+      Object.defineProperty(proto, 'value', nullProtoDesc(origValue));
+    else delete proto.value;
+  }
+});
+
+test('verifyReflexImageV1 resists Object.prototype.reflex_role/reflex_schema/reflex_namespace pollution', () => {
+  const validBytes = buildSampleReflexBytes();
+  const baseImage = openKnowledgeImageV5(validBytes).materialize();
+  // Add an ordinary non-reflex object with no reflex_role metadata.
+  const withExtra = createKnowledgeImageV5({
+    objects: [
+      ...baseImage.objects.map((o) => ({
+        kind: o.kind,
+        bytes: o.bytes,
+        meta: o.meta,
+      })),
+      {
+        kind: 'metadata',
+        bytes: new Uint8Array([0xa0]),
+        meta: { custom_tag: 'benign' },
+      },
+    ],
+  });
+
+  const proto = Object.prototype;
+  const origRole = Object.getOwnPropertyDescriptor(proto, 'reflex_role');
+  const origSchema = Object.getOwnPropertyDescriptor(proto, 'reflex_schema');
+  const origNs = Object.getOwnPropertyDescriptor(proto, 'reflex_namespace');
+
+  try {
+    Object.defineProperty(proto, 'reflex_role', {
+      configurable: true,
+      writable: true,
+      value: 'atom',
+    });
+    Object.defineProperty(proto, 'reflex_schema', {
+      configurable: true,
+      writable: true,
+      value: 'polluted-schema',
+    });
+    Object.defineProperty(proto, 'reflex_namespace', {
+      configurable: true,
+      writable: true,
+      value: '   ',
+    });
+
+    // Must not misclassify the extra object as an undeclared atom or manifest.
+    const verified = verifyReflexImageV1(withExtra.bytes);
+    assert.equal(verified.valid, true);
+    assert.equal(verified.objects, 2);
+
+    // Even if polluted to 'manifest', must still see exactly one real manifest.
+    Object.defineProperty(proto, 'reflex_role', {
+      configurable: true,
+      writable: true,
+      value: 'manifest',
+    });
+    const verifiedAgain = verifyReflexImageV1(withExtra.bytes);
+    assert.equal(verifiedAgain.valid, true);
+  } finally {
+    if (origRole) Object.defineProperty(proto, 'reflex_role', origRole);
+    else delete proto.reflex_role;
+    if (origSchema) Object.defineProperty(proto, 'reflex_schema', origSchema);
+    else delete proto.reflex_schema;
+    if (origNs) Object.defineProperty(proto, 'reflex_namespace', origNs);
+    else delete proto.reflex_namespace;
+  }
+});
+
+test('verifyReflexImageV1 rejects revoked Proxies, throwing Proxies, symbol-spoofed built-ins, and cross-realm built-ins', () => {
+  const bytes = buildSampleReflexBytes();
+
+  const revokedLimits = Proxy.revocable({}, {});
+  revokedLimits.revoke();
+  assert.throws(
+    () => verifyReflexImageV1(bytes, revokedLimits.proxy),
+    /Invalid Reflex verification limits/
+  );
+
+  const throwingOwnKeysProxy = new Proxy(
+    {},
+    {
+      ownKeys() {
+        throw new Error('trap boom');
+      },
+    }
+  );
+  assert.throws(
+    () => verifyReflexImageV1(bytes, throwingOwnKeysProxy),
+    /Invalid Reflex verification limits/
+  );
+
+  const throwingDescProxy = new Proxy(
+    { maxObjects: 10 },
+    {
+      getOwnPropertyDescriptor() {
+        throw new Error('desc trap boom');
+      },
+    }
+  );
+  assert.throws(
+    () => verifyReflexImageV1(bytes, throwingDescProxy),
+    /Invalid Reflex verification limits/
+  );
+
+  const spoofedDate = new Date();
+  Object.defineProperty(spoofedDate, Symbol.toStringTag, { value: 'Object' });
+  const spoofedWeakMap = new WeakMap();
+  Object.defineProperty(spoofedWeakMap, Symbol.toStringTag, {
+    value: 'Object',
+  });
+  const spoofedPromise = Promise.resolve(1);
+  Object.defineProperty(spoofedPromise, Symbol.toStringTag, {
+    value: 'Object',
+  });
+  const crossRealmDate = vm.runInNewContext(
+    'const d = new Date(); Object.defineProperty(d, Symbol.toStringTag, { value: "Object" }); d'
+  );
+  const crossRealmMap = vm.runInNewContext('new Map()');
+  const crossRealmWeakSet = vm.runInNewContext('new WeakSet()');
+
+  for (const badLimits of [
+    spoofedDate,
+    spoofedWeakMap,
+    spoofedPromise,
+    crossRealmDate,
+    crossRealmMap,
+    crossRealmWeakSet,
+    new WeakMap(),
+    new WeakSet(),
+    Promise.resolve(),
+    () => {},
+    'limits',
+    42,
+    true,
+    [],
+    { [Symbol('extra')]: 1 },
+  ]) {
+    assert.throws(
+      () => verifyReflexImageV1(bytes, badLimits),
+      /Invalid Reflex verification limits/
+    );
+  }
+});
+
+test('verifyReflexImageV1 rejects revoked or proxied binary inputs and resists tampered Uint8Array own getters', () => {
+  const bytes = buildSampleReflexBytes();
+
+  const revokedInput = Proxy.revocable(bytes, {});
+  revokedInput.revoke();
+  assert.throws(
+    () => verifyReflexImageV1(revokedInput.proxy),
+    /Reflex image input must be a Uint8Array or ArrayBuffer/
+  );
+
+  const proxiedInput = new Proxy(bytes, {});
+  assert.throws(
+    () => verifyReflexImageV1(proxiedInput),
+    /Reflex image input must be a Uint8Array or ArrayBuffer/
+  );
+
+  // Tampered own getters on a real Uint8Array must be bypassed via internal slots.
+  const copy = new Uint8Array(bytes);
+  Object.defineProperty(copy, 'buffer', {
+    get() {
+      throw new Error('tampered buffer getter');
+    },
+  });
+  Object.defineProperty(copy, 'byteLength', {
+    get() {
+      throw new Error('tampered byteLength getter');
+    },
+  });
+  Object.defineProperty(copy, 'byteOffset', {
+    get() {
+      throw new Error('tampered byteOffset getter');
+    },
+  });
+  const verified = verifyReflexImageV1(copy);
+  assert.equal(verified.valid, true);
+
+  // SharedArrayBuffer input is snapshotted and verified cleanly.
+  if (typeof SharedArrayBuffer === 'function') {
+    const sab = new SharedArrayBuffer(bytes.byteLength);
+    new Uint8Array(sab).set(bytes);
+    assert.equal(verifyReflexImageV1(sab).valid, true);
+  }
+});
+
+test('verifyReflexImageV1 rejects -0, NaN, Infinity, negative, non-integer, and unsafe integer limits while preserving 0 semantics', () => {
+  const bytes = buildSampleReflexBytes();
+
+  for (const badValue of [
+    -0,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    -1,
+    1.5,
+    Number.MAX_SAFE_INTEGER + 1,
+    '10',
+    null,
+    true,
+    10n,
+  ]) {
+    assert.throws(
+      () => verifyReflexImageV1(bytes, { maxObjects: badValue }),
+      /non-negative safe integer/
+    );
+  }
+
+  // Zero bounds remain valid and fail closed when exceeded.
+  assert.throws(
+    () => verifyReflexImageV1(bytes, { maxObjects: 0 }),
+    /Reflex object limit exceeded/
+  );
+  assert.throws(
+    () => verifyReflexImageV1(bytes, { maxObjectBytes: 0 }),
+    /Reflex object byte limit exceeded/
+  );
+  assert.equal(
+    verifyReflexImageV1(bytes, {
+      maxObjects: 1,
+      maxAtoms: 0,
+      maxBundles: 0,
+      maxProjections: 0,
+      maxObjectBytes: 4096,
+    }).valid,
+    true
+  );
+});
+
+test('verifyReflexImageV1 enforces maxObjectBytes before decoding oversized invalid CBOR payloads', () => {
+  const oversizedInvalidCbor = new Uint8Array(256);
+  oversizedInvalidCbor.fill(0xff);
+  const crafted = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: oversizedInvalidCbor,
+        meta: { reflex_role: 'manifest' },
+      },
+    ],
+  });
+  assert.throws(
+    () => verifyReflexImageV1(crafted.bytes, { maxObjectBytes: 64 }),
+    /Reflex object byte limit exceeded/
+  );
+});
+
+test('verifyReflexImageV1 accepts null-prototype limits and Uint8Array subarrays with non-zero byteOffset', () => {
+  const bytes = buildSampleReflexBytes();
+  const padded = new Uint8Array(bytes.byteLength + 16);
+  padded.set(bytes, 8);
+  const slice = padded.subarray(8, 8 + bytes.byteLength);
+
+  const nullProtoLimits = Object.assign(Object.create(null), {
+    maxObjects: 2,
+    maxAtoms: 0,
+    maxBundles: 0,
+    maxProjections: 0,
+    maxObjectBytes: 4096,
+  });
+
+  const verified = verifyReflexImageV1(slice, nullProtoLimits);
+  assert.equal(verified.valid, true);
+  assert.equal(verified.objects, 1);
+});
