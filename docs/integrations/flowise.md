@@ -10,11 +10,11 @@ The Custom MCP node takes one JSON value:
 ```json
 {
   "command": "npx",
-  "args": ["-y", "@knolo/mcp@0.2.4", "--config", "/absolute/knolo-mcp.json"]
+  "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
 }
 ```
 
-`@knolo/mcp@0.2.4` is the npm release. A mount without a `kar` block
+`@knolo/mcp@0.2.5` is the npm release. A mount without a `kar` block
 exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`.
 A mount with a `kar` block also exposes `knolo_kar_evaluate`,
 `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the
@@ -25,9 +25,11 @@ caller.
 
 `knolo_search` writes an `openclaw-knolo-query-v1` receipt before it
 returns hits. Each hit carries an object id and the image state root.
-The offline smoke starts the same stdio command with the MCP Python SDK,
-lists the four tools, and runs one search for `enterprise refunds`
-against a fixture image. Each kept term is a whole word. Unquoted
+`examples/flowise/flow.json` is an importable chatflow wiring that node
+to a Tool Agent. The offline smoke starts the same stdio command with
+the MCP Python SDK, lists the four tools, runs one search for
+`enterprise refunds` against a fixture image, verifies the image, reads
+the hit back, and checks the fail-closed `AUDIT_UNAVAILABLE` path. Each kept term is a whole word. Unquoted
 stopwords and terms shorter than 3 characters are dropped. The smoke
 does not start Flowise and does not call a model.
 
@@ -61,12 +63,14 @@ export KNOLO_MCP_CONFIG="$config"
 Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node
 so the job does not depend on a registry fetch of Knolo. Set
 `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default
-command is `npx` with `@knolo/mcp@0.2.4`.
+command is `npx` with `@knolo/mcp@0.2.5`.
 
-Flowise itself is not installed by this repository, and no flow export
-is committed: the Custom MCP node value in
-[`examples/flowise/mcp.json`](../../examples/flowise/mcp.json) is the
-whole Knolo surface a flow needs. `npx` needs Node on the Flowise host.
+Flowise itself is not installed by this repository. The importable
+[`examples/flowise/flow.json`](../../examples/flowise/flow.json) and the
+Custom MCP node value in
+[`examples/flowise/mcp.json`](../../examples/flowise/mcp.json) carry the
+same server config; the smoke fails if they drift apart. `npx` needs
+Node on the Flowise host.
 
 Server configuration is documented in the
 [`@knolo/mcp` README](../../packages/mcp/README.md).
