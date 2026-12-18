@@ -140,10 +140,10 @@ test('mountKiteImage handles cross-realm, SharedArrayBuffer view, Buffer, and re
 
   // Detached ArrayBuffer and detached Uint8Array must be rejected with KITE_IMAGE_INVALID.
   const detachedU8 = new Uint8Array(IMAGE.bytes);
-  detachedU8.buffer.transfer();
+  structuredClone(detachedU8.buffer, { transfer: [detachedU8.buffer] });
   const detachedAb = new ArrayBuffer(IMAGE.bytes.length);
   new Uint8Array(detachedAb).set(IMAGE.bytes);
-  detachedAb.transfer();
+  structuredClone(detachedAb, { transfer: [detachedAb] });
 
   for (const bad of [sab, spoofedPlain, spoofedInt8, detachedU8, detachedAb]) {
     assert.throws(

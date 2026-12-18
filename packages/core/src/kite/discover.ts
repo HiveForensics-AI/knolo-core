@@ -40,13 +40,21 @@ function hasOwn(value: object, key: PropertyKey): boolean {
 }
 
 function isDetachedArrayBuffer(buffer: unknown): boolean {
-  if (!buffer || typeof buffer !== 'object' || !ARRAY_BUFFER_DETACHED_GETTER) {
+  if (!buffer || typeof buffer !== 'object') {
     return false;
   }
+  if (ARRAY_BUFFER_DETACHED_GETTER) {
+    try {
+      return ARRAY_BUFFER_DETACHED_GETTER.call(buffer) === true;
+    } catch {
+      return false;
+    }
+  }
   try {
-    return ARRAY_BUFFER_DETACHED_GETTER.call(buffer) === true;
-  } catch {
+    new DataView(buffer as ArrayBufferLike);
     return false;
+  } catch {
+    return true;
   }
 }
 
