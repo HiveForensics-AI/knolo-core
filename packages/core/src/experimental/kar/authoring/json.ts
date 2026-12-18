@@ -1,3 +1,4 @@
+import { exceedsUtf8Bytes } from './utf8-limit.js';
 import type { CegLimits } from './constants.js';
 import { diagnostic, isReservedObjectKey, type CegDiagnostic } from './diagnostics.js';
 
@@ -7,7 +8,7 @@ export type JsonParse =
 
 /** JSON.parse plus a linear duplicate-key rejection. Objects keep fail-closed authoring. */
 export function parseJsonText(text: string, limits: CegLimits): JsonParse {
-  if (text.length > limits.maxSourceBytes) {
+  if (exceedsUtf8Bytes(text, limits.maxSourceBytes)) {
     return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${limits.maxSourceBytes} bytes.`);
   }
   const duplicate = findDuplicateKey(text, limits);
