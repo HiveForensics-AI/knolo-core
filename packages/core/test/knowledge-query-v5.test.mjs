@@ -129,6 +129,30 @@ test('V5 EQL filters scalar metadata and normalize AND order', () => {
   assert.equal(first.hits[0].kind, 'chunk');
 });
 
+test('an executable plan object is validated before it runs', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('Alpha'), meta: { rank: 1 } },
+    ],
+  });
+  const base = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: null,
+    filters: [],
+    search: null,
+    limit: 10,
+  };
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: 0 }), /limit/i);
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: 1001 }), /limit/i);
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: -1 }), /limit/i);
+  assert.throws(
+    () => queryKnowledgeImageV5(image, { ...base, orderBy: { field: 'rank', direction: 'DESC' } }),
+    /ordering/i
+  );
+  assert.equal(queryKnowledgeImageV5(image, base).hits.length, 1);
+});
+
 test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   const image = createKnowledgeImageV5({
     objects: [
