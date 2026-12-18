@@ -527,3 +527,27 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   assert.equal(eql.hits[0].objectId, earlier.id);
   verifyKnowledgeQueryResultV5(image, eql);
 });
+
+test('ORDER BY meta values uses bytewise order, not locale collation', () => {
+  const values = ['a', 'A', 'z', '\u00e9'];
+  const image = createKnowledgeImageV5({
+    objects: values.map((value) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(`value ${value}`),
+      meta: { tag: value },
+    })),
+  });
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM chunk ORDER BY meta.tag ASC LIMIT 10'
+  );
+  const expected = [...values].sort((left, right) =>
+    left < right ? -1 : left > right ? 1 : 0
+  );
+  // Sanity: locale collation disagrees with byte order for this set.
+  assert.notDeepEqual([...values].sort((l, r) => l.localeCompare(r)), expected);
+  const tags = result.hits.map(
+    (hit) => image.objects.find((object) => object.id === hit.objectId).meta.tag
+  );
+  assert.deepEqual(tags, expected);
+});
