@@ -1,7 +1,22 @@
 import { digest } from '../experimental/kar/canonicalize.js';
 import { CortexError } from './errors.js';
 import { CORTEX_DOSSIER_FORMAT, type CortexDossier, type CortexTraceV1 } from './types.js';
-import { validateCortexTrace } from './validate.js';
+import { isPlainObject, isStrictJsonValue, validateCortexTrace } from './validate.js';
+
+const DOSSIER_KEYS = [
+  'format',
+  'question',
+  'answer',
+  'selectedEvidence',
+  'citations',
+  'karEvaluations',
+  'gaps',
+  'traceRoot',
+  'answerRoot',
+  'evidenceRoot',
+  'verified',
+  'dossierRoot',
+] as const;
 
 /**
  * Package a trace. `verified: true` means the dossier body matches the trace.
@@ -28,11 +43,15 @@ export function createCortexDossier(trace: CortexTraceV1): CortexDossier {
 export function verifyCortexDossier(dossier: unknown, trace: CortexTraceV1): { ok: true } | { ok: false; code: string; message: string } {
   try {
     const valid = validateCortexTrace(trace);
-    if (!dossier || typeof dossier !== 'object') {
-      return { ok: false, code: 'CORTEX_TRACE_INVALID', message: 'Dossier must be an object.' };
+    if (!isPlainObject(dossier) || !isStrictJsonValue(dossier)) {
+      return { ok: false, code: 'CORTEX_TRACE_INVALID', message: 'Dossier must be a valid JSON object.' };
     }
-    const claimed = dossier as CortexDossier;
-    if (claimed.format !== CORTEX_DOSSIER_FORMAT) {
+    const keys = Object.keys(dossier);
+    if (keys.length !== DOSSIER_KEYS.length || keys.some((key) => !(DOSSIER_KEYS as readonly string[]).includes(key))) {
+      return { ok: false, code: 'CORTEX_TRACE_INVALID', message: 'Dossier fields do not match knolo-cortex-dossier-1.' };
+    }
+    const claimed = dossier as unknown as CortexDossier;
+    if (claimed.format !== CORTEX_DOSSIER_FORMAT || claimed.verified !== true) {
       return { ok: false, code: 'CORTEX_TRACE_INVALID', message: 'Unsupported dossier format.' };
     }
     const { dossierRoot, ...body } = claimed;
