@@ -3,6 +3,7 @@ import type { CortexPolicyV1 } from './types.js';
 
 const hasOwn = Object.prototype.hasOwnProperty;
 const objectPrototype = Object.prototype;
+const objectToString = Object.prototype.toString;
 const objectCreate = Object.create;
 const getPrototypeOf = Object.getPrototypeOf;
 const stringCharCodeAt = String.prototype.charCodeAt;
@@ -31,6 +32,8 @@ const promiseSpeciesGet = getOwnPropertyDescriptor(
   Symbol.species
 )?.get;
 const symbolSpecies = Symbol.species;
+const symbolToStringTag = Symbol.toStringTag;
+const typeErrorPrototype = TypeError.prototype;
 const arrayBufferByteLengthGet = getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -140,12 +143,6 @@ function probeBrand(fn: (() => unknown) | undefined, value: object): boolean {
   }
 }
 
-/**
- * Returns true only when SpeciesConstructor(value, %Promise%) is guaranteed to
- * resolve to %Promise% without running user code, by inspecting descriptors
- * (never invoking a getter) along the prototype chains of value and of its
- * resolved constructor.
- */
 function findOwnDescriptor(
   start: object,
   key: string | symbol
@@ -170,6 +167,12 @@ function findOwnDescriptor(
   return { found: false, desc: undefined, owner: null };
 }
 
+/**
+ * Returns true only when SpeciesConstructor(value, %Promise%) is guaranteed to
+ * resolve to %Promise% without running user code, by inspecting descriptors
+ * (never invoking a getter) along the prototype chains of value and of its
+ * resolved constructor.
+ */
 function isPromiseThenSpeciesSafe(value: object): boolean {
   try {
     const ctorLookup = findOwnDescriptor(value, 'constructor');
@@ -210,8 +213,22 @@ function hasBuiltInBrand(value: object): boolean {
   if (arrayIsArray(value) || arrayBufferIsView(value)) {
     return true;
   }
-  if (errorIsError && errorIsError(value)) {
-    return true;
+  if (errorIsError) {
+    if (errorIsError(value)) {
+      return true;
+    }
+  } else {
+    try {
+      const tagLookup = findOwnDescriptor(value, symbolToStringTag);
+      if (
+        !tagLookup.found &&
+        reflectApply(objectToString, value, []) === '[object Error]'
+      ) {
+        return true;
+      }
+    } catch {
+      return true;
+    }
   }
   if (
     probeBrand(dateGetTime, value) ||
@@ -258,7 +275,15 @@ function hasBuiltInBrand(value: object): boolean {
   try {
     reflectApply(promiseThen, value, [NOOP, NOOP]);
     return true;
-  } catch {
+  } catch (err) {
+    if (
+      err === null ||
+      typeof err !== 'object' ||
+      getPrototypeOf(err) !== typeErrorPrototype ||
+      (errorIsError !== undefined && !errorIsError(err))
+    ) {
+      return true;
+    }
     // Not a Promise
   }
   if (urlSearchParamsHas) {
@@ -282,29 +307,31 @@ function isKnownBuiltInPrototype(proto: object): boolean {
 }
 
 function isBuiltInNonRecord(value: object): boolean {
-  // Pass 1: identity checks on the prototype chain (no user code, no getters).
+  // Pass 1: identity checks on the prototype chain (no user code, no getters),
+  // capturing the chain once so pass 2 never re-invokes getPrototypeOf.
   if (isKnownBuiltInPrototype(value)) {
     return true;
   }
+  const chain: object[] = [];
   let proto = getPrototypeOf(value) as object | null;
-  let depth = 0;
   while (proto !== null && proto !== objectPrototype) {
-    if (depth >= MAX_PROTO_CHAIN_DEPTH || isKnownBuiltInPrototype(proto)) {
+    if (
+      chain.length >= MAX_PROTO_CHAIN_DEPTH ||
+      isKnownBuiltInPrototype(proto)
+    ) {
       return true;
     }
+    chain[chain.length] = proto;
     proto = getPrototypeOf(proto) as object | null;
-    depth += 1;
   }
   // Pass 2: internal-slot brand checks (covers cross-realm built-ins).
   if (hasBuiltInBrand(value)) {
     return true;
   }
-  proto = getPrototypeOf(value) as object | null;
-  while (proto !== null && proto !== objectPrototype) {
-    if (hasBuiltInBrand(proto)) {
+  for (let i = 0; i < chain.length; i += 1) {
+    if (hasBuiltInBrand(chain[i])) {
       return true;
     }
-    proto = getPrototypeOf(proto) as object | null;
   }
   return false;
 }
