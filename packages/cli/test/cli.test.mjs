@@ -1972,6 +1972,60 @@ test('hub add validates and locks a V5 Knowledge Image', async () => {
   assert.equal(lockfile.packs['knolo/v5-test'].stateRoot, image.stateRoot);
 });
 
+for (const action of ['creates', 'replaces']) {
+  test(`hub add ${action} a long --out filename`, async (t) => {
+    const { runHubAdd } = await import('../bin/registry/commands.mjs');
+    const core = await import('../../core/dist/index.js');
+    const { bytes, stateRoot } = core.createKnowledgeImageV5({
+      objects: [
+        { kind: 'chunk', bytes: Buffer.from('Public tram schedule'), meta: {} },
+      ],
+    });
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const manifest = {
+      name: 'city/guide',
+      version: '1.0.0',
+      format: 'V5',
+      sha256,
+      stateRoot,
+      sizeBytes: bytes.length,
+      url: 'https://files.example.test/guide.v5',
+    };
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-add-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const name = `${'tram-'.repeat(45)}guide.v5`;
+    const out = path.join('dist', name);
+    const target = path.join(cwd, out);
+    if (action === 'replaces') {
+      mkdirSync(path.dirname(target));
+      writeFileSync(target, 'previous output');
+    }
+    const result = await runHubAdd(['city/guide@1.0.0', '--out', out], {
+      core,
+      cwd,
+      homeDir: cwd,
+      env: { KNOLO_HUB_URL: 'https://hub.example.test' },
+      fetchImpl: async (url) =>
+        String(url) === manifest.url
+          ? new Response(bytes)
+          : Response.json(manifest),
+      print: () => {},
+    });
+    assert.equal(result.path, target);
+    assert.deepEqual(readFileSync(target), Buffer.from(bytes));
+    assert.deepEqual(readdirSync(path.dirname(target)), [name]);
+    const cache = path.join(cwd, '.knolo', 'cache', 'sha256');
+    assert.deepEqual(readdirSync(cache), [`${sha256}.knolo`]);
+    assert.deepEqual(
+      readFileSync(path.join(cache, `${sha256}.knolo`)),
+      Buffer.from(bytes)
+    );
+    const lock = JSON.parse(readFileSync(result.lockfile, 'utf8'));
+    assert.equal(lock.packs[manifest.name].sha256, sha256);
+    assert.equal(lock.packs[manifest.name].stateRoot, stateRoot);
+  });
+}
+
 test('hub add rejects V5 manifests without a stateRoot before downloading bytes', async () => {
   const { runHubAdd } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
