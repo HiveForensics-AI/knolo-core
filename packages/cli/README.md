@@ -348,6 +348,21 @@ artifacts before printing deterministic diagnostics. The `studio` variant
 prints the KIP-0026 read-only management snapshot with artifact-panel
 availability and a management root. All variants are read-only.
 
+### Check a receipt using a cached image
+
+If you have the image in your local cache and know its SHA-256 digest, you
+can check a portable bundle outside the project that installed the image.
+Set `DIGEST` to the 64 lowercase hex digits of the image's byte digest.
+
+```bash
+knolo receipt verify refund.receipt.json --pack "sha256:$DIGEST"
+knolo receipt cite refund.receipt.json --pack "sha256:$DIGEST"
+```
+
+Both commands compare the digest with the bundle pin and the cached bytes
+before checking the receipt. This form needs no `knolo.lock.json` and never
+downloads a missing image. Use `--pack ./skills.v5` to read a file directly.
+
 ### ICP Canister Workflow (LIVE)
 
 Deploy a Knolo knowledge canister on a local ICP replica, upload a `.knolo` pack, and query it with no middleware.

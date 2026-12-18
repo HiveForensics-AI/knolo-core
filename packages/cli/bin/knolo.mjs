@@ -303,13 +303,14 @@ ${describeRegistryListPages('packs')}
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
-       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt verify <bundle.json> --pack <image | publisher/slug@version | sha256:hex>
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version | sha256:hex> [--out <file>]
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 The bundle carries the pack pin, the principal, and the policy JSON. The image stores only the policy root.
-Verify checks the bundle against a local image file or a knolo.lock.json cache entry.
+Verify checks the bundle against a local image file or a cached image.
+Use sha256: followed by 64 lowercase hex digits to select a cached image without a lockfile.
 cite prints a knolo-verified-answer-v1 object after that check succeeds. The object names the bundle file hash and the pack pin. It does not cover an answer sentence.
 A publisher/slug@version argument is not downloaded. Receipt verify does not contact a registry.
 The image is not rebuilt.

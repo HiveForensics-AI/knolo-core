@@ -566,6 +566,71 @@ test('config mismatch and a missing evidence principal write nothing', async () 
   }
 });
 
+test('verify and cite use a cached digest without a project lockfile', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = await exportQuery(cwd, home);
+    const digest = sha256(image.bytes);
+    const cached = cachePath(home, digest);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    for (const action of ['verify', 'cite']) {
+      const run = (pack) =>
+        runReceiptCli([action, 'refund.receipt.json', '--pack', pack], {
+          core,
+          cwd,
+          homeDir: home,
+          print: () => {},
+        });
+      assert.deepEqual(await run(`sha256:${digest}`), await run('skills.v5'));
+    }
+    await assert.rejects(access(path.join(cwd, 'knolo.lock.json')), {
+      code: 'ENOENT',
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('receipt digest selection rejects bad pins and cache misses offline', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = await exportQuery(cwd, home, { packRef: false });
+    const digest = sha256(image.bytes);
+    const cached = cachePath(home, digest);
+    const run = (action, hex) => {
+      const args = [action, 'refund.receipt.json', '--pack', `sha256:${hex}`];
+      if (action === 'cite') args.push('--out', 'answer.json');
+      return runReceiptCli(args, {
+        core,
+        cwd,
+        homeDir: home,
+        print: assert.fail,
+      });
+    };
+    for (const action of ['verify', 'cite']) {
+      await assert.rejects(run(action, 'abc'), /64 lowercase hex/);
+      await assert.rejects(run(action, '0'.repeat(64)), /bundle.*digest/i);
+      await assert.rejects(run(action, digest), /does not contact a registry/);
+    }
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, imageWith('another note').bytes);
+    for (const action of ['verify', 'cite']) {
+      await assert.rejects(
+        run(action, digest),
+        /do not match the requested digest/
+      );
+    }
+    await assert.rejects(access(path.join(cwd, 'answer.json')), {
+      code: 'ENOENT',
+    });
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('verify and cite each read the lockfile cache once', async (t) => {
   const { cwd, home } = await layout();
   try {
@@ -670,6 +735,7 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /A receipt is an integrity check/);
   assert.match(result.stdout, /does not contact a registry/);
+  assert.match(result.stdout, /sha256:hex/);
   assert.match(result.stdout, /does not replay the tool/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
   assert.match(result.stdout, /does not cover an answer sentence/);
