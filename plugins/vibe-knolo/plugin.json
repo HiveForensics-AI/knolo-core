@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "knolo",
+  "version": "0.1.0",
+  "description": "Search a pinned Knowledge Image and check a receipt against the passage used in an answer.",
+  "license": "Apache-2.0"
+}
