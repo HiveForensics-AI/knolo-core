@@ -464,3 +464,151 @@ test('normalizeCortexQuestion resists RegExp.prototype[Symbol.replace] pollution
     RegExp.prototype.exec = origExec;
   }
 });
+
+import regressionTest from 'node:test';
+
+regressionTest(
+  'v3: Promise re-prototyped with { constructor: 123 } is rejected',
+  () => {
+    const p = Promise.resolve(1);
+    Object.setPrototypeOf(p, { constructor: 123 });
+    assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
+    assert.throws(() => validateCortexPolicy(p), isPolicyInvalid);
+  }
+);
+
+regressionTest(
+  'v3: Promise with hostile constructor getter is rejected without running the getter',
+  () => {
+    let calls = 0;
+    const p = Promise.resolve(1);
+    Object.setPrototypeOf(p, {
+      get constructor() {
+        calls += 1;
+        return Promise;
+      },
+    });
+    assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
+    assert.equal(calls, 0);
+  }
+);
+
+regressionTest(
+  'v3: Promise with hostile Symbol.species constructor never runs user code',
+  () => {
+    let calls = 0;
+    class Evil {
+      constructor() {
+        calls += 1;
+      }
+    }
+    Object.defineProperty(Evil, Symbol.species, {
+      get() {
+        calls += 1;
+        return Evil;
+      },
+    });
+    const p = Promise.resolve(1);
+    Object.setPrototypeOf(p, { constructor: Evil });
+    assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
+    assert.equal(calls, 0);
+  }
+);
+
+regressionTest('v3: Promise with null prototype is rejected', () => {
+  const p = Promise.resolve(1);
+  Object.setPrototypeOf(p, null);
+  assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
+});
+
+regressionTest(
+  'v3: same-realm Promise.reject is rejected by prototype identity',
+  () => {
+    const p = Promise.reject(new Error('boom'));
+    p.catch(() => {});
+    assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
+  }
+);
+
+regressionTest(
+  'v3: polluted Symbol.hasInstance on Error/CortexError/Function.prototype does not break fail-closed',
+  () => {
+    const restore = [];
+    const pollute = (target) => {
+      const prev = Object.getOwnPropertyDescriptor(target, Symbol.hasInstance);
+      Object.defineProperty(target, Symbol.hasInstance, {
+        configurable: true,
+        value() {
+          throw new Error('hasInstance trap');
+        },
+      });
+      restore.push(() => {
+        if (prev) Object.defineProperty(target, Symbol.hasInstance, prev);
+        else delete target[Symbol.hasInstance];
+      });
+    };
+    let results;
+    try {
+      pollute(Error);
+      pollute(CortexError);
+      const valid = resolveCortexPolicy({ maxRounds: 2 });
+      const errs = [];
+      for (const bad of [
+        [],
+        new Error('x'),
+        new Date(),
+        /a/,
+        null,
+        5,
+        { nope: 1 },
+      ]) {
+        try {
+          resolveCortexPolicy(bad);
+          errs.push('accepted');
+        } catch (e) {
+          errs.push(
+            Object.getPrototypeOf(e) === CortexError.prototype
+              ? e.code
+              : 'other'
+          );
+        }
+      }
+      results = { valid, errs };
+    } finally {
+      for (const r of restore.reverse()) r();
+    }
+    assert.equal(results.valid.maxRounds, 2);
+    for (const code of results.errs)
+      assert.equal(code, 'CORTEX_POLICY_INVALID');
+  }
+);
+
+regressionTest('v3: built-ins with own keys report path policy', () => {
+  for (const bad of [/a/, new String('a'), new Error('x')]) {
+    assert.throws(
+      () => resolveCortexPolicy(bad),
+      (err) =>
+        isPolicyInvalid(err) &&
+        err.path === 'policy' &&
+        err.message === 'Policy must be an object.'
+    );
+  }
+});
+
+regressionTest(
+  'v3: plain, null-prototype and class-instance policies still accepted',
+  () => {
+    const nullProto = Object.assign(Object.create(null), { maxRounds: 3 });
+    assert.equal(resolveCortexPolicy(nullProto).maxRounds, 3);
+    class P {
+      constructor() {
+        this.maxRounds = 5;
+      }
+    }
+    assert.equal(resolveCortexPolicy(new P()).maxRounds, 5);
+    assert.equal(
+      resolveCortexPolicy({}).maxRounds,
+      CORTEX_DEFAULT_POLICY.maxRounds
+    );
+  }
+);

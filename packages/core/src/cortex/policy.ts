@@ -25,6 +25,12 @@ const setSizeGet = getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakSetHas = WeakSet.prototype.has;
 const promiseThen = Promise.prototype.then;
+const promiseCtor = Promise;
+const promiseSpeciesGet = getOwnPropertyDescriptor(
+  Promise,
+  Symbol.species
+)?.get;
+const symbolSpecies = Symbol.species;
 const arrayBufferByteLengthGet = getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -134,11 +140,77 @@ function probeBrand(fn: (() => unknown) | undefined, value: object): boolean {
   }
 }
 
+/**
+ * Returns true only when SpeciesConstructor(value, %Promise%) is guaranteed to
+ * resolve to %Promise% without running user code, by inspecting descriptors
+ * (never invoking a getter) along the prototype chains of value and of its
+ * resolved constructor.
+ */
+function findOwnDescriptor(
+  start: object,
+  key: string | symbol
+): {
+  found: boolean;
+  desc: PropertyDescriptor | undefined;
+  owner: object | null;
+} {
+  let current: object | null = start;
+  let depth = 0;
+  while (current !== null) {
+    if (depth > MAX_PROTO_CHAIN_DEPTH) {
+      throw new TypeError('prototype chain too deep');
+    }
+    const desc = getOwnPropertyDescriptor(current, key);
+    if (desc !== undefined) {
+      return { found: true, desc, owner: current };
+    }
+    current = getPrototypeOf(current) as object | null;
+    depth += 1;
+  }
+  return { found: false, desc: undefined, owner: null };
+}
+
+function isPromiseThenSpeciesSafe(value: object): boolean {
+  try {
+    const ctorLookup = findOwnDescriptor(value, 'constructor');
+    if (!ctorLookup.found) {
+      return true;
+    }
+    const ctorDesc = ctorLookup.desc as PropertyDescriptor;
+    if (!reflectApply(hasOwn, ctorDesc, ['value'])) {
+      return false;
+    }
+    const ctor: unknown = ctorDesc.value;
+    if (ctor === undefined) {
+      return true;
+    }
+    if (typeof ctor !== 'function') {
+      return false;
+    }
+    const speciesLookup = findOwnDescriptor(ctor, symbolSpecies);
+    if (!speciesLookup.found) {
+      return true;
+    }
+    const speciesDesc = speciesLookup.desc as PropertyDescriptor;
+    if (reflectApply(hasOwn, speciesDesc, ['value'])) {
+      return speciesDesc.value === undefined || speciesDesc.value === null;
+    }
+    return (
+      ctor === promiseCtor &&
+      speciesLookup.owner === promiseCtor &&
+      promiseSpeciesGet !== undefined &&
+      speciesDesc.get === promiseSpeciesGet
+    );
+  } catch {
+    return false;
+  }
+}
+
 function hasBuiltInBrand(value: object): boolean {
   if (arrayIsArray(value) || arrayBufferIsView(value)) {
     return true;
   }
-  if (errorIsError ? errorIsError(value) : value instanceof Error) {
+  if (errorIsError && errorIsError(value)) {
     return true;
   }
   if (
@@ -178,6 +250,11 @@ function hasBuiltInBrand(value: object): boolean {
   } catch {
     // Not a WeakSet
   }
+  if (!isPromiseThenSpeciesSafe(value)) {
+    // A user-controlled constructor/species could run during
+    // Promise.prototype.then; fail closed without invoking any getter.
+    return true;
+  }
   try {
     reflectApply(promiseThen, value, [NOOP, NOOP]);
     return true;
@@ -205,21 +282,29 @@ function isKnownBuiltInPrototype(proto: object): boolean {
 }
 
 function isBuiltInNonRecord(value: object): boolean {
-  if (hasBuiltInBrand(value) || isKnownBuiltInPrototype(value)) {
+  // Pass 1: identity checks on the prototype chain (no user code, no getters).
+  if (isKnownBuiltInPrototype(value)) {
     return true;
   }
   let proto = getPrototypeOf(value) as object | null;
   let depth = 0;
   while (proto !== null && proto !== objectPrototype) {
-    if (
-      depth >= MAX_PROTO_CHAIN_DEPTH ||
-      isKnownBuiltInPrototype(proto) ||
-      hasBuiltInBrand(proto)
-    ) {
+    if (depth >= MAX_PROTO_CHAIN_DEPTH || isKnownBuiltInPrototype(proto)) {
       return true;
     }
     proto = getPrototypeOf(proto) as object | null;
     depth += 1;
+  }
+  // Pass 2: internal-slot brand checks (covers cross-realm built-ins).
+  if (hasBuiltInBrand(value)) {
+    return true;
+  }
+  proto = getPrototypeOf(value) as object | null;
+  while (proto !== null && proto !== objectPrototype) {
+    if (hasBuiltInBrand(proto)) {
+      return true;
+    }
+    proto = getPrototypeOf(proto) as object | null;
   }
   return false;
 }
@@ -236,18 +321,27 @@ function assertAndSnapshotPolicyObject(
   }
 
   const record = value as Record<string, unknown>;
-  let ownKeys: Array<string | symbol>;
+  let rejectAsNonRecord: boolean;
   try {
-    if (arrayIsArray(record)) {
-      throw new CortexError(
-        'CORTEX_POLICY_INVALID',
-        'Policy must be an object.',
-        'policy'
-      );
-    }
+    rejectAsNonRecord = arrayIsArray(record) || isBuiltInNonRecord(record);
+  } catch {
+    rejectAsNonRecord = true;
+  }
+  if (rejectAsNonRecord) {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Policy must be an object.',
+      'policy'
+    );
+  }
+
+  let ownKeys: Array<string | symbol> | undefined;
+  try {
     ownKeys = reflectOwnKeys(record);
-  } catch (error) {
-    if (error instanceof CortexError) throw error;
+  } catch {
+    ownKeys = undefined;
+  }
+  if (ownKeys === undefined) {
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
       'Policy must be an object.',
@@ -322,23 +416,6 @@ function assertAndSnapshotPolicyObject(
         key
       );
     }
-  }
-
-  try {
-    if (isBuiltInNonRecord(record)) {
-      throw new CortexError(
-        'CORTEX_POLICY_INVALID',
-        'Policy must be an object.',
-        'policy'
-      );
-    }
-  } catch (error) {
-    if (error instanceof CortexError) throw error;
-    throw new CortexError(
-      'CORTEX_POLICY_INVALID',
-      'Policy must be an object.',
-      'policy'
-    );
   }
 
   return snapshot;
