@@ -1480,7 +1480,11 @@ function readExcerpt(
       'Evidence byte range is invalid.'
     );
   }
-  if (requested === start) {
+  // A whole zero-byte object is valid, but an explicit evidence range must progress.
+  if (
+    requested === start &&
+    (requestedStart !== undefined || requestedEnd !== undefined)
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Evidence byte range must not be empty.'
