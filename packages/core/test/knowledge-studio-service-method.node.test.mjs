@@ -302,3 +302,99 @@ test('V5 Studio service invokes authorizeRead via Reflect.apply so overridden or
   assert.deepEqual(await res5.json(), { error: 'studio_read_not_authorized' });
   assert.equal(loadCalls, 0);
 });
+
+test('V5 Studio service denies falsy non-undefined authorizeRead values on GET and HEAD before calling load', async () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('studio auth check'),
+        meta: {},
+      },
+    ],
+  });
+  const invalidValues = [null, false, 0, '', Number.NaN];
+  for (const method of ['GET', 'HEAD']) {
+    for (const badValue of invalidValues) {
+      let readCount = 0;
+      let loadCalls = 0;
+      const options = {
+        load: async () => {
+          loadCalls += 1;
+          return { image };
+        },
+        get authorizeRead() {
+          readCount += 1;
+          return badValue;
+        },
+      };
+      const res = await createKnowledgeStudioServiceV5(options).handle(
+        new Request('https://studio.invalid/studio/v5', { method })
+      );
+      assert.equal(
+        res.status,
+        403,
+        `expected 403 for ${method} with ${String(badValue)}`
+      );
+      assert.deepEqual(await res.json(), {
+        error: 'studio_read_not_authorized',
+      });
+      assert.equal(
+        readCount,
+        1,
+        `expected single read of authorizeRead for ${method} with ${String(badValue)}`
+      );
+      assert.equal(
+        loadCalls,
+        0,
+        `load must not be called for ${method} with ${String(badValue)}`
+      );
+    }
+  }
+
+  // Controls: omitted authorizeRead, explicit undefined, and valid callback returning true/false.
+  for (const method of ['GET', 'HEAD']) {
+    let omittedLoads = 0;
+    const omittedRes = await createKnowledgeStudioServiceV5({
+      load: async () => {
+        omittedLoads += 1;
+        return { image };
+      },
+    }).handle(new Request('https://studio.invalid/studio/v5', { method }));
+    assert.equal(omittedRes.status, 200);
+    assert.equal(omittedLoads, 1);
+
+    let undefLoads = 0;
+    const undefRes = await createKnowledgeStudioServiceV5({
+      load: async () => {
+        undefLoads += 1;
+        return { image };
+      },
+      authorizeRead: undefined,
+    }).handle(new Request('https://studio.invalid/studio/v5', { method }));
+    assert.equal(undefRes.status, 200);
+    assert.equal(undefLoads, 1);
+
+    let allowLoads = 0;
+    const allowRes = await createKnowledgeStudioServiceV5({
+      load: async () => {
+        allowLoads += 1;
+        return { image };
+      },
+      authorizeRead: () => true,
+    }).handle(new Request('https://studio.invalid/studio/v5', { method }));
+    assert.equal(allowRes.status, 200);
+    assert.equal(allowLoads, 1);
+
+    let denyLoads = 0;
+    const denyRes = await createKnowledgeStudioServiceV5({
+      load: async () => {
+        denyLoads += 1;
+        return { image };
+      },
+      authorizeRead: () => false,
+    }).handle(new Request('https://studio.invalid/studio/v5', { method }));
+    assert.equal(denyRes.status, 403);
+    assert.equal(denyLoads, 0);
+  }
+});

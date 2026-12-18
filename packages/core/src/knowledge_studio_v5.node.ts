@@ -138,7 +138,7 @@ export function createKnowledgeStudioServiceV5(
     let authorized = true;
     try {
       const authorizeRead: unknown = options.authorizeRead;
-      if (authorizeRead) {
+      if (authorizeRead !== undefined) {
         if (typeof authorizeRead !== 'function') {
           return json({ error: 'studio_read_not_authorized' }, 403);
         }
