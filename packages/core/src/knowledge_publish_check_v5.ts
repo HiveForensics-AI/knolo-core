@@ -222,7 +222,7 @@ export function checkKnowledgePublishV5(
       });
     }
     const secretText = [chunkText, ...headers].join('\n');
-    for (const ruleId of matchKnowledgePublishSecretsV5(secretText)) {
+    for (const ruleId of matchSecretsWithControlSeparators(secretText)) {
       findings.push({
         code: 'secret',
         ...(reportScope ? { scope: reportScope } : {}),
@@ -301,8 +301,17 @@ function stringField(
 }
 
 function matchSecretsWithControlSeparators(text: string): string[] {
-  // Preserve line-anchored rules on either side of control separators.
-  return matchKnowledgePublishSecretsV5(text.replace(TEXT_CONTROLS, '\n'));
+  // Scan raw text and control-normalized text so neither leading nor inline
+  // control characters (such as a NUL before or inside an assignment) hide a rule.
+  const rawMatches = matchKnowledgePublishSecretsV5(text);
+  if (!TEXT_CONTROLS.test(text)) return rawMatches;
+  const matches = new Set(rawMatches);
+  for (const ruleId of matchKnowledgePublishSecretsV5(
+    text.replace(TEXT_CONTROLS, '\n')
+  )) {
+    matches.add(ruleId);
+  }
+  return [...matches];
 }
 
 function safeReportValue(value: string | undefined): string | undefined {
@@ -328,9 +337,10 @@ function relativePathProblem(value: string): string | undefined {
 }
 
 function citationHeader(text: string): string | undefined {
-  const splitAt = text.indexOf('\n\n');
+  const normalized = text.replace(/\r\n/gu, '\n');
+  const splitAt = normalized.indexOf('\n\n');
   if (splitAt <= 0) return undefined;
-  const header = text.slice(0, splitAt);
+  const header = normalized.slice(0, splitAt);
   const lines = header.split('\n');
   if (
     lines.length === 0 ||
