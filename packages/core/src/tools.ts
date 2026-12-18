@@ -28,6 +28,10 @@ export interface ToolSpecV1 {
   jsonSchema?: unknown;
 }
 
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
@@ -37,6 +41,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export function isToolCallV1(x: unknown): x is ToolCallV1 {
   if (!isPlainObject(x)) return false;
   return (
+    hasOwn(x, 'type') &&
+    hasOwn(x, 'callId') &&
+    hasOwn(x, 'tool') &&
+    hasOwn(x, 'args') &&
     x.type === 'tool_call' &&
     typeof x.callId === 'string' &&
     x.callId.trim().length > 0 &&
@@ -49,6 +57,10 @@ export function isToolCallV1(x: unknown): x is ToolCallV1 {
 export function isToolResultV1(x: unknown): x is ToolResultV1 {
   if (!isPlainObject(x)) return false;
   if (
+    !hasOwn(x, 'type') ||
+    !hasOwn(x, 'callId') ||
+    !hasOwn(x, 'tool') ||
+    !hasOwn(x, 'ok') ||
     x.type !== 'tool_result' ||
     typeof x.callId !== 'string' ||
     x.callId.trim().length === 0 ||
@@ -60,12 +72,21 @@ export function isToolResultV1(x: unknown): x is ToolResultV1 {
   }
 
   if (x.ok) {
-    return x.error === undefined;
+    return !hasOwn(x, 'error') || x.error === undefined;
   }
 
-  return (
-    isPlainObject(x.error) &&
-    typeof x.error.message === 'string' &&
-    x.error.message.trim().length > 0
-  );
+  if (!hasOwn(x, 'error') || !isPlainObject(x.error)) return false;
+  if (
+    !hasOwn(x.error, 'message') ||
+    typeof x.error.message !== 'string' ||
+    x.error.message.trim().length === 0
+  ) {
+    return false;
+  }
+  if (hasOwn(x.error, 'code') && x.error.code !== undefined) {
+    if (typeof x.error.code !== 'string' || x.error.code.trim().length === 0) {
+      return false;
+    }
+  }
+  return true;
 }
