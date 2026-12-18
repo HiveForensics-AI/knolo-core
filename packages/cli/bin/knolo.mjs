@@ -1384,6 +1384,22 @@ async function cmdMigrate(core, args) {
   );
 }
 
+function readQueryReceipt(file) {
+  const bytes = readFileSync(path.resolve(process.cwd(), file));
+  let text;
+  try {
+    // TextDecoder consumes one leading UTF-8 BOM added by some editors.
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw createError(`Query receipt is not valid UTF-8: ${file}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw createError(`Query receipt is invalid JSON: ${file}`);
+  }
+}
+
 async function cmdExplain(core, args) {
   const { positional, flags } = parsePackCommandArgs(args, 'explain');
   const receiptPath = positional[0];
@@ -1392,9 +1408,7 @@ async function cmdExplain(core, args) {
       'Usage: knolo explain <receipt.json> --pack <pack.knolo|image.v5>'
     );
   const packPath = path.resolve(process.cwd(), flags.pack);
-  const receipt = JSON.parse(
-    readFileSync(path.resolve(process.cwd(), receiptPath), 'utf8')
-  );
+  const receipt = readQueryReceipt(receiptPath);
   const bytes = Uint8Array.from(readFileSync(packPath));
   if (core.isKnowledgeImageV5?.(bytes)) {
     core.verifyKnowledgeQueryResultV5(bytes, receipt);
