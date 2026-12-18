@@ -155,3 +155,46 @@ test('readable contexts keep the parsed results and the input errors', () => {
     rulesError('Expected an object.', 'completeness')
   );
 });
+
+test('parsers read contract.obligations and rules.completeness only once', () => {
+  let rulesReads = 0;
+  const oneShotContractForRules = {
+    get obligations() {
+      rulesReads += 1;
+      return rulesReads === 1 ? contract.obligations : null;
+    },
+  };
+  assert.deepEqual(parseKiteRules(rules, oneShotContractForRules).support, [
+    'a',
+  ]);
+  assert.equal(rulesReads, 1);
+
+  let completenessReads = 0;
+  const oneShotRules = {
+    get completeness() {
+      completenessReads += 1;
+      return completenessReads === 1 ? rules.completeness : null;
+    },
+  };
+  assert.deepEqual(
+    parseKiteCompleteness(
+      { format: 'knolo-kite-completeness-1', declarations: [] },
+      oneShotRules
+    ),
+    { format: 'knolo-kite-completeness-1', declarations: [] }
+  );
+  assert.equal(completenessReads, 1);
+
+  let changesReads = 0;
+  const oneShotContractForChanges = {
+    get obligations() {
+      changesReads += 1;
+      return changesReads === 1 ? contract.obligations : null;
+    },
+  };
+  assert.deepEqual(parseKiteChanges(changes, oneShotContractForChanges), {
+    format: 'knolo-kite-changes-1',
+    changes: [],
+  });
+  assert.equal(changesReads, 1);
+});
