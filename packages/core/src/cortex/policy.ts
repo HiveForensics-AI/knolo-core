@@ -167,15 +167,97 @@ function findOwnDescriptor(
   return { found: false, desc: undefined, owner: null };
 }
 
+function findOwnDescriptorInChain(
+  lookupChain: readonly object[],
+  startIndex: number,
+  key: string | symbol
+): {
+  found: boolean;
+  desc: PropertyDescriptor | undefined;
+  owner: object | null;
+} {
+  for (let i = startIndex; i < lookupChain.length; i += 1) {
+    const current = lookupChain[i];
+    const desc = getOwnPropertyDescriptor(current, key);
+    if (desc !== undefined) {
+      return { found: true, desc, owner: current };
+    }
+  }
+  return { found: false, desc: undefined, owner: null };
+}
+
+function isErrorBrand(
+  value: object,
+  lookupChain?: readonly object[],
+  startIndex = 0
+): boolean {
+  if (errorIsError) {
+    return errorIsError(value);
+  }
+  const tagLookup = lookupChain
+    ? findOwnDescriptorInChain(lookupChain, startIndex, symbolToStringTag)
+    : findOwnDescriptor(value, symbolToStringTag);
+  const safeToCallToString =
+    !tagLookup.found ||
+    (tagLookup.desc !== undefined &&
+      reflectApply(hasOwn, tagLookup.desc, ['value']) &&
+      typeof tagLookup.desc.value !== 'string');
+  return (
+    safeToCallToString &&
+    reflectApply(objectToString, value, []) === '[object Error]'
+  );
+}
+
+function isGenuineRealmTypeError(err: unknown): boolean {
+  if (err === null || typeof err !== 'object') {
+    return false;
+  }
+  if (getPrototypeOf(err) !== typeErrorPrototype) {
+    return false;
+  }
+  if (isErrorBrand(err)) {
+    return true;
+  }
+  // When Error.isError is absent and Object.prototype[Symbol.toStringTag] is
+  // polluted with a string, Object.prototype.toString returns '[object <tag>]'
+  // even for a genuine TypeError. Avoid DoS on valid policies while still
+  // rejecting bare Object.create(TypeError.prototype) objects.
+  if (errorIsError === undefined) {
+    const tagLookup = findOwnDescriptor(err, symbolToStringTag);
+    if (
+      tagLookup.found &&
+      tagLookup.owner === objectPrototype &&
+      tagLookup.desc !== undefined &&
+      reflectApply(hasOwn, tagLookup.desc, ['value']) &&
+      typeof tagLookup.desc.value === 'string'
+    ) {
+      const msgDesc = getOwnPropertyDescriptor(err, 'message');
+      return (
+        msgDesc !== undefined &&
+        reflectApply(hasOwn, msgDesc, ['value']) &&
+        typeof msgDesc.value === 'string'
+      );
+    }
+  }
+  return false;
+}
+
 /**
  * Returns true only when SpeciesConstructor(value, %Promise%) is guaranteed to
  * resolve to %Promise% without running user code, by inspecting descriptors
- * (never invoking a getter) along the prototype chains of value and of its
- * resolved constructor.
+ * (never invoking a getter) along the already-captured prototype chain of value
+ * and along the prototype chain of its resolved constructor.
  */
-function isPromiseThenSpeciesSafe(value: object): boolean {
+function isPromiseThenSpeciesSafe(
+  lookupChain: readonly object[],
+  startIndex: number
+): boolean {
   try {
-    const ctorLookup = findOwnDescriptor(value, 'constructor');
+    const ctorLookup = findOwnDescriptorInChain(
+      lookupChain,
+      startIndex,
+      'constructor'
+    );
     if (!ctorLookup.found) {
       return true;
     }
@@ -209,26 +291,20 @@ function isPromiseThenSpeciesSafe(value: object): boolean {
   }
 }
 
-function hasBuiltInBrand(value: object): boolean {
+function hasBuiltInBrand(
+  lookupChain: readonly object[],
+  index: number
+): boolean {
+  const value = lookupChain[index];
   if (arrayIsArray(value) || arrayBufferIsView(value)) {
     return true;
   }
-  if (errorIsError) {
-    if (errorIsError(value)) {
+  try {
+    if (isErrorBrand(value, lookupChain, index)) {
       return true;
     }
-  } else {
-    try {
-      const tagLookup = findOwnDescriptor(value, symbolToStringTag);
-      if (
-        !tagLookup.found &&
-        reflectApply(objectToString, value, []) === '[object Error]'
-      ) {
-        return true;
-      }
-    } catch {
-      return true;
-    }
+  } catch {
+    return true;
   }
   if (
     probeBrand(dateGetTime, value) ||
@@ -267,7 +343,7 @@ function hasBuiltInBrand(value: object): boolean {
   } catch {
     // Not a WeakSet
   }
-  if (!isPromiseThenSpeciesSafe(value)) {
+  if (!isPromiseThenSpeciesSafe(lookupChain, index)) {
     // A user-controlled constructor/species could run during
     // Promise.prototype.then; fail closed without invoking any getter.
     return true;
@@ -276,12 +352,11 @@ function hasBuiltInBrand(value: object): boolean {
     reflectApply(promiseThen, value, [NOOP, NOOP]);
     return true;
   } catch (err) {
-    if (
-      err === null ||
-      typeof err !== 'object' ||
-      getPrototypeOf(err) !== typeErrorPrototype ||
-      (errorIsError !== undefined && !errorIsError(err))
-    ) {
+    try {
+      if (!isGenuineRealmTypeError(err)) {
+        return true;
+      }
+    } catch {
       return true;
     }
     // Not a Promise
@@ -312,24 +387,26 @@ function isBuiltInNonRecord(value: object): boolean {
   if (isKnownBuiltInPrototype(value)) {
     return true;
   }
-  const chain: object[] = [];
+  const lookupChain: object[] = [value];
   let proto = getPrototypeOf(value) as object | null;
   while (proto !== null && proto !== objectPrototype) {
     if (
-      chain.length >= MAX_PROTO_CHAIN_DEPTH ||
+      lookupChain.length > MAX_PROTO_CHAIN_DEPTH ||
       isKnownBuiltInPrototype(proto)
     ) {
       return true;
     }
-    chain[chain.length] = proto;
+    lookupChain[lookupChain.length] = proto;
     proto = getPrototypeOf(proto) as object | null;
   }
-  // Pass 2: internal-slot brand checks (covers cross-realm built-ins).
-  if (hasBuiltInBrand(value)) {
-    return true;
+  const brandCheckCount = lookupChain.length;
+  if (proto === objectPrototype) {
+    lookupChain[lookupChain.length] = objectPrototype;
   }
-  for (let i = 0; i < chain.length; i += 1) {
-    if (hasBuiltInBrand(chain[i])) {
+  // Pass 2: internal-slot brand checks (covers cross-realm built-ins) using
+  // only the already-captured prototype chain.
+  for (let i = 0; i < brandCheckCount; i += 1) {
+    if (hasBuiltInBrand(lookupChain, i)) {
       return true;
     }
   }

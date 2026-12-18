@@ -369,9 +369,7 @@ test('resolveCortexPolicy and validateCortexPolicy reject non-enumerable allowed
   assert.throws(() => resolveCortexPolicy(throwingProxy), isPolicyInvalid);
 });
 
-test('resolveCortexPolicy and validateCortexPolicy never invoke Symbol.toStringTag getters, resist Object.prototype[Symbol.toStringTag] pollution, and reject cross-realm built-ins', async () => {
-  const vm = await import('node:vm');
-
+test('resolveCortexPolicy and validateCortexPolicy never invoke Symbol.toStringTag getters, resist Object.prototype[Symbol.toStringTag] pollution, and reject cross-realm built-ins', () => {
   let tagGetterCalls = 0;
   const tagged = { maxRounds: 2 };
   Object.defineProperty(tagged, Symbol.toStringTag, {
@@ -600,21 +598,50 @@ test('plain, null-prototype and class-instance policies still accepted', () => {
 });
 
 test('Proxy with non-deterministic getPrototypeOf terminates without infinite loop', () => {
-  const target = Object.assign(Object.create(null), {
+  const targetWithCtor = Object.assign(Object.create(null), {
     constructor: undefined,
   });
-  let calls = 0;
-  const evil = new Proxy(target, {
+  let callsWithCtor = 0;
+  const evilWithCtor = new Proxy(targetWithCtor, {
     getPrototypeOf() {
-      calls += 1;
-      return calls === 1 ? null : evil;
+      callsWithCtor += 1;
+      return callsWithCtor === 1 ? null : evilWithCtor;
     },
   });
   assert.throws(
-    () => resolveCortexPolicy(evil),
+    () => resolveCortexPolicy(evilWithCtor),
     (err) => isPolicyInvalid(err) && err.path === 'constructor'
   );
-  assert.equal(calls, 1);
+  assert.equal(callsWithCtor, 1);
+
+  // Proxy without own constructor property: pass 2 must still never re-invoke getPrototypeOf
+  const targetNoCtor = Object.assign(Object.create(null), { maxRounds: 2 });
+  let callsNoCtor = 0;
+  const evilNoCtor = new Proxy(targetNoCtor, {
+    getPrototypeOf() {
+      callsNoCtor += 1;
+      return callsNoCtor === 1 ? null : evilNoCtor;
+    },
+  });
+  assert.equal(resolveCortexPolicy(evilNoCtor).maxRounds, 2);
+  assert.equal(callsNoCtor, 1);
+
+  const validTargetNoCtor = Object.assign(
+    Object.create(null),
+    CORTEX_DEFAULT_POLICY
+  );
+  let validateCallsNoCtor = 0;
+  const validEvilNoCtor = new Proxy(validTargetNoCtor, {
+    getPrototypeOf() {
+      validateCallsNoCtor += 1;
+      return validateCallsNoCtor === 1 ? null : validEvilNoCtor;
+    },
+  });
+  assert.deepEqual(
+    validateCortexPolicy(validEvilNoCtor),
+    CORTEX_DEFAULT_POLICY
+  );
+  assert.equal(validateCallsNoCtor, 1);
 });
 
 test('Promise with inconsistent Proxy constructor throwing custom error fails closed', () => {
@@ -700,4 +727,87 @@ test('Error fallback rejects cross-realm and null-prototype Errors when Error.is
   });
   assert.equal(fallbackPolicy.resolveCortexPolicy(validWithProto).maxRounds, 4);
   assert.equal(tagGetterCalls, 0);
+
+  // Cross-realm Error inheriting a non-string data Symbol.toStringTag is still rejected
+  for (const expr of [
+    '(() => { const e = new Error("x"); delete e.stack; delete e.message; Object.setPrototypeOf(e, { [Symbol.toStringTag]: undefined }); return e; })()',
+    '(() => { const e = new Error("x"); delete e.stack; delete e.message; Object.setPrototypeOf(e, { [Symbol.toStringTag]: 42 }); return e; })()',
+  ]) {
+    const errWithNonStringTag = vm.runInNewContext(expr);
+    assert.throws(
+      () => fallbackPolicy.resolveCortexPolicy(errWithNonStringTag),
+      (err) => isPolicyInvalid(err) && err.path === 'policy',
+      expr
+    );
+  }
+
+  // Non-deterministic getPrototypeOf Proxy (with and without own constructor)
+  // never re-invokes getPrototypeOf in pass 2 when Error.isError is absent
+  const fbTargetWithCtor = Object.assign(Object.create(null), {
+    constructor: undefined,
+  });
+  let fbCallsWithCtor = 0;
+  const fbEvilWithCtor = new Proxy(fbTargetWithCtor, {
+    getPrototypeOf() {
+      fbCallsWithCtor += 1;
+      return fbCallsWithCtor === 1 ? null : fbEvilWithCtor;
+    },
+  });
+  assert.throws(
+    () => fallbackPolicy.resolveCortexPolicy(fbEvilWithCtor),
+    (err) => isPolicyInvalid(err) && err.path === 'constructor'
+  );
+  assert.equal(fbCallsWithCtor, 1);
+
+  const fbTargetNoCtor = Object.assign(Object.create(null), { maxRounds: 2 });
+  let fbCallsNoCtor = 0;
+  const fbEvilNoCtor = new Proxy(fbTargetNoCtor, {
+    getPrototypeOf() {
+      fbCallsNoCtor += 1;
+      return fbCallsNoCtor === 1 ? null : fbEvilNoCtor;
+    },
+  });
+  assert.equal(fallbackPolicy.resolveCortexPolicy(fbEvilNoCtor).maxRounds, 2);
+  assert.equal(fbCallsNoCtor, 1);
+
+  // Inconsistent Proxy constructor throwing fake Object.create(TypeError.prototype)
+  // fails closed even when Error.isError is absent
+  const fakeTypeErrorPromise = Promise.resolve(1);
+  const fakeTypeErrorCtor = new Proxy(function FakeCtor() {}, {
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === Symbol.species) {
+        return undefined;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+    get(target, prop, receiver) {
+      if (prop === Symbol.species) {
+        throw Object.create(TypeError.prototype);
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  Object.setPrototypeOf(fakeTypeErrorPromise, {
+    constructor: fakeTypeErrorCtor,
+  });
+  assert.throws(
+    () => fallbackPolicy.resolveCortexPolicy(fakeTypeErrorPromise),
+    (err) => isPolicyInvalid(err) && err.path === 'policy'
+  );
+
+  // Polluting Object.prototype[Symbol.toStringTag] does not DoS valid policies
+  // even when Error.isError is absent
+  try {
+    Object.defineProperty(Object.prototype, Symbol.toStringTag, {
+      value: 'Polluted',
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(
+      fallbackPolicy.resolveCortexPolicy({}),
+      CORTEX_DEFAULT_POLICY
+    );
+  } finally {
+    delete Object.prototype[Symbol.toStringTag];
+  }
 });
