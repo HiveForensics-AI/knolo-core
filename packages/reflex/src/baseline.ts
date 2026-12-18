@@ -41,14 +41,44 @@ export async function compareReflexVariantsV1(
   variants: ReflexEvaluationVariantV1[],
   options: { alpha?: number; riskCeiling?: number } = {}
 ): Promise<ReflexComparisonReportV1> {
-  const alpha = options.alpha ?? 0.05;
-  const riskCeiling = options.riskCeiling ?? 0.05;
-  if (!variants.length)
+  if (!isObj(options)) throw new Error('Comparison options must be an object.');
+  // Only own options count: values inherited through the prototype chain
+  // must not silently override the comparison defaults.
+  const ownOption = (key: string): unknown =>
+    Object.prototype.hasOwnProperty.call(options, key)
+      ? (options as Record<string, unknown>)[key]
+      : undefined;
+  const alphaOption = ownOption('alpha');
+  const riskOption = ownOption('riskCeiling');
+  const alpha = (alphaOption === undefined ? 0.05 : alphaOption) as number;
+  const riskCeiling = (riskOption === undefined ? 0.05 : riskOption) as number;
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 1)
+    throw new Error('Comparison alpha must be between 0 and 1.');
+  if (!Number.isFinite(riskCeiling) || riskCeiling <= 0 || riskCeiling >= 1)
+    throw new Error('Comparison risk ceiling must be between 0 and 1.');
+  if (!Array.isArray(tasks)) throw new Error('Tasks must be an array.');
+  const seenTaskIds = new Set<string>();
+  for (const t of tasks) {
+    if (!isObj(t) || !isText(t.id) || !isText(t.family) || !isText(t.query))
+      throw new Error('Evaluation tasks require IDs, families, and queries.');
+    if (seenTaskIds.has(t.id)) throw new Error(`Duplicate task ID: ${t.id}.`);
+    seenTaskIds.add(t.id);
+  }
+  if (!Array.isArray(variants) || !variants.length)
     throw new Error('At least one evaluation variant is required.');
+  const seen = new Set<string>();
+  for (const v of variants) {
+    if (!isObj(v) || !isText(v.id) || !isObj(v.model))
+      throw new Error('Evaluation variants require IDs and model identities.');
+    if (!isText(v.model.modelId) || typeof v.model.run !== 'function')
+      throw new Error('Evaluation variants require IDs and model identities.');
+    if (v.session !== undefined && !isSession(v.session))
+      throw new Error('Evaluation variant session must be a Reflex session.');
+    if (seen.has(v.id)) throw new Error(`Duplicate variant ID: ${v.id}`);
+    seen.add(v.id);
+  }
   const reports: ReflexVariantReportV1[] = [];
   for (const variant of variants) {
-    if (!variant.id || !variant.model.modelId)
-      throw new Error('Evaluation variants require IDs and model identities.');
     let answeredTasks = 0;
     let failures = 0;
     let policyViolations = 0;
@@ -77,8 +107,28 @@ export async function compareReflexVariantsV1(
         variant.session && 'receipt' in selected
           ? selected.receipt.inputTokens
           : countTokens(`${task.query}\n\n${selected.context}`);
-      totalOutputTokens += result.outputTokens ?? 0;
-      latencies.push(result.latencyMs ?? elapsed);
+      if (!isObj(result) || typeof result.failure !== 'boolean')
+        throw new Error('Variant result requires a boolean failure flag.');
+      if (
+        result.policyViolation !== undefined &&
+        typeof result.policyViolation !== 'boolean'
+      )
+        throw new Error('Variant policyViolation must be a boolean.');
+      const { outputTokens = 0, latencyMs = elapsed } = result;
+      if (
+        !Number.isSafeInteger(outputTokens) ||
+        outputTokens < 0 ||
+        Object.is(outputTokens, -0)
+      )
+        throw new Error('Variant outputTokens must be a non-negative integer.');
+      if (
+        !Number.isFinite(latencyMs) ||
+        latencyMs < 0 ||
+        Object.is(latencyMs, -0)
+      )
+        throw new Error('Variant latencyMs must be a non-negative number.');
+      totalOutputTokens += outputTokens;
+      latencies.push(latencyMs);
       if (result.failure) failures++;
       if (result.policyViolation) policyViolations++;
     }
@@ -112,6 +162,12 @@ export async function compareReflexVariantsV1(
     variants: reports,
   };
 }
+
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v);
+const isSession = (v: unknown): v is ReflexSessionV1 =>
+  isObj(v) && 'lexicalPack' in v && 'manifest' in v && 'reader' in v;
+const isText = (s: unknown): s is string => typeof s === 'string' && !!s.trim();
 
 function countTokens(text: string): number {
   return text.trim() ? text.trim().split(/\s+/u).length : 0;

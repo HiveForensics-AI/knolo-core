@@ -15,6 +15,36 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
+function hasOwnProtoKey(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) {
+      continue;
+    }
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        if (Object.prototype.hasOwnProperty.call(current, index)) {
+          stack.push(current[index]);
+        }
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+      return true;
+    }
+    for (const key of Object.keys(current)) {
+      stack.push((current as Record<string, unknown>)[key]);
+    }
+  }
+  return false;
+}
+
 // Zod's z.record() silently skips own "__proto__" keys when building its output
 // object, which would hide tampered fields from KITE validation and hashing.
 const jsonObject = z.preprocess(
@@ -23,7 +53,7 @@ const jsonObject = z.preprocess(
       typeof value === 'object' &&
       value !== null &&
       !Array.isArray(value) &&
-      Object.prototype.hasOwnProperty.call(value, '__proto__')
+      hasOwnProtoKey(value)
     ) {
       context.addIssue({
         code: 'custom',

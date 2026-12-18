@@ -1,6 +1,6 @@
 import { canonicalize } from '../canonicalize.js';
 import type { EvidenceCatalog } from './catalog.js';
-import { diagnostic, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
+import { diagnostic, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 import {
   CEG_MODEL_PROPOSALS_FORMAT,
   CEG_PRODUCER_RUN_FORMAT,
@@ -38,17 +38,20 @@ export function validateModelProposals(input: {
   model?: { id: string; version: string };
 }): { ok: true; run: CegProducerRun } | { ok: false; diagnostics: CegDiagnostic[] } {
   const diagnostics: CegDiagnostic[] = [];
-  if (!isRecord(input.output) || input.output.format !== CEG_MODEL_PROPOSALS_FORMAT) {
+  const output = isRecord(input) ? ownProp(input, 'output') : undefined;
+  if (!isRecord(output) || ownProp(output, 'format') !== CEG_MODEL_PROPOSALS_FORMAT) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', '', 'Model output must be ceg-model-proposals-1.')] };
   }
-  const model = isRecord(input.output.model) && typeof input.output.model.id === 'string' && typeof input.output.model.version === 'string'
-    ? { id: input.output.model.id, version: input.output.model.version }
+  const rawModel = ownProp(output, 'model');
+  const model = isRecord(rawModel) && typeof ownProp(rawModel, 'id') === 'string' && typeof ownProp(rawModel, 'version') === 'string'
+    ? { id: ownProp(rawModel, 'id') as string, version: ownProp(rawModel, 'version') as string }
     : input.model;
   if (!model) diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'model', 'Model output needs a model id and version.'));
-  const concepts = arrayOf(input.output.concepts, 'concepts', diagnostics);
-  const relations = arrayOf(input.output.relations, 'relations', diagnostics);
-  const bindings = arrayOf(input.output.bindings, 'bindings', diagnostics);
-  const aliasesIn = arrayOf(input.output.aliases ?? [], 'aliases', diagnostics);
+  const concepts = arrayOf(ownProp(output, 'concepts'), 'concepts', diagnostics);
+  const relations = arrayOf(ownProp(output, 'relations'), 'relations', diagnostics);
+  const bindings = arrayOf(ownProp(output, 'bindings'), 'bindings', diagnostics);
+  const rawAliases = ownProp(output, 'aliases');
+  const aliasesIn = arrayOf(rawAliases === undefined ? [] : rawAliases, 'aliases', diagnostics);
   if (diagnostics.some((item) => item.severity === 'error') || !model || !concepts || !relations || !bindings || !aliasesIn) {
     return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
   }
@@ -64,6 +67,10 @@ export function validateModelProposals(input: {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_UNGROUNDED', `concepts[${index}]`, 'A model concept needs a name and an evidence id.'));
       continue;
     }
+    if (isReservedObjectKey(name) || isReservedObjectKey(evidenceId)) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `concepts[${index}]`, 'Model concept identifiers must not use reserved keys.'));
+      continue;
+    }
     if (!grounded(evidenceId, item, input.catalog, diagnostics, `concepts[${index}]`)) continue;
     knownConcepts.add(name);
     const observation = observe(evidenceId, item, `model.concept.${name}`);
@@ -77,6 +84,10 @@ export function validateModelProposals(input: {
     const evidenceId = readString(item, 'evidenceId');
     if (!from || !type || !to || !evidenceId) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_UNGROUNDED', `relations[${index}]`, 'A model relation needs endpoints, a type, and an evidence id.'));
+      continue;
+    }
+    if (isReservedObjectKey(from) || isReservedObjectKey(to) || isReservedObjectKey(evidenceId)) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `relations[${index}]`, 'Model relation identifiers must not use reserved keys.'));
       continue;
     }
     if (input.domainPack && !vocabulary.has(type)) {
@@ -100,6 +111,10 @@ export function validateModelProposals(input: {
     const requirements = stringList(item, 'requirements');
     if (!concept || !evidenceId || !requirements) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_UNGROUNDED', `bindings[${index}]`, 'A model binding needs a concept, evidence id, and requirements.'));
+      continue;
+    }
+    if (isReservedObjectKey(concept) || isReservedObjectKey(evidenceId)) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `bindings[${index}]`, 'Model binding identifiers must not use reserved keys.'));
       continue;
     }
     if (!grounded(evidenceId, item, input.catalog, diagnostics, `bindings[${index}]`)) continue;
@@ -215,28 +230,48 @@ function observe(evidenceId: string, item: Record<string, unknown>, ruleId: stri
 }
 
 function grounded(evidenceId: string, item: Record<string, unknown>, catalog: EvidenceCatalog | undefined, diagnostics: CegDiagnostic[], path: string): boolean {
-  if (!catalog) return true;
+  const rawSpan = ownProp(item, 'span');
+  const span = spanOf(item);
+  if (rawSpan !== undefined && !span) {
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The evidence span must have integer start and end offsets.'));
+    return false;
+  }
+  const rawQuote = ownProp(item, 'quote');
+  if (rawQuote !== undefined && typeof rawQuote !== 'string') {
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'quote must be a string when supplied.'));
+    return false;
+  }
+  const rawDigest = ownProp(item, 'quoteDigest');
+  if (!catalog) {
+    if (rawDigest !== undefined && (typeof rawQuote !== 'string' || rawDigest !== textDigestOf(rawQuote))) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'quoteDigest does not match the quote.'));
+      return false;
+    }
+    return true;
+  }
   const object = catalog.objects.find((candidate) => candidate.id === evidenceId);
   if (!object) {
     diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_NOT_FOUND', path, 'Model output names evidence that is not in the image.'));
     return false;
   }
-  const span = spanOf(item);
   if (span && (span.start < 0 || span.end < span.start || span.end > object.text.length)) {
     diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The evidence span does not fit the object text.'));
     return false;
   }
-  if (typeof item.quote === 'string') {
-    const slice = span ? object.text.slice(span.start, span.end) : '';
-    if (span && slice !== item.quote) {
+  const slice = span ? object.text.slice(span.start, span.end) : undefined;
+  if (typeof rawQuote === 'string') {
+    if (slice !== undefined && slice !== rawQuote) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The quoted evidence does not match the span.'));
       return false;
     }
-    if (!span && !object.text.includes(item.quote)) {
+    if (slice === undefined && !object.text.includes(rawQuote)) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_UNGROUNDED', path, 'The quote was not found in the evidence text.'));
       return false;
     }
-    if (item.quoteDigest !== undefined && item.quoteDigest !== textDigestOf(item.quote)) {
+  }
+  if (rawDigest !== undefined) {
+    const digestSource = typeof rawQuote === 'string' ? rawQuote : slice;
+    if (digestSource === undefined || rawDigest !== textDigestOf(digestSource)) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'quoteDigest does not match the quote.'));
       return false;
     }
@@ -245,7 +280,8 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
 }
 
 function quoteText(item: Record<string, unknown>, catalog: EvidenceCatalog | undefined, evidenceId: string): string {
-  if (typeof item.quote === 'string') return item.quote;
+  const quote = ownProp(item, 'quote');
+  if (typeof quote === 'string') return quote;
   const object = catalog?.objects.find((candidate) => candidate.id === evidenceId);
   const span = spanOf(item);
   if (object && span) return object.text.slice(span.start, span.end);
@@ -253,14 +289,19 @@ function quoteText(item: Record<string, unknown>, catalog: EvidenceCatalog | und
 }
 
 function spanOf(item: Record<string, unknown>): { start: number; end: number } | null {
-  if (!isRecord(item.span) || typeof item.span.start !== 'number' || typeof item.span.end !== 'number') return null;
-  if (!Number.isInteger(item.span.start) || !Number.isInteger(item.span.end)) return null;
-  return { start: item.span.start, end: item.span.end };
+  const span = ownProp(item, 'span');
+  if (!isRecord(span)) return null;
+  const start = ownProp(span, 'start');
+  const end = ownProp(span, 'end');
+  if (typeof start !== 'number' || typeof end !== 'number') return null;
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
+  return { start, end };
 }
 
 function confidenceOf(item: Record<string, unknown>): number | undefined {
-  if (typeof item.confidence !== 'number' || !Number.isFinite(item.confidence)) return undefined;
-  return item.confidence;
+  const confidence = ownProp(item, 'confidence');
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence)) return undefined;
+  return confidence;
 }
 
 function arrayOf(value: unknown, path: string, diagnostics: CegDiagnostic[]): Array<Record<string, unknown>> | null {
@@ -279,17 +320,28 @@ function arrayOf(value: unknown, path: string, diagnostics: CegDiagnostic[]): Ar
   return rows;
 }
 
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+}
+
 function readString(item: Record<string, unknown> | null, key: string): string | null {
   if (!item) return null;
-  const value = item[key];
+  const value = ownProp(item, key);
   return typeof value === 'string' && value.length > 0 ? value : null;
 }
 
 function stringList(item: Record<string, unknown> | null, key: string): string[] | null {
-  if (!item || !Array.isArray(item[key])) return null;
-  const values = item[key] as unknown[];
-  if (values.some((value) => typeof value !== 'string' || value.length === 0)) return null;
-  return values as string[];
+  if (!item) return null;
+  const raw = ownProp(item, key);
+  if (!Array.isArray(raw)) return null;
+  const values: string[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(raw, i)) return null;
+    const value = raw[i];
+    if (typeof value !== 'string' || value.length === 0) return null;
+    values.push(value);
+  }
+  return values;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

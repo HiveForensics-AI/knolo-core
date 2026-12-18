@@ -120,7 +120,7 @@ export function resolveProducerLimits(override?: Partial<ProducerLimits>): Produ
   const limits: ProducerLimits = { ...PRODUCER_LIMITS };
   if (!override) return limits;
   for (const key of Object.keys(override) as Array<keyof ProducerLimits>) {
-    if (!(key in PRODUCER_LIMITS)) {
+    if (!Object.prototype.hasOwnProperty.call(PRODUCER_LIMITS, key)) {
       return diagnostic('error', 'CEG_UNKNOWN_FIELD', `limits.${key}`, `Unknown producer limit "${key}".`);
     }
     const value = override[key];
@@ -202,7 +202,9 @@ export function domainPackRoot(pack: DomainPackV1): string {
 }
 
 export function instantiatePlanTemplate(pack: DomainPackV1, name: string): { ok: true; plan: NonNullable<ReturnType<typeof validatePlan>> } | { ok: false; diagnostics: CegDiagnostic[] } {
-  const template = pack.planTemplates[name];
+  const template = Object.prototype.hasOwnProperty.call(pack.planTemplates, name)
+    ? pack.planTemplates[name]
+    : undefined;
   if (!isRecord(template)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `planTemplates.${name}`, `Plan template "${name}" is missing.`)] };
   }

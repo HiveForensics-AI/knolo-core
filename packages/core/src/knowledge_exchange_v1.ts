@@ -928,12 +928,12 @@ async function verifyPreparedSignature(
   const key = options.resolveKey(principal, algorithm, keyId);
   if (
     !(key instanceof Uint8Array) ||
-    !(await options.verifySignature(
+    (await options.verifySignature(
       algorithm,
       key,
       prepared.payload,
       signature
-    ))
+    )) !== true
   ) {
     throw new Error(failure);
   }

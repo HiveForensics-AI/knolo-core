@@ -3428,3 +3428,53 @@ test('knolo v5 rejects missing flag values instead of swallowing the next flag',
     );
   }
 });
+
+test('loadCoreModule retries transient missing transitive imports, validates inputs fail-fast, and handles uppercase URL schemes', async (t) => {
+  const { loadCoreModule } = await import('../bin/load-core.mjs');
+
+  await assert.rejects(() => loadCoreModule(null, () => true), TypeError);
+  await assert.rejects(() => loadCoreModule(['node:path'], null), TypeError);
+  await assert.rejects(() => loadCoreModule([null], () => true), TypeError);
+  await assert.rejects(() => loadCoreModule(['   '], () => true), TypeError);
+
+  // Uppercase URL schemes must not be rewritten as relative file paths or given ?knolo-epoch=.
+  const loadedNode = await loadCoreModule(['NODE:path'], (m) => typeof m.join === 'function');
+  assert.equal(typeof loadedNode.join, 'function');
+  await assert.rejects(
+    () =>
+      loadCoreModule(
+        ['DATA:text/javascript,export const a = 1;'],
+        (m) => Boolean(m.missing)
+      ),
+    (err) =>
+      err instanceof Error &&
+      !(err instanceof SyntaxError) &&
+      /did not export the expected API/.test(err.message)
+  );
+
+  // An existing entry whose transitive dependency appears mid-build must retry with a new epoch.
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-load-core-transitive-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const distDir = path.join(dir, 'dist');
+  mkdirSync(distDir, { recursive: true });
+  const entryPath = path.join(distDir, 'entry.mjs');
+  const depPath = path.join(distDir, 'dep.mjs');
+  writeFileSync(entryPath, "export { ok } from './dep.mjs';\n");
+
+  const timer = setTimeout(() => {
+    writeFileSync(depPath, 'export const ok = true;\n');
+  }, 15);
+  t.after(() => clearTimeout(timer));
+
+  const loaded = await loadCoreModule([entryPath], (m) => m.ok === true);
+  assert.equal(loaded.ok, true);
+
+  // A truly missing entry still falls through immediately to the next candidate.
+  const fallbackPath = path.join(distDir, 'fallback.mjs');
+  writeFileSync(fallbackPath, 'export const ok = true;\n');
+  const fromFallback = await loadCoreModule(
+    [path.join(distDir, 'does-not-exist.mjs'), fallbackPath],
+    (m) => m.ok === true
+  );
+  assert.equal(fromFallback.ok, true);
+});

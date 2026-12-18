@@ -12,6 +12,36 @@ import {
 } from '@knolo/exchange';
 import { registryApiUrl, resolveRegistryUrl } from './registry/config.mjs';
 
+// The options each command reads, besides the global --config and --now, and
+// the positional arguments it takes. Anything else used to be ignored.
+const COMMAND_OPTIONS = Object.assign(Object.create(null), {
+  serve: { flags: ['home'], positional: 0 },
+  relay: { flags: [], positional: 0 },
+  offer: { flags: ['to', 'via', 'ttl'], positional: 1 },
+  pull: { flags: ['from', 'home', 'ttl'], positional: 1 },
+  export: { flags: ['to', 'out', 'ttl'], positional: 1 },
+  import: { flags: ['home'], positional: 1 },
+  adopt: { flags: ['store', 'home'], positional: 1 },
+  discover: { flags: ['registry'], positional: 1 },
+  inspect: { flags: ['home'], positional: 1 },
+});
+
+function assertCommandArguments(command, flags, positional) {
+  // Own entries only: 'constructor' or '__proto__' is an unknown command.
+  if (typeof command !== 'string' || !Object.hasOwn(COMMAND_OPTIONS, command))
+    return;
+  const options = COMMAND_OPTIONS[command];
+  for (const name of Object.keys(flags)) {
+    if (name === 'config' || name === 'now' || options.flags.includes(name))
+      continue;
+    throw new Error(`exchange ${command} does not take --${name}.`);
+  }
+  if (positional.length > options.positional)
+    throw new Error(
+      `exchange ${command} got an unexpected argument: ${positional[options.positional]}.`
+    );
+}
+
 export async function runExchangeCli(argv) {
   const { command, flags, positional } = parse(argv);
   const now =
@@ -32,6 +62,7 @@ export async function runExchangeCli(argv) {
         );
   if (ttlMs !== undefined && !Number.isSafeInteger(now + ttlMs))
     throw new Error('V5 exchange --now plus --ttl exceeds safe integer range.');
+  assertCommandArguments(command, flags, positional);
   if (command === 'relay') {
     if (!flags.config)
       throw new Error('Usage: knolo exchange relay --config <relay.json>');
@@ -172,6 +203,22 @@ export async function runExchangeCli(argv) {
     if (!Array.isArray(exchange) || exchange.length === 0)
       throw new Error('V5 exchange advertisement is missing.');
     for (const endpoint of exchange) {
+      if (
+        !endpoint ||
+        typeof endpoint !== 'object' ||
+        Array.isArray(endpoint) ||
+        !Object.hasOwn(endpoint, 'url') ||
+        !Object.hasOwn(endpoint, 'keyId') ||
+        !Object.hasOwn(endpoint, 'keyringRoot') ||
+        typeof endpoint.url !== 'string' ||
+        !endpoint.url.trim() ||
+        typeof endpoint.keyId !== 'string' ||
+        !endpoint.keyId.trim() ||
+        typeof endpoint.keyringRoot !== 'string' ||
+        !endpoint.keyringRoot.trim()
+      ) {
+        throw new Error('V5 exchange advertisement entry is invalid.');
+      }
       console.log(`url: ${endpoint.url}`);
       console.log(`keyId: ${endpoint.keyId}`);
       console.log(`keyringRoot: ${endpoint.keyringRoot}`);
@@ -234,12 +281,16 @@ function parse(argv) {
       arg === '--via'
     ) {
       // A missing value must not drop the flag or swallow the next one.
+      const key = arg.slice(2);
+      if (Object.hasOwn(flags, key))
+        throw new Error(`Duplicate flag for exchange: ${arg}`);
       const value = argv[i + 1];
-      if (!value || value.startsWith('--'))
+      const numericFlag = arg === '--now' || arg === '--ttl';
+      if (!value || (!numericFlag && !value.trim()) || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
-      flags[arg.slice(2)] = value;
+      flags[key] = value;
       i += 1;
-    } else if (arg.startsWith('--')) {
+    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
       throw new Error(`Unknown flag for exchange: ${arg}`);
     } else positional.push(arg);
   }
