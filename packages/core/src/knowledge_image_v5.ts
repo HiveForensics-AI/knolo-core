@@ -60,6 +60,92 @@ const COMMIT_SEGMENT = 3;
 const OPTIONAL_SEGMENT_MIN = 128;
 const MAX_SEGMENT_SIZE = 512 * 1024 * 1024;
 const MAX_SEGMENTS = 1024;
+const CANONICAL_DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
+const VALID_OBJECT_KINDS: ReadonlySet<string> = new Set([
+  'source',
+  'chunk',
+  'claims',
+  'agents',
+  'metadata',
+]);
+const OBJECT_CBOR_KEYS = ['bytes', 'id', 'kind', 'meta'] as const;
+const EVENT_CBOR_KEYS = [
+  'actor',
+  'actorCounter',
+  'id',
+  'kind',
+  'parents',
+  'payload',
+  'provenance',
+  'target',
+  'transactionId',
+  'version',
+] as const;
+const COMMIT_CBOR_KEYS = [
+  'actor',
+  'eventRoot',
+  'eventSegmentDigest',
+  'objectRoot',
+  'objectSegmentDigest',
+  'parents',
+  'policyRoot',
+  'runtimeContract',
+  'schemaRoot',
+  'sequence',
+  'transactionRoot',
+  'version',
+  'views',
+] as const;
+const POLICY_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  'version',
+  'default',
+  'rules',
+]);
+const POLICY_RULE_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  'effect',
+  'action',
+  'principal',
+  'kind',
+]);
+const TYPED_ARRAY_PROPS = [
+  'length',
+  'byteLength',
+  'byteOffset',
+  'buffer',
+] as const;
+const FN_TO_STRING = Function.prototype.toString;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get as ((this: unknown) => string | undefined) | undefined;
+const TYPED_ARRAY_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'length'
+)?.get as ((this: Uint8Array) => number) | undefined;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get as ((this: Uint8Array) => ArrayBufferLike) | undefined;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get as ((this: Uint8Array) => number) | undefined;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get as ((this: Uint8Array) => number) | undefined;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get as ((this: ArrayBuffer) => number) | undefined;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? (Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get as ((this: SharedArrayBuffer) => number) | undefined)
+    : undefined;
 export type KnowledgeObjectV1 = {
   id: Digest;
   kind: 'source' | 'chunk' | 'claims' | 'agents' | 'metadata';
@@ -189,53 +275,136 @@ export type CreateKnowledgeImageOptions = {
   baseImage?: KnowledgeImageV5;
 };
 
+function hasOwn(target: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(target, key);
+}
+
+function ownProperty<T extends object, K extends keyof T>(
+  target: T | null | undefined,
+  key: K
+): T[K] | undefined {
+  if (!target || typeof target !== 'object') return undefined;
+  return hasOwn(target, key as string) ? target[key] : undefined;
+}
+
+function readDenseArray<T>(value: unknown, errorMessage: string): T[] {
+  if (!Array.isArray(value)) throw new Error(errorMessage);
+  const out: T[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (!hasOwn(value, String(i))) throw new Error(errorMessage);
+    out.push(value[i] as T);
+  }
+  return out;
+}
+
+type NormalizedPolicyRule = {
+  action: 'query' | 'read';
+  effect: 'allow' | 'deny';
+  kind?: string;
+  principal?: string;
+};
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= value.length) return true;
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    isByteContainer(value)
+  ) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 /** Canonical policy root. An empty rule set preserves the V5 default-root form. */
 export function knowledgePolicyRootV5(policy: KnowledgePolicyV1): Digest {
-  if (
-    policy.version !== 1 ||
-    (policy.default !== 'allow' && policy.default !== 'deny')
-  )
-    throw new Error('Unsupported V5 policy.');
-  const rules = policy.rules ?? [];
-  for (const rule of rules) {
-    if (
-      (rule.effect !== 'allow' && rule.effect !== 'deny') ||
-      (rule.action !== 'query' && rule.action !== 'read')
-    )
-      throw new Error('Invalid V5 policy rule.');
-    if (
-      rule.principal !== undefined &&
-      (!rule.principal || typeof rule.principal !== 'string')
-    )
-      throw new Error('Invalid V5 policy principal.');
-    if (
-      rule.kind !== undefined &&
-      (!rule.kind || typeof rule.kind !== 'string')
-    )
-      throw new Error('Invalid V5 policy kind.');
+  if (!isPlainObject(policy)) throw new Error('Unsupported V5 policy.');
+  for (const key of Object.getOwnPropertyNames(policy)) {
+    if (!POLICY_ALLOWED_KEYS.has(key)) {
+      throw new Error('Unsupported V5 policy.');
+    }
   }
-  const normalizedRules = [...rules]
-    .sort((left, right) =>
-      compareUtf8(policyRuleKey(left), policyRuleKey(right))
-    )
-    .map((rule) => {
-      const normalized: Record<string, CborValue> = {
-        action: rule.action,
-        effect: rule.effect,
-      };
-      if (rule.kind !== undefined) normalized.kind = rule.kind.toLowerCase();
-      if (rule.principal !== undefined) normalized.principal = rule.principal;
-      return normalized;
-    });
+  const version = ownProperty(policy, 'version');
+  const defaultEffect = ownProperty(policy, 'default');
+  if (version !== 1 || (defaultEffect !== 'allow' && defaultEffect !== 'deny'))
+    throw new Error('Unsupported V5 policy.');
+  const rawRules = ownProperty(policy, 'rules');
+  if (rawRules !== undefined && !Array.isArray(rawRules))
+    throw new Error('Invalid V5 policy rules.');
+  const normalizedRules: NormalizedPolicyRule[] = [];
+  if (rawRules !== undefined) {
+    for (let i = 0; i < rawRules.length; i += 1) {
+      if (!hasOwn(rawRules, String(i)))
+        throw new Error('Invalid V5 policy rule.');
+      const rule = rawRules[i];
+      if (!isPlainObject(rule)) throw new Error('Invalid V5 policy rule.');
+      for (const key of Object.getOwnPropertyNames(rule)) {
+        if (!POLICY_RULE_ALLOWED_KEYS.has(key)) {
+          throw new Error('Invalid V5 policy rule.');
+        }
+      }
+      const effect = ownProperty(rule, 'effect');
+      const action = ownProperty(rule, 'action');
+      if (
+        (effect !== 'allow' && effect !== 'deny') ||
+        (action !== 'query' && action !== 'read')
+      )
+        throw new Error('Invalid V5 policy rule.');
+      const principal = ownProperty(rule, 'principal');
+      if (
+        principal !== undefined &&
+        (!principal ||
+          typeof principal !== 'string' ||
+          hasLoneSurrogate(principal))
+      )
+        throw new Error('Invalid V5 policy principal.');
+      const kind = ownProperty(rule, 'kind');
+      if (
+        kind !== undefined &&
+        (!kind || typeof kind !== 'string' || hasLoneSurrogate(kind))
+      )
+        throw new Error('Invalid V5 policy kind.');
+      const normalized: NormalizedPolicyRule = { action, effect };
+      if (kind !== undefined) normalized.kind = kind.toLowerCase();
+      if (principal !== undefined) normalized.principal = principal;
+      normalizedRules.push(normalized);
+    }
+  }
+  normalizedRules.sort(comparePolicyRules);
   const body =
     normalizedRules.length > 0
-      ? { default: policy.default, rules: normalizedRules }
-      : { default: policy.default };
+      ? { default: defaultEffect, rules: normalizedRules }
+      : { default: defaultEffect };
   return digestDomain('policy', canonicalCbor(body as unknown as CborValue));
 }
 
-function policyRuleKey(rule: KnowledgePolicyRuleV1): string {
-  return `${rule.effect}\0${rule.action}\0${rule.principal ?? ''}\0${rule.kind?.toLowerCase() ?? ''}`;
+function comparePolicyRules(
+  left: NormalizedPolicyRule,
+  right: NormalizedPolicyRule
+): number {
+  const effectCmp = compareUtf8(left.effect, right.effect);
+  if (effectCmp !== 0) return effectCmp;
+  const actionCmp = compareUtf8(left.action, right.action);
+  if (actionCmp !== 0) return actionCmp;
+  const principalCmp = compareUtf8(left.principal ?? '', right.principal ?? '');
+  if (principalCmp !== 0) return principalCmp;
+  return compareUtf8(left.kind ?? '', right.kind ?? '');
 }
 
 export type KnowledgeImageVerification = {
@@ -249,52 +418,82 @@ export type KnowledgeImageVerification = {
 export function isKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array
 ): boolean {
-  const bytes = asBytes(input);
-  if (bytes.length < KNOWLEDGE_IMAGE_V5_HEADER_SIZE) return false;
+  const bytes = trySnapshotBytes(input, KNOWLEDGE_IMAGE_V5_HEADER_SIZE);
+  if (!bytes || bytes.length < KNOWLEDGE_IMAGE_V5_HEADER_SIZE) return false;
   return (
-    getTextDecoder().decode(bytes.slice(0, 8)) === KNOWLEDGE_IMAGE_V5_MAGIC
+    getTextDecoder().decode(bytes.subarray(0, 8)) === KNOWLEDGE_IMAGE_V5_MAGIC
   );
 }
 
 export function createKnowledgeImageV5(
   options: CreateKnowledgeImageOptions
 ): KnowledgeImageV5 {
-  const base = options.baseImage;
-  const actor =
-    options.actor ?? (base ? 'knolo-transaction' : 'knolo-migration');
-  const parents = options.parents
-    ? [...options.parents]
-    : base
-      ? [base.commitDigest, ...(options.additionalParents ?? [])]
-      : [];
-  const newObjects = options.objects.map((input) => {
-    const bytes = new Uint8Array(input.bytes);
+  if (!options || typeof options !== 'object' || Array.isArray(options))
+    throw new Error('Invalid V5 image creation options.');
+  const base = ownProperty(options, 'baseImage');
+  const rawActor = ownProperty(options, 'actor');
+  const actor = rawActor ?? (base ? 'knolo-transaction' : 'knolo-migration');
+  const rawParents = ownProperty(options, 'parents');
+  const rawAdditionalParents = ownProperty(options, 'additionalParents');
+  const parents =
+    rawParents !== undefined
+      ? readDenseArray<Digest>(rawParents, 'Invalid V5 parents list.')
+      : base
+        ? [
+            base.commitDigest,
+            ...(rawAdditionalParents !== undefined
+              ? readDenseArray<Digest>(
+                  rawAdditionalParents,
+                  'Invalid V5 parents list.'
+                )
+              : []),
+          ]
+        : [];
+  const rawObjects = ownProperty(options, 'objects');
+  if (!Array.isArray(rawObjects))
+    throw new Error('Invalid V5 image objects list.');
+  const newObjects: KnowledgeObjectV1[] = [];
+  for (let i = 0; i < rawObjects.length; i += 1) {
+    if (!hasOwn(rawObjects, String(i)))
+      throw new Error('Invalid V5 object entry.');
+    const input = rawObjects[i];
+    if (!input || typeof input !== 'object' || Array.isArray(input))
+      throw new Error('Invalid V5 object entry.');
+    const kind = ownProperty(input, 'kind');
+    if (typeof kind !== 'string' || !VALID_OBJECT_KINDS.has(kind))
+      throw new Error(`Invalid V5 object kind: ${String(kind)}.`);
+    const bytes = asBytes(ownProperty(input, 'bytes') as Uint8Array);
+    const meta = ownProperty(input, 'meta');
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta))
+      throw new Error('Expected V5 CBOR map.');
     const body = {
-      kind: input.kind,
+      kind,
       bytes,
-      meta: input.meta as unknown as CborValue,
+      meta: meta as unknown as CborValue,
     } as CborValue;
-    const id = input.id ?? digestDomain('object', canonicalCbor(body));
-    if (id !== digestDomain('object', canonicalCbor(body)))
+    const expectedId = digestDomain('object', canonicalCbor(body));
+    const suppliedId = ownProperty(input, 'id');
+    const id = suppliedId ?? expectedId;
+    if (id !== expectedId)
       throw new Error('Object id does not match canonical payload.');
-    return {
+    newObjects.push({
       id,
-      kind: input.kind,
+      kind: kind as KnowledgeObjectV1['kind'],
       bytes,
-      meta: input.meta,
-    } satisfies KnowledgeObjectV1;
-  });
+      meta,
+    });
+  }
   const objectById = new Map<string, KnowledgeObjectV1>();
   for (const object of base?.objects ?? [])
     objectById.set(object.id, {
       ...object,
-      bytes: new Uint8Array(object.bytes),
+      bytes: asBytes(object.bytes),
     });
   for (const object of newObjects) {
     if (!objectById.has(object.id)) objectById.set(object.id, object);
   }
   const objects = [...objectById.values()].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    compareUtf8(a.id, b.id)
   );
 
   const objectPayload = canonicalCbor(
@@ -303,51 +502,129 @@ export function createKnowledgeImageV5(
   const objectSegmentDigest = digestDomain('segment', objectPayload);
   const objectIds = objects.map((object) => object.id);
   const transactionObjects = [...newObjects].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    compareUtf8(a.id, b.id)
   );
   const transactionObjectIds = base
     ? transactionObjects.map((object) => object.id)
     : objectIds;
   const seed = canonicalCbor({ actor, objects: transactionObjectIds, parents });
   const transactionId = digestDomain('transaction', seed);
+  const rawEvents = ownProperty(options, 'events');
   const suppliedEvents =
-    options.events ??
-    transactionObjects.map((object, i) => ({
-      version: 1 as const,
-      parents: i === 0 ? (base ? [base.commitDigest] : []) : [transactionId],
-      actor,
-      actorCounter: i + 1,
-      kind: object.kind === 'chunk' ? 'document.put' : `${object.kind}.put`,
-      target: object.id,
-      payload: object.id,
-      provenance: { objectId: object.id },
-    }));
+    rawEvents !== undefined
+      ? readDenseArray<Omit<KnowledgeEventV1, 'id' | 'transactionId'>>(
+          rawEvents,
+          'Invalid V5 events list.'
+        )
+      : transactionObjects.map((object, i) => ({
+          version: 1 as const,
+          parents:
+            i === 0 ? (base ? [base.commitDigest] : []) : [transactionId],
+          actor,
+          actorCounter: i + 1,
+          kind: object.kind === 'chunk' ? 'document.put' : `${object.kind}.put`,
+          target: object.id,
+          payload: object.id,
+          provenance: { objectId: object.id },
+        }));
   const newEvents = suppliedEvents.map((event) => {
+    if (!event || typeof event !== 'object' || Array.isArray(event)) {
+      throw new Error('Invalid V5 event entry.');
+    }
+    const version = ownProperty(event, 'version');
+    const eventParents = readDenseArray<Digest>(
+      ownProperty(event, 'parents'),
+      'Invalid V5 event parents list.'
+    );
+    const eventActor = ownProperty(event, 'actor');
+    const actorCounter = ownProperty(event, 'actorCounter');
+    const kind = ownProperty(event, 'kind');
+    const target = ownProperty(event, 'target');
+    const payload = ownProperty(event, 'payload');
+    const provenance = ownProperty(event, 'provenance');
+    if (
+      !provenance ||
+      typeof provenance !== 'object' ||
+      Array.isArray(provenance) ||
+      isByteContainer(provenance)
+    ) {
+      throw new Error('Expected V5 CBOR map.');
+    }
     const body = {
-      ...event,
+      version: version as 1,
+      parents: eventParents,
+      actor: eventActor as string,
+      actorCounter: actorCounter as number,
+      kind: kind as string,
+      target: target as Digest,
+      payload: payload as Digest,
       transactionId,
-      provenance: event.provenance as unknown as CborValue,
-    } as CborValue;
+      provenance: provenance as Record<string, unknown>,
+    };
     return {
-      ...event,
-      transactionId,
-      id: digestDomain('event', canonicalCbor(body)),
+      ...body,
+      id: digestDomain('event', canonicalCbor(body as unknown as CborValue)),
     } satisfies KnowledgeEventV1;
   });
-  const preservedEvents = options.preservedEvents ?? [];
-  for (const event of preservedEvents) {
+  const rawPreservedEvents = ownProperty(options, 'preservedEvents');
+  const rawPreservedList =
+    rawPreservedEvents !== undefined
+      ? readDenseArray<KnowledgeEventV1>(
+          rawPreservedEvents,
+          'Invalid V5 preserved events list.'
+        )
+      : [];
+  const preservedEvents: KnowledgeEventV1[] = rawPreservedList.map((event) => {
+    if (!event || typeof event !== 'object' || Array.isArray(event)) {
+      throw new Error('Invalid V5 preserved event entry.');
+    }
+    const id = ownProperty(event, 'id');
+    const version = ownProperty(event, 'version');
+    const eventTransactionId = ownProperty(event, 'transactionId');
+    const eventParents = readDenseArray<Digest>(
+      ownProperty(event, 'parents'),
+      'Invalid V5 event parents list.'
+    );
+    const eventActor = ownProperty(event, 'actor');
+    const actorCounter = ownProperty(event, 'actorCounter');
+    const kind = ownProperty(event, 'kind');
+    const target = ownProperty(event, 'target');
+    const payload = ownProperty(event, 'payload');
+    const provenance = ownProperty(event, 'provenance');
     if (
-      event.id !==
-      digestDomain('event', canonicalCbor(eventIdentityToCbor(event)))
-    )
+      !provenance ||
+      typeof provenance !== 'object' ||
+      Array.isArray(provenance) ||
+      isByteContainer(provenance)
+    ) {
+      throw new Error('Expected V5 CBOR map.');
+    }
+    const normalized: KnowledgeEventV1 = {
+      version: version as 1,
+      id: id as Digest,
+      transactionId: eventTransactionId as Digest,
+      parents: eventParents,
+      actor: eventActor as string,
+      actorCounter: actorCounter as number,
+      kind: kind as string,
+      target: target as Digest,
+      payload: payload as Digest,
+      provenance: provenance as Record<string, unknown>,
+    };
+    if (
+      normalized.id !==
+      digestDomain('event', canonicalCbor(eventIdentityToCbor(normalized)))
+    ) {
       throw new Error('Preserved V5 event identity mismatch.');
-  }
+    }
+    return normalized;
+  });
   const eventById = new Map<string, KnowledgeEventV1>();
   for (const event of base?.events ?? []) eventById.set(event.id, event);
   for (const event of preservedEvents) eventById.set(event.id, event);
   for (const event of newEvents) eventById.set(event.id, event);
   const events = [...eventById.values()].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    compareUtf8(a.id, b.id)
   );
   const eventPayload = canonicalCbor(events.map((event) => eventToCbor(event)));
   const eventSegmentDigest = digestDomain('segment', eventPayload);
@@ -365,8 +642,19 @@ export function createKnowledgeImageV5(
   );
   const objectRoot = digestDomain('object-root', canonicalCbor(objectIds));
   const eventRoot = digestDomain('event-root', canonicalCbor(eventIds));
-  const views = options.commitOverrides?.views ??
-    options.views ?? {
+  const commitOverrides = ownProperty(options, 'commitOverrides');
+  const overrideViews = ownProperty(commitOverrides, 'views');
+  const overrideSchemaRoot = ownProperty(commitOverrides, 'schemaRoot');
+  const overridePolicyRoot = ownProperty(commitOverrides, 'policyRoot');
+  const overrideRuntimeContract = ownProperty(
+    commitOverrides,
+    'runtimeContract'
+  );
+  const rawViews = ownProperty(options, 'views');
+  const rawPolicy = ownProperty(options, 'policy');
+  const rawSequence = ownProperty(options, 'sequence');
+  const views = overrideViews ??
+    rawViews ?? {
       lexical: digestDomain(
         'view',
         canonicalCbor({ kind: 'lexical', objectIds })
@@ -380,18 +668,18 @@ export function createKnowledgeImageV5(
     eventRoot,
     views,
     schemaRoot:
-      options.commitOverrides?.schemaRoot ??
+      overrideSchemaRoot ??
       digestDomain('schema', canonicalCbor({ version: 1 })),
     policyRoot:
-      options.commitOverrides?.policyRoot ??
+      overridePolicyRoot ??
       base?.commit.policyRoot ??
-      (options.policy
-        ? knowledgePolicyRootV5(options.policy)
+      (rawPolicy !== undefined
+        ? knowledgePolicyRootV5(rawPolicy)
         : digestDomain('policy', canonicalCbor({ default: 'deny' }))),
     runtimeContract:
-      options.commitOverrides?.runtimeContract ??
+      overrideRuntimeContract ??
       digestDomain('runtime', canonicalCbor({ format: 5, codec: 'cbor-v1' })),
-    sequence: options.sequence ?? (base ? base.commit.sequence + 1 : 1),
+    sequence: rawSequence ?? (base ? base.commit.sequence + 1 : 1),
     actor,
     objectSegmentDigest,
     eventSegmentDigest,
@@ -436,13 +724,13 @@ export function mountKnowledgeImageV5(
 ): KnowledgeImageV5 {
   const bytes = asBytes(input);
   const parsed = parseKnowledgeImage(bytes);
-  return { bytes: bytes.slice(), ...parsed };
+  return { bytes, ...parsed };
 }
 
 export function openKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array
 ): KnowledgeImageReaderV5 {
-  const ownedBytes = asBytes(input).slice();
+  const ownedBytes = asBytes(input);
   const verified = mountKnowledgeImageV5(ownedBytes);
   const objects = new Map(
     verified.objects.map((object) => [object.id, object])
@@ -527,29 +815,31 @@ export function compressKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array,
   options: CompressKnowledgeImageV5Options = {}
 ): KnowledgeImageV5 {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('Invalid VQF compression options.');
+  }
+  const mode = ownProperty(options, 'mode');
   if (
-    options.mode !== undefined &&
-    options.mode !== 'fast' &&
-    options.mode !== 'balanced' &&
-    options.mode !== 'max'
+    mode !== undefined &&
+    mode !== 'fast' &&
+    mode !== 'balanced' &&
+    mode !== 'max'
   ) {
     throw new RangeError('Unsupported VQF compression profile.');
   }
   const original = asBytes(input);
   const parsed = parseKnowledgeImage(original);
-  const compressObjects = options.objects !== false;
-  const compressEvents = options.events !== false;
-  const attachIndex = options.index === true;
+  const compressObjects = ownProperty(options, 'objects') !== false;
+  const compressEvents = ownProperty(options, 'events') !== false;
+  const attachIndex = ownProperty(options, 'index') === true;
   const dataStart =
     KNOWLEDGE_IMAGE_V5_HEADER_SIZE + KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE * 2;
   const originalCommit = parsed.segments.find(
     (segment) => segment.kind === COMMIT_SEGMENT
   );
-  const existingQueryIndex = parsed.segments.find(
-    (segment) => segment.kind === V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX
-  );
   let encodedCommitSegment: Uint8Array | undefined;
   if (!originalCommit) throw new Error('V5 image is missing a commit segment.');
+  let replacementQueryIndex: Uint8Array | undefined;
   if (attachIndex) {
     for (const segment of parsed.segments) {
       if (segment.kind !== V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX) continue;
@@ -563,13 +853,29 @@ export function compressKnowledgeImageV5(
         throw new Error('Unsupported V5 optional query-index segment.');
       }
     }
+    const index = createKnowledgeQueryIndexV5({
+      ...parsed,
+      bytes: original,
+    });
+    const logical = serializeKnowledgeQueryIndexV1(index);
+    const envelope = encodeVqfEnvelope(VQF_QUERY_INDEX_CODEC_KIND, logical);
+    if (envelope.bytes.length < logical.length) {
+      replacementQueryIndex = encodeSegment(
+        V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX,
+        envelope.bytes
+      );
+    }
   }
   const encodedSegments = parsed.segments
     .filter(
       (segment) =>
-        !attachIndex || segment.kind !== V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX
+        replacementQueryIndex === undefined ||
+        segment.kind !== V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX
     )
     .map((segment) => {
+      if (segment.kind >= OPTIONAL_SEGMENT_MIN) {
+        return original.slice(segment.offset, segment.offset + segment.length);
+      }
       const logicalPayload = readLogicalSegmentPayload(original, segment);
       const shouldCompress =
         (segment.kind === OBJECT_SEGMENT && compressObjects) ||
@@ -580,7 +886,7 @@ export function compressKnowledgeImageV5(
             ? VQF_OBJECT_CODEC_KIND
             : VQF_EVENT_CODEC_KIND;
         const envelope = encodeVqfEnvelope(codecKind, logicalPayload, {
-          sourceSpans: options.mode !== 'fast',
+          sourceSpans: mode !== 'fast',
         });
         if (envelope.bytes.length < logicalPayload.length) {
           const encoded = encodeSegment(segment.kind, envelope.bytes, {
@@ -595,25 +901,8 @@ export function compressKnowledgeImageV5(
       if (segment.kind === COMMIT_SEGMENT) encodedCommitSegment = encoded;
       return encoded;
     });
-  if (attachIndex) {
-    const index = createKnowledgeQueryIndexV5({
-      ...parsed,
-      bytes: original,
-    });
-    const logical = serializeKnowledgeQueryIndexV1(index);
-    const envelope = encodeVqfEnvelope(VQF_QUERY_INDEX_CODEC_KIND, logical);
-    if (envelope.bytes.length < logical.length) {
-      encodedSegments.push(
-        encodeSegment(V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX, envelope.bytes)
-      );
-    } else if (existingQueryIndex) {
-      encodedSegments.push(
-        original.slice(
-          existingQueryIndex.offset,
-          existingQueryIndex.offset + existingQueryIndex.length
-        )
-      );
-    }
+  if (replacementQueryIndex !== undefined) {
+    encodedSegments.push(replacementQueryIndex);
   }
   const commitIndex = encodedCommitSegment
     ? encodedSegments.indexOf(encodedCommitSegment)
@@ -636,13 +925,10 @@ export function compressKnowledgeImageV5(
     offset += segment.length;
   }
   for (let i = 0; i < 2; i++) {
+    const slot = i === 0 ? 'A' : 'B';
     const superblockOffset =
       KNOWLEDGE_IMAGE_V5_HEADER_SIZE + i * KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE;
-    const candidate = readSuperblock(
-      original,
-      superblockOffset,
-      i === 0 ? 'A' : 'B'
-    );
+    const candidate = readSuperblock(original, superblockOffset, slot);
     if (
       candidate &&
       candidate.commitOffset === originalCommit.offset &&
@@ -660,6 +946,23 @@ export function compressKnowledgeImageV5(
         ),
         superblockOffset
       );
+    } else {
+      const postCandidate = readSuperblock(output, superblockOffset, slot);
+      if (
+        postCandidate &&
+        postCandidate.commitOffset === commitOffset &&
+        postCandidate.commitLength === commitSegment.length &&
+        postCandidate.commitDigest === parsed.commitDigest &&
+        postCandidate.stateRoot === parsed.stateRoot
+      ) {
+        // Never promote a previously-invalid or OOB superblock slot as a side
+        // effect of segment relocation or size expansion (KIP-0027).
+        output.fill(
+          0,
+          superblockOffset,
+          superblockOffset + KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE
+        );
+      }
     }
   }
   return mountKnowledgeImageV5(output);
@@ -687,9 +990,17 @@ export function verifyKnowledgeImageV5(
 export function stateRoot(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
 ): Digest {
-  return typeof input === 'object' && input !== null && 'stateRoot' in input
-    ? input.stateRoot
-    : inspectKnowledgeImageV5(input as ArrayBufferLike | Uint8Array).stateRoot;
+  if (
+    typeof input === 'object' &&
+    input !== null &&
+    !Array.isArray(input) &&
+    !isByteContainer(input) &&
+    hasOwn(input, 'stateRoot')
+  ) {
+    return assertCanonicalDigest((input as KnowledgeImageV5).stateRoot);
+  }
+  return inspectKnowledgeImageV5(input as ArrayBufferLike | Uint8Array)
+    .stateRoot;
 }
 
 export async function migrateV4ToV5(
@@ -767,7 +1078,8 @@ export async function migrateV4ToV5(
     });
     mappings.push({ legacyBlockId: i, sourceObject, chunkObject });
   }
-  if (pack.claimGraph) {
+  const claimGraph = ownProperty(pack, 'claimGraph');
+  if (claimGraph) {
     const section = isV4Artifact(bytes)
       ? inspectPackV4(bytes.slice().buffer).sections.find(
           (entry) => entry.name === 'claims'
@@ -775,15 +1087,16 @@ export async function migrateV4ToV5(
       : undefined;
     const claimsBytes = section
       ? bytes.slice(section.offset, section.offset + section.length)
-      : getTextEncoder().encode(JSON.stringify(pack.claimGraph));
+      : getTextEncoder().encode(JSON.stringify(claimGraph));
     objects.push({
       kind: 'claims',
       bytes: claimsBytes,
       meta: { version: 1, encoding: 'json-v4' },
     });
   }
-  if (pack.meta.agents) {
-    const bytes = getTextEncoder().encode(JSON.stringify(pack.meta.agents));
+  const agents = ownProperty(pack.meta, 'agents');
+  if (agents) {
+    const bytes = getTextEncoder().encode(JSON.stringify(agents));
     objects.push({
       kind: 'agents',
       bytes,
@@ -831,7 +1144,9 @@ function parseKnowledgeImage(
   const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (
     header.getUint16(8, true) !== KNOWLEDGE_IMAGE_V5_VERSION ||
-    header.getUint16(12, true) !== KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE
+    header.getUint16(10, true) !== 0 ||
+    header.getUint16(12, true) !== KNOWLEDGE_IMAGE_V5_SUPERBLOCK_SIZE ||
+    header.getUint16(14, true) !== 0
   )
     throw new Error('Unsupported V5 image header.');
   const candidates = (['A', 'B'] as const)
@@ -885,7 +1200,9 @@ function parseKnowledgeImage(
   const commit = decodeCommit(commitPayload);
   const commitDigest = digestDomain('commit', commitPayload);
   const state = digestDomain('state', digestBytes(commitDigest));
-  candidates.sort((a, b) => Number(b.generation - a.generation));
+  candidates.sort((a, b) =>
+    a.generation === b.generation ? 0 : b.generation > a.generation ? 1 : -1
+  );
   const active = candidates.find(
     (candidate) =>
       candidate.commitOffset === commitSegment.offset &&
@@ -1082,13 +1399,44 @@ function readLogicalSegmentPayload(
   return decodeVqfEnvelope(payload, codecKind).logicalPayload;
 }
 
+function assertExactKeys(
+  record: Record<string, CborValue>,
+  expectedKeys: readonly string[],
+  errorMessage: string
+): void {
+  const keys = Object.keys(record);
+  if (keys.length !== expectedKeys.length) throw new Error(errorMessage);
+  for (const key of expectedKeys) {
+    if (!hasOwn(record, key)) throw new Error(errorMessage);
+  }
+}
+
+function assertCanonicalDigest(value: unknown): Digest {
+  if (typeof value !== 'string' || !CANONICAL_DIGEST_RE.test(value)) {
+    throw new Error(`Invalid V5 digest: ${String(value)}`);
+  }
+  return value;
+}
+
 function decodeObjects(payload: Uint8Array): KnowledgeObjectV1[] {
   const value = decodeCbor(payload);
   if (!Array.isArray(value)) throw new Error('Invalid V5 object segment.');
+  let previousId: string | undefined;
   return value.map((entry) => {
     const object = asRecord(entry);
-    const id = asString(object.id);
-    const kind = asString(object.kind) as KnowledgeObjectV1['kind'];
+    assertExactKeys(object, OBJECT_CBOR_KEYS, 'Malformed V5 object fields.');
+    const id = asDigest(object.id);
+    if (previousId !== undefined && compareUtf8(previousId, id) >= 0) {
+      throw new Error(
+        'V5 object segment must be strictly sorted by unique object ID.'
+      );
+    }
+    previousId = id;
+    const rawKind = asString(object.kind);
+    if (!VALID_OBJECT_KINDS.has(rawKind)) {
+      throw new Error(`Invalid V5 object kind: ${rawKind}.`);
+    }
+    const kind = rawKind as KnowledgeObjectV1['kind'];
     const bytes = asBytesValue(object.bytes);
     const meta = asRecord(object.meta);
     if (digestDomain('object', canonicalCbor({ kind, bytes, meta })) !== id)
@@ -1100,9 +1448,17 @@ function decodeObjects(payload: Uint8Array): KnowledgeObjectV1[] {
 function decodeEvents(payload: Uint8Array): KnowledgeEventV1[] {
   const value = decodeCbor(payload);
   if (!Array.isArray(value)) throw new Error('Invalid V5 event segment.');
+  let previousId: string | undefined;
   return value.map((entry) => {
     const event = asRecord(entry);
+    assertExactKeys(event, EVENT_CBOR_KEYS, 'Malformed V5 event fields.');
     const id = asDigest(event.id);
+    if (previousId !== undefined && compareUtf8(previousId, id) >= 0) {
+      throw new Error(
+        'V5 event segment must be strictly sorted by unique event ID.'
+      );
+    }
+    previousId = id;
     const normalized = {
       version: asNumber(event.version),
       transactionId: asDigest(event.transactionId),
@@ -1118,6 +1474,8 @@ function decodeEvents(payload: Uint8Array): KnowledgeEventV1[] {
       normalized.version !== 1 ||
       normalized.actor.length === 0 ||
       normalized.actorCounter < 1 ||
+      normalized.kind.length === 0 ||
+      new Set(normalized.parents).size !== normalized.parents.length ||
       digestDomain('event', canonicalCbor({ ...normalized })) !== id
     )
       throw new Error('V5 event identity mismatch.');
@@ -1127,6 +1485,7 @@ function decodeEvents(payload: Uint8Array): KnowledgeEventV1[] {
 
 function decodeCommit(payload: Uint8Array): KnowledgeCommitV1 {
   const value = asRecord(decodeCbor(payload));
+  assertExactKeys(value, COMMIT_CBOR_KEYS, 'Malformed V5 commit fields.');
   const commit = {
     version: asNumber(value.version),
     parents: asDigestArray(value.parents),
@@ -1256,7 +1615,10 @@ function asNumber(value: CborValue | undefined): number {
   if (typeof value !== 'number' && typeof value !== 'bigint')
     throw new Error('Expected V5 integer value.');
   const n = Number(value);
-  if (!Number.isSafeInteger(n))
+  if (
+    !Number.isSafeInteger(n) ||
+    (typeof value === 'bigint' && BigInt(n) !== value)
+  )
     throw new Error('V5 integer exceeds safe range.');
   return n;
 }
@@ -1270,7 +1632,7 @@ function asStringArray(value: CborValue | undefined): string[] {
   return value.map((item) => asString(item));
 }
 function asDigest(value: CborValue | undefined): Digest {
-  const digest = asString(value);
+  const digest = assertCanonicalDigest(asString(value));
   digestBytes(digest);
   return digest;
 }
@@ -1284,8 +1646,259 @@ function asDigestRecord(value: CborValue | undefined): Record<string, Digest> {
     Object.entries(record).map(([key, item]) => [key, asDigest(item)])
   );
 }
+function isGenuineUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      return TYPED_ARRAY_TO_STRING_TAG.call(value) === 'Uint8Array';
+    } catch {
+      return false;
+    }
+  }
+  return value instanceof Uint8Array;
+}
+function readGenuineArrayBufferLength(value: unknown): number | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      return ARRAY_BUFFER_BYTE_LENGTH.call(value as ArrayBuffer);
+    } catch {
+      return undefined;
+    }
+  }
+  return value instanceof ArrayBuffer ? value.byteLength : undefined;
+}
+function readGenuineSharedArrayBufferLength(
+  value: unknown
+): number | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      return SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value as SharedArrayBuffer);
+    } catch {
+      return undefined;
+    }
+  }
+  return typeof SharedArrayBuffer === 'function' &&
+    value instanceof SharedArrayBuffer
+    ? value.byteLength
+    : undefined;
+}
+function isByteContainer(
+  value: unknown
+): value is ArrayBufferLike | Uint8Array {
+  return (
+    ArrayBuffer.isView(value) ||
+    isGenuineUint8Array(value) ||
+    readGenuineArrayBufferLength(value) !== undefined ||
+    readGenuineSharedArrayBufferLength(value) !== undefined
+  );
+}
+function isNativeGetterFor(fn: unknown, propName: string): fn is () => unknown {
+  if (typeof fn !== 'function') return false;
+  try {
+    const source = FN_TO_STRING.call(fn);
+    return new RegExp(
+      `^function\\s+(?:get\\s+)?${propName}\\s*\\(\\s*\\)\\s*\\{\\s*\\[native code\\]\\s*\\}$`
+    ).test(source);
+  } catch {
+    return false;
+  }
+}
+function isNativeToStringTagGetter(
+  fn: unknown
+): fn is (this: unknown) => string | undefined {
+  if (typeof fn !== 'function') return false;
+  try {
+    const source = FN_TO_STRING.call(fn);
+    return /^function\s+(?:get\s+)?\[Symbol\.toStringTag\]\s*\(\s*\)\s*\{\s*\[native code\]\s*\}$/.test(
+      source
+    );
+  } catch {
+    return false;
+  }
+}
+function hasGenuineTypedArrayPrototype(value: Uint8Array): boolean {
+  const owners: Record<(typeof TYPED_ARRAY_PROPS)[number], object | undefined> =
+    {
+      length: undefined,
+      byteLength: undefined,
+      byteOffset: undefined,
+      buffer: undefined,
+    };
+  let cur: object | null = value;
+  let depth = 0;
+  while (cur !== null) {
+    if (depth > 64) return false;
+    depth += 1;
+    for (const prop of TYPED_ARRAY_PROPS) {
+      if (hasOwn(cur, prop)) {
+        if (cur === value || owners[prop] !== undefined) return false;
+        owners[prop] = cur;
+      }
+    }
+    cur = Object.getPrototypeOf(cur);
+  }
+  const owner = owners.length;
+  if (
+    !owner ||
+    owners.byteLength !== owner ||
+    owners.byteOffset !== owner ||
+    owners.buffer !== owner
+  ) {
+    return false;
+  }
+  if (owner === TYPED_ARRAY_PROTO) {
+    const lenDesc = Object.getOwnPropertyDescriptor(owner, 'length');
+    const byteLenDesc = Object.getOwnPropertyDescriptor(owner, 'byteLength');
+    const byteOffDesc = Object.getOwnPropertyDescriptor(owner, 'byteOffset');
+    const bufDesc = Object.getOwnPropertyDescriptor(owner, 'buffer');
+    return Boolean(
+      lenDesc &&
+      lenDesc.set === undefined &&
+      lenDesc.get === TYPED_ARRAY_LENGTH &&
+      byteLenDesc &&
+      byteLenDesc.set === undefined &&
+      byteLenDesc.get === TYPED_ARRAY_BYTE_LENGTH &&
+      byteOffDesc &&
+      byteOffDesc.set === undefined &&
+      byteOffDesc.get === TYPED_ARRAY_BYTE_OFFSET &&
+      bufDesc &&
+      bufDesc.set === undefined &&
+      bufDesc.get === TYPED_ARRAY_BUFFER
+    );
+  }
+  for (const prop of TYPED_ARRAY_PROPS) {
+    const desc = Object.getOwnPropertyDescriptor(owner, prop);
+    if (!desc || desc.set !== undefined || !isNativeGetterFor(desc.get, prop)) {
+      return false;
+    }
+  }
+  const tagDesc = Object.getOwnPropertyDescriptor(owner, Symbol.toStringTag);
+  if (
+    !tagDesc ||
+    tagDesc.set !== undefined ||
+    !isNativeToStringTagGetter(tagDesc.get)
+  ) {
+    return false;
+  }
+  return (
+    tagDesc.get.call(value) === 'Uint8Array' &&
+    tagDesc.get.call(Object.create(null)) === undefined
+  );
+}
+function hasGenuineBufferByteLengthPrototype(
+  value: ArrayBuffer | SharedArrayBuffer,
+  expectedProto: object | undefined,
+  expectedGetter: ((this: never) => number) | undefined,
+  expectedLength: number
+): boolean {
+  let owner: object | undefined;
+  let cur: object | null = value;
+  let depth = 0;
+  while (cur !== null) {
+    if (depth > 64) return false;
+    depth += 1;
+    if (hasOwn(cur, 'byteLength')) {
+      if (cur === value || owner !== undefined) return false;
+      owner = cur;
+    }
+    cur = Object.getPrototypeOf(cur);
+  }
+  if (!owner) return false;
+  const desc = Object.getOwnPropertyDescriptor(owner, 'byteLength');
+  if (!desc || desc.set !== undefined) return false;
+  if (owner === expectedProto) {
+    return desc.get === expectedGetter;
+  }
+  return (
+    isNativeGetterFor(desc.get, 'byteLength') &&
+    (desc.get as (this: object) => number).call(value) === expectedLength
+  );
+}
+function trySnapshotBytes(
+  input: unknown,
+  maxBytes?: number
+): Uint8Array | undefined {
+  try {
+    if (isGenuineUint8Array(input)) {
+      if (!hasGenuineTypedArrayPrototype(input)) {
+        return undefined;
+      }
+      const buffer = TYPED_ARRAY_BUFFER
+        ? TYPED_ARRAY_BUFFER.call(input)
+        : input.buffer;
+      const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+        ? TYPED_ARRAY_BYTE_OFFSET.call(input)
+        : input.byteOffset;
+      const byteLength = TYPED_ARRAY_BYTE_LENGTH
+        ? TYPED_ARRAY_BYTE_LENGTH.call(input)
+        : input.byteLength;
+      if (
+        input.length !== byteLength ||
+        input.byteLength !== byteLength ||
+        input.byteOffset !== byteOffset ||
+        input.buffer !== buffer
+      ) {
+        return undefined;
+      }
+      const length =
+        maxBytes === undefined ? byteLength : Math.min(byteLength, maxBytes);
+      const out = new Uint8Array(length);
+      out.set(new Uint8Array(buffer, byteOffset, length));
+      return out;
+    }
+    const abLength = readGenuineArrayBufferLength(input);
+    if (abLength !== undefined) {
+      const ab = input as ArrayBuffer;
+      if (
+        !hasGenuineBufferByteLengthPrototype(
+          ab,
+          ArrayBuffer.prototype,
+          ARRAY_BUFFER_BYTE_LENGTH,
+          abLength
+        ) ||
+        ab.byteLength !== abLength
+      ) {
+        return undefined;
+      }
+      const length =
+        maxBytes === undefined ? abLength : Math.min(abLength, maxBytes);
+      const out = new Uint8Array(length);
+      out.set(new Uint8Array(ab, 0, length));
+      return out;
+    }
+    const sabLength = readGenuineSharedArrayBufferLength(input);
+    if (sabLength !== undefined) {
+      const sab = input as SharedArrayBuffer;
+      if (
+        !hasGenuineBufferByteLengthPrototype(
+          sab,
+          typeof SharedArrayBuffer === 'function'
+            ? SharedArrayBuffer.prototype
+            : undefined,
+          SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+          sabLength
+        ) ||
+        sab.byteLength !== sabLength
+      ) {
+        return undefined;
+      }
+      const length =
+        maxBytes === undefined ? sabLength : Math.min(sabLength, maxBytes);
+      const out = new Uint8Array(length);
+      out.set(new Uint8Array(sab, 0, length));
+      return out;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
-  return input instanceof Uint8Array ? input : new Uint8Array(input);
+  const snapshot = trySnapshotBytes(input);
+  if (!snapshot) throw new TypeError('Expected V5 image bytes.');
+  return snapshot;
 }
 function isV4Artifact(bytes: Uint8Array): boolean {
   return (
