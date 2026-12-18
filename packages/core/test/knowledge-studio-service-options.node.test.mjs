@@ -46,3 +46,12 @@ test('createKnowledgeStudioServiceV5 still accepts function options carrying loa
   );
   assert.equal(response.status, 404);
 });
+
+test('createKnowledgeStudioServiceV5 rejects a revoked Proxy options object with the standard error', () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  assert.throws(() => createKnowledgeStudioServiceV5(proxy), {
+    name: 'Error',
+    message: 'V5 Studio service options must be an object.',
+  });
+});

@@ -168,3 +168,47 @@ test('V5 Studio service returns 400 when request.method throws or is refused by 
   assert.equal(loadCalled, false);
   assert.equal(authorizeCalled, false);
 });
+
+test('V5 Studio service coerces non-string request.url once so mutable toString() cannot diverge between routing and authorizeRead', async () => {
+  let toStringCalls = 0;
+  let authorizedUrl = null;
+  const service = createKnowledgeStudioServiceV5({
+    load: () => ({
+      image: {
+        format: 'knolo-image-v5',
+        stateRoot: 'sha256-' + '0'.repeat(64),
+      },
+      leases: [],
+      sync: { peers: [] },
+      receipts: [],
+    }),
+    authorizeRead: ({ url }) => {
+      authorizedUrl = url;
+      return false;
+    },
+  });
+
+  const mutableUrl = {
+    toString() {
+      toStringCalls += 1;
+      return toStringCalls === 1
+        ? 'https://studio.invalid/studio/v5'
+        : 'https://studio.invalid/other';
+    },
+  };
+  const res = await service.handle({ method: 'GET', url: mutableUrl });
+  assert.equal(res.status, 403);
+  assert.deepEqual(await res.json(), { error: 'studio_read_not_authorized' });
+  assert.equal(toStringCalls, 1);
+  assert.equal(typeof authorizedUrl, 'string');
+  assert.equal(authorizedUrl, 'https://studio.invalid/studio/v5');
+
+  const throwingUrl = {
+    toString() {
+      throw new Error('boom url');
+    },
+  };
+  const res2 = await service.handle({ method: 'GET', url: throwingUrl });
+  assert.equal(res2.status, 400);
+  assert.deepEqual(await res2.json(), { error: 'invalid_request_url' });
+});

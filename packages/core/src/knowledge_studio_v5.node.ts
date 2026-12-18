@@ -64,10 +64,16 @@ function isNormalizedAbsolutePath(value: unknown): value is string {
 export function createKnowledgeStudioServiceV5(
   options: KnowledgeStudioServiceOptionsV1
 ): KnowledgeStudioServiceV1 {
+  let isArrayOptions = false;
+  try {
+    isArrayOptions = Array.isArray(options);
+  } catch {
+    throw new Error('V5 Studio service options must be an object.');
+  }
   if (
     !options ||
     (typeof options !== 'object' && typeof options !== 'function') ||
-    Array.isArray(options)
+    isArrayOptions
   ) {
     throw new Error('V5 Studio service options must be an object.');
   }
@@ -95,7 +101,8 @@ export function createKnowledgeStudioServiceV5(
     let requestUrl: string;
     let pathname: string;
     try {
-      requestUrl = request.url;
+      const rawUrl: unknown = request.url;
+      requestUrl = typeof rawUrl === 'string' ? rawUrl : String(rawUrl);
       pathname = new URL(requestUrl).pathname;
     } catch {
       return json({ error: 'invalid_request_url' }, 400);
