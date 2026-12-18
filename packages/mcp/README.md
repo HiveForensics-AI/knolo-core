@@ -572,6 +572,13 @@ The package requires Node 20 or newer, `@knolo/core` `^6.2.1`, and
 this server. Verification checks integrity. It does not decide that a claim
 or an answer is true.
 
+## Testing from a checkout
+
+After `npm ci`, run `npm test --workspace @knolo/mcp` from the repository
+root. This builds Box and Core before Tools and MCP so the freshness tests
+can run the generated Box rebuild hook. Box is not a runtime dependency of
+the server.
+
 ## Troubleshooting
 
 Errors print as `CODE: message`. A startup error goes to stderr as
