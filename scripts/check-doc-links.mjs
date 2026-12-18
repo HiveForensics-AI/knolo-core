@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +77,16 @@ for (const filename of markdownFiles) {
   const sourceRelative = path.relative(root, filename);
   const sourceSlugs = headingSlugs(markdown);
 
+  // Matches arrive in source order. Count each LF (including CRLF) at most once.
+  let cursor = 0;
+  let line = 1;
+  function report(index, message) {
+    while (cursor < index) {
+      if (markdown[cursor++] === '\n') line++;
+    }
+    failures.push(`${sourceRelative}:${line}: ${message}`);
+  }
+
   for (const match of markdown.matchAll(linkPattern)) {
     if (match[1] === '!') continue;
     const rawTarget = match[2].startsWith('<')
@@ -86,14 +95,21 @@ for (const filename of markdownFiles) {
     if (isExternalTarget(rawTarget)) continue;
 
     const [rawPath, rawFragment] = rawTarget.split('#', 2);
-    const fragment = rawFragment ? decodeURIComponent(rawFragment) : null;
-    const targetPath = decodeURIComponent(rawPath);
+    let targetPath, fragment;
+    try {
+      targetPath = decodeURIComponent(rawPath);
+      fragment = rawFragment ? decodeURIComponent(rawFragment) : null;
+    } catch (error) {
+      if (!(error instanceof URIError)) throw error;
+      report(match.index, `invalid percent encoding ${rawTarget}`);
+      continue;
+    }
     const resolved = targetPath
       ? path.resolve(path.dirname(filename), targetPath)
       : filename;
 
     if (!existsSync(resolved)) {
-      failures.push(`${sourceRelative}: missing target ${rawTarget}`);
+      report(match.index, `missing target ${rawTarget}`);
       continue;
     }
 
@@ -102,15 +118,17 @@ for (const filename of markdownFiles) {
       resolved === filename ? markdown : readFileSync(resolved, 'utf8');
     const targetSlugs =
       resolved === filename ? sourceSlugs : headingSlugs(targetMarkdown);
-    assert.equal(
-      targetSlugs.has(fragment.toLowerCase()),
-      true,
-      `${sourceRelative}: missing anchor ${rawTarget}`
-    );
+    if (!targetSlugs.has(fragment.toLowerCase())) {
+      report(match.index, `missing anchor ${rawTarget}`);
+    }
   }
 }
 
-assert.deepEqual(failures, [], failures.join('\n'));
-console.log(
-  `Documentation link audit passed for ${markdownFiles.length} Markdown files.`
-);
+if (failures.length) {
+  console.error(failures.join('\n'));
+  process.exitCode = 1;
+} else {
+  console.log(
+    `Documentation link audit passed for ${markdownFiles.length} Markdown files.`
+  );
+}
