@@ -25,6 +25,29 @@ const DIGEST = /^sha256-[0-9a-f]{64}$/u;
  * context instead of a TypeError. The check runs just before that read, so
  * the default results and the input errors that come first stay the same.
  */
+function readArrayLength(
+  list: unknown[],
+  message: string,
+  path: string,
+  code: 'KITE_RULES_INVALID' | 'KITE_DELTA_INVALID' = 'KITE_RULES_INVALID'
+): number {
+  let rawLength: unknown;
+  try {
+    rawLength = list.length;
+  } catch {
+    throw new KiteError(code, message, path);
+  }
+  if (
+    typeof rawLength !== 'number' ||
+    !Number.isSafeInteger(rawLength) ||
+    rawLength < 0 ||
+    rawLength > 0xffffffff
+  ) {
+    throw new KiteError(code, message, path);
+  }
+  return rawLength;
+}
+
 function readParserContext(
   value: unknown,
   key: 'obligations' | 'completeness',
@@ -40,7 +63,11 @@ function readParserContext(
       path
     );
   }
-  if (!value || typeof value !== 'object' || isArr) {
+  if (
+    !value ||
+    (typeof value !== 'object' && typeof value !== 'function') ||
+    isArr
+  ) {
     throw new KiteError(
       'KITE_RULES_INVALID',
       `${path} must be an object.`,
@@ -72,53 +99,43 @@ function readParserContext(
 function readKnownObligationIds(contract: unknown): Set<string> {
   const list = readParserContext(contract, 'obligations', 'contract');
   const known = new Set<string>();
-  let length: number;
-  try {
-    length = list.length;
-  } catch {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'contract.obligations must be an array.',
-      'contract.obligations'
-    );
-  }
+  const length = readArrayLength(
+    list,
+    'contract.obligations must be an array.',
+    'contract.obligations'
+  );
   for (let i = 0; i < length; i += 1) {
     const itemPath = `contract.obligations.${i}`;
+    const msg =
+      'contract.obligations element must be an object with a string id.';
+    let hasOwn = false;
     let item: unknown;
     let isArr = false;
+    try {
+      hasOwn = Object.prototype.hasOwnProperty.call(list, i);
+      if (hasOwn) {
+        item = list[i];
+        isArr = Array.isArray(item);
+      }
+    } catch {
+      throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
+    }
+    if (
+      !hasOwn ||
+      !item ||
+      (typeof item !== 'object' && typeof item !== 'function') ||
+      isArr
+    ) {
+      throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
+    }
     let id: unknown;
     try {
-      if (!Object.prototype.hasOwnProperty.call(list, i)) {
-        throw new KiteError(
-          'KITE_RULES_INVALID',
-          'contract.obligations element must be an object with a string id.',
-          itemPath
-        );
-      }
-      item = list[i];
-      isArr = Array.isArray(item);
-      if (!item || typeof item !== 'object' || isArr) {
-        throw new KiteError(
-          'KITE_RULES_INVALID',
-          'contract.obligations element must be an object with a string id.',
-          itemPath
-        );
-      }
       id = (item as Record<string, unknown>).id;
-    } catch (error) {
-      if (error instanceof KiteError) throw error;
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'contract.obligations element must be an object with a string id.',
-        itemPath
-      );
+    } catch {
+      throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
     if (typeof id !== 'string') {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'contract.obligations element must be an object with a string id.',
-        itemPath
-      );
+      throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
     known.add(id);
   }
@@ -130,55 +147,45 @@ function readCompletenessRuleMap(
 ): Map<string, { id: string; collection: string }> {
   const list = readParserContext(rules, 'completeness', 'rules');
   const byId = new Map<string, { id: string; collection: string }>();
-  let length: number;
-  try {
-    length = list.length;
-  } catch {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'rules.completeness must be an array.',
-      'rules.completeness'
-    );
-  }
+  const length = readArrayLength(
+    list,
+    'rules.completeness must be an array.',
+    'rules.completeness'
+  );
   for (let i = 0; i < length; i += 1) {
     const itemPath = `rules.completeness.${i}`;
+    const msg =
+      'rules.completeness element must be an object with string id and collection.';
+    let hasOwn = false;
     let item: unknown;
     let isArr = false;
+    try {
+      hasOwn = Object.prototype.hasOwnProperty.call(list, i);
+      if (hasOwn) {
+        item = list[i];
+        isArr = Array.isArray(item);
+      }
+    } catch {
+      throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
+    }
+    if (
+      !hasOwn ||
+      !item ||
+      (typeof item !== 'object' && typeof item !== 'function') ||
+      isArr
+    ) {
+      throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
+    }
     let id: unknown;
     let collection: unknown;
     try {
-      if (!Object.prototype.hasOwnProperty.call(list, i)) {
-        throw new KiteError(
-          'KITE_RULES_INVALID',
-          'rules.completeness element must be an object with string id and collection.',
-          itemPath
-        );
-      }
-      item = list[i];
-      isArr = Array.isArray(item);
-      if (!item || typeof item !== 'object' || isArr) {
-        throw new KiteError(
-          'KITE_RULES_INVALID',
-          'rules.completeness element must be an object with string id and collection.',
-          itemPath
-        );
-      }
       id = (item as Record<string, unknown>).id;
       collection = (item as Record<string, unknown>).collection;
-    } catch (error) {
-      if (error instanceof KiteError) throw error;
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'rules.completeness element must be an object with string id and collection.',
-        itemPath
-      );
+    } catch {
+      throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
     if (typeof id !== 'string' || typeof collection !== 'string') {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'rules.completeness element must be an object with string id and collection.',
-        itemPath
-      );
+      throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
     byId.set(id, { id, collection });
   }
@@ -261,7 +268,11 @@ export function parseKiteCompleteness(
   const byId = readCompletenessRuleMap(rules);
   const seen = new Set<string>();
   const declarations: KiteCompleteness['declarations'] = [];
-  const declarationCount = rawDeclarations.length;
+  const declarationCount = readArrayLength(
+    rawDeclarations,
+    'Completeness declarations must be an array.',
+    'completeness.declarations'
+  );
   for (let index = 0; index < declarationCount; index += 1) {
     const path = `completeness.declarations.${index}`;
     if (!Object.prototype.hasOwnProperty.call(rawDeclarations, index)) {
@@ -288,9 +299,23 @@ export function parseKiteCompleteness(
       );
     }
     const rule = byId.get(id);
+    if (!rule) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'A declaration must repeat the rule collection and be signed.',
+        path
+      );
+    }
     const collection = row.collection;
+    if (collection !== rule.collection) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'A declaration must repeat the rule collection and be signed.',
+        path
+      );
+    }
     const signed = row.signed;
-    if (!rule || collection !== rule.collection || signed !== true) {
+    if (signed !== true) {
       throw new KiteError(
         'KITE_RULES_INVALID',
         'A declaration must repeat the rule collection and be signed.',
@@ -340,7 +365,11 @@ export function parseKiteChanges(
   const known = readKnownObligationIds(contract);
   const seen = new Set<string>();
   const changes: KiteChange[] = [];
-  const changeCount = rawChanges.length;
+  const changeCount = readArrayLength(
+    rawChanges,
+    'Changes must be an array.',
+    'changes.changes'
+  );
   for (let index = 0; index < changeCount; index += 1) {
     if (!Object.prototype.hasOwnProperty.call(rawChanges, index)) {
       throw new KiteError(
@@ -506,7 +535,12 @@ function completenessRules(
   }
   const seen = new Set<string>();
   const rules: KiteCompletenessRule[] = [];
-  for (let index = 0; index < input.length; index += 1) {
+  const length = readArrayLength(
+    input,
+    'Rules completeness must be an array.',
+    'rules.completeness'
+  );
+  for (let index = 0; index < length; index += 1) {
     const path = `rules.completeness.${index}`;
     if (!Object.prototype.hasOwnProperty.call(input, index)) {
       throw new KiteError(
@@ -571,7 +605,12 @@ function conflictsOf(
   }
   const seen = new Set<string>();
   const conflicts: { left: string; right: string }[] = [];
-  for (let index = 0; index < input.length; index += 1) {
+  const length = readArrayLength(
+    input,
+    'Rules conflicts must be an array.',
+    'rules.conflicts'
+  );
+  for (let index = 0; index < length; index += 1) {
     const path = `rules.conflicts.${index}`;
     if (!Object.prototype.hasOwnProperty.call(input, index)) {
       throw new KiteError(
@@ -644,7 +683,13 @@ function tokenList(
   }
   const seen = new Set<string>();
   const values: string[] = [];
-  for (let index = 0; index < input.length; index += 1) {
+  const length = readArrayLength(
+    input,
+    'Expected an array of tokens.',
+    path,
+    code
+  );
+  for (let index = 0; index < length; index += 1) {
     if (!Object.prototype.hasOwnProperty.call(input, index)) {
       throw new KiteError(code, 'Tokens must be short and unique.', path);
     }
@@ -669,7 +714,13 @@ function stringList(
   }
   const seen = new Set<string>();
   const values: string[] = [];
-  for (let index = 0; index < input.length; index += 1) {
+  const length = readArrayLength(
+    input,
+    'Expected an array of strings.',
+    path,
+    code
+  );
+  for (let index = 0; index < length; index += 1) {
     if (!Object.prototype.hasOwnProperty.call(input, index)) {
       throw new KiteError(code, 'Source names must be short and unique.', path);
     }

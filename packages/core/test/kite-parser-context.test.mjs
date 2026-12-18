@@ -334,3 +334,113 @@ test('parsers convert null context elements, throwing getters, and revoked Proxi
     rulesError('contract.obligations must be an array.', 'contract.obligations')
   );
 });
+
+test('parseKiteCompleteness short-circuits signed when collection mismatches', () => {
+  let signedReads = 0;
+  const declaration = {
+    id: 'c1',
+    collection: 'wrong-collection',
+    get signed() {
+      signedReads += 1;
+      throw new Error('signed should not be read when collection mismatches');
+    },
+  };
+  assert.throws(
+    () =>
+      parseKiteCompleteness(
+        {
+          format: 'knolo-kite-completeness-1',
+          declarations: [declaration],
+        },
+        { completeness: [{ id: 'c1', collection: 'docs', obligationId: 'a' }] }
+      ),
+    rulesError(
+      'A declaration must repeat the rule collection and be signed.',
+      'completeness.declarations.0'
+    )
+  );
+  assert.equal(signedReads, 0);
+});
+
+test('rules parsers safely handle getters throwing a revoked Proxy, Symbol length, and mid-loop length truncation', () => {
+  const rev = Proxy.revocable({}, {});
+  rev.revoke();
+  assert.throws(
+    () =>
+      parseKiteRules(
+        {
+          format: 'knolo-kite-rules-1',
+          proposition: 'Claim.',
+          support: ['a'],
+          oppose: [],
+          require: [],
+          completeness: [],
+          conflicts: [],
+        },
+        {
+          obligations: [
+            {
+              get id() {
+                throw rev.proxy;
+              },
+            },
+          ],
+        }
+      ),
+    rulesError(
+      'contract.obligations element must be an object with a string id.',
+      'contract.obligations.0'
+    )
+  );
+
+  // Proxy returning Symbol length must convert to KiteError instead of TypeError.
+  const symbolLengthArray = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return Symbol('len');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () =>
+      parseKiteRules(
+        {
+          format: 'knolo-kite-rules-1',
+          proposition: 'Claim.',
+          support: ['a'],
+          oppose: [],
+          require: [],
+          completeness: [],
+          conflicts: [],
+        },
+        { obligations: symbolLengthArray }
+      ),
+    rulesError('contract.obligations must be an array.', 'contract.obligations')
+  );
+
+  // Mid-loop length truncation in tokenList must be rejected instead of silently truncating.
+  const shrinkingSupport = ['a', 'b'];
+  Object.defineProperty(shrinkingSupport, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      shrinkingSupport.length = 1;
+      return 'a';
+    },
+  });
+  assert.throws(
+    () =>
+      parseKiteRules(
+        {
+          format: 'knolo-kite-rules-1',
+          proposition: 'Claim.',
+          support: shrinkingSupport,
+          oppose: [],
+          require: [],
+          completeness: [],
+          conflicts: [],
+        },
+        { obligations: [{ id: 'a' }, { id: 'b' }] }
+      ),
+    rulesError('Tokens must be short and unique.', 'rules.support')
+  );
+});
