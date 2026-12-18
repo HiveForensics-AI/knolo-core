@@ -410,9 +410,9 @@ test('r7 C-M6 / G-B6: each envelope keeps main depth budget and the round trips 
 
 test('r7 G-B6: a receipt bundle verifies exactly when its query result does, at every plan depth', () => {
   const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');
-  const bundleOf = (extra) => {
+  const bundleOf = (extra, v2 = false) => {
     const queryResult = queryKnowledgeImageV5(image, {
-      version: 2,
+      version: v2 ? 2 : 1,
       source: 'knowledge-image-v5',
       kind: 'chunk',
       filters: [],
@@ -422,7 +422,7 @@ test('r7 G-B6: a receipt bundle verifies exactly when its query result does, at 
         mode: 'all',
         terms: [{ text: 'cafe', phrase: false }],
         rank: 'relevance',
-        matcher: V2,
+        ...(v2 ? { matcher: V2 } : {}),
       },
       ...extra,
     });
@@ -433,15 +433,18 @@ test('r7 G-B6: a receipt bundle verifies exactly when its query result does, at 
       'box:reader',
       'query'
     );
+    const receiptVersion = v2
+      ? 'openclaw-knolo-query-v2'
+      : 'openclaw-knolo-query-v1';
     return {
       version: 'knolo-receipt-bundle-v1',
-      type: 'openclaw-knolo-query-v2',
+      type: receiptVersion,
       pack: { byteSha256, stateRoot: image.stateRoot },
       principal: 'box:reader',
       policy,
       redacted: { caller: true },
       receipt: {
-        version: 'openclaw-knolo-query-v2',
+        version: receiptVersion,
         receiptId: 'qr_0123456789abcdef01234567',
         createdAt: '2026-12-12T00:00:00.000Z',
         imageId: 'menu',
@@ -456,6 +459,7 @@ test('r7 G-B6: a receipt bundle verifies exactly when its query result does, at 
       },
     };
   };
+  assert.equal(verifyKnoloReceiptBundleV1(bundleOf({}, true), image.bytes).ok, true);
   assert.equal(verifyKnoloReceiptBundleV1(bundleOf({}), image.bytes).ok, true);
   const verified = [];
   for (let depth = 24; depth <= 31; depth++) {

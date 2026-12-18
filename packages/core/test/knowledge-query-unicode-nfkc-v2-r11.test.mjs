@@ -941,7 +941,7 @@ test('snapshot recursion depth limit (1024) and cycle rejection trigger before J
     limit: 1,
     extra: dag,
   };
-  // Memoized DAG has only 31 unique objects (61 references) -> executes fast without exponential blowup.
+  // Memoized DAG has 9 unique objects and 16 internal edges (17 references including plan.extra) -> executes fast without exponential blowup.
   const res = queryKnowledgeImageV5(image, dagPlan);
   assert.equal(res.version, 1);
 });

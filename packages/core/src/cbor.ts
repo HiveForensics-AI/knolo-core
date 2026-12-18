@@ -8,6 +8,135 @@ const CBOR_UTF8_DECODER = new TextDecoder('utf-8', {
   ignoreBOM: true,
 });
 export const V5_MAX_CBOR_DEPTH = 32;
+export const V5_MAX_SERIALIZATION_WORK = 1_000_000;
+export const V5_MAX_SERIALIZATION_BYTES = 16 * 1024 * 1024;
+
+export type SerializationBudgetOptions = {
+  maxWork?: number;
+  maxBytes?: number;
+  maxDepth?: number;
+};
+
+function addSaturated(a: number, b: number, cap: number): number {
+  return a > cap - b ? cap + 1 : a + b;
+}
+
+/**
+ * Estimates the expanded serialization work (visited tree nodes) and encoded
+ * byte upper bound of a JSON/CBOR value in O(V + E) time over a DAG by
+ * memoizing each shared object's weight and combining occurrences with
+ * saturated addition. Rejects before any encoder allocates when a DAG or large
+ * payload would exceed the configured work or byte budget.
+ */
+export function assertWithinSerializationBudget(
+  value: unknown,
+  options?: SerializationBudgetOptions
+): { work: number; bytes: number } {
+  const maxWork = options?.maxWork ?? V5_MAX_SERIALIZATION_WORK;
+  const maxBytes = options?.maxBytes ?? V5_MAX_SERIALIZATION_BYTES;
+  const maxDepth = options?.maxDepth ?? 1024;
+  const memo = new WeakMap<object, { work: number; bytes: number }>();
+  const active = new WeakSet<object>();
+
+  const measure = (
+    node: unknown,
+    depth: number
+  ): { work: number; bytes: number } => {
+    if (node === null || node === undefined || typeof node === 'boolean') {
+      return { work: 1, bytes: 5 };
+    }
+    if (typeof node === 'number' || typeof node === 'bigint') {
+      return { work: 1, bytes: 24 };
+    }
+    if (typeof node === 'string') {
+      // UTF-8 is at most 3 bytes per UTF-16 code unit (+ header/quotes).
+      const bytes = addSaturated(
+        node.length > Math.floor(maxBytes / 3) ? maxBytes + 1 : node.length * 3,
+        16,
+        maxBytes
+      );
+      if (bytes > maxBytes) {
+        throw new Error('V5 serialization byte budget exceeded.');
+      }
+      return { work: 1, bytes };
+    }
+    if (node instanceof Uint8Array) {
+      const bytes = addSaturated(node.length, 16, maxBytes);
+      if (bytes > maxBytes) {
+        throw new Error('V5 serialization byte budget exceeded.');
+      }
+      return { work: 1, bytes };
+    }
+    if (typeof node !== 'object') {
+      return { work: 1, bytes: 9 };
+    }
+    if (depth > maxDepth) {
+      throw new Error('V5 serialization depth budget exceeded.');
+    }
+    const cached = memo.get(node);
+    if (cached !== undefined) {
+      return cached;
+    }
+    if (active.has(node)) {
+      throw new Error('Circular structure cannot be serialized.');
+    }
+    active.add(node);
+    let work = 1;
+    let bytes = 16;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i++) {
+        const child = measure(node[i], depth + 1);
+        work = addSaturated(work, child.work, maxWork);
+        bytes = addSaturated(bytes, child.bytes, maxBytes);
+        if (work > maxWork) {
+          throw new Error('V5 serialization work budget exceeded.');
+        }
+        if (bytes > maxBytes) {
+          throw new Error('V5 serialization byte budget exceeded.');
+        }
+      }
+    } else {
+      const keys = Object.keys(node as Record<string, unknown>);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i];
+        const keyBytes = addSaturated(
+          key.length > Math.floor(maxBytes / 3) ? maxBytes + 1 : key.length * 3,
+          16,
+          maxBytes
+        );
+        const child = measure(
+          (node as Record<string, unknown>)[key],
+          depth + 1
+        );
+        work = addSaturated(work, addSaturated(1, child.work, maxWork), maxWork);
+        bytes = addSaturated(
+          bytes,
+          addSaturated(keyBytes, child.bytes, maxBytes),
+          maxBytes
+        );
+        if (work > maxWork) {
+          throw new Error('V5 serialization work budget exceeded.');
+        }
+        if (bytes > maxBytes) {
+          throw new Error('V5 serialization byte budget exceeded.');
+        }
+      }
+    }
+    active.delete(node);
+    const result = { work, bytes };
+    memo.set(node, result);
+    return result;
+  };
+
+  const total = measure(value, 1);
+  if (total.work > maxWork) {
+    throw new Error('V5 serialization work budget exceeded.');
+  }
+  if (total.bytes > maxBytes) {
+    throw new Error('V5 serialization byte budget exceeded.');
+  }
+  return total;
+}
 
 export type Digest = string;
 
@@ -16,6 +145,7 @@ export type CborValue =
   CborPrimitive | CborValue[] | { [key: string]: CborValue };
 
 export function canonicalCbor(value: CborValue): Uint8Array {
+  assertWithinSerializationBudget(value);
   const out: number[] = [];
   encodeCbor(value, out);
   return Uint8Array.from(out);

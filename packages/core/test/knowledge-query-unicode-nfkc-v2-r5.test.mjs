@@ -176,21 +176,29 @@ test('r5 B1/M1: unknown keys are snapshotted recursively, at every depth', () =>
     });
     rejects(() => queryKnowledgeImageV5(image, fv), 'accessor in filter value');
     assert.equal(calls, 0, 'getter ran in filter value');
-    // The result shares no object with the caller.
+    // Version 2 plans enforce closed key sets (rejecting unknown keys);
+    // version 1 plans keep recursive snapshotting of unknown keys.
     const metadata = { tag: 'original', list: [{ deep: 1 }] };
     const input = planOf(matcher, { metadata });
-    const result = queryKnowledgeImageV5(image, input);
-    assert.notEqual(result.plan.metadata, metadata);
-    assert.notEqual(result.plan.metadata.list, metadata.list);
-    metadata.tag = 'modified';
-    metadata.list[0].deep = 2;
-    assert.equal(result.plan.metadata.tag, 'original');
-    assert.equal(result.plan.metadata.list[0].deep, 1);
-    assert.equal(
-      result.planRoot,
-      digestDomain('query-plan', canonicalCbor(result.plan))
-    );
-    verifyKnowledgeQueryResultV5(image, result);
+    if (matcher === V2) {
+      assert.throws(
+        () => queryKnowledgeImageV5(image, input),
+        /Malformed V5 version 2 query plan: unknown key/
+      );
+    } else {
+      const result = queryKnowledgeImageV5(image, input);
+      assert.notEqual(result.plan.metadata, metadata);
+      assert.notEqual(result.plan.metadata.list, metadata.list);
+      metadata.tag = 'modified';
+      metadata.list[0].deep = 2;
+      assert.equal(result.plan.metadata.tag, 'original');
+      assert.equal(result.plan.metadata.list[0].deep, 1);
+      assert.equal(
+        result.planRoot,
+        digestDomain('query-plan', canonicalCbor(result.plan))
+      );
+      verifyKnowledgeQueryResultV5(image, result);
+    }
   }
 });
 

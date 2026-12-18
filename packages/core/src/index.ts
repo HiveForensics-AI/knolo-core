@@ -348,13 +348,19 @@ export type {
   KnowledgeQueryHitV1,
   KnowledgeQueryOrderV1,
   KnowledgeQueryPlanV1,
+  KnowledgeQueryPlanV2,
+  KnowledgeQueryPlanV5,
   KnowledgeQueryResultV1,
+  KnowledgeQueryResultV2,
+  KnowledgeQueryResultV5,
   KnowledgeQueryScalarV1,
   KnowledgeTextQueryMatcherV1,
   KnowledgeTextQueryModeV1,
   KnowledgeTextQueryRankV1,
   KnowledgeTextQueryTermV1,
   KnowledgeTextQueryV1,
+  KnowledgeTextQueryV2,
+  KnowledgeTextQueryV5,
 } from './knowledge_query_v5.js';
 export type { KnowledgeQueryIndexV1 } from './knowledge_query_index_v5.js';
 export type {

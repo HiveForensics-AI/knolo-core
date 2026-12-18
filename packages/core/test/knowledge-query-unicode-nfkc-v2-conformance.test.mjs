@@ -549,7 +549,7 @@ test('query history rejects what queryKnowledgeImageV5 rejects: matcher descript
   );
 });
 
-test('query history does not record an array as a term or as textQuery, as before; without a matcher the query accepts it as on main', () => {
+test('query history and queryKnowledgeImageV5 reject an array as a term or as textQuery, with or without a matcher', () => {
   const image = imageOf({ a: 'cafe' });
   const good = queryKnowledgeImageV5(image, plan(['cafe']));
   const planRootOf = (p) => digestDomain('query-plan', canonicalCbor(p));

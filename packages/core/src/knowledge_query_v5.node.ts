@@ -17,7 +17,7 @@ import {
   verifyKnowledgeQueryHistoryV5,
   type KnowledgeQueryHistoryV1,
 } from './knowledge_query_history_v5.js';
-import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
+import type { KnowledgeQueryResultV5 } from './knowledge_query_v5.js';
 
 export class DurableKnowledgeQueryIndexStoreV5 {
   private closed = false;
@@ -93,7 +93,7 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
   snapshot(): KnowledgeQueryHistoryV1 { this.assertOpen(); return cloneHistory(this.current); }
   get historyRoot(): string { this.assertOpen(); return this.current.historyRoot; }
 
-  append(result: KnowledgeQueryResultV1, at: number): KnowledgeQueryHistoryV1 {
+  append(result: KnowledgeQueryResultV5, at: number): KnowledgeQueryHistoryV1 {
     this.assertOpen();
     const next = appendKnowledgeQueryHistoryV5(this.current, result, at);
     this.persist(next);

@@ -163,16 +163,19 @@ function valid(schema, value, root, file) {
     if (schema.pattern && !new RegExp(schema.pattern, 'u').test(value))
       return false;
   }
-  if (typeof value === 'number' && schema.minimum !== undefined)
-    if (value < schema.minimum) return false;
+  if (typeof value === 'number') {
+    if (schema.minimum !== undefined && value < schema.minimum) return false;
+    if (schema.maximum !== undefined && value > schema.maximum) return false;
+  }
   if (Array.isArray(value) && schema.items)
     if (!value.every((item) => valid(schema.items, item, root, file)))
       return false;
   if (isType(value, 'object')) {
-    if (schema.required?.some((key) => !(key in value))) return false;
+    if (schema.required?.some((key) => !Object.hasOwn(value, key)))
+      return false;
     const properties = schema.properties ?? {};
     for (const [key, item] of Object.entries(value)) {
-      if (properties[key]) {
+      if (Object.hasOwn(properties, key)) {
         if (!valid(properties[key], item, root, file)) return false;
       } else if (schema.additionalProperties === false) return false;
     }
@@ -357,4 +360,68 @@ test('the bundle schema ties the bundle type to the record version', () => {
   const noTextQuery = redact(bundle());
   delete noTextQuery.receipt.queryResult.plan.textQuery;
   assert.equal(validates(name, noTextQuery), false, 'v2 without textQuery');
+});
+
+test('openclaw-knolo-query-v2 and bundle schemas reject every plan variant that core rejects (full and redacted)', () => {
+  const variants = [
+    [
+      'version 1 with v2 matcher',
+      (plan) => {
+        plan.version = 1;
+      },
+    ],
+    [
+      'missing version',
+      (plan) => {
+        delete plan.version;
+      },
+    ],
+    [
+      'limit 1001',
+      (plan) => {
+        plan.limit = 1001;
+      },
+    ],
+    [
+      'non-null search with textQuery',
+      (plan) => {
+        plan.search = 'café';
+      },
+    ],
+    [
+      'empty first term text',
+      (plan) => {
+        plan.textQuery.terms[0].text = '';
+      },
+    ],
+  ];
+
+  for (const redacted of [false, true]) {
+    for (const [label, mutate] of variants) {
+      const b = bundle({ redacted });
+      assert.equal(
+        validates('knolo-receipt-bundle-v1.schema.json', b),
+        true,
+        `baseline valid (${redacted ? 'redacted' : 'full'})`
+      );
+      mutate(b.receipt.queryResult.plan);
+      assert.equal(
+        validates('knolo-receipt-bundle-v1.schema.json', b),
+        false,
+        `bundle schema must reject ${label} (${redacted ? 'redacted' : 'full'})`
+      );
+      if (!redacted) {
+        assert.equal(
+          validates('openclaw-knolo-query-v2.schema.json', b.receipt),
+          false,
+          `v2 receipt schema must reject ${label}`
+        );
+      }
+      assert.throws(
+        () => verifyKnoloReceiptBundleV1(b, image.bytes),
+        undefined,
+        `core must reject ${label} (${redacted ? 'redacted' : 'full'})`
+      );
+    }
+  }
 });

@@ -59,11 +59,17 @@ export type KnowledgeTextQueryV1 = {
   mode: KnowledgeTextQueryModeV1;
   terms: KnowledgeTextQueryTermV1[];
   rank: KnowledgeTextQueryRankV1;
-  matcher?: KnowledgeTextQueryMatcherV1;
+  matcher?: 'legacy-v1';
 };
+export type KnowledgeTextQueryV2 = {
+  mode: KnowledgeTextQueryModeV1;
+  terms: KnowledgeTextQueryTermV1[];
+  rank: KnowledgeTextQueryRankV1;
+  matcher: 'unicode-nfkc-v2';
+};
+export type KnowledgeTextQueryV5 = KnowledgeTextQueryV1 | KnowledgeTextQueryV2;
 export type KnowledgeQueryPlanV1 = {
-  /** 1, except for a plan whose textQuery matcher is 'unicode-nfkc-v2', which uses 2. */
-  version: 1 | 2;
+  version: 1;
   source: 'knowledge-image-v5';
   kind: string | null;
   filters: KnowledgeQueryFilterV1[];
@@ -73,6 +79,18 @@ export type KnowledgeQueryPlanV1 = {
   joins?: KnowledgeQueryJoinV1[];
   textQuery?: KnowledgeTextQueryV1;
 };
+export type KnowledgeQueryPlanV2 = {
+  version: 2;
+  source: 'knowledge-image-v5';
+  kind: string | null;
+  filters: KnowledgeQueryFilterV1[];
+  search: null;
+  limit: number;
+  orderBy?: KnowledgeQueryOrderV1;
+  joins?: KnowledgeQueryJoinV1[];
+  textQuery: KnowledgeTextQueryV2;
+};
+export type KnowledgeQueryPlanV5 = KnowledgeQueryPlanV1 | KnowledgeQueryPlanV2;
 export type KnowledgeQueryHitV1 = {
   objectId: Digest;
   kind: KnowledgeObjectV1['kind'];
@@ -86,6 +104,17 @@ export type KnowledgeQueryResultV1 = {
   hits: KnowledgeQueryHitV1[];
   resultRoot: Digest;
 };
+export type KnowledgeQueryResultV2 = {
+  version: 1;
+  stateRoot: Digest;
+  plan: KnowledgeQueryPlanV2;
+  planRoot: Digest;
+  hits: KnowledgeQueryHitV1[];
+  resultRoot: Digest;
+};
+export type KnowledgeQueryResultV5 =
+  | KnowledgeQueryResultV1
+  | KnowledgeQueryResultV2;
 
 /**
  * Parse bounded EQL v1:
@@ -254,7 +283,22 @@ export function queryKnowledgeImageV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   expression: string | KnowledgeQueryPlanV1,
   index?: KnowledgeQueryIndexV1
-): KnowledgeQueryResultV1 {
+): KnowledgeQueryResultV1;
+export function queryKnowledgeImageV5(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  expression: KnowledgeQueryPlanV2,
+  index?: KnowledgeQueryIndexV1
+): KnowledgeQueryResultV2;
+export function queryKnowledgeImageV5(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  expression: string | KnowledgeQueryPlanV5,
+  index?: KnowledgeQueryIndexV1
+): KnowledgeQueryResultV5;
+export function queryKnowledgeImageV5(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  expression: string | KnowledgeQueryPlanV5,
+  index?: KnowledgeQueryIndexV1
+): KnowledgeQueryResultV5 {
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
     : mountKnowledgeImageV5(input);
@@ -267,7 +311,7 @@ export function queryKnowledgeImageV5(
       ? parseKnowledgeQueryV5(expression)
       : undefined;
   const plan = snapshotPlanV1(
-    parsed ?? (expression as KnowledgeQueryPlanV1),
+    parsed ?? (expression as KnowledgeQueryPlanV5),
     QUERY_PLAN_MALFORMED_V1
   );
   assertExecutablePlan(plan);
@@ -282,7 +326,7 @@ export function queryKnowledgeImageV5(
   // A falsy joins is ignored, as on main (checked above: otherwise an array).
   const joins: KnowledgeQueryJoinV1[] = plan.joins ? plan.joins : [];
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
-  // Terms are folded once per query.
+  // unicode-nfkc-v2 terms are folded once per query (legacy-v1 keeps per-call normalization).
   const textQuery = plan.textQuery
     ? prepareTextQuery(plan.textQuery)
     : undefined;
@@ -333,12 +377,12 @@ export function queryKnowledgeImageV5(
     planRoot,
     hits,
     resultRoot,
-  };
+  } as KnowledgeQueryResultV5;
 }
 
 export function verifyKnowledgeQueryResultV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
-  result: KnowledgeQueryResultV1
+  result: KnowledgeQueryResultV5
 ): void {
   const image = isKnowledgeImage(input)
     ? mountKnowledgeImageV5(input.bytes)
@@ -348,7 +392,7 @@ export function verifyKnowledgeQueryResultV5(
   const snapshot = snapshotRecordOnceV1(result, QUERY_RESULT_MALFORMED_V1, {
     role: 'result',
     planMalformed: QUERY_PLAN_MALFORMED_V1,
-  }) as KnowledgeQueryResultV1 | undefined;
+  }) as KnowledgeQueryResultV5 | undefined;
   if (
     !snapshot ||
     typeof snapshot !== 'object' ||
@@ -361,7 +405,7 @@ export function verifyKnowledgeQueryResultV5(
   // read from String.prototype or another prototype.
   const plan: unknown = snapshot.plan;
   if (!isRecordValueV1(plan)) throw new Error(QUERY_PLAN_MALFORMED_V1);
-  const expected = queryKnowledgeImageV5(image, plan as KnowledgeQueryPlanV1);
+  const expected = queryKnowledgeImageV5(image, plan as KnowledgeQueryPlanV5);
   // hits must be an array of records before a hit field is read.
   const hits: unknown = snapshot.hits;
   let hitsMatch = arrayIsArray(hits);
@@ -538,9 +582,9 @@ function compareUtf8Text(left: string, right: string): number {
 // SNAPSHOT_MAX_VISITS_V1 and SNAPSHOT_MAX_DEPTH_V1). Record copies have a
 // null prototype.
 export function snapshotPlanV1(
-  plan: KnowledgeQueryPlanV1,
+  plan: KnowledgeQueryPlanV5,
   malformed: string
-): KnowledgeQueryPlanV1 {
+): KnowledgeQueryPlanV5 {
   return snapshotRootV1(
     plan,
     malformed,
@@ -1129,7 +1173,7 @@ export function snapshotRecordOnceV1(
   );
 }
 
-function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
+function assertExecutablePlan(plan: KnowledgeQueryPlanV5): void {
   if (
     (plan.version !== 1 && plan.version !== 2) ||
     plan.source !== 'knowledge-image-v5'
@@ -1205,6 +1249,130 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
         throw new Error('Malformed V5 query plan.');
     }
   }
+  assertCanonicalV2PlanV1(plan);
+}
+
+const V2_PLAN_ALLOWED_KEYS = new Set([
+  'version',
+  'source',
+  'kind',
+  'filters',
+  'search',
+  'limit',
+  'orderBy',
+  'joins',
+  'textQuery',
+]);
+const V2_FILTER_ALLOWED_KEYS = new Set(['field', 'op', 'value']);
+const V2_ORDER_ALLOWED_KEYS = new Set(['field', 'direction']);
+const V2_JOIN_ALLOWED_KEYS = new Set(['kind', 'leftField', 'rightField']);
+
+function hasUnknownKeysV2(
+  record: Record<string, unknown>,
+  allowed: ReadonlySet<string>
+): boolean {
+  const keys = reflectOwnKeys(record);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (typeof key !== 'string' || !allowed.has(key)) return true;
+  }
+  return false;
+}
+
+function isValidV2Scalar(value: unknown): boolean {
+  return (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
+/**
+ * Shared canonical validator for version 2 (unicode-nfkc-v2) query plans.
+ * Enforced identically across execution, verification, and query history so an
+ * accepted v2 plan always round-trips with identical planRoot and resultRoot:
+ * - closed key sets at plan, filter, orderBy, join, and textQuery levels;
+ * - strict filter op === '=' and finite scalar values;
+ * - strict join.kind (string | null) and array joins when present;
+ * - well-formed UTF-16 (no lone surrogates) for every string anywhere in the plan.
+ * Internal: not exported from the package index.
+ */
+export function assertCanonicalV2PlanV1(plan: KnowledgeQueryPlanV5): void {
+  if (plan.version !== 2) return;
+  const planRecord = plan as unknown as Record<string, unknown>;
+  if (hasUnknownKeysV2(planRecord, V2_PLAN_ALLOWED_KEYS)) {
+    throw new Error('Malformed V5 version 2 query plan: unknown key.');
+  }
+  if (typeof plan.kind === 'string' && hasLoneSurrogateV1(plan.kind)) {
+    throw new Error(
+      'V5 version 2 query plans must contain only well-formed UTF-16 strings.'
+    );
+  }
+  const filters = plan.filters;
+  for (let index = 0; index < filters.length; index++) {
+    const filter: unknown = filters[index];
+    if (
+      !isRecordValueV1(filter) ||
+      hasUnknownKeysV2(filter, V2_FILTER_ALLOWED_KEYS) ||
+      typeof filter.field !== 'string' ||
+      filter.op !== '=' ||
+      !isValidV2Scalar(filter.value)
+    ) {
+      throw new Error('Malformed V5 version 2 query filter.');
+    }
+    if (
+      hasLoneSurrogateV1(filter.field) ||
+      (typeof filter.value === 'string' && hasLoneSurrogateV1(filter.value))
+    ) {
+      throw new Error(
+        'V5 version 2 query plans must contain only well-formed UTF-16 strings.'
+      );
+    }
+  }
+  const orderBy: unknown = plan.orderBy;
+  if (orderBy !== undefined) {
+    if (
+      !isRecordValueV1(orderBy) ||
+      hasUnknownKeysV2(orderBy, V2_ORDER_ALLOWED_KEYS) ||
+      typeof orderBy.field !== 'string' ||
+      (orderBy.direction !== 'asc' && orderBy.direction !== 'desc')
+    ) {
+      throw new Error('Malformed V5 version 2 query plan ordering.');
+    }
+    if (hasLoneSurrogateV1(orderBy.field)) {
+      throw new Error(
+        'V5 version 2 query plans must contain only well-formed UTF-16 strings.'
+      );
+    }
+  }
+  const joins: unknown = plan.joins;
+  if (joins !== undefined) {
+    if (!arrayIsArray(joins)) {
+      throw new Error('Malformed V5 version 2 query plan joins.');
+    }
+    for (let index = 0; index < joins.length; index++) {
+      const join: unknown = joins[index];
+      if (
+        !isRecordValueV1(join) ||
+        hasUnknownKeysV2(join, V2_JOIN_ALLOWED_KEYS) ||
+        (join.kind !== null && typeof join.kind !== 'string') ||
+        typeof join.leftField !== 'string' ||
+        typeof join.rightField !== 'string'
+      ) {
+        throw new Error('Malformed V5 version 2 query plan join.');
+      }
+      if (
+        (typeof join.kind === 'string' && hasLoneSurrogateV1(join.kind)) ||
+        hasLoneSurrogateV1(join.leftField) ||
+        hasLoneSurrogateV1(join.rightField)
+      ) {
+        throw new Error(
+          'V5 version 2 query plans must contain only well-formed UTF-16 strings.'
+        );
+      }
+    }
+  }
 }
 
 function isObjectValueV1(value: unknown): value is object {
@@ -1221,7 +1389,7 @@ function isRecordValueV1(value: unknown): value is Record<string, unknown> {
  * 'unicode-nfkc-v2', otherwise 1.
  */
 export function planVersionForTextQueryV1(
-  textQuery: KnowledgeTextQueryV1 | undefined
+  textQuery: KnowledgeTextQueryV5 | undefined
 ): 1 | 2 {
   return textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2' ? 2 : 1;
 }
@@ -1423,7 +1591,7 @@ const symbolIterator = Symbol.iterator;
  * hashes); an accessor is never called.
  */
 export function textQueryMatcherOfV1(
-  textQuery: KnowledgeTextQueryV1 | undefined
+  textQuery: KnowledgeTextQueryV5 | undefined
 ): KnowledgeTextQueryMatcherV1 {
   if (!textQuery || typeof textQuery !== 'object') return 'legacy-v1';
   const descriptor = reflectGetOwnPropertyDescriptor(textQuery, 'matcher');
@@ -1448,7 +1616,7 @@ function describeForError(value: unknown): string {
 
 function matchesPlan(
   object: KnowledgeObjectV1,
-  plan: KnowledgeQueryPlanV1,
+  plan: KnowledgeQueryPlanV5,
   textQuery: PreparedTextQuery | undefined
 ): boolean {
   if (plan.kind !== null && object.kind !== plan.kind) return false;
@@ -1504,7 +1672,7 @@ function relevanceScore(
 function compareRanked(
   left: RankedMatch,
   right: RankedMatch,
-  plan: KnowledgeQueryPlanV1
+  plan: KnowledgeQueryPlanV5
 ): number {
   if (plan.orderBy) {
     const leftValue = queryField(left.object, plan.orderBy.field);
@@ -1541,8 +1709,8 @@ function pathSegment(object: KnowledgeObjectV1): string {
   return parts[parts.length - 1] ?? '';
 }
 
-// A textQuery prepared once per query: the matcher is chosen and every term
-// is folded once. Folded object text is not kept from one object to the next,
+// A textQuery prepared once per query: the matcher is chosen and every
+// unicode-nfkc-v2 term is folded once (legacy-v1 preserves per-call folding). Folded object text is not kept from one object to the next,
 // so the folded text held at any time is bounded by the largest object, even
 // when folded text is much longer than its source.
 type PreparedTextQuery = {
@@ -1556,7 +1724,7 @@ type PreparedTextQuery = {
   count(haystack: string, termIndex: number): number;
 };
 
-function prepareTextQuery(textQuery: KnowledgeTextQueryV1): PreparedTextQuery {
+function prepareTextQuery(textQuery: KnowledgeTextQueryV5): PreparedTextQuery {
   // textQuery belongs to the plan snapshot and passed textQueryViolationV1:
   // terms is a fresh array whose indices are own data properties, and each
   // term is a null-prototype record with own text and phrase.

@@ -22,7 +22,11 @@ import {
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
   type KnowledgeQueryPlanV1,
+  type KnowledgeQueryPlanV2,
+  type KnowledgeQueryPlanV5,
   type KnowledgeQueryResultV1,
+  type KnowledgeQueryResultV2,
+  type KnowledgeQueryResultV5,
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
 } from '@knolo/core';
@@ -300,9 +304,7 @@ export type KnoloStatus = {
 };
 
 export type KnoloQueryReceiptV1 = {
-  version:
-    | typeof OPENCLAW_KNOLO_RECEIPT_VERSION
-    | typeof OPENCLAW_KNOLO_RECEIPT_VERSION_V2;
+  version: typeof OPENCLAW_KNOLO_RECEIPT_VERSION;
   receiptId: string;
   recordDigest: string;
   createdAt: string;
@@ -318,6 +320,26 @@ export type KnoloQueryReceiptV1 = {
   authorization: KnowledgeAuthorizationResultV1;
   returned: Array<{ objectId: string; start: number; end: number }>;
 };
+
+export type KnoloQueryReceiptV2 = {
+  version: typeof OPENCLAW_KNOLO_RECEIPT_VERSION_V2;
+  receiptId: string;
+  recordDigest: string;
+  createdAt: string;
+  imageId: string;
+  byteSha256: string;
+  stateRoot: string;
+  caller: KnoloCaller;
+  query: string;
+  match?: KnoloSearchMatch;
+  hitCount?: number;
+  durationMs?: number;
+  queryResult: KnowledgeQueryResultV2;
+  authorization: KnowledgeAuthorizationResultV1;
+  returned: Array<{ objectId: string; start: number; end: number }>;
+};
+
+export type KnoloQueryReceipt = KnoloQueryReceiptV1 | KnoloQueryReceiptV2;
 
 export type KnoloEvidenceTool =
   | 'knolo_kar_evaluate'
@@ -763,13 +785,13 @@ export class KnoloOpenClawService {
       throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
     }
     const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
-    let receipt: KnoloQueryReceiptV1;
+    let receipt: KnoloQueryReceipt;
     try {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
       // readFile keeps and JSON.parse rejects.
       receipt = JSON.parse(
         (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
-      ) as KnoloQueryReceiptV1;
+      ) as KnoloQueryReceipt;
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
     }
@@ -1203,11 +1225,11 @@ export class KnoloOpenClawService {
 
   private async writeReceipt(
     input: Omit<
-      KnoloQueryReceiptV1,
+      KnoloQueryReceipt,
       'version' | 'receiptId' | 'recordDigest' | 'createdAt'
     >,
     assertCurrent?: () => void
-  ): Promise<KnoloQueryReceiptV1> {
+  ): Promise<KnoloQueryReceipt> {
     return this.enqueueAudit(() =>
       this.writeReceiptUnlocked(input, assertCurrent)
     );
@@ -1215,11 +1237,11 @@ export class KnoloOpenClawService {
 
   private async writeReceiptUnlocked(
     input: Omit<
-      KnoloQueryReceiptV1,
+      KnoloQueryReceipt,
       'version' | 'receiptId' | 'recordDigest' | 'createdAt'
     >,
     assertCurrent?: () => void
-  ): Promise<KnoloQueryReceiptV1> {
+  ): Promise<KnoloQueryReceipt> {
     const createdAt = new Date().toISOString();
     const receiptId = `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
     const body = {
@@ -1230,7 +1252,7 @@ export class KnoloOpenClawService {
       receiptId,
       createdAt,
       ...input,
-    } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
+    } as Omit<KnoloQueryReceipt, 'recordDigest'>;
     const receipt = { ...body, recordDigest: receiptDigest(body) };
     let temporary: string | undefined;
     try {
@@ -1264,7 +1286,7 @@ export class KnoloOpenClawService {
     } finally {
       if (temporary) await unlink(temporary).catch(() => {});
     }
-    return receipt;
+    return receipt as KnoloQueryReceipt;
   }
 
   private async writeEvidenceReceiptUnlocked(
@@ -1785,11 +1807,29 @@ function textQueryPlan(
   matcher: KnoloTextMatcher,
   mode?: KnowledgeTextQueryModeV1,
   source?: string
-): KnowledgeQueryPlanV1 {
+): KnowledgeQueryPlanV5 {
   const parsed = parseKnoloSearch(query, matcher, source);
-  return {
+  if (matcher === 'unicode-nfkc-v2') {
     // unicode-nfkc-v2 plans use plan version 2, which cores up to 6.2.5 reject.
-    version: matcher === 'unicode-nfkc-v2' ? 2 : 1,
+    return {
+      version: 2,
+      source: 'knowledge-image-v5',
+      kind: 'chunk',
+      filters: [],
+      search: null,
+      limit,
+      textQuery: {
+        mode: mode ?? parsed.mode,
+        terms: parsed.terms,
+        rank: 'relevance',
+        matcher: 'unicode-nfkc-v2',
+      },
+    };
+  }
+  // legacy-v1 plans omit textQuery.matcher, so their bytes and planRoot stay as
+  // they were before textQuery.matcher existed.
+  return {
+    version: 1,
     source: 'knowledge-image-v5',
     kind: 'chunk',
     filters: [],
@@ -1799,17 +1839,12 @@ function textQueryPlan(
       mode: mode ?? parsed.mode,
       terms: parsed.terms,
       rank: 'relevance',
-      // legacy-v1 plans omit the key, so their bytes and planRoot stay as
-      // they were before textQuery.matcher existed.
-      ...(matcher === 'unicode-nfkc-v2'
-        ? { matcher: 'unicode-nfkc-v2' as const }
-        : {}),
     },
   };
 }
 
 function searchMatch(
-  plan: KnowledgeQueryPlanV1,
+  plan: KnowledgeQueryPlanV5,
   hitCount: number
 ): KnoloSearchMatch {
   const terms = plan.textQuery?.terms.length ?? 0;
@@ -1826,7 +1861,7 @@ function searchMatch(
 // openclaw-knolo-query-v2 records carry 'unicode-nfkc-v2'. Returns the
 // recorded matcher, or null when the version and the plan disagree.
 function receiptTextMatcher(
-  receipt: KnoloQueryReceiptV1
+  receipt: KnoloQueryReceipt
 ): KnoloTextMatcher | null {
   const textQuery: unknown = receipt.queryResult?.plan?.textQuery;
   const hasMatcher =
@@ -1845,7 +1880,7 @@ function receiptTextMatcher(
 }
 
 function receiptQueryTextMatchesPlan(
-  receipt: KnoloQueryReceiptV1,
+  receipt: KnoloQueryReceipt,
   matcher: KnoloTextMatcher
 ): boolean {
   const query: unknown = receipt.query;
@@ -1927,7 +1962,7 @@ function hasLoneSurrogate(text: string): boolean {
   return false;
 }
 
-function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
+function receiptMatchAgreesWithResult(receipt: KnoloQueryReceipt): boolean {
   if (receipt.match === undefined) return true;
   if (!SEARCH_MATCHES.has(receipt.match)) return false;
   const { plan, hits } = receipt.queryResult;
@@ -2263,7 +2298,7 @@ async function readPinnedImage(
 }
 
 function receiptDigest(
-  receipt: Omit<KnoloQueryReceiptV1, 'recordDigest'>
+  receipt: Omit<KnoloQueryReceipt, 'recordDigest'>
 ): string {
   return digestDomain(
     'openclaw-query-receipt',

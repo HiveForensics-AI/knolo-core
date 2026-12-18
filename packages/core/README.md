@@ -161,8 +161,14 @@ text, the path segment and every term with `toNFKC_Casefold` from frozen
 Unicode 17.0 tables (after the UAX #15 Stream-Safe step), collapses Unicode
 `White_Space`, and treats letters and marks (General_Category L* and M*),
 read as whole code points, as part of a word. Decomposed `cafe\u0301` then
-matches `café`, `cafe` does not, and the result is the same on every
-JavaScript engine. With a `matcher`, unknown `textQuery` and term keys and any
+matches `café`, `cafe` does not, and the text-matching result is the same on every
+JavaScript engine. Scope boundary: cross-runtime Unicode 17.0 determinism
+applies to the `textQuery` (`unicode-nfkc-v2`) text-matching engine; metadata
+`where` filters, `joins`, `orderBy`, and index scalar keys retain v1 host
+`toLowerCase()` semantics, so mixed plans combining `textQuery` with
+non-ASCII metadata filters on characters whose case folding changed across
+Unicode versions (such as U+1C89/U+1C8A) remain host-dependent on the metadata
+leg. With a `matcher`, unknown `textQuery` and term keys and any
 other `matcher` value are rejected, and `matcher` must be an enumerable data
 property; a plan without one accepts other keys as before. Only
 `unicode-nfkc-v2` also rejects lone surrogates in terms (`legacy-v1` accepts
@@ -894,3 +900,53 @@ Runtimes that ignore unknown trailing bytes remain compatible.
 # 📄 License
 
 Apache-2.0
+
+## Third-Party Data Notice (Unicode 17.0.0)
+
+`packages/core/src/unicode17_tables.ts` and the Unicode conformance test
+fixtures are derived from Unicode Character Database (UCD) 17.0.0 data files
+(`UnicodeData.txt`, `DerivedNormalizationProps.txt`,
+`CompositionExclusions.txt`, `CaseFolding.txt`, `PropList.txt`, and
+`NormalizationTest.txt`), distributed under the Unicode License v3:
+
+```text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2025 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+```

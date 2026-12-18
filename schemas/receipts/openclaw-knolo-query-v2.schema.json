@@ -126,8 +126,8 @@
             }
           }
         },
-        "search": { "type": ["string", "null"] },
-        "limit": { "type": "integer", "minimum": 1 },
+        "search": { "type": "null" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
         "orderBy": {
           "type": "object",
           "additionalProperties": false,
@@ -165,7 +165,7 @@
                 "additionalProperties": false,
                 "required": ["text", "phrase"],
                 "properties": {
-                  "text": { "type": "string" },
+                  "text": { "type": "string", "minLength": 1 },
                   "phrase": { "type": "boolean" }
                 }
               }

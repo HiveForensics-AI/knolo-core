@@ -139,31 +139,27 @@
       }
     },
     "queryResultWithoutMatcher": {
-      "description": "An openclaw-knolo-query-v1 record never carries textQuery.matcher.",
-      "properties": {
-        "plan": {
+      "description": "An openclaw-knolo-query-v1 record uses plan.version 1 and never carries textQuery.matcher.",
+      "allOf": [
+        { "$ref": "openclaw-knolo-query-v1.schema.json#/$defs/queryResult" },
+        {
+          "required": ["plan"],
           "properties": {
-            "textQuery": { "not": { "required": ["matcher"] } }
-          }
-        }
-      }
-    },
-    "queryResultWithV2Matcher": {
-      "description": "An openclaw-knolo-query-v2 record always carries textQuery.matcher unicode-nfkc-v2.",
-      "required": ["plan"],
-      "properties": {
-        "plan": {
-          "type": "object",
-          "required": ["textQuery"],
-          "properties": {
-            "textQuery": {
+            "plan": {
               "type": "object",
-              "required": ["matcher"],
-              "properties": { "matcher": { "const": "unicode-nfkc-v2" } }
+              "required": ["version"],
+              "properties": {
+                "version": { "const": 1 },
+                "textQuery": { "not": { "required": ["matcher"] } }
+              }
             }
           }
         }
-      }
+      ]
+    },
+    "queryResultWithV2Matcher": {
+      "description": "An openclaw-knolo-query-v2 record uses plan.version 2 and textQuery.matcher unicode-nfkc-v2.",
+      "$ref": "openclaw-knolo-query-v2.schema.json#/$defs/queryResult"
     },
     "redactedQuery": {
       "type": "object",

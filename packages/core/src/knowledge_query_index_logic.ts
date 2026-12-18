@@ -17,7 +17,7 @@ import {
   isVqfEnvelope,
   VQF_QUERY_INDEX_CODEC_KIND,
 } from './compression/vqf1/envelope.js';
-import type { KnowledgeQueryPlanV1 } from './knowledge_query_v5.js';
+import type { KnowledgeQueryPlanV5 } from './knowledge_query_v5.js';
 
 export type KnowledgeQueryIndexV1 = {
   version: 1;
@@ -211,7 +211,7 @@ export function deserializeKnowledgeQueryIndexV1(
 /** Returns a safe candidate set; the query evaluator still performs full semantic checks. */
 export function candidateObjectIdsForKnowledgeQueryIndexV1(
   index: KnowledgeQueryIndexV1,
-  plan: KnowledgeQueryPlanV1
+  plan: KnowledgeQueryPlanV5
 ): Set<Digest> {
   let candidate: Set<Digest> | undefined;
   const intersect = (ids: Digest[] | undefined): void => {

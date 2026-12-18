@@ -14,8 +14,8 @@ import {
 } from './knowledge_policy_v5.js';
 import {
   queryKnowledgeImageV5,
-  type KnowledgeQueryPlanV1,
-  type KnowledgeQueryResultV1,
+  type KnowledgeQueryPlanV5,
+  type KnowledgeQueryResultV5,
 } from './knowledge_query_v5.js';
 import {
   verifyKnowledgeAuthorityEnvelopeWithEd25519,
@@ -27,7 +27,7 @@ export type KnowledgeAuthorityKeyringProviderV1 = (root: Digest | undefined) => 
 
 export type KnowledgeAuthoritySessionInputV1 = {
   image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array;
-  expression: string | KnowledgeQueryPlanV1;
+  expression: string | KnowledgeQueryPlanV5;
   policy: KnowledgePolicyV1;
   action?: KnowledgePolicyActionV1;
   envelope: KnowledgeAuthorityEnvelopeV1;
@@ -38,7 +38,7 @@ export type KnowledgeAuthoritySessionV1 = {
   version: 1;
   stateRoot: Digest;
   keyringRoot?: Digest;
-  query: KnowledgeQueryResultV1;
+  query: KnowledgeQueryResultV5;
   authorization: KnowledgeAuthorizationResultV1;
   authority: KnowledgeAuthorityVerificationV1;
   sessionRoot: Digest;
@@ -132,7 +132,7 @@ export async function verifyKnowledgeAuthoritySessionWithEd25519(
   const rawImage = ownProp(input, 'image') as KnowledgeImageV5 | ArrayBufferLike | Uint8Array | undefined;
   if (rawImage === undefined) throw new Error('Malformed V5 authority session image.');
   const image = snapshotBinaryImage(rawImage);
-  const expression = ownProp(input, 'expression') as string | KnowledgeQueryPlanV1;
+  const expression = ownProp(input, 'expression') as string | KnowledgeQueryPlanV5;
   const policy = ownProp(input, 'policy') as KnowledgePolicyV1;
   const now = ownProp(input, 'now') as number;
   const subject = ownProp(envelope, 'subject') as string;

@@ -10,7 +10,7 @@ import {
   snapshotRecordOnceV1,
   textQueryMatcherOfV1,
   verifyKnowledgeQueryResultV5,
-  type KnowledgeQueryResultV1,
+  type KnowledgeQueryResultV5,
 } from './knowledge_query_v5.js';
 import {
   collapseUnicode17WhiteSpace,
@@ -21,6 +21,7 @@ import {
   evaluateKnowledgeQueryPolicyV5,
   type KnowledgeAuthorizationResultV1,
 } from './knowledge_policy_v5.js';
+import { assertWithinSerializationBudget } from './cbor.js';
 import { sha256Hex } from './utils/sha256.js';
 import { getTextEncoder } from './utils/utf8.js';
 
@@ -213,7 +214,7 @@ function isQueryReceiptType(
 // matcher 'unicode-nfkc-v2'. Any other combination is rejected.
 function assertQueryVersionMatchesPlan(
   type: KnoloReceiptBundleV1['type'],
-  queryResult: KnowledgeQueryResultV1
+  queryResult: KnowledgeQueryResultV5
 ): void {
   // Own data fields of records only: a plan or textQuery that is an array or
   // a primitive has no matcher, and no prototype is consulted.
@@ -266,7 +267,7 @@ function verifyQuery(
   // result or plan that is not a record (null, a primitive, an array, an EQL
   // string) gets the replay message; after it, the query result and its plan
   // are records and hits is an array of records.
-  const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
+  const queryResult = receipt.queryResult as KnowledgeQueryResultV5;
   try {
     verifyKnowledgeQueryResultV5(image, queryResult);
   } catch (error) {
@@ -480,7 +481,7 @@ function checkQueryExtras(
   receipt: Record<string, unknown>,
   image: KnowledgeImageV5,
   authorization: KnowledgeAuthorizationResultV1,
-  queryResult: KnowledgeQueryResultV1
+  queryResult: KnowledgeQueryResultV5
 ): void {
   checkQueryText(receipt, queryResult);
   checkQueryMatch(receipt, queryResult, authorization.allowedHits.length);
@@ -544,14 +545,15 @@ function checkQueryExtras(
  * could be shown "refund policy" next to a plan that searched for something
  * else, and the bundle would still verify.
  *
- * Every term the plan searched for must come from the query text. Words the
- * search drops (stopwords, short words, `or`) may be absent from the plan, so
- * this does not prove the text has no extra words; it proves the text cannot
- * name a different search.
+ * Necessary consistency check: every term in the plan must appear (after
+ * folding) as a substring of the recorded query text (or its unescaped form).
+ * Words the search drops (stopwords, short words, `or`) may be absent from the
+ * plan, so this does not prove the plan was derived from the query; it catches
+ * obvious query/plan mismatches while replay verifies the plan and hits.
  */
 function checkQueryText(
   receipt: Record<string, unknown>,
-  queryResult: KnowledgeQueryResultV1
+  queryResult: KnowledgeQueryResultV5
 ): void {
   const query = receipt.query;
   const textQuery = queryResult.plan.textQuery;
@@ -632,7 +634,7 @@ function foldTextV2(text: string): string {
  */
 function checkQueryMatch(
   receipt: Record<string, unknown>,
-  queryResult: KnowledgeQueryResultV1,
+  queryResult: KnowledgeQueryResultV5,
   allowedHitCount: number
 ): void {
   if (receipt.match === undefined) return;
@@ -672,14 +674,19 @@ function evidenceRecordDigest(receipt: Record<string, unknown>): string {
 // main's canonicalizeJson, unchanged, so the evidence digest is the same bytes
 // as on main (since #1176 an own "__proto__" key is kept, as there).
 function canonicalizeJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  assertWithinSerializationBudget(value);
+  return canonicalizeJsonInner(value);
+}
+
+function canonicalizeJsonInner(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJsonInner);
   if (value && typeof value === 'object') {
     const source = value as Record<string, unknown>;
     const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(source).sort()) {
       if (source[key] !== undefined) {
         Object.defineProperty(sorted, key, {
-          value: canonicalizeJson(source[key]),
+          value: canonicalizeJsonInner(source[key]),
           enumerable: true,
           configurable: true,
           writable: true,

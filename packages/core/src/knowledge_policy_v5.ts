@@ -15,7 +15,7 @@ import {
   snapshotRecordOnceV1,
   verifyKnowledgeQueryResultV5,
   type KnowledgeQueryHitV1,
-  type KnowledgeQueryResultV1,
+  type KnowledgeQueryResultV5,
 } from './knowledge_query_v5.js';
 
 export type KnowledgePolicyActionV1 = 'query' | 'read';
@@ -37,7 +37,7 @@ export { knowledgePolicyRootV5 };
 
 export function evaluateKnowledgeQueryPolicyV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
-  queryResult: KnowledgeQueryResultV1,
+  queryResult: KnowledgeQueryResultV5,
   policy: KnowledgePolicyV1,
   principal: string,
   action: KnowledgePolicyActionV1 = 'query'
@@ -53,7 +53,7 @@ export function evaluateKnowledgeQueryPolicyV5(
   queryResult = snapshotRecordOnceV1(queryResult, QUERY_RESULT_MALFORMED_V1, {
     role: 'result',
     planMalformed: QUERY_PLAN_MALFORMED_V1,
-  }) as KnowledgeQueryResultV1;
+  }) as KnowledgeQueryResultV5;
   verifyKnowledgeQueryResultV5(image, queryResult);
   // One snapshot of the policy: the policyRoot that is checked and the rules
   // that are applied come from the same copy.
@@ -112,7 +112,7 @@ export function evaluateKnowledgeQueryPolicyV5(
 
 export function verifyKnowledgeAuthorizationResultV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
-  queryResult: KnowledgeQueryResultV1,
+  queryResult: KnowledgeQueryResultV5,
   policy: KnowledgePolicyV1,
   result: KnowledgeAuthorizationResultV1
 ): void {

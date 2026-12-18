@@ -1,0 +1,365 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  appendKnowledgeQueryHistoryV5,
+  canonicalCbor,
+  createKnowledgeImageV5,
+  createKnowledgeQueryHistoryV5,
+  deserializeKnowledgeQueryHistoryV1,
+  digestDomain,
+  mountKnowledgeImageV5,
+  parseKnowledgeQueryV5,
+  queryKnowledgeImageV5,
+  serializeKnowledgeQueryHistoryV1,
+  verifyKnowledgeQueryResultV5,
+} from '../dist/index.js';
+import { assertWithinSerializationBudget } from '../dist/cbor.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, '../../..');
+
+function makeV2Image() {
+  return createKnowledgeImageV5({
+    actor: 'test',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('café\n'),
+        meta: {
+          tag: '\uFFFD',
+          emoji: '\uD83D\uDE00',
+          name: '\u1C89',
+        },
+      },
+    ],
+  });
+}
+
+function makeBaseV2Plan(overrides = {}) {
+  return {
+    version: 2,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 8,
+    textQuery: {
+      mode: 'all',
+      rank: 'id',
+      matcher: 'unicode-nfkc-v2',
+      terms: [{ text: 'café', phrase: false }],
+    },
+    ...overrides,
+  };
+}
+
+test('v2 plans reject lone UTF-16 surrogates in filters, kind, orderBy, joins, and direct history append; U+FFFD and valid pairs replay identically', () => {
+  const image = makeV2Image();
+
+  // Lone high surrogate (U+D800) and lone low surrogate (U+DC00) must fail before producing any result.
+  const badPlans = [
+    makeBaseV2Plan({
+      filters: [{ field: 'meta.tag', op: '=', value: '\uD800' }],
+    }),
+    makeBaseV2Plan({
+      filters: [{ field: 'meta.tag', op: '=', value: '\uDC00' }],
+    }),
+    makeBaseV2Plan({
+      filters: [{ field: 'meta.\uD800', op: '=', value: 'x' }],
+    }),
+    makeBaseV2Plan({ kind: 'chunk\uD800' }),
+    makeBaseV2Plan({ orderBy: { field: 'meta.\uDC00', direction: 'asc' } }),
+    makeBaseV2Plan({
+      joins: [{ kind: 'chunk\uD800', leftField: 'id', rightField: 'id' }],
+    }),
+  ];
+
+  for (const badPlan of badPlans) {
+    assert.throws(
+      () => queryKnowledgeImageV5(image, badPlan),
+      /well-formed UTF-16/
+    );
+    const forgedResult = {
+      version: 1,
+      stateRoot: image.stateRoot,
+      plan: badPlan,
+      planRoot: digestDomain('query-plan', canonicalCbor(badPlan)),
+      hits: [],
+      resultRoot: digestDomain('query-result', canonicalCbor([])),
+    };
+    assert.throws(
+      () =>
+        appendKnowledgeQueryHistoryV5(
+          createKnowledgeQueryHistoryV5(),
+          forgedResult,
+          1
+        ),
+      /well-formed UTF-16/
+    );
+  }
+
+  // U+FFFD and valid surrogate pairs (😀 U+1F600) must execute and round-trip through history identically.
+  for (const [field, value] of [
+    ['meta.tag', '\uFFFD'],
+    ['meta.emoji', '\uD83D\uDE00'],
+  ]) {
+    const goodPlan = makeBaseV2Plan({
+      filters: [{ field, op: '=', value }],
+    });
+    const res1 = queryKnowledgeImageV5(image, goodPlan);
+    assert.equal(res1.hits.length, 1);
+    const history = appendKnowledgeQueryHistoryV5(
+      createKnowledgeQueryHistoryV5(),
+      res1,
+      1
+    );
+    const bytes = serializeKnowledgeQueryHistoryV1(history);
+    const decoded = deserializeKnowledgeQueryHistoryV1(bytes);
+    const res2 = queryKnowledgeImageV5(image, decoded.entries[0].plan);
+    assert.equal(res2.planRoot, res1.planRoot);
+    assert.equal(res2.resultRoot, res1.resultRoot);
+    assert.deepEqual(res2.hits, res1.hits);
+  }
+});
+
+test('v2 plans enforce one shared language across execution, verification, and history (op, join.kind, closed keys)', () => {
+  const image = makeV2Image();
+
+  const invalidPlans = [
+    [
+      'non-= filter op',
+      makeBaseV2Plan({
+        filters: [{ field: 'meta.tag', op: '!=', value: '\uFFFD' }],
+      }),
+    ],
+    [
+      'numeric join.kind',
+      makeBaseV2Plan({
+        joins: [{ kind: 123, leftField: 'id', rightField: 'id' }],
+      }),
+    ],
+    [
+      'null joins',
+      makeBaseV2Plan({
+        joins: null,
+      }),
+    ],
+    [
+      'unknown top-level extension key',
+      makeBaseV2Plan({
+        extension: 1,
+      }),
+    ],
+    [
+      'unknown filter key',
+      makeBaseV2Plan({
+        filters: [{ field: 'meta.tag', op: '=', value: '\uFFFD', extra: 1 }],
+      }),
+    ],
+  ];
+
+  for (const [label, badPlan] of invalidPlans) {
+    assert.throws(
+      () => queryKnowledgeImageV5(image, badPlan),
+      /Malformed V5 (version 2 query|query history)/,
+      `execute must reject ${label}`
+    );
+    const forgedResult = {
+      version: 1,
+      stateRoot: image.stateRoot,
+      plan: badPlan,
+      planRoot: digestDomain('query-plan', canonicalCbor(badPlan)),
+      hits: [],
+      resultRoot: digestDomain('query-result', canonicalCbor([])),
+    };
+    assert.throws(
+      () => verifyKnowledgeQueryResultV5(image, forgedResult),
+      /Malformed V5 (version 2 query|query history)/,
+      `verify must reject ${label}`
+    );
+    assert.throws(
+      () =>
+        appendKnowledgeQueryHistoryV5(
+          createKnowledgeQueryHistoryV5(),
+          forgedResult,
+          1
+        ),
+      /Malformed V5 (version 2 query|query history)/,
+      `history append must reject ${label}`
+    );
+  }
+});
+
+test('unicode-nfkc-v2 textQuery matching on Unicode 17.0 casefold pair U+1C89/U+1C8A is deterministic', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'test',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('\u1C89\n'),
+        meta: {},
+      },
+    ],
+  });
+  const res = queryKnowledgeImageV5(
+    image,
+    makeBaseV2Plan({
+      textQuery: {
+        mode: 'all',
+        rank: 'id',
+        matcher: 'unicode-nfkc-v2',
+        terms: [{ text: '\u1C8A', phrase: false }],
+      },
+    })
+  );
+  assert.equal(res.hits.length, 1);
+});
+
+test('assertWithinSerializationBudget rejects DAG expansion above configured work/byte limits before serialization', () => {
+  // Small payload just below and just above configurable limits.
+  const ok = assertWithinSerializationBudget(
+    { a: 'hello', b: [1, 2] },
+    { maxWork: 10, maxBytes: 256 }
+  );
+  assert.ok(ok.work <= 10);
+  assert.ok(ok.bytes <= 256);
+
+  assert.throws(
+    () =>
+      assertWithinSerializationBudget(
+        { a: 'hello', b: [1, 2] },
+        { maxWork: ok.work - 1, maxBytes: 256 }
+      ),
+    /serialization work budget exceeded/
+  );
+  assert.throws(
+    () =>
+      assertWithinSerializationBudget(
+        { a: 'hello', b: [1, 2] },
+        { maxWork: 100, maxBytes: ok.bytes - 1 }
+      ),
+    /serialization byte budget exceeded/
+  );
+
+  // 30-level binary DAG: 31 unique objects, 2^30 expanded leaves.
+  // Must be rejected in milliseconds without exponential traversal or OOM.
+  let dag = { v: 1 };
+  for (let i = 0; i < 30; i += 1) {
+    dag = { a: dag, b: dag };
+  }
+  const t0 = Date.now();
+  assert.throws(
+    () => assertWithinSerializationBudget(dag),
+    /serialization (work|byte) budget exceeded/
+  );
+  assert.throws(
+    () => canonicalCbor(dag),
+    /serialization (work|byte) budget exceeded/
+  );
+  assert.ok(Date.now() - t0 < 500, 'DAG budget rejection must be O(V+E) fast');
+});
+
+test('conformance/v5 query-v1 (unchanged) and query-v2-text-matcher reference fixtures match core execution', () => {
+  const imageBytes = Buffer.from(
+    readFileSync(
+      path.join(repoRoot, 'conformance/v5/knowledge-image-v5.fixture.base64'),
+      'utf8'
+    ).trim(),
+    'base64'
+  );
+  const image = mountKnowledgeImageV5(imageBytes);
+
+  const v1Fixture = JSON.parse(
+    readFileSync(
+      path.join(repoRoot, 'conformance/v5/query-v1.fixture.json'),
+      'utf8'
+    )
+  );
+  const v1Res = queryKnowledgeImageV5(image, v1Fixture.expression);
+  assert.equal(v1Res.plan.version, 1);
+  assert.equal(v1Res.stateRoot, v1Fixture.stateRoot);
+  assert.equal(v1Res.planRoot, v1Fixture.planRoot);
+  assert.equal(v1Res.resultRoot, v1Fixture.resultRoot);
+  assert.deepEqual(
+    v1Res.hits.map((h) => h.objectId),
+    v1Fixture.objectIds
+  );
+
+  const v2Fixture = JSON.parse(
+    readFileSync(
+      path.join(
+        repoRoot,
+        'conformance/v5/query-v2-text-matcher.fixture.json'
+      ),
+      'utf8'
+    )
+  );
+  const v2Res = queryKnowledgeImageV5(image, v2Fixture.plan);
+  assert.equal(v2Res.plan.version, 2);
+  assert.equal(v2Res.stateRoot, v2Fixture.stateRoot);
+  assert.equal(v2Res.planRoot, v2Fixture.planRoot);
+  assert.equal(v2Res.resultRoot, v2Fixture.resultRoot);
+  assert.deepEqual(
+    v2Res.hits.map((h) => h.objectId),
+    v2Fixture.objectIds
+  );
+});
+
+test('public TypeScript consumer compatibility: parseKnowledgeQueryV5 returns literal version 1 (no TS2322)', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-ts-compat-'));
+  try {
+    writeFileSync(
+      path.join(dir, 'consumer.ts'),
+      [
+        "import { parseKnowledgeQueryV5, queryKnowledgeImageV5, type KnowledgeQueryPlanV1, type KnowledgeQueryPlanV2 } from '@knolo/core';",
+        "const plan: KnowledgeQueryPlanV1 = parseKnowledgeQueryV5('FROM chunk');",
+        'const version: 1 = plan.version;',
+        'const v2Plan: KnowledgeQueryPlanV2 = {',
+        '  version: 2,',
+        "  source: 'knowledge-image-v5',",
+        "  kind: 'chunk',",
+        '  filters: [],',
+        '  search: null,',
+        '  limit: 10,',
+        "  textQuery: { mode: 'all', rank: 'relevance', matcher: 'unicode-nfkc-v2', terms: [{ text: 'café', phrase: false }] },",
+        '};',
+        'void version; void v2Plan; void queryKnowledgeImageV5;',
+        '',
+      ].join('\n')
+    );
+    writeFileSync(
+      path.join(dir, 'tsconfig.json'),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            strict: true,
+            noEmit: true,
+            target: 'ES2022',
+            module: 'NodeNext',
+            moduleResolution: 'NodeNext',
+            baseUrl: '.',
+            paths: {
+              '@knolo/core': [
+                path.join(repoRoot, 'packages/core/dist/index.d.ts'),
+              ],
+            },
+          },
+          include: ['consumer.ts'],
+        },
+        null,
+        2
+      )
+    );
+    const tscBin = path.join(repoRoot, 'node_modules/.bin/tsc');
+    execFileSync(tscBin, ['-p', path.join(dir, 'tsconfig.json')], {
+      stdio: 'pipe',
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

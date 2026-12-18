@@ -7,14 +7,15 @@ import {
   type Digest,
 } from './knowledge_image_v5.js';
 import {
+  assertCanonicalV2PlanV1,
   defineDataV1,
   planVersionForTextQueryV1,
   snapshotPlanV1,
   snapshotRecordOnceV1,
   textQueryViolationV1,
-  type KnowledgeQueryPlanV1,
-  type KnowledgeQueryResultV1,
-  type KnowledgeTextQueryV1,
+  type KnowledgeQueryPlanV5,
+  type KnowledgeQueryResultV5,
+  type KnowledgeTextQueryV5,
 } from './knowledge_query_v5.js';
 
 // References to built-ins taken when the module loads, as in
@@ -32,7 +33,7 @@ export type KnowledgeQueryHistoryEntryV1 = {
   sequence: number;
   at: number;
   stateRoot: Digest;
-  plan: KnowledgeQueryPlanV1;
+  plan: KnowledgeQueryPlanV5;
   planRoot: Digest;
   resultRoot: Digest;
   entryRoot: Digest;
@@ -50,7 +51,7 @@ export function createKnowledgeQueryHistoryV5(): KnowledgeQueryHistoryV1 {
 
 export function appendKnowledgeQueryHistoryV5(
   history: KnowledgeQueryHistoryV1,
-  result: KnowledgeQueryResultV1,
+  result: KnowledgeQueryResultV5,
   at: number
 ): KnowledgeQueryHistoryV1 {
   const verified = snapshotHistory(history);
@@ -62,7 +63,7 @@ export function appendKnowledgeQueryHistoryV5(
     result,
     'Malformed V5 query result for history.',
     { role: 'result', planMalformed: 'Malformed V5 query history plan.' }
-  ) as unknown as KnowledgeQueryResultV1 | undefined;
+  ) as unknown as KnowledgeQueryResultV5 | undefined;
   if (
     !snapshot ||
     snapshot.version !== 1 ||
@@ -312,7 +313,7 @@ function asEntry(value: CborValue): KnowledgeQueryHistoryEntryV1 {
     entryRoot: asDigest(entry.entryRoot),
   };
 }
-function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
+function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV5 {
   const plan = asRecord(value as CborValue);
   // Fields are read as own fields, as on main (#1230).
   const own = (key: string): CborValue | undefined =>
@@ -320,14 +321,35 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
   const filters = own('filters');
   if (!Array.isArray(filters))
     throw new Error('Malformed V5 query history plan filters.');
-  const result: KnowledgeQueryPlanV1 = {
-    version: asNumber(own('version')) as 1,
+  const rawVersion = asNumber(own('version'));
+  if (
+    rawVersion === 2 &&
+    hasKeyOutside(plan, [
+      'version',
+      'source',
+      'kind',
+      'filters',
+      'search',
+      'limit',
+      'orderBy',
+      'joins',
+      'textQuery',
+    ])
+  )
+    throw new Error('Malformed V5 version 2 query plan: unknown key.');
+  const result: Record<string, unknown> = {
+    version: rawVersion as 1 | 2,
     source: asString(own('source')) as 'knowledge-image-v5',
     kind: own('kind') === null ? null : asString(own('kind')),
     filters: filters.map((filter) => {
       const item = asRecord(filter);
       const ownItem = (key: string): CborValue | undefined =>
         hasOwnPropertyV1(item, key) ? item[key] : undefined;
+      if (
+        rawVersion === 2 &&
+        hasKeyOutside(item, ['field', 'op', 'value'])
+      )
+        throw new Error('Malformed V5 version 2 query filter.');
       if (ownItem('op') !== '=')
         throw new Error('Malformed V5 query history filter.');
       return {
@@ -340,12 +362,21 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
     limit: asNumber(own('limit')),
   };
   // orderBy: null is not a record, as on main (#1230).
-  if (own('orderBy') !== undefined)
-    result.orderBy = asOrder(own('orderBy') as CborValue);
+  if (own('orderBy') !== undefined) {
+    const rawOrder = asRecord(own('orderBy') as CborValue);
+    if (rawVersion === 2 && hasKeyOutside(rawOrder, ['field', 'direction']))
+      throw new Error('Malformed V5 version 2 query plan ordering.');
+    result.orderBy = asOrder(rawOrder);
+  }
   const joins = own('joins');
   if (joins !== undefined) {
     result.joins = asJoinList(joins).map((join) => {
       const item = asRecord(join);
+      if (
+        rawVersion === 2 &&
+        hasKeyOutside(item, ['kind', 'leftField', 'rightField'])
+      )
+        throw new Error('Malformed V5 version 2 query plan join.');
       const ownItem = (key: string): CborValue | undefined =>
         hasOwnPropertyV1(item, key) ? item[key] : undefined;
       return {
@@ -357,8 +388,9 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
   }
   if (own('textQuery') !== undefined)
     result.textQuery = asTextQuery(own('textQuery'));
-  validatePlan(result);
-  return result;
+  const typed = result as unknown as KnowledgeQueryPlanV5;
+  validatePlan(typed);
+  return typed;
 }
 function asJoinList(value: CborValue): CborValue[] {
   if (!Array.isArray(value))
@@ -377,7 +409,7 @@ function asOrder(value: CborValue): {
     direction: asString(own('direction')) as 'asc' | 'desc',
   };
 }
-function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
+function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV5 {
   const textQuery = asRecord(value as CborValue);
   const own = (key: string): CborValue | undefined =>
     hasOwnPropertyV1(textQuery, key) ? textQuery[key] : undefined;
@@ -400,7 +432,7 @@ function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
   if (hasMatcher && matcher !== 'legacy-v1' && matcher !== 'unicode-nfkc-v2')
     throw new Error('Malformed V5 query history text query matcher.');
   // An indexed loop over the decoded array.
-  const termList: KnowledgeTextQueryV1['terms'] = [];
+  const termList: KnowledgeTextQueryV5['terms'] = [];
   for (let index = 0; index < terms.length; index++) {
     const item = asRecord(terms[index]);
     if (hasMatcher && hasKeyOutside(item, ['phrase', 'text']))
@@ -422,9 +454,9 @@ function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 {
       ? { matcher: matcher as 'legacy-v1' | 'unicode-nfkc-v2' }
       : {}),
     terms: termList,
-  };
+  } as KnowledgeTextQueryV5;
 }
-function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
+function validatePlan(input: KnowledgeQueryPlanV5): KnowledgeQueryPlanV5 {
   const plan = snapshotPlanV1(input, 'Malformed V5 query history plan.');
   const version = plan.version;
   const textQuery = plan.textQuery;
@@ -489,6 +521,7 @@ function validatePlan(input: KnowledgeQueryPlanV1): KnowledgeQueryPlanV1 {
   }
   if (version !== planVersionForTextQueryV1(textQuery))
     throw new Error('Malformed V5 query history plan.');
+  assertCanonicalV2PlanV1(plan);
   return plan;
 }
 // The rules queryKnowledgeImageV5 applies to a textQuery, for plans that never

@@ -31,7 +31,7 @@ import type {
 } from './knowledge_sync_exchange_v5.js';
 import type { KnowledgeAuthorizationResultV1 } from './knowledge_policy_v5.js';
 import type { KnowledgeImageV5, KnowledgePolicyV1 } from './knowledge_image_v5.js';
-import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
+import type { KnowledgeQueryResultV5 } from './knowledge_query_v5.js';
 import type { Digest } from './knowledge_image_v5.js';
 import {
   runAuthorityPayloadV1,
@@ -351,7 +351,7 @@ function makeRotationResolver(
 
 export async function verifyKnowledgeAuthorityEnvelopeWithEd25519(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
-  queryResult: KnowledgeQueryResultV1,
+  queryResult: KnowledgeQueryResultV5,
   policy: KnowledgePolicyV1,
   authorization: KnowledgeAuthorizationResultV1,
   envelope: KnowledgeAuthorityEnvelopeV1,
