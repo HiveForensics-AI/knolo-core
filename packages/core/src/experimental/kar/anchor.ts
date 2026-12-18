@@ -13,22 +13,27 @@ function hasOwn(record: object, key: PropertyKey): boolean {
 }
 
 function assertNodeIds(nodeIds: unknown): { has(id: string): boolean } {
-  if (
-    !nodeIds ||
-    typeof nodeIds !== 'object' ||
-    typeof (nodeIds as { has?: unknown }).has !== 'function'
-  ) {
+  if (!nodeIds || typeof nodeIds !== 'object') {
     throw new KarError('KAR_PLAN_INVALID', 'KAR nodeIds must expose a has() lookup.');
   }
-  return nodeIds as { has(id: string): boolean };
+  const hasFn = (nodeIds as { has?: unknown }).has;
+  if (typeof hasFn !== 'function') {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR nodeIds must expose a has() lookup.');
+  }
+  return {
+    has(id: string): boolean {
+      return Boolean(hasFn.call(nodeIds, id));
+    },
+  };
 }
 
 function validateWitnessRecords(rawWitness: unknown): WitnessRecord[] {
   if (!Array.isArray(rawWitness)) {
     throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness must be an array.');
   }
+  const length = rawWitness.length;
   const witness: WitnessRecord[] = [];
-  for (let i = 0; i < rawWitness.length; i += 1) {
+  for (let i = 0; i < length; i += 1) {
     if (!hasOwn(rawWitness, i)) {
       throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness must not contain sparse holes.');
     }
@@ -42,13 +47,17 @@ function validateWitnessRecords(rawWitness: unknown): WitnessRecord[] {
       throw new KarError('KAR_PLAN_INVALID', 'KAR witness record nodeId must be a string.');
     }
     const copy: WitnessRecord = { nodeId };
-    if (hasOwn(rec, 'queryTerm') && rec.queryTerm !== undefined) {
-      if (typeof rec.queryTerm !== 'string') {
+    const queryTerm = hasOwn(rec, 'queryTerm') ? rec.queryTerm : undefined;
+    if (queryTerm !== undefined) {
+      if (typeof queryTerm !== 'string') {
         throw new KarError('KAR_PLAN_INVALID', 'KAR witness record queryTerm must be a string.');
       }
-      copy.queryTerm = rec.queryTerm;
+      copy.queryTerm = queryTerm;
     }
     witness.push(copy);
+  }
+  if (rawWitness.length !== length) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness mutated during validation.');
   }
   return witness;
 }
@@ -72,12 +81,29 @@ export function anchorRoot(commitment: AnchorCommitment): string {
   if (!Array.isArray(rawNodes)) {
     throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes must be an array.');
   }
+  const nodeLength = rawNodes.length;
   const nodes: string[] = [];
-  for (let i = 0; i < rawNodes.length; i += 1) {
-    if (!hasOwn(rawNodes, i) || typeof rawNodes[i] !== 'string') {
+  for (let i = 0; i < nodeLength; i += 1) {
+    if (!hasOwn(rawNodes, i)) {
       throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes must be a dense string array.');
     }
-    nodes.push(rawNodes[i]);
+    const node: unknown = rawNodes[i];
+    if (typeof node !== 'string') {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes must be a dense string array.');
+    }
+    nodes.push(node);
+  }
+  if (rawNodes.length !== nodeLength) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes mutated during validation.');
+  }
+  if (mode === null && (procedure !== null || witness !== null || nodes.length !== 0)) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR null anchor commitment must have null procedure, null witness, and empty nodes.');
+  }
+  if (mode === 'recompute' && (typeof procedure !== 'string' || witness !== null)) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR recompute anchor commitment must have string procedure and null witness.');
+  }
+  if (mode === 'supplied' && (procedure !== null || witness === null)) {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor commitment must have null procedure and witness array.');
   }
   return digest({ mode, procedure, witness, nodes });
 }
@@ -98,6 +124,9 @@ export function resolveAnchor(query: string, nodeIds: { has(id: string): boolean
   commitment: AnchorCommitment;
   rejected: boolean;
 } {
+  if (typeof query !== 'string') {
+    throw new KarError('KAR_PLAN_INVALID', 'KAR query must be a string.');
+  }
   const lookup = assertNodeIds(nodeIds);
   if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) {
     throw new KarError('KAR_PLAN_INVALID', 'KAR anchor must be an object.');
