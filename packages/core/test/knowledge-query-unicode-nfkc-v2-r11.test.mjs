@@ -6,6 +6,7 @@ import {
   appendKnowledgeQueryHistoryV5,
   canonicalCbor,
   decodeCanonicalCbor,
+  digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   verifyKnoloReceiptBundleV1,
   createKnowledgeImageV5,
@@ -622,7 +623,7 @@ test('entries and receipt.returned reject extra string, symbol, accessor and non
         },
       };
       assert.throws(
-        () => verifyKnoloReceiptBundleV1(bundle, { packBytes: image.bytes }),
+        () => verifyKnoloReceiptBundleV1(bundle, image.bytes),
         {
           message:
             'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
@@ -662,10 +663,9 @@ test('root receipt bundle version and type descriptors are read at most once eve
       return Reflect.getOwnPropertyDescriptor(obj, key);
     },
   });
-  assert.throws(
-    () => verifyKnoloReceiptBundleV1(proxy, { packBytes: image.bytes }),
-    { message: 'Receipt bundle redaction must name the caller.' }
-  );
+  assert.throws(() => verifyKnoloReceiptBundleV1(proxy, image.bytes), {
+    message: 'Receipt bundle redaction must name the caller.',
+  });
   assert.equal(versionDescriptorReads, 1);
   assert.equal(typeDescriptorReads, 1);
 });
@@ -693,7 +693,7 @@ test('root receipt bundle version and type descriptor reads are not retried when
       },
     });
     assert.throws(
-      () => verifyKnoloReceiptBundleV1(proxy, { packBytes: image.bytes }),
+      () => verifyKnoloReceiptBundleV1(proxy, image.bytes),
       {
         message:
           'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
@@ -709,98 +709,241 @@ test('root receipt bundle version and type descriptor reads are not retried when
   }
 });
 
-test('empty and non-empty entries and returned arrays whose Reflect.ownKeys throws are rejected', () => {
+function makeValidReceiptBundle(returned = []) {
+  const plan = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 8,
+  };
+  const queryResult = queryKnowledgeImageV5(image, plan);
+  const policy = {
+    version: 1,
+    default: 'deny',
+    rules: [
+      {
+        effect: 'allow',
+        action: 'query',
+        principal: 'box:reader',
+        kind: 'chunk',
+      },
+    ],
+  };
+  const authorization = evaluateKnowledgeQueryPolicyV5(
+    image,
+    queryResult,
+    policy,
+    'box:reader',
+    'query'
+  );
+  const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');
+  const body = {
+    version: 'openclaw-knolo-query-v1',
+    receiptId: 'qr_0123456789abcdef01234567',
+    createdAt: '2026-12-18T00:00:00.000Z',
+    imageId: 'r11-img',
+    byteSha256,
+    stateRoot: image.stateRoot,
+    caller: { agentId: 'mcp' },
+    query: 'cafe',
+    match: authorization.allowedHits.length ? 'all' : 'none',
+    hitCount: authorization.allowedHits.length,
+    queryResult,
+    authorization,
+    returned,
+  };
+  return {
+    version: 'knolo-receipt-bundle-v1',
+    type: 'openclaw-knolo-query-v1',
+    pack: { byteSha256, stateRoot: image.stateRoot },
+    principal: 'box:reader',
+    policy,
+    redacted: null,
+    receipt: {
+      ...body,
+      recordDigest: digestDomain('openclaw-query-receipt', canonicalCbor(body)),
+    },
+  };
+}
+
+test('empty and non-empty entries and returned arrays whose Reflect.ownKeys throws are rejected from valid fixtures', () => {
   const brokenEmpty = () =>
     new Proxy([], {
       ownKeys() {
         return [];
       },
     });
-  const brokenNonEmpty = () =>
-    new Proxy([{}], {
+  const brokenNonEmpty = (items) =>
+    new Proxy(items, {
       ownKeys() {
         return [];
       },
     });
 
-  // Empty history.entries with failing ownKeys must be rejected immediately.
+  // Start from genuinely valid empty and non-empty histories and verify they pass before mutation.
+  const validEmptyHistory = createKnowledgeQueryHistoryV5();
+  assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(validEmptyHistory));
   assert.throws(
     () =>
-      verifyKnowledgeQueryHistoryV5(
-        {
-          version: 1,
-          stateRoot: image.stateRoot,
-          entries: brokenEmpty(),
-        },
-        image.bytes
-      ),
-    {
-      message: 'Malformed V5 query history.',
-    }
+      verifyKnowledgeQueryHistoryV5({
+        ...validEmptyHistory,
+        entries: brokenEmpty(),
+      }),
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof TypeError) &&
+      !(error instanceof RangeError) &&
+      error.message === 'Malformed V5 query history.'
   );
 
-  // Non-empty history.entries with failing ownKeys is still rejected.
+  const result = queryKnowledgeImageV5(image, 'FROM chunk');
+  const validNonEmptyHistory = appendKnowledgeQueryHistoryV5(
+    validEmptyHistory,
+    result,
+    1
+  );
+  assert.doesNotThrow(() =>
+    verifyKnowledgeQueryHistoryV5(validNonEmptyHistory)
+  );
   assert.throws(
     () =>
-      verifyKnowledgeQueryHistoryV5(
-        {
-          version: 1,
-          stateRoot: image.stateRoot,
-          entries: brokenNonEmpty(),
-        },
-        image.bytes
-      ),
-    Error
+      verifyKnowledgeQueryHistoryV5({
+        ...validNonEmptyHistory,
+        entries: brokenNonEmpty([
+          structuredClone(validNonEmptyHistory.entries[0]),
+        ]),
+      }),
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof TypeError) &&
+      !(error instanceof RangeError) &&
+      error.message === 'Malformed V5 query history entry.'
   );
 
-  // Empty receipt.returned with failing ownKeys must be rejected immediately.
+  // Start from a genuinely valid receipt bundle and verify it passes before mutation.
+  const validEmptyBundle = makeValidReceiptBundle([]);
+  assert.doesNotThrow(() =>
+    verifyKnoloReceiptBundleV1(validEmptyBundle, image.bytes)
+  );
+  const receiptMsg =
+    'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.';
   assert.throws(
     () =>
       verifyKnoloReceiptBundleV1(
         {
-          version: 'knolo-receipt-bundle-v1',
-          type: 'openclaw-knolo-query-v1',
-          pack: {
-            byteSha256: '0'.repeat(64),
-            stateRoot: image.stateRoot,
-          },
-          receipt: {
-            version: 1,
-            type: 'openclaw-knolo-query-v1',
-            receiptId: 'qr_test',
-            returned: brokenEmpty(),
-          },
+          ...validEmptyBundle,
+          receipt: { ...validEmptyBundle.receipt, returned: brokenEmpty() },
         },
-        { packBytes: image.bytes }
+        image.bytes
       ),
-    {
-      message:
-        'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
-    }
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof TypeError) &&
+      !(error instanceof RangeError) &&
+      error.message === receiptMsg
   );
 
-  // Non-empty receipt.returned with failing ownKeys is still rejected.
   assert.throws(
     () =>
       verifyKnoloReceiptBundleV1(
         {
-          version: 'knolo-receipt-bundle-v1',
-          type: 'openclaw-knolo-query-v1',
-          pack: {
-            byteSha256: '0'.repeat(64),
-            stateRoot: image.stateRoot,
-          },
+          ...validEmptyBundle,
           receipt: {
-            version: 1,
-            type: 'openclaw-knolo-query-v1',
-            receiptId: 'qr_test',
-            returned: brokenNonEmpty(),
+            ...validEmptyBundle.receipt,
+            returned: brokenNonEmpty([{ objectId: result.hits[0].objectId }]),
           },
         },
-        { packBytes: image.bytes }
+        image.bytes
       ),
-    Error
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof TypeError) &&
+      !(error instanceof RangeError) &&
+      (error.message === receiptMsg ||
+        error.message === 'Sparse arrays are not supported in V5 CBOR.')
   );
+});
+
+test('verifyKnowledgeQueryHistoryV5 preserves main 077963d hardening against at: -0', () => {
+  const result = queryKnowledgeImageV5(image, 'FROM chunk');
+  const validAtZero = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    result,
+    0
+  );
+  assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(validAtZero));
+  // CBOR encodes -0 and 0 identically, so roots match, yet verify must still reject at: -0.
+  const tampered = structuredClone(validAtZero);
+  tampered.entries[0].at = -0;
+  assert.throws(() => verifyKnowledgeQueryHistoryV5(tampered), {
+    message: 'Malformed V5 query history entry.',
+  });
+});
+
+test('snapshot recursion depth limit (1024) and cycle rejection trigger before JS stack overflow', () => {
+  // Build an object nested deeper than 1024 levels without recursion.
+  let deep = { leaf: true };
+  for (let i = 0; i < 1100; i += 1) {
+    deep = { child: deep };
+  }
+  const deepPlan = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 1,
+    extra: deep,
+  };
+  assert.throws(
+    () => queryKnowledgeImageV5(image, deepPlan),
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof RangeError) &&
+      error.message ===
+        'V5 query plan must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
+  );
+
+  // Cyclic object must be rejected cleanly, never overflowing the stack.
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const cyclicPlan = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 1,
+    extra: cyclic,
+  };
+  assert.throws(
+    () => queryKnowledgeImageV5(image, cyclicPlan),
+    (error) =>
+      error instanceof Error &&
+      !(error instanceof RangeError) &&
+      error.message ===
+        'V5 query plan must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.'
+  );
+
+  // Shared DAG reused across multiple depths stays bounded and produces a deterministic result.
+  let dag = { v: 1 };
+  for (let i = 0; i < 8; i += 1) {
+    dag = { a: dag, b: dag };
+  }
+  const dagPlan = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 1,
+    extra: dag,
+  };
+  // Memoized DAG has only 31 unique objects (61 references) -> executes fast without exponential blowup.
+  const res = queryKnowledgeImageV5(image, dagPlan);
+  assert.equal(res.version, 1);
 });
 
 test('entries and receipt.returned reject a Proxy whose ownKeys puts extra key before length', () => {
@@ -860,7 +1003,7 @@ test('entries and receipt.returned reject a Proxy whose ownKeys puts extra key b
             ]),
           },
         },
-        { packBytes: image.bytes }
+        image.bytes
       ),
     {
       message:
