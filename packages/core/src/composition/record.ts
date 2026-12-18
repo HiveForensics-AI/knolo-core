@@ -17,20 +17,112 @@ import {
   ROLE_FOR_KIND,
 } from './constants.js';
 import {
-  asBytes,
   compareUtf16,
-  copyBuffer,
   exactKeys,
   fileSha256,
   isDigest,
-  isRecord,
   requireDigest,
   requireToken,
   rooted,
   validRelativePath,
 } from './codec.js';
-import { CompositionError } from './errors.js';
+import { CompositionError, type CompositionCode } from './errors.js';
 import { parseExcerpt, verifyBoundedExcerpt } from './excerpt.js';
+
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag,
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength',
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField(value: object, key: string | number): unknown {
+  return own(value, key) ? (value as Record<string | number, unknown>)[key] : undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH) return false;
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (!value || typeof value !== 'object' || !SHARED_ARRAY_BUFFER_BYTE_LENGTH) return false;
+  try {
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) return true;
+  try {
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function snapshotBytes(value: unknown, path: string): Uint8Array {
+  if (!ArrayBuffer.isView(value) || TYPED_ARRAY_TO_STRING_TAG?.call(value) !== 'Uint8Array') {
+    throw new CompositionError('COMPOSITION_INVALID', `${path} must be bytes.`, path);
+  }
+  const view = value as Uint8Array;
+  const buffer = view.buffer;
+  if (isArrayBuffer(buffer)) {
+    if (isDetachedArrayBuffer(buffer)) {
+      throw new CompositionError('COMPOSITION_INVALID', `${path} buffer must not be detached.`, path);
+    }
+  } else if (!isSharedArrayBuffer(buffer)) {
+    throw new CompositionError('COMPOSITION_INVALID', `${path} must be bytes.`, path);
+  }
+  const copy = new Uint8Array(view.byteLength);
+  copy.set(new Uint8Array(buffer, view.byteOffset, view.byteLength));
+  return copy;
+}
+
+function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
+function requireDenseArray(value: unknown, path: string, code: CompositionCode = 'COMPOSITION_INVALID'): unknown[] {
+  if (!Array.isArray(value)) {
+    throw new CompositionError(code, `${path} must be an array.`, path);
+  }
+  const items: unknown[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (!own(value, i)) {
+      throw new CompositionError(code, `${path} must not be sparse.`, path);
+    }
+    items.push(value[i]);
+  }
+  return items;
+}
 
 export type MemberKind = (typeof MEMBER_KINDS)[number];
 export type Availability = 'material' | 'digest';
@@ -208,31 +300,77 @@ export type CompositionVerification =
   | { ok: false; code: CompositionError['code']; path?: string };
 
 export function compositionFileSetRoot(files: { path: string; sha256: Digest }[]): Digest {
-  const rows = files.map((file) => ({ path: file.path, sha256: file.sha256 }));
+  const items = requireDenseArray(files, 'files');
+  const rows = items.map((file, index) => {
+    if (!isPlainObject(file)) {
+      throw new CompositionError('COMPOSITION_INVALID', `files[${index}] must be an object.`, 'files');
+    }
+    const filePath = ownField(file, 'path');
+    if (!validRelativePath(filePath)) {
+      throw new CompositionError('COMPOSITION_INVALID', `files[${index}].path is invalid.`, 'files');
+    }
+    return { path: filePath, sha256: requireDigest(ownField(file, 'sha256'), `files[${index}].sha256`) };
+  });
   rows.sort((left, right) => compareUtf16(left.path, right.path));
   return rooted(FILE_SET_DOMAIN, rows as unknown as CborValue);
 }
 
 export function createCompositionRecord(input: CompositionCreateInput): { record: CompositionRecord; compositionRoot: Digest } {
-  const availability = input.availability ?? 'material';
-  if (!AVAILABILITIES.includes(availability)) {
+  if (!isPlainObject(input)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composition input must be an object.');
+  }
+  const rawAvailability = ownField(input, 'availability');
+  const availability = (rawAvailability === undefined ? 'material' : rawAvailability) as Availability;
+  if (typeof availability !== 'string' || !AVAILABILITIES.includes(availability)) {
     throw new CompositionError('COMPOSITION_INVALID', 'availability must be material or digest.', 'availability');
   }
-  if (!Array.isArray(input.members) || input.members.length === 0) {
+  const rawMembers = requireDenseArray(ownField(input, 'members'), 'members');
+  if (rawMembers.length === 0) {
     throw new CompositionError('COMPOSITION_INVALID', 'A composition needs at least one member.', 'members');
   }
-  if (input.members.length > COMPOSITION_MAX_MEMBERS) {
+  if (rawMembers.length > COMPOSITION_MAX_MEMBERS) {
     throw new CompositionError('COMPOSITION_INVALID', `A composition accepts at most ${COMPOSITION_MAX_MEMBERS} members.`, 'members');
   }
-  const host = normalizeHost(input.host, availability);
-  const members = input.members
-    .map((member) => normalizeMember(member, availability, host, input))
+  const rawHost = ownField(input, 'host');
+  const rawPolicy = ownField(input, 'policy');
+  const rawDomainPackRoot = ownField(input, 'domainPackRoot');
+  const rawKarBinder = ownField(input, 'karBinder');
+  if (rawDomainPackRoot !== undefined && typeof rawDomainPackRoot !== 'function') {
+    throw new CompositionError('COMPOSITION_INVALID', 'domainPackRoot must be a function.', 'domainPackRoot');
+  }
+  if (rawKarBinder !== undefined && typeof rawKarBinder !== 'function') {
+    throw new CompositionError('COMPOSITION_INVALID', 'karBinder must be a function.', 'karBinder');
+  }
+  const { host, hostBytes } = normalizeHost(rawHost, availability);
+  const memberSnapshots: Record<string, unknown>[] = rawMembers.map((entry, index) => {
+    if (!isPlainObject(entry)) {
+      throw new CompositionError('COMPOSITION_INVALID', `members[${index}] must be an object.`, 'members');
+    }
+    const copy: Record<string, unknown> = {};
+    for (const key of Object.keys(entry)) {
+      copy[key] = entry[key];
+    }
+    return copy;
+  });
+  const context: CreateContext = {
+    members: memberSnapshots,
+    domainPackRoot: rawDomainPackRoot as CompositionCreateInput['domainPackRoot'],
+    karBinder: rawKarBinder as CompositionCreateInput['karBinder'],
+  };
+  const members = memberSnapshots
+    .map((member) => normalizeMember(member, availability, host, context, hostBytes))
     .sort((left, right) => compareUtf16(left.alias, right.alias));
   rejectDuplicates(host, members);
-  const policy = normalizePolicy(input.policy, members);
+  const policy = normalizePolicy(rawPolicy, members);
   const record = finish({ host, availability, policy, members });
   return { record, compositionRoot: record.compositionRoot };
 }
+
+type CreateContext = {
+  members: Record<string, unknown>[];
+  domainPackRoot?: CompositionCreateInput['domainPackRoot'];
+  karBinder?: CompositionCreateInput['karBinder'];
+};
 
 export function verifyCompositionRecord(record: unknown, options: CompositionVerifyOptions = {}): CompositionVerification {
   try {
@@ -241,7 +379,14 @@ export function verifyCompositionRecord(record: unknown, options: CompositionVer
     if (recomputed !== parsed.compositionRoot) {
       return { ok: false, code: 'COMPOSITION_ROOT_MISMATCH', path: 'compositionRoot' };
     }
-    const statuses = walk(parsed, [], new Set(), options, options.requireMaterial === true || parsed.availability === 'material');
+    const normalizedOptions = normalizeVerifyOptions(options);
+    const statuses = walk(
+      parsed,
+      [],
+      new Set(),
+      normalizedOptions,
+      normalizedOptions.requireMaterial === true || parsed.availability === 'material',
+    );
     return { ok: true, compositionRoot: parsed.compositionRoot, availability: parsed.availability, members: statuses };
   } catch (error) {
     if (error instanceof CompositionError) {
@@ -249,6 +394,42 @@ export function verifyCompositionRecord(record: unknown, options: CompositionVer
     }
     return { ok: false, code: 'COMPOSITION_INVALID' };
   }
+}
+
+function normalizeVerifyOptions(options: unknown): CompositionVerifyOptions {
+  if (options === undefined) return {};
+  if (!isPlainObject(options)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Verification options must be an object.');
+  }
+  const rawRequireMaterial = ownField(options, 'requireMaterial');
+  if (rawRequireMaterial !== undefined && typeof rawRequireMaterial !== 'boolean') {
+    throw new CompositionError('COMPOSITION_INVALID', 'requireMaterial must be a boolean.');
+  }
+  const rawHostBytes = ownField(options, 'hostBytes');
+  const rawMembers = ownField(options, 'members');
+  if (rawMembers !== undefined && !isPlainObject(rawMembers)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'options.members must be an object.', 'members');
+  }
+  const rawNested = ownField(options, 'nested');
+  if (rawNested !== undefined && !isPlainObject(rawNested)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'options.nested must be an object.', 'nested');
+  }
+  const rawDomainPackRoot = ownField(options, 'domainPackRoot');
+  if (rawDomainPackRoot !== undefined && typeof rawDomainPackRoot !== 'function') {
+    throw new CompositionError('COMPOSITION_INVALID', 'options.domainPackRoot must be a function.');
+  }
+  const rawKarBinder = ownField(options, 'karBinder');
+  if (rawKarBinder !== undefined && typeof rawKarBinder !== 'function') {
+    throw new CompositionError('COMPOSITION_INVALID', 'options.karBinder must be a function.');
+  }
+  return {
+    ...(rawHostBytes !== undefined ? { hostBytes: snapshotBytes(rawHostBytes, 'host') } : {}),
+    ...(rawMembers !== undefined ? { members: rawMembers as Record<string, MemberMaterial> } : {}),
+    ...(rawRequireMaterial !== undefined ? { requireMaterial: rawRequireMaterial } : {}),
+    ...(rawDomainPackRoot !== undefined ? { domainPackRoot: rawDomainPackRoot as CompositionVerifyOptions['domainPackRoot'] } : {}),
+    ...(rawKarBinder !== undefined ? { karBinder: rawKarBinder as CompositionVerifyOptions['karBinder'] } : {}),
+    ...(rawNested !== undefined ? { nested: rawNested as CompositionVerifyOptions['nested'] } : {}),
+  };
 }
 
 export function assertCompositionRoot(value: unknown): CompositionRecord {
@@ -260,24 +441,27 @@ export function assertCompositionRoot(value: unknown): CompositionRecord {
 }
 
 export function parseCompositionRecord(value: unknown): CompositionRecord {
-  if (!isRecord(value)) throw new CompositionError('COMPOSITION_INVALID', 'Composition record must be an object.');
+  if (!isPlainObject(value)) throw new CompositionError('COMPOSITION_INVALID', 'Composition record must be an object.');
   exactKeys(value, ['format', 'version', 'compositionRoot', 'host', 'availability', 'policy', 'members'], 'record');
-  if (value.format !== COMPOSITION_FORMAT || value.version !== 1) {
+  const format = ownField(value, 'format');
+  const version = ownField(value, 'version');
+  if (format !== COMPOSITION_FORMAT || version !== 1) {
     throw new CompositionError('COMPOSITION_UNSUPPORTED', 'Unsupported composition record format.', 'format');
   }
-  if (!AVAILABILITIES.includes(value.availability as Availability)) {
+  const availability = ownField(value, 'availability');
+  if (typeof availability !== 'string' || !AVAILABILITIES.includes(availability as Availability)) {
     throw new CompositionError('COMPOSITION_INVALID', 'availability must be material or digest.', 'availability');
   }
-  const host = parseHost(value.host);
-  const members = parseMembers(value.members);
-  const policy = parsePolicy(value.policy, members);
+  const host = parseHost(ownField(value, 'host'));
+  const members = parseMembers(ownField(value, 'members'));
+  const policy = parsePolicy(ownField(value, 'policy'), members);
   rejectDuplicates(host, members);
   const record: CompositionRecord = {
     format: COMPOSITION_FORMAT,
     version: 1,
-    compositionRoot: requireDigest(value.compositionRoot, 'compositionRoot'),
+    compositionRoot: requireDigest(ownField(value, 'compositionRoot'), 'compositionRoot'),
     host,
-    availability: value.availability as Availability,
+    availability: availability as Availability,
     policy,
     members,
   };
@@ -354,60 +538,89 @@ function memberBody(member: CompositionMember): CborValue {
   return { ...common, compositionRoot: member.compositionRoot } as unknown as CborValue;
 }
 
-function normalizeHost(input: CompositionHostInput | undefined, availability: Availability): CompositionHost {
-  if (!input || input.kind === 'none') return { kind: 'none' };
-  if (input.bytes) {
-    const image = mountImage(input.bytes, 'host');
+function normalizeHost(
+  input: unknown,
+  availability: Availability,
+): { host: CompositionHost; hostBytes?: Uint8Array } {
+  if (input === undefined) return { host: { kind: 'none' } };
+  if (!isPlainObject(input)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Host must be an object.', 'host');
+  }
+  const kind = ownField(input, 'kind');
+  if (kind === 'none') {
+    exactKeys(input, ['kind'], 'host');
+    return { host: { kind: 'none' } };
+  }
+  if (kind !== undefined && kind !== 'v5-image') {
+    throw new CompositionError('COMPOSITION_INVALID', 'Host kind must be none or v5-image.', 'host.kind');
+  }
+  const rawBytes = ownField(input, 'bytes');
+  const rawKnowledgeRoot = ownField(input, 'knowledgeRoot');
+  const rawStateRoot = ownField(input, 'stateRoot');
+  const rawObjectRoot = ownField(input, 'objectRoot');
+  const rawCommitDigest = ownField(input, 'commitDigest');
+  if (rawBytes !== undefined) {
+    const bytes = snapshotBytes(rawBytes, 'host');
+    const image = mountImage(bytes, 'host');
     const host: CompositionHost = {
       kind: 'v5-image',
       stateRoot: image.stateRoot,
       objectRoot: image.commit.objectRoot,
       commitDigest: image.commitDigest,
     };
-    if (input.knowledgeRoot) host.knowledgeRoot = requireDigest(input.knowledgeRoot, 'host.knowledgeRoot');
-    agree(host.stateRoot, input.stateRoot, 'host.stateRoot');
-    agree(host.objectRoot, input.objectRoot, 'host.objectRoot');
-    agree(host.commitDigest, input.commitDigest, 'host.commitDigest');
-    return host;
+    if (rawKnowledgeRoot !== undefined) host.knowledgeRoot = requireDigest(rawKnowledgeRoot, 'host.knowledgeRoot');
+    agree(host.stateRoot, rawStateRoot, 'host.stateRoot');
+    agree(host.objectRoot, rawObjectRoot, 'host.objectRoot');
+    agree(host.commitDigest, rawCommitDigest, 'host.commitDigest');
+    return { host, hostBytes: bytes };
   }
   if (availability === 'material') throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'Material composition is missing the host image.', 'host');
   const host: CompositionHost = {
     kind: 'v5-image',
-    stateRoot: requireDigest(input.stateRoot, 'host.stateRoot'),
-    objectRoot: requireDigest(input.objectRoot, 'host.objectRoot'),
-    commitDigest: requireDigest(input.commitDigest, 'host.commitDigest'),
+    stateRoot: requireDigest(rawStateRoot, 'host.stateRoot'),
+    objectRoot: requireDigest(rawObjectRoot, 'host.objectRoot'),
+    commitDigest: requireDigest(rawCommitDigest, 'host.commitDigest'),
   };
-  if (input.knowledgeRoot) host.knowledgeRoot = requireDigest(input.knowledgeRoot, 'host.knowledgeRoot');
-  return host;
+  if (rawKnowledgeRoot !== undefined) host.knowledgeRoot = requireDigest(rawKnowledgeRoot, 'host.knowledgeRoot');
+  return { host };
 }
 
 function normalizeMember(
-  input: CompositionMemberInput,
+  input: Record<string, unknown>,
   availability: Availability,
   host: CompositionHost,
-  context: CompositionCreateInput,
+  context: CreateContext,
+  hostBytes: Uint8Array | undefined,
 ): CompositionMember {
-  if (!isRecord(input)) throw new CompositionError('COMPOSITION_INVALID', 'Member must be an object.', 'members');
-  const alias = requireToken(input.alias, 'members.alias', 'host');
-  if (!MEMBER_KINDS.includes(input.kind)) {
-    throw new CompositionError('COMPOSITION_INVALID', `Unknown member kind ${String(input.kind)}.`, alias);
+  const alias = requireToken(ownField(input, 'alias'), 'members.alias', 'host');
+  const kind = ownField(input, 'kind');
+  if (typeof kind !== 'string' || !MEMBER_KINDS.includes(kind as MemberKind)) {
+    throw new CompositionError('COMPOSITION_INVALID', `Unknown member kind ${String(kind)}.`, alias);
   }
-  const role = (input.role ?? ROLE_FOR_KIND[input.kind]) as CompositionRole;
-  if (role !== ROLE_FOR_KIND[input.kind]) {
-    throw new CompositionError('COMPOSITION_INVALID', `Member ${alias} must use role ${ROLE_FOR_KIND[input.kind]}.`, alias);
+  const typedKind = kind as MemberKind;
+  const rawRole = ownField(input, 'role');
+  const role = (rawRole === undefined ? ROLE_FOR_KIND[typedKind] : rawRole) as CompositionRole;
+  if (role !== ROLE_FOR_KIND[typedKind]) {
+    throw new CompositionError('COMPOSITION_INVALID', `Member ${alias} must use role ${ROLE_FOR_KIND[typedKind]}.`, alias);
   }
   const material = availability === 'material';
-  if (input.kind === 'v5-image') return normalizeV5(alias, input, material);
-  if (input.kind === 'v4-pack') return normalizeV4(alias, input, material);
-  if (input.kind === 'kar-sidecar') return normalizeKar(alias, input, material, host, context, inputHostBytes(context));
-  if (input.kind === 'domain-pack') return normalizeDomain(alias, input, material, context);
-  if (input.kind === 'excerpt') return normalizeExcerpt(alias, input, material);
+  if (typedKind === 'v5-image') return normalizeV5(alias, input, material);
+  if (typedKind === 'v4-pack') return normalizeV4(alias, input, material);
+  if (typedKind === 'kar-sidecar') return normalizeKar(alias, input, material, host, context, hostBytes);
+  if (typedKind === 'domain-pack') return normalizeDomain(alias, input, material, context);
+  if (typedKind === 'excerpt') return normalizeExcerpt(alias, input, material);
   return normalizeNested(alias, input, material);
 }
 
-function normalizeV5(alias: string, input: CompositionMemberInput, material: boolean): V5Member {
-  if (input.bytes) {
-    const bytes = asBytes(input.bytes, alias);
+function normalizeV5(alias: string, input: Record<string, unknown>, material: boolean): V5Member {
+  const rawBytes = ownField(input, 'bytes');
+  const rawKnowledgeRoot = ownField(input, 'knowledgeRoot');
+  const rawStateRoot = ownField(input, 'stateRoot');
+  const rawObjectRoot = ownField(input, 'objectRoot');
+  const rawCommitDigest = ownField(input, 'commitDigest');
+  const rawSha256 = ownField(input, 'sha256');
+  if (rawBytes !== undefined) {
+    const bytes = snapshotBytes(rawBytes, alias);
     const image = mountImage(bytes, alias);
     const member: V5Member = {
       alias,
@@ -418,11 +631,11 @@ function normalizeV5(alias: string, input: CompositionMemberInput, material: boo
       commitDigest: image.commitDigest,
       sha256: fileSha256(bytes),
     };
-    if (input.knowledgeRoot) member.knowledgeRoot = requireDigest(input.knowledgeRoot, `${alias}.knowledgeRoot`);
-    agree(member.stateRoot, input.stateRoot, `${alias}.stateRoot`);
-    agree(member.objectRoot, input.objectRoot, `${alias}.objectRoot`);
-    agree(member.commitDigest, input.commitDigest, `${alias}.commitDigest`);
-    agree(member.sha256, input.sha256, `${alias}.sha256`);
+    if (rawKnowledgeRoot !== undefined) member.knowledgeRoot = requireDigest(rawKnowledgeRoot, `${alias}.knowledgeRoot`);
+    agree(member.stateRoot, rawStateRoot, `${alias}.stateRoot`);
+    agree(member.objectRoot, rawObjectRoot, `${alias}.objectRoot`);
+    agree(member.commitDigest, rawCommitDigest, `${alias}.commitDigest`);
+    agree(member.sha256, rawSha256, `${alias}.sha256`);
     return member;
   }
   if (material) throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing bytes for ${alias}.`, alias);
@@ -430,18 +643,22 @@ function normalizeV5(alias: string, input: CompositionMemberInput, material: boo
     alias,
     kind: 'v5-image',
     role: 'dependency',
-    stateRoot: requireDigest(input.stateRoot, `${alias}.stateRoot`),
-    objectRoot: requireDigest(input.objectRoot, `${alias}.objectRoot`),
-    commitDigest: requireDigest(input.commitDigest, `${alias}.commitDigest`),
-    sha256: requireDigest(input.sha256, `${alias}.sha256`),
+    stateRoot: requireDigest(rawStateRoot, `${alias}.stateRoot`),
+    objectRoot: requireDigest(rawObjectRoot, `${alias}.objectRoot`),
+    commitDigest: requireDigest(rawCommitDigest, `${alias}.commitDigest`),
+    sha256: requireDigest(rawSha256, `${alias}.sha256`),
   };
-  if (input.knowledgeRoot) member.knowledgeRoot = requireDigest(input.knowledgeRoot, `${alias}.knowledgeRoot`);
+  if (rawKnowledgeRoot !== undefined) member.knowledgeRoot = requireDigest(rawKnowledgeRoot, `${alias}.knowledgeRoot`);
   return member;
 }
 
-function normalizeV4(alias: string, input: CompositionMemberInput, material: boolean): V4Member {
-  if (input.bytes) {
-    const bytes = asBytes(input.bytes, alias);
+function normalizeV4(alias: string, input: Record<string, unknown>, material: boolean): V4Member {
+  const rawBytes = ownField(input, 'bytes');
+  const rawPackDigest = ownField(input, 'packDigest');
+  const rawManifestDigest = ownField(input, 'manifestDigest');
+  const rawSha256 = ownField(input, 'sha256');
+  if (rawBytes !== undefined) {
+    const bytes = snapshotBytes(rawBytes, alias);
     const inspected = inspectV4(bytes, alias);
     const member: V4Member = {
       alias,
@@ -451,9 +668,9 @@ function normalizeV4(alias: string, input: CompositionMemberInput, material: boo
       manifestDigest: requireDigest(inspected.manifestDigest, `${alias}.manifestDigest`),
       sha256: fileSha256(bytes),
     };
-    agree(member.packDigest, input.packDigest, `${alias}.packDigest`);
-    agree(member.manifestDigest, input.manifestDigest, `${alias}.manifestDigest`);
-    agree(member.sha256, input.sha256, `${alias}.sha256`);
+    agree(member.packDigest, rawPackDigest, `${alias}.packDigest`);
+    agree(member.manifestDigest, rawManifestDigest, `${alias}.manifestDigest`);
+    agree(member.sha256, rawSha256, `${alias}.sha256`);
     return member;
   }
   if (material) throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing bytes for ${alias}.`, alias);
@@ -461,33 +678,53 @@ function normalizeV4(alias: string, input: CompositionMemberInput, material: boo
     alias,
     kind: 'v4-pack',
     role: 'dependency',
-    packDigest: requireDigest(input.packDigest, `${alias}.packDigest`),
-    manifestDigest: requireDigest(input.manifestDigest, `${alias}.manifestDigest`),
-    sha256: requireDigest(input.sha256, `${alias}.sha256`),
+    packDigest: requireDigest(rawPackDigest, `${alias}.packDigest`),
+    manifestDigest: requireDigest(rawManifestDigest, `${alias}.manifestDigest`),
+    sha256: requireDigest(rawSha256, `${alias}.sha256`),
   };
 }
 
 function normalizeKar(
   alias: string,
-  input: CompositionMemberInput,
+  input: Record<string, unknown>,
   material: boolean,
   host: CompositionHost,
-  context: CompositionCreateInput,
+  context: CreateContext,
   hostBytes: Uint8Array | undefined,
 ): KarMember {
-  const bindsTo = input.bindsTo === 'host' ? 'host' : requireToken(input.bindsTo, `${alias}.bindsTo`);
+  const rawBindsTo = ownField(input, 'bindsTo');
+  const bindsTo = rawBindsTo === 'host' ? 'host' : requireToken(rawBindsTo, `${alias}.bindsTo`);
   if (bindsTo === 'host' && host.kind !== 'v5-image') {
     throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${alias} binds to a host image that is not set.`, alias);
   }
-  let semanticRoot = input.semanticRoot;
-  let knowledgeRoot = input.knowledgeRoot;
-  let sha = input.sha256;
-  if (input.bytes) {
-    const bytes = asBytes(input.bytes, alias);
-    sha = fileSha256(bytes);
+  const rawSemanticRoot = ownField(input, 'semanticRoot');
+  const rawKnowledgeRoot = ownField(input, 'knowledgeRoot');
+  const rawSha256 = ownField(input, 'sha256');
+  const rawBytes = ownField(input, 'bytes');
+  let semanticRoot = rawSemanticRoot;
+  let knowledgeRoot = rawKnowledgeRoot;
+  let sha = rawSha256;
+  if (rawBytes !== undefined) {
+    const bytes = snapshotBytes(rawBytes, alias);
+    const actualSha = fileSha256(bytes);
+    sha = actualSha;
+    agree(actualSha, rawSha256, `${alias}.sha256`);
     const imageBytes = bindsTo === 'host' ? hostBytes : imageBytesFor(bindsTo, context.members, alias);
+    if (material && (!imageBytes || !context.karBinder)) {
+      throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${alias} requires its bound V5 image bytes and a karBinder.`, alias);
+    }
     if (imageBytes && context.karBinder) {
       const bound = bindKar(context.karBinder, imageBytes, bytes, alias);
+      const image = mountImage(imageBytes, bindsTo === 'host' ? 'host' : bindsTo);
+      if (
+        bound.stateRoot !== image.stateRoot ||
+        bound.objectRoot !== image.commit.objectRoot ||
+        bound.commitDigest !== image.commitDigest
+      ) {
+        throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${alias} KAR binding roots do not match ${bindsTo}.`, alias);
+      }
+      agree(bound.semanticRoot, rawSemanticRoot, `${alias}.semanticRoot`);
+      agree(bound.knowledgeRoot, rawKnowledgeRoot, `${alias}.knowledgeRoot`);
       semanticRoot = bound.semanticRoot;
       knowledgeRoot = bound.knowledgeRoot;
       if (bindsTo === 'host' && host.kind === 'v5-image' && host.knowledgeRoot && host.knowledgeRoot !== knowledgeRoot) {
@@ -510,37 +747,45 @@ function normalizeKar(
   return { alias, kind: 'kar-sidecar', role: 'evidence', bindsTo, semanticRoot, knowledgeRoot, sha256: sha };
 }
 
-function normalizeDomain(alias: string, input: CompositionMemberInput, material: boolean, context: CompositionCreateInput): DomainMember {
-  let id = input.id;
-  let version = input.version;
-  let root = input.root;
-  let filesRoot = input.filesRoot;
-  if (input.files) {
-    const files = normalizeFiles(input.files, alias);
+function normalizeDomain(alias: string, input: Record<string, unknown>, material: boolean, context: CreateContext): DomainMember {
+  const rawId = ownField(input, 'id');
+  const rawVersion = ownField(input, 'version');
+  const rawRoot = ownField(input, 'root');
+  const rawFilesRoot = ownField(input, 'filesRoot');
+  const rawFiles = ownField(input, 'files');
+  let id = rawId;
+  let version = rawVersion;
+  let root = rawRoot;
+  let filesRoot = rawFilesRoot;
+  if (rawFiles !== undefined) {
+    const files = normalizeFiles(rawFiles, alias);
     filesRoot = compositionFileSetRoot(files.map((file) => ({ path: file.path, sha256: fileSha256(file.bytes) })));
     if (!context.domainPackRoot) {
       throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${alias} needs a domainPackRoot resolver.`, alias);
     }
     const identity = context.domainPackRoot(files);
-    if (!identity) throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${alias} domain pack did not verify.`, alias);
-    id = identity.id;
-    version = identity.version;
-    root = identity.root;
+    if (!identity || !isPlainObject(identity)) {
+      throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${alias} domain pack did not verify.`, alias);
+    }
+    id = ownField(identity, 'id');
+    version = ownField(identity, 'version');
+    root = ownField(identity, 'root');
   } else if (material) {
     throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing files for ${alias}.`, alias);
   }
   if (!validPackToken(id) || !validPackToken(version) || !isDigest(root) || !isDigest(filesRoot)) {
     throw new CompositionError('COMPOSITION_INVALID', `${alias} needs id, version, root, and filesRoot.`, alias);
   }
-  agree(root, input.root, `${alias}.root`);
-  agree(filesRoot, input.filesRoot, `${alias}.filesRoot`);
-  if (input.id !== undefined && input.id !== id) throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${alias} id does not match the domain pack.`, alias);
-  if (input.version !== undefined && input.version !== version) throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${alias} version does not match the domain pack.`, alias);
+  agree(root, rawRoot, `${alias}.root`);
+  agree(filesRoot, rawFilesRoot, `${alias}.filesRoot`);
+  if (rawId !== undefined && rawId !== id) throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${alias} id does not match the domain pack.`, alias);
+  if (rawVersion !== undefined && rawVersion !== version) throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${alias} version does not match the domain pack.`, alias);
   return { alias, kind: 'domain-pack', role: 'vocabulary', id, version, root, filesRoot };
 }
 
-function normalizeExcerpt(alias: string, input: CompositionMemberInput, material: boolean): ExcerptMember {
-  const inclusion = input.inclusion ?? (material ? 'included' : undefined);
+function normalizeExcerpt(alias: string, input: Record<string, unknown>, material: boolean): ExcerptMember {
+  const rawInclusion = ownField(input, 'inclusion');
+  const inclusion = rawInclusion === undefined ? (material ? 'included' : undefined) : rawInclusion;
   if (inclusion !== 'included' && inclusion !== 'digest-bound') {
     throw new CompositionError('EXCERPT_INVALID', `${alias} inclusion must be included or digest-bound.`, alias);
   }
@@ -551,70 +796,89 @@ function normalizeExcerpt(alias: string, input: CompositionMemberInput, material
     alias,
     kind: 'excerpt',
     role: 'excerpt',
-    excerptRoot: requireDigest(input.excerptRoot, `${alias}.excerptRoot`, 'EXCERPT_INVALID'),
-    parentStateRoot: requireDigest(input.parentStateRoot, `${alias}.parentStateRoot`, 'EXCERPT_INVALID'),
-    parentObjectRoot: requireDigest(input.parentObjectRoot, `${alias}.parentObjectRoot`, 'EXCERPT_INVALID'),
-    parentCommitDigest: requireDigest(input.parentCommitDigest, `${alias}.parentCommitDigest`, 'EXCERPT_INVALID'),
+    excerptRoot: requireDigest(ownField(input, 'excerptRoot'), `${alias}.excerptRoot`, 'EXCERPT_INVALID'),
+    parentStateRoot: requireDigest(ownField(input, 'parentStateRoot'), `${alias}.parentStateRoot`, 'EXCERPT_INVALID'),
+    parentObjectRoot: requireDigest(ownField(input, 'parentObjectRoot'), `${alias}.parentObjectRoot`, 'EXCERPT_INVALID'),
+    parentCommitDigest: requireDigest(ownField(input, 'parentCommitDigest'), `${alias}.parentCommitDigest`, 'EXCERPT_INVALID'),
     inclusion,
   };
 }
 
-function normalizeNested(alias: string, input: CompositionMemberInput, material: boolean): NestedMember {
-  if (input.record) {
-    const nested = parseCompositionRecord(input.record);
-    if (input.compositionRoot && input.compositionRoot !== nested.compositionRoot) {
+function normalizeNested(alias: string, input: Record<string, unknown>, material: boolean): NestedMember {
+  const rawRecord = ownField(input, 'record');
+  const rawCompositionRoot = ownField(input, 'compositionRoot');
+  if (rawRecord !== undefined) {
+    const nested = assertCompositionRoot(rawRecord);
+    if (rawCompositionRoot !== undefined && rawCompositionRoot !== nested.compositionRoot) {
       throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${alias} compositionRoot does not match the nested record.`, alias);
     }
     return { alias, kind: 'composition', role: 'nested', compositionRoot: nested.compositionRoot };
   }
-  if (material && !input.compositionRoot) {
+  if (material && rawCompositionRoot === undefined) {
     throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing nested record for ${alias}.`, alias);
   }
   return {
     alias,
     kind: 'composition',
     role: 'nested',
-    compositionRoot: requireDigest(input.compositionRoot, `${alias}.compositionRoot`),
+    compositionRoot: requireDigest(rawCompositionRoot, `${alias}.compositionRoot`),
   };
 }
 
-function normalizePolicy(input: CompositionPolicyInput | undefined, members: CompositionMember[]): CompositionPolicy {
-  const policy: CompositionPolicy = {
-    default: input?.default ?? 'allow',
-    allow: sortEntries(input?.allow ?? []),
-    deny: sortEntries(input?.deny ?? []),
-  };
-  if (policy.default !== 'allow' && policy.default !== 'deny') {
+function normalizePolicy(input: unknown, members: CompositionMember[]): CompositionPolicy {
+  if (input !== undefined && !isPlainObject(input)) {
+    throw new CompositionError('COMPOSITION_POLICY_INVALID', 'Policy must be an object.', 'policy');
+  }
+  if (input !== undefined) {
+    exactKeys(input, ['default', 'allow', 'deny'], 'policy', 'COMPOSITION_POLICY_INVALID');
+  }
+  const rawDefault = input ? ownField(input, 'default') : undefined;
+  const rawAllow = input ? ownField(input, 'allow') : undefined;
+  const rawDeny = input ? ownField(input, 'deny') : undefined;
+  const policyDefault = rawDefault === undefined ? 'allow' : rawDefault;
+  if (policyDefault !== 'allow' && policyDefault !== 'deny') {
     throw new CompositionError('COMPOSITION_POLICY_INVALID', 'Policy default must be allow or deny.', 'policy.default');
   }
+  const allow = sortEntries(rawAllow === undefined ? [] : parseEntries(rawAllow, 'policy.allow'));
+  const deny = sortEntries(rawDeny === undefined ? [] : parseEntries(rawDeny, 'policy.deny'));
+  rejectDuplicatePolicyEntries(allow, 'policy.allow');
+  rejectDuplicatePolicyEntries(deny, 'policy.deny');
+  const policy: CompositionPolicy = {
+    default: policyDefault,
+    allow,
+    deny,
+  };
   assertPolicyTargets(policy, members);
   enforcePolicy(policy, members);
   return policy;
 }
 
 function parseHost(value: unknown): CompositionHost {
-  if (!isRecord(value)) throw new CompositionError('COMPOSITION_INVALID', 'Host must be an object.', 'host');
-  if (value.kind === 'none') {
+  if (!isPlainObject(value)) throw new CompositionError('COMPOSITION_INVALID', 'Host must be an object.', 'host');
+  const kind = ownField(value, 'kind');
+  if (kind === 'none') {
     exactKeys(value, ['kind'], 'host');
     return { kind: 'none' };
   }
-  if (value.kind !== 'v5-image') throw new CompositionError('COMPOSITION_INVALID', 'Host kind must be none or v5-image.', 'host.kind');
+  if (kind !== 'v5-image') throw new CompositionError('COMPOSITION_INVALID', 'Host kind must be none or v5-image.', 'host.kind');
   exactKeys(value, ['kind', 'stateRoot', 'objectRoot', 'commitDigest', 'knowledgeRoot'], 'host');
   const host: CompositionHost = {
     kind: 'v5-image',
-    stateRoot: requireDigest(value.stateRoot, 'host.stateRoot'),
-    objectRoot: requireDigest(value.objectRoot, 'host.objectRoot'),
-    commitDigest: requireDigest(value.commitDigest, 'host.commitDigest'),
+    stateRoot: requireDigest(ownField(value, 'stateRoot'), 'host.stateRoot'),
+    objectRoot: requireDigest(ownField(value, 'objectRoot'), 'host.objectRoot'),
+    commitDigest: requireDigest(ownField(value, 'commitDigest'), 'host.commitDigest'),
   };
-  if (value.knowledgeRoot !== undefined) host.knowledgeRoot = requireDigest(value.knowledgeRoot, 'host.knowledgeRoot');
+  const rawKnowledgeRoot = ownField(value, 'knowledgeRoot');
+  if (rawKnowledgeRoot !== undefined) host.knowledgeRoot = requireDigest(rawKnowledgeRoot, 'host.knowledgeRoot');
   return host;
 }
 
 function parseMembers(value: unknown): CompositionMember[] {
-  if (!Array.isArray(value) || value.length === 0 || value.length > COMPOSITION_MAX_MEMBERS) {
+  const items = requireDenseArray(value, 'members');
+  if (items.length === 0 || items.length > COMPOSITION_MAX_MEMBERS) {
     throw new CompositionError('COMPOSITION_INVALID', `members must contain 1–${COMPOSITION_MAX_MEMBERS} entries.`, 'members');
   }
-  const members = value.map((entry, index) => parseMember(entry, `members[${index}]`));
+  const members = items.map((entry, index) => parseMember(entry, `members[${index}]`));
   const sorted = [...members].sort((left, right) => compareUtf16(left.alias, right.alias));
   if (members.some((member, index) => member.alias !== sorted[index].alias)) {
     throw new CompositionError('COMPOSITION_INVALID', 'members must be sorted by alias.', 'members');
@@ -623,14 +887,14 @@ function parseMembers(value: unknown): CompositionMember[] {
 }
 
 function parseMember(value: unknown, path: string): CompositionMember {
-  if (!isRecord(value)) throw new CompositionError('COMPOSITION_INVALID', 'Member must be an object.', path);
-  const alias = requireToken(value.alias, `${path}.alias`, 'host');
-  const kind = value.kind;
+  if (!isPlainObject(value)) throw new CompositionError('COMPOSITION_INVALID', 'Member must be an object.', path);
+  const alias = requireToken(ownField(value, 'alias'), `${path}.alias`, 'host');
+  const kind = ownField(value, 'kind');
   if (typeof kind !== 'string' || !MEMBER_KINDS.includes(kind as MemberKind)) {
     throw new CompositionError('COMPOSITION_INVALID', `Unknown member kind at ${path}.`, alias);
   }
   const typed = kind as MemberKind;
-  if (value.role !== ROLE_FOR_KIND[typed]) {
+  if (ownField(value, 'role') !== ROLE_FOR_KIND[typed]) {
     throw new CompositionError('COMPOSITION_INVALID', `${alias} must use role ${ROLE_FOR_KIND[typed]}.`, alias);
   }
   if (typed === 'v5-image') {
@@ -639,12 +903,13 @@ function parseMember(value: unknown, path: string): CompositionMember {
       alias,
       kind: 'v5-image',
       role: 'dependency',
-      stateRoot: requireDigest(value.stateRoot, `${alias}.stateRoot`),
-      objectRoot: requireDigest(value.objectRoot, `${alias}.objectRoot`),
-      commitDigest: requireDigest(value.commitDigest, `${alias}.commitDigest`),
-      sha256: requireDigest(value.sha256, `${alias}.sha256`),
+      stateRoot: requireDigest(ownField(value, 'stateRoot'), `${alias}.stateRoot`),
+      objectRoot: requireDigest(ownField(value, 'objectRoot'), `${alias}.objectRoot`),
+      commitDigest: requireDigest(ownField(value, 'commitDigest'), `${alias}.commitDigest`),
+      sha256: requireDigest(ownField(value, 'sha256'), `${alias}.sha256`),
     };
-    if (value.knowledgeRoot !== undefined) member.knowledgeRoot = requireDigest(value.knowledgeRoot, `${alias}.knowledgeRoot`);
+    const rawKnowledgeRoot = ownField(value, 'knowledgeRoot');
+    if (rawKnowledgeRoot !== undefined) member.knowledgeRoot = requireDigest(rawKnowledgeRoot, `${alias}.knowledgeRoot`);
     return member;
   }
   if (typed === 'v4-pack') {
@@ -653,53 +918,57 @@ function parseMember(value: unknown, path: string): CompositionMember {
       alias,
       kind: 'v4-pack',
       role: 'dependency',
-      packDigest: requireDigest(value.packDigest, `${alias}.packDigest`),
-      manifestDigest: requireDigest(value.manifestDigest, `${alias}.manifestDigest`),
-      sha256: requireDigest(value.sha256, `${alias}.sha256`),
+      packDigest: requireDigest(ownField(value, 'packDigest'), `${alias}.packDigest`),
+      manifestDigest: requireDigest(ownField(value, 'manifestDigest'), `${alias}.manifestDigest`),
+      sha256: requireDigest(ownField(value, 'sha256'), `${alias}.sha256`),
     };
   }
   if (typed === 'kar-sidecar') {
     exactKeys(value, ['alias', 'kind', 'role', 'bindsTo', 'semanticRoot', 'knowledgeRoot', 'sha256'], alias);
-    const bindsTo = value.bindsTo === 'host' ? 'host' : requireToken(value.bindsTo, `${alias}.bindsTo`);
+    const rawBindsTo = ownField(value, 'bindsTo');
+    const bindsTo = rawBindsTo === 'host' ? 'host' : requireToken(rawBindsTo, `${alias}.bindsTo`);
     return {
       alias,
       kind: 'kar-sidecar',
       role: 'evidence',
       bindsTo,
-      semanticRoot: requireDigest(value.semanticRoot, `${alias}.semanticRoot`),
-      knowledgeRoot: requireDigest(value.knowledgeRoot, `${alias}.knowledgeRoot`),
-      sha256: requireDigest(value.sha256, `${alias}.sha256`),
+      semanticRoot: requireDigest(ownField(value, 'semanticRoot'), `${alias}.semanticRoot`),
+      knowledgeRoot: requireDigest(ownField(value, 'knowledgeRoot'), `${alias}.knowledgeRoot`),
+      sha256: requireDigest(ownField(value, 'sha256'), `${alias}.sha256`),
     };
   }
   if (typed === 'domain-pack') {
     exactKeys(value, ['alias', 'kind', 'role', 'id', 'version', 'root', 'filesRoot'], alias);
-    if (!validPackToken(value.id) || !validPackToken(value.version)) {
+    const id = ownField(value, 'id');
+    const version = ownField(value, 'version');
+    if (!validPackToken(id) || !validPackToken(version)) {
       throw new CompositionError('COMPOSITION_INVALID', `${alias} id and version must be tokens.`, alias);
     }
     return {
       alias,
       kind: 'domain-pack',
       role: 'vocabulary',
-      id: value.id,
-      version: value.version,
-      root: requireDigest(value.root, `${alias}.root`),
-      filesRoot: requireDigest(value.filesRoot, `${alias}.filesRoot`),
+      id,
+      version,
+      root: requireDigest(ownField(value, 'root'), `${alias}.root`),
+      filesRoot: requireDigest(ownField(value, 'filesRoot'), `${alias}.filesRoot`),
     };
   }
   if (typed === 'excerpt') {
     exactKeys(value, ['alias', 'kind', 'role', 'excerptRoot', 'parentStateRoot', 'parentObjectRoot', 'parentCommitDigest', 'inclusion'], alias);
-    if (value.inclusion !== 'included' && value.inclusion !== 'digest-bound') {
+    const inclusion = ownField(value, 'inclusion');
+    if (inclusion !== 'included' && inclusion !== 'digest-bound') {
       throw new CompositionError('EXCERPT_INVALID', `${alias} inclusion is invalid.`, alias);
     }
     return {
       alias,
       kind: 'excerpt',
       role: 'excerpt',
-      excerptRoot: requireDigest(value.excerptRoot, `${alias}.excerptRoot`, 'EXCERPT_INVALID'),
-      parentStateRoot: requireDigest(value.parentStateRoot, `${alias}.parentStateRoot`, 'EXCERPT_INVALID'),
-      parentObjectRoot: requireDigest(value.parentObjectRoot, `${alias}.parentObjectRoot`, 'EXCERPT_INVALID'),
-      parentCommitDigest: requireDigest(value.parentCommitDigest, `${alias}.parentCommitDigest`, 'EXCERPT_INVALID'),
-      inclusion: value.inclusion,
+      excerptRoot: requireDigest(ownField(value, 'excerptRoot'), `${alias}.excerptRoot`, 'EXCERPT_INVALID'),
+      parentStateRoot: requireDigest(ownField(value, 'parentStateRoot'), `${alias}.parentStateRoot`, 'EXCERPT_INVALID'),
+      parentObjectRoot: requireDigest(ownField(value, 'parentObjectRoot'), `${alias}.parentObjectRoot`, 'EXCERPT_INVALID'),
+      parentCommitDigest: requireDigest(ownField(value, 'parentCommitDigest'), `${alias}.parentCommitDigest`, 'EXCERPT_INVALID'),
+      inclusion,
     };
   }
   exactKeys(value, ['alias', 'kind', 'role', 'compositionRoot'], alias);
@@ -707,20 +976,21 @@ function parseMember(value: unknown, path: string): CompositionMember {
     alias,
     kind: 'composition',
     role: 'nested',
-    compositionRoot: requireDigest(value.compositionRoot, `${alias}.compositionRoot`),
+    compositionRoot: requireDigest(ownField(value, 'compositionRoot'), `${alias}.compositionRoot`),
   };
 }
 
 function parsePolicy(value: unknown, members: CompositionMember[]): CompositionPolicy {
-  if (!isRecord(value)) throw new CompositionError('COMPOSITION_POLICY_INVALID', 'Policy must be an object.', 'policy');
+  if (!isPlainObject(value)) throw new CompositionError('COMPOSITION_POLICY_INVALID', 'Policy must be an object.', 'policy');
   exactKeys(value, ['default', 'allow', 'deny'], 'policy', 'COMPOSITION_POLICY_INVALID');
-  if (value.default !== 'allow' && value.default !== 'deny') {
+  const policyDefault = ownField(value, 'default');
+  if (policyDefault !== 'allow' && policyDefault !== 'deny') {
     throw new CompositionError('COMPOSITION_POLICY_INVALID', 'Policy default must be allow or deny.', 'policy.default');
   }
   const policy: CompositionPolicy = {
-    default: value.default,
-    allow: parseEntries(value.allow, 'policy.allow'),
-    deny: parseEntries(value.deny, 'policy.deny'),
+    default: policyDefault,
+    allow: parseEntries(ownField(value, 'allow'), 'policy.allow'),
+    deny: parseEntries(ownField(value, 'deny'), 'policy.deny'),
   };
   const sortedAllow = sortEntries(policy.allow);
   const sortedDeny = sortEntries(policy.deny);
@@ -730,22 +1000,36 @@ function parsePolicy(value: unknown, members: CompositionMember[]): CompositionP
   if (policy.deny.some((entry, index) => entry.alias !== sortedDeny[index].alias || entry.kind !== sortedDeny[index].kind)) {
     throw new CompositionError('COMPOSITION_POLICY_INVALID', 'policy.deny must be sorted.', 'policy.deny');
   }
+  rejectDuplicatePolicyEntries(policy.allow, 'policy.allow');
+  rejectDuplicatePolicyEntries(policy.deny, 'policy.deny');
   assertPolicyTargets(policy, members);
   enforcePolicy(policy, members);
   return policy;
 }
 
 function parseEntries(value: unknown, path: string): PolicyEntry[] {
-  if (!Array.isArray(value)) throw new CompositionError('COMPOSITION_POLICY_INVALID', `${path} must be an array.`, path);
-  return value.map((entry, index) => {
-    if (!isRecord(entry)) throw new CompositionError('COMPOSITION_POLICY_INVALID', `${path}[${index}] must be an object.`, path);
+  const items = requireDenseArray(value, path, 'COMPOSITION_POLICY_INVALID');
+  return items.map((entry, index) => {
+    if (!isPlainObject(entry)) throw new CompositionError('COMPOSITION_POLICY_INVALID', `${path}[${index}] must be an object.`, path);
     exactKeys(entry, ['alias', 'kind'], `${path}[${index}]`, 'COMPOSITION_POLICY_INVALID');
-    const alias = requireToken(entry.alias, `${path}[${index}].alias`);
-    if (typeof entry.kind !== 'string' || !MEMBER_KINDS.includes(entry.kind as MemberKind)) {
+    const alias = requireToken(ownField(entry, 'alias'), `${path}[${index}].alias`);
+    const kind = ownField(entry, 'kind');
+    if (typeof kind !== 'string' || !MEMBER_KINDS.includes(kind as MemberKind)) {
       throw new CompositionError('COMPOSITION_POLICY_INVALID', `${path}[${index}].kind is unknown.`, alias);
     }
-    return { alias, kind: entry.kind as MemberKind };
+    return { alias, kind: kind as MemberKind };
   });
+}
+
+function rejectDuplicatePolicyEntries(entries: PolicyEntry[], path: string): void {
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    const key = `${entry.alias}\0${entry.kind}`;
+    if (seen.has(key)) {
+      throw new CompositionError('COMPOSITION_POLICY_INVALID', `${path} contains duplicate entry for ${entry.alias}.`, path);
+    }
+    seen.add(key);
+  }
 }
 
 function sortEntries(entries: PolicyEntry[]): PolicyEntry[] {
@@ -789,6 +1073,9 @@ function rejectDuplicates(host: CompositionHost, members: CompositionMember[]): 
       if (!target || (member.bindsTo !== 'host' && target.kind !== 'v5-image') || (member.bindsTo === 'host' && host.kind !== 'v5-image')) {
         throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} does not bind to a V5 image.`, member.alias);
       }
+      if (target.kind !== 'v5-image' || target.knowledgeRoot !== member.knowledgeRoot) {
+        throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} knowledgeRoot does not match ${member.bindsTo}.`, member.alias);
+      }
     }
   }
 }
@@ -823,15 +1110,36 @@ function walk(
   const next = stack.concat(record.compositionRoot);
   const statuses: CompositionMemberStatus[] = [];
   for (const member of record.members) {
-    const supplied = options.members?.[member.alias];
-    if (supplied) {
+    const supplied = options.members ? ownField(options.members, member.alias) : undefined;
+    const nestedSupply =
+      member.kind === 'composition' && options.nested
+        ? ownField(options.nested, member.compositionRoot)
+        : undefined;
+    if (supplied !== undefined) {
       checkMemberMaterial(member, supplied, record, options, next, seen);
       statuses.push({ alias: member.alias, status: 'material' });
-    } else if (requireMaterial || member.kind === 'excerpt' && member.inclusion === 'included') {
+    } else if (requireMaterial || (member.kind === 'excerpt' && member.inclusion === 'included')) {
       throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing material for ${member.alias}.`, member.alias);
-    } else if (member.kind === 'composition' && options.nested?.[member.compositionRoot]) {
-      const child = options.nested[member.compositionRoot];
-      checkNested(member, child.record, { ...options, members: child.members, hostBytes: child.hostBytes }, next, seen);
+    } else if (member.kind === 'composition' && nestedSupply !== undefined) {
+      if (!isPlainObject(nestedSupply)) {
+        throw new CompositionError('COMPOSITION_INVALID', `Nested supply for ${member.alias} must be an object.`, member.alias);
+      }
+      const childMembers = ownField(nestedSupply, 'members');
+      if (childMembers !== undefined && !isPlainObject(childMembers)) {
+        throw new CompositionError('COMPOSITION_INVALID', `Nested members for ${member.alias} must be an object.`, member.alias);
+      }
+      const childHostBytes = ownField(nestedSupply, 'hostBytes');
+      checkNested(
+        member,
+        ownField(nestedSupply, 'record'),
+        {
+          ...options,
+          members: childMembers as Record<string, MemberMaterial> | undefined,
+          hostBytes: childHostBytes !== undefined ? snapshotBytes(childHostBytes, `${member.alias}.host`) : undefined,
+        },
+        next,
+        seen,
+      );
       statuses.push({ alias: member.alias, status: 'material' });
     } else {
       statuses.push({ alias: member.alias, status: 'digest-bound' });
@@ -851,19 +1159,22 @@ function checkHostBytes(host: CompositionHost, bytes: Uint8Array): void {
 
 function checkMemberMaterial(
   member: CompositionMember,
-  material: MemberMaterial,
+  material: unknown,
   record: CompositionRecord,
   options: CompositionVerifyOptions,
   stack: string[],
   seen: Set<CompositionRecord>,
 ): void {
-  if (member.kind === 'excerpt' && !('excerpt' in material)) {
+  if (!isPlainObject(material)) {
+    throw new CompositionError('COMPOSITION_INVALID', `Material for ${member.alias} must be an object.`, member.alias);
+  }
+  if (member.kind === 'excerpt' && !own(material, 'excerpt')) {
     // A parent image or a declared excerptRoot cannot show which objects the
     // excerpt commits to. Only the excerpt record itself verifies.
     throw new CompositionError('COMPOSITION_MEMBER_MISSING', `${member.alias} needs its excerpt record.`, member.alias);
   }
-  if ('bytes' in material && member.kind !== 'domain-pack' && member.kind !== 'composition') {
-    const bytes = asBytes(material.bytes, member.alias);
+  if (own(material, 'bytes') && member.kind !== 'domain-pack' && member.kind !== 'composition') {
+    const bytes = snapshotBytes(ownField(material, 'bytes'), member.alias);
     if (member.kind === 'v5-image') {
       const image = mountImage(bytes, member.alias);
       if (fileSha256(bytes) !== member.sha256 || image.stateRoot !== member.stateRoot || image.commit.objectRoot !== member.objectRoot || image.commitDigest !== member.commitDigest) {
@@ -886,15 +1197,28 @@ function checkMemberMaterial(
       if (!imageBytes || !options.karBinder) {
         throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} cannot be bound without its image and a KAR binder.`, member.alias);
       }
+      const target =
+        member.bindsTo === 'host'
+          ? record.host
+          : record.members.find((item) => item.alias === member.bindsTo);
+      if (!target || target.kind !== 'v5-image') {
+        throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} does not bind to a V5 image.`, member.alias);
+      }
       const bound = bindKar(options.karBinder, imageBytes, bytes, member.alias);
-      if (bound.semanticRoot !== member.semanticRoot || bound.knowledgeRoot !== member.knowledgeRoot) {
+      if (
+        bound.semanticRoot !== member.semanticRoot ||
+        bound.knowledgeRoot !== member.knowledgeRoot ||
+        bound.stateRoot !== target.stateRoot ||
+        bound.objectRoot !== target.objectRoot ||
+        bound.commitDigest !== target.commitDigest
+      ) {
         throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} is not bound to its image.`, member.alias);
       }
       return;
     }
   }
-  if ('files' in material && member.kind === 'domain-pack') {
-    const files = normalizeFiles(material.files, member.alias);
+  if (own(material, 'files') && member.kind === 'domain-pack') {
+    const files = normalizeFiles(ownField(material, 'files'), member.alias);
     const filesRoot = compositionFileSetRoot(files.map((file) => ({ path: file.path, sha256: fileSha256(file.bytes) })));
     if (filesRoot !== member.filesRoot) {
       throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} filesRoot does not match.`, member.alias);
@@ -903,17 +1227,39 @@ function checkMemberMaterial(
       throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${member.alias} needs a domainPackRoot resolver.`, member.alias);
     }
     const identity = options.domainPackRoot(files);
-    if (!identity || identity.id !== member.id || identity.version !== member.version || identity.root !== member.root) {
+    if (
+      !identity ||
+      !isPlainObject(identity) ||
+      ownField(identity, 'id') !== member.id ||
+      ownField(identity, 'version') !== member.version ||
+      ownField(identity, 'root') !== member.root
+    ) {
       throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${member.alias} domain pack identity does not match.`, member.alias);
     }
     return;
   }
-  if ('record' in material && member.kind === 'composition') {
-    checkNested(member, material.record, { ...options, members: material.members, hostBytes: material.hostBytes, nested: options.nested }, stack, seen);
+  if (own(material, 'record') && member.kind === 'composition') {
+    const childMembers = ownField(material, 'members');
+    if (childMembers !== undefined && !isPlainObject(childMembers)) {
+      throw new CompositionError('COMPOSITION_INVALID', `Nested members for ${member.alias} must be an object.`, member.alias);
+    }
+    const childHostBytes = ownField(material, 'hostBytes');
+    checkNested(
+      member,
+      ownField(material, 'record'),
+      {
+        ...options,
+        members: childMembers as Record<string, MemberMaterial> | undefined,
+        hostBytes: childHostBytes !== undefined ? snapshotBytes(childHostBytes, `${member.alias}.host`) : undefined,
+        nested: options.nested,
+      },
+      stack,
+      seen,
+    );
     return;
   }
-  if ('excerpt' in material && member.kind === 'excerpt') {
-    const parsedExcerpt = parseExcerpt(material.excerpt);
+  if (own(material, 'excerpt') && member.kind === 'excerpt') {
+    const parsedExcerpt = parseExcerpt(ownField(material, 'excerpt'));
     if (
       parsedExcerpt.inclusion !== member.inclusion ||
       parsedExcerpt.parent.stateRoot !== member.parentStateRoot ||
@@ -922,10 +1268,12 @@ function checkMemberMaterial(
     ) {
       throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} excerpt does not match the record.`, member.alias);
     }
-    if (member.inclusion === 'included' && !material.parentBytes) {
+    const rawParentBytes = ownField(material, 'parentBytes');
+    if (member.inclusion === 'included' && rawParentBytes === undefined) {
       throw new CompositionError('EXCERPT_PARENT_MISSING', `${member.alias} inclusion requires the parent image.`, member.alias);
     }
-    const verdict = verifyBoundedExcerpt(parsedExcerpt, material.parentBytes ? { imageBytes: material.parentBytes } : {});
+    const parentBytes = rawParentBytes !== undefined ? snapshotBytes(rawParentBytes, `${member.alias}.parentBytes`) : undefined;
+    const verdict = verifyBoundedExcerpt(parsedExcerpt, parentBytes ? { imageBytes: parentBytes } : {});
     if (!verdict.ok) {
       throw new CompositionError(verdict.code, `${member.alias} excerpt did not verify.`, member.alias);
     }
@@ -939,7 +1287,7 @@ function checkMemberMaterial(
 
 function checkNested(
   member: NestedMember,
-  childValue: CompositionRecord,
+  childValue: unknown,
   options: CompositionVerifyOptions,
   stack: string[],
   seen: Set<CompositionRecord>,
@@ -948,59 +1296,60 @@ function checkNested(
     throw new CompositionError('COMPOSITION_CYCLE', 'Composition records form a cycle.', member.alias);
   }
   const child = parseCompositionRecord(childValue);
-  if (stack.includes(child.compositionRoot) || seen.has(childValue)) {
+  if (stack.includes(child.compositionRoot) || seen.has(childValue as CompositionRecord)) {
     throw new CompositionError('COMPOSITION_CYCLE', 'Composition records form a cycle.', member.alias);
   }
   if (child.compositionRoot !== member.compositionRoot || compositionRootOf(child) !== member.compositionRoot) {
     throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} nested compositionRoot does not match.`, member.alias);
   }
-  const nested = options.nested?.[child.compositionRoot];
+  const nested = options.nested ? ownField(options.nested, child.compositionRoot) : undefined;
   walk(child, stack, seen, {
     ...options,
     hostBytes: options.hostBytes,
     members: options.members,
-    nested: nested ? { ...options.nested } : options.nested,
+    nested: nested !== undefined ? { ...options.nested } : options.nested,
   }, options.requireMaterial === true || child.availability === 'material');
 }
 
 function sidecarImageBytes(member: KarMember, record: CompositionRecord, options: CompositionVerifyOptions): Uint8Array | undefined {
   if (member.bindsTo === 'host') return options.hostBytes;
-  const target = options.members?.[member.bindsTo];
-  if (target && 'bytes' in target) return target.bytes;
+  const target = options.members ? ownField(options.members, member.bindsTo) : undefined;
+  if (isPlainObject(target) && own(target, 'bytes')) {
+    return snapshotBytes(ownField(target, 'bytes'), member.bindsTo);
+  }
   const declared = record.members.find((item) => item.alias === member.bindsTo);
   if (!declared) throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} binds to a missing image.`, member.alias);
   return undefined;
 }
 
-function inputHostBytes(context: CompositionCreateInput): Uint8Array | undefined {
-  const host = context.host;
-  if (!host || host.kind === 'none' || !host.bytes) return undefined;
-  return host.bytes;
-}
-
-function imageBytesFor(bindsTo: string, members: CompositionMemberInput[], alias: string): Uint8Array | undefined {
-  const target = members.find((member) => member.alias === bindsTo);
-  if (!target || target.kind !== 'v5-image') {
+function imageBytesFor(bindsTo: string, members: Record<string, unknown>[], alias: string): Uint8Array | undefined {
+  const target = members.find((member) => ownField(member, 'alias') === bindsTo);
+  if (!target || ownField(target, 'kind') !== 'v5-image') {
     throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${alias} binds to ${bindsTo}, which is not a V5 image.`, alias);
   }
-  return target.bytes;
+  const rawBytes = ownField(target, 'bytes');
+  return rawBytes !== undefined ? snapshotBytes(rawBytes, bindsTo) : undefined;
 }
 
-function knowledgeRootFor(bindsTo: string, host: CompositionHost, members: CompositionMemberInput[]): Digest | undefined {
+function knowledgeRootFor(bindsTo: string, host: CompositionHost, members: Record<string, unknown>[]): Digest | undefined {
   if (bindsTo === 'host') return host.kind === 'v5-image' ? host.knowledgeRoot : undefined;
-  const target = members.find((member) => member.alias === bindsTo);
-  return target?.knowledgeRoot;
+  const target = members.find((member) => ownField(member, 'alias') === bindsTo);
+  const raw = target ? ownField(target, 'knowledgeRoot') : undefined;
+  return isDigest(raw) ? raw : undefined;
 }
 
 function bindKar(binder: (image: Uint8Array, graph: Uint8Array) => KarBinding, image: Uint8Array, graph: Uint8Array, alias: string): KarBinding {
   try {
     const bound = binder(image, graph);
+    if (!isPlainObject(bound)) {
+      throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${alias} KAR binder must return an object.`, alias);
+    }
     return {
-      knowledgeRoot: requireDigest(bound.knowledgeRoot, `${alias}.knowledgeRoot`, 'COMPOSITION_KAR_UNBOUND'),
-      semanticRoot: requireDigest(bound.semanticRoot, `${alias}.semanticRoot`, 'COMPOSITION_KAR_UNBOUND'),
-      stateRoot: requireDigest(bound.stateRoot, `${alias}.stateRoot`, 'COMPOSITION_KAR_UNBOUND'),
-      objectRoot: requireDigest(bound.objectRoot, `${alias}.objectRoot`, 'COMPOSITION_KAR_UNBOUND'),
-      commitDigest: requireDigest(bound.commitDigest, `${alias}.commitDigest`, 'COMPOSITION_KAR_UNBOUND'),
+      knowledgeRoot: requireDigest(ownField(bound, 'knowledgeRoot'), `${alias}.knowledgeRoot`, 'COMPOSITION_KAR_UNBOUND'),
+      semanticRoot: requireDigest(ownField(bound, 'semanticRoot'), `${alias}.semanticRoot`, 'COMPOSITION_KAR_UNBOUND'),
+      stateRoot: requireDigest(ownField(bound, 'stateRoot'), `${alias}.stateRoot`, 'COMPOSITION_KAR_UNBOUND'),
+      objectRoot: requireDigest(ownField(bound, 'objectRoot'), `${alias}.objectRoot`, 'COMPOSITION_KAR_UNBOUND'),
+      commitDigest: requireDigest(ownField(bound, 'commitDigest'), `${alias}.commitDigest`, 'COMPOSITION_KAR_UNBOUND'),
     };
   } catch (error) {
     if (error instanceof CompositionError) throw error;
@@ -1018,7 +1367,7 @@ function mountImage(bytes: Uint8Array, path: string): KnowledgeImageV5 {
 
 function inspectV4(bytes: Uint8Array, path: string): { packDigest: string; manifestDigest: string } {
   try {
-    const pack = parsePackV4(copyBuffer(bytes));
+    const pack = parsePackV4(toOwnedArrayBuffer(bytes));
     if (!pack.meta.packDigest || !pack.meta.manifestDigest) {
       throw new Error('V4 pack is missing verified digests.');
     }
@@ -1031,16 +1380,21 @@ function inspectV4(bytes: Uint8Array, path: string): { packDigest: string; manif
   }
 }
 
-function normalizeFiles(files: { path: string; bytes: Uint8Array }[], alias: string): { path: string; bytes: Uint8Array }[] {
-  if (!Array.isArray(files) || files.length === 0 || files.length > COMPOSITION_MAX_FILES) {
+function normalizeFiles(files: unknown, alias: string): { path: string; bytes: Uint8Array }[] {
+  const items = requireDenseArray(files, alias);
+  if (items.length === 0 || items.length > COMPOSITION_MAX_FILES) {
     throw new CompositionError('COMPOSITION_INVALID', `${alias} must contain 1–${COMPOSITION_MAX_FILES} files.`, alias);
   }
   const seen = new Set<string>();
-  const rows = files.map((file) => {
-    if (!validRelativePath(file.path)) throw new CompositionError('COMPOSITION_INVALID', `${alias} has an invalid file path.`, alias);
-    if (seen.has(file.path)) throw new CompositionError('COMPOSITION_DUPLICATE', `${alias} repeats ${file.path}.`, alias);
-    seen.add(file.path);
-    return { path: file.path, bytes: asBytes(file.bytes, `${alias}:${file.path}`) };
+  const rows = items.map((file, index) => {
+    if (!isPlainObject(file)) {
+      throw new CompositionError('COMPOSITION_INVALID', `${alias}[${index}] must be an object.`, alias);
+    }
+    const filePath = ownField(file, 'path');
+    if (!validRelativePath(filePath)) throw new CompositionError('COMPOSITION_INVALID', `${alias} has an invalid file path.`, alias);
+    if (seen.has(filePath)) throw new CompositionError('COMPOSITION_DUPLICATE', `${alias} repeats ${filePath}.`, alias);
+    seen.add(filePath);
+    return { path: filePath, bytes: snapshotBytes(ownField(file, 'bytes'), `${alias}:${filePath}`) };
   });
   rows.sort((left, right) => compareUtf16(left.path, right.path));
   return rows;
@@ -1059,7 +1413,7 @@ function requireTokenOrFalse(value: string): boolean {
   }
 }
 
-function agree(actual: string, claimed: string | undefined, path: string): void {
+function agree(actual: string, claimed: unknown, path: string): void {
   if (claimed !== undefined && claimed !== actual) {
     throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${path} does not match the supplied bytes.`, path);
   }
