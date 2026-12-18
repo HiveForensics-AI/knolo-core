@@ -628,18 +628,51 @@ async function claimIsLive(claim: string): Promise<boolean> {
   }
 }
 
-async function readOfferIndex(
+export async function readOfferIndex(
   homeDir: string
 ): Promise<Record<string, string>> {
+  let text: string;
   try {
-    return JSON.parse(await readFile(indexPath(homeDir), 'utf8')) as Record<
-      string,
-      string
-    >;
+    text = await readFile(indexPath(homeDir), 'utf8');
   } catch (error) {
-    if (isNotFound(error)) return {};
+    if (isNotFound(error)) return emptyOfferIndex();
     throw error;
   }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text) as unknown;
+  } catch {
+    throw new Error('V5 exchange offer index is malformed.');
+  }
+  return normalizeOfferIndex(parsed);
+}
+
+/**
+ * The replay ledger is a security control, so a damaged index must fail closed
+ * instead of silently granting a replay claim. Only a plain object whose every
+ * own value is a non-empty receipt id is accepted; the returned map has a null
+ * prototype so inherited names such as `constructor` or `__proto__` can never
+ * be mistaken for a recorded offer.
+ */
+export function normalizeOfferIndex(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('V5 exchange offer index is malformed.');
+  }
+  const index = emptyOfferIndex();
+  for (const key of Object.keys(value)) {
+    const entry = Object.prototype.hasOwnProperty.call(value, key)
+      ? (value as Record<string, unknown>)[key]
+      : undefined;
+    if (typeof entry !== 'string' || entry.length === 0) {
+      throw new Error('V5 exchange offer index is malformed.');
+    }
+    index[key] = entry;
+  }
+  return index;
+}
+
+function emptyOfferIndex(): Record<string, string> {
+  return Object.create(null) as Record<string, string>;
 }
 
 function indexPath(homeDir: string): string {
