@@ -1,6 +1,11 @@
 import { digest } from '../experimental/kar/canonicalize.js';
 import { CortexError } from './errors.js';
-import { CORTEX_DOSSIER_FORMAT, type CortexDossier, type CortexTraceV1 } from './types.js';
+import { snapshotCortexJson } from './snapshot.js';
+import {
+  CORTEX_DOSSIER_FORMAT,
+  type CortexDossier,
+  type CortexTraceV1,
+} from './types.js';
 import { validateCortexTrace } from './validate.js';
 
 /**
@@ -25,27 +30,84 @@ export function createCortexDossier(trace: CortexTraceV1): CortexDossier {
   return { ...body, dossierRoot: digest(body) };
 }
 
-export function verifyCortexDossier(dossier: unknown, trace: CortexTraceV1): { ok: true } | { ok: false; code: string; message: string } {
+type VerificationFailure = { ok: false; code: string; message: string };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function fail(code: string, message: string): VerificationFailure {
+  return { ok: false, code, message };
+}
+
+export function verifyCortexDossier(
+  dossier: unknown,
+  trace: CortexTraceV1
+): { ok: true } | VerificationFailure {
   try {
-    const valid = validateCortexTrace(trace);
-    if (!dossier || typeof dossier !== 'object') {
-      return { ok: false, code: 'CORTEX_TRACE_INVALID', message: 'Dossier must be an object.' };
+    // Snapshot the trace once; validation and the expected dossier both read
+    // the snapshot, never the caller's object again.
+    const traceSnapshot = snapshotCortexJson(trace, 'trace') as CortexTraceV1;
+    const valid = validateCortexTrace(traceSnapshot);
+    if (!isPlainObject(dossier)) {
+      return fail('CORTEX_TRACE_INVALID', 'Dossier must be an object.');
     }
-    const claimed = dossier as CortexDossier;
-    if (claimed.format !== CORTEX_DOSSIER_FORMAT) {
-      return { ok: false, code: 'CORTEX_TRACE_INVALID', message: 'Unsupported dossier format.' };
+    // Accessors are invoked at most once: the root check and the trace
+    // comparison both read the snapshot, never the caller's object again.
+    const claimed = snapshotCortexJson(dossier, 'dossier') as Record<
+      string,
+      unknown
+    >;
+    if (
+      !Object.prototype.hasOwnProperty.call(claimed, 'format') ||
+      claimed.format !== CORTEX_DOSSIER_FORMAT
+    ) {
+      return fail('CORTEX_TRACE_INVALID', 'Unsupported dossier format.');
     }
-    const { dossierRoot, ...body } = claimed;
+    if (!Object.prototype.hasOwnProperty.call(claimed, 'dossierRoot')) {
+      return fail(
+        'CORTEX_ROOT_MISMATCH',
+        'Dossier root does not match the dossier body.'
+      );
+    }
+    const dossierRoot = claimed.dossierRoot;
+    const body: Record<string, unknown> = {};
+    for (const key of Object.keys(claimed)) {
+      if (key === 'dossierRoot') continue;
+      Object.defineProperty(body, key, {
+        value: claimed[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
     if (typeof dossierRoot !== 'string' || digest(body) !== dossierRoot) {
-      return { ok: false, code: 'CORTEX_ROOT_MISMATCH', message: 'Dossier root does not match the dossier body.' };
+      return fail(
+        'CORTEX_ROOT_MISMATCH',
+        'Dossier root does not match the dossier body.'
+      );
     }
     const expected = createCortexDossier(valid);
     if (digest(claimed) !== digest(expected)) {
-      return { ok: false, code: 'CORTEX_ROOT_MISMATCH', message: 'Dossier body does not match the trace.' };
+      return fail(
+        'CORTEX_ROOT_MISMATCH',
+        'Dossier body does not match the trace.'
+      );
     }
     return { ok: true };
   } catch (error) {
-    if (error instanceof CortexError) return { ok: false, code: error.code, message: error.message };
-    return { ok: false, code: 'CORTEX_TRACE_INVALID', message: error instanceof Error ? error.message : 'Dossier verification failed.' };
+    try {
+      if (error instanceof CortexError) {
+        return fail(error.code, error.message);
+      }
+      return fail(
+        'CORTEX_TRACE_INVALID',
+        error instanceof Error ? error.message : 'Dossier verification failed.'
+      );
+    } catch {
+      return fail('CORTEX_TRACE_INVALID', 'Dossier verification failed.');
+    }
   }
 }
