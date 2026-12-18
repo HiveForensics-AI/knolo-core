@@ -47,7 +47,7 @@ test('V5 query index helpers accept cross-realm and SharedArrayBuffer binary inp
   assert.equal(createKnowledgeQueryIndexV5(sab).indexRoot, baseline.indexRoot);
 
   const detachedU8 = new Uint8Array(image.bytes);
-  detachedU8.buffer.transfer();
+  structuredClone(detachedU8.buffer, { transfer: [detachedU8.buffer] });
   assert.throws(
     () => createKnowledgeQueryIndexV5(detachedU8),
     /tampered|malformed/i
@@ -55,7 +55,7 @@ test('V5 query index helpers accept cross-realm and SharedArrayBuffer binary inp
 
   const detachedAb = new ArrayBuffer(image.bytes.length);
   new Uint8Array(detachedAb).set(image.bytes);
-  detachedAb.transfer();
+  structuredClone(detachedAb, { transfer: [detachedAb] });
   assert.throws(
     () => verifyKnowledgeQueryIndexV5(detachedAb, baseline),
     /tampered|malformed/i
