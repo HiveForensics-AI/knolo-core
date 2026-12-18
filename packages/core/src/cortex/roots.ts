@@ -13,7 +13,11 @@ import { CORTEX_TRACE_FORMAT } from './types.js';
 
 function assertRecord(value: unknown, path: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new CortexError('CORTEX_TRACE_INVALID', `${path} must be an object.`, path);
+    throw new CortexError(
+      'CORTEX_TRACE_INVALID',
+      `${path} must be an object.`,
+      path
+    );
   }
   return value as Record<string, unknown>;
 }
@@ -28,11 +32,19 @@ function ownField(record: Record<string, unknown>, key: string): unknown {
 
 function assertDenseArray(value: unknown, path: string): readonly unknown[] {
   if (!Array.isArray(value)) {
-    throw new CortexError('CORTEX_TRACE_INVALID', `${path} must be an array.`, path);
+    throw new CortexError(
+      'CORTEX_TRACE_INVALID',
+      `${path} must be an array.`,
+      path
+    );
   }
   for (let i = 0; i < value.length; i += 1) {
     if (!hasOwn(value, i)) {
-      throw new CortexError('CORTEX_TRACE_INVALID', `${path}[${i}] must not be a sparse array hole.`, `${path}[${i}]`);
+      throw new CortexError(
+        'CORTEX_TRACE_INVALID',
+        `${path}[${i}] must not be a sparse array hole.`,
+        `${path}[${i}]`
+      );
     }
   }
   return value;
@@ -40,25 +52,47 @@ function assertDenseArray(value: unknown, path: string): readonly unknown[] {
 
 function assertString(value: unknown, path: string): string {
   if (typeof value !== 'string') {
-    throw new CortexError('CORTEX_TRACE_INVALID', `${path} must be a string.`, path);
+    throw new CortexError(
+      'CORTEX_TRACE_INVALID',
+      `${path} must be a string.`,
+      path
+    );
   }
   return value;
 }
 
 function assertFiniteNumber(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isFinite(value) || Object.is(value, -0)) {
-    throw new CortexError('CORTEX_TRACE_INVALID', `${path} must be a finite number.`, path);
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    Object.is(value, -0)
+  ) {
+    throw new CortexError(
+      'CORTEX_TRACE_INVALID',
+      `${path} must be a finite number.`,
+      path
+    );
   }
   return value;
 }
 
-function canonicalImageIdentity(value: unknown, path: string): CortexImageIdentity {
+function canonicalImageIdentity(
+  value: unknown,
+  path: string
+): CortexImageIdentity {
   const record = assertRecord(value, path);
   const kind = ownField(record, 'kind');
   if (kind !== 'v4-pack' && kind !== 'v5-image') {
-    throw new CortexError('CORTEX_TRACE_INVALID', `${path}.kind must be v4-pack or v5-image.`, `${path}.kind`);
+    throw new CortexError(
+      'CORTEX_TRACE_INVALID',
+      `${path}.kind must be v4-pack or v5-image.`,
+      `${path}.kind`
+    );
   }
-  const stateRoot = assertString(ownField(record, 'stateRoot'), `${path}.stateRoot`);
+  const stateRoot = assertString(
+    ownField(record, 'stateRoot'),
+    `${path}.stateRoot`
+  );
   const out: CortexImageIdentity = { kind, stateRoot };
   const commitDigest = ownField(record, 'commitDigest');
   if (commitDigest !== undefined) {
@@ -73,12 +107,18 @@ function canonicalImageIdentity(value: unknown, path: string): CortexImageIdenti
 
 export function cortexQuestionDigest(question: string): string {
   if (typeof question !== 'string') {
-    throw new CortexError('CORTEX_POLICY_INVALID', 'Question must be a string.', 'question');
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      'Question must be a string.',
+      'question'
+    );
   }
   return digest(question);
 }
 
-export function cortexEvidenceRoot(evidence: readonly CortexEvidenceRefV1[]): string {
+export function cortexEvidenceRoot(
+  evidence: readonly CortexEvidenceRefV1[]
+): string {
   const items = assertDenseArray(evidence, 'selectedEvidence');
   return digest(
     items.map((raw, index) => {
@@ -86,48 +126,70 @@ export function cortexEvidenceRoot(evidence: readonly CortexEvidenceRefV1[]): st
       const item = assertRecord(raw, path);
       const source = ownField(item, 'source');
       if (source !== undefined && typeof source !== 'string') {
-        throw new CortexError('CORTEX_TRACE_INVALID', `${path}.source must be a string.`, `${path}.source`);
+        throw new CortexError(
+          'CORTEX_TRACE_INVALID',
+          `${path}.source must be a string.`,
+          `${path}.source`
+        );
       }
       return {
         excerpt: assertString(ownField(item, 'excerpt'), `${path}.excerpt`),
         id: assertString(ownField(item, 'id'), `${path}.id`),
         score: assertFiniteNumber(ownField(item, 'score'), `${path}.score`),
         source: source ?? '',
-        sourceDigest: assertString(ownField(item, 'sourceDigest'), `${path}.sourceDigest`),
+        sourceDigest: assertString(
+          ownField(item, 'sourceDigest'),
+          `${path}.sourceDigest`
+        ),
       };
-    }),
+    })
   );
 }
 
 export function cortexAnswerRoot(answer: CortexAnswerV1): string {
   const record = assertRecord(answer, 'answer');
-  const citations = assertDenseArray(ownField(record, 'citations'), 'answer.citations').map((raw, index) => {
+  const citations = assertDenseArray(
+    ownField(record, 'citations'),
+    'answer.citations'
+  ).map((raw, index) => {
     const path = `answer.citations[${index}]`;
     const item = assertRecord(raw, path);
     return {
-      evidenceId: assertString(ownField(item, 'evidenceId'), `${path}.evidenceId`),
+      evidenceId: assertString(
+        ownField(item, 'evidenceId'),
+        `${path}.evidenceId`
+      ),
       excerpt: assertString(ownField(item, 'excerpt'), `${path}.excerpt`),
     };
   });
-  const claims = assertDenseArray(ownField(record, 'claims'), 'answer.claims').map((raw, index) => {
+  const claims = assertDenseArray(
+    ownField(record, 'claims'),
+    'answer.claims'
+  ).map((raw, index) => {
     const path = `answer.claims[${index}]`;
     const item = assertRecord(raw, path);
-    const evidenceIds = assertDenseArray(ownField(item, 'evidenceIds'), `${path}.evidenceIds`).map((id, idIndex) =>
-      assertString(id, `${path}.evidenceIds[${idIndex}]`),
-    );
+    const evidenceIds = assertDenseArray(
+      ownField(item, 'evidenceIds'),
+      `${path}.evidenceIds`
+    ).map((id, idIndex) => assertString(id, `${path}.evidenceIds[${idIndex}]`));
     return {
       evidenceIds,
       text: assertString(ownField(item, 'text'), `${path}.text`),
     };
   });
-  const gaps = assertDenseArray(ownField(record, 'gaps'), 'answer.gaps').map((raw, index) => {
-    const path = `answer.gaps[${index}]`;
-    const item = assertRecord(raw, path);
-    return {
-      reason: assertString(ownField(item, 'reason'), `${path}.reason`),
-      subquestion: assertString(ownField(item, 'subquestion'), `${path}.subquestion`),
-    };
-  });
+  const gaps = assertDenseArray(ownField(record, 'gaps'), 'answer.gaps').map(
+    (raw, index) => {
+      const path = `answer.gaps[${index}]`;
+      const item = assertRecord(raw, path);
+      return {
+        reason: assertString(ownField(item, 'reason'), `${path}.reason`),
+        subquestion: assertString(
+          ownField(item, 'subquestion'),
+          `${path}.subquestion`
+        ),
+      };
+    }
+  );
   return digest({
     citations,
     claims,
@@ -149,18 +211,33 @@ export function cortexTraceRoot(input: {
   evidenceRoot: string;
 }): string {
   const record = assertRecord(input, 'trace');
-  const answerRoot = assertString(ownField(record, 'answerRoot'), 'trace.answerRoot');
-  const evidenceRoot = assertString(ownField(record, 'evidenceRoot'), 'trace.evidenceRoot');
-  const questionDigest = assertString(ownField(record, 'questionDigest'), 'trace.questionDigest');
-  const image = canonicalImageIdentity(ownField(record, 'image'), 'trace.image');
+  const answerRoot = assertString(
+    ownField(record, 'answerRoot'),
+    'trace.answerRoot'
+  );
+  const evidenceRoot = assertString(
+    ownField(record, 'evidenceRoot'),
+    'trace.evidenceRoot'
+  );
+  const questionDigest = assertString(
+    ownField(record, 'questionDigest'),
+    'trace.questionDigest'
+  );
+  const image = canonicalImageIdentity(
+    ownField(record, 'image'),
+    'trace.image'
+  );
   const policy = assertRecord(ownField(record, 'policy'), 'trace.policy');
   const rounds = assertDenseArray(ownField(record, 'rounds'), 'trace.rounds');
-  const selectedIds = assertDenseArray(ownField(record, 'selectedIds'), 'trace.selectedIds').map((id, index) =>
-    assertString(id, `trace.selectedIds[${index}]`),
-  );
+  const selectedIds = assertDenseArray(
+    ownField(record, 'selectedIds'),
+    'trace.selectedIds'
+  ).map((id, index) => assertString(id, `trace.selectedIds[${index}]`));
   const rawKarEvaluations = ownField(record, 'karEvaluations');
   const karEvaluations =
-    rawKarEvaluations === undefined ? [] : assertDenseArray(rawKarEvaluations, 'trace.karEvaluations');
+    rawKarEvaluations === undefined
+      ? []
+      : assertDenseArray(rawKarEvaluations, 'trace.karEvaluations');
   const body: Record<string, unknown> = {
     answerRoot,
     evidenceRoot,
@@ -178,24 +255,41 @@ export function cortexTraceRoot(input: {
 }
 
 export function sealCortexTrace(
-  input: Omit<CortexTraceV1, 'receipt'> & { createdAt?: string },
+  input: Omit<CortexTraceV1, 'receipt'> & { createdAt?: string }
 ): CortexTraceV1 {
   const record = assertRecord(input, 'trace');
   const question = assertString(ownField(record, 'question'), 'trace.question');
-  const questionDigest = assertString(ownField(record, 'questionDigest'), 'trace.questionDigest');
-  const image = canonicalImageIdentity(ownField(record, 'image'), 'trace.image');
-  const policy = assertRecord(ownField(record, 'policy'), 'trace.policy') as unknown as CortexPolicyV1;
-  const rounds = assertDenseArray(ownField(record, 'rounds'), 'trace.rounds') as readonly CortexRoundV1[];
+  const questionDigest = assertString(
+    ownField(record, 'questionDigest'),
+    'trace.questionDigest'
+  );
+  const image = canonicalImageIdentity(
+    ownField(record, 'image'),
+    'trace.image'
+  );
+  const policy = assertRecord(
+    ownField(record, 'policy'),
+    'trace.policy'
+  ) as unknown as CortexPolicyV1;
+  const rounds = assertDenseArray(
+    ownField(record, 'rounds'),
+    'trace.rounds'
+  ) as readonly CortexRoundV1[];
   const selectedEvidence = assertDenseArray(
     ownField(record, 'selectedEvidence'),
-    'trace.selectedEvidence',
+    'trace.selectedEvidence'
   ) as readonly CortexEvidenceRefV1[];
   const answer = ownField(record, 'answer') as CortexAnswerV1;
-  const karEvaluations = ownField(record, 'karEvaluations') as readonly KarResultRefV1[] | undefined;
+  const karEvaluations = ownField(record, 'karEvaluations') as
+    readonly KarResultRefV1[] | undefined;
   const karPlan = ownField(record, 'karPlan');
   const createdAt = ownField(record, 'createdAt');
   if (createdAt !== undefined && typeof createdAt !== 'string') {
-    throw new CortexError('CORTEX_TRACE_INVALID', 'trace.createdAt must be a string.', 'trace.createdAt');
+    throw new CortexError(
+      'CORTEX_TRACE_INVALID',
+      'trace.createdAt must be a string.',
+      'trace.createdAt'
+    );
   }
   const answerRoot = cortexAnswerRoot(answer);
   const evidenceRoot = cortexEvidenceRoot(selectedEvidence);
@@ -210,7 +304,11 @@ export function sealCortexTrace(
     answerRoot,
     evidenceRoot,
   });
-  const receipt: CortexTraceV1['receipt'] = { traceRoot, answerRoot, evidenceRoot };
+  const receipt: CortexTraceV1['receipt'] = {
+    traceRoot,
+    answerRoot,
+    evidenceRoot,
+  };
   if (createdAt !== undefined) receipt.createdAt = createdAt;
   const trace: CortexTraceV1 = {
     format: CORTEX_TRACE_FORMAT,
