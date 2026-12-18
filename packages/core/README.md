@@ -906,8 +906,7 @@ Apache-2.0
 `packages/core/src/unicode17_tables.ts` and the Unicode conformance test
 fixtures are derived from Unicode Character Database (UCD) 17.0.0 data files
 (`UnicodeData.txt`, `DerivedNormalizationProps.txt`,
-`CompositionExclusions.txt`, `CaseFolding.txt`, `PropList.txt`, and
-`NormalizationTest.txt`), distributed under the Unicode License v3:
+`PropList.txt`, and `NormalizationTest.txt`), distributed under the Unicode License v3:
 
 ```text
 UNICODE LICENSE V3

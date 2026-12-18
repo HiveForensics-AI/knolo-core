@@ -35,18 +35,24 @@ export function assertWithinSerializationBudget(
   const maxWork = options?.maxWork ?? V5_MAX_SERIALIZATION_WORK;
   const maxBytes = options?.maxBytes ?? V5_MAX_SERIALIZATION_BYTES;
   const maxDepth = options?.maxDepth ?? 1024;
-  const memo = new WeakMap<object, { work: number; bytes: number }>();
+  // height is the container nesting below the node (0 for a container with
+  // no container child), so a memoized DAG node reused deeper is still
+  // checked against maxDepth.
+  const memo = new WeakMap<
+    object,
+    { work: number; bytes: number; height: number }
+  >();
   const active = new WeakSet<object>();
 
   const measure = (
     node: unknown,
     depth: number
-  ): { work: number; bytes: number } => {
+  ): { work: number; bytes: number; height: number } => {
     if (node === null || node === undefined || typeof node === 'boolean') {
-      return { work: 1, bytes: 5 };
+      return { work: 1, bytes: 5, height: -1 };
     }
     if (typeof node === 'number' || typeof node === 'bigint') {
-      return { work: 1, bytes: 24 };
+      return { work: 1, bytes: 24, height: -1 };
     }
     if (typeof node === 'string') {
       // UTF-8 is at most 3 bytes per UTF-16 code unit (+ header/quotes).
@@ -58,23 +64,26 @@ export function assertWithinSerializationBudget(
       if (bytes > maxBytes) {
         throw new Error('V5 serialization byte budget exceeded.');
       }
-      return { work: 1, bytes };
+      return { work: 1, bytes, height: -1 };
     }
     if (node instanceof Uint8Array) {
       const bytes = addSaturated(node.length, 16, maxBytes);
       if (bytes > maxBytes) {
         throw new Error('V5 serialization byte budget exceeded.');
       }
-      return { work: 1, bytes };
+      return { work: 1, bytes, height: -1 };
     }
     if (typeof node !== 'object') {
-      return { work: 1, bytes: 9 };
+      return { work: 1, bytes: 9, height: -1 };
     }
     if (depth > maxDepth) {
       throw new Error('V5 serialization depth budget exceeded.');
     }
     const cached = memo.get(node);
     if (cached !== undefined) {
+      if (depth + cached.height > maxDepth) {
+        throw new Error('V5 serialization depth budget exceeded.');
+      }
       return cached;
     }
     if (active.has(node)) {
@@ -83,9 +92,18 @@ export function assertWithinSerializationBudget(
     active.add(node);
     let work = 1;
     let bytes = 16;
+    let childHeight = -1;
     if (Array.isArray(node)) {
       for (let i = 0; i < node.length; i++) {
+        // Stop at the first hole: encodeCbor rejects sparse arrays in O(1)
+        // at that index, so a huge sparse array is never scanned here.
+        if (!Object.prototype.hasOwnProperty.call(node, i)) {
+          break;
+        }
         const child = measure(node[i], depth + 1);
+        if (child.height >= 0) {
+          childHeight = Math.max(childHeight, child.height);
+        }
         work = addSaturated(work, child.work, maxWork);
         bytes = addSaturated(bytes, child.bytes, maxBytes);
         if (work > maxWork) {
@@ -108,6 +126,9 @@ export function assertWithinSerializationBudget(
           (node as Record<string, unknown>)[key],
           depth + 1
         );
+        if (child.height >= 0) {
+          childHeight = Math.max(childHeight, child.height);
+        }
         work = addSaturated(
           work,
           addSaturated(1, child.work, maxWork),
@@ -127,7 +148,7 @@ export function assertWithinSerializationBudget(
       }
     }
     active.delete(node);
-    const result = { work, bytes };
+    const result = { work, bytes, height: childHeight + 1 };
     memo.set(node, result);
     return result;
   };

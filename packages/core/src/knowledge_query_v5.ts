@@ -588,7 +588,7 @@ export function snapshotPlanV1(
     plan,
     malformed,
     snapshotContextV1('plan', undefined)
-  ) as unknown as KnowledgeQueryPlanV1;
+  ) as KnowledgeQueryPlanV5;
 }
 
 // References to built-ins, taken when the module loads. Under the threat model

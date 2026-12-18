@@ -442,3 +442,38 @@ test('mixed-case metadata filter returns identical hits with and without a query
   assert.deepEqual(indexed.hits, unindexed.hits);
   assert.equal(indexed.resultRoot, unindexed.resultRoot);
 });
+
+test('assertWithinSerializationBudget checks maxDepth for a shared DAG node reused deeper and stops at the first sparse hole', () => {
+  const shared = { a: { b: { c: 1 } } };
+  const dag = { x: shared, y: { p: { q: shared } } };
+  const tree = {
+    x: { a: { b: { c: 1 } } },
+    y: { p: { q: { a: { b: { c: 1 } } } } },
+  };
+  // Deepest container sits at depth 6 on both the tree and the shared DAG.
+  for (const value of [tree, dag]) {
+    assert.throws(
+      () => assertWithinSerializationBudget(value, { maxDepth: 5 }),
+      /serialization depth budget exceeded/
+    );
+    assert.doesNotThrow(() =>
+      assertWithinSerializationBudget(value, { maxDepth: 6 })
+    );
+  }
+
+  let reads = 0;
+  const sparse = new Proxy(new Array(10_000_000), {
+    getOwnPropertyDescriptor(target, key) {
+      reads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  const started = Date.now();
+  assert.doesNotThrow(() => assertWithinSerializationBudget(sparse));
+  assert.ok(reads <= 2, `sparse array inspected ${reads} indices`);
+  assert.ok(Date.now() - started < 5000);
+  assert.throws(
+    () => canonicalCbor(new Array(10_000_000)),
+    /Sparse arrays are not supported/
+  );
+});

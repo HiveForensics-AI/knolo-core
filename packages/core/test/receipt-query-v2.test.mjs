@@ -106,6 +106,23 @@ function bundle({ version = V2, matcher = 'unicode-nfkc-v2' } = {}) {
   };
 }
 
+// Recomputes the record digest of a full (unredacted) bundle after its
+// receipt was mutated, so verification reaches the query-result checks
+// instead of stopping at the recordDigest comparison. Redacted bundles
+// carry no recordDigest and are returned unchanged.
+function redigest(b) {
+  if (b.receipt.recordDigest === undefined) return b;
+  const body = { ...b.receipt };
+  delete body.recordDigest;
+  b.receipt.recordDigest = digestDomain(
+    'openclaw-query-receipt',
+    canonicalCbor(body)
+  );
+  return b;
+}
+
+const QUERY_RESULT_MISMATCH = /Receipt bundle query result mismatch: /;
+
 function redact(value) {
   const receipt = { ...value.receipt };
   delete receipt.caller;
@@ -398,13 +415,15 @@ test('openclaw-knolo-query-v2 and bundle schemas reject every plan variant that 
 
   for (const redacted of [false, true]) {
     for (const [label, mutate] of variants) {
-      const b = bundle({ redacted });
+      const b = redacted ? redact(bundle()) : bundle();
       assert.equal(
         validates('knolo-receipt-bundle-v1.schema.json', b),
         true,
         `baseline valid (${redacted ? 'redacted' : 'full'})`
       );
+      assert.doesNotThrow(() => verifyKnoloReceiptBundleV1(b, image.bytes));
       mutate(b.receipt.queryResult.plan);
+      redigest(b);
       assert.equal(
         validates('knolo-receipt-bundle-v1.schema.json', b),
         false,
@@ -419,7 +438,7 @@ test('openclaw-knolo-query-v2 and bundle schemas reject every plan variant that 
       }
       assert.throws(
         () => verifyKnoloReceiptBundleV1(b, image.bytes),
-        undefined,
+        QUERY_RESULT_MISMATCH,
         `core must reject ${label} (${redacted ? 'redacted' : 'full'})`
       );
     }
@@ -481,28 +500,51 @@ test('Draft 2020-12 receipt schemas and runtime verifier agree in both direction
   assert.throws(() => verifyKnoloReceiptBundleV1(fullExtraCaller, image.bytes));
 
   // 3. v2 plan with non-integer filter value or whitespace-only term: both schema and runtime reject.
-  const floatFilter = bundle();
-  floatFilter.receipt.queryResult.plan.filters = [
-    { field: 'meta.score', op: '=', value: 1.5 },
-  ];
-  assert.equal(
-    validates('knolo-receipt-bundle-v1.schema.json', floatFilter),
-    false
-  );
-  assert.equal(
-    validates('openclaw-knolo-query-v2.schema.json', floatFilter.receipt),
-    false
-  );
-  assert.throws(() => verifyKnoloReceiptBundleV1(floatFilter, image.bytes));
+  // A non-integer filter value cannot be re-encoded canonically, so the full
+  // bundle is checked in its redacted form (no recordDigest) to make sure the
+  // runtime rejection comes from the query-result verification itself.
+  for (const redacted of [false, true]) {
+    const floatFilter = redacted ? redact(bundle()) : bundle();
+    floatFilter.receipt.queryResult.plan.filters = [
+      { field: 'meta.score', op: '=', value: 1.5 },
+    ];
+    assert.equal(
+      validates('knolo-receipt-bundle-v1.schema.json', floatFilter),
+      false
+    );
+    if (!redacted) {
+      assert.equal(
+        validates('openclaw-knolo-query-v2.schema.json', floatFilter.receipt),
+        false
+      );
+    }
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(floatFilter, image.bytes),
+      redacted
+        ? /Receipt bundle query result mismatch: Malformed V5 version 2 query filter\.$/
+        : /V5 CBOR numbers must be safe integers\.$/
+    );
+  }
 
-  const wsTerm = bundle();
-  wsTerm.receipt.queryResult.plan.textQuery.terms = [
-    { text: '   ', phrase: false },
-  ];
-  assert.equal(validates('knolo-receipt-bundle-v1.schema.json', wsTerm), false);
-  assert.equal(
-    validates('openclaw-knolo-query-v2.schema.json', wsTerm.receipt),
-    false
-  );
-  assert.throws(() => verifyKnoloReceiptBundleV1(wsTerm, image.bytes));
+  for (const redacted of [false, true]) {
+    const wsTerm = redacted ? redact(bundle()) : bundle();
+    wsTerm.receipt.queryResult.plan.textQuery.terms = [
+      { text: '   ', phrase: false },
+    ];
+    redigest(wsTerm);
+    assert.equal(
+      validates('knolo-receipt-bundle-v1.schema.json', wsTerm),
+      false
+    );
+    if (!redacted) {
+      assert.equal(
+        validates('openclaw-knolo-query-v2.schema.json', wsTerm.receipt),
+        false
+      );
+    }
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(wsTerm, image.bytes),
+      QUERY_RESULT_MISMATCH
+    );
+  }
 });
