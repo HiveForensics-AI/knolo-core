@@ -231,6 +231,15 @@ function defineDossierValue(target: Record<string, unknown>, key: string, value:
   Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
 }
 
+// Captured at module load so caller-supplied getters are invoked without
+// looking up Function.prototype.call (which a getter can override on itself).
+const reflectApply: typeof Reflect.apply = Reflect.apply;
+
+function defineDossierFields<T extends object>(target: T, fields: Record<string, unknown>): T {
+  for (const key of Object.keys(fields)) defineDossierValue(target as unknown as Record<string, unknown>, key, fields[key]);
+  return target;
+}
+
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
 const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
@@ -242,10 +251,10 @@ const UINT8_SET = Uint8Array.prototype.set;
 function cloneRealUint8Array(value: unknown): Uint8Array | null {
   if (!value || typeof value !== 'object') return null;
   try {
-    if (TYPED_ARRAY_TO_STRING_TAG?.call(value) !== 'Uint8Array') return null;
-    const buffer = TYPED_ARRAY_BUFFER?.call(value);
-    const byteOffset = TYPED_ARRAY_BYTE_OFFSET?.call(value);
-    const byteLength = TYPED_ARRAY_BYTE_LENGTH?.call(value);
+    if ((TYPED_ARRAY_TO_STRING_TAG ? reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) : undefined) !== 'Uint8Array') return null;
+    const buffer = (TYPED_ARRAY_BUFFER ? reflectApply(TYPED_ARRAY_BUFFER, value, []) : undefined);
+    const byteOffset = (TYPED_ARRAY_BYTE_OFFSET ? reflectApply(TYPED_ARRAY_BYTE_OFFSET, value, []) : undefined);
+    const byteLength = (TYPED_ARRAY_BYTE_LENGTH ? reflectApply(TYPED_ARRAY_BYTE_LENGTH, value, []) : undefined);
     if (
       !(buffer instanceof ArrayBuffer)
       || typeof byteOffset !== 'number'
@@ -253,9 +262,9 @@ function cloneRealUint8Array(value: unknown): Uint8Array | null {
     ) {
       return null;
     }
-    ARRAY_BUFFER_BYTE_LENGTH?.call(buffer);
+    if (ARRAY_BUFFER_BYTE_LENGTH) reflectApply(ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
     const copy = new Uint8Array(byteLength);
-    UINT8_SET.call(copy, new Uint8Array(buffer, byteOffset, byteLength));
+    reflectApply(UINT8_SET, copy, [new Uint8Array(buffer, byteOffset, byteLength)]);
     return copy;
   } catch {
     return null;
@@ -265,10 +274,10 @@ function cloneRealUint8Array(value: unknown): Uint8Array | null {
 function cloneRealArrayBuffer(value: unknown): ArrayBuffer | null {
   if (!value || typeof value !== 'object') return null;
   try {
-    const byteLength = ARRAY_BUFFER_BYTE_LENGTH?.call(value);
+    const byteLength = (ARRAY_BUFFER_BYTE_LENGTH ? reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []) : undefined);
     if (typeof byteLength !== 'number') return null;
     const copy = new Uint8Array(byteLength);
-    UINT8_SET.call(copy, new Uint8Array(value as ArrayBuffer));
+    reflectApply(UINT8_SET, copy, [new Uint8Array(value as ArrayBuffer)]);
     return copy.buffer;
   } catch {
     return null;
@@ -298,7 +307,7 @@ function readOwnDossierField(
   if (requireEnumerable && desc.enumerable !== true) return { present: false, value: undefined };
   if ('get' in desc || 'set' in desc) {
     try {
-      return { present: true, value: desc.get ? desc.get.call(target) : undefined };
+      return { present: true, value: desc.get ? reflectApply(desc.get, target, []) : undefined };
     } catch {
       rejectDossierInput('Property getter threw while reading dossier input.');
     }
@@ -357,7 +366,7 @@ function snapshotDossierJson(
 
 function snapshotDossierArray(array: unknown[], path: string, state: StrictSnapshotState, depth: number): unknown[] {
   const length = readOwnDossierField(array, 'length').value;
-  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > MAX_ARRAY_LENGTH) {
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || Object.is(length, -0) || length > MAX_ARRAY_LENGTH) {
     rejectDossierInput(path + ' has an invalid array length.');
   }
   if (length > MAX_DOSSIER_NODES - state.visited) {
@@ -464,7 +473,7 @@ function snapshotDossierGraphValue(value: unknown, state: StrictSnapshotState, d
   try {
     if (safeIsArray(object)) {
       const length = readOwnDossierField(object, 'length').value;
-      if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || length > MAX_ARRAY_LENGTH) {
+      if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || Object.is(length, -0) || length > MAX_ARRAY_LENGTH) {
         rejectDossierInput('graph/plan array has an invalid length.');
       }
       if (length > MAX_DOSSIER_NODES - state.visited) {
@@ -556,7 +565,7 @@ function copyLenientDescriptor(
   let value: unknown;
   if ('get' in descriptor || 'set' in descriptor) {
     try {
-      value = descriptor.get ? descriptor.get.call(source) : undefined;
+      value = descriptor.get ? reflectApply(descriptor.get, source, []) : undefined;
     } catch {
       rejectDossierInput('Property getter threw while reading graph/plan input.');
     }
@@ -632,7 +641,7 @@ function snapshotDossierInput(input: unknown): DossierVerificationInput {
   }
   const lenient: StrictSnapshotState = { seen: new Set(), visited: 0 };
   const strict: StrictSnapshotState = { seen: new Set(), visited: 0 };
-  const snapshot = Object.assign(Object.create(null), {
+  const snapshot = defineDossierFields(Object.create(null) as Record<string, unknown>, {
     image: snapshotDossierImage(field('image').value),
     graph: snapshotDossierGraphValue(field('graph').value, lenient, 0),
     plan: snapshotDossierGraphValue(field('plan').value, lenient, 0),
@@ -643,14 +652,14 @@ function snapshotDossierInput(input: unknown): DossierVerificationInput {
   const evaluation = field('evaluation');
   // An absent or undefined evaluation was never compared; null is compared.
   if (evaluation.present && evaluation.value !== undefined) {
-    snapshot.evaluation = snapshotDossierJson(evaluation.value, 'evaluation', strict, null, 0);
+    defineDossierValue(snapshot as unknown as Record<string, unknown>, 'evaluation', snapshotDossierJson(evaluation.value, 'evaluation', strict, null, 0));
   }
   const evidenceMarkdown = field('evidenceMarkdown');
   if (evidenceMarkdown.present && evidenceMarkdown.value !== undefined) {
     if (typeof evidenceMarkdown.value !== 'string') {
       rejectDossierInput('Dossier verification input.evidenceMarkdown must be a string.');
     }
-    snapshot.evidenceMarkdown = evidenceMarkdown.value;
+    defineDossierValue(snapshot as unknown as Record<string, unknown>, 'evidenceMarkdown', evidenceMarkdown.value);
   }
   return snapshot;
 }
@@ -731,14 +740,14 @@ function verifyDossierSnapshot(input: DossierVerificationInput): KarVerification
     return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier certificate mismatch', status: actual.status };
   }
   if (
-    Object.prototype.hasOwnProperty.call(input, 'evaluation')
+    reflectApply(Object.prototype.hasOwnProperty, input, ['evaluation']) as boolean
     && input.evaluation !== undefined
     && canonicalize(input.evaluation) !== canonicalize(actual.evaluation)
   ) {
     return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier result mismatch', status: actual.status };
   }
   if (
-    Object.prototype.hasOwnProperty.call(input, 'evidenceMarkdown')
+    reflectApply(Object.prototype.hasOwnProperty, input, ['evidenceMarkdown']) as boolean
     && input.evidenceMarkdown !== undefined
     && input.evidenceMarkdown !== renderKarDossier(actual)
   ) {

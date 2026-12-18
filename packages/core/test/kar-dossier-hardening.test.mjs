@@ -802,3 +802,108 @@ test('pre-captured descriptors prevent sparse-array getter TOCTOU, missing descr
   const vNonEnumImg = assertFailsClosed(nonEnumImgInput, 'non-enumerable bytes on mounted image');
   assert.equal(vNonEnumImg.code, 'KAR_IMAGE_REJECTED');
 });
+
+function hijackDossierCall(fn) {
+  Object.defineProperty(fn, 'call', {
+    configurable: true,
+    value() {
+      throw new Error('hijacked Function.prototype.call on getter');
+    },
+  });
+  return fn;
+}
+
+function accessorWithHijackedCall(target, key, value) {
+  let reads = 0;
+  Object.defineProperty(target, key, {
+    enumerable: true,
+    configurable: true,
+    get: hijackDossierCall(function () {
+      reads += 1;
+      return value;
+    }),
+  });
+  return () => reads;
+}
+
+test('getters with a hijacked own call property are invoked via Reflect.apply', () => {
+  const baseline = verifyNoThrow(baseInput());
+  assert.equal(baseline.ok, true);
+
+  // Top-level input getter (readOwnDossierField).
+  const top = baseInput();
+  const certificate = top.certificate;
+  delete top.certificate;
+  const topReads = accessorWithHijackedCall(top, 'certificate', certificate);
+  assert.equal(verifyNoThrow(top).ok, true);
+  assert.equal(topReads(), 1);
+
+  // Manifest record getter (snapshotDossierJson).
+  const manifestInput = baseInput();
+  const format = manifestInput.manifest.format;
+  delete manifestInput.manifest.format;
+  const manifestReads = accessorWithHijackedCall(manifestInput.manifest, 'format', format);
+  assert.equal(verifyNoThrow(manifestInput).ok, true);
+  assert.equal(manifestReads(), 1);
+
+  // Graph object getter (copyLenientDescriptor).
+  const graphInput = baseInput();
+  const version = graphInput.graph.version;
+  delete graphInput.graph.version;
+  const graphReads = accessorWithHijackedCall(graphInput.graph, 'version', version);
+  assert.equal(verifyNoThrow(graphInput).ok, true);
+  assert.equal(graphReads(), 1);
+
+  // Graph array element accessor.
+  const arrayInput = baseInput();
+  const nodes = arrayInput.graph.graph.nodes;
+  const node0 = nodes[0];
+  const nodeReads = accessorWithHijackedCall(nodes, '0', node0);
+  assert.equal(verifyNoThrow(arrayInput).ok, true);
+  assert.equal(nodeReads(), 1);
+
+  // Plan getter.
+  const planInput = baseInput();
+  const profile = planInput.plan.profile;
+  delete planInput.plan.profile;
+  const planReads = accessorWithHijackedCall(planInput.plan, 'profile', profile);
+  assert.equal(verifyNoThrow(planInput).ok, true);
+  assert.equal(planReads(), 1);
+});
+
+test('polluted Object.prototype setters do not alter dossier snapshots and proxy -0 array length fails closed', () => {
+  const pollutedKeys = ['format', 'queryDigest', 'image', 'semanticRoot', 'planRoot', 'karRoot', 'resultDigest', 'evaluation', 'evidenceMarkdown', 'version', 'graph', 'nodes', 'proposition'];
+  const polluted = [];
+  try {
+    for (const key of pollutedKeys) {
+      Object.defineProperty(Object.prototype, key, {
+        configurable: true,
+        set() {
+          polluted.push(key);
+        },
+        get() {
+          return undefined;
+        },
+      });
+    }
+    const verdict = verifyNoThrow(baseInput());
+    assert.equal(polluted.length, 0, 'inherited setters invoked: ' + polluted.join(','));
+    assert.equal(verdict.ok, true);
+  } finally {
+    for (const key of pollutedKeys) delete Object.prototype[key];
+  }
+
+  const negZeroLength = new Proxy([], {
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === 'length') return { value: -0, writable: true, enumerable: false, configurable: false };
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+  const certInput = baseInput();
+  certInput.certificate.evidenceIds = negZeroLength;
+  assert.equal(assertFailsClosed(certInput, 'certificate evidenceIds proxy length -0').code, 'KAR_RESULT_INVALID');
+
+  const graphInput = baseInput();
+  graphInput.graph.graph.nodes = negZeroLength;
+  assert.equal(assertFailsClosed(graphInput, 'graph nodes proxy length -0').code, 'KAR_RESULT_INVALID');
+});
