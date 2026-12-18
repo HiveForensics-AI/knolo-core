@@ -9,6 +9,7 @@ import {
   appendKnowledgeQueryHistoryV5,
   canonicalCbor,
   createKnowledgeImageV5,
+  createKnowledgeQueryIndexV5,
   createKnowledgeQueryHistoryV5,
   deserializeKnowledgeQueryHistoryV1,
   digestDomain,
@@ -292,10 +293,7 @@ test('conformance/v5 query-v1 (unchanged) and query-v2-text-matcher reference fi
 
   const v2Fixture = JSON.parse(
     readFileSync(
-      path.join(
-        repoRoot,
-        'conformance/v5/query-v2-text-matcher.fixture.json'
-      ),
+      path.join(repoRoot, 'conformance/v5/query-v2-text-matcher.fixture.json'),
       'utf8'
     )
   );
@@ -362,4 +360,85 @@ test('public TypeScript consumer compatibility: parseKnowledgeQueryV5 returns li
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('v2 query plans reject -0 and non-safe-integer filter values consistently with query history', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('hello world'),
+        meta: { n: 0 },
+      },
+    ],
+    events: [],
+  });
+  for (const badValue of [-0, 1.5, Number.MAX_SAFE_INTEGER + 2]) {
+    assert.throws(
+      () =>
+        queryKnowledgeImageV5(image, {
+          version: 2,
+          source: 'knowledge-image-v5',
+          kind: null,
+          filters: [{ field: 'meta.n', op: '=', value: badValue }],
+          search: null,
+          limit: 10,
+          textQuery: {
+            mode: 'all',
+            rank: 'id',
+            matcher: 'unicode-nfkc-v2',
+            terms: [{ text: 'hello', phrase: false }],
+          },
+        }),
+      /Malformed V5 version 2 query filter/
+    );
+  }
+});
+
+test('valid legacy images larger than 16 MiB still create and mount under the serialization byte budget', () => {
+  const payload = new Uint8Array(17 * 1024 * 1024);
+  payload[0] = 0x4b;
+  payload[payload.length - 1] = 0x5a;
+  const created = createKnowledgeImageV5({
+    objects: [{ kind: 'source', bytes: payload, meta: { label: 'large' } }],
+    events: [],
+  });
+  const mounted = mountKnowledgeImageV5(created.bytes);
+  assert.equal(mounted.stateRoot, created.stateRoot);
+  assert.equal(mounted.objects.length, 1);
+  assert.equal(mounted.objects[0].bytes.length, payload.length);
+});
+
+test('mixed-case metadata filter returns identical hits with and without a query index', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('hello world'),
+        meta: { Owner: 'Alice' },
+      },
+    ],
+    events: [],
+  });
+  const index = createKnowledgeQueryIndexV5(image);
+  const plan = {
+    version: 2,
+    source: 'knowledge-image-v5',
+    kind: null,
+    filters: [{ field: 'meta.Owner', op: '=', value: 'alice' }],
+    search: null,
+    limit: 10,
+    textQuery: {
+      mode: 'all',
+      rank: 'id',
+      matcher: 'unicode-nfkc-v2',
+      terms: [{ text: 'hello', phrase: false }],
+    },
+  };
+  const unindexed = queryKnowledgeImageV5(image, plan);
+  const indexed = queryKnowledgeImageV5(image, plan, index);
+  assert.equal(unindexed.hits.length, 1);
+  assert.equal(indexed.hits.length, 1);
+  assert.deepEqual(indexed.hits, unindexed.hits);
+  assert.equal(indexed.resultRoot, unindexed.resultRoot);
 });

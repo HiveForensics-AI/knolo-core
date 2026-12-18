@@ -8,8 +8,8 @@ const CBOR_UTF8_DECODER = new TextDecoder('utf-8', {
   ignoreBOM: true,
 });
 export const V5_MAX_CBOR_DEPTH = 32;
-export const V5_MAX_SERIALIZATION_WORK = 1_000_000;
-export const V5_MAX_SERIALIZATION_BYTES = 16 * 1024 * 1024;
+export const V5_MAX_SERIALIZATION_WORK = 5_000_000;
+export const V5_MAX_SERIALIZATION_BYTES = 520 * 1024 * 1024;
 
 export type SerializationBudgetOptions = {
   maxWork?: number;
@@ -108,7 +108,11 @@ export function assertWithinSerializationBudget(
           (node as Record<string, unknown>)[key],
           depth + 1
         );
-        work = addSaturated(work, addSaturated(1, child.work, maxWork), maxWork);
+        work = addSaturated(
+          work,
+          addSaturated(1, child.work, maxWork),
+          maxWork
+        );
         bytes = addSaturated(
           bytes,
           addSaturated(keyBytes, child.bytes, maxBytes),

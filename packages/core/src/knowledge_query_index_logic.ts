@@ -223,8 +223,12 @@ export function candidateObjectIdsForKnowledgeQueryIndexV1(
     else candidate = new Set(ids.filter((id) => candidate?.has(id)));
   };
   if (plan.kind !== null) intersect(ownPosting(index.kindPostings, plan.kind));
-  for (const filter of plan.filters)
-    intersect(filterPostings(index, filter.field, filter.value));
+  for (const filter of plan.filters) {
+    const indexField = filter.field.startsWith('meta.')
+      ? `meta.${filter.field.slice(5).toLowerCase()}`
+      : filter.field;
+    intersect(filterPostings(index, indexField, filter.value));
+  }
   return candidate ?? new Set(index.objectIds);
 }
 

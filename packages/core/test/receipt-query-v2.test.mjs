@@ -425,3 +425,84 @@ test('openclaw-knolo-query-v2 and bundle schemas reject every plan variant that 
     }
   }
 });
+
+test('Draft 2020-12 receipt schemas and runtime verifier agree in both directions for full and redacted receipts', () => {
+  // 1. Redacted v2 receipt with malformed authorization or returned span: both schema and runtime reject.
+  const badAuth = redact(bundle());
+  badAuth.receipt.authorization = {};
+  assert.equal(
+    validates('knolo-receipt-bundle-v1.schema.json', badAuth),
+    false
+  );
+  assert.throws(() => verifyKnoloReceiptBundleV1(badAuth, image.bytes));
+
+  const badReturned = redact(bundle());
+  badReturned.receipt.returned = ['bad'];
+  assert.equal(
+    validates('knolo-receipt-bundle-v1.schema.json', badReturned),
+    false
+  );
+  assert.throws(() => verifyKnoloReceiptBundleV1(badReturned, image.bytes));
+
+  // 2. Full v2 receipt with unknown top-level field or unknown caller field: both schema and runtime reject.
+  const fullExtra = bundle();
+  const extraBody = { ...fullExtra.receipt, extra: 1 };
+  delete extraBody.recordDigest;
+  fullExtra.receipt = {
+    ...extraBody,
+    recordDigest: digestDomain(
+      'openclaw-query-receipt',
+      canonicalCbor(extraBody)
+    ),
+  };
+  assert.equal(
+    validates('knolo-receipt-bundle-v1.schema.json', fullExtra),
+    false
+  );
+  assert.throws(() => verifyKnoloReceiptBundleV1(fullExtra, image.bytes));
+
+  const fullExtraCaller = bundle();
+  const extraCallerBody = {
+    ...fullExtraCaller.receipt,
+    caller: { agentId: 'mcp', extra: 'x' },
+  };
+  delete extraCallerBody.recordDigest;
+  fullExtraCaller.receipt = {
+    ...extraCallerBody,
+    recordDigest: digestDomain(
+      'openclaw-query-receipt',
+      canonicalCbor(extraCallerBody)
+    ),
+  };
+  assert.equal(
+    validates('knolo-receipt-bundle-v1.schema.json', fullExtraCaller),
+    false
+  );
+  assert.throws(() => verifyKnoloReceiptBundleV1(fullExtraCaller, image.bytes));
+
+  // 3. v2 plan with non-integer filter value or whitespace-only term: both schema and runtime reject.
+  const floatFilter = bundle();
+  floatFilter.receipt.queryResult.plan.filters = [
+    { field: 'meta.score', op: '=', value: 1.5 },
+  ];
+  assert.equal(
+    validates('knolo-receipt-bundle-v1.schema.json', floatFilter),
+    false
+  );
+  assert.equal(
+    validates('openclaw-knolo-query-v2.schema.json', floatFilter.receipt),
+    false
+  );
+  assert.throws(() => verifyKnoloReceiptBundleV1(floatFilter, image.bytes));
+
+  const wsTerm = bundle();
+  wsTerm.receipt.queryResult.plan.textQuery.terms = [
+    { text: '   ', phrase: false },
+  ];
+  assert.equal(validates('knolo-receipt-bundle-v1.schema.json', wsTerm), false);
+  assert.equal(
+    validates('openclaw-knolo-query-v2.schema.json', wsTerm.receipt),
+    false
+  );
+  assert.throws(() => verifyKnoloReceiptBundleV1(wsTerm, image.bytes));
+});

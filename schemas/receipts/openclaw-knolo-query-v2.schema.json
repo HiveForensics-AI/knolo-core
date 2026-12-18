@@ -122,7 +122,16 @@
             "properties": {
               "field": { "type": "string" },
               "op": { "const": "=" },
-              "value": { "type": ["string", "number", "boolean", "null"] }
+              "value": {
+                "oneOf": [
+                  { "type": ["string", "boolean", "null"] },
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                ]
+              }
             }
           }
         },
@@ -165,7 +174,11 @@
                 "additionalProperties": false,
                 "required": ["text", "phrase"],
                 "properties": {
-                  "text": { "type": "string", "minLength": 1 },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "\\S"
+                  },
                   "phrase": { "type": "boolean" }
                 }
               }

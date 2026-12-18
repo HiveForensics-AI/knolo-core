@@ -113,8 +113,7 @@ export type KnowledgeQueryResultV2 = {
   resultRoot: Digest;
 };
 export type KnowledgeQueryResultV5 =
-  | KnowledgeQueryResultV1
-  | KnowledgeQueryResultV2;
+  KnowledgeQueryResultV1 | KnowledgeQueryResultV2;
 
 /**
  * Parse bounded EQL v1:
@@ -1284,7 +1283,9 @@ function isValidV2Scalar(value: unknown): boolean {
     value === null ||
     typeof value === 'string' ||
     typeof value === 'boolean' ||
-    (typeof value === 'number' && Number.isFinite(value))
+    (typeof value === 'number' &&
+      numberIsSafeInteger(value) &&
+      !Object.is(value, -0))
   );
 }
 

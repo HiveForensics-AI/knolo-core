@@ -190,8 +190,13 @@
         "hitCount": { "type": "integer", "minimum": 0 },
         "durationMs": { "type": "integer", "minimum": 0 },
         "queryResult": { "type": "object" },
-        "authorization": { "type": "object" },
-        "returned": { "type": "array" }
+        "authorization": {
+          "$ref": "openclaw-knolo-query-v1.schema.json#/$defs/authorization"
+        },
+        "returned": {
+          "type": "array",
+          "items": { "$ref": "openclaw-knolo-query-v1.schema.json#/$defs/span" }
+        }
       }
     },
     "redactedEvidence": {

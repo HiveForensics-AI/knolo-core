@@ -253,6 +253,7 @@ function verifyQuery(
     rejectUnknown(receipt, QUERY_FIELDS, 'Redacted query receipt');
   } else {
     requireFields(receipt, ['caller', 'recordDigest'], 'Query receipt');
+    rejectUnknown(receipt, QUERY_FIELDS, 'Query receipt');
     const digest = stringField(receipt, 'recordDigest', 'Query receipt');
     if (!STATE_ROOT.test(digest) || digest !== queryRecordDigest(receipt)) {
       throw new Error('Receipt bundle record digest mismatch.');
@@ -700,6 +701,7 @@ function canonicalizeJsonInner(value: unknown): unknown {
 
 function parseCaller(value: unknown): void {
   const caller = record(value, 'Receipt caller');
+  rejectUnknown(caller, ['agentId', 'runId', 'sessionId'], 'Receipt caller');
   const agentId = stringField(caller, 'agentId', 'Receipt caller');
   if (!agentId) throw new Error('Receipt caller agentId is empty.');
   for (const key of ['runId', 'sessionId']) {
