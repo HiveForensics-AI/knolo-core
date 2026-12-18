@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,7 +16,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '../../core/dist/index.js';
-import { answerPersona, buildPersonaPack } from '../bin/persona.mjs';
+import { answerPersona, buildPersonaPack, runPersonaCli } from '../bin/persona.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const cliPath = path.join(root, 'packages/cli/bin/knolo.mjs');
@@ -1101,5 +1102,113 @@ test('persona subcommands and adapter reject cross-subcommand flags and extra po
   await assert.rejects(
     () => answerPersona([baseImage, 'stray', '--evidence']),
     /Unexpected persona argument "stray"/
+  );
+});
+
+test('persona refuses symlink outputs/inputs, oversized persona.json, invalid model base URLs, and bogus help/duplicate flags', async (t) => {
+  const parent = tempDir();
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const { dir } = prepare(parent);
+  const baseImage = path.join(dir, 'dist', 'one.knolo');
+
+  // 1. build --out refuses existing and dangling symlinks without touching targets.
+  const targetFile = path.join(parent, 'victim.txt');
+  writeFileSync(targetFile, 'keep-me');
+  const existingLink = path.join(parent, 'existing-out.knolo');
+  symlinkSync(targetFile, existingLink);
+  const existingLinkRes = run(['persona', 'build', dir, '--out', existingLink], parent);
+  assert.notEqual(existingLinkRes.status, 0);
+  assert.match(existingLinkRes.stderr, /refusing symlink output/);
+  assert.equal(readFileSync(targetFile, 'utf8'), 'keep-me');
+
+  const danglingTarget = path.join(parent, 'does-not-exist.knolo');
+  const danglingLink = path.join(parent, 'dangling-out.knolo');
+  symlinkSync(danglingTarget, danglingLink);
+  const danglingLinkRes = run(['persona', 'build', dir, '--out', danglingLink], parent);
+  assert.notEqual(danglingLinkRes.status, 0);
+  assert.match(danglingLinkRes.stderr, /refusing symlink output/);
+  assert.equal(existsSync(danglingTarget), false);
+
+  // 2. verify refuses symlinked image inputs.
+  const imageLink = path.join(parent, 'linked.knolo');
+  symlinkSync(baseImage, imageLink);
+  const verifyLinkRes = run(['persona', 'verify', imageLink], parent);
+  assert.notEqual(verifyLinkRes.status, 0);
+  assert.match(verifyLinkRes.stderr, /expected a file/);
+
+  // 3. buildPersonaPack enforces MAX_FILE_BYTES on persona.json, and eval enforces it on fixtures.json.
+  const oversizedDir = tempDir();
+  t.after(() => rmSync(oversizedDir, { recursive: true, force: true }));
+  const { dir: bigDir } = prepare(oversizedDir);
+  writeFileSync(
+    path.join(bigDir, 'persona.json'),
+    JSON.stringify({ name: 'one', pad: 'a'.repeat(1024 * 1024 + 64) })
+  );
+  await assert.rejects(() => buildPersonaPack(bigDir), /larger than 1 MiB/);
+
+  const bigFixtures = path.join(parent, 'big-fixtures.json');
+  writeFileSync(
+    bigFixtures,
+    JSON.stringify({ cases: [], pad: 'a'.repeat(1024 * 1024 + 64) })
+  );
+  const bigEvalRes = run(
+    ['persona', 'eval', baseImage, '--fixtures', bigFixtures],
+    parent
+  );
+  assert.notEqual(bigEvalRes.status, 0);
+  assert.match(bigEvalRes.stderr, /file is larger than the limit/);
+
+  // 4. answerPersona validates --base-url and KNOLO_MODEL_BASE_URL before calling fetchImpl.
+  for (const badUrl of [
+    'file:///etc/passwd',
+    'http://user:pass@127.0.0.1:11434/v1',
+    'http://127.0.0.1:11434/v1?x=1',
+    'not-a-url',
+  ]) {
+    let calls = 0;
+    const res = await answerPersona(
+      [
+        baseImage,
+        '--situation',
+        'greeting',
+        '--prompt',
+        'hello',
+        '--model',
+        'fixture',
+        '--base-url',
+        badUrl,
+      ],
+      {
+        fetchImpl: async () => {
+          calls += 1;
+          throw new Error('fetch should not be called');
+        },
+        print() {},
+        printError() {},
+      }
+    );
+    assert.equal(res.exitCode, 1);
+    assert.equal(res.modelCalled, false);
+    assert.equal(calls, 0);
+  }
+
+  // 5. Reject cross-subcommand options alongside --help, duplicate --json/--evidence, and -h as a value.
+  const dupRes = run(['persona', 'build', dir, '--json', '--json'], parent);
+  assert.notEqual(dupRes.status, 0, 'duplicate --json should fail');
+  assert.match(dupRes.stderr, /Duplicate persona option "--json"/);
+
+  await assert.rejects(
+    () => runPersonaCli(['build', dir, '--out', '-h']),
+    /Missing --out/
+  );
+
+  await assert.rejects(
+    () => runPersonaCli(['init', 'extra-flag', '--out', 'bad.knolo', '--help']),
+    /Unknown persona option "--out" for init/
+  );
+
+  await assert.rejects(
+    () => answerPersona([baseImage, '--evidence', '--evidence']),
+    /Duplicate persona option "--evidence"/
   );
 });

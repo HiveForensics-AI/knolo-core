@@ -6,7 +6,8 @@
  * A KITE verdict describes the contract. It does not mean a claim is true.
  */
 import crypto from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { lstat, mkdir, open, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -105,13 +106,6 @@ export async function runPersonaCli(argv) {
     console.log(USAGE);
     return;
   }
-  if (flags.help) {
-    if (!SUBCOMMAND_FLAGS.has(sub)) {
-      throw new Error(`Unknown persona command "${sub}".\n${USAGE}`);
-    }
-    console.log(USAGE);
-    return;
-  }
   const allowed = SUBCOMMAND_FLAGS.get(sub);
   if (!allowed) {
     throw new Error(`Unknown persona command "${sub}".\n${USAGE}`);
@@ -120,6 +114,10 @@ export async function runPersonaCli(argv) {
     if (!allowed.has(flag)) {
       throw new Error(`Unknown persona option "${flag}" for ${sub}.\n${USAGE}`);
     }
+  }
+  if (flags.help) {
+    console.log(USAGE);
+    return;
   }
   if (positionals.length > 2) {
     throw new Error(`Unexpected persona argument "${positionals[2]}".\n${USAGE}`);
@@ -191,10 +189,15 @@ export async function answerPersona(
     );
     return { exitCode: 1, modelCalled: false };
   }
-  const base = (flags.baseUrl || env.KNOLO_MODEL_BASE_URL || 'http://127.0.0.1:11434/v1').replace(
-    /\/$/u,
-    ''
-  );
+  let base;
+  try {
+    base = normalizeModelBaseUrl(
+      flags.baseUrl || env.KNOLO_MODEL_BASE_URL || 'http://127.0.0.1:11434/v1'
+    );
+  } catch (error) {
+    printError(error instanceof Error ? error.message : String(error));
+    return { exitCode: 1, modelCalled: false };
+  }
   const headers = { 'content-type': 'application/json' };
   const apiKey =
     typeof env.KNOLO_MODEL_API_KEY === 'string' ? env.KNOLO_MODEL_API_KEY.trim() : '';
@@ -346,7 +349,7 @@ async function buildCommand(dirArg, flags) {
     ? path.resolve(process.cwd(), flags.out)
     : path.join(dir, 'dist', `${name}.knolo`);
   await mkdir(path.dirname(out), { recursive: true });
-  await writeFile(out, built.bytes);
+  await writeFileNoFollow(out, built.bytes);
   const body = {
     ok: true,
     name,
@@ -424,7 +427,7 @@ export async function buildPersonaPack(dir, { checkObligations = true } = {}) {
     (await readUserFile(path.join(dir, 'consent.json'), MAX_FILE_BYTES)).toString('utf8')
   );
   const profile = JSON.parse(
-    (await readFile(path.join(dir, 'persona.json'))).toString('utf8')
+    (await readUserFile(path.join(dir, 'persona.json'), MAX_FILE_BYTES)).toString('utf8')
   );
   if (!profile || typeof profile.name !== 'string' || !NAME.test(profile.name)) {
     throw new Error(
@@ -437,7 +440,7 @@ export async function buildPersonaPack(dir, { checkObligations = true } = {}) {
   const objects = [];
   for (const file of files) {
     const entry = byId.get(file.source);
-    const bytes = await readFile(file.full);
+    const bytes = await readUserFile(file.full, MAX_FILE_BYTES);
     const meta = {
       namespace: profile.name,
       persona: profile.name,
@@ -830,14 +833,17 @@ async function signConsent(dir, consent) {
   const keyPath = path.join(dir, 'creator-private.pem');
   let pem;
   try {
-    const stat = await lstat(keyPath);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0) {
+    pem = await readUserFile(keyPath, MAX_FILE_BYTES);
+    if (pem.length === 0) {
       throw new Error('missing creator signature');
     }
-    pem = await readFile(keyPath);
   } catch (error) {
-    if (error && error.code === 'ENOENT') throw new Error('missing creator signature');
-    if (error instanceof Error && error.message === 'missing creator signature') throw error;
+    if (
+      (error && error.code === 'ENOENT') ||
+      (error instanceof Error && error.message === 'PERSONA_PACK: expected a file.')
+    ) {
+      throw new Error('missing creator signature');
+    }
     throw error;
   }
   const signed = normalizeConsent(consent);
@@ -1192,13 +1198,110 @@ function resolveDir(dirArg) {
   return path.resolve(process.cwd(), dirArg);
 }
 
+const IO_CHUNK_BYTES = 65536;
+
+function normalizeModelBaseUrl(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new Error('PERSONA_MODEL_URL: model base URL must be non-empty.');
+  }
+  let parsed;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    throw new Error('PERSONA_MODEL_URL: model base URL must be a valid http(s) URL.');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('PERSONA_MODEL_URL: model base URL must use http or https.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('PERSONA_MODEL_URL: model base URL must not contain credentials.');
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error('PERSONA_MODEL_URL: model base URL must not contain query or fragment.');
+  }
+  return parsed.toString().replace(/\/+$/u, '');
+}
+
+async function writeFileNoFollow(file, data) {
+  const noFollow = fsConstants.O_NOFOLLOW ?? 0;
+  if (!noFollow) {
+    try {
+      const info = await lstat(file);
+      if (info.isSymbolicLink()) {
+        throw new Error(`PERSONA_PACK: refusing symlink output ${file}.`);
+      }
+    } catch (error) {
+      if (!error || error.code !== 'ENOENT') throw error;
+    }
+  }
+  const flags =
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | noFollow;
+  let handle;
+  try {
+    handle = await open(file, flags, 0o644);
+  } catch (error) {
+    if (error && error.code === 'ELOOP') {
+      throw new Error(`PERSONA_PACK: refusing symlink output ${file}.`);
+    }
+    throw error;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) {
+      throw new Error(`PERSONA_PACK: output path is not a regular file: ${file}.`);
+    }
+    await handle.writeFile(data);
+  } finally {
+    await handle.close();
+  }
+}
+
 async function readUserFile(file, maxBytes) {
-  if (!file) throw new Error('PERSONA_PACK: missing file.');
+  if (typeof file !== 'string' || !file.trim() || file.includes('\0')) {
+    throw new Error('PERSONA_PACK: missing file.');
+  }
   const resolved = path.resolve(process.cwd(), file);
-  const stat = await lstat(resolved);
-  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('PERSONA_PACK: expected a file.');
-  if (stat.size > maxBytes) throw new Error('PERSONA_PACK: file is larger than the limit.');
-  return readFile(resolved);
+  const noFollow = fsConstants.O_NOFOLLOW ?? 0;
+  if (!noFollow) {
+    const pre = await lstat(resolved);
+    if (!pre.isFile() || pre.isSymbolicLink()) {
+      throw new Error('PERSONA_PACK: expected a file.');
+    }
+  }
+  const flags =
+    fsConstants.O_RDONLY | noFollow | (fsConstants.O_NONBLOCK ?? 0);
+  let handle;
+  try {
+    handle = await open(resolved, flags);
+  } catch (error) {
+    if (error && error.code === 'ELOOP') {
+      throw new Error('PERSONA_PACK: expected a file.');
+    }
+    throw error;
+  }
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) throw new Error('PERSONA_PACK: expected a file.');
+    if (stat.size > maxBytes) {
+      throw new Error('PERSONA_PACK: file is larger than the limit.');
+    }
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const want = Math.min(IO_CHUNK_BYTES, maxBytes - total + 1);
+      const buffer = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(buffer, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error('PERSONA_PACK: file is larger than the limit.');
+      }
+      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    await handle.close();
+  }
 }
 
 function parseArgs(argv) {
@@ -1209,6 +1312,8 @@ function parseArgs(argv) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--json') {
+      if (flags.json)
+        throw new Error(`Duplicate persona option "${arg}".\n${USAGE}`);
       flags.json = true;
       seenFlags.push('--json');
     } else if (arg === '--dir') {
@@ -1243,7 +1348,11 @@ function parseChatArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') flags.help = true;
-    else if (arg === '--evidence') flags.evidence = true;
+    else if (arg === '--evidence') {
+      if (flags.evidence)
+        throw new Error(`Duplicate persona option "${arg}".`);
+      flags.evidence = true;
+    }
     else if (arg === '--situation') {
       if (flags.situation !== undefined)
         throw new Error(`Duplicate persona option "${arg}".`);
@@ -1275,7 +1384,7 @@ function parseChatArgs(argv) {
 
 function takeValue(argv, index, name) {
   const value = argv[index];
-  if (!value || !value.trim() || value.startsWith('--')) {
+  if (!value || !value.trim() || value.startsWith('--') || value === '-h') {
     throw new Error(`Missing ${name}.\n${USAGE}`);
   }
   return value;
