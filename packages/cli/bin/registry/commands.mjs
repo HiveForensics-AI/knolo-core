@@ -77,7 +77,10 @@ export async function runHubSearch(
   delete body.nextCursor;
   validatePacksResponse(body);
 
-  if (flags.json) print(JSON.stringify(body, null, 2));
+  if (flags.refs) {
+    const refs = body.packs.map(searchPackRef);
+    if (refs.length) print(refs.join('\n'));
+  } else if (flags.json) print(JSON.stringify(body, null, 2));
   else print(renderSearchTable(body.packs));
 
   return { registry, url: collected.url, body };
@@ -1265,6 +1268,7 @@ export function parseSearchArgs(args) {
     const arg = args[i];
     if (
       arg === '--json' ||
+      arg === '--refs' ||
       arg === '--official' ||
       arg === '--agents' ||
       arg === '--research'
@@ -1287,8 +1291,10 @@ export function parseSearchArgs(args) {
   const query = positional.join(' ').trim();
   if (!query)
     throw new Error(
-      'Usage: knolo search <query> [--format V4|V5] [--license <id>] [--official] [--agents] [--research] [--json] [--registry <url>]'
+      'Usage: knolo search <query> [--format V4|V5] [--license <id>] [--official] [--agents] [--research] [--json | --refs] [--registry <url>]'
     );
+  if (flags.refs && flags.json)
+    throw new Error('Choose one search output format: --refs or --json.');
   if (
     flags.format &&
     !['V4', 'V5'].includes(String(flags.format).toUpperCase())
@@ -1453,12 +1459,32 @@ async function unlinkIfPresent(filePath) {
   }
 }
 
+function searchPackName(pack) {
+  return pack.id || pack.name || `${pack.publisher || ''}/${pack.slug || ''}`;
+}
+
+function searchPackRef(pack) {
+  const name = pack && searchPackName(pack);
+  const version = pack?.version;
+  // Keep each reference a single argument a reader can copy into knolo add.
+  if (
+    typeof name === 'string' &&
+    typeof version === 'string' &&
+    version !== 'latest' &&
+    /^[\p{L}\p{N}._+-]+$/u.test(version)
+  ) {
+    const ref = `${name}@${version}`;
+    if (ref.trim() === ref && isHubAddInvocation([ref])) return ref;
+  }
+  throw new Error('Cannot print an exact pack reference. Try --json.');
+}
+
 export function renderSearchTable(packs) {
   if (!packs.length) return 'No packs found.';
 
   const rows = packs.map((pack) =>
     [
-      pack.id || pack.name || `${pack.publisher || ''}/${pack.slug || ''}`,
+      searchPackName(pack),
       pack.version ?? '',
       pack.format ?? '',
       pack.license ?? '',
