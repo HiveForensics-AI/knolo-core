@@ -13,6 +13,39 @@ function buildSampleReflexBytes() {
   return built.image.bytes;
 }
 
+function buildRichSampleReflexBytes() {
+  const built = buildReflexImageV1({
+    namespace: 'support',
+    sources: [{ bytes: new TextEncoder().encode('Never request a password.') }],
+    atoms: [
+      {
+        schema: 'knolo.reflex.atom/v1',
+        type: 'procedure',
+        key: 'support.account-recovery',
+        scope: { namespace: 'support', locale: 'en' },
+        requires: [],
+        conflicts: [],
+        sourceIds: [],
+        body: {
+          steps: ['Identify the provider.'],
+          mustNot: ['Request a password.'],
+        },
+      },
+    ],
+    bundles: [
+      {
+        schema: 'knolo.reflex.bundle/v1',
+        key: 'support.account-recovery.default',
+        namespace: 'support',
+        atomKeys: ['support.account-recovery'],
+        outputSchema: { type: 'object' },
+        renderer: 'reflex-renderer-v1',
+      },
+    ],
+  });
+  return built.image.bytes;
+}
+
 function nullProtoDesc(fields) {
   return Object.assign(Object.create(null), fields);
 }
@@ -484,7 +517,7 @@ test('verifyReflexImageV1 rejects cross-realm and prototype-mutated Promises and
 });
 
 test('verifyReflexImageV1 resists Array.prototype[Symbol.iterator], Set.prototype.add, and Array.prototype.push pollution', () => {
-  const bytes = buildSampleReflexBytes();
+  const bytes = buildRichSampleReflexBytes();
   const origArrayIterator = Object.getOwnPropertyDescriptor(
     Array.prototype,
     Symbol.iterator
@@ -554,7 +587,10 @@ test('verifyReflexImageV1 resists Array.prototype[Symbol.iterator], Set.prototyp
 
     const verified = verifyReflexImageV1(bytes);
     assert.equal(verified.valid, true);
-    assert.equal(verified.objects, 1);
+    assert.ok(verified.objects >= 4);
+    assert.equal(verified.atoms, 1);
+    assert.equal(verified.bundles, 1);
+    assert.equal(verified.projections, 1);
     assert.equal(verifyIteratorCalls, 0);
     assert.equal(verifySetAddCalls, 0);
     assert.equal(verifyPushCalls, 0);
@@ -571,6 +607,224 @@ test('verifyReflexImageV1 resists Array.prototype[Symbol.iterator], Set.prototyp
     }
     if (origArrayPush) {
       Object.defineProperty(Array.prototype, 'push', origArrayPush);
+    }
+  }
+});
+
+test('verifyReflexImageV1 rejects cyclic/generative getPrototypeOf Proxies and deep prototype chains without hanging', () => {
+  const bytes = buildSampleReflexBytes();
+
+  let cyclicCalls = 0;
+  const cyclicProxy = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        cyclicCalls += 1;
+        return cyclicProxy;
+      },
+    }
+  );
+  assert.throws(
+    () => verifyReflexImageV1(bytes, cyclicProxy),
+    /Invalid Reflex verification limits/
+  );
+  assert.equal(cyclicCalls, 0);
+
+  assert.throws(
+    () => verifyReflexImageV1(bytes, Object.create(cyclicProxy)),
+    /Invalid Reflex verification limits/
+  );
+  assert.equal(cyclicCalls, 0);
+
+  let generativeCalls = 0;
+  const generativeProxy = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        generativeCalls += 1;
+        return Object.create(generativeProxy);
+      },
+    }
+  );
+  assert.throws(
+    () => verifyReflexImageV1(bytes, generativeProxy),
+    /Invalid Reflex verification limits/
+  );
+  assert.throws(
+    () => verifyReflexImageV1(bytes, Object.create(generativeProxy)),
+    /Invalid Reflex verification limits/
+  );
+  assert.equal(generativeCalls, 0);
+
+  let deepProto = Object.create(null);
+  for (let i = 0; i < 40; i += 1) {
+    deepProto = Object.create(deepProto);
+  }
+  assert.throws(
+    () => verifyReflexImageV1(bytes, deepProto),
+    /Invalid Reflex verification limits/
+  );
+});
+
+test('verifyReflexImageV1 rejects non-throwing Proxies and Proxy Symbol.toStringTag traps with zero trap calls', () => {
+  const bytes = buildSampleReflexBytes();
+
+  for (const proxied of [
+    new Proxy({}, {}),
+    new Proxy(new Date(), {}),
+    new Proxy(/abc/, {}),
+    new Proxy(new Error('boom'), {}),
+  ]) {
+    assert.throws(
+      () => verifyReflexImageV1(bytes, proxied),
+      /Invalid Reflex verification limits/
+    );
+  }
+
+  let trapCalls = 0;
+  const spyProxy = new Proxy(
+    {},
+    {
+      get(target, key, receiver) {
+        trapCalls += 1;
+        if (key === Symbol.toStringTag) {
+          return 'Object';
+        }
+        return Reflect.get(target, key, receiver);
+      },
+      getOwnPropertyDescriptor(target, key) {
+        trapCalls += 1;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      ownKeys(target) {
+        trapCalls += 1;
+        return Reflect.ownKeys(target);
+      },
+      getPrototypeOf(target) {
+        trapCalls += 1;
+        return Reflect.getPrototypeOf(target);
+      },
+    }
+  );
+
+  assert.throws(
+    () => verifyReflexImageV1(bytes, spyProxy),
+    /Invalid Reflex verification limits/
+  );
+  assert.equal(trapCalls, 0);
+});
+
+test('verifyReflexImageV1 rejects Object.create of built-in prototypes while accepting plain, null-proto, and custom class limits', () => {
+  const bytes = buildSampleReflexBytes();
+
+  for (const proto of [
+    Date.prototype,
+    RegExp.prototype,
+    Error.prototype,
+    Array.prototype,
+    Function.prototype,
+    Boolean.prototype,
+    Number.prototype,
+    String.prototype,
+    Map.prototype,
+    Set.prototype,
+    Promise.prototype,
+    ArrayBuffer.prototype,
+    DataView.prototype,
+  ]) {
+    assert.throws(
+      () => verifyReflexImageV1(bytes, Object.create(proto)),
+      /Invalid Reflex verification limits/
+    );
+  }
+
+  class CustomLimits {
+    maxObjects = 10;
+  }
+
+  const nullProtoLimits = Object.create(null);
+  nullProtoLimits.maxObjects = 10;
+
+  for (const validLimits of [
+    {},
+    nullProtoLimits,
+    new CustomLimits(),
+    Object.create({ maxObjects: 0 }),
+  ]) {
+    const verified = verifyReflexImageV1(bytes, validLimits);
+    assert.equal(verified.valid, true);
+  }
+});
+
+test('verifyReflexImageV1 ignores Error[Symbol.hasInstance] pollution and never reads .message on caught errors', () => {
+  const bytes = buildSampleReflexBytes();
+  const origHasInstance = Object.getOwnPropertyDescriptor(
+    Error,
+    Symbol.hasInstance
+  );
+
+  let hasInstanceCalls = 0;
+  let messageGetterCalls = 0;
+
+  const hostileError = new Error('hostile');
+  Object.defineProperty(hostileError, 'message', {
+    configurable: true,
+    get() {
+      messageGetterCalls += 1;
+      throw new Error('hostile .message getter invoked');
+    },
+  });
+
+  const throwingTarget = Object.create(null);
+  Object.defineProperty(throwingTarget, 'maxObjects', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw hostileError;
+    },
+  });
+
+  const throwingProto = new Proxy(
+    {},
+    {
+      getOwnPropertyDescriptor() {
+        throw hostileError;
+      },
+    }
+  );
+
+  try {
+    Object.defineProperty(Error, Symbol.hasInstance, {
+      configurable: true,
+      writable: true,
+      value() {
+        hasInstanceCalls += 1;
+        throw new Error('polluted Error[Symbol.hasInstance] invoked');
+      },
+    });
+
+    assert.throws(
+      () => verifyReflexImageV1(bytes, throwingTarget),
+      /must be a data property/
+    );
+    assert.throws(
+      () => verifyReflexImageV1(bytes, Object.create(throwingProto)),
+      /Invalid Reflex verification limits/
+    );
+    const detachedAb = new ArrayBuffer(4);
+    const detachedView = new Uint8Array(detachedAb);
+    detachedAb.transfer();
+    assert.throws(
+      () => verifyReflexImageV1(detachedView),
+      /Reflex image input must be a Uint8Array or ArrayBuffer/
+    );
+    assert.equal(hasInstanceCalls, 0);
+    assert.equal(messageGetterCalls, 0);
+  } finally {
+    if (origHasInstance) {
+      Object.defineProperty(Error, Symbol.hasInstance, origHasInstance);
+    } else {
+      delete Error[Symbol.hasInstance];
     }
   }
 });

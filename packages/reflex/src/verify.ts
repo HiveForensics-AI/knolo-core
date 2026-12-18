@@ -31,6 +31,7 @@ export type ReflexVerificationResult = {
 };
 
 type NodeUtilTypes = {
+  isProxy?: (value: unknown) => boolean;
   isPromise?: (value: unknown) => boolean;
   isNativeError?: (value: unknown) => boolean;
   isBoxedPrimitive?: (value: unknown) => boolean;
@@ -65,7 +66,6 @@ const OBJECT_IS = Object.is;
 const OBJECT_TO_STRING = Object.prototype.toString;
 const SYMBOL_TO_STRING_TAG = Symbol.toStringTag;
 const ARRAY_IS_ARRAY = Array.isArray;
-const ARRAY_BUFFER_CTOR = ArrayBuffer;
 const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
 const SHARED_ARRAY_BUFFER_CTOR =
   typeof SharedArrayBuffer === 'function' ? SharedArrayBuffer : undefined;
@@ -74,7 +74,10 @@ const ERROR_IS_ERROR =
   typeof (Error as unknown as { isError?: unknown }).isError === 'function'
     ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
     : undefined;
-const PROMISE_CTOR = Promise;
+const NODE_IS_PROXY =
+  typeof NODE_UTIL_TYPES?.isProxy === 'function'
+    ? NODE_UTIL_TYPES.isProxy
+    : undefined;
 const NODE_IS_PROMISE =
   typeof NODE_UTIL_TYPES?.isPromise === 'function'
     ? NODE_UTIL_TYPES.isPromise
@@ -170,6 +173,43 @@ const ALLOWED_LIMIT_KEYS = createStringSet([
   'maxBundles',
   'maxProjections',
   'maxObjectBytes',
+]);
+
+const MAX_PROTOTYPE_CHAIN_DEPTH = 32;
+
+function createObjectSet(
+  items: readonly (object | null | undefined)[]
+): Set<object> {
+  const set = new SET_CTOR<object>();
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (item && (typeof item === 'object' || typeof item === 'function')) {
+      REFLECT_APPLY(SET_ADD, set, [item]);
+    }
+  }
+  return set;
+}
+
+const DISALLOWED_LIMIT_PROTOTYPES = createObjectSet([
+  Array.prototype,
+  Function.prototype,
+  Error.prototype,
+  Date.prototype,
+  RegExp.prototype,
+  Boolean.prototype,
+  Number.prototype,
+  String.prototype,
+  Symbol.prototype,
+  BigInt.prototype,
+  Map.prototype,
+  Set.prototype,
+  WeakMap.prototype,
+  WeakSet.prototype,
+  Promise.prototype,
+  ArrayBuffer.prototype,
+  DataView.prototype,
+  TYPED_ARRAY_PROTO,
+  SHARED_ARRAY_BUFFER_CTOR?.prototype,
 ]);
 
 type ResolvedVerificationLimits = {
@@ -300,14 +340,8 @@ function isBuiltInNonRecord(value: object): boolean {
     if (NODE_IS_NATIVE_ERROR(value)) {
       return true;
     }
-  } else if (value instanceof ERROR_CTOR) {
-    return true;
   }
-  if (NODE_IS_PROMISE) {
-    if (NODE_IS_PROMISE(value)) {
-      return true;
-    }
-  } else if (value instanceof PROMISE_CTOR) {
+  if (NODE_IS_PROMISE && NODE_IS_PROMISE(value)) {
     return true;
   }
   if (NODE_IS_BOXED_PRIMITIVE) {
@@ -416,10 +450,20 @@ function isBuiltInNonRecord(value: object): boolean {
   return false;
 }
 
-function hasSymbolToStringTagInPrototypeChain(target: object): boolean {
-  let proto = REFLECT_GET_PROTOTYPE_OF(target);
+function hasDisallowedPrototypeChain(target: object): boolean {
+  let depth = 0;
+  let proto: object | null = REFLECT_GET_PROTOTYPE_OF(target);
   while (proto !== null) {
-    if (REFLECT_GET_OWN_PROPERTY_DESCRIPTOR(proto, SYMBOL_TO_STRING_TAG)) {
+    depth += 1;
+    if (depth > MAX_PROTOTYPE_CHAIN_DEPTH) {
+      return true;
+    }
+    if (
+      NODE_IS_PROXY?.(proto) ||
+      REFLECT_APPLY(SET_HAS, DISALLOWED_LIMIT_PROTOTYPES, [proto]) ||
+      REFLECT_GET_OWN_PROPERTY_DESCRIPTOR(proto, SYMBOL_TO_STRING_TAG) !==
+        undefined
+    ) {
       return true;
     }
     proto = REFLECT_GET_PROTOTYPE_OF(proto);
@@ -428,29 +472,30 @@ function hasSymbolToStringTagInPrototypeChain(target: object): boolean {
 }
 
 function snapshotAndResolveLimits(limits: unknown): ResolvedVerificationLimits {
-  if (!limits || typeof limits !== 'object') {
+  if (!limits || typeof limits !== 'object' || NODE_IS_PROXY?.(limits)) {
     throw new ERROR_CTOR(INVALID_LIMITS_ERROR);
   }
   const snapshot = OBJECT_CREATE(null) as Record<string, unknown>;
-  let ownNames: string[];
+  let ownNames: string[] = [];
+  let isInvalidLimits = false;
   try {
     if (
       ARRAY_IS_ARRAY(limits) ||
       OBJECT_GET_OWN_PROPERTY_SYMBOLS(limits).length > 0 ||
+      hasDisallowedPrototypeChain(limits) ||
       isBuiltInNonRecord(limits) ||
-      hasSymbolToStringTagInPrototypeChain(limits) ||
       REFLECT_APPLY(OBJECT_TO_STRING, limits, []) !== '[object Object]'
     ) {
-      throw new ERROR_CTOR(INVALID_LIMITS_ERROR);
+      isInvalidLimits = true;
+    } else {
+      ownNames = OBJECT_GET_OWN_PROPERTY_NAMES(limits);
     }
-    ownNames = OBJECT_GET_OWN_PROPERTY_NAMES(limits);
-  } catch (error) {
-    if (error instanceof ERROR_CTOR && error.message === INVALID_LIMITS_ERROR) {
-      throw error;
-    }
+  } catch {
     throw new ERROR_CTOR(INVALID_LIMITS_ERROR);
   }
-
+  if (isInvalidLimits) {
+    throw new ERROR_CTOR(INVALID_LIMITS_ERROR);
+  }
   for (let i = 0; i < ownNames.length; i += 1) {
     const key = ownNames[i];
     let desc: PropertyDescriptor | undefined;
@@ -491,80 +536,92 @@ function snapshotAndResolveLimits(limits: unknown): ResolvedVerificationLimits {
 }
 
 function assertValidImageInput(value: unknown): void {
-  if (!value || typeof value !== 'object') {
+  if (!value || typeof value !== 'object' || NODE_IS_PROXY?.(value)) {
     throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
   }
   if (TYPED_ARRAY_TAG && TYPED_ARRAY_BUFFER) {
+    let isUint8Array = false;
+    let buffer: ArrayBufferLike | undefined;
     try {
       if (REFLECT_APPLY(TYPED_ARRAY_TAG, value, []) === 'Uint8Array') {
-        const buffer = REFLECT_APPLY(
+        buffer = REFLECT_APPLY(
           TYPED_ARRAY_BUFFER,
           value,
           []
         ) as ArrayBufferLike;
-        if (isDetachedArrayBuffer(buffer)) {
-          throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
-        }
-        return;
+        isUint8Array = true;
       }
-    } catch (error) {
-      if (
-        error instanceof ERROR_CTOR &&
-        error.message === INVALID_IMAGE_INPUT_ERROR
-      ) {
-        throw error;
-      }
+    } catch {
       // Not a Uint8Array.
     }
-  } else if (value instanceof UINT8_ARRAY) {
-    if (isDetachedArrayBuffer(value.buffer)) {
-      throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
+    if (isUint8Array) {
+      if (isDetachedArrayBuffer(buffer)) {
+        throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
+      }
+      return;
     }
-    return;
   }
 
   if (ARRAY_BUFFER_BYTE_LENGTH) {
+    let isArrayBuffer = false;
     try {
       REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      isArrayBuffer = true;
+    } catch {
+      // Not an ArrayBuffer.
+    }
+    if (isArrayBuffer) {
       if (isDetachedArrayBuffer(value)) {
         throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
       }
       return;
-    } catch (error) {
-      if (
-        error instanceof ERROR_CTOR &&
-        error.message === INVALID_IMAGE_INPUT_ERROR
-      ) {
-        throw error;
-      }
-      // Not an ArrayBuffer.
     }
-  } else if (value instanceof ARRAY_BUFFER_CTOR) {
-    if (isDetachedArrayBuffer(value)) {
-      throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
-    }
-    return;
   }
 
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    let isSharedArrayBuffer = false;
     try {
       REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
-      return;
+      isSharedArrayBuffer = true;
     } catch {
       // Not a SharedArrayBuffer.
     }
-  } else if (
-    SHARED_ARRAY_BUFFER_CTOR &&
-    value instanceof SHARED_ARRAY_BUFFER_CTOR
-  ) {
-    return;
+    if (isSharedArrayBuffer) {
+      return;
+    }
   }
 
   throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
 }
 
+function copyFixedByteView(
+  buffer: ArrayBufferLike,
+  byteOffset: number,
+  byteLength: number
+): Uint8Array {
+  let view: Uint8Array;
+  try {
+    view = new UINT8_ARRAY(buffer, byteOffset, byteLength);
+  } catch (error) {
+    if (isDetachedArrayBuffer(buffer)) {
+      throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
+    }
+    throw error;
+  }
+  const owned = new UINT8_ARRAY(byteLength);
+  try {
+    REFLECT_APPLY(UINT8_ARRAY_SET, owned, [view]);
+  } catch (error) {
+    if (isDetachedArrayBuffer(buffer)) {
+      throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
+    }
+    throw error;
+  }
+  return owned;
+}
+
 function extractOwnedImageBytes(value: unknown): Uint8Array {
-  if (!value || typeof value !== 'object') {
+  if (!value || typeof value !== 'object' || NODE_IS_PROXY?.(value)) {
     throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
   }
   if (
@@ -573,106 +630,71 @@ function extractOwnedImageBytes(value: unknown): Uint8Array {
     TYPED_ARRAY_BYTE_OFFSET &&
     TYPED_ARRAY_BYTE_LENGTH
   ) {
+    let isUint8Array = false;
+    let buffer: ArrayBufferLike | undefined;
     try {
       if (REFLECT_APPLY(TYPED_ARRAY_TAG, value, []) === 'Uint8Array') {
-        const buffer = REFLECT_APPLY(
+        buffer = REFLECT_APPLY(
           TYPED_ARRAY_BUFFER,
           value,
           []
         ) as ArrayBufferLike;
-        if (isDetachedArrayBuffer(buffer)) {
-          throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
-        }
-        const byteOffset = REFLECT_APPLY(
-          TYPED_ARRAY_BYTE_OFFSET,
-          value,
-          []
-        ) as number;
-        const byteLength = REFLECT_APPLY(
-          TYPED_ARRAY_BYTE_LENGTH,
-          value,
-          []
-        ) as number;
-        const view = new UINT8_ARRAY(buffer, byteOffset, byteLength);
-        const owned = new UINT8_ARRAY(byteLength);
-        REFLECT_APPLY(UINT8_ARRAY_SET, owned, [view]);
-        return owned;
+        isUint8Array = true;
       }
-    } catch (error) {
-      if (
-        error instanceof ERROR_CTOR &&
-        error.message === INVALID_IMAGE_INPUT_ERROR
-      ) {
-        throw error;
-      }
+    } catch {
       // Not a Uint8Array.
     }
-  } else if (value instanceof UINT8_ARRAY) {
-    if (isDetachedArrayBuffer(value.buffer)) {
-      throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
-    }
-    const owned = new UINT8_ARRAY(value.byteLength);
-    REFLECT_APPLY(UINT8_ARRAY_SET, owned, [value]);
-    return owned;
-  }
-
-  if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try {
-      const byteLength = REFLECT_APPLY(
-        ARRAY_BUFFER_BYTE_LENGTH,
+    if (isUint8Array && buffer) {
+      if (isDetachedArrayBuffer(buffer)) {
+        throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
+      }
+      const byteOffset = REFLECT_APPLY(
+        TYPED_ARRAY_BYTE_OFFSET,
         value,
         []
       ) as number;
+      const byteLength = REFLECT_APPLY(
+        TYPED_ARRAY_BYTE_LENGTH,
+        value,
+        []
+      ) as number;
+      return copyFixedByteView(buffer, byteOffset, byteLength);
+    }
+  }
+
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    let isArrayBuffer = false;
+    let byteLength = 0;
+    try {
+      byteLength = REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []) as number;
+      isArrayBuffer = true;
+    } catch {
+      // Not an ArrayBuffer.
+    }
+    if (isArrayBuffer) {
       if (isDetachedArrayBuffer(value)) {
         throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
       }
-      const view = new UINT8_ARRAY(value as ArrayBuffer, 0, byteLength);
-      const owned = new UINT8_ARRAY(byteLength);
-      REFLECT_APPLY(UINT8_ARRAY_SET, owned, [view]);
-      return owned;
-    } catch (error) {
-      if (
-        error instanceof ERROR_CTOR &&
-        error.message === INVALID_IMAGE_INPUT_ERROR
-      ) {
-        throw error;
-      }
-      // Not an ArrayBuffer.
+      return copyFixedByteView(value as ArrayBuffer, 0, byteLength);
     }
-  } else if (value instanceof ARRAY_BUFFER_CTOR) {
-    if (isDetachedArrayBuffer(value)) {
-      throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
-    }
-    const byteLength = value.byteLength;
-    const view = new UINT8_ARRAY(value, 0, byteLength);
-    const owned = new UINT8_ARRAY(byteLength);
-    REFLECT_APPLY(UINT8_ARRAY_SET, owned, [view]);
-    return owned;
   }
 
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    let isSharedArrayBuffer = false;
+    let byteLength = 0;
     try {
-      const byteLength = REFLECT_APPLY(
+      byteLength = REFLECT_APPLY(
         SHARED_ARRAY_BUFFER_BYTE_LENGTH,
         value,
         []
       ) as number;
-      const view = new UINT8_ARRAY(value as SharedArrayBuffer, 0, byteLength);
-      const owned = new UINT8_ARRAY(byteLength);
-      REFLECT_APPLY(UINT8_ARRAY_SET, owned, [view]);
-      return owned;
+      isSharedArrayBuffer = true;
     } catch {
       // Not a SharedArrayBuffer.
     }
-  } else if (
-    SHARED_ARRAY_BUFFER_CTOR &&
-    value instanceof SHARED_ARRAY_BUFFER_CTOR
-  ) {
-    const byteLength = value.byteLength;
-    const view = new UINT8_ARRAY(value, 0, byteLength);
-    const owned = new UINT8_ARRAY(byteLength);
-    REFLECT_APPLY(UINT8_ARRAY_SET, owned, [view]);
-    return owned;
+    if (isSharedArrayBuffer) {
+      return copyFixedByteView(value as SharedArrayBuffer, 0, byteLength);
+    }
   }
 
   throw new ERROR_CTOR(INVALID_IMAGE_INPUT_ERROR);
