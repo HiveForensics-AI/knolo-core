@@ -206,7 +206,7 @@ test('parseSemanticRoot accepts cross-realm and SharedArrayBuffer Uint8Arrays an
 
   // Detached ArrayBuffer must fail cleanly with KiteError('KITE_GRAPH_INVALID').
   const detached = new Uint8Array(payload);
-  detached.buffer.transfer();
+  structuredClone(detached.buffer, { transfer: [detached.buffer] });
   assert.throws(
     () => parseSemanticRoot(detached),
     (err) =>
