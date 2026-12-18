@@ -31,7 +31,8 @@ overrides remain unsupported.
 ## Canonical plan
 
 The parser normalizes keyword spelling, text case, whitespace, field names, and
-filter order. The plan is encoded as canonical CBOR:
+filter order. In `WHERE`, `JOIN`, and `ORDER BY`, `META.rank` and `meta.RANK`
+both produce the canonical field `meta.rank`. The plan is encoded as canonical CBOR:
 
 ```text
 {

@@ -396,10 +396,9 @@ function parseLiteral(token: Token | undefined): KnowledgeQueryScalarV1 {
 }
 
 function isSupportedField(field: string): boolean {
+  const lower = field.toLowerCase();
   return (
-    field.toLowerCase() === 'id' ||
-    field.toLowerCase() === 'kind' ||
-    /^meta\.[A-Za-z0-9_-]+$/u.test(field)
+    lower === 'id' || lower === 'kind' || /^meta\.[a-z0-9_-]+$/u.test(lower)
   );
 }
 function normalizeField(field: string): string {
