@@ -361,6 +361,69 @@ test('a late report failure restores the previous export and allows retry', asyn
   }
 });
 
+test('a rollback failure retains the staging directory for recovery', async (t) => {
+  const { home, configPath } = await builtBox({
+    skill: 'Monday tram service.',
+  });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const out = path.join(home, 'share');
+  const options = { config, out, license: 'MIT', scopes: [] };
+  const image = path.join(out, 'skills.v5');
+  const report = path.join(out, 'export-report.json');
+  await exportBox(options);
+  const originalReport = await readFile(report);
+  let reportFailed = false;
+  let rollbackFailed = false;
+  const { writeFile: write, rename } = fs;
+  fs.writeFile = async (target, ...args) => {
+    if (target === report && !reportFailed) {
+      reportFailed = true;
+      throw Object.assign(new Error('report publication failed'), {
+        code: 'EIO',
+      });
+    }
+    return write(target, ...args);
+  };
+  fs.rename = async (from, to) => {
+    if (to === report && !reportFailed) {
+      reportFailed = true;
+      throw Object.assign(new Error('report publication failed'), {
+        code: 'EIO',
+      });
+    }
+    if (String(from).endsWith('.prev') && to === image && !rollbackFailed) {
+      rollbackFailed = true;
+      throw Object.assign(new Error('rollback failed'), { code: 'EACCES' });
+    }
+    return rename(from, to);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      exportBox(options),
+      /Export rollback failed.*\.knolo-export-/s
+    );
+  } finally {
+    fs.writeFile = write;
+    fs.rename = rename;
+    syncBuiltinESMExports();
+  }
+  assert.equal(reportFailed, true);
+  assert.equal(rollbackFailed, true);
+  assert.deepEqual(await readFile(report), originalReport);
+  const entries = await fs.readdir(out, { withFileTypes: true });
+  const staging = entries.find(
+    (entry) => entry.isDirectory() && entry.name.startsWith('.knolo-export-')
+  );
+  assert.ok(staging);
+  assert.ok(
+    (await fs.readdir(path.join(out, staging.name))).some((name) =>
+      name.endsWith('.prev')
+    )
+  );
+});
+
 test('a pin mismatch writes nothing', async () => {
   const { home, output, configPath } = await builtBox();
   const out = path.join(home, 'export');
