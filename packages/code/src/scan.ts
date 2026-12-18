@@ -212,7 +212,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
       insideClass &&
       (ts.isMethodDeclaration(node) ||
         (ts.isPropertyDeclaration(node) &&
-          expressionKind(node.initializer) === 'function') ||
+          exportKind(node.initializer) === 'function') ||
         ts.isConstructorDeclaration(node) ||
         ts.isGetAccessor(node) ||
         ts.isSetAccessor(node))
@@ -255,7 +255,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
           handledClasses.add(initializer);
         }
         chunks.push(
-          nodeChunk(source, filePath, node, expressionKind(initializer), name)
+          nodeChunk(source, filePath, node, exportKind(initializer), name)
         );
       }
     } else if (ts.isExportAssignment(node)) {
@@ -265,7 +265,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
         handledClasses.add(expression);
       }
       chunks.push(
-        nodeChunk(source, filePath, node, expressionKind(expression), name)
+        nodeChunk(source, filePath, node, exportKind(expression), name)
       );
     } else if (ts.isExportDeclaration(node)) {
       chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
@@ -325,7 +325,7 @@ function classExpressionName(node: ts.ClassExpression): string {
   return 'anon';
 }
 
-function expressionKind(value: ts.Expression | undefined): CodeKind {
+function exportKind(value: ts.Expression | undefined): CodeKind {
   const unwrapped = unwrapExpression(value);
   if (!unwrapped) return 'export';
   if (ts.isClassExpression(unwrapped)) return 'class';
