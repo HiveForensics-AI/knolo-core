@@ -17,12 +17,19 @@ export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedV
     throw new TypeError('Embedding input must be a numeric array or typed array.');
   }
   const dims = embedding.length;
-  let maxInputAbs = 0;
+  // Snapshot once: a getter-backed array can return a different value on each read.
+  // Float64 keeps doubles such as Number.MAX_VALUE finite; Float32 would overflow.
+  const values = new Float64Array(dims);
   for (let i = 0; i < dims; i++) {
     const v = embedding[i];
     if (typeof v !== 'number' || !Number.isFinite(v)) {
       return { q: new Int8Array(dims), scale: 0 };
     }
+    values[i] = v;
+  }
+  let maxInputAbs = 0;
+  for (let i = 0; i < dims; i++) {
+    const v = values[i];
     const abs = Math.abs(v);
     if (abs > maxInputAbs) maxInputAbs = abs;
   }
@@ -32,7 +39,7 @@ export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedV
 
   let normSq = 0;
   for (let i = 0; i < dims; i++) {
-    const scaled = embedding[i] / maxInputAbs;
+    const scaled = values[i] / maxInputAbs;
     normSq += scaled * scaled;
   }
   const scaledNorm = Math.sqrt(normSq);
@@ -43,7 +50,7 @@ export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedV
   const normalized = new Float32Array(dims);
   let maxAbs = 0;
   for (let i = 0; i < dims; i++) {
-    const value = embedding[i] / maxInputAbs / scaledNorm;
+    const value = values[i] / maxInputAbs / scaledNorm;
     normalized[i] = value;
     const abs = Math.abs(value);
     if (abs > maxAbs) maxAbs = abs;
