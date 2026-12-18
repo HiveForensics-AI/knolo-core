@@ -7,7 +7,12 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
+import {
+  defaultBoxConfig,
+  expandPath,
+  resolveBoxPaths,
+  type BoxConfig,
+} from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
 
@@ -145,6 +150,9 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     request.merge === true && existing
       ? await mergeConfig(existing, config, request.home, request.configPath)
       : config;
+  const paths = existing
+    ? resolveBoxPaths(stored, request.configPath, request.home, base)
+    : config;
   await mkdir(path.dirname(request.configPath), {
     recursive: true,
     mode: 0o700,
@@ -159,10 +167,8 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     }
   }
   return {
-    output: stringField(stored, 'output', config.output),
-    grokHome: stringField(stored, 'grokHome', config.grokHome),
+    ...paths,
     agents: agentsField(stored, config.agents),
-    scopes: scopesField(stored, config.scopes),
     ...(stringField(stored, 'agentId', '')
       ? { agentId: stringField(stored, 'agentId', '') }
       : {}),
@@ -244,25 +250,6 @@ function agentsField(
     return fallback;
   }
   return value;
-}
-
-function scopesField(
-  stored: BoxConfig | Record<string, unknown>,
-  fallback: BoxConfig['scopes']
-): BoxConfig['scopes'] {
-  const value = ownField(stored as Record<string, unknown>, 'scopes');
-  if (!value || typeof value !== 'object' || Array.isArray(value))
-    return fallback;
-  const record = value as Record<string, unknown>;
-  const scopes = { ...fallback };
-  for (const name of ['files', 'skills', 'memory', 'transcripts'] as const) {
-    const entry = ownField(record, name);
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-    const roots = ownField(entry as Record<string, unknown>, 'roots');
-    if (!isDenseStringArray(roots)) continue;
-    scopes[name] = { roots };
-  }
-  return scopes;
 }
 
 async function mergeConfig(
