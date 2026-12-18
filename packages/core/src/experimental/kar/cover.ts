@@ -33,7 +33,9 @@ export function floorMicros(floor: string): number | null {
   const whole = Number(match[1]);
   if (!Number.isSafeInteger(whole)) return null;
   const frac = (match[2] ?? '').padEnd(6, '0');
-  return whole * 1_000_000 + Number(frac);
+  const total = whole * 1_000_000 + Number(frac);
+  if (!Number.isSafeInteger(total)) return null;
+  return total;
 }
 
 function passes(covered: number, required: number, micros: number): boolean {

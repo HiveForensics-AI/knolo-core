@@ -12,6 +12,13 @@ import {
 } from './types.js';
 
 const ROOT = /^sha256-[0-9a-f]{64}$/;
+const MAX_JSON_DEPTH = 128;
+const SIDECAR_FIELDS = ['version', 'stateRoot', 'objectRoot', 'commitDigest', 'knowledgeRoot', 'graph'] as const;
+const CERTIFICATE_FIELDS = ['version', 'status', 'evidenceIds', 'choices', 'frontiers', 'witnesses', 'decision', 'roots'] as const;
+const ROOT_FIELDS = [
+  'knowledgeRoot', 'semanticRoot', 'queryRoot', 'planRoot', 'anchorRoot', 'frontierRoot',
+  'frontierWitnessRoot', 'evidenceSetRoot', 'decisionRoot', 'karRoot',
+] as const;
 const STATUSES: readonly Status[] = [
   'SATISFIED',
   'UNSATISFIED_EVIDENCE_REQUIREMENTS',
@@ -25,8 +32,52 @@ const STATUSES: readonly Status[] = [
 
 export type Validation<T> = { ok: true; value: T } | { ok: false; errors: KarIssue[] };
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+export function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function isStrictJsonValue(value: unknown, maxDepth = MAX_JSON_DEPTH): boolean {
+  const active = new Set<object>();
+  const walk = (node: unknown, depth: number): boolean => {
+    if (node === null || typeof node === 'boolean' || typeof node === 'string') return true;
+    if (typeof node === 'number') return Number.isFinite(node) && !Object.is(node, -0);
+    if (typeof node !== 'object') return false;
+    if (depth >= maxDepth || active.has(node)) return false;
+    if (Array.isArray(node)) {
+      if (Object.keys(node).length !== node.length) return false;
+      active.add(node);
+      for (let index = 0; index < node.length; index += 1) {
+        if (!hasOwn(node, String(index)) || !walk(node[index], depth + 1)) {
+          active.delete(node);
+          return false;
+        }
+      }
+      active.delete(node);
+      return true;
+    }
+    if (!isPlainObject(node)) return false;
+    active.add(node);
+    for (const key of Object.keys(node)) {
+      if (!walk(node[key], depth + 1)) {
+        active.delete(node);
+        return false;
+      }
+    }
+    active.delete(node);
+    return true;
+  };
+  return walk(value, 0);
+}
+
+function onlyKeys(record: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Object.keys(record).every((key) => allowed.includes(key));
 }
 
 function issue(code: string, path: string, message: string): KarIssue {
@@ -38,8 +89,13 @@ function fail(errors: KarIssue[]): Validation<never> {
 }
 
 export function validateKarSidecar(input: unknown): Validation<KarSidecarV1> {
-  if (!isRecord(input)) return fail([issue('KAR_SIDECAR_INVALID', '', 'A KAR sidecar must be an object.')]);
+  if (!isPlainObject(input)) return fail([issue('KAR_SIDECAR_INVALID', '', 'A KAR sidecar must be an object.')]);
   const errors: KarIssue[] = [];
+  for (const key of Object.keys(input)) {
+    if (!(SIDECAR_FIELDS as readonly string[]).includes(key)) {
+      errors.push(issue('KAR_SIDECAR_INVALID', key, `Unexpected sidecar field ${key}.`));
+    }
+  }
   if (input.version !== 1) errors.push(issue('KAR_SIDECAR_INVALID', 'version', 'Sidecar version must be 1.'));
   for (const field of ['stateRoot', 'objectRoot', 'commitDigest', 'knowledgeRoot'] as const) {
     if (typeof input[field] !== 'string' || !ROOT.test(input[field])) {
@@ -88,26 +144,35 @@ export function validateKarResult(input: unknown): Validation<KarResult> {
   return { ok: true, value: certificate };
 }
 
-export function certificateOf(input: unknown): KarResult | null {
-  if (!isRecord(input)) return null;
-  if (isRecord(input.certificate)) return certificateOf(input.certificate);
+export function rawCertificateOf(input: unknown): KarResult | null {
+  if (!isPlainObject(input) || !isStrictJsonValue(input)) return null;
+  if (!onlyKeys(input, CERTIFICATE_FIELDS)) return null;
   if (input.version !== KAR_VERSION) return null;
   if (typeof input.status !== 'string' || !STATUSES.includes(input.status as Status)) return null;
   if (!stringArray(input.evidenceIds)) return null;
   if (!Array.isArray(input.choices) || !Array.isArray(input.witnesses)) return null;
-  if (!isRecord(input.frontiers) || !isRecord(input.decision) || !isRecord(input.roots)) return null;
+  if (!isPlainObject(input.frontiers) || !isPlainObject(input.decision) || !isPlainObject(input.roots)) return null;
+  if (!onlyKeys(input.frontiers, FRONTIERS)) return null;
   for (const frontier of FRONTIERS) {
     if (!stringArray(input.frontiers[frontier])) return null;
   }
   const decision = input.decision as Decision;
   if (decision.status !== input.status) return null;
-  for (const name of [
-    'knowledgeRoot', 'semanticRoot', 'queryRoot', 'planRoot', 'anchorRoot', 'frontierRoot',
-    'frontierWitnessRoot', 'evidenceSetRoot', 'decisionRoot', 'karRoot',
-  ]) {
+  if (!onlyKeys(input.roots, ROOT_FIELDS)) return null;
+  for (const name of ROOT_FIELDS) {
     if (typeof input.roots[name] !== 'string' || !ROOT.test(input.roots[name] as string)) return null;
   }
   return input as unknown as KarResult;
+}
+
+export function certificateOf(input: unknown): KarResult | null {
+  if (!isPlainObject(input)) return null;
+  if (hasOwn(input, 'certificate')) {
+    const inner = input.certificate;
+    if (!isPlainObject(inner) || hasOwn(inner, 'certificate')) return null;
+    return rawCertificateOf(inner);
+  }
+  return rawCertificateOf(input);
 }
 
 function stringArray(value: unknown): value is string[] {
