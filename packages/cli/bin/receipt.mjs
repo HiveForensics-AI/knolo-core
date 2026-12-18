@@ -43,7 +43,7 @@ function usage() {
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
-Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
+Exports a portable bundle for an openclaw-knolo-query-v1, openclaw-knolo-query-v2, or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.

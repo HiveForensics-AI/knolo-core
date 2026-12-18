@@ -249,7 +249,7 @@ test('@knolo/tools fails fast on unicode-nfkc-v2 when @knolo/core is too old', a
     assert.equal(out.supports, false);
     assert.equal(out.legacyHits, 1);
     assert.equal(out.created, undefined);
-    assert.match(out.error, /needs @knolo\/core newer than 6\.2\.5/);
+    assert.match(out.error, /requires an @knolo\/core release that exports KNOWLEDGE_TEXT_QUERY_MATCHERS_V1/);
     assert.match(out.error, /KNOWLEDGE_TEXT_QUERY_MATCHERS_V1/);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -260,6 +260,30 @@ test('@knolo/tools fails fast on unicode-nfkc-v2 when @knolo/core is too old', a
 // normalize always throws, and the case mappings throw on any non-ASCII
 // string, while fn runs. ASCII case mapping is the same on every host and is
 // left alone (the policy check lower-cases ASCII kinds).
+test('M2: multi-megabyte U+FDFA query is rejected before Unicode folding', async () => {
+  const fixture = await decomposedTextService({
+    textMatcher: 'unicode-nfkc-v2',
+  });
+  try {
+    const huge = '\uFDFA'.repeat(4_000_000);
+    const started = performance.now();
+    await assert.rejects(
+      () => fixture.service.search({ query: huge }, caller),
+      (error) => {
+        assert.equal(error?.code, 'QUERY_INVALID');
+        assert.match(String(error?.message), /query exceeds \d+ UTF-8 bytes/);
+        return true;
+      }
+    );
+    assert.ok(
+      performance.now() - started < 500,
+      'oversize query must be rejected before folding'
+    );
+  } finally {
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
 async function withHostUnicodeSabotaged(fn) {
   const names = [
     'normalize',

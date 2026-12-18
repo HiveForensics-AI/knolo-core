@@ -404,7 +404,9 @@ export function mcpConfig(
     auditDir,
     maxAuditRecords: MAX_AUDIT_RECORDS,
     maxAuditBytes: MAX_AUDIT_BYTES,
-    ...(textMatcher !== undefined ? { textMatcher } : {}),
+    ...(textMatcher !== undefined && textMatcher !== 'legacy-v1'
+      ? { textMatcher }
+      : {}),
     mounts,
   };
 }

@@ -3477,9 +3477,11 @@ test('box.config.json textMatcher survives every rebuild of knolo-mcp.json', asy
     await write({});
     assert.equal(await main(['build', '--config', configPath], {}, home), 0);
     assert.equal('textMatcher' in (await written('knolo-mcp.json')), false);
+    // Explicit legacy-v1 is also omitted from knolo-mcp.json so older strict
+    // knolo-mcp releases can still start with the default matcher.
     await write({ textMatcher: 'legacy-v1' });
     assert.equal(await main(['build', '--config', configPath], {}, home), 0);
-    assert.equal((await written('knolo-mcp.json')).textMatcher, 'legacy-v1');
+    assert.equal('textMatcher' in (await written('knolo-mcp.json')), false);
     for (const textMatcher of ['unicode-nfkc-v3', null, 2]) {
       await write({ textMatcher });
       await assert.rejects(

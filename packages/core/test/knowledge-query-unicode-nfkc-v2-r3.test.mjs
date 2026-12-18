@@ -225,12 +225,12 @@ test('r3 m1: with a matcher, symbol and non-enumerable extra keys are rejected',
   }
 });
 
-// @knolo/core 6.2.5 accepts a plan only when plan.version is 1: its
+// Older @knolo/core releases without matcher support (6.2.5/6.2.6) accept a plan only when plan.version is 1: their
 // assertExecutablePlan starts with plan.version !== 1, and its history
 // validatePlan does the same. This check runs in CI without any download.
 const acceptsOn625 = (version) => version === 1 || version === 1n;
 
-test('r3 M1: committed fixture, unicode-nfkc-v2 plans are version 2 and 6.2.5 rejects them', async () => {
+test('r3 M1: committed fixture, unicode-nfkc-v2 plans are version 2 and older cores without matcher support (6.2.5/6.2.6) reject them', async () => {
   const fixture = JSON.parse(
     readFileSync(
       new URL('./fixtures/plan-version-2-compat.json', import.meta.url),

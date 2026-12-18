@@ -1,5 +1,5 @@
 {
-  "description": "unicode-nfkc-v2 plan version 2 result and history, and the legacy-v1 equivalents, produced by this branch. @knolo/core 6.2.5 accepts a plan only when plan.version is 1.",
+  "description": "unicode-nfkc-v2 plan version 2 result and history, and the legacy-v1 equivalents, produced by this branch. Older @knolo/core releases without matcher support (such as 6.2.5 and 6.2.6) accept a plan only when plan.version is 1.",
   "stateRoot": "sha256-ad0e00160ccb0a5ad4b966dd2bfd77f0f288fd1617672f8740dc34b2bfb1f68d",
   "v2": {
     "planCbor": "a76766696c7465727380646b696e64656368756e6b656c696d69740a66736561726368f666736f75726365726b6e6f776c656467652d696d6167652d763569746578745175657279a4676d6174636865726f756e69636f64652d6e666b632d7632646d6f646563616e796472616e6b626964657465726d7381a266706872617365f4647465787464636166656776657273696f6e02",

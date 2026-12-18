@@ -316,35 +316,51 @@ export function foldUnicodeNfkcCasefoldV2(text: string): string {
   return result + text.slice(copyFrom);
 }
 
-function foldSegment(t: Tables, text: string): string {
-  const decomposed: number[] = [];
-  let nonStarters = 0;
-  for (let i = 0; i < text.length;) {
-    const cp = text.codePointAt(i) as number;
-    i += cp > 0xffff ? 2 : 1;
-    if (cp < 0xa0) {
-      nonStarters = 0;
-      decomposed.push(cp);
-      continue;
-    }
-    // Non-starters of NFKD(cp): leading << 16 | trailing << 8 | all.
-    const info =
-      (cp > 0xffff || (t.bmp[cp] & HAS_STREAM_SAFE) !== 0
-        ? t.streamSafe.get(cp)
-        : undefined) ?? (combiningClass(t, cp) === 0 ? 0 : 0x010101);
-    const lead = info >> 16;
-    const all = info & 0xff;
-    if (nonStarters + lead > MAX_NON_STARTERS) {
-      decomposed.push(STREAM_SAFE_BREAK);
-      nonStarters = 0;
-    }
-    nonStarters = all > 0 ? nonStarters + all : (info >> 8) & 0xff;
-    pushCanonicalDecomposition(t, cp, decomposed);
+const FOLD_CHUNK_THRESHOLD = 16_384;
+
+function firstCanonicalCodePoint(t: Tables, cp: number): number {
+  if (cp < 0xc0) return cp;
+  const s = cp - HANGUL_S;
+  if (s >= 0 && s < HANGUL_S_COUNT) {
+    return HANGUL_L + Math.floor(s / HANGUL_N_COUNT);
   }
+  if (cp <= 0xffff && (t.bmp[cp] & HAS_DECOMPOSITION) === 0) return cp;
+  const mapped = t.decomposition.get(cp);
+  return mapped === undefined || mapped.length === 0 ? cp : mapped[0];
+}
+
+// True when splitting right before `cp` is guaranteed to produce the exact
+// same Stream-Safe + NFD + NFKC_Casefold + NFC output as folding the full run
+// together: cp starts with a starter, never triggers a Stream-Safe break, resets
+// the trailing non-starter count, does not fold away to empty, and its folded
+// leading starter cannot compose with any preceding starter.
+function isSafeFoldChunkBoundary(t: Tables, cp: number, info: number): boolean {
+  if ((info & 0xff) !== 0 || (info >> 16) !== 0) return false;
+  const s0 = firstCanonicalCodePoint(t, cp);
+  if (combiningClass(t, s0) !== 0) return false;
+  const folded = caseFold(t, s0);
+  if (folded !== undefined && folded.length === 0) return false;
+  const f0 = folded !== undefined ? folded[0] : s0;
+  const d0 = firstCanonicalCodePoint(t, f0);
+  if (d0 > 0xffff) return false;
+  if (combiningClass(t, d0) !== 0) return false;
+  if ((t.bmp[d0] & COMPOSES_SECOND) !== 0) return false;
+  if (
+    (d0 >= HANGUL_V && d0 < HANGUL_V + HANGUL_V_COUNT) ||
+    (d0 >= HANGUL_T && d0 < HANGUL_T + HANGUL_T_COUNT)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function finishDecomposedChunk(t: Tables, decomposed: number[]): string {
+  if (decomposed.length === 0) return '';
   canonicalOrder(t, decomposed);
 
   const mapped: number[] = [];
-  for (const cp of decomposed) {
+  for (let i = 0; i < decomposed.length; i++) {
+    const cp = decomposed[i];
     if (cp === STREAM_SAFE_BREAK) {
       mapped.push(cp);
       continue;
@@ -355,8 +371,11 @@ function foldSegment(t: Tables, text: string): string {
     }
     const folded = caseFold(t, cp);
     if (folded === undefined) pushCanonicalDecomposition(t, cp, mapped);
-    else
-      for (const value of folded) pushCanonicalDecomposition(t, value, mapped);
+    else {
+      for (let j = 0; j < folded.length; j++) {
+        pushCanonicalDecomposition(t, folded[j], mapped);
+      }
+    }
   }
   canonicalOrder(t, mapped);
 
@@ -364,7 +383,8 @@ function foldSegment(t: Tables, text: string): string {
   const out: number[] = [];
   let starter = -1;
   let lastClass = 0;
-  for (const cp of mapped) {
+  for (let i = 0; i < mapped.length; i++) {
+    const cp = mapped[i];
     const cc =
       cp < 0x300 || cp === STREAM_SAFE_BREAK ? 0 : combiningClass(t, cp);
     if (
@@ -388,7 +408,8 @@ function foldSegment(t: Tables, text: string): string {
 
   let result = '';
   let chunk: number[] = [];
-  for (const cp of out) {
+  for (let i = 0; i < out.length; i++) {
+    const cp = out[i];
     if (cp === STREAM_SAFE_BREAK) continue;
     chunk.push(cp);
     if (chunk.length === 4096) {
@@ -397,6 +418,53 @@ function foldSegment(t: Tables, text: string): string {
     }
   }
   return result + String.fromCodePoint(...chunk);
+}
+
+function foldSegment(t: Tables, text: string): string {
+  const parts: string[] = [];
+  let decomposed: number[] = [];
+  let nonStarters = 0;
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i) as number;
+    i += cp > 0xffff ? 2 : 1;
+    if (cp < 0xa0) {
+      if (decomposed.length >= FOLD_CHUNK_THRESHOLD) {
+        parts.push(finishDecomposedChunk(t, decomposed));
+        decomposed = [];
+      }
+      nonStarters = 0;
+      decomposed.push(cp);
+      continue;
+    }
+    // Non-starters of NFKD(cp): leading << 16 | trailing << 8 | all.
+    const info =
+      (cp > 0xffff || (t.bmp[cp] & HAS_STREAM_SAFE) !== 0
+        ? t.streamSafe.get(cp)
+        : undefined) ?? (combiningClass(t, cp) === 0 ? 0 : 0x010101);
+    const lead = info >> 16;
+    const all = info & 0xff;
+    if (nonStarters + lead > MAX_NON_STARTERS) {
+      if (decomposed.length >= FOLD_CHUNK_THRESHOLD) {
+        parts.push(finishDecomposedChunk(t, decomposed));
+        decomposed = [];
+      } else {
+        decomposed.push(STREAM_SAFE_BREAK);
+      }
+      nonStarters = 0;
+    } else if (
+      decomposed.length >= FOLD_CHUNK_THRESHOLD &&
+      isSafeFoldChunkBoundary(t, cp, info)
+    ) {
+      parts.push(finishDecomposedChunk(t, decomposed));
+      decomposed = [];
+    }
+    nonStarters = all > 0 ? nonStarters + all : (info >> 8) & 0xff;
+    pushCanonicalDecomposition(t, cp, decomposed);
+  }
+  if (decomposed.length > 0) {
+    parts.push(finishDecomposedChunk(t, decomposed));
+  }
+  return parts.length === 1 ? parts[0] : parts.join('');
 }
 
 /**

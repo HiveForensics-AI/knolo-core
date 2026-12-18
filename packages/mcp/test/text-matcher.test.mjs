@@ -131,7 +131,7 @@ test('knolo-mcp refuses to start with unicode-nfkc-v2 on an @knolo/tools without
     assert.equal(refused.status, 1, refused.stderr);
     assert.match(
       refused.stderr,
-      /knolo-mcp: IMAGE_INVALID: knolo-mcp\.json textMatcher 'unicode-nfkc-v2' needs @knolo\/tools newer than 0\.2\.3/
+      /knolo-mcp: IMAGE_INVALID: knolo-mcp\.json textMatcher 'unicode-nfkc-v2' requires an @knolo\/tools release that exports KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2/
     );
     assert.equal(refused.stdout, '');
     // Without textMatcher the same install gets past the check and fails

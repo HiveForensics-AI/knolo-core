@@ -38,7 +38,7 @@ export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
 /** Written when textMatcher is 'unicode-nfkc-v2'. The plan carries the matcher. */
 export const OPENCLAW_KNOLO_RECEIPT_VERSION_V2 = 'openclaw-knolo-query-v2';
 export const KNOLO_TEXT_MATCHER_CORE_REQUIREMENT =
-  "@knolo/tools textMatcher 'unicode-nfkc-v2' needs @knolo/core newer than 6.2.5 (a release that exports KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 with 'unicode-nfkc-v2' and foldUnicodeNfkcCasefoldV2). Upgrade @knolo/core.";
+  "@knolo/tools textMatcher 'unicode-nfkc-v2' requires an @knolo/core release that exports KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 with 'unicode-nfkc-v2' and foldUnicodeNfkcCasefoldV2. Upgrade @knolo/core.";
 /**
  * The textQuery matchers @knolo/tools can write. Declared here rather than
  * imported, so this package's public types still compile (skipLibCheck
@@ -1567,6 +1567,18 @@ function normalizeQuery(
   if (typeof query !== 'string') {
     throw new KnoloPluginError('QUERY_INVALID', 'query must be a string.');
   }
+  // Check raw UTF-8 byte length before any Unicode folding so a multi-megabyte
+  // query (for example repeated U+FDFA) is rejected immediately without
+  // allocating or expanding megabytes of folded text.
+  if (
+    query.length > maxBytes ||
+    new TextEncoder().encode(query).length > maxBytes
+  ) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `query exceeds ${maxBytes} UTF-8 bytes.`
+    );
+  }
   // A lone surrogate is rejected here, as a query error, before the core
   // rejects the plan term.
   if (matcher === 'unicode-nfkc-v2' && hasLoneSurrogate(query)) {
@@ -1810,7 +1822,7 @@ function textQueryPlan(
 ): KnowledgeQueryPlanV5 {
   const parsed = parseKnoloSearch(query, matcher, source);
   if (matcher === 'unicode-nfkc-v2') {
-    // unicode-nfkc-v2 plans use plan version 2, which cores up to 6.2.5 reject.
+    // unicode-nfkc-v2 plans use plan version 2, which older cores without matcher support reject.
     return {
       version: 2,
       source: 'knowledge-image-v5',

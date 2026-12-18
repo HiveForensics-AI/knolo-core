@@ -106,7 +106,7 @@ test('B1: unicode-nfkc-v2 plans use plan version 2, and only they do', async () 
 const OLD_CORE =
   process.env.KNOLO_CORE_625 ?? '/tmp/core625/package/dist/index.js';
 test(
-  'B1: @knolo/core 6.2.5 rejects unicode-nfkc-v2 results and histories',
+  'B1: older @knolo/core releases without matcher support (e.g. 6.2.5/6.2.6) reject unicode-nfkc-v2 results and histories',
   { skip: existsSync(OLD_CORE) ? false : 'KNOLO_CORE_625 not installed' },
   async () => {
     const old = await import(pathToFileURL(OLD_CORE).href);

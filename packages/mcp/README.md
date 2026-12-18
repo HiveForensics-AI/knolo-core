@@ -332,12 +332,12 @@ keeps `knolo_search` plans and `openclaw-knolo-query-v1` receipts as before.
 Unicode 17.0 `NFKC_Casefold` ([KIP-0007](../../spec/KIP-0007-eql-v1.md#text-query)),
 so decomposed text such as `cafe\u0301` from macOS file names, PDF extraction
 or NFD-normalized pipelines matches `café`, and its receipts use
-`openclaw-knolo-query-v2`. It needs @knolo/tools newer than 0.2.3 (a release
-that exports `KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2`) on an @knolo/core newer than
-6.2.5. The server refuses to start otherwise: an older @knolo/tools ignores
+`openclaw-knolo-query-v2`. It requires an @knolo/tools release that exports
+`KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2` on an @knolo/core release that exports
+`KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`. The server refuses to start otherwise: an older @knolo/tools ignores
 `textMatcher` and would search with `legacy-v1`. With `knolo-box`, set
 `textMatcher` in `box.config.json`, because every `knolo-box build` rewrites
-`knolo-mcp.json`. Version skew: @knolo/core 6.2.5 and older do not know `matcher` and accept
+`knolo-mcp.json`. Version skew: older @knolo/core releases without matcher support (such as 6.2.5 and 6.2.6) do not know `matcher` and accept
 only plan `version: 1`. A `unicode-nfkc-v2` plan has `version: 2`, so they
 reject it before replaying it (`Malformed V5 query plan.`) instead of
 replaying it with `legacy-v1`. They also reject a query history that contains

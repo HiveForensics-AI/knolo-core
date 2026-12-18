@@ -33,17 +33,19 @@ test('r9: mcpConfig reads textMatcher once and writes it unchanged', () => {
   assert.equal(build(hidden).textMatcher, 'unicode-nfkc-v2');
 });
 
-test('r11: an explicit textMatcher is written whenever it is not undefined', () => {
-  // loadBoxConfig only ever sets a valid matcher or leaves it undefined; a
-  // value passed directly is written as it is, never dropped because it is
-  // falsy.
-  for (const value of ['legacy-v1', 'unicode-nfkc-v2', '', null, 0, false]) {
+test('r11: non-default textMatcher is written while legacy-v1 and undefined are omitted for older strict knolo-mcp compatibility', () => {
+  // Omitting legacy-v1 keeps knolo-mcp.json compatible with older strict
+  // knolo-mcp releases that do not recognize textMatcher.
+  for (const omitted of [undefined, 'legacy-v1']) {
+    assert.equal(
+      Object.hasOwn(build(configOf({ textMatcher: omitted })), 'textMatcher'),
+      false,
+      String(omitted)
+    );
+  }
+  for (const value of ['unicode-nfkc-v2', '', null, 0, false]) {
     const out = build(configOf({ textMatcher: value }));
     assert.equal(Object.hasOwn(out, 'textMatcher'), true, String(value));
     assert.equal(out.textMatcher, value, String(value));
   }
-  assert.equal(
-    Object.hasOwn(build(configOf({ textMatcher: undefined })), 'textMatcher'),
-    false
-  );
 });

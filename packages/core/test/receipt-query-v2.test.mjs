@@ -480,7 +480,7 @@ test('openclaw-knolo-query-v2 and bundle schemas reject every plan variant that 
   }
 });
 
-test('Draft 2020-12 receipt schemas and runtime verifier agree in both directions for full and redacted receipts', () => {
+test('Draft 2020-12 receipt schemas and runtime verifier align on malformed fields and runtime-accepted full and redacted receipts', () => {
   // 1. Redacted v2 receipt with malformed authorization or returned span: both schema and runtime reject.
   const badAuth = redact(bundle());
   badAuth.receipt.authorization = {};

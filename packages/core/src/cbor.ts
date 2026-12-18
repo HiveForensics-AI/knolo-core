@@ -9,10 +9,12 @@ const CBOR_UTF8_DECODER = new TextDecoder('utf-8', {
 });
 export const V5_MAX_CBOR_DEPTH = 32;
 export const V5_MAX_SERIALIZATION_WORK = 5_000_000;
+export const V5_MAX_SERIALIZATION_EXPANSION = 16;
 export const V5_MAX_SERIALIZATION_BYTES = 520 * 1024 * 1024;
 
 export type SerializationBudgetOptions = {
   maxWork?: number;
+  maxExpansion?: number;
   maxBytes?: number;
   maxDepth?: number;
 };
@@ -22,19 +24,43 @@ function addSaturated(a: number, b: number, cap: number): number {
 }
 
 /**
- * Estimates the expanded serialization work (visited tree nodes) and encoded
- * byte upper bound of a JSON/CBOR value in O(V + E) time over a DAG by
- * memoizing each shared object's weight and combining occurrences with
- * saturated addition. Rejects before any encoder allocates when a DAG or large
- * payload would exceed the configured work or byte budget.
+ * Estimates the expanded serialization work (visited tree nodes) and CBOR/UTF-8
+ * byte estimate of a JSON/CBOR value in O(V + E) time over a DAG by memoizing
+ * each shared object's weight and combining occurrences with saturated addition.
+ *
+ * When `maxWork` is not explicitly passed, work is bounded by
+ * `max(V5_MAX_SERIALIZATION_WORK, uniqueWork * maxExpansion)` while sparse
+ * array holes remain capped at `V5_MAX_SERIALIZATION_WORK`: large non-DAG
+ * payloads (such as images with >555k objects or histories with >106k entries)
+ * remain accepted up to `maxBytes`, while exponential DAGs and sparse length
+ * bombs are rejected before any encoder allocates.
+ *
+ * Note: direct callers of `canonicalCbor` that pass hostile getters or Proxies
+ * could mutate between this budget pass and encoding; all verified V5
+ * entrypoints (`verifyKnoloReceiptBundleV1`, `queryKnowledgeImageV5`, etc.)
+ * snapshot untrusted inputs once before calling this function. The byte
+ * estimate counts 3 bytes per UTF-16 code unit (UTF-8 upper bound; JSON
+ * `\uXXXX` escapes for control characters or lone surrogates can take 6 bytes).
  */
 export function assertWithinSerializationBudget(
   value: unknown,
   options?: SerializationBudgetOptions
-): { work: number; bytes: number } {
-  const maxWork = options?.maxWork ?? V5_MAX_SERIALIZATION_WORK;
+): { work: number; bytes: number; height: number } {
+  const explicitMaxWork = options?.maxWork;
+  const baseMaxWork = explicitMaxWork ?? V5_MAX_SERIALIZATION_WORK;
+  const maxExpansion = options?.maxExpansion ?? V5_MAX_SERIALIZATION_EXPANSION;
   const maxBytes = options?.maxBytes ?? V5_MAX_SERIALIZATION_BYTES;
   const maxDepth = options?.maxDepth ?? 1024;
+  let uniqueWork = 0;
+  let totalHoles = 0;
+  const effectiveMaxWork = (): number => {
+    if (explicitMaxWork !== undefined) return explicitMaxWork;
+    const expanded =
+      uniqueWork > Math.floor((Number.MAX_SAFE_INTEGER - 1) / maxExpansion)
+        ? Number.MAX_SAFE_INTEGER - 1
+        : uniqueWork * maxExpansion;
+    return Math.max(baseMaxWork, expanded);
+  };
   // height is the container nesting below the node (0 for a container with
   // no container child), so a memoized DAG node reused deeper is still
   // checked against maxDepth.
@@ -49,12 +75,15 @@ export function assertWithinSerializationBudget(
     depth: number
   ): { work: number; bytes: number; height: number } => {
     if (node === null || node === undefined || typeof node === 'boolean') {
+      uniqueWork += 1;
       return { work: 1, bytes: 5, height: -1 };
     }
     if (typeof node === 'number' || typeof node === 'bigint') {
+      uniqueWork += 1;
       return { work: 1, bytes: 24, height: -1 };
     }
     if (typeof node === 'string') {
+      uniqueWork += 1;
       // UTF-8 is at most 3 bytes per UTF-16 code unit (+ header/quotes).
       const bytes = addSaturated(
         node.length > Math.floor(maxBytes / 3) ? maxBytes + 1 : node.length * 3,
@@ -67,6 +96,7 @@ export function assertWithinSerializationBudget(
       return { work: 1, bytes, height: -1 };
     }
     if (node instanceof Uint8Array) {
+      uniqueWork += 1;
       const bytes = addSaturated(node.length, 16, maxBytes);
       if (bytes > maxBytes) {
         throw new Error('V5 serialization byte budget exceeded.');
@@ -74,6 +104,7 @@ export function assertWithinSerializationBudget(
       return { work: 1, bytes, height: -1 };
     }
     if (typeof node !== 'object') {
+      uniqueWork += 1;
       return { work: 1, bytes: 9, height: -1 };
     }
     if (depth > maxDepth) {
@@ -90,6 +121,7 @@ export function assertWithinSerializationBudget(
       throw new Error('Circular structure cannot be serialized.');
     }
     active.add(node);
+    uniqueWork += 1;
     let work = 1;
     let bytes = 16;
     let childHeight = -1;
@@ -98,8 +130,9 @@ export function assertWithinSerializationBudget(
       // non-enumerable ones and entries after a hole: canonicalizeJson's
       // Array.prototype.map skips holes but still expands later entries, so
       // stopping at the first hole would let [, dag] bypass the budget.
-      // Object.getOwnPropertyNames only lists present keys, so present
-      // entries are measured in O(present entries), never in O(length).
+      // Object.getOwnPropertyNames only lists present keys (O(present entries)
+      // for dictionary-mode sparse arrays, avoiding O(length) scans on huge
+      // sparse length bombs).
       const names = Object.getOwnPropertyNames(node);
       let present = 0;
       for (let k = 0; k < names.length; k++) {
@@ -118,9 +151,10 @@ export function assertWithinSerializationBudget(
         if (child.height >= 0) {
           childHeight = Math.max(childHeight, child.height);
         }
-        work = addSaturated(work, child.work, maxWork);
+        const workLimit = effectiveMaxWork();
+        work = addSaturated(work, child.work, workLimit);
         bytes = addSaturated(bytes, child.bytes, maxBytes);
-        if (work > maxWork) {
+        if (work > workLimit) {
           throw new Error('V5 serialization work budget exceeded.');
         }
         if (bytes > maxBytes) {
@@ -130,18 +164,23 @@ export function assertWithinSerializationBudget(
       // JSON serialization walks every index 0..length-1: Array.prototype.map
       // allocates an array of that length and keeps the holes, and
       // JSON.stringify writes each hole as null. Charge every hole as one
-      // unit of work and 5 bytes ("null,"), computed in O(1) from length, so
-      // a sparse length bomb such as new Array(0xffffffff) is rejected here
-      // instead of exhausting time or memory during JSON serialization.
+      // unit of work and 5 bytes ("null,"), computed in O(1) from length, and
+      // cap cumulative holes at baseMaxWork so a sparse length bomb such as
+      // new Array(0xffffffff) is rejected here even inside a large payload.
       const holes = node.length - present;
       if (holes > 0) {
-        work = addSaturated(work, holes, maxWork);
+        totalHoles = addSaturated(totalHoles, holes, baseMaxWork);
+        if (totalHoles > baseMaxWork) {
+          throw new Error('V5 serialization work budget exceeded.');
+        }
+        const workLimit = effectiveMaxWork();
+        work = addSaturated(work, holes, workLimit);
         bytes = addSaturated(
           bytes,
           holes > Math.floor(maxBytes / 5) ? maxBytes + 1 : holes * 5,
           maxBytes
         );
-        if (work > maxWork) {
+        if (work > workLimit) {
           throw new Error('V5 serialization work budget exceeded.');
         }
         if (bytes > maxBytes) {
@@ -152,6 +191,7 @@ export function assertWithinSerializationBudget(
       const keys = Object.keys(node as Record<string, unknown>);
       for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
+        uniqueWork += 1;
         const keyBytes = addSaturated(
           key.length > Math.floor(maxBytes / 3) ? maxBytes + 1 : key.length * 3,
           16,
@@ -164,17 +204,18 @@ export function assertWithinSerializationBudget(
         if (child.height >= 0) {
           childHeight = Math.max(childHeight, child.height);
         }
+        const workLimit = effectiveMaxWork();
         work = addSaturated(
           work,
-          addSaturated(1, child.work, maxWork),
-          maxWork
+          addSaturated(1, child.work, workLimit),
+          workLimit
         );
         bytes = addSaturated(
           bytes,
           addSaturated(keyBytes, child.bytes, maxBytes),
           maxBytes
         );
-        if (work > maxWork) {
+        if (work > workLimit) {
           throw new Error('V5 serialization work budget exceeded.');
         }
         if (bytes > maxBytes) {
@@ -189,7 +230,7 @@ export function assertWithinSerializationBudget(
   };
 
   const total = measure(value, 1);
-  if (total.work > maxWork) {
+  if (total.work > effectiveMaxWork()) {
     throw new Error('V5 serialization work budget exceeded.');
   }
   if (total.bytes > maxBytes) {

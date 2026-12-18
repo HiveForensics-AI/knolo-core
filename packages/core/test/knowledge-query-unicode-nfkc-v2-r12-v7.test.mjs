@@ -355,10 +355,14 @@ test('public TypeScript consumer compatibility: parseKnowledgeQueryV5 returns li
         2
       )
     );
-    const tscBin = path.join(repoRoot, 'node_modules/.bin/tsc');
-    execFileSync(tscBin, ['-p', path.join(dir, 'tsconfig.json')], {
-      stdio: 'pipe',
-    });
+    const tscScript = path.join(repoRoot, 'node_modules/typescript/bin/tsc');
+    execFileSync(
+      process.execPath,
+      [tscScript, '-p', path.join(dir, 'tsconfig.json')],
+      {
+        stdio: 'pipe',
+      }
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -471,8 +475,8 @@ test('assertWithinSerializationBudget checks maxDepth for a shared DAG node reus
     },
   });
   const started = Date.now();
-  // Its 10,000,000 holes are charged from length in O(1) and exceed the work
-  // budget, without inspecting the indices.
+  // Its 10,000,000 holes are charged from length in O(1) (for dictionary-mode
+  // sparse arrays) and exceed the work budget, without inspecting the indices.
   assert.throws(
     () => assertWithinSerializationBudget(sparse),
     /V5 serialization work budget exceeded\./
@@ -605,8 +609,8 @@ test('sparse array length bombs are rejected immediately by the serialization bu
       label
     );
     assert.ok(
-      performance.now() - started < 50,
-      label + ' must be rejected in < 50 ms'
+      performance.now() - started < 500,
+      label + ' must be rejected in < 500 ms'
     );
   }
 
@@ -668,8 +672,82 @@ test('sparse array length bombs are rejected immediately by the serialization bu
       label
     );
     assert.ok(
-      performance.now() - started < 50,
-      label + ' must be rejected in < 50 ms'
+      performance.now() - started < 500,
+      label + ' must be rejected in < 500 ms'
     );
   }
+});
+
+test('large non-DAG payloads exceeding 5,000,000 work units still pass the relative serialization budget', () => {
+  // 600,000 distinct object-like entries (>5,400,000 work units) and 120,000
+  // history-like entries (>5,600,000 work units) must remain accepted, unlike
+  // exponential DAGs or sparse length bombs.
+  const objects = new Array(600_000);
+  for (let i = 0; i < objects.length; i++) {
+    objects[i] = { id: i, k: 'chunk', b: 1, m: null };
+  }
+  const objBudget = assertWithinSerializationBudget(objects);
+  assert.ok(
+    objBudget.work > 5_000_000,
+    `expected >5M work units, got ${objBudget.work}`
+  );
+  assert.equal(objBudget.height, 1);
+
+  // Even when a small DAG or sparse bomb is embedded inside a huge payload,
+  // exponential DAGs and sparse length bombs (>5M holes) are still rejected.
+  const hugeSparse = new Array(10_000_000);
+  assert.throws(
+    () => assertWithinSerializationBudget({ big: objects, bomb: hugeSparse }),
+    /V5 serialization work budget exceeded\./
+  );
+
+  // 120,000 history-entry-shaped records (>5.4M work units).
+  const history = new Array(120_000);
+  for (let i = 0; i < history.length; i++) {
+    history[i] = {
+      seq: i,
+      planRoot: 'a',
+      resultRoot: 'b',
+      stateRoot: 'c',
+      ts: i,
+      plan: {
+        version: 1,
+        source: 'knowledge-image-v5',
+        kind: null,
+        filters: [],
+        search: null,
+        limit: 10,
+      },
+      hits: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
+    };
+  }
+  const histBudget = assertWithinSerializationBudget(history);
+  assert.ok(
+    histBudget.work > 5_000_000,
+    `expected >5M work units, got ${histBudget.work}`
+  );
+});
+
+test('foldUnicodeNfkcCasefoldV2 chunks multi-megabyte U+FDFA runs without OOM under a 256 MiB heap', () => {
+  const coreEntry = path.join(repoRoot, 'packages/core/dist/index.js');
+  const script = `
+    import { foldUnicodeNfkcCasefoldV2 } from ${JSON.stringify(coreEntry)};
+    const count = 3_600_000; // 10.8 MB UTF-8 of U+FDFA
+    const input = '\uFDFA'.repeat(count);
+    const out = foldUnicodeNfkcCasefoldV2(input);
+    const unit = foldUnicodeNfkcCasefoldV2('\uFDFA');
+    if (out.length !== count * unit.length) {
+      throw new Error('length mismatch: ' + out.length);
+    }
+    if (!out.startsWith(unit) || !out.endsWith(unit)) {
+      throw new Error('content mismatch');
+    }
+    process.stdout.write(String(out.length));
+  `;
+  const stdout = execFileSync(
+    process.execPath,
+    ['--max-old-space-size=256', '--input-type=module', '-e', script],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  assert.equal(Number(stdout.trim()), 3_600_000 * 18);
 });

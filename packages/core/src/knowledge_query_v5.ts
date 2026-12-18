@@ -1206,8 +1206,8 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV5): void {
     const violation = textQueryViolationV1(textQuery);
     if (violation !== undefined) throw new Error(violation);
   }
-  // A unicode-nfkc-v2 plan uses version 2, and only such a plan does. Cores
-  // up to 6.2.5 accept only version 1, so they reject a unicode-nfkc-v2 plan
+  // A unicode-nfkc-v2 plan uses version 2, and only such a plan does. Older
+  // cores without matcher support accept only version 1, so they reject a unicode-nfkc-v2 plan
   // instead of replaying it with legacy-v1 and accepting legacy hits.
   if (plan.version !== planVersionForTextQueryV1(textQuery))
     throw new Error(

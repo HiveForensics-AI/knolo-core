@@ -44,7 +44,7 @@ receipts byte-for-byte as before. `unicode-nfkc-v2` folds text with Unicode
 extraction, NFD-normalized pipelines) matches a composed query and a
 combining mark never ends a word. Its receipts use the record version
 `openclaw-knolo-query-v2`, and `verifyReceipt` rejects a receipt whose version
-and matcher disagree. `unicode-nfkc-v2` needs an @knolo/core newer than 6.2.5;
+and matcher disagree. `unicode-nfkc-v2` requires an @knolo/core release that exports `KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`;
 with an older core, `KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2` is `false` and
 `create` fails with a message that names the required core, while the default
 matcher keeps working. In `unicode-nfkc-v2` mode the query is folded with the
@@ -52,7 +52,7 @@ frozen Unicode 17.0 fold that @knolo/core exports, never the host's
 `normalize('NFKC')` or `toLowerCase()`, and `verifyReceipt` checks the query
 text the same way. The public `KnoloTextMatcher` type is declared here, so the
 type declarations compile against an older @knolo/core with `skipLibCheck`
-off. Version skew: @knolo/core 6.2.5 and older reject the `version: 2` plans that
+off. Version skew: older @knolo/core releases without matcher support (such as 6.2.5 and 6.2.6) reject the `version: 2` plans that
 `unicode-nfkc-v2` uses (see the [@knolo/core README](../core/README.md)).
 
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not

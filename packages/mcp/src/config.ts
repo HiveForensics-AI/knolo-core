@@ -185,11 +185,11 @@ export function parseKnoloMcpConfig(input: unknown): KnoloMcpConfig {
 }
 
 export const KNOLO_MCP_TEXT_MATCHER_REQUIREMENT =
-  "knolo-mcp.json textMatcher 'unicode-nfkc-v2' needs @knolo/tools newer than 0.2.3 (a release that exports KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2) on an @knolo/core newer than 6.2.5. An older @knolo/tools ignores textMatcher and would search with legacy-v1, so knolo-mcp does not start.";
+  "knolo-mcp.json textMatcher 'unicode-nfkc-v2' requires an @knolo/tools release that exports KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2 on an @knolo/core release that exports KNOWLEDGE_TEXT_QUERY_MATCHERS_V1. An older @knolo/tools ignores textMatcher and would search with legacy-v1, so knolo-mcp does not start.";
 
 /**
  * Refuses unicode-nfkc-v2 unless the installed @knolo/tools reports that it
- * runs it. @knolo/tools 0.2.3 and older do not know textMatcher and would
+ * runs it. Older @knolo/tools releases without textMatcher support do not know textMatcher and would
  * silently search with legacy-v1.
  */
 export function assertTextMatcherSupported(

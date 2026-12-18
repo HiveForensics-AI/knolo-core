@@ -190,7 +190,7 @@ build or check `unicode-nfkc-v2` terms (as @knolo/tools does) never use the
 host's `normalize` or `toLowerCase`. The full rules are in
 [KIP-0007](../../spec/KIP-0007-eql-v1.md#text-query).
 
-Version skew: @knolo/core 6.2.5 and older do not know `matcher` and accept
+Version skew: older @knolo/core releases without matcher support (such as 6.2.5 and 6.2.6) do not know `matcher` and accept
 only plan `version: 1`. A `unicode-nfkc-v2` plan has `version: 2`, so they
 reject it before replaying it (`Malformed V5 query plan.`) instead of
 replaying it with `legacy-v1`. A query history that contains a
