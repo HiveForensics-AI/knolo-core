@@ -19,10 +19,37 @@ const COLLECTION = /^[a-z][a-z0-9-]{0,63}$/;
 const ASOF = /^(?:[0-9]{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])$/u;
 const DIGEST = /^sha256-[0-9a-f]{64}$/u;
 
+/**
+ * The parsers read contract.obligations or rules.completeness from their
+ * second argument. A context that cannot be read is reported as an invalid
+ * context instead of a TypeError.
+ */
+function assertParserContext(
+  value: unknown,
+  key: 'obligations' | 'completeness',
+  path: 'contract' | 'rules'
+): void {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} must be an object.`,
+      path
+    );
+  }
+  if (!Array.isArray((value as Record<string, unknown>)[key])) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path}.${key} must be an array.`,
+      `${path}.${key}`
+    );
+  }
+}
+
 export function parseKiteRules(
   input: unknown,
   contract: KiteContract
 ): KiteRules {
+  assertParserContext(contract, 'obligations', 'contract');
   const record = objectKeys(
     input,
     [
@@ -67,6 +94,7 @@ export function parseKiteCompleteness(
   input: unknown,
   rules: KiteRules
 ): KiteCompleteness {
+  assertParserContext(rules, 'completeness', 'rules');
   if (input === undefined) {
     return { format: KITE_COMPLETENESS_FORMAT, declarations: [] };
   }
@@ -141,6 +169,7 @@ export function parseKiteChanges(
   input: unknown,
   contract: KiteContract
 ): KiteChangeSet {
+  assertParserContext(contract, 'obligations', 'contract');
   if (input === undefined) {
     return { format: KITE_CHANGES_FORMAT, changes: [] };
   }
