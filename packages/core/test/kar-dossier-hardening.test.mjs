@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import { createKnowledgeImageV5 } from '../dist/index.js';
 import { digest } from '../dist/experimental/kar/canonicalize.js';
 import {
@@ -13,8 +14,14 @@ const decoder = new TextDecoder();
 
 function buildEnterpriseExample() {
   const documents = [
-    { source: 'front-desk/cancellation-policy', text: 'A guest may cancel a lodging reservation before the day of arrival.' },
-    { source: 'contracts/enterprise-lodging', text: 'An enterprise customer may not cancel after the contract is signed.' },
+    {
+      source: 'front-desk/cancellation-policy',
+      text: 'A guest may cancel a lodging reservation before the day of arrival.',
+    },
+    {
+      source: 'contracts/enterprise-lodging',
+      text: 'An enterprise customer may not cancel after the contract is signed.',
+    },
   ];
   const image = createKnowledgeImageV5({
     actor: 'kar-dossier',
@@ -25,10 +32,17 @@ function buildEnterpriseExample() {
       meta: { source: document.source },
     })),
   });
-  const evidence = image.objects.map((object) => ({ id: object.id, text: decoder.decode(object.bytes) }));
-  evidence.sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  const evidence = image.objects.map((object) => ({
+    id: object.id,
+    text: decoder.decode(object.bytes),
+  }));
+  evidence.sort((left, right) =>
+    left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+  );
   const knowledgeRoot = digest({ version: 1, evidence });
-  const bySource = new Map(image.objects.map((object) => [object.meta.source, object.id]));
+  const bySource = new Map(
+    image.objects.map((object) => [object.meta.source, object.id])
+  );
   const graph = {
     version: 1,
     knowledgeRoot,
@@ -36,11 +50,26 @@ function buildEnterpriseExample() {
     nodes: [{ id: 'lodging' }, { id: 'policy' }, { id: 'contract' }],
     relations: [
       { id: 'r-support', from: 'lodging', relation: 'supports', to: 'policy' },
-      { id: 'r-oppose', from: 'lodging', relation: 'prohibits', to: 'contract' },
+      {
+        id: 'r-oppose',
+        from: 'lodging',
+        relation: 'prohibits',
+        to: 'contract',
+      },
     ],
     bindings: [
-      { id: 'b-policy', nodeId: 'policy', evidenceId: bySource.get('front-desk/cancellation-policy'), requirements: ['cancel-allowed'] },
-      { id: 'b-contract', nodeId: 'contract', evidenceId: bySource.get('contracts/enterprise-lodging'), requirements: ['cancel-barred'] },
+      {
+        id: 'b-policy',
+        nodeId: 'policy',
+        evidenceId: bySource.get('front-desk/cancellation-policy'),
+        requirements: ['cancel-allowed'],
+      },
+      {
+        id: 'b-contract',
+        nodeId: 'contract',
+        evidenceId: bySource.get('contracts/enterprise-lodging'),
+        requirements: ['cancel-barred'],
+      },
     ],
   };
   const sidecar = {
@@ -53,12 +82,21 @@ function buildEnterpriseExample() {
   };
   const plan = {
     version: 1,
-    anchor: { mode: 'supplied', witness: [{ nodeId: 'lodging', queryTerm: 'cancel' }] },
+    anchor: {
+      mode: 'supplied',
+      witness: [{ nodeId: 'lodging', queryTerm: 'cancel' }],
+    },
     frontierMap: { supports: 'F_S', prohibits: 'F_O' },
     depth: 1,
     cardinalityBound: 4,
     coverageMode: 'requirements',
-    requirements: { F_S: ['cancel-allowed'], F_O: ['cancel-barred'], F_Q: [], F_T: [], F_A: [] },
+    requirements: {
+      F_S: ['cancel-allowed'],
+      F_O: ['cancel-barred'],
+      F_Q: [],
+      F_T: [],
+      F_A: [],
+    },
     floors: { F_S: '1', F_O: '1', F_Q: '0', F_T: '0', F_A: '0' },
     profile: 'minimum-cover',
     asOf: '2026-10-10',
@@ -74,7 +112,12 @@ function buildEnterpriseExample() {
     },
     lexical: null,
   };
-  return { image, sidecar, plan, query: 'Can this enterprise customer cancel?' };
+  return {
+    image,
+    sidecar,
+    plan,
+    query: 'Can this enterprise customer cancel?',
+  };
 }
 
 const built = buildEnterpriseExample();
@@ -140,7 +183,11 @@ function verifyNoThrow(input) {
 
 function assertFailsClosed(input, label) {
   const verdict = verifyNoThrow(input);
-  assert.equal(verdict.ok, false, label + ' should fail closed, got ' + JSON.stringify(verdict));
+  assert.equal(
+    verdict.ok,
+    false,
+    label + ' should fail closed, got ' + JSON.stringify(verdict)
+  );
   return verdict;
 }
 
@@ -152,7 +199,9 @@ function countGetter(target, key, values) {
     get() {
       const index = Math.min(state.reads, values.length - 1);
       state.reads += 1;
-      return typeof values[index] === 'function' ? values[index]() : values[index];
+      return typeof values[index] === 'function'
+        ? values[index]()
+        : values[index];
     },
   });
   return state;
@@ -162,12 +211,24 @@ test('valid dossiers verify exactly as before, including mounted images, ArrayBu
   assert.equal(dossier.status, 'SATISFIED');
   assert.equal(gapDossier.status, 'UNSATISFIED_EVIDENCE_REQUIREMENTS');
   for (const make of [baseInput, gapInput]) {
-    const expectedStatus = make === baseInput ? 'SATISFIED' : 'UNSATISFIED_EVIDENCE_REQUIREMENTS';
-    const verified = { ok: true, code: 'VERIFIED', reason: '', status: expectedStatus };
+    const expectedStatus =
+      make === baseInput ? 'SATISFIED' : 'UNSATISFIED_EVIDENCE_REQUIREMENTS';
+    const verified = {
+      ok: true,
+      code: 'VERIFIED',
+      reason: '',
+      status: expectedStatus,
+    };
     assert.deepEqual(verifyNoThrow(make()), verified);
-    assert.deepEqual(verifyNoThrow({ ...make(), image: built.image }), verified);
+    assert.deepEqual(
+      verifyNoThrow({ ...make(), image: built.image }),
+      verified
+    );
     const bytes = built.image.bytes;
-    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const buffer = bytes.buffer.slice(
+      bytes.byteOffset,
+      bytes.byteOffset + bytes.byteLength
+    );
     assert.deepEqual(verifyNoThrow({ ...make(), image: buffer }), verified);
     const json = JSON.parse(JSON.stringify(make(), (key, value) => value));
     json.image = built.image.bytes;
@@ -178,7 +239,14 @@ test('valid dossiers verify exactly as before, including mounted images, ArrayBu
     const noMarkdown = make();
     delete noMarkdown.evidenceMarkdown;
     assert.deepEqual(verifyNoThrow(noMarkdown), verified);
-    assert.deepEqual(verifyNoThrow({ ...make(), evaluation: undefined, evidenceMarkdown: undefined }), verified);
+    assert.deepEqual(
+      verifyNoThrow({
+        ...make(),
+        evaluation: undefined,
+        evidenceMarkdown: undefined,
+      }),
+      verified
+    );
     const nullProto = Object.assign(Object.create(null), make());
     assert.deepEqual(verifyNoThrow(nullProto), verified);
     const nullProtoPlan = make();
@@ -189,17 +257,27 @@ test('valid dossiers verify exactly as before, including mounted images, ArrayBu
 
 test('tampered manifests, certificates, evaluations, and renderings keep their original verdicts', () => {
   const tamperedManifest = baseInput();
-  tamperedManifest.manifest.karRoot = tamperedManifest.manifest.karRoot.slice(0, -1) + '0';
+  tamperedManifest.manifest.karRoot =
+    tamperedManifest.manifest.karRoot.slice(0, -1) + '0';
   assert.deepEqual(verifyNoThrow(tamperedManifest), {
-    ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier manifest mismatch', status: 'SATISFIED',
+    ok: false,
+    code: 'KAR_RESULT_MISMATCH',
+    reason: 'dossier manifest mismatch',
+    status: 'SATISFIED',
   });
   const tamperedEvaluation = baseInput();
   tamperedEvaluation.evaluation.status = 'UNSATISFIED_EVIDENCE_REQUIREMENTS';
   assert.deepEqual(verifyNoThrow(tamperedEvaluation), {
-    ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier result mismatch', status: 'SATISFIED',
+    ok: false,
+    code: 'KAR_RESULT_MISMATCH',
+    reason: 'dossier result mismatch',
+    status: 'SATISFIED',
   });
   const tamperedMarkdown = baseInput();
-  tamperedMarkdown.evidenceMarkdown = markdown.replace('Evidence requirements satisfied', 'Claim proven true');
+  tamperedMarkdown.evidenceMarkdown = markdown.replace(
+    'Evidence requirements satisfied',
+    'Claim proven true'
+  );
   const prose = verifyNoThrow(tamperedMarkdown);
   assert.equal(prose.ok, false);
   assert.match(prose.reason, /rendering/);
@@ -209,12 +287,27 @@ test('tampered manifests, certificates, evaluations, and renderings keep their o
   const envelope = baseInput();
   envelope.certificate = clone(dossier.evaluation);
   assert.deepEqual(verifyNoThrow(envelope), {
-    ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier certificate mismatch', status: 'SATISFIED',
+    ok: false,
+    code: 'KAR_RESULT_MISMATCH',
+    reason: 'dossier certificate mismatch',
+    status: 'SATISFIED',
   });
 });
 
 test('non-object, array, and class-instance inputs fail closed without throwing', () => {
-  for (const value of [undefined, null, 0, 1, 'input', true, false, 1n, Symbol('input'), () => baseInput(), NaN]) {
+  for (const value of [
+    undefined,
+    null,
+    0,
+    1,
+    'input',
+    true,
+    false,
+    1n,
+    Symbol('input'),
+    () => baseInput(),
+    NaN,
+  ]) {
     const verdict = assertFailsClosed(value, 'input ' + String(typeof value));
     assert.equal(verdict.code, 'KAR_RESULT_INVALID');
   }
@@ -268,7 +361,10 @@ test('cycles, bigint, non-finite numbers, -0, and class instances in manifest, c
 
   class Manifest {}
   const classManifest = baseInput();
-  classManifest.manifest = Object.assign(new Manifest(), classManifest.manifest);
+  classManifest.manifest = Object.assign(
+    new Manifest(),
+    classManifest.manifest
+  );
   assertFailsClosed(classManifest, 'class manifest');
   const classCertificate = baseInput();
   classCertificate.certificate = new (class {})();
@@ -277,7 +373,9 @@ test('cycles, bigint, non-finite numbers, -0, and class instances in manifest, c
   dateEvaluation.evaluation = new Date();
   assertFailsClosed(dateEvaluation, 'date evaluation');
   const mapManifest = baseInput();
-  mapManifest.manifest.image = new Map(Object.entries(mapManifest.manifest.image));
+  mapManifest.manifest.image = new Map(
+    Object.entries(mapManifest.manifest.image)
+  );
   assertFailsClosed(mapManifest, 'map manifest image');
   for (const field of ['manifest', 'certificate', 'evaluation']) {
     for (const value of [[], 'text', 3, true]) {
@@ -292,7 +390,10 @@ test('undefined in place of null is rejected in manifest.image and elsewhere in 
   for (const key of ['stateRoot', 'objectRoot', 'commitDigest']) {
     const input = baseInput();
     input.manifest.image[key] = undefined;
-    const verdict = assertFailsClosed(input, 'manifest.image.' + key + ' undefined');
+    const verdict = assertFailsClosed(
+      input,
+      'manifest.image.' + key + ' undefined'
+    );
     assert.match(verdict.reason, /undefined/);
   }
   const nested = baseInput();
@@ -317,16 +418,25 @@ test('inherited properties are never read from manifest, certificate, evaluation
   inheritedImage.manifest.image = Object.create(inheritedImage.manifest.image);
   assertFailsClosed(inheritedImage, 'inherited manifest image');
   const inheritedCertificate = baseInput();
-  inheritedCertificate.certificate = Object.create(inheritedCertificate.certificate);
+  inheritedCertificate.certificate = Object.create(
+    inheritedCertificate.certificate
+  );
   assertFailsClosed(inheritedCertificate, 'inherited certificate');
   const inheritedEvaluation = baseInput();
-  inheritedEvaluation.evaluation = Object.create(inheritedEvaluation.evaluation);
+  inheritedEvaluation.evaluation = Object.create(
+    inheritedEvaluation.evaluation
+  );
   assertFailsClosed(inheritedEvaluation, 'inherited evaluation');
 
   const protoManifest = baseInput();
   const karRoot = protoManifest.manifest.karRoot;
   delete protoManifest.manifest.karRoot;
-  Object.defineProperty(Object.prototype, 'karRoot', { value: karRoot, enumerable: true, configurable: true, writable: true });
+  Object.defineProperty(Object.prototype, 'karRoot', {
+    value: karRoot,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
   try {
     assertFailsClosed(protoManifest, 'manifest.karRoot from Object.prototype');
   } finally {
@@ -339,13 +449,19 @@ test('non-enumerable keys, symbol keys, and unknown keys are rejected', () => {
   Object.defineProperty(hiddenManifest.manifest, 'hidden', { value: 1 });
   assertFailsClosed(hiddenManifest, 'non-enumerable manifest key');
   const hiddenCertificate = baseInput();
-  Object.defineProperty(hiddenCertificate.certificate.roots, 'hidden', { value: 1, enumerable: false });
+  Object.defineProperty(hiddenCertificate.certificate.roots, 'hidden', {
+    value: 1,
+    enumerable: false,
+  });
   assertFailsClosed(hiddenCertificate, 'non-enumerable certificate key');
   const hiddenEvaluation = baseInput();
   Object.defineProperty(hiddenEvaluation.evaluation, 'hidden', { value: 1 });
   assertFailsClosed(hiddenEvaluation, 'non-enumerable evaluation key');
   const hiddenInput = baseInput();
-  Object.defineProperty(hiddenInput, 'manifest', { value: hiddenInput.manifest, enumerable: false });
+  Object.defineProperty(hiddenInput, 'manifest', {
+    value: hiddenInput.manifest,
+    enumerable: false,
+  });
   assertFailsClosed(hiddenInput, 'non-enumerable input manifest');
 
   const symbolManifest = baseInput();
@@ -371,21 +487,29 @@ test('non-enumerable keys, symbol keys, and unknown keys are rejected', () => {
   unknownImage.manifest.image.extra = null;
   assertFailsClosed(unknownImage, 'unknown manifest image key');
   const protoKey = baseInput();
-  Object.defineProperty(protoKey.manifest, '__proto__', { value: { polluted: true }, enumerable: true, configurable: true });
+  Object.defineProperty(protoKey.manifest, '__proto__', {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true,
+  });
   assertFailsClosed(protoKey, 'own __proto__ manifest key');
   assert.equal({}.polluted, undefined);
 });
 
 test('sparse arrays and arrays with extra properties are rejected without pre-allocating from length', () => {
   const sparseWitnesses = baseInput();
-  sparseWitnesses.certificate.witnesses = [...sparseWitnesses.certificate.witnesses];
+  sparseWitnesses.certificate.witnesses = [
+    ...sparseWitnesses.certificate.witnesses,
+  ];
   sparseWitnesses.certificate.witnesses.length += 1;
   assertFailsClosed(sparseWitnesses, 'sparse witnesses');
   const sparseEvidence = baseInput();
   sparseEvidence.certificate.evidenceIds = new Array(1);
   assertFailsClosed(sparseEvidence, 'sparse evidenceIds');
   const sparseEvaluation = baseInput();
-  sparseEvaluation.evaluation.selectedEvidence = clone(dossier.evaluation.selectedEvidence);
+  sparseEvaluation.evaluation.selectedEvidence = clone(
+    dossier.evaluation.selectedEvidence
+  );
   delete sparseEvaluation.evaluation.selectedEvidence[0];
   assertFailsClosed(sparseEvaluation, 'sparse selectedEvidence');
   const extraArrayProperty = baseInput();
@@ -405,62 +529,95 @@ test('sparse arrays and arrays with extra properties are rejected without pre-al
   giant.certificate.witnesses.length = 2 ** 32 - 1;
   const started = Date.now();
   assertFailsClosed(giant, 'giant sparse witnesses');
-  assert.ok(Date.now() - started < 2000, 'giant sparse array must be rejected promptly');
+  assert.ok(
+    Date.now() - started < 2000,
+    'giant sparse array must be rejected promptly'
+  );
 });
 
 test('manifest, certificate, and evaluation accessors are read once', () => {
   const manifestGetter = baseInput();
   const goodRoot = manifestGetter.manifest.karRoot;
-  const manifestState = countGetter(manifestGetter.manifest, 'karRoot', ['sha256-' + '0'.repeat(64), goodRoot]);
+  const manifestState = countGetter(manifestGetter.manifest, 'karRoot', [
+    'sha256-' + '0'.repeat(64),
+    goodRoot,
+  ]);
   const manifestVerdict = verifyNoThrow(manifestGetter);
   assert.equal(manifestState.reads, 1);
   assert.equal(manifestVerdict.ok, false);
   assert.equal(manifestVerdict.reason, 'dossier manifest mismatch');
 
   const stableManifest = baseInput();
-  const stableState = countGetter(stableManifest.manifest, 'karRoot', [goodRoot, 'bad']);
+  const stableState = countGetter(stableManifest.manifest, 'karRoot', [
+    goodRoot,
+    'bad',
+  ]);
   assert.equal(verifyNoThrow(stableManifest).ok, true);
   assert.equal(stableState.reads, 1);
 
   const imageGetter = baseInput();
   const stateRoot = imageGetter.manifest.image.stateRoot;
-  const imageState = countGetter(imageGetter.manifest.image, 'stateRoot', [stateRoot, null]);
+  const imageState = countGetter(imageGetter.manifest.image, 'stateRoot', [
+    stateRoot,
+    null,
+  ]);
   assert.equal(verifyNoThrow(imageGetter).ok, true);
   assert.equal(imageState.reads, 1);
 
   // verifyKar inspects envelope fields before the dossier comparison; both must see one read.
   const certGetter = baseInput();
   const status = certGetter.certificate.status;
-  const certState = countGetter(certGetter.certificate, 'status', [status, 'UNSATISFIED_EVIDENCE_REQUIREMENTS']);
+  const certState = countGetter(certGetter.certificate, 'status', [
+    status,
+    'UNSATISFIED_EVIDENCE_REQUIREMENTS',
+  ]);
   assert.equal(verifyNoThrow(certGetter).ok, true);
   assert.equal(certState.reads, 1);
 
   const evalGetter = baseInput();
   const evalStatus = evalGetter.evaluation.status;
-  const evalState = countGetter(evalGetter.evaluation, 'status', [evalStatus, 'UNSATISFIED_EVIDENCE_REQUIREMENTS']);
+  const evalState = countGetter(evalGetter.evaluation, 'status', [
+    evalStatus,
+    'UNSATISFIED_EVIDENCE_REQUIREMENTS',
+  ]);
   assert.equal(verifyNoThrow(evalGetter).ok, true);
   assert.equal(evalState.reads, 1);
 
   const nestedGetter = baseInput();
   const firstWitness = nestedGetter.certificate.witnesses[0];
-  const witnessState = countGetter(nestedGetter.certificate.witnesses, '0', [firstWitness, null]);
+  const witnessState = countGetter(nestedGetter.certificate.witnesses, '0', [
+    firstWitness,
+    null,
+  ]);
   assert.equal(verifyNoThrow(nestedGetter).ok, true);
   assert.equal(witnessState.reads, 1);
 
   const descriptorProxy = baseInput();
   const proxyState = { reads: 0 };
-  descriptorProxy.evaluation.selectedEvidence = new Proxy(descriptorProxy.evaluation.selectedEvidence, {
-    getOwnPropertyDescriptor(target, key) {
-      if (key === '0') proxyState.reads += 1;
-      return Reflect.getOwnPropertyDescriptor(target, key);
-    },
-  });
+  descriptorProxy.evaluation.selectedEvidence = new Proxy(
+    descriptorProxy.evaluation.selectedEvidence,
+    {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === '0') proxyState.reads += 1;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+    }
+  );
   assert.equal(verifyNoThrow(descriptorProxy).ok, true);
   assert.equal(proxyState.reads, 1);
 });
 
 test('top-level input accessors are read once across verification, recomputation, and comparison', () => {
-  for (const key of ['manifest', 'certificate', 'evaluation', 'evidenceMarkdown', 'graph', 'plan', 'proposition', 'image']) {
+  for (const key of [
+    'manifest',
+    'certificate',
+    'evaluation',
+    'evidenceMarkdown',
+    'graph',
+    'plan',
+    'proposition',
+    'image',
+  ]) {
     const input = baseInput();
     const good = input[key];
     const state = countGetter(input, key, [good, () => clone(good)]);
@@ -470,7 +627,10 @@ test('top-level input accessors are read once across verification, recomputation
   }
   const switching = baseInput();
   const manifest = switching.manifest;
-  const state = countGetter(switching, 'manifest', [{ ...manifest, karRoot: 'bad' }, manifest]);
+  const state = countGetter(switching, 'manifest', [
+    { ...manifest, karRoot: 'bad' },
+    manifest,
+  ]);
   const verdict = verifyNoThrow(switching);
   assert.equal(state.reads, 1);
   assert.equal(verdict.ok, false);
@@ -593,8 +753,15 @@ test('giant sparse arrays in graph and plan, deep nesting, and DAGs fail closed 
 test('fake Uint8Array, fake ArrayBuffer, and unrecognized image objects fail closed safely', () => {
   // Fake Uint8Array with giant length must not allocate 500MB.
   const fakeU8 = Object.create(Uint8Array.prototype);
-  Object.defineProperty(fakeU8, 'length', { value: 500_000_000, enumerable: true, configurable: true });
-  const vU8 = assertFailsClosed({ ...baseInput(), image: fakeU8 }, 'fake Uint8Array');
+  Object.defineProperty(fakeU8, 'length', {
+    value: 500_000_000,
+    enumerable: true,
+    configurable: true,
+  });
+  const vU8 = assertFailsClosed(
+    { ...baseInput(), image: fakeU8 },
+    'fake Uint8Array'
+  );
   assert.equal(vU8.code, 'KAR_IMAGE_REJECTED');
 
   // Fake ArrayBuffer with overridden .slice must never execute attacker .slice.
@@ -604,12 +771,18 @@ test('fake Uint8Array, fake ArrayBuffer, and unrecognized image objects fail clo
     sliceCalled = true;
     return built.image.bytes;
   };
-  const vBuf = assertFailsClosed({ ...baseInput(), image: fakeBuf }, 'fake ArrayBuffer');
+  const vBuf = assertFailsClosed(
+    { ...baseInput(), image: fakeBuf },
+    'fake ArrayBuffer'
+  );
   assert.equal(vBuf.code, 'KAR_IMAGE_REJECTED');
   assert.equal(sliceCalled, false);
 
   // Unknown image object is rejected instead of passed uncopied downstream.
-  const vObj = assertFailsClosed({ ...baseInput(), image: { unknown: true } }, 'unknown image object');
+  const vObj = assertFailsClosed(
+    { ...baseInput(), image: { unknown: true } },
+    'unknown image object'
+  );
   assert.equal(vObj.code, 'KAR_IMAGE_REJECTED');
 });
 
@@ -639,12 +812,20 @@ test('fake Error/KarError spoofing, Proxy ownKeys bypass, manifest array code, a
     },
     getOwnPropertyDescriptor(target, prop) {
       if (prop === '0') {
-        return { value: target[0], enumerable: false, configurable: true, writable: true };
+        return {
+          value: target[0],
+          enumerable: false,
+          configurable: true,
+          writable: true,
+        };
       }
       return Reflect.getOwnPropertyDescriptor(target, prop);
     },
   });
-  assertFailsClosed(proxyArrInput, 'proxy ownKeys bypass in snapshotDossierArray');
+  assertFailsClosed(
+    proxyArrInput,
+    'proxy ownKeys bypass in snapshotDossierArray'
+  );
 
   // manifest: [] returns KAR_RESULT_INVALID (closed-key object check rejects arrays).
   const arrayManifest = baseInput();
@@ -676,7 +857,10 @@ test('Uint8Array and ArrayBuffer cloning never invokes constructor[Symbol.specie
       return Uint8Array;
     }
   }
-  const realBytes = input1.image instanceof Uint8Array ? input1.image : new Uint8Array(input1.image);
+  const realBytes =
+    input1.image instanceof Uint8Array
+      ? input1.image
+      : new Uint8Array(input1.image);
   const evilU8 = new SpeciesUint8Array(realBytes.length);
   evilU8.set(realBytes);
   input1.image = evilU8;
@@ -717,7 +901,10 @@ test('cycles and exponential DAGs in graph and plan fail closed with KAR_RESULT_
   const t0 = performance.now();
   const vDagGraph = assertFailsClosed(dagGraph, '40-level DAG in graph');
   assert.equal(vDagGraph.code, 'KAR_RESULT_INVALID');
-  assert.ok(performance.now() - t0 < 2000, 'DAG rejection in graph should be prompt');
+  assert.ok(
+    performance.now() - t0 < 2000,
+    'DAG rejection in graph should be prompt'
+  );
 
   // 40-level binary DAG inside plan must also fail closed promptly.
   const dagPlan = baseInput();
@@ -759,22 +946,34 @@ test('pre-captured descriptors prevent sparse-array getter TOCTOU, missing descr
       return Reflect.getOwnPropertyDescriptor(target, prop);
     },
   });
-  const vPhantom = assertFailsClosed(phantomKeyInput, 'phantom ownKeys descriptor in certificate');
+  const vPhantom = assertFailsClosed(
+    phantomKeyInput,
+    'phantom ownKeys descriptor in certificate'
+  );
   assert.equal(vPhantom.code, 'KAR_RESULT_INVALID');
 
   // Giant flat array exceeding MAX_DOSSIER_NODES fails closed promptly via early budget check.
   const giantFlat = baseInput();
   giantFlat.certificate.evidenceIds = new Array(150_000).fill('e1');
   const t0 = performance.now();
-  const vGiant = assertFailsClosed(giantFlat, 'giant flat array in certificate');
+  const vGiant = assertFailsClosed(
+    giantFlat,
+    'giant flat array in certificate'
+  );
   assert.equal(vGiant.code, 'KAR_RESULT_INVALID');
-  assert.ok(performance.now() - t0 < 2000, 'giant flat array rejection should be prompt');
+  assert.ok(
+    performance.now() - t0 < 2000,
+    'giant flat array rejection should be prompt'
+  );
 
   // manifest: null / primitives and manifest.image: null must fail with KAR_RESULT_INVALID (not KAR_RESULT_MISMATCH).
   for (const badManifest of [null, 'bad', 42, true]) {
     const inp = baseInput();
     inp.manifest = badManifest;
-    const v = assertFailsClosed(inp, 'non-object manifest ' + String(badManifest));
+    const v = assertFailsClosed(
+      inp,
+      'non-object manifest ' + String(badManifest)
+    );
     assert.equal(v.code, 'KAR_RESULT_INVALID');
   }
   const nullImgManifest = baseInput();
@@ -784,9 +983,10 @@ test('pre-captured descriptors prevent sparse-array getter TOCTOU, missing descr
 
   // Mounted image object with non-enumerable bytes must be rejected with KAR_IMAGE_REJECTED.
   const nonEnumImgInput = baseInput();
-  const realBytes = nonEnumImgInput.image instanceof Uint8Array
-    ? nonEnumImgInput.image
-    : new Uint8Array(nonEnumImgInput.image);
+  const realBytes =
+    nonEnumImgInput.image instanceof Uint8Array
+      ? nonEnumImgInput.image
+      : new Uint8Array(nonEnumImgInput.image);
   const sneakyMounted = {
     stateRoot: 'sha256-' + '0'.repeat(64),
     commitDigest: 'sha256-' + '1'.repeat(64),
@@ -799,7 +999,10 @@ test('pre-captured descriptors prevent sparse-array getter TOCTOU, missing descr
     configurable: true,
   });
   nonEnumImgInput.image = sneakyMounted;
-  const vNonEnumImg = assertFailsClosed(nonEnumImgInput, 'non-enumerable bytes on mounted image');
+  const vNonEnumImg = assertFailsClosed(
+    nonEnumImgInput,
+    'non-enumerable bytes on mounted image'
+  );
   assert.equal(vNonEnumImg.code, 'KAR_IMAGE_REJECTED');
 });
 
@@ -842,7 +1045,11 @@ test('getters with a hijacked own call property are invoked via Reflect.apply', 
   const manifestInput = baseInput();
   const format = manifestInput.manifest.format;
   delete manifestInput.manifest.format;
-  const manifestReads = accessorWithHijackedCall(manifestInput.manifest, 'format', format);
+  const manifestReads = accessorWithHijackedCall(
+    manifestInput.manifest,
+    'format',
+    format
+  );
   assert.equal(verifyNoThrow(manifestInput).ok, true);
   assert.equal(manifestReads(), 1);
 
@@ -850,7 +1057,11 @@ test('getters with a hijacked own call property are invoked via Reflect.apply', 
   const graphInput = baseInput();
   const version = graphInput.graph.version;
   delete graphInput.graph.version;
-  const graphReads = accessorWithHijackedCall(graphInput.graph, 'version', version);
+  const graphReads = accessorWithHijackedCall(
+    graphInput.graph,
+    'version',
+    version
+  );
   assert.equal(verifyNoThrow(graphInput).ok, true);
   assert.equal(graphReads(), 1);
 
@@ -866,13 +1077,31 @@ test('getters with a hijacked own call property are invoked via Reflect.apply', 
   const planInput = baseInput();
   const profile = planInput.plan.profile;
   delete planInput.plan.profile;
-  const planReads = accessorWithHijackedCall(planInput.plan, 'profile', profile);
+  const planReads = accessorWithHijackedCall(
+    planInput.plan,
+    'profile',
+    profile
+  );
   assert.equal(verifyNoThrow(planInput).ok, true);
   assert.equal(planReads(), 1);
 });
 
 test('polluted Object.prototype setters do not alter dossier snapshots and proxy -0 array length fails closed', () => {
-  const pollutedKeys = ['format', 'queryDigest', 'image', 'semanticRoot', 'planRoot', 'karRoot', 'resultDigest', 'evaluation', 'evidenceMarkdown', 'version', 'graph', 'nodes', 'proposition'];
+  const pollutedKeys = [
+    'format',
+    'queryDigest',
+    'image',
+    'semanticRoot',
+    'planRoot',
+    'karRoot',
+    'resultDigest',
+    'evaluation',
+    'evidenceMarkdown',
+    'version',
+    'graph',
+    'nodes',
+    'proposition',
+  ];
   const polluted = [];
   try {
     for (const key of pollutedKeys) {
@@ -887,7 +1116,11 @@ test('polluted Object.prototype setters do not alter dossier snapshots and proxy
       });
     }
     const verdict = verifyNoThrow(baseInput());
-    assert.equal(polluted.length, 0, 'inherited setters invoked: ' + polluted.join(','));
+    assert.equal(
+      polluted.length,
+      0,
+      'inherited setters invoked: ' + polluted.join(',')
+    );
     assert.equal(verdict.ok, true);
   } finally {
     for (const key of pollutedKeys) delete Object.prototype[key];
@@ -895,15 +1128,275 @@ test('polluted Object.prototype setters do not alter dossier snapshots and proxy
 
   const negZeroLength = new Proxy([], {
     getOwnPropertyDescriptor(target, prop) {
-      if (prop === 'length') return { value: -0, writable: true, enumerable: false, configurable: false };
+      if (prop === 'length')
+        return {
+          value: -0,
+          writable: true,
+          enumerable: false,
+          configurable: false,
+        };
       return Reflect.getOwnPropertyDescriptor(target, prop);
     },
   });
   const certInput = baseInput();
   certInput.certificate.evidenceIds = negZeroLength;
-  assert.equal(assertFailsClosed(certInput, 'certificate evidenceIds proxy length -0').code, 'KAR_RESULT_INVALID');
+  assert.equal(
+    assertFailsClosed(certInput, 'certificate evidenceIds proxy length -0')
+      .code,
+    'KAR_RESULT_INVALID'
+  );
 
   const graphInput = baseInput();
   graphInput.graph.graph.nodes = negZeroLength;
-  assert.equal(assertFailsClosed(graphInput, 'graph nodes proxy length -0').code, 'KAR_RESULT_INVALID');
+  assert.equal(
+    assertFailsClosed(graphInput, 'graph nodes proxy length -0').code,
+    'KAR_RESULT_INVALID'
+  );
+});
+
+test('K1: Proxy hiding present altered optional fields via ownKeys fails closed', () => {
+  for (const key of ['evaluation', 'evidenceMarkdown']) {
+    const x = baseInput();
+    if (key === 'evaluation') x.evaluation.status = 'PLAN_INVALID';
+    else x.evidenceMarkdown = 'texte modifié';
+    const view = new Proxy(x, {
+      ownKeys: (t) => Reflect.ownKeys(t).filter((k) => k !== key),
+    });
+    assert.equal(Object.hasOwn(view, key), true);
+    const v = verifyNoThrow(view);
+    assert.equal(v.ok, false);
+    assert.equal(v.code, 'KAR_RESULT_INVALID');
+  }
+});
+
+test('K2: shared object getter across sibling branches is read at most once and cannot return contradictory values', () => {
+  // 1. Shared frontier array on certificate.
+  const x = baseInput();
+  const f = x.certificate.frontiers;
+  const values = [f.F_S[0], f.F_O[0]];
+  assert.notEqual(values[0], values[1]);
+  let reads = 0;
+  f.F_O = f.F_S;
+  Object.defineProperty(f.F_S, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      return values[reads++ % 2];
+    },
+  });
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.ok(reads <= 1, 'expected <= 1 getter read, got ' + reads);
+
+  // 2. Shared certificate object between certificate and evaluation.certificate.
+  const sharedCert = baseInput();
+  let certReads = 0;
+  const origStatus = sharedCert.certificate.status;
+  Object.defineProperty(sharedCert.certificate, 'status', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      certReads += 1;
+      return origStatus;
+    },
+  });
+  sharedCert.evaluation.certificate = sharedCert.certificate;
+  const v2 = verifyNoThrow(sharedCert);
+  assert.equal(v2.ok, true);
+  assert.equal(certReads, 1);
+});
+
+test('K3: Proxy array with inconsistent length descriptor cannot drop plan requirements', () => {
+  const x = baseInput();
+  x.plan.requirements.F_Q = new Proxy(['exigence ajoutée'], {
+    getOwnPropertyDescriptor(t, key) {
+      const d = Reflect.getOwnPropertyDescriptor(t, key);
+      return key === 'length' ? { ...d, value: 0 } : d;
+    },
+  });
+  assert.equal(x.plan.requirements.F_Q.length, 1);
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
+});
+
+test('K4: user Symbol.iterator and functions in graph/plan are rejected and never executed', () => {
+  const x = baseInput();
+  const savedNodes = x.graph.graph.nodes.slice();
+  const emptyWithIter = [];
+  let iterCalls = 0;
+  Object.defineProperty(emptyWithIter, Symbol.iterator, {
+    enumerable: false,
+    configurable: true,
+    value() {
+      iterCalls += 1;
+      return savedNodes[Symbol.iterator]();
+    },
+  });
+  x.graph.graph.nodes = emptyWithIter;
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
+  assert.equal(iterCalls, 0);
+
+  const fnInput = baseInput();
+  fnInput.plan.extraFn = () => 'nope';
+  const v2 = verifyNoThrow(fnInput);
+  assert.equal(v2.ok, false);
+  assert.equal(v2.code, 'KAR_RESULT_INVALID');
+});
+
+test('K5: failure normalization allows only known KAR codes and reads error message at most once', () => {
+  const x = baseInput();
+  let msgReads = 0;
+  const badErr = new Error('ignored');
+  Object.defineProperty(badErr, 'code', {
+    value: 3,
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(badErr, 'message', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      msgReads += 1;
+      return msgReads === 1 ? 'first-msg' : 'second-msg';
+    },
+  });
+  Object.defineProperty(x.plan, 'profile', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw badErr;
+    },
+  });
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
+  assert.equal(typeof v.reason, 'string');
+  assert.ok(msgReads <= 1);
+});
+
+test('K6: Object.prototype pollution of sidecar roots, descriptor get/set, and hasOwnProperty fails closed', () => {
+  const x = baseInput();
+  const savedRoot = x.graph.stateRoot;
+  delete x.graph.stateRoot;
+  try {
+    Object.defineProperty(Object.prototype, 'stateRoot', {
+      value: savedRoot,
+      configurable: true,
+      writable: true,
+    });
+    const v = verifyNoThrow(x);
+    assert.equal(v.ok, false);
+    assert.notEqual(v.code, 'VERIFIED');
+  } finally {
+    delete Object.prototype.stateRoot;
+  }
+
+  // Inherited 'get' on Object.prototype must never be invoked by readOwnDossierField.
+  const validInput = baseInput();
+  let hijackedCalls = 0;
+  try {
+    Object.defineProperty(Object.prototype, 'get', {
+      value() {
+        hijackedCalls += 1;
+        return 'hijacked';
+      },
+      configurable: true,
+      writable: true,
+    });
+    verifyNoThrow(validInput);
+    assert.equal(hijackedCalls, 0);
+  } finally {
+    delete Object.prototype.get;
+  }
+
+  // Mutating Object.prototype.hasOwnProperty must not bypass optional field comparison.
+  const tamperedMd = baseInput();
+  tamperedMd.evidenceMarkdown = 'tampered';
+  const origHasOwnProp = Object.prototype.hasOwnProperty;
+  try {
+    Object.prototype.hasOwnProperty = () => false;
+    const v3 = verifyNoThrow(tamperedMd);
+    assert.equal(v3.ok, false);
+    assert.notEqual(v3.code, 'VERIFIED');
+  } finally {
+    Object.prototype.hasOwnProperty = origHasOwnProp;
+  }
+});
+
+test('K7: repeated binary buffers in graph/plan are rejected without memory amplification', () => {
+  const x = baseInput();
+  x.graph.extra = Array(128).fill(new Uint8Array(65536));
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
+});
+
+test('K8: descriptor lookup budget bounds nested wide arrays before exceeding limit', () => {
+  let lookups = 0;
+  function makeWideProxy(child) {
+    const arr = new Array(10_000).fill(null);
+    arr[0] = child;
+    return new Proxy(arr, {
+      getOwnPropertyDescriptor(target, prop) {
+        lookups += 1;
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
+    });
+  }
+  let nested = [null];
+  for (let i = 0; i < 12; i += 1) {
+    nested = makeWideProxy(nested);
+  }
+  const x = baseInput();
+  x.graph.extra = nested;
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
+  assert.ok(
+    lookups <= 100_000,
+    'expected <= 100,000 descriptor lookups, got ' + lookups
+  );
+});
+
+test('K9: local Uint8Array backed by a cross-realm vm ArrayBuffer verifies cleanly', () => {
+  const x = baseInput();
+  const srcBytes = x.image instanceof Uint8Array ? x.image : x.image.bytes;
+  const foreignBuf = vm.runInNewContext(
+    'new ArrayBuffer(' + srcBytes.byteLength + ')'
+  );
+  const view = new Uint8Array(foreignBuf);
+  view.set(srcBytes);
+  x.image = view;
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, true, v.code + ': ' + v.reason);
+});
+
+test('K10: -0 in plan.minAuthority is rejected consistently at both creation and verification', () => {
+  const x = baseInput();
+  x.plan.minAuthority = -0;
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: x.image,
+        graph: x.graph,
+        plan: x.plan,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.code === 'KAR_PLAN_INVALID'
+  );
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
+});
+
+test('K11: non-plain class instance sidecar is rejected per plain-data contract', () => {
+  class Sidecar {}
+  const x = baseInput();
+  x.graph = Object.assign(new Sidecar(), x.graph);
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
 });

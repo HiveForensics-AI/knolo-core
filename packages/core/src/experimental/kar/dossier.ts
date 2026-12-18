@@ -74,7 +74,8 @@ export type KarDossier = {
 
 export function karDossierStatusStatement(status: Status): string {
   if (status === 'SATISFIED') return 'Evidence requirements satisfied';
-  if (status === 'UNSATISFIED_EVIDENCE_REQUIREMENTS') return 'Evidence requirements not satisfied';
+  if (status === 'UNSATISFIED_EVIDENCE_REQUIREMENTS')
+    return 'Evidence requirements not satisfied';
   return `Evaluation did not decide evidence requirements: ${status}`;
 }
 
@@ -88,8 +89,12 @@ export function createKarDossier(input: {
   plan: unknown;
   proposition: string;
 }): KarDossier {
+  assertNoNegativeZeroInPlan(input.plan);
   const session = createKarSession({ image: input.image, graph: input.graph });
-  const evaluation = evaluateKar(session, { proposition: input.proposition, plan: input.plan });
+  const evaluation = evaluateKar(session, {
+    proposition: input.proposition,
+    plan: input.plan,
+  });
   return dossierFromEvaluation(session, evaluation);
 }
 
@@ -135,12 +140,17 @@ export function renderKarDossier(dossier: KarDossier): string {
   lines.push(`KARRoot ${dossier.roots.karRoot}`);
   lines.push(`QueryRoot ${dossier.roots.queryRoot}`);
   lines.push(`FrontierWitnessRoot ${dossier.roots.frontierWitnessRoot}`);
-  if (dossier.roots.stateRoot) lines.push(`V5StateRoot ${dossier.roots.stateRoot}`);
+  if (dossier.roots.stateRoot)
+    lines.push(`V5StateRoot ${dossier.roots.stateRoot}`);
   lines.push('');
   lines.push('HOW TO VERIFY');
-  lines.push('Recompute the frozen KAR certificate from the Knowledge Image, the Committed Evidence Graph, the plan, and the proposition.');
+  lines.push(
+    'Recompute the frozen KAR certificate from the Knowledge Image, the Committed Evidence Graph, the plan, and the proposition.'
+  );
   lines.push('knolo kar dossier verify <dossier-directory>');
-  lines.push('A change to the certificate, manifest, selected evidence, or this rendering fails closed.');
+  lines.push(
+    'A change to the certificate, manifest, selected evidence, or this rendering fails closed.'
+  );
   lines.push('');
   return lines.join('\n');
 }
@@ -170,9 +180,27 @@ class DossierInputError extends Error {
 
 const MAX_DOSSIER_DEPTH = 64;
 const MAX_DOSSIER_NODES = 100_000;
+const MAX_DOSSIER_DESCRIPTORS = 100_000;
+const MAX_DOSSIER_IMAGE_BYTES = 64 * 1024 * 1024;
+const MAX_DOSSIER_TEXT_CHARS = 16 * 1024 * 1024;
 const MAX_ARRAY_LENGTH = 0xffffffff;
 
-function keySet<T extends object>(record: Record<keyof T, true>): ReadonlySet<string> {
+const ALLOWED_KAR_FAILURE_CODES: ReadonlySet<string> = new Set([
+  'KAR_ANCHOR_REJECTED',
+  'KAR_CLOSURE_BOUND_EXCEEDED',
+  'KAR_GRAPH_INVALID',
+  'KAR_GRAPH_NOT_BOUND',
+  'KAR_IMAGE_REJECTED',
+  'KAR_PLAN_INVALID',
+  'KAR_RESULT_INVALID',
+  'KAR_RESULT_MISMATCH',
+  'KAR_SEARCH_BOUND_EXCEEDED',
+  'KAR_SIDECAR_INVALID',
+]);
+
+function keySet<T extends object>(
+  record: Record<keyof T, true>
+): ReadonlySet<string> {
   return new Set(Object.keys(record));
 }
 
@@ -204,6 +232,41 @@ const DOSSIER_MANIFEST_IMAGE_KEYS = keySet<KarDossierManifest['image']>({
   commitDigest: true,
 } satisfies Record<keyof KarDossierManifest['image'], true>);
 
+// Captured at module load so caller-supplied getters and prototype mutations
+// cannot hijack invocation or own-property checks.
+const reflectApply: typeof Reflect.apply = Reflect.apply;
+const objectHasOwnProperty = Object.prototype.hasOwnProperty;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const UINT8_SET = Uint8Array.prototype.set;
+
+function hasOwn(target: object, key: PropertyKey): boolean {
+  return reflectApply(objectHasOwnProperty, target, [key]) as boolean;
+}
+
 function rejectDossierInput(message: string): never {
   throw new DossierInputError('KAR_RESULT_INVALID', message);
 }
@@ -216,7 +279,9 @@ function safeIsArray(value: unknown): value is unknown[] {
   }
 }
 
-function isPlainDossierRecord(value: unknown): value is Record<string, unknown> {
+function isPlainDossierRecord(
+  value: unknown
+): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
     if (Array.isArray(value)) return false;
@@ -227,44 +292,137 @@ function isPlainDossierRecord(value: unknown): value is Record<string, unknown> 
   }
 }
 
-function defineDossierValue(target: Record<string, unknown>, key: string, value: unknown): void {
-  Object.defineProperty(target, key, { value, enumerable: true, writable: true, configurable: true });
+function defineDossierValue(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown
+): void {
+  const desc = Object.create(null) as PropertyDescriptor;
+  desc.value = value;
+  desc.enumerable = true;
+  desc.writable = true;
+  desc.configurable = true;
+  Object.defineProperty(target, key, desc);
 }
 
-// Captured at module load so caller-supplied getters are invoked without
-// looking up Function.prototype.call (which a getter can override on itself).
-const reflectApply: typeof Reflect.apply = Reflect.apply;
-
-function defineDossierFields<T extends object>(target: T, fields: Record<string, unknown>): T {
-  for (const key of Object.keys(fields)) defineDossierValue(target as unknown as Record<string, unknown>, key, fields[key]);
+function defineDossierFields<T extends object>(
+  target: T,
+  fields: Record<string, unknown>
+): T {
+  for (const key of Object.keys(fields))
+    defineDossierValue(
+      target as unknown as Record<string, unknown>,
+      key,
+      fields[key]
+    );
   return target;
 }
 
-const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
-const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
-const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
-const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteOffset')?.get;
-const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteLength')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
-const UINT8_SET = Uint8Array.prototype.set;
+function assertNoNegativeZeroInPlan(
+  value: unknown,
+  seen = new Set<object>(),
+  depth = 0
+): void {
+  if (typeof value === 'number') {
+    if (Object.is(value, -0)) {
+      throw new KarError(
+        'KAR_PLAN_INVALID',
+        'KAR plan contains -0, which is not a JSON value.'
+      );
+    }
+    return;
+  }
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    depth > MAX_DOSSIER_DEPTH ||
+    seen.has(value)
+  )
+    return;
+  seen.add(value);
+  try {
+    if (safeIsArray(value)) {
+      const len = value.length;
+      if (
+        typeof len === 'number' &&
+        Number.isSafeInteger(len) &&
+        len >= 0 &&
+        len <= MAX_DOSSIER_NODES
+      ) {
+        for (let i = 0; i < len; i += 1) {
+          assertNoNegativeZeroInPlan(value[i], seen, depth + 1);
+        }
+      }
+      return;
+    }
+    for (const key of Object.keys(value)) {
+      assertNoNegativeZeroInPlan(
+        (value as Record<string, unknown>)[key],
+        seen,
+        depth + 1
+      );
+    }
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function realArrayBufferByteLength(buffer: unknown): number | null {
+  if (!buffer || typeof buffer !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH)
+    return null;
+  try {
+    const byteLength = reflectApply(ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
+    if (
+      typeof byteLength !== 'number' ||
+      byteLength < 0 ||
+      byteLength > MAX_DOSSIER_IMAGE_BYTES
+    )
+      return null;
+    if (
+      ARRAY_BUFFER_DETACHED &&
+      reflectApply(ARRAY_BUFFER_DETACHED, buffer, []) === true
+    )
+      return null;
+    return byteLength;
+  } catch {
+    return null;
+  }
+}
 
 function cloneRealUint8Array(value: unknown): Uint8Array | null {
   if (!value || typeof value !== 'object') return null;
   try {
-    if ((TYPED_ARRAY_TO_STRING_TAG ? reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) : undefined) !== 'Uint8Array') return null;
-    const buffer = (TYPED_ARRAY_BUFFER ? reflectApply(TYPED_ARRAY_BUFFER, value, []) : undefined);
-    const byteOffset = (TYPED_ARRAY_BYTE_OFFSET ? reflectApply(TYPED_ARRAY_BYTE_OFFSET, value, []) : undefined);
-    const byteLength = (TYPED_ARRAY_BYTE_LENGTH ? reflectApply(TYPED_ARRAY_BYTE_LENGTH, value, []) : undefined);
     if (
-      !(buffer instanceof ArrayBuffer)
-      || typeof byteOffset !== 'number'
-      || typeof byteLength !== 'number'
+      (TYPED_ARRAY_TO_STRING_TAG
+        ? reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, [])
+        : undefined) !== 'Uint8Array'
+    )
+      return null;
+    const buffer = TYPED_ARRAY_BUFFER
+      ? reflectApply(TYPED_ARRAY_BUFFER, value, [])
+      : undefined;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? reflectApply(TYPED_ARRAY_BYTE_OFFSET, value, [])
+      : undefined;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? reflectApply(TYPED_ARRAY_BYTE_LENGTH, value, [])
+      : undefined;
+    const backingLength = realArrayBufferByteLength(buffer);
+    if (
+      backingLength === null ||
+      typeof byteOffset !== 'number' ||
+      typeof byteLength !== 'number' ||
+      byteOffset < 0 ||
+      byteLength < 0 ||
+      byteLength > MAX_DOSSIER_IMAGE_BYTES ||
+      byteOffset + byteLength > backingLength
     ) {
       return null;
     }
-    if (ARRAY_BUFFER_BYTE_LENGTH) reflectApply(ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
     const copy = new Uint8Array(byteLength);
-    reflectApply(UINT8_SET, copy, [new Uint8Array(buffer, byteOffset, byteLength)]);
+    reflectApply(UINT8_SET, copy, [
+      new Uint8Array(buffer as ArrayBuffer, byteOffset, byteLength),
+    ]);
     return copy;
   } catch {
     return null;
@@ -272,10 +430,9 @@ function cloneRealUint8Array(value: unknown): Uint8Array | null {
 }
 
 function cloneRealArrayBuffer(value: unknown): ArrayBuffer | null {
-  if (!value || typeof value !== 'object') return null;
+  const byteLength = realArrayBufferByteLength(value);
+  if (byteLength === null) return null;
   try {
-    const byteLength = (ARRAY_BUFFER_BYTE_LENGTH ? reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []) : undefined);
-    if (typeof byteLength !== 'number') return null;
     const copy = new Uint8Array(byteLength);
     reflectApply(UINT8_SET, copy, [new Uint8Array(value as ArrayBuffer)]);
     return copy.buffer;
@@ -293,7 +450,7 @@ function readOwnDossierField(
   target: object,
   key: PropertyKey,
   descriptor?: PropertyDescriptor,
-  requireEnumerable = false,
+  requireEnumerable = false
 ): SnapshotField {
   let desc = descriptor;
   if (desc === undefined) {
@@ -304,10 +461,14 @@ function readOwnDossierField(
     }
   }
   if (!desc) return { present: false, value: undefined };
-  if (requireEnumerable && desc.enumerable !== true) return { present: false, value: undefined };
-  if ('get' in desc || 'set' in desc) {
+  if (requireEnumerable && desc.enumerable !== true)
+    return { present: false, value: undefined };
+  if (hasOwn(desc, 'get') || hasOwn(desc, 'set')) {
     try {
-      return { present: true, value: desc.get ? reflectApply(desc.get, target, []) : undefined };
+      return {
+        present: true,
+        value: desc.get ? reflectApply(desc.get, target, []) : undefined,
+      };
     } catch {
       rejectDossierInput('Property getter threw while reading dossier input.');
     }
@@ -315,61 +476,69 @@ function readOwnDossierField(
   return { present: true, value: desc.value };
 }
 
-type StrictSnapshotState = { seen: Set<object>; visited: number };
+type CapturedArray = {
+  kind: 'array';
+  length: number;
+  items: unknown[];
+};
 
-/**
- * Copy untrusted dossier JSON once into fresh plain data.
- *
- * Rejects undefined, -0, non-finite numbers, bigint, functions, symbols,
- * cycles, excessive nesting or DAG expansion, non-plain objects, symbol keys,
- * non-enumerable own keys, sparse arrays, arrays with extra own properties,
- * and unknown keys on the closed manifest objects. Inherited properties are
- * never read.
- */
-function snapshotDossierJson(
-  value: unknown,
+type CapturedRecord = {
+  kind: 'record';
+  entries: { key: string; enumerable: boolean; value: unknown }[];
+};
+
+type CapturedObject = CapturedArray | CapturedRecord;
+
+type SnapshotBudget = {
+  visited: number;
+  descriptors: number;
+  textChars: number;
+  cache: Map<object, CapturedObject>;
+};
+
+type StrictSnapshotState = {
+  seen: Set<object>;
+  budget: SnapshotBudget;
+};
+
+function chargeText(
+  value: string,
   path: string,
-  state: StrictSnapshotState,
-  allowedKeys: ReadonlySet<string> | null,
-  depth = 0,
-): unknown {
-  state.visited += 1;
-  if (state.visited > MAX_DOSSIER_NODES) rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
-  if (allowedKeys !== null && (value === null || typeof value !== 'object')) {
-    rejectDossierInput(path + ' must be a plain object.');
+  budget: SnapshotBudget
+): string {
+  budget.textChars += value.length;
+  if (budget.textChars > MAX_DOSSIER_TEXT_CHARS) {
+    rejectDossierInput(path + ' exceeds maximum text size budget.');
   }
-  if (value === null) return null;
-  if (value === undefined) rejectDossierInput(path + ' is undefined; use null or omit the field.');
-  const type = typeof value;
-  if (type === 'string' || type === 'boolean') return value;
-  if (type === 'number') {
-    const number = value as number;
-    if (!Number.isFinite(number)) rejectDossierInput(path + ' is not a finite number.');
-    if (Object.is(number, -0)) rejectDossierInput(path + ' is -0, which is not a JSON value.');
-    return number;
-  }
-  if (type !== 'object') rejectDossierInput(path + ' is not a JSON value (' + type + ').');
-  if (depth > MAX_DOSSIER_DEPTH) rejectDossierInput(path + ' exceeds maximum nesting depth.');
-  const object = value as object;
-  if (state.seen.has(object)) rejectDossierInput(path + ' is circular.');
-  state.seen.add(object);
-  try {
-    if (safeIsArray(object)) {
-      if (allowedKeys !== null) rejectDossierInput(path + ' must be a plain object.');
-      return snapshotDossierArray(object, path, state, depth);
-    }
-    return snapshotDossierRecord(object, path, state, allowedKeys, depth);
-  } finally {
-    state.seen.delete(object);
-  }
+  return value;
 }
 
-function snapshotDossierArray(array: unknown[], path: string, state: StrictSnapshotState, depth: number): unknown[] {
+function captureArrayOnce(
+  array: unknown[],
+  path: string,
+  budget: SnapshotBudget
+): CapturedArray {
+  const cached = budget.cache.get(array);
+  if (cached) {
+    if (cached.kind !== 'array')
+      rejectDossierInput(path + ' changed array kind.');
+    return cached;
+  }
+  budget.descriptors += 1;
+  if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
+    rejectDossierInput(path + ' exceeds maximum descriptor lookup budget.');
+  }
   const length = readOwnDossierField(array, 'length').value;
-  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || Object.is(length, -0) || length > MAX_ARRAY_LENGTH) {
+  if (
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0) ||
+    length > MAX_ARRAY_LENGTH
+  ) {
     rejectDossierInput(path + ' has an invalid array length.');
   }
-  if (length > MAX_DOSSIER_NODES - state.visited) {
+  if (length > MAX_DOSSIER_NODES - budget.visited) {
     rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
   }
   let keys: (string | symbol)[];
@@ -378,16 +547,30 @@ function snapshotDossierArray(array: unknown[], path: string, state: StrictSnaps
   } catch {
     rejectDossierInput(path + ' could not be inspected.');
   }
-  if (keys.length > MAX_DOSSIER_NODES - state.visited + 1) {
+  budget.descriptors += keys.length;
+  if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
+    rejectDossierInput(path + ' exceeds maximum descriptor lookup budget.');
+  }
+  if (keys.length > MAX_DOSSIER_NODES - budget.visited + 1) {
     rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
   }
+  // Capture every own property descriptor in one pass before invoking any getter,
+  // rejecting symbol keys, out-of-range indices, extra properties, and sparse holes.
   const arrayDescriptors = new Map<number, PropertyDescriptor>();
   for (const key of keys) {
-    if (typeof key === 'symbol') rejectDossierInput(path + ' has a symbol key.');
+    if (typeof key === 'symbol')
+      rejectDossierInput(path + ' has a symbol key.');
     if (key === 'length') continue;
     const index = Number(key);
-    if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key) {
-      rejectDossierInput(path + ' has an extra array property ' + key + '.');
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= length ||
+      String(index) !== key
+    ) {
+      rejectDossierInput(
+        path + ' has an extra or out-of-range array property ' + key + '.'
+      );
     }
     let descriptor: PropertyDescriptor | undefined;
     try {
@@ -395,158 +578,164 @@ function snapshotDossierArray(array: unknown[], path: string, state: StrictSnaps
     } catch {
       rejectDossierInput(path + '[' + key + '] descriptor could not be read.');
     }
-    if (!descriptor || !descriptor.enumerable) rejectDossierInput(path + '[' + key + '] is not enumerable.');
+    if (!descriptor || descriptor.enumerable !== true) {
+      rejectDossierInput(path + '[' + key + '] is missing or not enumerable.');
+    }
     arrayDescriptors.set(index, descriptor);
   }
   if (arrayDescriptors.size !== length) {
     rejectDossierInput(path + ' is a sparse array.');
   }
-  // Elements are appended one by one from captured descriptors; the array is never pre-sized from length.
-  const out: unknown[] = [];
+  const items: unknown[] = [];
   for (let index = 0; index < length; index += 1) {
     const descriptor = arrayDescriptors.get(index);
-    if (!descriptor) rejectDossierInput(path + '[' + index + '] is a sparse array hole.');
-    const read = readOwnDossierField(array, String(index), descriptor);
-    out.push(snapshotDossierJson(read.value, path + '[' + index + ']', state, null, depth + 1));
+    if (!descriptor)
+      rejectDossierInput(path + '[' + index + '] is a sparse array hole.');
+    items.push(readOwnDossierField(array, String(index), descriptor).value);
   }
-  return out;
+  const captured: CapturedArray = { kind: 'array', length, items };
+  budget.cache.set(array, captured);
+  return captured;
 }
 
-function snapshotDossierRecord(
+function captureRecordOnce(
   record: object,
   path: string,
-  state: StrictSnapshotState,
-  allowedKeys: ReadonlySet<string> | null,
-  depth: number,
-): Record<string, unknown> {
-  if (!isPlainDossierRecord(record)) rejectDossierInput(path + ' must be a plain object.');
+  budget: SnapshotBudget
+): CapturedRecord {
+  const cached = budget.cache.get(record);
+  if (cached) {
+    if (cached.kind !== 'record')
+      rejectDossierInput(path + ' changed object kind.');
+    return cached;
+  }
+  if (!isPlainDossierRecord(record))
+    rejectDossierInput(path + ' must be a plain object.');
   let keys: (string | symbol)[];
   try {
     keys = Reflect.ownKeys(record);
   } catch {
     rejectDossierInput(path + ' could not be inspected.');
   }
-  if (keys.length > MAX_DOSSIER_NODES - state.visited) {
+  budget.descriptors += keys.length;
+  if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
+    rejectDossierInput(path + ' exceeds maximum descriptor lookup budget.');
+  }
+  if (keys.length > MAX_DOSSIER_NODES - budget.visited) {
     rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
   }
   const descriptors: [string, PropertyDescriptor][] = [];
   for (const key of keys) {
-    if (typeof key === 'symbol') rejectDossierInput(path + ' has a symbol key.');
+    if (typeof key === 'symbol')
+      rejectDossierInput(path + ' has a symbol key.');
     let descriptor: PropertyDescriptor | undefined;
     try {
       descriptor = Object.getOwnPropertyDescriptor(record, key);
     } catch {
       rejectDossierInput(path + '.' + key + ' descriptor could not be read.');
     }
-    if (!descriptor) rejectDossierInput(path + '.' + key + ' descriptor is missing.');
-    if (!descriptor.enumerable) rejectDossierInput(path + '.' + key + ' is not enumerable.');
-    if (allowedKeys && !allowedKeys.has(key)) rejectDossierInput(path + '.' + key + ' is not a known key.');
+    if (!descriptor)
+      rejectDossierInput(path + '.' + key + ' descriptor is missing.');
     descriptors.push([key, descriptor]);
   }
-  const out: Record<string, unknown> = {};
+  const entries: { key: string; enumerable: boolean; value: unknown }[] = [];
   for (const [key, descriptor] of descriptors) {
     const read = readOwnDossierField(record, key, descriptor);
-    let nestedAllowed: ReadonlySet<string> | null = null;
-    if (path === 'manifest' && key === 'image') nestedAllowed = DOSSIER_MANIFEST_IMAGE_KEYS;
-    defineDossierValue(out, key, snapshotDossierJson(read.value, path + '.' + key, state, nestedAllowed, depth + 1));
+    entries.push({
+      key,
+      enumerable: descriptor.enumerable === true,
+      value: read.value,
+    });
   }
-  return out;
+  const captured: CapturedRecord = { kind: 'record', entries };
+  budget.cache.set(record, captured);
+  return captured;
 }
 
 /**
- * Copy graph and plan once, capturing every own descriptor before invoking any
- * getter, rejecting cycles and exponential DAGs, without changing which graph
- * or plan values the KAR validators accept.
+ * Copy untrusted dossier JSON once into fresh null-prototype plain data.
+ *
+ * Rejects undefined, -0, non-finite numbers, bigint, functions, symbols,
+ * cycles, excessive nesting, descriptor or DAG expansion, non-plain objects,
+ * symbol keys, non-enumerable own keys, sparse arrays, arrays with extra or
+ * out-of-range properties, and unknown keys on allowlisted manifest objects.
+ * Each object identity's descriptors and getters are read at most once per
+ * verifyKarDossier call. Inherited properties are never read.
  */
-function snapshotDossierGraphValue(value: unknown, state: StrictSnapshotState, depth = 0): unknown {
-  state.visited += 1;
-  if (state.visited > MAX_DOSSIER_NODES) rejectDossierInput('graph/plan exceeds maximum snapshot node budget.');
-  if (!value || typeof value !== 'object') return value;
-  const u8 = cloneRealUint8Array(value);
-  if (u8) return u8;
-  const buf = cloneRealArrayBuffer(value);
-  if (buf) return buf;
-  if (depth > MAX_DOSSIER_DEPTH) rejectDossierInput('graph/plan exceeds maximum nesting depth.');
+function snapshotDossierJson(
+  value: unknown,
+  path: string,
+  state: StrictSnapshotState,
+  allowedKeys: ReadonlySet<string> | null,
+  depth = 0
+): unknown {
+  state.budget.visited += 1;
+  if (state.budget.visited > MAX_DOSSIER_NODES)
+    rejectDossierInput(path + ' exceeds maximum snapshot node budget.');
+  if (allowedKeys !== null && (value === null || typeof value !== 'object')) {
+    rejectDossierInput(path + ' must be a plain object.');
+  }
+  if (value === null) return null;
+  if (value === undefined)
+    rejectDossierInput(path + ' is undefined; use null or omit the field.');
+  const type = typeof value;
+  if (type === 'string') return chargeText(value as string, path, state.budget);
+  if (type === 'boolean') return value;
+  if (type === 'number') {
+    const number = value as number;
+    if (!Number.isFinite(number))
+      rejectDossierInput(path + ' is not a finite number.');
+    if (Object.is(number, -0))
+      rejectDossierInput(path + ' is -0, which is not a JSON value.');
+    return number;
+  }
+  if (type !== 'object')
+    rejectDossierInput(path + ' is not a JSON value (' + type + ').');
+  if (depth > MAX_DOSSIER_DEPTH)
+    rejectDossierInput(path + ' exceeds maximum nesting depth.');
   const object = value as object;
-  if (state.seen.has(object)) rejectDossierInput('graph/plan is circular.');
+  if (state.seen.has(object)) rejectDossierInput(path + ' is circular.');
   state.seen.add(object);
   try {
     if (safeIsArray(object)) {
-      const length = readOwnDossierField(object, 'length').value;
-      if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || Object.is(length, -0) || length > MAX_ARRAY_LENGTH) {
-        rejectDossierInput('graph/plan array has an invalid length.');
-      }
-      if (length > MAX_DOSSIER_NODES - state.visited) {
-        rejectDossierInput('graph/plan exceeds maximum snapshot node budget.');
-      }
-      let keys: (string | symbol)[];
-      try {
-        keys = Reflect.ownKeys(object);
-      } catch {
-        rejectDossierInput('graph/plan array could not be inspected.');
-      }
-      if (keys.length > MAX_DOSSIER_NODES - state.visited + 1) {
-        rejectDossierInput('graph/plan exceeds maximum snapshot node budget.');
-      }
-      // Capture every own property descriptor in one pass before invoking any getter,
-      // so a mutating getter on an earlier index cannot delete a later element and create a sparse hole.
-      const captured: [PropertyKey, PropertyDescriptor][] = [];
-      let ownIndexCount = 0;
-      for (const key of keys) {
-        if (key === 'length') continue;
-        let descriptor: PropertyDescriptor | undefined;
-        try {
-          descriptor = Object.getOwnPropertyDescriptor(object, key);
-        } catch {
-          rejectDossierInput('graph/plan property descriptor could not be read.');
-        }
-        if (!descriptor) rejectDossierInput('graph/plan property descriptor is missing.');
-        if (typeof key === 'string') {
-          const index = Number(key);
-          if (Number.isInteger(index) && index >= 0 && index < length && String(index) === key) {
-            ownIndexCount += 1;
-          }
-        }
-        captured.push([key, descriptor]);
-      }
-      if (ownIndexCount !== length) {
-        rejectDossierInput('graph/plan contains a sparse array.');
-      }
+      if (allowedKeys !== null)
+        rejectDossierInput(path + ' must be a plain object.');
+      const captured = captureArrayOnce(object, path, state.budget);
       const out: unknown[] = [];
-      for (const [key, descriptor] of captured) {
-        copyLenientDescriptor(object, out, key, descriptor, state, depth + 1);
+      for (let index = 0; index < captured.length; index += 1) {
+        out.push(
+          snapshotDossierJson(
+            captured.items[index],
+            path + '[' + index + ']',
+            state,
+            null,
+            depth + 1
+          )
+        );
       }
-      out.length = length;
       return out;
     }
-    let proto: unknown;
-    let keys: (string | symbol)[];
-    try {
-      proto = Object.getPrototypeOf(object);
-      keys = Reflect.ownKeys(object);
-    } catch {
-      rejectDossierInput('graph/plan object could not be inspected.');
-    }
-    if (proto !== Object.prototype && proto !== null) {
-      rejectDossierInput('graph/plan contains a non-plain object.');
-    }
-    if (keys.length > MAX_DOSSIER_NODES - state.visited) {
-      rejectDossierInput('graph/plan exceeds maximum snapshot node budget.');
-    }
-    const captured: [PropertyKey, PropertyDescriptor][] = [];
-    for (const key of keys) {
-      let descriptor: PropertyDescriptor | undefined;
-      try {
-        descriptor = Object.getOwnPropertyDescriptor(object, key);
-      } catch {
-        rejectDossierInput('graph/plan property descriptor could not be read.');
-      }
-      if (!descriptor) rejectDossierInput('graph/plan property descriptor is missing.');
-      captured.push([key, descriptor]);
-    }
-    const out: Record<string, unknown> = proto === null ? Object.create(null) as Record<string, unknown> : {};
-    for (const [key, descriptor] of captured) {
-      copyLenientDescriptor(object, out, key, descriptor, state, depth + 1);
+    const captured = captureRecordOnce(object, path, state.budget);
+    const out = Object.create(null) as Record<string, unknown>;
+    for (const entry of captured.entries) {
+      if (!entry.enumerable)
+        rejectDossierInput(path + '.' + entry.key + ' is not enumerable.');
+      if (allowedKeys && !allowedKeys.has(entry.key))
+        rejectDossierInput(path + '.' + entry.key + ' is not a known key.');
+      let nestedAllowed: ReadonlySet<string> | null = null;
+      if (path === 'manifest' && entry.key === 'image')
+        nestedAllowed = DOSSIER_MANIFEST_IMAGE_KEYS;
+      defineDossierValue(
+        out,
+        entry.key,
+        snapshotDossierJson(
+          entry.value,
+          path + '.' + entry.key,
+          state,
+          nestedAllowed,
+          depth + 1
+        )
+      );
     }
     return out;
   } finally {
@@ -554,30 +743,65 @@ function snapshotDossierGraphValue(value: unknown, state: StrictSnapshotState, d
   }
 }
 
-function copyLenientDescriptor(
-  source: object,
-  target: object,
-  key: PropertyKey,
-  descriptor: PropertyDescriptor,
+/**
+ * Copy graph and plan once into fresh null-prototype plain data and pure data
+ * arrays. Graph and plan must consist of plain objects, dense arrays, and
+ * non-executable scalar data (no custom prototypes, symbol keys, functions,
+ * binary buffers, -0, cycles, or excessive DAG/descriptor expansion).
+ * Each object identity's descriptors and getters are read at most once per
+ * verifyKarDossier call.
+ */
+function snapshotDossierGraphValue(
+  value: unknown,
   state: StrictSnapshotState,
-  depth: number,
-): void {
-  let value: unknown;
-  if ('get' in descriptor || 'set' in descriptor) {
-    try {
-      value = descriptor.get ? reflectApply(descriptor.get, source, []) : undefined;
-    } catch {
-      rejectDossierInput('Property getter threw while reading graph/plan input.');
-    }
-  } else {
-    value = descriptor.value;
+  depth = 0
+): unknown {
+  state.budget.visited += 1;
+  if (state.budget.visited > MAX_DOSSIER_NODES)
+    rejectDossierInput('graph/plan exceeds maximum snapshot node budget.');
+  if (value === null || value === undefined) return value;
+  const type = typeof value;
+  if (type === 'string')
+    return chargeText(value as string, 'graph/plan', state.budget);
+  if (type === 'boolean') return value;
+  if (type === 'number') {
+    if (Object.is(value as number, -0))
+      rejectDossierInput('graph/plan contains -0, which is not a JSON value.');
+    return value;
   }
-  Object.defineProperty(target, key, {
-    value: snapshotDossierGraphValue(value, state, depth),
-    enumerable: descriptor.enumerable === true,
-    writable: true,
-    configurable: true,
-  });
+  if (type === 'function' || type === 'symbol' || type === 'bigint') {
+    rejectDossierInput('graph/plan contains a non-data value (' + type + ').');
+  }
+  if (depth > MAX_DOSSIER_DEPTH)
+    rejectDossierInput('graph/plan exceeds maximum nesting depth.');
+  const object = value as object;
+  if (state.seen.has(object)) rejectDossierInput('graph/plan is circular.');
+  state.seen.add(object);
+  try {
+    if (safeIsArray(object)) {
+      const captured = captureArrayOnce(object, 'graph/plan', state.budget);
+      const out: unknown[] = [];
+      for (let index = 0; index < captured.length; index += 1) {
+        out.push(
+          snapshotDossierGraphValue(captured.items[index], state, depth + 1)
+        );
+      }
+      return out;
+    }
+    const captured = captureRecordOnce(object, 'graph/plan', state.budget);
+    const out = Object.create(null) as Record<string, unknown>;
+    for (const entry of captured.entries) {
+      if (!entry.enumerable) continue;
+      defineDossierValue(
+        out,
+        entry.key,
+        snapshotDossierGraphValue(entry.value, state, depth + 1)
+      );
+    }
+    return out;
+  } finally {
+    state.seen.delete(object);
+  }
 }
 
 /** Pin the image to a fresh copy of the bytes a mounted image would be remounted from. */
@@ -588,110 +812,227 @@ function snapshotDossierImage(image: unknown): Uint8Array | ArrayBuffer {
   if (realBuf) return realBuf;
   if (image && typeof image === 'object') {
     const bytesField = readOwnDossierField(image, 'bytes', undefined, true);
-    const mountedBytes = bytesField.present ? cloneRealUint8Array(bytesField.value) : null;
+    const mountedBytes = bytesField.present
+      ? cloneRealUint8Array(bytesField.value)
+      : null;
     if (mountedBytes) {
-      const stateRoot = readOwnDossierField(image, 'stateRoot', undefined, true).value;
-      const commitDigest = readOwnDossierField(image, 'commitDigest', undefined, true).value;
-      const commit = readOwnDossierField(image, 'commit', undefined, true).value;
-      const objects = readOwnDossierField(image, 'objects', undefined, true).value;
+      const stateRoot = readOwnDossierField(
+        image,
+        'stateRoot',
+        undefined,
+        true
+      ).value;
+      const commitDigest = readOwnDossierField(
+        image,
+        'commitDigest',
+        undefined,
+        true
+      ).value;
+      const commit = readOwnDossierField(
+        image,
+        'commit',
+        undefined,
+        true
+      ).value;
+      const objects = readOwnDossierField(
+        image,
+        'objects',
+        undefined,
+        true
+      ).value;
       if (
-        typeof stateRoot === 'string'
-        && typeof commitDigest === 'string'
-        && commit !== undefined
-        && safeIsArray(objects)
+        typeof stateRoot === 'string' &&
+        typeof commitDigest === 'string' &&
+        commit !== undefined &&
+        safeIsArray(objects)
       ) {
         return mountedBytes;
       }
     }
   }
-  throw new DossierInputError('KAR_IMAGE_REJECTED', 'KAR image input must be V5 bytes or a mounted V5 image.');
+  throw new DossierInputError(
+    'KAR_IMAGE_REJECTED',
+    'KAR image input must be V5 bytes or a mounted V5 image.'
+  );
 }
 
 function snapshotDossierInput(input: unknown): DossierVerificationInput {
-  if (!isPlainDossierRecord(input)) rejectDossierInput('Dossier verification input must be a plain object.');
+  if (!isPlainDossierRecord(input))
+    rejectDossierInput('Dossier verification input must be a plain object.');
   let keys: (string | symbol)[];
   try {
     keys = Reflect.ownKeys(input);
   } catch {
     rejectDossierInput('Dossier verification input could not be inspected.');
   }
-  const descriptors: [string, PropertyDescriptor][] = [];
+  const ownKeySet = new Set<string>();
   for (const key of keys) {
-    if (typeof key === 'symbol') rejectDossierInput('Dossier verification input has a symbol key.');
-    if (!DOSSIER_INPUT_KEYS.has(key)) rejectDossierInput('Dossier verification input has an unknown key ' + key + '.');
+    if (typeof key === 'symbol')
+      rejectDossierInput('Dossier verification input has a symbol key.');
+    if (!DOSSIER_INPUT_KEYS.has(key))
+      rejectDossierInput(
+        'Dossier verification input has an unknown key ' + key + '.'
+      );
+    ownKeySet.add(key);
+  }
+  // Inspect every known top-level key independently of Reflect.ownKeys before
+  // invoking any getter, rejecting any Proxy that hides a present field.
+  const descriptors: [string, PropertyDescriptor][] = [];
+  for (const key of DOSSIER_INPUT_KEYS) {
     let descriptor: PropertyDescriptor | undefined;
     try {
       descriptor = Object.getOwnPropertyDescriptor(input, key);
     } catch {
-      rejectDossierInput('Dossier verification input.' + key + ' descriptor could not be read.');
+      rejectDossierInput(
+        'Dossier verification input.' + key + ' descriptor could not be read.'
+      );
     }
-    if (!descriptor || !descriptor.enumerable) {
-      rejectDossierInput('Dossier verification input.' + key + ' is not enumerable.');
+    const listed = ownKeySet.has(key);
+    if (descriptor !== undefined && !listed) {
+      rejectDossierInput(
+        'Dossier verification input.' + key + ' is hidden from ownKeys.'
+      );
     }
-    descriptors.push([key, descriptor]);
+    if (descriptor === undefined && listed) {
+      rejectDossierInput(
+        'Dossier verification input.' + key + ' descriptor is missing.'
+      );
+    }
+    if (descriptor !== undefined) {
+      if (descriptor.enumerable !== true) {
+        rejectDossierInput(
+          'Dossier verification input.' + key + ' is not enumerable.'
+        );
+      }
+      descriptors.push([key, descriptor]);
+    }
   }
   const fields = new Map<string, SnapshotField>();
   for (const [key, descriptor] of descriptors) {
     fields.set(key, readOwnDossierField(input, key, descriptor));
   }
-  const field = (key: string): SnapshotField => fields.get(key) ?? { present: false, value: undefined };
+  const field = (key: string): SnapshotField =>
+    fields.get(key) ?? { present: false, value: undefined };
   const proposition = field('proposition').value;
   if (typeof proposition !== 'string') {
-    rejectDossierInput('Dossier verification input.proposition must be a string.');
+    rejectDossierInput(
+      'Dossier verification input.proposition must be a string.'
+    );
   }
-  const lenient: StrictSnapshotState = { seen: new Set(), visited: 0 };
-  const strict: StrictSnapshotState = { seen: new Set(), visited: 0 };
-  const snapshot = defineDossierFields(Object.create(null) as Record<string, unknown>, {
-    image: snapshotDossierImage(field('image').value),
-    graph: snapshotDossierGraphValue(field('graph').value, lenient, 0),
-    plan: snapshotDossierGraphValue(field('plan').value, lenient, 0),
-    proposition,
-    manifest: snapshotDossierJson(field('manifest').value, 'manifest', strict, DOSSIER_MANIFEST_KEYS, 0),
-    certificate: snapshotDossierJson(field('certificate').value, 'certificate', strict, null, 0),
-  }) as DossierVerificationInput;
+  const budget: SnapshotBudget = {
+    visited: 0,
+    descriptors: 0,
+    textChars: 0,
+    cache: new Map(),
+  };
+  chargeText(proposition, 'proposition', budget);
+  const state: StrictSnapshotState = { seen: new Set(), budget };
+  const snapshot = defineDossierFields(
+    Object.create(null) as Record<string, unknown>,
+    {
+      image: snapshotDossierImage(field('image').value),
+      graph: snapshotDossierGraphValue(field('graph').value, state, 0),
+      plan: snapshotDossierGraphValue(field('plan').value, state, 0),
+      proposition,
+      manifest: snapshotDossierJson(
+        field('manifest').value,
+        'manifest',
+        state,
+        DOSSIER_MANIFEST_KEYS,
+        0
+      ),
+      certificate: snapshotDossierJson(
+        field('certificate').value,
+        'certificate',
+        state,
+        null,
+        0
+      ),
+    }
+  ) as DossierVerificationInput;
   const evaluation = field('evaluation');
   // An absent or undefined evaluation was never compared; null is compared.
   if (evaluation.present && evaluation.value !== undefined) {
-    defineDossierValue(snapshot as unknown as Record<string, unknown>, 'evaluation', snapshotDossierJson(evaluation.value, 'evaluation', strict, null, 0));
+    defineDossierValue(
+      snapshot as unknown as Record<string, unknown>,
+      'evaluation',
+      snapshotDossierJson(evaluation.value, 'evaluation', state, null, 0)
+    );
   }
   const evidenceMarkdown = field('evidenceMarkdown');
   if (evidenceMarkdown.present && evidenceMarkdown.value !== undefined) {
     if (typeof evidenceMarkdown.value !== 'string') {
-      rejectDossierInput('Dossier verification input.evidenceMarkdown must be a string.');
+      rejectDossierInput(
+        'Dossier verification input.evidenceMarkdown must be a string.'
+      );
     }
-    defineDossierValue(snapshot as unknown as Record<string, unknown>, 'evidenceMarkdown', evidenceMarkdown.value);
+    chargeText(evidenceMarkdown.value, 'evidenceMarkdown', budget);
+    defineDossierValue(
+      snapshot as unknown as Record<string, unknown>,
+      'evidenceMarkdown',
+      evidenceMarkdown.value
+    );
   }
   return snapshot;
 }
 
-function dossierFailure(error: unknown): KarVerification {
+function dossierFailure(
+  error: unknown,
+  defaultCode = 'KAR_RESULT_INVALID',
+  defaultReason = 'Dossier verification failed.'
+): KarVerification {
   try {
     if (error instanceof DossierInputError || error instanceof KarError) {
       const code = error.code;
       const message = error.message;
-      if (typeof code === 'string' && typeof message === 'string') {
-        return { ok: false, code, reason: message };
-      }
+      return {
+        ok: false,
+        code:
+          typeof code === 'string' && ALLOWED_KAR_FAILURE_CODES.has(code)
+            ? code
+            : defaultCode,
+        reason: typeof message === 'string' ? message : defaultReason,
+      };
     }
     if (error instanceof Error) {
       const message = error.message;
-      if (typeof message === 'string') {
-        return { ok: false, code: 'KAR_RESULT_INVALID', reason: message };
-      }
+      return {
+        ok: false,
+        code: defaultCode,
+        reason: typeof message === 'string' ? message : defaultReason,
+      };
     }
-    return { ok: false, code: 'KAR_RESULT_INVALID', reason: 'Dossier verification failed.' };
+    return { ok: false, code: defaultCode, reason: defaultReason };
   } catch {
-    return { ok: false, code: 'KAR_RESULT_INVALID', reason: 'Dossier verification failed.' };
+    return { ok: false, code: defaultCode, reason: defaultReason };
   }
+}
+
+function normalizeFailureVerdict(verdict: KarVerification): KarVerification {
+  const code =
+    typeof verdict.code === 'string' &&
+    ALLOWED_KAR_FAILURE_CODES.has(verdict.code)
+      ? verdict.code
+      : 'KAR_RESULT_INVALID';
+  const reason =
+    typeof verdict.reason === 'string'
+      ? verdict.reason
+      : 'Dossier verification failed.';
+  return verdict.status !== undefined
+    ? { ok: false, code, reason, status: verdict.status }
+    : { ok: false, code, reason };
 }
 
 /**
  * Recompute the dossier and compare committed fields.
  * Filesystem access stays in the caller.
- * The input, manifest, certificate, and evaluation are snapshotted once, and
- * every malformed input fails closed with { ok: false }.
+ * The input, graph, plan, manifest, certificate, and evaluation are snapshotted
+ * once (reading each object identity's descriptors/getters at most once) into
+ * null-prototype plain data, and malformed inputs fail closed with { ok: false }.
  */
-export function verifyKarDossier(input: DossierVerificationInput): KarVerification {
+export function verifyKarDossier(
+  input: DossierVerificationInput
+): KarVerification {
   try {
     return verifyDossierSnapshot(snapshotDossierInput(input));
   } catch (error) {
@@ -699,7 +1040,9 @@ export function verifyKarDossier(input: DossierVerificationInput): KarVerificati
   }
 }
 
-function verifyDossierSnapshot(input: DossierVerificationInput): KarVerification {
+function verifyDossierSnapshot(
+  input: DossierVerificationInput
+): KarVerification {
   let verdict: KarVerification;
   try {
     verdict = verifyKar({
@@ -712,51 +1055,64 @@ function verifyDossierSnapshot(input: DossierVerificationInput): KarVerification
   } catch (error) {
     return dossierFailure(error);
   }
-  if (!verdict.ok) return verdict;
+  if (!verdict.ok) return normalizeFailureVerdict(verdict);
   let actual: KarDossier;
   try {
     actual = createKarDossier(input);
   } catch (error) {
-    let code = 'KAR_RESULT_MISMATCH';
-    let reason = 'Dossier recomputation failed.';
-    try {
-      if (error instanceof KarError || error instanceof DossierInputError) {
-        const errCode = error.code;
-        if (typeof errCode === 'string') code = errCode;
-      }
-      if (error instanceof Error) {
-        const errMessage = error.message;
-        if (typeof errMessage === 'string') reason = errMessage;
-      }
-    } catch {
-      // keep defaults
-    }
-    return { ok: false, code, reason };
+    return dossierFailure(
+      error,
+      'KAR_RESULT_MISMATCH',
+      'Dossier recomputation failed.'
+    );
   }
   if (canonicalize(input.manifest) !== canonicalize(actual.manifest)) {
-    return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier manifest mismatch', status: actual.status };
+    return {
+      ok: false,
+      code: 'KAR_RESULT_MISMATCH',
+      reason: 'dossier manifest mismatch',
+      status: actual.status,
+    };
   }
   if (canonicalize(input.certificate) !== canonicalize(actual.certificate)) {
-    return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier certificate mismatch', status: actual.status };
+    return {
+      ok: false,
+      code: 'KAR_RESULT_MISMATCH',
+      reason: 'dossier certificate mismatch',
+      status: actual.status,
+    };
   }
   if (
-    reflectApply(Object.prototype.hasOwnProperty, input, ['evaluation']) as boolean
-    && input.evaluation !== undefined
-    && canonicalize(input.evaluation) !== canonicalize(actual.evaluation)
+    hasOwn(input, 'evaluation') &&
+    input.evaluation !== undefined &&
+    canonicalize(input.evaluation) !== canonicalize(actual.evaluation)
   ) {
-    return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier result mismatch', status: actual.status };
+    return {
+      ok: false,
+      code: 'KAR_RESULT_MISMATCH',
+      reason: 'dossier result mismatch',
+      status: actual.status,
+    };
   }
   if (
-    reflectApply(Object.prototype.hasOwnProperty, input, ['evidenceMarkdown']) as boolean
-    && input.evidenceMarkdown !== undefined
-    && input.evidenceMarkdown !== renderKarDossier(actual)
+    hasOwn(input, 'evidenceMarkdown') &&
+    input.evidenceMarkdown !== undefined &&
+    input.evidenceMarkdown !== renderKarDossier(actual)
   ) {
-    return { ok: false, code: 'KAR_RESULT_MISMATCH', reason: 'dossier rendering mismatch', status: actual.status };
+    return {
+      ok: false,
+      code: 'KAR_RESULT_MISMATCH',
+      reason: 'dossier rendering mismatch',
+      status: actual.status,
+    };
   }
   return { ok: true, code: 'VERIFIED', reason: '', status: actual.status };
 }
 
-function dossierFromEvaluation(session: KarSession, evaluation: KarEvaluation): KarDossier {
+function dossierFromEvaluation(
+  session: KarSession,
+  evaluation: KarEvaluation
+): KarDossier {
   const explanation = explainKarResult(session, evaluation);
   const byId = new Map(evaluation.selectedEvidence.map((row) => [row.id, row]));
   const whySelected = explanation.evidence
@@ -791,7 +1147,10 @@ function dossierFromEvaluation(session: KarSession, evaluation: KarEvaluation): 
     anchor: explanation.anchor,
     witnesses: evaluation.witnesses,
     coverage: evaluation.certificate.decision.coverage,
-    roots: { ...evaluation.certificate.roots, stateRoot: evaluation.image.stateRoot },
+    roots: {
+      ...evaluation.certificate.roots,
+      stateRoot: evaluation.image.stateRoot,
+    },
     whySelected,
     certificate: evaluation.certificate,
     manifest,
@@ -803,14 +1162,20 @@ function frontierSection(
   frontier: Frontier,
   evaluation: KarEvaluation,
   byId: Map<string, KarSelectedEvidence>,
-  session: KarSession,
+  session: KarSession
 ): KarDossierFrontier {
   const evidenceIds = evaluation.frontiers[frontier];
-  const evidence = evidenceIds.map((id) => byId.get(id) ?? evidenceRow(session, id, [frontier]));
+  const evidence = evidenceIds.map(
+    (id) => byId.get(id) ?? evidenceRow(session, id, [frontier])
+  );
   return { frontier, evidenceIds, evidence };
 }
 
-function evidenceRow(session: KarSession, id: string, frontiers: Frontier[]): KarSelectedEvidence {
+function evidenceRow(
+  session: KarSession,
+  id: string,
+  frontiers: Frontier[]
+): KarSelectedEvidence {
   const object = session.objects.get(id);
   const row: KarSelectedEvidence = { id, frontiers };
   const text = object?.text ?? session.texts.get(id);
@@ -820,14 +1185,18 @@ function evidenceRow(session: KarSession, id: string, frontiers: Frontier[]): Ka
   return row;
 }
 
-function pushEvidence(lines: string[], rows: readonly KarSelectedEvidence[]): void {
+function pushEvidence(
+  lines: string[],
+  rows: readonly KarSelectedEvidence[]
+): void {
   if (rows.length === 0) {
     lines.push('(none)');
     return;
   }
   for (const row of rows) {
     const source = row.source ? `  source ${row.source}` : '';
-    const frontiers = row.frontiers.length > 0 ? `  frontiers ${row.frontiers.join(',')}` : '';
+    const frontiers =
+      row.frontiers.length > 0 ? `  frontiers ${row.frontiers.join(',')}` : '';
     lines.push(`${row.id}${source}${frontiers}`);
     if (row.text !== undefined) lines.push(row.text);
   }
