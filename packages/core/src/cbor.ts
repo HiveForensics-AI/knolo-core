@@ -98,9 +98,10 @@ export function assertWithinSerializationBudget(
       // non-enumerable ones and entries after a hole: canonicalizeJson's
       // Array.prototype.map skips holes but still expands later entries, so
       // stopping at the first hole would let [, dag] bypass the budget.
-      // Object.getOwnPropertyNames only lists present keys, so a huge sparse
-      // array such as new Array(0xffffffff) is still measured in O(1).
+      // Object.getOwnPropertyNames only lists present keys, so present
+      // entries are measured in O(present entries), never in O(length).
       const names = Object.getOwnPropertyNames(node);
+      let present = 0;
       for (let k = 0; k < names.length; k++) {
         const name = names[k];
         const i = Number(name);
@@ -112,12 +113,34 @@ export function assertWithinSerializationBudget(
         ) {
           continue;
         }
+        present += 1;
         const child = measure(node[i], depth + 1);
         if (child.height >= 0) {
           childHeight = Math.max(childHeight, child.height);
         }
         work = addSaturated(work, child.work, maxWork);
         bytes = addSaturated(bytes, child.bytes, maxBytes);
+        if (work > maxWork) {
+          throw new Error('V5 serialization work budget exceeded.');
+        }
+        if (bytes > maxBytes) {
+          throw new Error('V5 serialization byte budget exceeded.');
+        }
+      }
+      // JSON serialization walks every index 0..length-1: Array.prototype.map
+      // allocates an array of that length and keeps the holes, and
+      // JSON.stringify writes each hole as null. Charge every hole as one
+      // unit of work and 5 bytes ("null,"), computed in O(1) from length, so
+      // a sparse length bomb such as new Array(0xffffffff) is rejected here
+      // instead of exhausting time or memory during JSON serialization.
+      const holes = node.length - present;
+      if (holes > 0) {
+        work = addSaturated(work, holes, maxWork);
+        bytes = addSaturated(
+          bytes,
+          holes > Math.floor(maxBytes / 5) ? maxBytes + 1 : holes * 5,
+          maxBytes
+        );
         if (work > maxWork) {
           throw new Error('V5 serialization work budget exceeded.');
         }

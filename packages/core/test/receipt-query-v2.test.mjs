@@ -162,7 +162,7 @@ function redact(value) {
 
 // A small JSON Schema 2020-12 subset: $ref (local and relative files), oneOf,
 // allOf, not, const, enum, type, required, properties, additionalProperties,
-// items, pattern, minLength and minimum. Enough for schemas/receipts.
+// items, pattern, minLength, minimum and maximum. Enough for schemas/receipts.
 function load(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }

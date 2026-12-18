@@ -445,7 +445,7 @@ test('mixed-case metadata filter returns identical hits with and without a query
   assert.equal(indexed.resultRoot, unindexed.resultRoot);
 });
 
-test('assertWithinSerializationBudget checks maxDepth for a shared DAG node reused deeper and stops at the first sparse hole', () => {
+test('assertWithinSerializationBudget checks maxDepth for a shared DAG node reused deeper and rejects a huge sparse array in O(present entries)', () => {
   const shared = { a: { b: { c: 1 } } };
   const dag = { x: shared, y: { p: { q: shared } } };
   const tree = {
@@ -471,11 +471,22 @@ test('assertWithinSerializationBudget checks maxDepth for a shared DAG node reus
     },
   });
   const started = Date.now();
-  assert.doesNotThrow(() => assertWithinSerializationBudget(sparse));
+  // Its 10,000,000 holes are charged from length in O(1) and exceed the work
+  // budget, without inspecting the indices.
+  assert.throws(
+    () => assertWithinSerializationBudget(sparse),
+    /V5 serialization work budget exceeded\./
+  );
   assert.ok(reads <= 2, `sparse array inspected ${reads} indices`);
   assert.ok(Date.now() - started < 5000);
   assert.throws(
     () => canonicalCbor(new Array(10_000_000)),
+    /V5 serialization work budget exceeded\./
+  );
+  const smallSparse = [];
+  smallSparse.length = 1;
+  assert.throws(
+    () => canonicalCbor(smallSparse),
     /Sparse arrays are not supported/
   );
 });
@@ -505,17 +516,30 @@ test('assertWithinSerializationBudget measures array entries after a sparse hole
     );
     assert.ok(Date.now() - started < 5000, label + ' must be rejected fast');
   }
-  // Huge sparse arrays are still measured in O(present entries).
-  for (const sparse of [new Array(0xffffffff), new Array(10_000_000)]) {
+  // Huge sparse arrays are rejected in O(present entries): their holes are
+  // charged from length, because JSON serialization walks every index.
+  const oneHole = [];
+  oneHole[100_000_000] = 1;
+  for (const sparse of [
+    new Array(0xffffffff),
+    new Array(10_000_000),
+    oneHole,
+  ]) {
     const started = Date.now();
-    assert.doesNotThrow(() => assertWithinSerializationBudget(sparse));
+    assert.throws(
+      () => assertWithinSerializationBudget(sparse),
+      /V5 serialization work budget exceeded\./
+    );
     assert.ok(Date.now() - started < 5000);
   }
+  // Small sparse arrays stay within the budget; each hole costs 1 work and 5 bytes.
   const trailingHole = [1, 2, ,];
-  assert.deepEqual(
-    assertWithinSerializationBudget(trailingHole),
-    assertWithinSerializationBudget([1, 2])
-  );
+  const dense = assertWithinSerializationBudget([1, 2]);
+  assert.deepEqual(assertWithinSerializationBudget(trailingHole), {
+    work: dense.work + 1,
+    bytes: dense.bytes + 5,
+    height: dense.height,
+  });
   // Depth tracking still counts containers below arrays with holes.
   assert.throws(
     () => assertWithinSerializationBudget([, [[[[1]]]]], { maxDepth: 3 }),
@@ -565,4 +589,87 @@ test('verifyKnoloReceiptBundleV1 rejects an evidence receipt with [, dag30] in r
     /V5 serialization work budget exceeded\./
   );
   assert.ok(Date.now() - started < 5000);
+});
+test('sparse array length bombs are rejected immediately by the serialization budget and by verifyKnoloReceiptBundleV1', () => {
+  const oneHole = [];
+  oneHole[100_000_000] = 1;
+  for (const [label, sparse] of [
+    ['new Array(0xffffffff)', new Array(0xffffffff)],
+    ['a[100_000_000] = 1', oneHole],
+    ['new Array(50_000_000)', new Array(50_000_000)],
+  ]) {
+    const started = performance.now();
+    assert.throws(
+      () => assertWithinSerializationBudget(sparse),
+      /V5 serialization (work|byte) budget exceeded\./,
+      label
+    );
+    assert.ok(
+      performance.now() - started < 50,
+      label + ' must be rejected in < 50 ms'
+    );
+  }
+
+  const image = createKnowledgeImageV5({
+    actor: 'serialization-budget',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('billing note'),
+        meta: { path: 'billing.md' },
+      },
+    ],
+  });
+  const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');
+  const evidenceBundle = (returned) => ({
+    version: 'knolo-receipt-bundle-v1',
+    type: 'knolo-mcp-evidence-receipt-v1',
+    pack: { byteSha256, stateRoot: image.stateRoot },
+    principal: 'box:reader',
+    policy: { version: 1, default: 'deny', rules: [] },
+    redacted: null,
+    receipt: {
+      version: 'knolo-mcp-evidence-receipt-v1',
+      receiptId: 'er_0123456789abcdef01234567',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      imageId: 'skills',
+      byteSha256,
+      stateRoot: image.stateRoot,
+      caller: { agentId: 'mcp' },
+      tool: 'knolo_kite_verify',
+      graphSha256: null,
+      outcome: { ok: true, status: 'SATISFIED', code: 'ok' },
+      returned,
+      recordDigest: 'a'.repeat(64),
+    },
+  });
+  const returnedHole = [];
+  returnedHole[100_000_000] = 1;
+  let dag = { v: 1 };
+  for (let i = 0; i < 30; i++) dag = { a: dag, b: dag };
+  for (const [label, returned] of [
+    ['new Array(0xffffffff)', new Array(0xffffffff)],
+    ['a[100_000_000] = 1', returnedHole],
+    ['[, dag30]', [, dag]],
+  ]) {
+    const started = performance.now();
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(evidenceBundle(returned), image.bytes),
+      (error) => {
+        assert.ok(error instanceof Error, label);
+        assert.ok(!(error instanceof RangeError), label + ': ' + error.message);
+        assert.match(
+          error.message,
+          /V5 serialization (work|byte) budget exceeded\./,
+          label
+        );
+        return true;
+      },
+      label
+    );
+    assert.ok(
+      performance.now() - started < 50,
+      label + ' must be rejected in < 50 ms'
+    );
+  }
 });
