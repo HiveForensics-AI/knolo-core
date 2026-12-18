@@ -115,89 +115,60 @@ test('Cortex root helpers ignore prototype-inherited optional fields and canonic
   );
   assert.equal(validated.receipt.traceRoot, liveTrace.receipt.traceRoot);
 
-  Object.defineProperty(Object.prototype, 'source', {
-    value: 'injected-source',
-    configurable: true,
-    writable: true,
+  const inheritedFieldsProto = {
+    source: 'injected-source',
+    karPlan: { injected: true },
+    karEvaluations: [{ injected: true }],
+    createdAt: '2099-01-01T00:00:00Z',
+    commitDigest: 'sha256-' + 'f'.repeat(64),
+    knowledgeRoot: 'sha256-' + '9'.repeat(64),
+  };
+  const withInherited = (own) =>
+    Object.assign(Object.create(inheritedFieldsProto), own);
+
+  const inheritedEvidence = [withInherited(validEvidence[0])];
+  const inheritedMinimalImage = withInherited(minimalImage);
+  const inheritedTraceInput = withInherited({
+    questionDigest: cortexQuestionDigest('what happened?'),
+    image: inheritedMinimalImage,
+    policy: CORTEX_DEFAULT_POLICY,
+    rounds: [],
+    selectedIds: ['obj-1'],
+    answerRoot: baselineAnswerRoot,
+    evidenceRoot: baselineEvidenceRoot,
   });
-  Object.defineProperty(Object.prototype, 'karPlan', {
-    value: { injected: true },
-    configurable: true,
-    writable: true,
+  const inheritedSealInput = withInherited({
+    format: 'knolo-cortex-trace-1',
+    question: 'what happened?',
+    questionDigest: cortexQuestionDigest('what happened?'),
+    image: inheritedMinimalImage,
+    policy: CORTEX_DEFAULT_POLICY,
+    rounds: [],
+    selectedEvidence: inheritedEvidence,
+    answer: validAnswer,
   });
-  Object.defineProperty(Object.prototype, 'karEvaluations', {
-    value: [{ injected: true }],
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'createdAt', {
-    value: '2099-01-01T00:00:00Z',
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'commitDigest', {
-    value: 'sha256-' + 'f'.repeat(64),
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'knowledgeRoot', {
-    value: 'sha256-' + '9'.repeat(64),
-    configurable: true,
-    writable: true,
-  });
-  try {
-    assert.equal(cortexEvidenceRoot(validEvidence), baselineEvidenceRoot);
-    assert.equal(
-      cortexTraceRoot({
-        questionDigest: cortexQuestionDigest('what happened?'),
-        image: minimalImage,
-        policy: CORTEX_DEFAULT_POLICY,
-        rounds: [],
-        selectedIds: ['obj-1'],
-        answerRoot: baselineAnswerRoot,
-        evidenceRoot: baselineEvidenceRoot,
-      }),
-      baselineTraceRoot
-    );
-    const sealed = sealCortexTrace({
-      format: 'knolo-cortex-trace-1',
-      question: 'what happened?',
-      questionDigest: cortexQuestionDigest('what happened?'),
-      image: minimalImage,
-      policy: CORTEX_DEFAULT_POLICY,
-      rounds: [],
-      selectedEvidence: validEvidence,
-      answer: validAnswer,
-    });
-    assert.equal(sealed.receipt.traceRoot, baselineTraceRoot);
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(sealed.receipt, 'createdAt'),
-      false
-    );
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(sealed, 'karPlan'),
-      false
-    );
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(sealed, 'karEvaluations'),
-      false
-    );
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(sealed.image, 'commitDigest'),
-      false
-    );
-    assert.equal(
-      Object.prototype.hasOwnProperty.call(sealed.image, 'knowledgeRoot'),
-      false
-    );
-  } finally {
-    delete Object.prototype.source;
-    delete Object.prototype.karPlan;
-    delete Object.prototype.karEvaluations;
-    delete Object.prototype.createdAt;
-    delete Object.prototype.commitDigest;
-    delete Object.prototype.knowledgeRoot;
-  }
+
+  assert.equal(cortexEvidenceRoot(inheritedEvidence), baselineEvidenceRoot);
+  assert.equal(cortexTraceRoot(inheritedTraceInput), baselineTraceRoot);
+  const sealed = sealCortexTrace(inheritedSealInput);
+  assert.equal(sealed.receipt.traceRoot, baselineTraceRoot);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(sealed.receipt, 'createdAt'),
+    false
+  );
+  assert.equal(Object.prototype.hasOwnProperty.call(sealed, 'karPlan'), false);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(sealed, 'karEvaluations'),
+    false
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(sealed.image, 'commitDigest'),
+    false
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(sealed.image, 'knowledgeRoot'),
+    false
+  );
 });
 
 test('Cortex root helpers reject non-string questions, sparse arrays, -0 scores, invalid image identity, null optional fields, and non-objects with CortexError', () => {
