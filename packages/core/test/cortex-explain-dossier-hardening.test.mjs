@@ -417,3 +417,188 @@ test('verifyCortexDossier still detects tampering and resealed forgeries', async
   assert.equal(result.ok, false);
   assert.equal(result.code, 'CORTEX_ROOT_MISMATCH');
 });
+
+test('verifyCortexDossier and explainCortexAnswer reject non-enumerable object keys and array indexes', async () => {
+  const trace = await citedTrace();
+  const dossier = createCortexDossier(trace);
+
+  // Non-enumerable array index must be rejected (never laundered into enumerable).
+  const hiddenArrayItem = structuredClone(dossier);
+  assert.ok(hiddenArrayItem.selectedEvidence.length > 0);
+  Object.defineProperty(hiddenArrayItem.selectedEvidence, '0', {
+    value: hiddenArrayItem.selectedEvidence[0],
+    enumerable: false,
+    configurable: true,
+  });
+  const resArr = verifyCortexDossier(hiddenArrayItem, trace);
+  assert.equal(resArr.ok, false);
+  assert.equal(resArr.code, 'CORTEX_TRACE_INVALID');
+
+  // Non-enumerable own property on dossier must be rejected (not silently ignored).
+  const hiddenKeyDossier = structuredClone(dossier);
+  Object.defineProperty(hiddenKeyDossier, 'tampered', {
+    value: 'evil',
+    enumerable: false,
+    configurable: true,
+  });
+  const resKey = verifyCortexDossier(hiddenKeyDossier, trace);
+  assert.equal(resKey.ok, false);
+  assert.equal(resKey.code, 'CORTEX_TRACE_INVALID');
+
+  const hiddenKeyTrace = structuredClone(trace);
+  Object.defineProperty(hiddenKeyTrace, 'tampered', {
+    value: 'evil',
+    enumerable: false,
+    configurable: true,
+  });
+  assert.throws(
+    () => explainCortexAnswer(hiddenKeyTrace),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID',
+  );
+});
+
+test('snapshotCortexJson rejects -0, NaN, Infinity, giant sparse arrays, extra array props, deep nesting, and DAGs', async () => {
+  const trace = await citedTrace();
+  const dossier = createCortexDossier(trace);
+
+  // -0 rejected
+  const negZero = structuredClone(trace);
+  negZero.rounds[0].round = -0;
+  assert.throws(
+    () => explainCortexAnswer(negZero),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID',
+  );
+  const resNegZero = verifyCortexDossier(dossier, negZero);
+  assert.equal(resNegZero.ok, false);
+  assert.equal(resNegZero.code, 'CORTEX_TRACE_INVALID');
+
+  // NaN / Infinity rejected
+  for (const badNum of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const badTrace = structuredClone(trace);
+    badTrace.rounds[0].round = badNum;
+    const res = verifyCortexDossier(dossier, badTrace);
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'CORTEX_TRACE_INVALID');
+  }
+
+  // Giant sparse array rejected promptly
+  const giant = structuredClone(dossier);
+  giant.selectedEvidence = new Array(50_000_000);
+  const t0 = process.hrtime.bigint();
+  const resGiant = verifyCortexDossier(giant, trace);
+  const msGiant = Number(process.hrtime.bigint() - t0) / 1e6;
+  assert.equal(resGiant.ok, false);
+  assert.equal(resGiant.code, 'CORTEX_TRACE_INVALID');
+  assert.ok(msGiant < 2000, 'giant sparse array took ' + msGiant + 'ms');
+
+  // Extra own property on array rejected
+  const extraArr = structuredClone(dossier);
+  extraArr.selectedEvidence.extra = 1;
+  const resExtra = verifyCortexDossier(extraArr, trace);
+  assert.equal(resExtra.ok, false);
+  assert.equal(resExtra.code, 'CORTEX_TRACE_INVALID');
+
+  // Accessor on array element is read at most once
+  const accArr = structuredClone(dossier);
+  const firstItem = accArr.selectedEvidence[0];
+  let arrReads = 0;
+  Object.defineProperty(accArr.selectedEvidence, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      arrReads += 1;
+      return arrReads === 1 ? firstItem : { tampered: true };
+    },
+  });
+  const resAcc = verifyCortexDossier(accArr, trace);
+  assert.equal(arrReads, 1);
+  assert.equal(resAcc.ok, true);
+
+  // Deep nesting (>64) fails closed without RangeError stack overflow
+  let deep = { leaf: 1 };
+  for (let i = 0; i < 200; i += 1) deep = { next: deep };
+  const resDeep = verifyCortexDossier(deep, trace);
+  assert.equal(resDeep.ok, false);
+  assert.equal(resDeep.code, 'CORTEX_TRACE_INVALID');
+
+  // 40-level acyclic DAG fails closed promptly without exponential blowup
+  let dag = { v: 1 };
+  for (let i = 0; i < 40; i += 1) dag = { a: dag, b: dag };
+  const t1 = process.hrtime.bigint();
+  const resDag = verifyCortexDossier(dag, trace);
+  const msDag = Number(process.hrtime.bigint() - t1) / 1e6;
+  assert.equal(resDag.ok, false);
+  assert.equal(resDag.code, 'CORTEX_TRACE_INVALID');
+  assert.ok(msDag < 2000, 'DAG rejection took ' + msDag + 'ms');
+});
+
+test('verifyCortexDossier and explainCortexAnswer defend against Proxy double-trap and fake CortexError/Error spoofing', async () => {
+  const trace = await citedTrace();
+  const dossier = createCortexDossier(trace);
+
+  // Single getOwnPropertyDescriptor and single getPrototypeOf per object on Proxy.
+  const descCalls = new Map();
+  let protoCalls = 0;
+  const proxyDossier = new Proxy(structuredClone(dossier), {
+    getPrototypeOf(target) {
+      protoCalls += 1;
+      return Reflect.getPrototypeOf(target);
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      descCalls.set(prop, (descCalls.get(prop) ?? 0) + 1);
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+  const resProxy = verifyCortexDossier(proxyDossier, trace);
+  assert.equal(resProxy.ok, true);
+  assert.equal(protoCalls, 1);
+  for (const [prop, count] of descCalls) {
+    assert.equal(count, 1, 'descriptor for ' + String(prop) + ' should be read once, got ' + count);
+  }
+
+  // Fake CortexError with non-string code/message thrown by getter must normalize to CORTEX_TRACE_INVALID + string message.
+  const fakeCortexErrDossier = { ...structuredClone(dossier) };
+  Object.defineProperty(fakeCortexErrDossier, 'question', {
+    enumerable: true,
+    get() {
+      const fake = Object.create(CortexError.prototype);
+      fake.code = 12345;
+      fake.message = { notAString: true };
+      throw fake;
+    },
+  });
+  const resFakeCortex = verifyCortexDossier(fakeCortexErrDossier, trace);
+  assert.equal(resFakeCortex.ok, false);
+  assert.equal(resFakeCortex.code, 'CORTEX_TRACE_INVALID');
+  assert.equal(typeof resFakeCortex.message, 'string');
+
+  const fakeErrDossier = { ...structuredClone(dossier) };
+  Object.defineProperty(fakeErrDossier, 'question', {
+    enumerable: true,
+    get() {
+      const fake = Object.create(Error.prototype);
+      fake.message = 42;
+      throw fake;
+    },
+  });
+  const resFakeErr = verifyCortexDossier(fakeErrDossier, trace);
+  assert.equal(resFakeErr.ok, false);
+  assert.equal(resFakeErr.code, 'CORTEX_TRACE_INVALID');
+  assert.equal(typeof resFakeErr.message, 'string');
+
+  // Same for explainCortexAnswer: fake CortexError thrown by getter is normalized.
+  const fakeCortexErrTrace = { ...structuredClone(trace) };
+  Object.defineProperty(fakeCortexErrTrace, 'question', {
+    enumerable: true,
+    get() {
+      const fake = Object.create(CortexError.prototype);
+      fake.code = 999;
+      fake.message = { evil: true };
+      throw fake;
+    },
+  });
+  assert.throws(
+    () => explainCortexAnswer(fakeCortexErrTrace),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID' && typeof err.message === 'string',
+  );
+});

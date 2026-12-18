@@ -15,7 +15,13 @@ export function explainCortexAnswer(trace: CortexTraceV1): CortexExplanation {
   try {
     snapshot = snapshotCortexJson(trace, 'trace') as CortexTraceV1;
   } catch (error) {
-    if (error instanceof CortexError) throw error;
+    if (
+      error instanceof CortexError &&
+      typeof error.code === 'string' &&
+      typeof error.message === 'string'
+    ) {
+      throw error;
+    }
     // Revoked proxies and throwing traps surface as native errors; report
     // them as an invalid trace instead.
     throw new CortexError(

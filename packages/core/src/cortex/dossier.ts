@@ -32,12 +32,6 @@ export function createCortexDossier(trace: CortexTraceV1): CortexDossier {
 
 type VerificationFailure = { ok: false; code: string; message: string };
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
 function fail(code: string, message: string): VerificationFailure {
   return { ok: false, code, message };
 }
@@ -51,15 +45,20 @@ export function verifyCortexDossier(
     // the snapshot, never the caller's object again.
     const traceSnapshot = snapshotCortexJson(trace, 'trace') as CortexTraceV1;
     const valid = validateCortexTrace(traceSnapshot);
-    if (!isPlainObject(dossier)) {
+    // Reject non-objects and arrays before snapshotting (without calling
+    // Object.getPrototypeOf here, so snapshotRecord invokes it at most once).
+    if (!dossier || typeof dossier !== 'object' || Array.isArray(dossier)) {
       return fail('CORTEX_TRACE_INVALID', 'Dossier must be an object.');
     }
-    // Accessors are invoked at most once: the root check and the trace
-    // comparison both read the snapshot, never the caller's object again.
-    const claimed = snapshotCortexJson(dossier, 'dossier') as Record<
-      string,
-      unknown
-    >;
+    const claimedRaw = snapshotCortexJson(dossier, 'dossier');
+    if (
+      !claimedRaw ||
+      typeof claimedRaw !== 'object' ||
+      Array.isArray(claimedRaw)
+    ) {
+      return fail('CORTEX_TRACE_INVALID', 'Dossier must be an object.');
+    }
+    const claimed = claimedRaw as Record<string, unknown>;
     if (
       !Object.prototype.hasOwnProperty.call(claimed, 'format') ||
       claimed.format !== CORTEX_DOSSIER_FORMAT
@@ -99,13 +98,18 @@ export function verifyCortexDossier(
     return { ok: true };
   } catch (error) {
     try {
-      if (error instanceof CortexError) {
+      if (
+        error instanceof CortexError &&
+        typeof error.code === 'string' &&
+        typeof error.message === 'string'
+      ) {
         return fail(error.code, error.message);
       }
-      return fail(
-        'CORTEX_TRACE_INVALID',
-        error instanceof Error ? error.message : 'Dossier verification failed.'
-      );
+      const message =
+        error instanceof Error && typeof error.message === 'string'
+          ? error.message
+          : 'Dossier verification failed.';
+      return fail('CORTEX_TRACE_INVALID', message);
     } catch {
       return fail('CORTEX_TRACE_INVALID', 'Dossier verification failed.');
     }
