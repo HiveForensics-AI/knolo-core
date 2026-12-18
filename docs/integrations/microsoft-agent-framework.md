@@ -1,5 +1,10 @@
 # Microsoft Agent Framework
 
+For native C# applications, see the
+[.NET Agent Framework example](../../examples/microsoft-agent-framework-dotnet/README.md).
+It adds an `AIFunction`, a real agent tool loop, and receipt and quoted-byte
+verification before retrieved context reaches the provider.
+
 Microsoft Agent Framework can call the published Knolo MCP server over stdio. The Python example is [`examples/microsoft_agent_framework_python`](../../examples/microsoft_agent_framework_python/README.md). The command a host runs is:
 
 ```bash
