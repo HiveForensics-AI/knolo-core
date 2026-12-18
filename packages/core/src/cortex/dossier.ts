@@ -1,6 +1,11 @@
 import { digest } from '../experimental/kar/canonicalize.js';
-import { CortexError } from './errors.js';
-import { snapshotCortexJson } from './snapshot.js';
+import {
+  createCortexSnapshotCache,
+  MAX_DOSSIER_SNAPSHOT_NODES,
+  MAX_TRACE_SNAPSHOT_NODES,
+  normalizeCortexError,
+  snapshotCortexJson,
+} from './snapshot.js';
 import {
   CORTEX_DOSSIER_FORMAT,
   type CortexDossier,
@@ -8,19 +13,21 @@ import {
 } from './types.js';
 import { validateCortexTrace } from './validate.js';
 
-/**
- * Package a trace. `verified: true` means the dossier body matches the trace.
- * It does not mean the answer is true.
- */
-export function createCortexDossier(trace: CortexTraceV1): CortexDossier {
-  const valid = validateCortexTrace(trace);
+function ownKarEvaluations(valid: CortexTraceV1) {
+  return Object.prototype.hasOwnProperty.call(valid, 'karEvaluations') &&
+    valid.karEvaluations !== undefined
+    ? valid.karEvaluations
+    : [];
+}
+
+function buildDossierFromValidatedTrace(valid: CortexTraceV1): CortexDossier {
   const body = {
     format: CORTEX_DOSSIER_FORMAT,
     question: valid.question,
     answer: valid.answer,
     selectedEvidence: valid.selectedEvidence,
     citations: valid.answer.citations,
-    karEvaluations: valid.karEvaluations ?? [],
+    karEvaluations: ownKarEvaluations(valid),
     gaps: valid.answer.gaps,
     traceRoot: valid.receipt.traceRoot,
     answerRoot: valid.receipt.answerRoot,
@@ -28,6 +35,31 @@ export function createCortexDossier(trace: CortexTraceV1): CortexDossier {
     verified: true as const,
   };
   return { ...body, dossierRoot: digest(body) };
+}
+
+/**
+ * Package a trace. `verified: true` means the dossier body matches the trace.
+ * It does not mean the answer is true.
+ */
+export function createCortexDossier(trace: CortexTraceV1): CortexDossier {
+  const cache = createCortexSnapshotCache();
+  const traceSnapshot = snapshotCortexJson(
+    trace,
+    'trace',
+    cache,
+    MAX_TRACE_SNAPSHOT_NODES
+  ) as CortexTraceV1;
+  const valid = validateCortexTrace(traceSnapshot);
+  const dossier = buildDossierFromValidatedTrace(valid);
+  // Enforce the exact same projected dossier node budget that
+  // verifyCortexDossier enforces, before emitting verified: true.
+  snapshotCortexJson(
+    dossier,
+    'dossier',
+    createCortexSnapshotCache(),
+    MAX_DOSSIER_SNAPSHOT_NODES
+  );
+  return structuredClone(dossier);
 }
 
 type VerificationFailure = { ok: false; code: string; message: string };
@@ -41,16 +73,27 @@ export function verifyCortexDossier(
   trace: CortexTraceV1
 ): { ok: true } | VerificationFailure {
   try {
-    // Snapshot the trace once; validation and the expected dossier both read
-    // the snapshot, never the caller's object again.
-    const traceSnapshot = snapshotCortexJson(trace, 'trace') as CortexTraceV1;
+    // Share one snapshot cache across trace and dossier so any shared object
+    // identity is read at most once while still charging expanded node weight.
+    const snapshotCache = createCortexSnapshotCache();
+    const traceSnapshot = snapshotCortexJson(
+      trace,
+      'trace',
+      snapshotCache,
+      MAX_TRACE_SNAPSHOT_NODES
+    ) as CortexTraceV1;
     const valid = validateCortexTrace(traceSnapshot);
     // Reject non-objects and arrays before snapshotting (without calling
     // Object.getPrototypeOf here, so snapshotRecord invokes it at most once).
     if (!dossier || typeof dossier !== 'object' || Array.isArray(dossier)) {
       return fail('CORTEX_TRACE_INVALID', 'Dossier must be an object.');
     }
-    const claimedRaw = snapshotCortexJson(dossier, 'dossier');
+    const claimedRaw = snapshotCortexJson(
+      dossier,
+      'dossier',
+      snapshotCache,
+      MAX_DOSSIER_SNAPSHOT_NODES
+    );
     if (
       !claimedRaw ||
       typeof claimedRaw !== 'object' ||
@@ -72,7 +115,7 @@ export function verifyCortexDossier(
       );
     }
     const dossierRoot = claimed.dossierRoot;
-    const body: Record<string, unknown> = {};
+    const body: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(claimed)) {
       if (key === 'dossierRoot') continue;
       Object.defineProperty(body, key, {
@@ -88,7 +131,7 @@ export function verifyCortexDossier(
         'Dossier root does not match the dossier body.'
       );
     }
-    const expected = createCortexDossier(valid);
+    const expected = buildDossierFromValidatedTrace(valid);
     if (digest(claimed) !== digest(expected)) {
       return fail(
         'CORTEX_ROOT_MISMATCH',
@@ -97,21 +140,11 @@ export function verifyCortexDossier(
     }
     return { ok: true };
   } catch (error) {
-    try {
-      if (
-        error instanceof CortexError &&
-        typeof error.code === 'string' &&
-        typeof error.message === 'string'
-      ) {
-        return fail(error.code, error.message);
-      }
-      const message =
-        error instanceof Error && typeof error.message === 'string'
-          ? error.message
-          : 'Dossier verification failed.';
-      return fail('CORTEX_TRACE_INVALID', message);
-    } catch {
-      return fail('CORTEX_TRACE_INVALID', 'Dossier verification failed.');
-    }
+    const normalized = normalizeCortexError(
+      error,
+      'Dossier verification failed.',
+      'dossier'
+    );
+    return fail(normalized.code, normalized.message);
   }
 }

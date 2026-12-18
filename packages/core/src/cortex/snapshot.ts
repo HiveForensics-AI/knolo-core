@@ -1,28 +1,118 @@
-import { CortexError } from './errors.js';
+import { CORTEX_CODES, CortexError, type CortexCode } from './errors.js';
 
-const MAX_SNAPSHOT_DEPTH = 64;
-const MAX_SNAPSHOT_NODES = 100_000;
+export const MAX_SNAPSHOT_DEPTH = 64;
+export const MAX_TRACE_SNAPSHOT_NODES = 100_000;
+export const MAX_DOSSIER_SNAPSHOT_NODES = 200_000;
+
+const ALLOWED_CORTEX_CODES = new Set<string>(CORTEX_CODES);
+
+interface CachedSnapshotEntry {
+  value: unknown;
+  nodes: number;
+  height: number;
+}
+
+export interface CortexSnapshotCache {
+  memo: WeakMap<object, CachedSnapshotEntry>;
+}
+
+export function createCortexSnapshotCache(): CortexSnapshotCache {
+  return {
+    memo: new WeakMap(),
+  };
+}
+
+interface SnapshotState {
+  visited: number;
+  maxNodes: number;
+  cache: CortexSnapshotCache;
+}
 
 function invalid(message: string, path: string): CortexError {
   return new CortexError('CORTEX_TRACE_INVALID', message, path);
 }
 
 /**
- * Copy untrusted JSON-like input once into fresh plain data.
- *
- * - Every own enumerable property and every array element is read exactly once,
- *   through its captured descriptor, so accessors are invoked at most once and
- *   the value observed here is the value every later check and digest sees.
- * - Only plain objects (prototype Object.prototype or null) and dense arrays
- *   are accepted; inherited properties are never read.
- * - Non-enumerable own keys/indexes, undefined values, -0, sparse arrays,
- *   cycles, excessive nesting/DAG expansion, symbol keys, and non-JSON values
- *   are rejected with CORTEX_TRACE_INVALID.
- * - Copies use defineProperty, so an own __proto__ key stays an own data
- *   property instead of changing the copy's prototype.
+ * Safely normalize any thrown error into a fresh { code, message, path }
+ * triple. Reads code, message, and path at most once inside a try/catch and
+ * verifies code against CORTEX_CODES so forged or getter-mutating Error /
+ * CortexError objects cannot leak non-string fields or bypass error contracts.
  */
-export function snapshotCortexJson(value: unknown, path: string): unknown {
-  return snapshotValue(value, path, new Set<object>(), 0, { visited: 0 });
+export function normalizeCortexError(
+  error: unknown,
+  fallbackMessage: string,
+  fallbackPath: string
+): { code: CortexCode; message: string; path: string } {
+  try {
+    if (error && typeof error === 'object') {
+      const record = error as {
+        code?: unknown;
+        message?: unknown;
+        path?: unknown;
+      };
+      const isCortex = error instanceof CortexError;
+      const isErr = isCortex || error instanceof Error;
+      const code = isCortex ? record.code : undefined;
+      const message = isErr ? record.message : undefined;
+      const path = isCortex ? record.path : undefined;
+      if (
+        isCortex &&
+        typeof code === 'string' &&
+        ALLOWED_CORTEX_CODES.has(code) &&
+        typeof message === 'string'
+      ) {
+        return {
+          code: code as CortexCode,
+          message,
+          path: typeof path === 'string' ? path : fallbackPath,
+        };
+      }
+      if (isErr && typeof message === 'string') {
+        return {
+          code: 'CORTEX_TRACE_INVALID',
+          message,
+          path: fallbackPath,
+        };
+      }
+    }
+  } catch {
+    // Fall through to safe default.
+  }
+  return {
+    code: 'CORTEX_TRACE_INVALID',
+    message: fallbackMessage,
+    path: fallbackPath,
+  };
+}
+
+/**
+ * Copy untrusted JSON-like input once into fresh null-prototype plain data.
+ *
+ * - Every own enumerable property and every array element is read at most once
+ *   per unique object identity (shared DAG references are memoized per cache,
+ *   while still charging expanded node weight and checking remaining depth).
+ * - Accessor getters are invoked via Reflect.apply(getter, target, []) so a
+ *   custom .call property on a getter function cannot substitute another value.
+ * - Only plain objects (prototype Object.prototype or null) and dense arrays
+ *   are accepted; copies use null prototypes and defineProperty so ambient
+ *   Object.prototype pollution cannot leak inherited properties.
+ * - Non-enumerable own keys/indexes, undefined values, -0 (including array
+ *   length -0), sparse arrays, cycles, excessive nesting/DAG expansion, symbol
+ *   keys, and non-JSON values are rejected with CORTEX_TRACE_INVALID.
+ * - Array length and object key count are checked against remaining node budget
+ *   before reading element or property descriptors.
+ */
+export function snapshotCortexJson(
+  value: unknown,
+  path: string,
+  cache: CortexSnapshotCache = createCortexSnapshotCache(),
+  maxNodes: number = MAX_TRACE_SNAPSHOT_NODES
+): unknown {
+  return snapshotValue(value, path, new Set<object>(), 0, {
+    visited: 0,
+    maxNodes,
+    cache,
+  }).value;
 }
 
 function snapshotValue(
@@ -30,13 +120,13 @@ function snapshotValue(
   path: string,
   seen: Set<object>,
   depth: number,
-  state: { visited: number }
-): unknown {
+  state: SnapshotState
+): { value: unknown; height: number } {
   state.visited += 1;
-  if (state.visited > MAX_SNAPSHOT_NODES) {
+  if (state.visited > state.maxNodes) {
     throw invalid('Input exceeds maximum snapshot node budget.', path);
   }
-  if (value === null) return null;
+  if (value === null) return { value: null, height: 0 };
   if (value === undefined) {
     throw invalid(
       'undefined is not a JSON value; use null or omit the field.',
@@ -44,23 +134,37 @@ function snapshotValue(
     );
   }
   const type = typeof value;
-  if (type === 'string' || type === 'boolean') return value;
+  if (type === 'string' || type === 'boolean') return { value, height: 0 };
   if (type === 'number') {
     if (!Number.isFinite(value as number) || Object.is(value, -0)) {
       throw invalid('Non-canonical numbers are not JSON values.', path);
     }
-    return value;
+    return { value, height: 0 };
   }
   if (type !== 'object') {
     throw invalid('Unsupported non-JSON value (' + type + ').', path);
-  }
-  if (depth > MAX_SNAPSHOT_DEPTH) {
-    throw invalid('Input nesting exceeds maximum depth.', path);
   }
   const object = value as object;
   if (seen.has(object)) {
     throw invalid('Circular structures are not JSON values.', path);
   }
+  if (depth > MAX_SNAPSHOT_DEPTH) {
+    throw invalid('Input nesting exceeds maximum depth.', path);
+  }
+  const cached = state.cache.memo.get(object);
+  if (cached !== undefined) {
+    if (depth + cached.height > MAX_SNAPSHOT_DEPTH) {
+      throw invalid('Input nesting exceeds maximum depth.', path);
+    }
+    // Current node was already counted once at entry; add the remaining
+    // expanded weight of the cached subtree.
+    state.visited += cached.nodes - 1;
+    if (state.visited > state.maxNodes) {
+      throw invalid('Input exceeds maximum snapshot node budget.', path);
+    }
+    return { value: cached.value, height: cached.height };
+  }
+  const startVisited = state.visited;
   seen.add(object);
   try {
     let isArray: boolean;
@@ -69,10 +173,16 @@ function snapshotValue(
     } catch {
       throw invalid('Input object could not be inspected.', path);
     }
-    if (isArray) {
-      return snapshotArray(object as unknown[], path, seen, depth, state);
-    }
-    return snapshotRecord(object, path, seen, depth, state);
+    const result = isArray
+      ? snapshotArray(object as unknown[], path, seen, depth, state)
+      : snapshotRecord(object, path, seen, depth, state);
+    const nodes = state.visited - startVisited + 1;
+    state.cache.memo.set(object, {
+      value: result.value,
+      nodes,
+      height: result.height,
+    });
+    return result;
   } finally {
     seen.delete(object);
   }
@@ -83,14 +193,28 @@ function readDescriptorValue(
   descriptor: PropertyDescriptor,
   path: string
 ): unknown {
-  if ('get' in descriptor || 'set' in descriptor) {
+  if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return descriptor.value;
+  }
+  const getter = Object.prototype.hasOwnProperty.call(descriptor, 'get')
+    ? descriptor.get
+    : undefined;
+  if (typeof getter === 'function') {
     try {
-      return descriptor.get ? descriptor.get.call(target) : undefined;
+      return Reflect.apply(getter, target, []);
     } catch {
       throw invalid('Property getter threw while reading input.', path);
     }
   }
-  return descriptor.value;
+  return undefined;
+}
+
+function isOwnEnumerable(descriptor: PropertyDescriptor | undefined): boolean {
+  return (
+    Boolean(descriptor) &&
+    Object.prototype.hasOwnProperty.call(descriptor, 'enumerable') &&
+    descriptor!.enumerable === true
+  );
 }
 
 function snapshotArray(
@@ -98,13 +222,11 @@ function snapshotArray(
   path: string,
   seen: Set<object>,
   depth: number,
-  state: { visited: number }
-): unknown[] {
+  state: SnapshotState
+): { value: unknown[]; height: number } {
   let lengthDesc: PropertyDescriptor | undefined;
-  let keys: (string | symbol)[];
   try {
     lengthDesc = Object.getOwnPropertyDescriptor(array, 'length');
-    keys = Reflect.ownKeys(array);
   } catch {
     throw invalid('Array could not be inspected.', path);
   }
@@ -114,9 +236,26 @@ function snapshotArray(
   if (
     typeof length !== 'number' ||
     !Number.isSafeInteger(length) ||
-    length < 0
+    length < 0 ||
+    Object.is(length, -0) ||
+    length > 0xffffffff
   ) {
     throw invalid('Array length is invalid.', path);
+  }
+  // Check node budget BEFORE enumerating own keys or reading element
+  // descriptors, so an oversized dense array performs zero descriptor reads.
+  const remaining = state.maxNodes - state.visited;
+  if (length > remaining) {
+    throw invalid('Input exceeds maximum snapshot node budget.', path);
+  }
+  let keys: (string | symbol)[];
+  try {
+    keys = Reflect.ownKeys(array);
+  } catch {
+    throw invalid('Array could not be inspected.', path);
+  }
+  if (keys.length - 1 > remaining) {
+    throw invalid('Input exceeds maximum snapshot node budget.', path);
   }
   const descriptors = new Map<number, PropertyDescriptor>();
   for (const key of keys) {
@@ -137,20 +276,24 @@ function snapshotArray(
     try {
       descriptor = Object.getOwnPropertyDescriptor(array, key);
     } catch {
-      throw invalid('Array element descriptor could not be read.', path + '[' + key + ']');
+      throw invalid(
+        'Array element descriptor could not be read.',
+        path + '[' + key + ']'
+      );
     }
-    if (!descriptor || descriptor.enumerable !== true) {
+    if (!isOwnEnumerable(descriptor)) {
       throw invalid(
         'Non-enumerable array elements are not accepted.',
         path + '[' + key + ']'
       );
     }
-    descriptors.set(index, descriptor);
+    descriptors.set(index, descriptor!);
   }
   if (descriptors.size !== length) {
     throw invalid('Sparse arrays are not accepted.', path);
   }
   const out: unknown[] = [];
+  let maxChildHeight = 0;
   for (let index = 0; index < length; index += 1) {
     const elementPath = path + '[' + index + ']';
     const descriptor = descriptors.get(index);
@@ -158,9 +301,14 @@ function snapshotArray(
       throw invalid('Sparse arrays are not accepted.', elementPath);
     }
     const val = readDescriptorValue(array, descriptor, elementPath);
-    out.push(snapshotValue(val, elementPath, seen, depth + 1, state));
+    const child = snapshotValue(val, elementPath, seen, depth + 1, state);
+    if (val !== null && typeof val === 'object') {
+      const branchHeight = child.height + 1;
+      if (branchHeight > maxChildHeight) maxChildHeight = branchHeight;
+    }
+    out.push(child.value);
   }
-  return out;
+  return { value: out, height: maxChildHeight };
 }
 
 function snapshotRecord(
@@ -168,8 +316,8 @@ function snapshotRecord(
   path: string,
   seen: Set<object>,
   depth: number,
-  state: { visited: number }
-): Record<string, unknown> {
+  state: SnapshotState
+): { value: Record<string, unknown>; height: number } {
   let proto: unknown;
   let keys: (string | symbol)[];
   try {
@@ -180,6 +328,12 @@ function snapshotRecord(
   }
   if (proto !== Object.prototype && proto !== null) {
     throw invalid('Only plain objects are accepted.', path);
+  }
+  // Check node budget BEFORE reading property descriptors or allocating a
+  // descriptor list.
+  const remaining = state.maxNodes - state.visited;
+  if (keys.length > remaining) {
+    throw invalid('Input exceeds maximum snapshot node budget.', path);
   }
   const descriptors: [string, PropertyDescriptor][] = [];
   for (const key of keys) {
@@ -193,21 +347,30 @@ function snapshotRecord(
     } catch {
       throw invalid('Property descriptor could not be read.', valuePath);
     }
-    if (!descriptor || descriptor.enumerable !== true) {
-      throw invalid('Non-enumerable object properties are not accepted.', valuePath);
+    if (!isOwnEnumerable(descriptor)) {
+      throw invalid(
+        'Non-enumerable object properties are not accepted.',
+        valuePath
+      );
     }
-    descriptors.push([key, descriptor]);
+    descriptors.push([key, descriptor!]);
   }
-  const out: Record<string, unknown> = {};
+  const out: Record<string, unknown> = Object.create(null);
+  let maxChildHeight = 0;
   for (const [key, descriptor] of descriptors) {
     const valuePath = path + '.' + key;
     const val = readDescriptorValue(record, descriptor, valuePath);
+    const child = snapshotValue(val, valuePath, seen, depth + 1, state);
+    if (val !== null && typeof val === 'object') {
+      const branchHeight = child.height + 1;
+      if (branchHeight > maxChildHeight) maxChildHeight = branchHeight;
+    }
     Object.defineProperty(out, key, {
-      value: snapshotValue(val, valuePath, seen, depth + 1, state),
+      value: child.value,
       enumerable: true,
       writable: true,
       configurable: true,
     });
   }
-  return out;
+  return { value: out, height: maxChildHeight };
 }

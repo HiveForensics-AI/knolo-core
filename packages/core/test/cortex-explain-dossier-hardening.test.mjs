@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../dist/experimental/kar/canonicalize.js';
+import {
+  MAX_DOSSIER_SNAPSHOT_NODES,
+  MAX_TRACE_SNAPSHOT_NODES,
+  createCortexSnapshotCache,
+  normalizeCortexError,
+  snapshotCortexJson,
+} from '../dist/cortex/snapshot.js';
 import { buildPack } from '../dist/index.js';
 import {
   CortexError,
@@ -453,7 +460,7 @@ test('verifyCortexDossier and explainCortexAnswer reject non-enumerable object k
   });
   assert.throws(
     () => explainCortexAnswer(hiddenKeyTrace),
-    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID',
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
   );
 });
 
@@ -466,14 +473,18 @@ test('snapshotCortexJson rejects -0, NaN, Infinity, giant sparse arrays, extra a
   negZero.rounds[0].round = -0;
   assert.throws(
     () => explainCortexAnswer(negZero),
-    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID',
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
   );
   const resNegZero = verifyCortexDossier(dossier, negZero);
   assert.equal(resNegZero.ok, false);
   assert.equal(resNegZero.code, 'CORTEX_TRACE_INVALID');
 
   // NaN / Infinity rejected
-  for (const badNum of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+  for (const badNum of [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ]) {
     const badTrace = structuredClone(trace);
     badTrace.rounds[0].round = badNum;
     const res = verifyCortexDossier(dossier, badTrace);
@@ -553,7 +564,11 @@ test('verifyCortexDossier and explainCortexAnswer defend against Proxy double-tr
   assert.equal(resProxy.ok, true);
   assert.equal(protoCalls, 1);
   for (const [prop, count] of descCalls) {
-    assert.equal(count, 1, 'descriptor for ' + String(prop) + ' should be read once, got ' + count);
+    assert.equal(
+      count,
+      1,
+      'descriptor for ' + String(prop) + ' should be read once, got ' + count
+    );
   }
 
   // Fake CortexError with non-string code/message thrown by getter must normalize to CORTEX_TRACE_INVALID + string message.
@@ -599,6 +614,473 @@ test('verifyCortexDossier and explainCortexAnswer defend against Proxy double-tr
   });
   assert.throws(
     () => explainCortexAnswer(fakeCortexErrTrace),
-    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID' && typeof err.message === 'string',
+    (err) =>
+      err instanceof CortexError &&
+      err.code === 'CORTEX_TRACE_INVALID' &&
+      typeof err.message === 'string'
   );
+});
+
+test('C1: getter with spoofed own .call property cannot bypass verifyCortexDossier, explainCortexAnswer, or array elements', async () => {
+  const trace = await citedTrace();
+  const dossier = createCortexDossier(trace);
+
+  // 1. Dossier question getter returns a different question, while its own
+  // .call property returns the original question. Reflect.apply must invoke
+  // the real getter once and never touch getter.call.
+  let realCalls1 = 0;
+  let spoofCalls1 = 0;
+  const spoofedGetter1 = function () {
+    realCalls1 += 1;
+    return 'A completely different question?';
+  };
+  Object.defineProperty(spoofedGetter1, 'call', {
+    value() {
+      spoofCalls1 += 1;
+      return dossier.question;
+    },
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  const forgedDossier = { ...structuredClone(dossier) };
+  Object.defineProperty(forgedDossier, 'question', {
+    enumerable: true,
+    configurable: true,
+    get: spoofedGetter1,
+  });
+  const res = verifyCortexDossier(forgedDossier, trace);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'CORTEX_ROOT_MISMATCH');
+  assert.equal(realCalls1, 1);
+  assert.equal(spoofCalls1, 0);
+
+  // 2. Same attack on explainCortexAnswer trace.question.
+  let realCalls2 = 0;
+  let spoofCalls2 = 0;
+  const spoofedGetter2 = function () {
+    realCalls2 += 1;
+    return 'Tampered question?';
+  };
+  Object.defineProperty(spoofedGetter2, 'call', {
+    value() {
+      spoofCalls2 += 1;
+      return trace.question;
+    },
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  const forgedTrace = { ...structuredClone(trace) };
+  Object.defineProperty(forgedTrace, 'question', {
+    enumerable: true,
+    configurable: true,
+    get: spoofedGetter2,
+  });
+  assert.throws(
+    () => explainCortexAnswer(forgedTrace),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_ROOT_MISMATCH'
+  );
+  assert.equal(realCalls2, 1);
+  assert.equal(spoofCalls2, 0);
+
+  // 3. Array index getter with spoofed own .call property.
+  let realCalls3 = 0;
+  let spoofCalls3 = 0;
+  const spoofedElemGetter = function () {
+    realCalls3 += 1;
+    return 'real-element';
+  };
+  Object.defineProperty(spoofedElemGetter, 'call', {
+    value() {
+      spoofCalls3 += 1;
+      return 'spoofed-element';
+    },
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  const arr = ['placeholder'];
+  Object.defineProperty(arr, 0, {
+    enumerable: true,
+    configurable: true,
+    get: spoofedElemGetter,
+  });
+  const snap = snapshotCortexJson(arr, 'arr');
+  assert.deepEqual(snap, ['real-element']);
+  assert.equal(realCalls3, 1);
+  assert.equal(spoofCalls3, 0);
+});
+
+test('C2: shared DAG objects across trace and dossier are read once while preserving cycle and depth limits', async () => {
+  const trace = await citedTrace();
+  const dossier = createCortexDossier(trace);
+
+  // Shared citation object referenced in trace.answer.citations[0],
+  // dossier.answer.citations[0], and dossier.citations[0].
+  let getterCalls = 0;
+  let descCalls = 0;
+  let ownKeysCalls = 0;
+  let protoCalls = 0;
+  const baseCitation = structuredClone(trace.answer.citations[0]);
+  const citationTarget = { ...baseCitation };
+  Object.defineProperty(citationTarget, 'excerpt', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return getterCalls === 1 ? baseCitation.excerpt : 'MUTATED';
+    },
+  });
+  const sharedCitation = new Proxy(citationTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'excerpt') descCalls += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(target);
+    },
+    getPrototypeOf(target) {
+      protoCalls += 1;
+      return Reflect.getPrototypeOf(target);
+    },
+  });
+
+  const sharedTrace = structuredClone(trace);
+  sharedTrace.answer.citations[0] = sharedCitation;
+  const sharedDossier = structuredClone(dossier);
+  sharedDossier.answer.citations[0] = sharedCitation;
+  sharedDossier.citations[0] = sharedCitation;
+
+  const verifyRes = verifyCortexDossier(sharedDossier, sharedTrace);
+  assert.equal(verifyRes.ok, true);
+  assert.equal(getterCalls, 1);
+  assert.equal(descCalls, 1);
+  assert.equal(ownKeysCalls, 1);
+  assert.equal(protoCalls, 1);
+
+  // Shared answer object between trace and dossier: answer.text read once.
+  let answerTextReads = 0;
+  const baseAnswer = structuredClone(trace.answer);
+  const sharedAnswer = { ...baseAnswer };
+  Object.defineProperty(sharedAnswer, 'text', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      answerTextReads += 1;
+      return answerTextReads === 1 ? baseAnswer.text : 'DIFFERENT';
+    },
+  });
+  const trace2 = structuredClone(trace);
+  trace2.answer = sharedAnswer;
+  const dossier2 = structuredClone(dossier);
+  dossier2.answer = sharedAnswer;
+  assert.equal(verifyCortexDossier(dossier2, trace2).ok, true);
+  assert.equal(answerTextReads, 1);
+
+  // Repeated citation object inside a single trace passed to explainCortexAnswer.
+  let repeatedReads = 0;
+  const repBase = structuredClone(trace.answer.citations[0]);
+  const repCitation = { ...repBase };
+  Object.defineProperty(repCitation, 'evidenceId', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      repeatedReads += 1;
+      return repeatedReads === 1 ? repBase.evidenceId : 'nonexistent';
+    },
+  });
+  const trace3 = structuredClone(trace);
+  trace3.answer.citations = [repCitation, repCitation];
+  trace3.receipt.answerRoot = cortexAnswerRoot({
+    ...trace3.answer,
+    citations: [repBase, repBase],
+  });
+  trace3.receipt.traceRoot = cortexTraceRoot({
+    questionDigest: trace3.questionDigest,
+    image: trace3.image,
+    policy: trace3.policy,
+    rounds: trace3.rounds,
+    selectedIds: trace3.selectedEvidence.map((item) => item.id),
+    karEvaluations: trace3.karEvaluations,
+    karPlan: trace3.karPlan,
+    answerRoot: trace3.receipt.answerRoot,
+    evidenceRoot: trace3.receipt.evidenceRoot,
+  });
+  const explained = explainCortexAnswer(trace3);
+  assert.equal(explained.finalAnswer.citations.length, 2);
+  assert.equal(repeatedReads, 1);
+
+  // Reusing a cached subtree at a depth where depth + height > 64 must still fail.
+  const tall = { a: { b: 1 } }; // height 1
+  let deep = { ref: tall };
+  for (let i = 0; i < 63; i += 1) {
+    deep = { next: deep };
+  }
+  // Root has tall at depth 1 (ok) and again at depth 64 (64 + 1 = 65 > 64 -> reject).
+  assert.throws(
+    () => snapshotCortexJson({ first: tall, deep }, 'root'),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+});
+
+test('C3: ambient Object.prototype pollution (data and throwing getter) does not leak into snapshots, explain, or verify', async () => {
+  const trace = await citedTrace();
+  const dossier = createCortexDossier(trace);
+  const nullProtoTrace = Object.assign(
+    Object.create(null),
+    structuredClone(trace)
+  );
+  delete nullProtoTrace.karEvaluations;
+
+  // 1. Polluted data property on Object.prototype
+  Object.defineProperty(Object.prototype, 'karEvaluations', {
+    value: [{ polluted: true }],
+    configurable: true,
+    writable: true,
+    enumerable: false,
+  });
+  try {
+    const explained = explainCortexAnswer(nullProtoTrace);
+    assert.deepEqual(explained.karEvaluations, []);
+    const verified = verifyCortexDossier(dossier, nullProtoTrace);
+    assert.equal(verified.ok, true);
+  } finally {
+    delete Object.prototype.karEvaluations;
+  }
+
+  // 2. Polluted throwing getter on Object.prototype
+  let protoGetterCalls = 0;
+  Object.defineProperty(Object.prototype, 'karEvaluations', {
+    get() {
+      protoGetterCalls += 1;
+      throw new Error('ambient prototype getter should never run');
+    },
+    configurable: true,
+    enumerable: false,
+  });
+  try {
+    const explained = explainCortexAnswer(nullProtoTrace);
+    assert.deepEqual(explained.karEvaluations, []);
+    const verified = verifyCortexDossier(dossier, nullProtoTrace);
+    assert.equal(verified.ok, true);
+    assert.equal(protoGetterCalls, 0);
+  } finally {
+    delete Object.prototype.karEvaluations;
+  }
+});
+
+test('C4: normalizeCortexError reads error fields once and rejects mutating/forged/revoked errors', () => {
+  // Flipping CortexError-like object: 1st read returns valid string, 2nd returns non-string.
+  let codeReads = 0;
+  let msgReads = 0;
+  const flippingCortex = Object.create(CortexError.prototype);
+  Object.defineProperty(flippingCortex, 'code', {
+    get() {
+      codeReads += 1;
+      return codeReads === 1 ? 'CORTEX_ROOT_MISMATCH' : 123;
+    },
+  });
+  Object.defineProperty(flippingCortex, 'message', {
+    get() {
+      msgReads += 1;
+      return msgReads === 1 ? 'first message' : { note: 'second' };
+    },
+  });
+  const norm1 = normalizeCortexError(flippingCortex, 'fallback', 'dossier');
+  assert.equal(codeReads, 1);
+  assert.equal(msgReads, 1);
+  assert.equal(norm1.code, 'CORTEX_ROOT_MISMATCH');
+  assert.equal(norm1.message, 'first message');
+
+  // Disallowed code on CortexError.prototype -> normalized to CORTEX_TRACE_INVALID
+  const badCodeErr = Object.create(CortexError.prototype);
+  badCodeErr.code = 'NOT_A_REAL_CODE';
+  badCodeErr.message = 'spoofed code';
+  const norm2 = normalizeCortexError(badCodeErr, 'fallback', 'dossier');
+  assert.equal(norm2.code, 'CORTEX_TRACE_INVALID');
+  assert.equal(norm2.message, 'spoofed code');
+
+  // Flipping Error.prototype object
+  let errMsgReads = 0;
+  const flippingErr = Object.create(Error.prototype);
+  Object.defineProperty(flippingErr, 'message', {
+    get() {
+      errMsgReads += 1;
+      return errMsgReads === 1 ? 'boom' : 88;
+    },
+  });
+  const norm3 = normalizeCortexError(flippingErr, 'fallback', 'dossier');
+  assert.equal(errMsgReads, 1);
+  assert.equal(norm3.code, 'CORTEX_TRACE_INVALID');
+  assert.equal(norm3.message, 'boom');
+
+  // Revoked Proxy thrown as error
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const norm4 = normalizeCortexError(revoked.proxy, 'fallback', 'dossier');
+  assert.equal(norm4.code, 'CORTEX_TRACE_INVALID');
+  assert.equal(norm4.message, 'fallback');
+});
+
+test('C5: oversized dense array and wide object fail budget check before reading any element/property descriptor', () => {
+  let arrayElemDescReads = 0;
+  const bigArray = new Array(100_001).fill(0);
+  const trackedArray = new Proxy(bigArray, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key !== 'length') arrayElemDescReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  assert.throws(
+    () => snapshotCortexJson(trackedArray, 'bigArray'),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+  assert.equal(arrayElemDescReads, 0);
+
+  let objDescReads = 0;
+  const bigObj = Object.create(null);
+  for (let i = 0; i < 100_001; i += 1) {
+    bigObj['k' + i] = 0;
+  }
+  const trackedObj = new Proxy(bigObj, {
+    getOwnPropertyDescriptor(target, key) {
+      objDescReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  assert.throws(
+    () => snapshotCortexJson(trackedObj, 'bigObj'),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+  assert.equal(objDescReads, 0);
+});
+
+test('C6: 17,000-citation trace round-trips through createCortexDossier and verifyCortexDossier after JSON serialization, with exact budget boundaries', async () => {
+  const trace = await citedTrace();
+  const baseCitation = trace.answer.citations[0];
+  const bigTrace = structuredClone(trace);
+  bigTrace.answer.citations = Array.from({ length: 17_000 }, () => ({
+    ...baseCitation,
+  }));
+  bigTrace.receipt.answerRoot = cortexAnswerRoot(bigTrace.answer);
+  bigTrace.receipt.traceRoot = cortexTraceRoot({
+    questionDigest: bigTrace.questionDigest,
+    image: bigTrace.image,
+    policy: bigTrace.policy,
+    rounds: bigTrace.rounds,
+    selectedIds: bigTrace.selectedEvidence.map((item) => item.id),
+    karEvaluations: bigTrace.karEvaluations,
+    karPlan: bigTrace.karPlan,
+    answerRoot: bigTrace.receipt.answerRoot,
+    evidenceRoot: bigTrace.receipt.evidenceRoot,
+  });
+
+  const explained = explainCortexAnswer(bigTrace);
+  assert.equal(explained.finalAnswer.citations.length, 17_000);
+
+  const created = createCortexDossier(bigTrace);
+  assert.equal(created.verified, true);
+
+  // JSON round-trip breaks object aliasing so citations are duplicated in full.
+  const jsonDossier = JSON.parse(JSON.stringify(created));
+  const jsonTrace = JSON.parse(JSON.stringify(bigTrace));
+  const verifyRes = verifyCortexDossier(jsonDossier, jsonTrace);
+  assert.equal(verifyRes.ok, true);
+
+  // Exact node budget boundary: MAX_TRACE_SNAPSHOT_NODES accepted, +1 rejected.
+  const maxAccepted = new Array(MAX_TRACE_SNAPSHOT_NODES - 1).fill(1);
+  assert.equal(
+    snapshotCortexJson(
+      maxAccepted,
+      'max',
+      createCortexSnapshotCache(),
+      MAX_TRACE_SNAPSHOT_NODES
+    ).length,
+    MAX_TRACE_SNAPSHOT_NODES - 1
+  );
+  const firstRejected = new Array(MAX_TRACE_SNAPSHOT_NODES).fill(1);
+  assert.throws(
+    () =>
+      snapshotCortexJson(
+        firstRejected,
+        'over',
+        createCortexSnapshotCache(),
+        MAX_TRACE_SNAPSHOT_NODES
+      ),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+
+  // Dossier budget boundary: MAX_DOSSIER_SNAPSHOT_NODES accepted, +1 rejected.
+  const maxDossierArr = new Array(MAX_DOSSIER_SNAPSHOT_NODES - 1).fill(1);
+  assert.equal(
+    snapshotCortexJson(
+      maxDossierArr,
+      'maxDossier',
+      createCortexSnapshotCache(),
+      MAX_DOSSIER_SNAPSHOT_NODES
+    ).length,
+    MAX_DOSSIER_SNAPSHOT_NODES - 1
+  );
+  const overDossierArr = new Array(MAX_DOSSIER_SNAPSHOT_NODES).fill(1);
+  assert.throws(
+    () =>
+      snapshotCortexJson(
+        overDossierArr,
+        'overDossier',
+        createCortexSnapshotCache(),
+        MAX_DOSSIER_SNAPSHOT_NODES
+      ),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+
+  // Direct createCortexDossier reads trace getters once.
+  let directReads = 0;
+  const singleReadTrace = structuredClone(trace);
+  const origText = singleReadTrace.answer.text;
+  Object.defineProperty(singleReadTrace.answer, 'text', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      directReads += 1;
+      return directReads === 1 ? origText : 'MUTATED';
+    },
+  });
+  const directDossier = createCortexDossier(singleReadTrace);
+  assert.equal(directReads, 1);
+  assert.equal(verifyCortexDossier(directDossier, trace).ok, true);
+});
+
+test('C7: -0 array length and non-canonical numbers on extra fields are rejected', async () => {
+  const trace = await citedTrace();
+  const dossier = createCortexDossier(trace);
+
+  // Empty array in dossier.gaps whose length descriptor returns -0.
+  const negZeroLengthArray = new Proxy([], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') {
+        return {
+          value: -0,
+          writable: true,
+          enumerable: false,
+          configurable: false,
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+  });
+  const badDossier = { ...structuredClone(dossier), gaps: negZeroLengthArray };
+  const res = verifyCortexDossier(badDossier, trace);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, 'CORTEX_TRACE_INVALID');
+
+  // Non-canonical numbers on an extra field ignored by validateCortexTrace.
+  for (const badNum of [-0, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const extraTrace = { ...structuredClone(trace), extraMetric: badNum };
+    assert.throws(
+      () => explainCortexAnswer(extraTrace),
+      (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+    );
+  }
 });
