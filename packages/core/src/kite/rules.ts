@@ -261,7 +261,8 @@ export function parseKiteCompleteness(
   const byId = readCompletenessRuleMap(rules);
   const seen = new Set<string>();
   const declarations: KiteCompleteness['declarations'] = [];
-  for (let index = 0; index < rawDeclarations.length; index += 1) {
+  const declarationCount = rawDeclarations.length;
+  for (let index = 0; index < declarationCount; index += 1) {
     const path = `completeness.declarations.${index}`;
     if (!Object.prototype.hasOwnProperty.call(rawDeclarations, index)) {
       throw new KiteError(
@@ -279,8 +280,6 @@ export function parseKiteCompleteness(
       'KITE_RULES_INVALID'
     );
     const id = row.id;
-    const collection = row.collection;
-    const signed = row.signed;
     if (typeof id !== 'string' || !byId.has(id) || seen.has(id)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -289,6 +288,8 @@ export function parseKiteCompleteness(
       );
     }
     const rule = byId.get(id);
+    const collection = row.collection;
+    const signed = row.signed;
     if (!rule || collection !== rule.collection || signed !== true) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -339,7 +340,8 @@ export function parseKiteChanges(
   const known = readKnownObligationIds(contract);
   const seen = new Set<string>();
   const changes: KiteChange[] = [];
-  for (let index = 0; index < rawChanges.length; index += 1) {
+  const changeCount = rawChanges.length;
+  for (let index = 0; index < changeCount; index += 1) {
     if (!Object.prototype.hasOwnProperty.call(rawChanges, index)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -457,8 +459,6 @@ function parseChange(
     'KITE_RULES_INVALID'
   );
   const id = record.id;
-  const kind = record.kind;
-  const obligationId = record.obligationId;
   if (typeof id !== 'string' || !ID.test(id) || seen.has(id)) {
     throw new KiteError(
       'KITE_RULES_INVALID',
@@ -466,6 +466,7 @@ function parseChange(
       `${path}.id`
     );
   }
+  const kind = record.kind;
   if (
     typeof kind !== 'string' ||
     !(KITE_CHANGE_KINDS as readonly string[]).includes(kind)
@@ -476,6 +477,7 @@ function parseChange(
       `${path}.kind`
     );
   }
+  const obligationId = record.obligationId;
   if (typeof obligationId !== 'string' || !known.has(obligationId)) {
     throw new KiteError(
       'KITE_RULES_INVALID',
@@ -522,8 +524,6 @@ function completenessRules(
       'KITE_RULES_INVALID'
     );
     const id = record.id;
-    const collection = record.collection;
-    const obligationId = record.obligationId;
     if (typeof id !== 'string' || !ID.test(id) || seen.has(id)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -531,6 +531,7 @@ function completenessRules(
         `${path}.id`
       );
     }
+    const collection = record.collection;
     if (typeof collection !== 'string' || !COLLECTION.test(collection)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -538,6 +539,7 @@ function completenessRules(
         `${path}.collection`
       );
     }
+    const obligationId = record.obligationId;
     if (typeof obligationId !== 'string' || !known.has(obligationId)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -587,14 +589,15 @@ function conflictsOf(
       'KITE_RULES_INVALID'
     );
     const left = record.left;
+    if (typeof left !== 'string' || !known.has(left)) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        'A conflict must name two different obligations.',
+        path
+      );
+    }
     const right = record.right;
-    if (
-      typeof left !== 'string' ||
-      typeof right !== 'string' ||
-      !known.has(left) ||
-      !known.has(right) ||
-      left === right
-    ) {
+    if (typeof right !== 'string' || !known.has(right) || left === right) {
       throw new KiteError(
         'KITE_RULES_INVALID',
         'A conflict must name two different obligations.',
