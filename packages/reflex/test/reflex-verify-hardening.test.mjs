@@ -396,3 +396,181 @@ test('verifyReflexImageV1 accepts null-prototype limits and Uint8Array subarrays
   assert.equal(verified.valid, true);
   assert.equal(verified.objects, 1);
 });
+
+test('verifyReflexImageV1 ignores inherited limits on custom prototypes such as Object.create({ maxObjects: 0 })', () => {
+  const bytes = buildSampleReflexBytes();
+  const inheritedLimits = Object.create({ maxObjects: 0 });
+  const verified = verifyReflexImageV1(bytes, inheritedLimits);
+  assert.equal(verified.valid, true);
+  assert.equal(verified.objects, 1);
+});
+
+test('verifyReflexImageV1 rejects detached ArrayBuffer and Uint8Array backed by a detached buffer', () => {
+  const bytes = buildSampleReflexBytes();
+  const detachedAb = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(detachedAb).set(bytes);
+  const detachedView = new Uint8Array(detachedAb);
+  structuredClone(detachedAb, { transfer: [detachedAb] });
+
+  assert.throws(
+    () => verifyReflexImageV1(detachedAb),
+    /Reflex image input must be a Uint8Array or ArrayBuffer/
+  );
+  assert.throws(
+    () => verifyReflexImageV1(detachedView),
+    /Reflex image input must be a Uint8Array or ArrayBuffer/
+  );
+});
+
+test('verifyReflexImageV1 rejects own and inherited Symbol.toStringTag getters on limits without invoking them', () => {
+  const bytes = buildSampleReflexBytes();
+
+  let ownGetterCalls = 0;
+  const withOwnTagGetter = Object.defineProperty({}, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      ownGetterCalls += 1;
+      return 'Object';
+    },
+  });
+  assert.throws(
+    () => verifyReflexImageV1(bytes, withOwnTagGetter),
+    /Invalid Reflex verification limits/
+  );
+  assert.equal(ownGetterCalls, 0);
+
+  let protoGetterCalls = 0;
+  const tagProto = Object.defineProperty({}, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      protoGetterCalls += 1;
+      return 'Object';
+    },
+  });
+  const withInheritedTagGetter = Object.create(tagProto);
+  assert.throws(
+    () => verifyReflexImageV1(bytes, withInheritedTagGetter),
+    /Invalid Reflex verification limits/
+  );
+  assert.equal(protoGetterCalls, 0);
+});
+
+test('verifyReflexImageV1 rejects cross-realm and prototype-mutated Promises and Errors as limits', () => {
+  const bytes = buildSampleReflexBytes();
+
+  const crossRealmPromise = vm.runInNewContext('Promise.resolve(1)');
+  const reprotoPromise = Object.setPrototypeOf(
+    Promise.resolve(1),
+    Object.prototype
+  );
+  const crossRealmReprotoPromise = vm.runInNewContext(
+    'Object.setPrototypeOf(Promise.resolve(1), Object.prototype)'
+  );
+  const crossRealmReprotoError = vm.runInNewContext(
+    'const e = new Error("x"); delete e.stack; Object.setPrototypeOf(e, Object.prototype); e'
+  );
+
+  for (const badLimits of [
+    crossRealmPromise,
+    reprotoPromise,
+    crossRealmReprotoPromise,
+    crossRealmReprotoError,
+  ]) {
+    assert.throws(
+      () => verifyReflexImageV1(bytes, badLimits),
+      /Invalid Reflex verification limits/
+    );
+  }
+});
+
+test('verifyReflexImageV1 resists Array.prototype[Symbol.iterator], Set.prototype.add, and Array.prototype.push pollution', () => {
+  const bytes = buildSampleReflexBytes();
+  const origArrayIterator = Object.getOwnPropertyDescriptor(
+    Array.prototype,
+    Symbol.iterator
+  );
+  const origSetAdd = Object.getOwnPropertyDescriptor(Set.prototype, 'add');
+  const origArrayPush = Object.getOwnPropertyDescriptor(
+    Array.prototype,
+    'push'
+  );
+  const origIteratorFn = origArrayIterator.value;
+  const origSetAddFn = origSetAdd.value;
+  const origPushFn = origArrayPush.value;
+
+  const isCalledFromVerify = () => {
+    const frames = (new Error().stack ?? '').split('\n');
+    const caller = frames[3] ?? '';
+    const grandCaller = frames[4] ?? '';
+    return (
+      caller.includes('packages/reflex/dist/verify.js') ||
+      (caller.includes('<anonymous>') &&
+        grandCaller.includes('packages/reflex/dist/verify.js'))
+    );
+  };
+
+  let verifyIteratorCalls = 0;
+  let verifySetAddCalls = 0;
+  let verifyPushCalls = 0;
+
+  try {
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      configurable: true,
+      writable: true,
+      value(...args) {
+        if (isCalledFromVerify()) {
+          verifyIteratorCalls += 1;
+          throw new Error(
+            'polluted Array.prototype[Symbol.iterator] called from verify.js'
+          );
+        }
+        return Reflect.apply(origIteratorFn, this, args);
+      },
+    });
+    Object.defineProperty(Set.prototype, 'add', {
+      configurable: true,
+      writable: true,
+      value(...args) {
+        if (isCalledFromVerify()) {
+          verifySetAddCalls += 1;
+          throw new Error('polluted Set.prototype.add called from verify.js');
+        }
+        return Reflect.apply(origSetAddFn, this, args);
+      },
+    });
+    Object.defineProperty(Array.prototype, 'push', {
+      configurable: true,
+      writable: true,
+      value(...args) {
+        if (isCalledFromVerify()) {
+          verifyPushCalls += 1;
+          throw new Error(
+            'polluted Array.prototype.push called from verify.js'
+          );
+        }
+        return Reflect.apply(origPushFn, this, args);
+      },
+    });
+
+    const verified = verifyReflexImageV1(bytes);
+    assert.equal(verified.valid, true);
+    assert.equal(verified.objects, 1);
+    assert.equal(verifyIteratorCalls, 0);
+    assert.equal(verifySetAddCalls, 0);
+    assert.equal(verifyPushCalls, 0);
+  } finally {
+    if (origArrayIterator) {
+      Object.defineProperty(
+        Array.prototype,
+        Symbol.iterator,
+        origArrayIterator
+      );
+    }
+    if (origSetAdd) {
+      Object.defineProperty(Set.prototype, 'add', origSetAdd);
+    }
+    if (origArrayPush) {
+      Object.defineProperty(Array.prototype, 'push', origArrayPush);
+    }
+  }
+});
