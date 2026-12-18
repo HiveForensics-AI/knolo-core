@@ -89,11 +89,11 @@ export function createKarDossier(input: {
   plan: unknown;
   proposition: string;
 }): KarDossier {
-  assertNoNegativeZeroInPlan(input.plan);
+  const snapshottedPlan = snapshotDossierPlan(input.plan);
   const session = createKarSession({ image: input.image, graph: input.graph });
   const evaluation = evaluateKar(session, {
     proposition: input.proposition,
-    plan: input.plan,
+    plan: snapshottedPlan,
   });
   return dossierFromEvaluation(session, evaluation);
 }
@@ -318,52 +318,21 @@ function defineDossierFields<T extends object>(
   return target;
 }
 
-function assertNoNegativeZeroInPlan(
-  value: unknown,
-  seen = new Set<object>(),
-  depth = 0
-): void {
-  if (typeof value === 'number') {
-    if (Object.is(value, -0)) {
-      throw new KarError(
-        'KAR_PLAN_INVALID',
-        'KAR plan contains -0, which is not a JSON value.'
-      );
-    }
-    return;
-  }
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    depth > MAX_DOSSIER_DEPTH ||
-    seen.has(value)
-  )
-    return;
-  seen.add(value);
+function snapshotDossierPlan(plan: unknown): unknown {
+  const budget: SnapshotBudget = {
+    visited: 0,
+    descriptors: 0,
+    textChars: 0,
+    cache: new Map(),
+  };
+  const state: StrictSnapshotState = { seen: new Set(), budget };
   try {
-    if (safeIsArray(value)) {
-      const len = value.length;
-      if (
-        typeof len === 'number' &&
-        Number.isSafeInteger(len) &&
-        len >= 0 &&
-        len <= MAX_DOSSIER_NODES
-      ) {
-        for (let i = 0; i < len; i += 1) {
-          assertNoNegativeZeroInPlan(value[i], seen, depth + 1);
-        }
-      }
-      return;
+    return snapshotDossierGraphValue(plan, state, 0);
+  } catch (error) {
+    if (error instanceof DossierInputError) {
+      throw new KarError('KAR_PLAN_INVALID', error.message);
     }
-    for (const key of Object.keys(value)) {
-      assertNoNegativeZeroInPlan(
-        (value as Record<string, unknown>)[key],
-        seen,
-        depth + 1
-      );
-    }
-  } finally {
-    seen.delete(value);
+    throw new KarError('KAR_PLAN_INVALID', 'KAR plan is not a valid plan.');
   }
 }
 
@@ -811,35 +780,43 @@ function snapshotDossierImage(image: unknown): Uint8Array | ArrayBuffer {
   const realBuf = cloneRealArrayBuffer(image);
   if (realBuf) return realBuf;
   if (image && typeof image === 'object') {
-    const bytesField = readOwnDossierField(image, 'bytes', undefined, true);
+    const mountedKeys = [
+      'bytes',
+      'stateRoot',
+      'commitDigest',
+      'commit',
+      'objects',
+    ] as const;
+    const descriptors = new Map<
+      (typeof mountedKeys)[number],
+      PropertyDescriptor | undefined
+    >();
+    for (const key of mountedKeys) {
+      try {
+        descriptors.set(key, Object.getOwnPropertyDescriptor(image, key));
+      } catch {
+        rejectDossierInput('Property descriptor could not be read.');
+      }
+    }
+    const bytesDesc = descriptors.get('bytes');
+    const bytesField =
+      bytesDesc !== undefined
+        ? readOwnDossierField(image, 'bytes', bytesDesc, true)
+        : { present: false, value: undefined };
     const mountedBytes = bytesField.present
       ? cloneRealUint8Array(bytesField.value)
       : null;
     if (mountedBytes) {
-      const stateRoot = readOwnDossierField(
-        image,
-        'stateRoot',
-        undefined,
-        true
-      ).value;
-      const commitDigest = readOwnDossierField(
-        image,
-        'commitDigest',
-        undefined,
-        true
-      ).value;
-      const commit = readOwnDossierField(
-        image,
-        'commit',
-        undefined,
-        true
-      ).value;
-      const objects = readOwnDossierField(
-        image,
-        'objects',
-        undefined,
-        true
-      ).value;
+      const readCaptured = (key: (typeof mountedKeys)[number]): unknown => {
+        const desc = descriptors.get(key);
+        return desc !== undefined
+          ? readOwnDossierField(image, key, desc, true).value
+          : undefined;
+      };
+      const stateRoot = readCaptured('stateRoot');
+      const commitDigest = readCaptured('commitDigest');
+      const commit = readCaptured('commit');
+      const objects = readCaptured('objects');
       if (
         typeof stateRoot === 'string' &&
         typeof commitDigest === 'string' &&
@@ -926,11 +903,16 @@ function snapshotDossierInput(input: unknown): DossierVerificationInput {
     cache: new Map(),
   };
   chargeText(proposition, 'proposition', budget);
-  const state: StrictSnapshotState = { seen: new Set(), budget };
+  const rawImage = field('image').value;
+  const initialSeen = new Set<object>([input]);
+  if (rawImage && typeof rawImage === 'object') {
+    initialSeen.add(rawImage);
+  }
+  const state: StrictSnapshotState = { seen: initialSeen, budget };
   const snapshot = defineDossierFields(
     Object.create(null) as Record<string, unknown>,
     {
-      image: snapshotDossierImage(field('image').value),
+      image: snapshotDossierImage(rawImage),
       graph: snapshotDossierGraphValue(field('graph').value, state, 0),
       plan: snapshotDossierGraphValue(field('plan').value, state, 0),
       proposition,

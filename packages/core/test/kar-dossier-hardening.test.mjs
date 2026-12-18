@@ -1400,3 +1400,151 @@ test('K11: non-plain class instance sidecar is rejected per plain-data contract'
   assert.equal(v.ok, false);
   assert.equal(v.code, 'KAR_RESULT_INVALID');
 });
+
+test('K12: createKarDossier rejects depth-40 binary DAG in plan without exponential CPU hang', () => {
+  const x = baseInput();
+  let dag = { v: 1 };
+  for (let i = 0; i < 40; i += 1) {
+    dag = { a: dag, b: dag };
+  }
+  const start = performance.now();
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: x.image,
+        graph: x.graph,
+        plan: dag,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.code === 'KAR_PLAN_INVALID'
+  );
+  const elapsedMs = performance.now() - start;
+  assert.ok(
+    elapsedMs < 2000,
+    'expected rapid rejection of depth-40 DAG, took ' + elapsedMs.toFixed(1) + 'ms'
+  );
+});
+
+test('K13: createKarDossier rejects oversized arrays with -0, sparse arrays with Object.prototype[i], and TOCTOU minAuthority getter', () => {
+  const x = baseInput();
+
+  // 1) Array length > MAX_DOSSIER_NODES with -0 at index 0
+  const hugeWithNegZero = new Array(50_005);
+  hugeWithNegZero[0] = -0;
+  const planHuge = { ...structuredClone(x.plan), extra: hugeWithNegZero };
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: x.image,
+        graph: x.graph,
+        plan: planHuge,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.code === 'KAR_PLAN_INVALID'
+  );
+
+  // 2) Sparse array in plan with Object.prototype[0] polluted
+  const sparse = new Array(100_000);
+  const planSparse = { ...structuredClone(x.plan), extra: sparse };
+  let protoReads = 0;
+  Object.defineProperty(Object.prototype, '0', {
+    configurable: true,
+    get() {
+      protoReads += 1;
+      return 'polluted';
+    },
+  });
+  try {
+    assert.throws(
+      () =>
+        createKarDossier({
+          image: x.image,
+          graph: x.graph,
+          plan: planSparse,
+          proposition: x.proposition,
+        }),
+      (err) => err && err.code === 'KAR_PLAN_INVALID'
+    );
+    assert.equal(protoReads, 0, 'sparse array scan must never read Object.prototype[0]');
+  } finally {
+    delete Object.prototype['0'];
+  }
+
+  // 3) TOCTOU getter on plan.minAuthority returning 0 then -0 is read once only
+  let minAuthReads = 0;
+  const planToctou = structuredClone(x.plan);
+  Object.defineProperty(planToctou, 'minAuthority', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      minAuthReads += 1;
+      return minAuthReads === 1 ? 0 : -0;
+    },
+  });
+  const created = createKarDossier({
+    image: x.image,
+    graph: x.graph,
+    plan: planToctou,
+    proposition: x.proposition,
+  });
+  assert.equal(minAuthReads, 1, 'plan.minAuthority getter must be read at most once');
+  assert.equal(Object.is(created.evaluation.plan.minAuthority, 0), true);
+});
+
+test('K14: cyclic input.graph.extra = input reads top-level getters at most once and rejects as circular', () => {
+  const x = baseInput();
+  let propReads = 0;
+  const origProposition = x.proposition;
+  Object.defineProperty(x, 'proposition', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      propReads += 1;
+      return origProposition;
+    },
+  });
+  x.graph.extra = x;
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
+  assert.equal(propReads, 1, 'top-level getter must not be re-invoked via cycle');
+});
+
+test('K15: snapshotDossierImage pre-captures mounted image descriptors before invoking getters', () => {
+  const x = baseInput();
+  const srcBytes = x.image instanceof Uint8Array ? x.image : x.image.bytes;
+  let bytesReads = 0;
+  let stateRootReads = 0;
+  const mounted = {
+    commitDigest: 'sha256-dummy',
+    commit: {},
+    objects: [],
+  };
+  Object.defineProperty(mounted, 'stateRoot', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      stateRootReads += 1;
+      return 'sha256-dummy';
+    },
+  });
+  Object.defineProperty(mounted, 'bytes', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      bytesReads += 1;
+      // Mutate stateRoot to non-string during bytes getter; pre-captured getter must still run.
+      Object.defineProperty(mounted, 'stateRoot', {
+        configurable: true,
+        enumerable: true,
+        value: 12345,
+      });
+      return new Uint8Array(srcBytes);
+    },
+  });
+  x.image = mounted;
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, true, v.code + ': ' + v.reason);
+  assert.equal(bytesReads, 1);
+  assert.equal(stateRootReads, 1);
+});
