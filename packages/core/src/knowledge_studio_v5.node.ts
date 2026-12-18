@@ -77,7 +77,15 @@ export function createKnowledgeStudioServiceV5(
   ) {
     throw new Error('V5 Studio service options must be an object.');
   }
-  const path = options.path ?? DEFAULT_STUDIO_PATH;
+  let rawPath: unknown;
+  try {
+    rawPath = options.path;
+  } catch {
+    throw new Error(
+      'V5 Studio service path must be an absolute, normalized path.'
+    );
+  }
+  const path = rawPath ?? DEFAULT_STUDIO_PATH;
   if (!isNormalizedAbsolutePath(path)) {
     throw new Error(
       'V5 Studio service path must be an absolute, normalized path.'
@@ -127,11 +135,22 @@ export function createKnowledgeStudioServiceV5(
       });
     }
 
-    const authorizeRead = options.authorizeRead;
-    if (
-      authorizeRead &&
-      (await authorizeRead.call(options, { method, url: requestUrl })) !== true
-    ) {
+    let authorized = true;
+    try {
+      const authorizeRead: unknown = options.authorizeRead;
+      if (authorizeRead) {
+        if (typeof authorizeRead !== 'function') {
+          return json({ error: 'studio_read_not_authorized' }, 403);
+        }
+        authorized =
+          (await Reflect.apply(authorizeRead, options, [
+            { method, url: requestUrl },
+          ])) === true;
+      }
+    } catch {
+      return json({ error: 'studio_read_not_authorized' }, 403);
+    }
+    if (!authorized) {
       return json({ error: 'studio_read_not_authorized' }, 403);
     }
 

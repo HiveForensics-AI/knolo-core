@@ -55,3 +55,19 @@ test('createKnowledgeStudioServiceV5 rejects a revoked Proxy options object with
     message: 'V5 Studio service options must be an object.',
   });
 });
+
+test('createKnowledgeStudioServiceV5 rejects a throwing options.path getter with the standard path error', () => {
+  assert.throws(
+    () =>
+      createKnowledgeStudioServiceV5({
+        load: async () => ({}),
+        get path() {
+          throw new Error('boom path');
+        },
+      }),
+    {
+      name: 'Error',
+      message: 'V5 Studio service path must be an absolute, normalized path.',
+    }
+  );
+});

@@ -212,3 +212,93 @@ test('V5 Studio service coerces non-string request.url once so mutable toString(
   assert.equal(res2.status, 400);
   assert.deepEqual(await res2.json(), { error: 'invalid_request_url' });
 });
+
+test('V5 Studio service invokes authorizeRead via Reflect.apply so overridden or throwing .call cannot bypass or break auth', async () => {
+  let loadCalls = 0;
+  let realCalls = 0;
+  let observedThis = null;
+
+  const denyFn = function () {
+    realCalls += 1;
+    observedThis = this;
+    return false;
+  };
+  denyFn.call = () => true;
+
+  const options1 = {
+    load: () => {
+      loadCalls += 1;
+      throw new Error('should not load');
+    },
+    authorizeRead: denyFn,
+  };
+  const res1 = await createKnowledgeStudioServiceV5(options1).handle(
+    new Request('https://studio.invalid/studio/v5')
+  );
+  assert.equal(res1.status, 403);
+  assert.deepEqual(await res1.json(), { error: 'studio_read_not_authorized' });
+  assert.equal(realCalls, 1);
+  assert.equal(observedThis, options1);
+  assert.equal(loadCalls, 0);
+
+  // Function whose .call is a throwing getter still runs the real callback.
+  let realCalls2 = 0;
+  const denyThrowingCall = function () {
+    realCalls2 += 1;
+    return false;
+  };
+  Object.defineProperty(denyThrowingCall, 'call', {
+    get() {
+      throw new Error('boom .call');
+    },
+  });
+  const res2 = await createKnowledgeStudioServiceV5({
+    load: () => {
+      loadCalls += 1;
+      throw new Error('should not load');
+    },
+    authorizeRead: denyThrowingCall,
+  }).handle(new Request('https://studio.invalid/studio/v5'));
+  assert.equal(res2.status, 403);
+  assert.equal(realCalls2, 1);
+  assert.equal(loadCalls, 0);
+
+  // Non-callable object carrying a .call method is rejected fail-closed.
+  const res3 = await createKnowledgeStudioServiceV5({
+    load: () => {
+      loadCalls += 1;
+      throw new Error('should not load');
+    },
+    authorizeRead: { call: () => true },
+  }).handle(new Request('https://studio.invalid/studio/v5'));
+  assert.equal(res3.status, 403);
+  assert.deepEqual(await res3.json(), { error: 'studio_read_not_authorized' });
+  assert.equal(loadCalls, 0);
+
+  // Throwing authorizeRead getter or rejecting callback fails closed with 403 and never calls load.
+  const res4 = await createKnowledgeStudioServiceV5({
+    load: () => {
+      loadCalls += 1;
+      throw new Error('should not load');
+    },
+    get authorizeRead() {
+      throw new Error('boom authorizeRead getter');
+    },
+  }).handle(new Request('https://studio.invalid/studio/v5'));
+  assert.equal(res4.status, 403);
+  assert.deepEqual(await res4.json(), { error: 'studio_read_not_authorized' });
+  assert.equal(loadCalls, 0);
+
+  const res5 = await createKnowledgeStudioServiceV5({
+    load: () => {
+      loadCalls += 1;
+      throw new Error('should not load');
+    },
+    authorizeRead: async () => {
+      throw new Error('internal auth failure');
+    },
+  }).handle(new Request('https://studio.invalid/studio/v5'));
+  assert.equal(res5.status, 403);
+  assert.deepEqual(await res5.json(), { error: 'studio_read_not_authorized' });
+  assert.equal(loadCalls, 0);
+});
