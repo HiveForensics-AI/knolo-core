@@ -687,6 +687,30 @@ async function exportQuery(cwd, home, { packRef = true } = {}) {
   return image;
 }
 
+test('verify and cite read local images below versioned directories', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = await exportQuery(cwd, home, { packRef: false });
+    const pack = 'packs/refund-notes@1.0.0/skills.v5';
+    await mkdir(path.dirname(path.join(cwd, pack)), { recursive: true });
+    await writeFile(path.join(cwd, pack), image.bytes);
+    const options = { core, cwd, homeDir: home, print: () => {} };
+    for (const action of ['verify', 'cite']) {
+      const run = (file) =>
+        runReceiptCli([action, 'refund.receipt.json', '--pack', file], options);
+      const expected = await run(`./${pack}`);
+      assert.deepEqual(await run(pack), expected);
+      if (process.platform === 'win32') {
+        const mixed = 'packs/refund-notes@1.0.0\\skills.v5';
+        assert.deepEqual(await run(mixed), expected);
+      }
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('cite prints a verified answer and leaves the bundle unchanged', async () => {
   const { cwd, home } = await layout();
   try {

@@ -22,7 +22,7 @@ const EXPORT_MANIFEST_VERSION = 'knolo-receipt-export-manifest-v1';
 const ANSWER_VERSION = 'knolo-verified-answer-v1';
 const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
-const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
+const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s/\\]+)$/;
 const HEX_64 = /^[a-f0-9]{64}$/;
 
 export async function runReceiptCli(args, options = {}) {

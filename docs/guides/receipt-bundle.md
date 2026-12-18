@@ -71,6 +71,10 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+For both `verify` and `cite`, `--pack packs/refund-notes@1.0.0/skills.v5`
+is a local file. Only `publisher/slug@version` without a path separator after
+`@` selects a lockfile entry.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
