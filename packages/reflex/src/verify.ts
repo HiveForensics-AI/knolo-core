@@ -472,7 +472,12 @@ function hasDisallowedPrototypeChain(target: object): boolean {
 }
 
 function snapshotAndResolveLimits(limits: unknown): ResolvedVerificationLimits {
-  if (!limits || typeof limits !== 'object' || NODE_IS_PROXY?.(limits)) {
+  if (
+    !limits ||
+    typeof limits !== 'object' ||
+    NODE_IS_PROXY?.(limits) ||
+    REFLECT_APPLY(SET_HAS, DISALLOWED_LIMIT_PROTOTYPES, [limits])
+  ) {
     throw new ERROR_CTOR(INVALID_LIMITS_ERROR);
   }
   const snapshot = OBJECT_CREATE(null) as Record<string, unknown>;

@@ -738,6 +738,20 @@ test('verifyReflexImageV1 rejects Object.create of built-in prototypes while acc
     );
   }
 
+  for (const proto of [
+    Date.prototype,
+    RegExp.prototype,
+    Error.prototype,
+    Map.prototype,
+    Set.prototype,
+    Promise.prototype,
+  ]) {
+    assert.throws(
+      () => verifyReflexImageV1(bytes, proto),
+      /Invalid Reflex verification limits/
+    );
+  }
+
   class CustomLimits {
     maxObjects = 10;
   }
@@ -784,14 +798,26 @@ test('verifyReflexImageV1 ignores Error[Symbol.hasInstance] pollution and never 
     },
   });
 
+  let trapCalls = 0;
   const throwingProto = new Proxy(
     {},
     {
+      getPrototypeOf() {
+        trapCalls += 1;
+        throw hostileError;
+      },
       getOwnPropertyDescriptor() {
+        trapCalls += 1;
         throw hostileError;
       },
     }
   );
+  // Sanity: the proxy really raises hostileError when its traps run.
+  assert.throws(
+    () => Reflect.getPrototypeOf(throwingProto),
+    (error) => error === hostileError
+  );
+  trapCalls = 0;
 
   try {
     Object.defineProperty(Error, Symbol.hasInstance, {
@@ -813,12 +839,13 @@ test('verifyReflexImageV1 ignores Error[Symbol.hasInstance] pollution and never 
     );
     const detachedAb = new ArrayBuffer(4);
     const detachedView = new Uint8Array(detachedAb);
-    detachedAb.transfer();
+    structuredClone(detachedAb, { transfer: [detachedAb] });
     assert.throws(
       () => verifyReflexImageV1(detachedView),
       /Reflex image input must be a Uint8Array or ArrayBuffer/
     );
     assert.equal(hasInstanceCalls, 0);
+    assert.equal(trapCalls, 0);
     assert.equal(messageGetterCalls, 0);
   } finally {
     if (origHasInstance) {
