@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -40,14 +42,23 @@ test('KnoLoRetriever loads V4 packs from local paths and URLs', async (t) => {
   );
   await writeFile(filePath, bytes);
 
+  const server = createServer((req, res) => {
+    if (req.url !== '/policy.knolo') {
+      res.writeHead(404).end();
+      return;
+    }
+    res.end(Buffer.from(bytes));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}/policy.knolo`;
+
   const sources = [
     ['absolute path', filePath],
     ['relative path', path.relative(process.cwd(), filePath)],
     ['file URL', pathToFileURL(filePath).href],
-    [
-      'data URL',
-      `data:application/octet-stream;base64,${Buffer.from(bytes).toString('base64')}`,
-    ],
+    ['HTTP URL', url],
   ];
   for (const [name, packPath] of sources) {
     await t.test(name, async () => {
@@ -62,6 +73,14 @@ test('KnoLoRetriever loads V4 packs from local paths and URLs', async (t) => {
       assert.equal(typeof docs[0].metadata.id, 'number');
     });
   }
+  await t.test('rejects a data URL even for a valid pack', async () => {
+    const packPath = `data:application/octet-stream;base64,${Buffer.from(bytes).toString('base64')}`;
+    const retriever = new KnoLoRetriever({ packPath, topK: 1 });
+    await assert.rejects(
+      retriever.getRelevantDocuments('refund'),
+      /Unsupported mountPack URL protocol: data:/
+    );
+  });
 });
 
 for (const option of ['packPath', 'imagePath']) {
