@@ -32,6 +32,12 @@ _MAX_SEGMENTS = 1024
 _SHA256_PREFIX = "sha256-"
 _MAX_CBOR_DEPTH = 32
 
+# Marks a metadata key that is not present at all. Unlike ``None`` (a stored
+# null, which is a scalar), the sentinel is not a scalar, so queries treat an
+# absent key the way ``@knolo/core`` treats ``undefined``: it never matches and
+# sorts after every scalar.
+_ABSENT = object()
+
 
 def mount_knowledge_image_v5(
     source: str | os.PathLike[str] | bytes | bytearray | memoryview,
@@ -371,7 +377,7 @@ def _query_field(obj: KnowledgeObjectV5, field: str) -> Any:
         return obj.id
     if field == "kind":
         return obj.kind
-    return obj.meta.get(field[5:])
+    return obj.meta.get(field[5:], _ABSENT)
 
 
 def _compare_scalars(left: Any, right: Any) -> int:
