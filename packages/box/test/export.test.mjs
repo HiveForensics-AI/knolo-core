@@ -178,6 +178,10 @@ test('Markdown unclosed fences still respect the 80-line window', () => {
   ]);
 });
 
+test('Markdown citations omit trailing blank physical lines', async () => {
+  await assertMarkdownCitations(['# Alpha', 'needle', ''], [[1, 2]]);
+});
+
 test('export copies the pinned skills bytes and leaves memory behind', async () => {
   const { home, output, configPath } = await builtBox({
     memory: 'A private memory note.\n',

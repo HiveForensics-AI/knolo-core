@@ -1097,6 +1097,60 @@ test('strict verification survives a locale change but still detects source edit
   assert.equal(scope.stale, true);
 });
 
+test('a trailing blank line marks an older citation pin stale once', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = defaultBoxConfig({}, home);
+  const docs = path.join(config.grokHome, 'docs');
+  await mkdir(docs, { recursive: true });
+  config.scopes.files.roots = [docs];
+  const file = path.join(docs, 'tram.md');
+  const text = '# Alpha\nneedle\n\n';
+  await writeFile(file, text);
+  const first = await buildBox(config);
+  const legacy = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    policy: box.boxPolicy(),
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from(
+          'source: docs/tram.md\nlocator: lines 1-4\n\n# Alpha\nneedle'
+        ),
+        meta: { scope: 'files', path: 'docs/tram.md', locator: 'lines 1-4' },
+      },
+    ],
+  });
+  const pins = JSON.parse(
+    await readFile(path.join(config.output, 'pins.json'), 'utf8')
+  );
+  pins.scopes.files.sha256 = createHash('sha256')
+    .update(legacy.bytes)
+    .digest('hex');
+  pins.scopes.files.stateRoot = legacy.stateRoot;
+  pins.scopes.files.sourceDigest = createHash('sha256')
+    .update(`docs/tram.md\0${text}\0`)
+    .digest('hex');
+  await writeFile(path.join(config.output, 'files.v5'), legacy.bytes);
+  await writeFile(
+    path.join(config.output, 'pins.json'),
+    `${JSON.stringify(pins)}\n`
+  );
+  const initial = await box.verifyBox(config, { strict: true });
+  assert.equal(initial.ok, false);
+  assert.equal(initial.scopes[0].pinMatches, true);
+  assert.equal(initial.scopes[0].stale, true);
+  const rebuilt = await buildBox(config, new Date('2026-12-02T00:00:00Z'));
+  assert.notEqual(rebuilt.scopes.files.stateRoot, legacy.stateRoot);
+  assert.equal((await box.verifyBox(config, { strict: true })).ok, true);
+  const fresh = await buildBox({ ...config, output: path.join(home, 'fresh') });
+  assert.equal(rebuilt.scopes.files.sha256, fresh.scopes.files.sha256);
+  const image = mountKnowledgeImageV5(
+    await readFile(path.join(config.output, 'files.v5'))
+  );
+  assert.equal(image.objects[0].meta.locator, 'lines 1-2');
+});
+
 test('session and turn caps stay inside the exported limits', () => {
   assert.equal(SESSION_COUNT_CAP, 2000);
   assert.equal(turnTooLarge('a'.repeat(8192)), false);
