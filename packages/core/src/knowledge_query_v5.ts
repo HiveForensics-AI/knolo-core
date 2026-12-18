@@ -689,11 +689,12 @@ type SnapshotStateV1 = {
   // of the messages that main reports, so the first failure in walk order
   // keeps its message without per-key WeakMap overhead.
   mainMessage: string | undefined;
-  // Root bundle version/type descriptors captured on their first read so
-  // bundleEnvelopeMessageV1 never re-reads them on error.
-  bundleVersionKnown: boolean;
+  // Root bundle version/type descriptors captured on their first read
+  // ('unread' | 'read' | 'failed') so bundleEnvelopeMessageV1 never re-reads
+  // them on error, even when the first descriptor read itself threw.
+  bundleVersionState: 'unread' | 'read' | 'failed';
   bundleVersionDescriptor: PropertyDescriptor | undefined;
-  bundleTypeKnown: boolean;
+  bundleTypeState: 'unread' | 'read' | 'failed';
   bundleTypeDescriptor: PropertyDescriptor | undefined;
 };
 const IN_PROGRESS_V1: object = objectCreate(null) as object;
@@ -708,9 +709,9 @@ function snapshotRootV1(
   state.copies = new WeakMapV1<object, unknown>();
   state.heights = new WeakMapV1<object, number>();
   state.mainMessage = undefined;
-  state.bundleVersionKnown = false;
+  state.bundleVersionState = 'unread';
   state.bundleVersionDescriptor = undefined;
-  state.bundleTypeKnown = false;
+  state.bundleTypeState = 'unread';
   state.bundleTypeDescriptor = undefined;
   try {
     if (value === null || typeof value !== 'object' || arrayIsArray(value))
@@ -748,11 +749,14 @@ function bundleEnvelopeMessageV1(
   if (bundle === null || typeof bundle !== 'object') return undefined;
   try {
     let version: PropertyDescriptor | undefined;
-    if (state.bundleVersionKnown) {
+    if (state.bundleVersionState === 'failed') {
+      return undefined;
+    } else if (state.bundleVersionState === 'read') {
       version = state.bundleVersionDescriptor;
     } else {
+      state.bundleVersionState = 'failed';
       version = reflectGetOwnPropertyDescriptor(bundle, 'version');
-      state.bundleVersionKnown = true;
+      state.bundleVersionState = 'read';
       state.bundleVersionDescriptor = version;
     }
     if (
@@ -761,11 +765,14 @@ function bundleEnvelopeMessageV1(
     )
       return 'Unsupported receipt bundle.';
     let type: PropertyDescriptor | undefined;
-    if (state.bundleTypeKnown) {
+    if (state.bundleTypeState === 'failed') {
+      return undefined;
+    } else if (state.bundleTypeState === 'read') {
       type = state.bundleTypeDescriptor;
     } else {
+      state.bundleTypeState = 'failed';
       type = reflectGetOwnPropertyDescriptor(bundle, 'type');
-      state.bundleTypeKnown = true;
+      state.bundleTypeState = 'read';
       state.bundleTypeDescriptor = type;
     }
     if (
@@ -837,9 +844,12 @@ function snapshotValueV1(
       const field = ctx.role === 'bundle' ? 'version' : 'caller';
       let own = false;
       try {
+        if (ctx.role === 'bundle') {
+          state.bundleVersionState = 'failed';
+        }
         const descriptor = reflectGetOwnPropertyDescriptor(value, field);
         if (ctx.role === 'bundle') {
-          state.bundleVersionKnown = true;
+          state.bundleVersionState = 'read';
           state.bundleVersionDescriptor = descriptor;
         }
         own = isDataDescriptorV1(descriptor) && descriptor.value !== undefined;
@@ -908,13 +918,20 @@ function snapshotRecordV1(
     let child: unknown;
     let source: unknown;
     try {
+      if (ctx.role === 'bundle') {
+        if (key === 'version') {
+          state.bundleVersionState = 'failed';
+        } else if (key === 'type') {
+          state.bundleTypeState = 'failed';
+        }
+      }
       const descriptor = reflectGetOwnPropertyDescriptor(value, key);
       if (ctx.role === 'bundle') {
         if (key === 'version') {
-          state.bundleVersionKnown = true;
+          state.bundleVersionState = 'read';
           state.bundleVersionDescriptor = descriptor;
         } else if (key === 'type') {
-          state.bundleTypeKnown = true;
+          state.bundleTypeState = 'read';
           state.bundleTypeDescriptor = descriptor;
         }
       }
@@ -975,8 +992,14 @@ function snapshotArrayV1(
     // A Proxy that leaves "length" out of its own keys breaks the Proxy
     // invariant, so Reflect.ownKeys throws. main never lists the keys of a
     // history entries array or of receipt.returned: it reads indices, sees
-    // holes and reports them later. Such an array is taken as all holes.
-    if (ctx.role !== 'entries' && ctx.role !== 'bundleReturned') throw error;
+    // holes and reports them later. Such a non-empty array is taken as all
+    // holes (so downstream verification always rejects it), while an empty
+    // array (length === 0) has no holes to report later and is rejected here.
+    if (
+      (ctx.role !== 'entries' && ctx.role !== 'bundleReturned') ||
+      length === 0
+    )
+      throw error;
     keys = [];
     keysThrew = true;
   }

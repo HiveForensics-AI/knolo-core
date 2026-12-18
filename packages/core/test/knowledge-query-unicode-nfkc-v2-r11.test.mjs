@@ -623,7 +623,10 @@ test('entries and receipt.returned reject extra string, symbol, accessor and non
       };
       assert.throws(
         () => verifyKnoloReceiptBundleV1(bundle, { packBytes: image.bytes }),
-        { message: 'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.' },
+        {
+          message:
+            'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
+        },
         `returned empty=${empty} ${variant.name}`
       );
     }
@@ -665,4 +668,137 @@ test('root receipt bundle version and type descriptors are read at most once eve
   );
   assert.equal(versionDescriptorReads, 1);
   assert.equal(typeDescriptorReads, 1);
+});
+
+test('root receipt bundle version and type descriptor reads are not retried when the first read throws', () => {
+  for (const failingKey of ['version', 'type']) {
+    let versionReads = 0;
+    let typeReads = 0;
+    const target = {
+      version: 'knolo-receipt-bundle-v1',
+      type: 'openclaw-knolo-query-v1',
+      redacted: { caller: 'agent-a' },
+    };
+    const proxy = new Proxy(target, {
+      getOwnPropertyDescriptor(obj, key) {
+        if (key === 'version') {
+          versionReads += 1;
+          if (failingKey === 'version') throw new Error('boom version');
+        }
+        if (key === 'type') {
+          typeReads += 1;
+          if (failingKey === 'type') throw new Error('boom type');
+        }
+        return Reflect.getOwnPropertyDescriptor(obj, key);
+      },
+    });
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(proxy, { packBytes: image.bytes }),
+      {
+        message:
+          'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
+      },
+      failingKey
+    );
+    assert.equal(versionReads, 1, `versionReads for ${failingKey}`);
+    assert.equal(
+      typeReads,
+      failingKey === 'version' ? 0 : 1,
+      `typeReads for ${failingKey}`
+    );
+  }
+});
+
+test('empty and non-empty entries and returned arrays whose Reflect.ownKeys throws are rejected', () => {
+  const brokenEmpty = () =>
+    new Proxy([], {
+      ownKeys() {
+        return [];
+      },
+    });
+  const brokenNonEmpty = () =>
+    new Proxy([{}], {
+      ownKeys() {
+        return [];
+      },
+    });
+
+  // Empty history.entries with failing ownKeys must be rejected immediately.
+  assert.throws(
+    () =>
+      verifyKnowledgeQueryHistoryV5(
+        {
+          version: 1,
+          stateRoot: image.stateRoot,
+          entries: brokenEmpty(),
+        },
+        image.bytes
+      ),
+    {
+      message: 'Malformed V5 query history.',
+    }
+  );
+
+  // Non-empty history.entries with failing ownKeys is still rejected.
+  assert.throws(
+    () =>
+      verifyKnowledgeQueryHistoryV5(
+        {
+          version: 1,
+          stateRoot: image.stateRoot,
+          entries: brokenNonEmpty(),
+        },
+        image.bytes
+      ),
+    Error
+  );
+
+  // Empty receipt.returned with failing ownKeys must be rejected immediately.
+  assert.throws(
+    () =>
+      verifyKnoloReceiptBundleV1(
+        {
+          version: 'knolo-receipt-bundle-v1',
+          type: 'openclaw-knolo-query-v1',
+          pack: {
+            byteSha256: '0'.repeat(64),
+            stateRoot: image.stateRoot,
+          },
+          receipt: {
+            version: 1,
+            type: 'openclaw-knolo-query-v1',
+            receiptId: 'qr_test',
+            returned: brokenEmpty(),
+          },
+        },
+        { packBytes: image.bytes }
+      ),
+    {
+      message:
+        'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
+    }
+  );
+
+  // Non-empty receipt.returned with failing ownKeys is still rejected.
+  assert.throws(
+    () =>
+      verifyKnoloReceiptBundleV1(
+        {
+          version: 'knolo-receipt-bundle-v1',
+          type: 'openclaw-knolo-query-v1',
+          pack: {
+            byteSha256: '0'.repeat(64),
+            stateRoot: image.stateRoot,
+          },
+          receipt: {
+            version: 1,
+            type: 'openclaw-knolo-query-v1',
+            receiptId: 'qr_test',
+            returned: brokenNonEmpty(),
+          },
+        },
+        { packBytes: image.bytes }
+      ),
+    Error
+  );
 });
