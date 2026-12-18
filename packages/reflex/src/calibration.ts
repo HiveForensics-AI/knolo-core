@@ -69,7 +69,7 @@ export function calibrateReflexCapabilityV1(
   config: ReflexCalibrationConfigV1
 ): ReflexCalibrationResultV1 {
   validateConfig(config);
-  if (!Array.isArray(observations) || observations.length === 0)
+  if (!isDenseArray(observations) || observations.length === 0)
     throw new Error('Reflex calibration observations are required.');
   const candidateSet = new Set(config.candidateAtomIds);
   const ids = new Set<string>();
@@ -168,19 +168,32 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isDenseArray(value: unknown): value is unknown[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!hasOwn(value, i)) return false;
+  }
+  return true;
+}
+
 function validateConfig(config: ReflexCalibrationConfigV1): void {
   if (!isPlainRecord(config))
     throw new Error('Calibration config must be an object.');
   for (const field of ['modelId', 'modelRevision', 'family'] as const) {
     if (
-      !Object.prototype.hasOwnProperty.call(config, field) ||
+      !hasOwn(config, field) ||
       typeof config[field] !== 'string' ||
       !config[field].trim()
     )
       throw new Error(`Calibration ${field} is required.`);
   }
   if (
-    !Array.isArray(config.candidateAtomIds) ||
+    !hasOwn(config, 'candidateAtomIds') ||
+    !isDenseArray(config.candidateAtomIds) ||
     !config.candidateAtomIds.length ||
     config.candidateAtomIds.some(
       (atomId) => typeof atomId !== 'string' || !atomId.trim()
@@ -190,6 +203,7 @@ function validateConfig(config: ReflexCalibrationConfigV1): void {
   if (new Set(config.candidateAtomIds).size !== config.candidateAtomIds.length)
     throw new Error('Calibration candidateAtomIds must be unique.');
   if (
+    !hasOwn(config, 'datasetSplitDigest') ||
     typeof config.datasetSplitDigest !== 'string' ||
     !DIGEST_PATTERN.test(config.datasetSplitDigest)
   )
@@ -198,17 +212,20 @@ function validateConfig(config: ReflexCalibrationConfigV1): void {
     throw new Error('Calibration candidateAtomIds are capped at 20.');
   if (
     config.interactionAtomPairs !== undefined &&
-    (!Array.isArray(config.interactionAtomPairs) ||
+    (!isDenseArray(config.interactionAtomPairs) ||
       config.interactionAtomPairs.some(
         (pair) =>
-          !Array.isArray(pair) ||
+          !isDenseArray(pair) ||
           pair.length !== 2 ||
           typeof pair[0] !== 'string' ||
           typeof pair[1] !== 'string'
       ))
   )
     throw new Error('Calibration interactionAtomPairs must be atom ID pairs.');
-  if (config.l2 !== undefined && (!Number.isFinite(config.l2) || config.l2 < 0))
+  if (
+    config.l2 !== undefined &&
+    (!Number.isFinite(config.l2) || config.l2 < 0 || Object.is(config.l2, -0))
+  )
     throw new Error('Calibration l2 must be non-negative and finite.');
   for (const [name, value] of [
     ['maxIterations', config.maxIterations],
@@ -246,17 +263,24 @@ function validateObservation(observation: ReflexAblationObservationV1): void {
     )
       throw new Error(`Ablation observation ${field} is required.`);
   }
-  if (!MODEL_SPLITS.has(observation.datasetSplit))
+  if (
+    !hasOwn(observation, 'datasetSplit') ||
+    !MODEL_SPLITS.has(observation.datasetSplit)
+  )
     throw new Error(`Invalid ablation observation split: ${observation.id}`);
   if (
-    !Array.isArray(observation.atomIds) ||
+    !hasOwn(observation, 'atomIds') ||
+    !isDenseArray(observation.atomIds) ||
     new Set(observation.atomIds).size !== observation.atomIds.length ||
     observation.atomIds.some(
       (atomId) => typeof atomId !== 'string' || !atomId.trim()
     )
   )
     throw new Error(`Invalid ablation atom IDs: ${observation.id}`);
-  if (typeof observation.success !== 'boolean')
+  if (
+    !hasOwn(observation, 'success') ||
+    typeof observation.success !== 'boolean'
+  )
     throw new Error(
       `Ablation observation success is required: ${observation.id}`
     );
@@ -274,7 +298,10 @@ function validateObservation(observation: ReflexAblationObservationV1): void {
     'energyJoules',
   ] as const) {
     const value = observation[field];
-    if (value !== undefined && (!Number.isFinite(value) || value < 0))
+    if (
+      value !== undefined &&
+      (!Number.isFinite(value) || value < 0 || Object.is(value, -0))
+    )
       throw new Error(`Invalid ablation metric ${field}: ${observation.id}`);
   }
 }
