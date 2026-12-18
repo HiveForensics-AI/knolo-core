@@ -219,7 +219,7 @@ test('cortex rejects cross-subcommand flags, duplicate flags, stray positionals,
   }
 });
 
-test('cortex refuses dangling symlink --out targets without creating target file', async () => {
+test('cortex refuses dangling and existing symlink --out targets without creating or modifying targets', async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-symlink-'));
   try {
     const bytes = await buildPack([{ id: 'alpha', text: 'Alpha inspection of the valve passed on Monday.' }]);
@@ -228,12 +228,30 @@ test('cortex refuses dangling symlink --out targets without creating target file
 
     const victim = path.join(dir, 'outside-target.json');
     const outLink = path.join(dir, 'candidates-link.json');
-    symlinkSync(victim, outLink);
+    try {
+      symlinkSync(victim, outLink, 'file');
+    } catch (error) {
+      if (error?.code === 'EPERM') {
+        t.skip('this account cannot create file symlinks');
+        return;
+      }
+      throw error;
+    }
 
     const res = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', outLink], dir);
     assert.equal(res.status, 1, 'dangling symlink --out must fail closed');
     assert.match(res.stderr, /Refusing to overwrite/);
     assert.equal(existsSync(victim), false, 'dangling symlink target must not be created');
+
+    const existingTarget = path.join(dir, 'existing-target.json');
+    writeFileSync(existingTarget, '{"keep":true}\n');
+    const liveLink = path.join(dir, 'live-link.json');
+    symlinkSync(existingTarget, liveLink, 'file');
+
+    const liveRes = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', liveLink], dir);
+    assert.equal(liveRes.status, 1, 'existing symlink --out must fail closed');
+    assert.match(liveRes.stderr, /Refusing to overwrite/);
+    assert.equal(readFileSync(existingTarget, 'utf8'), '{"keep":true}\n', 'existing symlink target must not be modified');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
