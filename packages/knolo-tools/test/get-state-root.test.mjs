@@ -162,3 +162,27 @@ test('get keeps blanket read deny before stateRoot validation', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('get uses the same requested end for the excerpt and continuation', async (t) => {
+  const { root, image, service } = await createServiceFixture(policy, 5);
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const end of [5, 6]) {
+    let reads = 0;
+    const page = await service.get(
+      {
+        imageId: 'support',
+        objectId: image.objects[0].id,
+        stateRoot: image.stateRoot,
+        start: 0,
+        get end() {
+          reads++;
+          return reads === 1 ? end : 11 - end;
+        },
+      },
+      { agentId: 'mcp' }
+    );
+    assert.equal(page.end, 5);
+    assert.equal(page.nextStart, end === 5 ? null : 5);
+    assert.equal(reads, 1);
+  }
+});

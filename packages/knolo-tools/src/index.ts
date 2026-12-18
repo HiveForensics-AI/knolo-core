@@ -598,10 +598,12 @@ export class KnoloOpenClawService {
         'Verified image object lookup failed.'
       );
     }
+    const start = request.start;
+    const end = request.end;
     const excerpt = readExcerpt(
       object.bytes,
-      request.start,
-      request.end,
+      start,
+      end,
       this.#config.maxExcerptBytes
     );
     return {
@@ -612,7 +614,7 @@ export class KnoloOpenClawService {
       start: excerpt.start,
       end: excerpt.end,
       nextStart:
-        excerpt.end < (request.end ?? object.bytes.length) ? excerpt.end : null,
+        excerpt.end < (end ?? object.bytes.length) ? excerpt.end : null,
       stateRoot: mount.image.stateRoot,
     };
   }
