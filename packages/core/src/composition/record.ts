@@ -823,16 +823,13 @@ function walk(
   const next = stack.concat(record.compositionRoot);
   const statuses: CompositionMemberStatus[] = [];
   for (const member of record.members) {
-    const supplied = options.members?.[member.alias];
+    const supplied = options.members?.[member.alias] ??
+      (member.kind === 'composition' ? options.nested?.[member.compositionRoot] : undefined);
     if (supplied) {
       checkMemberMaterial(member, supplied, record, options, next, seen);
       statuses.push({ alias: member.alias, status: 'material' });
     } else if (requireMaterial || member.kind === 'excerpt' && member.inclusion === 'included') {
       throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing material for ${member.alias}.`, member.alias);
-    } else if (member.kind === 'composition' && options.nested?.[member.compositionRoot]) {
-      const child = options.nested[member.compositionRoot];
-      checkNested(member, child.record, { ...options, members: child.members, hostBytes: child.hostBytes }, next, seen);
-      statuses.push({ alias: member.alias, status: 'material' });
     } else {
       statuses.push({ alias: member.alias, status: 'digest-bound' });
     }

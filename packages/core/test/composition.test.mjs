@@ -153,6 +153,37 @@ test('attestation rejects a stale composition root, an inactive key, and a neste
   assert.equal(nested.ok, true);
 });
 
+test('strict verification accepts nested material by composition root or alias', () => {
+  const image = (text) => createKnowledgeImageV5({
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode(text), meta: {} }],
+  }).bytes;
+  const hostBytes = image('child host');
+  const bytes = image('child note');
+  const child = createCompositionRecord({
+    host: { kind: 'v5-image', bytes: hostBytes },
+    members: [{ alias: 'note', kind: 'v5-image', bytes }],
+  });
+  const material = { record: child.record, hostBytes, members: { note: { bytes } } };
+  const nested = { [child.compositionRoot]: material };
+  for (const availability of ['digest', 'material']) {
+    const { record } = createCompositionRecord({
+      availability,
+      members: [{ alias: 'inner', kind: 'composition', record: child.record }],
+    });
+    const requireMaterial = availability === 'digest';
+    const byAlias = verifyCompositionRecord(record, { requireMaterial, members: { inner: material } });
+    assert.equal(byAlias.ok, true);
+    assert.deepEqual(verifyCompositionRecord(record, { requireMaterial, nested }), byAlias);
+    for (const [path, missing] of [['host', { hostBytes: undefined }], ['note', { members: {} }]]) {
+      const result = verifyCompositionRecord(record, {
+        requireMaterial,
+        nested: { [child.compositionRoot]: { ...material, ...missing } },
+      });
+      assert.deepEqual(result, { ok: false, code: 'COMPOSITION_MEMBER_MISSING', path });
+    }
+  }
+});
+
 test('composition conformance stays locked', () => {
   const result = spawnSync(process.execPath, [path.join(repo, 'conformance/composition/v1/run.mjs')], {
     cwd: repo,
