@@ -24,6 +24,7 @@ EXPECTED_COMMIT_DIGEST = "sha256-7a6ed0a7e488ee085053d6d8d885141e0a8b6abd5c40bd5
 VQF_FIXTURE_PATH = Path(__file__).resolve().parents[3] / "conformance" / "vqf1" / "optional-query-index.fixture.base64"
 REQUIRED_VQF_FIXTURE_PATH = Path(__file__).resolve().parents[3] / "conformance" / "vqf1" / "required-object-vqf.fixture.base64"
 VQF_MANIFEST_PATH = Path(__file__).resolve().parents[3] / "conformance" / "vqf1" / "manifest.json"
+EQL_ORDER_NULL_FIXTURE_PATH = Path(__file__).resolve().parents[3] / "conformance" / "v5" / "eql-order-null.fixture.json"
 
 
 @pytest.fixture(scope="module")
@@ -120,6 +121,36 @@ def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_byte
     assert run("FROM note ORDER BY meta.rank ASC") == ["one", "two", "list", "map"]
     assert run("FROM note ORDER BY meta.rank DESC") == ["two", "one", "list", "map"]
     assert run("FROM note ORDER BY meta.rank DESC LIMIT 1") == ["two"]
+
+
+def test_v5_eql_orders_stored_null_after_integer_metadata_like_core():
+    # A stored null is a present scalar, not a missing value. @knolo/core reads
+    # canonical-CBOR integers as bigint and compares mixed scalar types by
+    # `typeof value + ":" + value`, so `bigint:` sorts before `null:` and a
+    # null follows the integers. The shared conformance vector freezes that
+    # order together with its plan and result roots, so both runtimes keep
+    # deriving the same query receipt from the same image.
+    vector = json.loads(EQL_ORDER_NULL_FIXTURE_PATH.read_text(encoding="utf-8"))
+    data = base64.b64decode(
+        (EQL_ORDER_NULL_FIXTURE_PATH.parent / vector["image"]).read_text(encoding="utf-8").strip()
+    )
+    image = mount_knowledge_image_v5(data)
+    assert image.state_root == vector["stateRoot"]
+    names = {obj.id: obj.meta.get("name") for obj in image.objects}
+    expected_names = {
+        "FROM row ORDER BY meta.n": ["r", "t", "q", "p", "s"],
+        "FROM row ORDER BY meta.n DESC": ["p", "s", "q", "t", "r"],
+        "FROM row WHERE meta.n = 2": ["q"],
+        "FROM row WHERE meta.n = null": ["p", "s"],
+    }
+
+    for case in vector["cases"]:
+        result = query_knowledge_image_v5(image, case["expression"])
+        assert result.plan_root == case["planRoot"], case["expression"]
+        assert result.result_root == case["resultRoot"], case["expression"]
+        object_ids = [hit.object_id for hit in result.hits]
+        assert object_ids == case["objectIds"], case["expression"]
+        assert [names[object_id] for object_id in object_ids] == expected_names[case["expression"]]
 
 
 @pytest.mark.parametrize("mutator", [lambda data: data[:-1], lambda data: data[:32] + bytes([data[32] ^ 1]) + data[33:]])

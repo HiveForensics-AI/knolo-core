@@ -386,7 +386,7 @@ def _compare_scalars(left: Any, right: Any) -> int:
         return _compare_utf8(_normalize_query_text(left), _normalize_query_text(right))
     if isinstance(left, bool) and isinstance(right, bool):
         return 1 if left else -1
-    return _compare_utf8(_scalar_key(left), _scalar_key(right))
+    return _compare_utf8(_compare_key(left), _compare_key(right))
 
 
 def _is_scalar(value: Any) -> bool:
@@ -400,12 +400,34 @@ def _same_scalar(left: Any, right: Any) -> bool:
 
 
 def _scalar_key(value: Any) -> str:
+    """Plan key for sorting WHERE filters (values are literals)."""
     if value is None:
         return "null:"
     if isinstance(value, bool):
         return f"boolean:{str(value).lower()}"
     if isinstance(value, int):
         return f"number:{value}"
+    return f"string:{value}"
+
+
+def _compare_key(value: Any) -> str:
+    """Mixed-type ORDER BY key, mirroring the TypeScript runtime.
+
+    ``@knolo/core`` reads canonical-CBOR integers as ``bigint`` and compares
+    two scalars of different types by ``typeof value + ":" + value``, so
+    integer metadata sorts in the ``bigint:`` bucket and a stored ``null``
+    sorts after it. The Python runtime reads the same integers as ``int``, so
+    they use the same bucket here. Keeping ``number:`` (the plan-literal
+    bucket) would sort ``null`` before integers instead of after them and give
+    the same image and query a different hit order, and a different
+    ``resultRoot``, in each runtime.
+    """
+    if value is None:
+        return "null:"
+    if isinstance(value, bool):
+        return f"boolean:{str(value).lower()}"
+    if isinstance(value, int):
+        return f"bigint:{value}"
     return f"string:{value}"
 
 
