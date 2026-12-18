@@ -22,8 +22,10 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
-term. Unquoted stopwords and terms shorter than 3 characters are dropped. A
-query that drops every term matches nothing. Each kept term must appear as a
+term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
+searches for `ledger`, while `node.js` and `c++` stay whole. Unquoted
+stopwords and terms shorter than 3 characters are dropped. A query that drops
+every term matches nothing. Each kept term must appear as a
 whole word. The stored plan uses `rank: relevance`. If every term misses and
 at least one term hits, the stored mode is `partial`, so verify replays that
 mode instead of choosing again. `match` on the result and the receipt is
@@ -45,4 +47,4 @@ its config has an empty `kite` object. The caller argument is the same
 host-supplied identity. A verdict describes the contract, not real-world
 truth. `BOUND_EXCEEDED` returns no certificate.
 A clean install resolves that range to the published 0.1.0 package, because
-`0.2.3` does not satisfy it. This tree stamps `@knolo/tools@0.2.3`. `@knolo/tools@0.2.2` stays published. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools.
+`0.2.4` does not satisfy it. This tree stamps `@knolo/tools@0.2.4`. `@knolo/tools@0.2.3` stays published. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools.

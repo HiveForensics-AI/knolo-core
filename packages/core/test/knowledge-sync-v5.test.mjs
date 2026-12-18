@@ -143,3 +143,104 @@ test('V5 divergent merge planning is deterministic and identifies target conflic
   assert.equal(store.merge(remote, base, { plan, resolution, authorize: () => true }, keyringRoot, keyringRoot, keyringRoot).commit.parents.length, 2);
   assert.throws(() => applyKnowledgeSyncMergeV5(local, remote, base, { plan, resolution: { decisions: [] }, authorize: () => true }, keyringRoot, keyringRoot, keyringRoot), /unresolved/i);
 });
+
+test('V5 merge commits advance sequence past both parents and deduplicate shared objects', () => {
+  const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
+  const shared = { kind: 'chunk', bytes: new TextEncoder().encode('shared addition'), meta: { tag: 'same' } };
+  const local = createKnowledgeImageV5({
+    baseImage: base,
+    sequence: 5,
+    actor: 'local',
+    objects: [shared, { kind: 'chunk', bytes: new TextEncoder().encode('local only'), meta: { branch: 'local' } }],
+  });
+  const remote = createKnowledgeImageV5({
+    baseImage: base,
+    sequence: 3,
+    actor: 'remote',
+    objects: [shared, { kind: 'chunk', bytes: new TextEncoder().encode('remote only'), meta: { branch: 'remote' } }],
+  });
+  const plan = planKnowledgeSyncMergeV5(local, remote, base);
+  const resolution = {
+    decisions: plan.conflicts.map((conflict) => ({ kind: conflict.kind, key: conflict.key, choice: 'local' })),
+  };
+  const merged = applyKnowledgeSyncMergeV5(local, remote, base, {
+    plan,
+    resolution,
+    actor: 'merge-authority',
+    authorize: () => true,
+  });
+  assert.equal(merged.image.commit.sequence, 6);
+  assert.equal(merged.image.objects.length, 4);
+
+  // Both parent branches must see the merge commit as remote-ahead and fast-forward cleanly.
+  assert.equal(compareKnowledgeSyncImagesV5(local, merged.image).relation, 'remote-ahead');
+  assert.equal(compareKnowledgeSyncImagesV5(remote, merged.image).relation, 'remote-ahead');
+  assert.equal(fastForwardKnowledgeImageV5(local, merged.image).image.stateRoot, merged.image.stateRoot);
+  assert.equal(fastForwardKnowledgeImageV5(remote, merged.image).image.stateRoot, merged.image.stateRoot);
+});
+
+test('V5 merge planning and resolution use own view keys for Object.prototype names and __proto__', () => {
+  const digestA = 'sha256-' + '1'.repeat(64);
+  const digestB = 'sha256-' + '2'.repeat(64);
+  const digestC = 'sha256-' + '3'.repeat(64);
+  const digestD = 'sha256-' + '4'.repeat(64);
+
+  // 1. Conflicting prototype-named view added on both branches with no ancestor entry,
+  //    plus an own __proto__ view added on local and a constructor view removed on local.
+  const baseViews = { lexical: digestA, constructor: digestC };
+  const localViews = { lexical: digestA, toString: digestA };
+  Object.defineProperty(localViews, '__proto__', {
+    configurable: true,
+    enumerable: true,
+    value: digestD,
+    writable: true,
+  });
+  const remoteViews = { lexical: digestA, constructor: digestC, toString: digestB };
+
+  const base = createKnowledgeImageV5({
+    objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('proto-base'), meta: {} }],
+    views: baseViews,
+  });
+  const local = createKnowledgeImageV5({
+    baseImage: base,
+    actor: 'local',
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('proto-local'), meta: {} }],
+    views: localViews,
+  });
+  const remote = createKnowledgeImageV5({
+    baseImage: base,
+    actor: 'remote',
+    objects: [{ kind: 'chunk', bytes: new TextEncoder().encode('proto-remote'), meta: {} }],
+    views: remoteViews,
+  });
+
+  const plan = planKnowledgeSyncMergeV5(local, remote, base);
+  verifyKnowledgeMergePlanV5(plan);
+  assert.deepEqual(plan.conflicts, [
+    {
+      kind: 'view',
+      key: 'toString',
+      ancestor: null,
+      local: [digestA],
+      remote: [digestB],
+    },
+  ]);
+
+  const applied = applyKnowledgeSyncMergeV5(local, remote, base, {
+    plan,
+    resolution: {
+      decisions: [{ kind: 'view', key: 'toString', choice: 'remote' }],
+    },
+    actor: 'merge-authority',
+    authorize: () => true,
+  });
+  assert.equal(Object.hasOwn(applied.image.commit.views, 'toString'), true);
+  assert.equal(applied.image.commit.views.toString, digestB);
+  assert.equal(Object.hasOwn(applied.image.commit.views, 'constructor'), true);
+  assert.equal(applied.image.commit.views.constructor, digestC);
+  assert.equal(Object.hasOwn(applied.image.commit.views, '__proto__'), true);
+  assert.equal(
+    Object.getOwnPropertyDescriptor(applied.image.commit.views, '__proto__')?.value,
+    digestD
+  );
+});

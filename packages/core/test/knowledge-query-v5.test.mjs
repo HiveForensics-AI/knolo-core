@@ -129,6 +129,30 @@ test('V5 EQL filters scalar metadata and normalize AND order', () => {
   assert.equal(first.hits[0].kind, 'chunk');
 });
 
+test('an executable plan object is validated before it runs', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('Alpha'), meta: { rank: 1 } },
+    ],
+  });
+  const base = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: null,
+    filters: [],
+    search: null,
+    limit: 10,
+  };
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: 0 }), /limit/i);
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: 1001 }), /limit/i);
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: -1 }), /limit/i);
+  assert.throws(
+    () => queryKnowledgeImageV5(image, { ...base, orderBy: { field: 'rank', direction: 'DESC' } }),
+    /ordering/i
+  );
+  assert.equal(queryKnowledgeImageV5(image, base).hits.length, 1);
+});
+
 test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   const image = createKnowledgeImageV5({
     objects: [
@@ -220,6 +244,50 @@ test('V5 EQL ordering is deterministic with an object-id tie break', () => {
   assert.notEqual(descending.resultRoot, ascending.resultRoot);
 });
 
+test('V5 EQL ORDER BY keeps objects missing the field last in both directions', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('ranked-one'),
+        meta: { rank: 1 },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('ranked-two'),
+        meta: { rank: 2 },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('unranked'),
+        meta: { owner: 'a' },
+      },
+    ],
+  });
+  const text = (result) =>
+    result.hits.map((hit) =>
+      new TextDecoder().decode(
+        image.objects.find((object) => object.id === hit.objectId).bytes
+      )
+    );
+  assert.deepEqual(
+    text(queryKnowledgeImageV5(image, 'FROM chunk ORDER BY meta.rank ASC')),
+    ['ranked-one', 'ranked-two', 'unranked']
+  );
+  const descending = queryKnowledgeImageV5(
+    image,
+    'FROM chunk ORDER BY meta.rank DESC'
+  );
+  assert.deepEqual(text(descending), ['ranked-two', 'ranked-one', 'unranked']);
+  assert.deepEqual(
+    text(
+      queryKnowledgeImageV5(image, 'FROM chunk ORDER BY meta.rank DESC LIMIT 1')
+    ),
+    ['ranked-two']
+  );
+  assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, descending));
+});
+
 test('V5 EQL equality joins return stable joined identities', () => {
   const image = createKnowledgeImageV5({
     objects: [
@@ -258,6 +326,43 @@ test('V5 EQL equality joins return stable joined identities', () => {
     image.objects.find((object) => object.kind === 'metadata').id,
   ]);
   assert.match(joined.resultRoot, /^sha256-[0-9a-f]{64}$/);
+});
+
+test('V5 EQL joins match identical string values that contain capitals', () => {
+  const encode = (text) => new TextEncoder().encode(text);
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'source', bytes: encode('readme source'), meta: { path: 'README.md' } },
+      { kind: 'chunk', bytes: encode('readme chunk'), meta: { path: 'README.md' } },
+      { kind: 'source', bytes: encode('guide source'), meta: { path: 'docs/Guide.md' } },
+      { kind: 'chunk', bytes: encode('guide chunk'), meta: { path: 'docs/Guide.md' } },
+      { kind: 'source', bytes: encode('notes source'), meta: { path: 'notes.md' } },
+      { kind: 'chunk', bytes: encode('notes chunk'), meta: { path: 'notes.md' } },
+    ],
+  });
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM chunk JOIN source ON meta.path = meta.path'
+  );
+  const sourceFor = (path) =>
+    image.objects.find(
+      (object) => object.kind === 'source' && object.meta.path === path
+    ).id;
+  const joined = Object.fromEntries(
+    result.hits.map((hit) => [
+      image.objects.find((object) => object.id === hit.objectId).meta.path,
+      hit.joinedObjectIds,
+    ])
+  );
+  assert.deepEqual(Object.keys(joined).sort(), [
+    'README.md',
+    'docs/Guide.md',
+    'notes.md',
+  ]);
+  assert.deepEqual(joined['README.md'], [sourceFor('README.md')]);
+  assert.deepEqual(joined['docs/Guide.md'], [sourceFor('docs/Guide.md')]);
+  assert.deepEqual(joined['notes.md'], [sourceFor('notes.md')]);
+  verifyKnowledgeQueryResultV5(image, result);
 });
 
 function textPlan(terms, mode = 'all', rank = 'relevance') {

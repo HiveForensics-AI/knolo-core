@@ -1,25 +1,28 @@
+import { existsSync } from 'node:fs';
 import { register } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const RETRIES = 2;
 
-let hookRegistration;
+let hookRegistered = false;
+let nextEpoch = 0;
 
 function ensureHook() {
-  hookRegistration ??= register(
-    new URL('./core-load-hook.mjs', import.meta.url).href,
-    import.meta.url
-  );
-  return hookRegistration;
+  if (!hookRegistered) {
+    register(
+      new URL('./core-load-hook.mjs', import.meta.url).href,
+      import.meta.url
+    );
+    hookRegistered = true;
+  }
 }
 
 function specifierFor(candidate) {
-  if (
-    candidate.startsWith('file:') ||
-    candidate.startsWith('node:') ||
-    candidate.startsWith('data:')
-  ) {
-    return candidate;
+  if (typeof candidate !== 'string' || !candidate.trim()) {
+    throw new TypeError('Core module candidate must be a non-empty string.');
+  }
+  if (/^(?:file|node|data):/i.test(candidate)) {
+    return candidate.replace(/^(file|node|data):/i, (_, scheme) => `${scheme.toLowerCase()}:`);
   }
   if (
     candidate.startsWith('/') ||
@@ -31,15 +34,41 @@ function specifierFor(candidate) {
   return candidate;
 }
 
-function isNotFound(error) {
-  return error?.code === 'ERR_MODULE_NOT_FOUND' || error?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED';
+function isEntryMissing(specifier, error) {
+  if (error?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') return true;
+  if (error?.code !== 'ERR_MODULE_NOT_FOUND') return false;
+  if (/^(?:node|data):/i.test(specifier)) return true;
+  let href;
+  try {
+    href = /^file:/i.test(specifier)
+      ? specifier
+      : import.meta.resolve(specifier);
+  } catch {
+    return true;
+  }
+  try {
+    const url = new URL(href);
+    if (url.protocol !== 'file:') return true;
+    return !existsSync(fileURLToPath(url));
+  } catch {
+    return true;
+  }
 }
 
-async function withEpoch(specifier, epoch) {
-  await ensureHook();
-  const href = specifier.startsWith('file:') ? specifier : import.meta.resolve(specifier);
+async function withEpoch(specifier) {
+  if (/^(?:node|data):/i.test(specifier)) {
+    return specifier;
+  }
+  const href = /^file:/i.test(specifier)
+    ? specifier
+    : import.meta.resolve(specifier);
   const url = new URL(href);
-  url.searchParams.set('knolo-epoch', String(epoch));
+  if (url.protocol !== 'file:') {
+    return href;
+  }
+  ensureHook();
+  nextEpoch += 1;
+  url.searchParams.set('knolo-epoch', String(nextEpoch));
   return url.href;
 }
 
@@ -50,19 +79,29 @@ function delay(ms) {
 }
 
 export async function loadCoreModule(candidates, ready) {
+  if (
+    !candidates ||
+    typeof candidates === 'string' ||
+    typeof candidates[Symbol.iterator] !== 'function'
+  ) {
+    throw new TypeError('Core module candidates must be an iterable.');
+  }
+  if (typeof ready !== 'function') {
+    throw new TypeError('Core module readiness predicate must be a function.');
+  }
   let lastError = null;
   for (const candidate of candidates) {
     const specifier = specifierFor(candidate);
     let missing = false;
     for (let epoch = 0; epoch <= RETRIES; epoch += 1) {
       try {
-        const href = epoch === 0 ? specifier : await withEpoch(specifier, epoch);
+        const href = epoch === 0 ? specifier : await withEpoch(specifier);
         const loaded = await import(href);
         if (ready(loaded)) return loaded;
         lastError = new Error('module did not export the expected API');
       } catch (error) {
         lastError = error;
-        if (isNotFound(error)) {
+        if (isEntryMissing(specifier, error)) {
           missing = true;
           break;
         }

@@ -928,12 +928,12 @@ async function verifyPreparedSignature(
   const key = options.resolveKey(principal, algorithm, keyId);
   if (
     !(key instanceof Uint8Array) ||
-    !(await options.verifySignature(
+    (await options.verifySignature(
       algorithm,
       key,
       prepared.payload,
       signature
-    ))
+    )) !== true
   ) {
     throw new Error(failure);
   }
@@ -944,7 +944,7 @@ function assertKeyring(
   expected: Digest | undefined,
   label: string
 ): void {
-  if (actual !== undefined && expected !== actual) {
+  if (actual !== expected) {
     throw new Error(`V5 exchange ${label} keyring root mismatch.`);
   }
 }

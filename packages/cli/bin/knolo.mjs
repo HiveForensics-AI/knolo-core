@@ -473,6 +473,7 @@ Examples:
     query: `Usage: knolo icp query <question> --canister <name-or-id> [--k <number>]
 
 Query the canister's search method directly over dfx.
+--k accepts a decimal integer from 1 to 4294967295 (default: 5).
 
 Examples:
   knolo icp query "alpha beta" --canister knolo_knowledge
@@ -695,12 +696,14 @@ function parseFlagArgs(args, { booleanFlags = [] } = {}) {
   return { positional, flags };
 }
 
-function parsePositiveInteger(value, flagName) {
-  const parsed = Number.parseInt(String(value), 10);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
-    throw createError(`${flagName} must be a positive integer.`);
+function parseIcpTopK(value) {
+  const text = value.trim();
+  const topK = Number(text);
+  // The canister's search method takes a Candid nat32.
+  if (!/^\+?\d+$/.test(text) || topK < 1 || topK > 0xffffffff) {
+    throw createError('--k must be a positive integer from 1 to 4294967295.');
   }
-  return parsed;
+  return topK;
 }
 
 function renderDidNat8Vec(bytes) {
@@ -749,7 +752,6 @@ function runDfx(args, { cwd = process.cwd() } = {}) {
 async function walkDir(dir) {
   const out = [];
   const entries = await fs.readdir(dir, { withFileTypes: true });
-  entries.sort((a, b) => a.name.localeCompare(b.name));
 
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
@@ -790,7 +792,6 @@ async function collectSourceFiles(sources) {
       );
     }
   }
-  files.sort((a, b) => a.absolutePath.localeCompare(b.absolutePath));
   return files;
 }
 
@@ -801,17 +802,7 @@ async function buildFromConfig(core, { silent = false } = {}) {
   if (files.length === 0)
     throw createError('No supported files found (.md, .txt, .json).');
 
-  const docs = files.map((f) => {
-    const rel = path
-      .relative(process.cwd(), f.absolutePath)
-      .replace(/\\/g, '/');
-    return {
-      id: rel,
-      heading: path.basename(rel),
-      namespace: f.sourceName,
-      text: readFileSync(f.absolutePath, 'utf8'),
-    };
-  });
+  const { docs, skipped } = buildDocsFromFiles(files, process.cwd());
 
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
@@ -819,7 +810,8 @@ async function buildFromConfig(core, { silent = false } = {}) {
   writeFileSync(outPath, Buffer.from(bytes));
 
   if (!silent) {
-    console.log(`✔ indexed ${files.length} files`);
+    for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
+    console.log(`✔ indexed ${docs.length} files`);
     console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
     console.log(`✔ build completed in ${Date.now() - start}ms`);
   }
@@ -848,21 +840,43 @@ async function collectNamedFiles(sourceName, inputPath) {
   if (!stats.isDirectory())
     throw createError(`Source path must be a file or directory: ${inputPath}`);
 
-  return (await walkDir(resolved))
-    .map((absolutePath) => ({ sourceName, absolutePath }))
-    .sort((a, b) => a.absolutePath.localeCompare(b.absolutePath));
+  return (await walkDir(resolved)).map((absolutePath) => ({
+    sourceName,
+    absolutePath,
+  }));
 }
 
+// buildPack rejects a doc whose text is empty or only whitespace, so an empty
+// placeholder file must not reach it. Skip those files and name them.
 function buildDocsFromFiles(files, rootDir) {
-  return files.map((file) => {
+  const docs = [];
+  const skipped = [];
+  // Input order assigns block IDs and breaks ranking ties. Compare the
+  // serialized relative paths once per build, independent of OS and locale.
+  const ordered = files.map((file) => {
     const rel = path.relative(rootDir, file.absolutePath).replace(/\\/g, '/');
-    return {
+    return { file, rel, key: Buffer.from(rel, 'utf8') };
+  });
+  ordered.sort((a, b) => Buffer.compare(a.key, b.key));
+  for (const { file, rel } of ordered) {
+    const text = readFileSync(file.absolutePath, 'utf8');
+    if (!text.trim()) {
+      skipped.push(rel);
+      continue;
+    }
+    docs.push({
       id: rel,
       heading: path.basename(rel),
       namespace: file.sourceName,
-      text: readFileSync(file.absolutePath, 'utf8'),
-    };
-  });
+      text,
+    });
+  }
+  if (docs.length === 0) {
+    throw createError(
+      `Every supported file is empty (${skipped.join(', ')}). Add text to at least one .md, .txt, or .json file.`
+    );
+  }
+  return { docs, skipped };
 }
 
 async function cmdIcpInit(args) {
@@ -905,14 +919,15 @@ async function cmdIcpBuildPack(core, args) {
   const rootDir = statSync(resolvedInput).isDirectory()
     ? resolvedInput
     : path.dirname(resolvedInput);
-  const docs = buildDocsFromFiles(files, rootDir);
+  const { docs, skipped } = buildDocsFromFiles(files, rootDir);
   const bytes = await core.buildPack(docs, { format: 3 });
   const outPath = path.resolve(process.cwd(), flags.out);
 
   mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, Buffer.from(bytes));
 
-  console.log(`✔ indexed ${files.length} files`);
+  for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
+  console.log(`✔ indexed ${docs.length} files`);
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
   console.log('✔ lexical-only pack build completed');
 }
@@ -966,7 +981,7 @@ async function cmdIcpQuery(args) {
     );
   }
 
-  const topK = flags.k === undefined ? 5 : parsePositiveInteger(flags.k, '--k');
+  const topK = flags.k === undefined ? 5 : parseIcpTopK(flags.k);
   const didArgs = `(${JSON.stringify(question)}, ${topK} : nat32)\n`;
 
   withArgumentFile('knolo-icp-query-', didArgs, (argumentFile) =>
@@ -1065,14 +1080,24 @@ function parseQueryArgs(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--json') opts.json = true;
-    else if (arg === '--pack') opts.pack = args[++i];
-    else if (arg === '--k') opts.k = args[++i];
-    else if (arg === '--receipt') opts.receipt = args[++i];
-    else if (arg.startsWith('--'))
+    else if (arg === '--pack' || arg === '--k' || arg === '--receipt') {
+      const value = args[++i];
+      if (!value || value.startsWith('--'))
+        throw createError(`Missing value for ${arg}`);
+      opts[arg.slice(2)] = value;
+    } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for query: ${arg}`);
     else positional.push(arg);
   }
   return { positional, opts };
+}
+
+function querySnippet(text) {
+  const normalized = text.replace(/\s+/gu, ' ');
+  const limit = 200;
+  // Keep the UTF-16 budget without splitting a surrogate pair at the cutoff.
+  const splitPair = normalized.codePointAt(limit - 1) > 0xffff;
+  return normalized.slice(0, splitPair ? limit - 1 : limit);
 }
 
 async function cmdQuery(core, args) {
@@ -1122,7 +1147,7 @@ async function cmdQuery(core, args) {
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     source: hit.source || kb.docIds?.[hit.blockId] || 'unknown',
     score: Number(hit.score.toFixed(4)),
-    snippet: hit.text.replace(/\s+/g, ' ').slice(0, 200),
+    snippet: querySnippet(hit.text),
   }));
 
   if (opts.json) {
@@ -1178,10 +1203,7 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   const hits = result.hits.map((hit) => {
     const object = objects.get(hit.objectId);
     const text = object
-      ? new TextDecoder()
-          .decode(object.bytes)
-          .replace(/\s+/gu, ' ')
-          .slice(0, 200)
+      ? querySnippet(new TextDecoder().decode(object.bytes))
       : '';
     const metadata = object?.meta ?? {};
     const source =
@@ -1469,15 +1491,19 @@ async function cmdDiff(core, args) {
   );
 }
 
-function parseV5Args(args) {
+function parseV5Args(args, subcommand) {
   const positional = [];
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--attach-index') flags.attachIndex = true;
     else if (arg === '--json') flags.json = true;
-    else if (arg === '--receipt') flags.receipt = args[++i];
+    else if (subcommand === 'compress' && arg === '--index')
+      throw createError(
+        'v5 compress does not take --index. Use --attach-index to attach a query index.'
+      );
     else if (
+      arg === '--receipt' ||
       arg === '--image' ||
       arg === '--index' ||
       arg === '--history' ||
@@ -1485,9 +1511,12 @@ function parseV5Args(args) {
       arg === '--replay' ||
       arg === '--out' ||
       arg === '--mode'
-    )
-      flags[arg.slice(2)] = args[++i];
-    else if (arg.startsWith('--'))
+    ) {
+      const value = args[++i];
+      if (!value || value.startsWith('--'))
+        throw createError(`Missing value for ${arg}`);
+      flags[arg.slice(2)] = value;
+    } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for v5: ${arg}`);
     else positional.push(arg);
   }
@@ -1507,7 +1536,8 @@ async function cmdV5(core, args) {
   if (!subcommands.includes(subcommand))
     throw createError(`Unknown V5 command: ${subcommand}`);
   const { positional, flags } = parseV5Args(
-    args.slice(subcommands.includes(args[0]) ? 1 : 0)
+    args.slice(subcommands.includes(args[0]) ? 1 : 0),
+    subcommand
   );
   if (subcommand === 'query') {
     const imagePath = path.resolve(
@@ -1539,9 +1569,13 @@ async function cmdV5(core, args) {
       `V5 image file not found at ${path.relative(process.cwd(), imagePath)}.`
     );
   if (subcommand === 'compress' || subcommand === 'decompress') {
+    if (subcommand === 'compress' && 'index' in flags)
+      throw createError(
+        'v5 compress does not take --index. Use --attach-index to attach a query index.'
+      );
     if (!flags.out)
       throw createError(
-        `Usage: knolo v5 ${subcommand} <image.v5> --out <file>${subcommand === 'compress' ? ' [--mode fast|balanced|max] [--index]' : ''}`
+        `Usage: knolo v5 ${subcommand} <image.v5> --out <file>${subcommand === 'compress' ? ' [--mode fast|balanced|max] [--attach-index]' : ''}`
       );
     const input = Uint8Array.from(readFileSync(imagePath));
     const result =

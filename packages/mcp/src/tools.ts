@@ -1,5 +1,6 @@
 import {
   KNOLO_SEARCH_DESCRIPTION,
+  KnoloPluginError,
   type KnoloOpenClawService,
 } from '@knolo/tools';
 import { type McpServer } from '@modelcontextprotocol/server';
@@ -25,12 +26,27 @@ export function registerKnoloTools(
     sessionId?: string;
     maxHits: number;
     graphs: ReadonlyMap<string, PinnedKarGraph>;
+    hasKite?: boolean;
     refresh?: ImageRefresh;
     beforeRead?: () => Promise<void>;
   }
 ): void {
-  const { service, agentId, sessionId, maxHits, graphs, refresh, beforeRead } =
-    options;
+  const {
+    service,
+    agentId,
+    sessionId,
+    maxHits,
+    graphs,
+    hasKite,
+    refresh,
+    beforeRead,
+  } = options;
+  if (!Number.isInteger(maxHits) || maxHits < 1) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'maxHits must be a positive integer.'
+    );
+  }
   const prepare = async () => {
     if (beforeRead) {
       await beforeRead();
@@ -59,9 +75,10 @@ export function registerKnoloTools(
             ...(imageIds === undefined || imageIds === null
               ? {}
               : { imageIds }),
-            ...(limit === undefined || limit === null
-              ? {}
-              : { limit: Math.min(limit, maxHits) }),
+            limit:
+              limit === undefined || limit === null
+                ? maxHits
+                : Math.min(limit, maxHits),
           },
           callerFrom(server, agentId, sessionId)
         );
@@ -161,7 +178,7 @@ export function registerKnoloTools(
       refresh,
     });
   }
-  if (service.hasKiteMount()) {
+  if (hasKite ?? service.hasKiteMount()) {
     registerKiteTools(server, {
       service,
       agentId,

@@ -87,9 +87,11 @@ export function labelMemory(
     ts: normalizeMemoryTimestamp(provenance.ts ?? cortex.now()),
     actor: normalizeMemoryActor(provenance.actor ?? cortex.actor),
   };
-  return applyWrite(cortex, op, {
-    memory: cortex.memories.find((memory) => memory.id === id),
-  });
+  const written = applyWrite(cortex, op, {});
+  return {
+    ...written,
+    memory: written.cortex.memories.find((memory) => memory.id === id),
+  };
 }
 
 export function linkMemories(

@@ -1,4 +1,4 @@
-import { inspectPackV4 } from '../pack.v4.js';
+import { parsePackV4 } from '../pack.v4.js';
 import {
   mountKnowledgeImageV5,
   type CborValue,
@@ -30,7 +30,7 @@ import {
   validRelativePath,
 } from './codec.js';
 import { CompositionError } from './errors.js';
-import { verifyBoundedExcerpt } from './excerpt.js';
+import { parseExcerpt, verifyBoundedExcerpt } from './excerpt.js';
 
 export type MemberKind = (typeof MEMBER_KINDS)[number];
 export type Availability = 'material' | 'digest';
@@ -134,6 +134,7 @@ export type MemberMaterial =
   | { bytes: Uint8Array }
   | { files: { path: string; bytes: Uint8Array }[] }
   | { record: CompositionRecord; members?: Record<string, MemberMaterial>; hostBytes?: Uint8Array }
+  /** Never verifies an excerpt member; supply `{ excerpt, parentBytes }` instead. */
   | { excerptRoot: Digest; parentBytes?: Uint8Array }
   | { excerpt: unknown; parentBytes?: Uint8Array };
 
@@ -856,6 +857,11 @@ function checkMemberMaterial(
   stack: string[],
   seen: Set<CompositionRecord>,
 ): void {
+  if (member.kind === 'excerpt' && !('excerpt' in material)) {
+    // A parent image or a declared excerptRoot cannot show which objects the
+    // excerpt commits to. Only the excerpt record itself verifies.
+    throw new CompositionError('COMPOSITION_MEMBER_MISSING', `${member.alias} needs its excerpt record.`, member.alias);
+  }
   if ('bytes' in material && member.kind !== 'domain-pack' && member.kind !== 'composition') {
     const bytes = asBytes(material.bytes, member.alias);
     if (member.kind === 'v5-image') {
@@ -886,13 +892,6 @@ function checkMemberMaterial(
       }
       return;
     }
-    if (member.kind === 'excerpt') {
-      const image = mountImage(bytes, member.alias);
-      if (image.stateRoot !== member.parentStateRoot || image.commit.objectRoot !== member.parentObjectRoot || image.commitDigest !== member.parentCommitDigest) {
-        throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} parent image does not match.`, member.alias);
-      }
-      return;
-    }
   }
   if ('files' in material && member.kind === 'domain-pack') {
     const files = normalizeFiles(material.files, member.alias);
@@ -914,26 +913,24 @@ function checkMemberMaterial(
     return;
   }
   if ('excerpt' in material && member.kind === 'excerpt') {
-    const verdict = verifyBoundedExcerpt(material.excerpt, material.parentBytes ? { imageBytes: material.parentBytes } : {});
+    const parsedExcerpt = parseExcerpt(material.excerpt);
+    if (
+      parsedExcerpt.inclusion !== member.inclusion ||
+      parsedExcerpt.parent.stateRoot !== member.parentStateRoot ||
+      parsedExcerpt.parent.objectRoot !== member.parentObjectRoot ||
+      parsedExcerpt.parent.commitDigest !== member.parentCommitDigest
+    ) {
+      throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} excerpt does not match the record.`, member.alias);
+    }
+    if (member.inclusion === 'included' && !material.parentBytes) {
+      throw new CompositionError('EXCERPT_PARENT_MISSING', `${member.alias} inclusion requires the parent image.`, member.alias);
+    }
+    const verdict = verifyBoundedExcerpt(parsedExcerpt, material.parentBytes ? { imageBytes: material.parentBytes } : {});
     if (!verdict.ok) {
       throw new CompositionError(verdict.code, `${member.alias} excerpt did not verify.`, member.alias);
     }
     if (verdict.excerptRoot !== member.excerptRoot) {
       throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} excerptRoot does not match.`, member.alias);
-    }
-    return;
-  }
-  if ('excerptRoot' in material && member.kind === 'excerpt') {
-    if (material.excerptRoot !== member.excerptRoot) {
-      throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} excerptRoot does not match.`, member.alias);
-    }
-    if (material.parentBytes) {
-      const image = mountImage(material.parentBytes, member.alias);
-      if (image.stateRoot !== member.parentStateRoot || image.commit.objectRoot !== member.parentObjectRoot || image.commitDigest !== member.parentCommitDigest) {
-        throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} parent image does not match.`, member.alias);
-      }
-    } else if (member.inclusion === 'included') {
-      throw new CompositionError('EXCERPT_PARENT_MISSING', `${member.alias} inclusion requires the parent image.`, member.alias);
     }
     return;
   }
@@ -1021,7 +1018,14 @@ function mountImage(bytes: Uint8Array, path: string): KnowledgeImageV5 {
 
 function inspectV4(bytes: Uint8Array, path: string): { packDigest: string; manifestDigest: string } {
   try {
-    return inspectPackV4(copyBuffer(bytes));
+    const pack = parsePackV4(copyBuffer(bytes));
+    if (!pack.meta.packDigest || !pack.meta.manifestDigest) {
+      throw new Error('V4 pack is missing verified digests.');
+    }
+    return {
+      packDigest: pack.meta.packDigest,
+      manifestDigest: pack.meta.manifestDigest,
+    };
   } catch (error) {
     throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', error instanceof Error ? error.message : String(error), path, error);
   }

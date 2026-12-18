@@ -423,6 +423,27 @@ function compareUtf8Text(left: string, right: string): number {
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   if (!plan || plan.version !== 1 || plan.source !== 'knowledge-image-v5')
     throw new Error('Malformed V5 query plan.');
+  // A caller can pass a plan object directly, so check what the EQL parser would have checked.
+  if (
+    !Number.isSafeInteger(plan.limit) ||
+    Object.is(plan.limit, -0) ||
+    plan.limit < 1 ||
+    plan.limit > 1000
+  )
+    throw new Error('V5 query plan limit must be between 1 and 1000.');
+  if (
+    (plan.kind !== null && typeof plan.kind !== 'string') ||
+    !Array.isArray(plan.filters) ||
+    (plan.search !== null && typeof plan.search !== 'string')
+  )
+    throw new Error('Malformed V5 query plan.');
+  if (
+    plan.orderBy !== undefined &&
+    (!plan.orderBy ||
+      typeof plan.orderBy.field !== 'string' ||
+      (plan.orderBy.direction !== 'asc' && plan.orderBy.direction !== 'desc'))
+  )
+    throw new Error('Malformed V5 query plan ordering.');
   if (plan.textQuery === undefined) return;
   if (plan.search !== null)
     throw new Error('V5 query plan cannot set search and textQuery together.');
@@ -505,12 +526,17 @@ function compareRanked(
   plan: KnowledgeQueryPlanV1
 ): number {
   if (plan.orderBy) {
-    const comparison = compareScalars(
-      queryField(left.object, plan.orderBy.field),
-      queryField(right.object, plan.orderBy.field)
-    );
+    const leftValue = queryField(left.object, plan.orderBy.field);
+    const rightValue = queryField(right.object, plan.orderBy.field);
+    const comparison = compareScalars(leftValue, rightValue);
+    // Missing values sort after present values in both directions, so DESC
+    // only reverses the order of present values.
     if (comparison !== 0)
-      return plan.orderBy.direction === 'desc' ? -comparison : comparison;
+      return plan.orderBy.direction === 'desc' &&
+        isScalar(leftValue) &&
+        isScalar(rightValue)
+        ? -comparison
+        : comparison;
   }
   if (plan.textQuery?.rank === 'relevance' && left.score && right.score) {
     const byMatched = right.score.matched - left.score.matched;
@@ -579,7 +605,10 @@ function resolveJoins(
   if (!joins.length) return [];
   const joined: Digest[] = [];
   for (const join of joins) {
-    const left = queryField(source, join.leftField);
+    const value = queryField(source, join.leftField);
+    // sameScalar normalizes the candidate text but expects a normalized
+    // literal, so normalize the source side the same way WHERE does.
+    const left = typeof value === 'string' ? normalizeQueryText(value) : value;
     const matches = objects
       .filter(
         (candidate) =>
