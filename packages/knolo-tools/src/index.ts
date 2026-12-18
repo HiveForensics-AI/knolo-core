@@ -418,6 +418,7 @@ export class KnoloOpenClawService {
     caller: KnoloCaller,
     assertCurrent?: () => void
   ): Promise<KnoloSearchResult> {
+    const { maxExcerptBytes } = this.#config;
     const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
     const mounts = this.selectMounts(request.imageIds, caller);
@@ -466,7 +467,9 @@ export class KnoloOpenClawService {
       const durationMs = Math.max(0, Date.now() - started);
       const hitCount = authorization.allowedHits.length;
 
-      const returned = authorization.allowedHits.map((hit) => {
+      // Keep the exact text and range together across the asynchronous write.
+      // A reload can change the excerpt limit while the receipt is persisted.
+      const excerpts = authorization.allowedHits.map((hit) => {
         const object = mount.image.objects.find(
           (candidate) => candidate.id === hit.objectId
         );
@@ -480,10 +483,12 @@ export class KnoloOpenClawService {
           object.bytes,
           0,
           undefined,
-          this.#config.maxExcerptBytes
+          maxExcerptBytes
         );
         return {
           objectId: hit.objectId,
+          kind: hit.kind,
+          excerpt: excerpt.text,
           start: excerpt.start,
           end: excerpt.end,
         };
@@ -500,7 +505,11 @@ export class KnoloOpenClawService {
           durationMs,
           queryResult,
           authorization,
-          returned,
+          returned: excerpts.map(({ objectId, start, end }) => ({
+            objectId,
+            start,
+            end,
+          })),
         },
         assertCurrent
       );
@@ -512,27 +521,10 @@ export class KnoloOpenClawService {
         resultRoot: queryResult.resultRoot,
         match,
       });
-      for (const returnedHit of returned) {
-        const hit = authorization.allowedHits.find(
-          (candidate) => candidate.objectId === returnedHit.objectId
-        );
-        const object = mount.image.objects.find(
-          (candidate) => candidate.id === returnedHit.objectId
-        );
-        if (!hit || !object) continue;
-        const excerpt = readExcerpt(
-          object.bytes,
-          returnedHit.start,
-          returnedHit.end,
-          this.#config.maxExcerptBytes
-        );
+      for (const excerpt of excerpts) {
         hits.push({
           imageId: mount.config.id,
-          objectId: hit.objectId,
-          kind: hit.kind,
-          excerpt: excerpt.text,
-          start: excerpt.start,
-          end: excerpt.end,
+          ...excerpt,
           stateRoot: queryResult.stateRoot,
           planRoot: queryResult.planRoot,
           resultRoot: queryResult.resultRoot,
