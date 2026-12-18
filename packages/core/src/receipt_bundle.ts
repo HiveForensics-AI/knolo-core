@@ -659,7 +659,7 @@ function evidenceRecordDigest(receipt: Record<string, unknown>): string {
 }
 
 // main's canonicalizeJson, unchanged, so the evidence digest is the same bytes
-// as on main (a "__proto__" key is dropped by the assignment, as there).
+// as on main (since #1176 an own "__proto__" key is kept, as there).
 function canonicalizeJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalizeJson);
   if (value && typeof value === 'object') {
