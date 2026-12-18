@@ -121,37 +121,97 @@ export type ReflexEvaluationReportV1 = {
   >;
 };
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 export async function evaluateReflexPolicyV1(
   session: ReflexSessionV1,
   tasks: ReflexEvaluationTaskV1[],
   model: ReflexModelAdapterV1,
   config: ReflexEvaluationConfig = {}
 ): Promise<ReflexEvaluationReportV1> {
-  const alpha = config.alpha ?? 0.05;
-  const riskCeiling = config.riskCeiling ?? 0.05;
-  const minCoverage = config.minCoverage ?? 1;
-  const minFamilyCoverage = { ...(config.minFamilyCoverage ?? {}) };
-  if (!(alpha > 0 && alpha < 1))
-    throw new Error('Evaluation alpha must be between 0 and 1.');
-  if (!(riskCeiling > 0 && riskCeiling < 1))
-    throw new Error('Evaluation risk ceiling must be between 0 and 1.');
-  if (!(minCoverage >= 0 && minCoverage <= 1))
-    throw new Error('Evaluation minimum coverage must be between 0 and 1.');
-  for (const [family, floor] of Object.entries(minFamilyCoverage)) {
-    if (!(floor >= 0 && floor <= 1))
-      throw new Error(
-        `Evaluation minimum coverage for ${family} must be between 0 and 1.`
-      );
-  }
+  if (!config || typeof config !== 'object' || Array.isArray(config))
+    throw new Error('Evaluation config must be an object.');
+  const alpha =
+    own(config, 'alpha') && config.alpha !== undefined ? config.alpha : 0.05;
+  const riskCeiling =
+    own(config, 'riskCeiling') && config.riskCeiling !== undefined
+      ? config.riskCeiling
+      : 0.05;
+  const minCoverage =
+    own(config, 'minCoverage') && config.minCoverage !== undefined
+      ? config.minCoverage
+      : 1;
+  const rawMinFamilyCoverage = own(config, 'minFamilyCoverage')
+    ? config.minFamilyCoverage
+    : undefined;
   if (
-    config.datasetSplitDigest !== undefined &&
-    !/^sha256-[0-9a-f]{64}$/.test(config.datasetSplitDigest)
+    rawMinFamilyCoverage !== undefined &&
+    (!rawMinFamilyCoverage ||
+      typeof rawMinFamilyCoverage !== 'object' ||
+      Array.isArray(rawMinFamilyCoverage))
+  ) {
+    throw new Error('Evaluation minFamilyCoverage must be an object.');
+  }
+  const minFamilyCoverage: Record<string, number> = Object.create(null);
+  if (rawMinFamilyCoverage) {
+    for (const [family, floor] of Object.entries(rawMinFamilyCoverage)) {
+      if (
+        typeof floor !== 'number' ||
+        !(floor >= 0 && floor <= 1) ||
+        Object.is(floor, -0)
+      )
+        throw new Error(
+          `Evaluation minimum coverage for ${family} must be between 0 and 1.`
+        );
+      minFamilyCoverage[family] = floor;
+    }
+  }
+  if (typeof alpha !== 'number' || !(alpha > 0 && alpha < 1))
+    throw new Error('Evaluation alpha must be between 0 and 1.');
+  if (typeof riskCeiling !== 'number' || !(riskCeiling > 0 && riskCeiling < 1))
+    throw new Error('Evaluation risk ceiling must be between 0 and 1.');
+  if (
+    typeof minCoverage !== 'number' ||
+    !(minCoverage >= 0 && minCoverage <= 1) ||
+    Object.is(minCoverage, -0)
+  )
+    throw new Error('Evaluation minimum coverage must be between 0 and 1.');
+  const datasetSplitDigest = own(config, 'datasetSplitDigest')
+    ? config.datasetSplitDigest
+    : undefined;
+  if (
+    datasetSplitDigest !== undefined &&
+    (typeof datasetSplitDigest !== 'string' ||
+      !/^sha256-[0-9a-f]{64}$/.test(datasetSplitDigest))
   )
     throw new Error('Evaluation datasetSplitDigest must be a SHA-256 digest.');
-  if (!Array.isArray(tasks) || tasks.some((task) => !task.id || !task.family)) {
+  if (!Array.isArray(tasks)) {
     throw new Error('Evaluation tasks require IDs and families.');
   }
-  const byFamily: ReflexEvaluationReportV1['byFamily'] = {};
+  for (let i = 0; i < tasks.length; i += 1) {
+    if (!own(tasks, i)) {
+      throw new Error('Evaluation tasks require IDs and families.');
+    }
+    const task = tasks[i];
+    if (
+      !task ||
+      typeof task !== 'object' ||
+      Array.isArray(task) ||
+      !own(task, 'id') ||
+      typeof task.id !== 'string' ||
+      !task.id.trim() ||
+      !own(task, 'family') ||
+      typeof task.family !== 'string' ||
+      !task.family.trim() ||
+      !own(task, 'query') ||
+      typeof task.query !== 'string'
+    ) {
+      throw new Error('Evaluation tasks require IDs and families.');
+    }
+  }
+  const byFamily: ReflexEvaluationReportV1['byFamily'] = Object.create(null);
   let answeredTasks = 0;
   let failures = 0;
   let policyViolations = 0;

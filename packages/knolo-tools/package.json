@@ -1,6 +1,6 @@
 {
   "name": "@knolo/tools",
-  "version": "0.2.2",
+  "version": "0.2.4",
   "type": "module",
   "description": "Host-agnostic verified Knowledge Image query, policy, and receipt service.",
   "license": "Apache-2.0",
@@ -33,7 +33,8 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "test": "npm run build && node ../../scripts/run-node-tests.mjs test"
   },
   "dependencies": {
     "@knolo/core": "^6.2.3"

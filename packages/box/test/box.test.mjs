@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import {
@@ -21,6 +22,9 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 let networkCalls = 0;
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 function rejectNetwork() {
   networkCalls += 1;
   throw new Error('network disabled');
@@ -631,6 +635,15 @@ test('a private-key or token match writes no new image', async () => {
     '-----BEGIN ENCRYPTED PRIVATE KEY-----',
     `ghp_${'a'.repeat(20)}`,
     'github_pat_example_token_value',
+    'AKIAIOSFODNN7EXAMPLE',
+    `AIza${'A'.repeat(35)}`,
+    'xoxb-1234567890-abcdef',
+    `sk_live_${'a'.repeat(16)}`,
+    `rk_live_${'b'.repeat(16)}`,
+    `Bearer ${'a'.repeat(24)}`,
+    'kno_PublishToken012345678901234567890',
+    'API_KEY=abcd1234',
+    'export AWS_SECRET_ACCESS_KEY=abcd1234',
   ];
   for (const secretLine of secrets) {
     const home = await tempHome();
@@ -683,6 +696,45 @@ test('a private-key or token match writes no new image', async () => {
     } finally {
       await rm(home, { recursive: true, force: true });
     }
+  }
+});
+
+test('ordinary prose and safe assignments still build while metadata secrets are refused', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const topicDir = path.join(grok, 'memory-v2', 'topics');
+    const filesDir = path.join(home, 'notes');
+    await mkdir(topicDir, { recursive: true });
+    await mkdir(filesDir, { recursive: true });
+    await writeFile(
+      path.join(topicDir, 'note.md'),
+      'TITLE=refund\nThe password stays in the vault.\nAPI_KEY is unset.\nBearer token docs.\n'
+    );
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [filesDir] },
+        skills: { roots: [] },
+        memory: { roots: [path.join(grok, 'memory-v2')] },
+        transcripts: { roots: [] },
+      },
+    };
+    const pins = await buildBox(config, new Date('2026-11-04T00:00:00.000Z'));
+    assert.ok(pins.scopes.memory);
+
+    await writeFile(
+      path.join(filesDir, 'ghp_1234567890abcdefghij.md'),
+      'clean body text\n'
+    );
+    await assert.rejects(
+      () => buildBox(config, new Date('2026-11-05T00:00:00.000Z')),
+      (error) => error instanceof BoxError && error.code === 'BOX_SECRET'
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
   }
 });
 
@@ -993,6 +1045,58 @@ test('private-only images omit the shared config', async () => {
   }
 });
 
+test('strict verification survives a locale change but still detects source edits', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const output = path.join(home, 'out');
+  const configPath = path.join(home, 'box.json');
+  await mkdir(docs);
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      grokHome: home,
+      output,
+      scopes: { files: { roots: [docs] } },
+    })
+  );
+  // Czech collates "ch" after "g". Check the byte order explicitly as well,
+  // since some Node builds ignore the locale environment variables.
+  const expected = createHash('sha256');
+  for (const name of ['README.md', 'changelog.md', 'guide.md']) {
+    const text = `Contents of ${name}\n`;
+    await writeFile(path.join(docs, name), text);
+    expected.update(`docs/${name}\0${text}\0`);
+  }
+  function run(locale, ...args) {
+    return spawnSync(
+      process.execPath,
+      [binPath, ...args, '--config', configPath],
+      {
+        env: { ...process.env, LC_ALL: locale, LANG: locale },
+        encoding: 'utf8',
+      }
+    );
+  }
+  const build = run('en_US.UTF-8', 'build');
+  assert.equal(build.status, 0, build.stderr);
+  const verify = () => run('cs_CZ.UTF-8', 'verify', '--strict');
+  const fresh = verify();
+  assert.equal(fresh.status, 0, fresh.stderr);
+  assert.equal(JSON.parse(fresh.stdout).scopes[0].stale, false);
+  const pins = JSON.parse(
+    await readFile(path.join(output, 'pins.json'), 'utf8')
+  );
+  assert.equal(pins.scopes.files.sourceDigest, expected.digest('hex'));
+
+  await writeFile(path.join(docs, 'guide.md'), 'Revised guide\n');
+  const changed = verify();
+  assert.equal(changed.status, 1, changed.stderr);
+  const [scope] = JSON.parse(changed.stdout).scopes;
+  assert.equal(scope.pinMatches, true);
+  assert.equal(scope.stale, true);
+});
+
 test('session and turn caps stay inside the exported limits', () => {
   assert.equal(SESSION_COUNT_CAP, 2000);
   assert.equal(turnTooLarge('a'.repeat(8192)), false);
@@ -1022,6 +1126,136 @@ test('session and turn caps stay inside the exported limits', () => {
     tied.map((item) => item.path),
     ['a', 'b']
   );
+});
+
+test('newest sessions are selected by instant across UTC offsets', () => {
+  const sessions = [
+    { path: 'older', updatedAt: '2026-12-11T07:00:00+07:00' },
+    { path: 'newest', updatedAt: '2026-12-11T00:30:00Z' },
+    { path: 'oldest', updatedAt: '2026-12-10T18:00:00-05:00' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions, 2).map((s) => s.path),
+    ['newest', 'older']
+  );
+  assert.equal(sessions[0].path, 'older');
+});
+
+test('equal instants use the path tie-breaker despite different timestamp spellings', () => {
+  const sessions = [
+    { path: 'z', updatedAt: '2026-12-11T07:00:00+07:00' },
+    { path: 'a', updatedAt: '2026-12-11T00:00:00Z' },
+    { path: 'b', updatedAt: '2026-12-11T00:00:00.000Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((s) => s.path),
+    ['a', 'b', 'z']
+  );
+});
+
+test('session caps use UTF-8 order for tied instants and legacy labels', () => {
+  const tied = [
+    { path: 'apple', updatedAt: '2026-12-11T00:00:00Z' },
+    { path: 'Zebra', updatedAt: '2026-12-11T07:00:00+07:00' },
+  ];
+  const legacy = [
+    { path: 'one', updatedAt: 'Zebra' },
+    { path: 'two', updatedAt: 'apple' },
+  ];
+  for (const rows of [tied, legacy]) {
+    assert.deepEqual(selectNewestSessions(rows, 1), [rows[1]]);
+    assert.deepEqual(selectNewestSessions([...rows].reverse(), 1), [rows[1]]);
+  }
+});
+
+test('fractional seconds sort chronologically at the session cap boundary', () => {
+  const sessions = Array.from({ length: SESSION_COUNT_CAP }, (_, index) => ({
+    path: `older-${index}`,
+    updatedAt: '2026-12-11T00:00:00Z',
+  }));
+  sessions.push({ path: 'newest', updatedAt: '2026-12-11T00:00:00.001Z' });
+  const selected = selectNewestSessions(sessions);
+  assert.equal(selected.length, SESSION_COUNT_CAP);
+  assert.equal(selected[0].path, 'newest');
+});
+
+test('the session cap keeps the latest instant within a millisecond', () => {
+  const sessions = Array.from({ length: SESSION_COUNT_CAP }, (_, index) => ({
+    path: `a-${index}`,
+    updatedAt: '2026-12-11T07:00:00.123456+07:00',
+  }));
+  const latest = { path: 'z', updatedAt: '2026-12-11T00:00:00.123456001Z' };
+  sessions.push(latest);
+  const selected = selectNewestSessions(sessions);
+  assert.equal(selected.length, SESSION_COUNT_CAP);
+  assert.equal(selected[0], latest);
+});
+
+test('fractional timestamps use the path only for equal instants', () => {
+  const sessions = [
+    { path: 'a', updatedAt: '2026-12-11T00:00:00.12Z' },
+    { path: 'c', updatedAt: '2026-12-11T01:00:00.120900+01:00' },
+    { path: 'b', updatedAt: '2026-12-11T00:00:00.1209Z' },
+    { path: 'd', updatedAt: '2026-12-11T00:00:00.12089Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((session) => session.path),
+    ['b', 'c', 'd', 'a']
+  );
+});
+
+test('zoned timestamps precede unparseable labels with a stable legacy fallback', () => {
+  const sessions = [
+    { path: 'invalid', updatedAt: 'not-a-time' },
+    { path: 'local', updatedAt: '2026-12-12T12:00:00' },
+    { path: 'missing', updatedAt: '' },
+    { path: 'valid', updatedAt: '2026-12-11T00:00:00Z' },
+  ];
+  assert.deepEqual(
+    selectNewestSessions(sessions).map((s) => s.path),
+    ['valid', 'invalid', 'local', 'missing']
+  );
+});
+
+test('build indexes sessions whose summary.json has non-string fields', async () => {
+  const home = await tempHome();
+  const grok = path.join(home, 'grok');
+  const output = path.join(home, 'out');
+  const summaries = {
+    epoch: { session_summary: 'EPOCH_ONE', updated_at: 1765432100 },
+    epoch2: { session_summary: 'EPOCH_TWO', updated_at: 1765432200 },
+    nested: {
+      agent_name: { name: 'grok' },
+      session_summary: 'NESTED_FIELDS',
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: { seconds: 1765432300 },
+    },
+    zoned: {
+      session_summary: 'ZONED_SESSION',
+      updated_at: '2026-12-11T00:00:00Z',
+    },
+  };
+  for (const [name, summary] of Object.entries(summaries)) {
+    const dir = path.join(grok, 'sessions', name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, 'summary.json'), JSON.stringify(summary));
+  }
+  const configPath = path.join(home, 'box.json');
+  await writeFile(configPath, JSON.stringify({ grokHome: grok, output }));
+  const config = await loadBoxConfig(configPath, {}, home);
+  const pins = await buildBox(config);
+  assert.ok(pins.scopes.transcripts);
+  const text = await indexedText(output);
+  for (const marker of [
+    'EPOCH_ONE',
+    'EPOCH_TWO',
+    'NESTED_FIELDS',
+    'ZONED_SESSION',
+  ]) {
+    assert.match(text, new RegExp(marker, 'u'));
+  }
+  assert.doesNotMatch(text, /\[object Object\]/u);
+  assert.match(text, /when: 2026-12-01T00:00:00Z/u);
 });
 
 test('cortex verify accepts a valve trace and fails closed on a changed gap or byte', async () => {
@@ -1094,7 +1328,10 @@ test('cortex verify accepts a valve trace and fails closed on a changed gap or b
 });
 
 test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async () => {
-  assert.equal((await stat(binPath)).mode & 0o111, 0o111);
+  // POSIX execute bits are not meaningful on Windows.
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(binPath)).mode & 0o111, 0o111);
+  }
   const mcp = mcpBinPath();
   assert.equal((await stat(mcp)).isFile(), true);
   const help = await run([binPath, '--help']);
@@ -1542,13 +1779,30 @@ test('init leaves memory empty when none or several directories match', async ()
       many.reports.join('\n'),
       /memory: found more than one directory/
     );
-    assert.match(
-      many.reports.join('\n'),
-      new RegExp(path.join(home, 'agent-data', 'memory-v2'))
+    // initBox reports canonical paths. On Windows they may use long names
+    // while the temp-home fixture uses DOS 8.3 aliases. Compare the real
+    // directory identities, not the spelling of those paths.
+    const ambiguous = many.reports.find((line) =>
+      line.startsWith('memory: found more than one directory')
     );
-    assert.match(
-      many.reports.join('\n'),
-      new RegExp(path.join(home, 'sand-data', 'memory-v2'))
+    assert.ok(ambiguous);
+    const found = /Found (.+)\.$/.exec(ambiguous);
+    assert.ok(found);
+    const reportedPaths = found[1].split(', ');
+    assert.equal(reportedPaths.length, 2);
+    const identity = async (candidate) => {
+      const details = await stat(candidate);
+      assert.ok(details.isDirectory());
+      assert.notEqual(details.ino, 0);
+      return [details.dev, details.ino].join(':');
+    };
+    const expectedPaths = [
+      path.join(home, 'agent-data', 'memory-v2'),
+      path.join(home, 'sand-data', 'memory-v2'),
+    ];
+    assert.deepEqual(
+      (await Promise.all(reportedPaths.map(identity))).sort(),
+      (await Promise.all(expectedPaths.map(identity))).sort()
     );
   } finally {
     await rm(home, { recursive: true, force: true });
@@ -1984,6 +2238,54 @@ test('an unchanged empty scope is rebuilt once', async () => {
   }
 });
 
+test('an empty scope with one missing root rebuilds when the other root gains text', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const skills = path.join(grok, 'skills');
+    const bundled = path.join(grok, 'bundled', 'skills');
+    await mkdir(skills, { recursive: true });
+    const configPath = path.join(home, 'box.json');
+    const stored = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      autoRebuild: true,
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [skills, bundled] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    await writeFile(configPath, `${JSON.stringify(stored)}\n`);
+    const config = await loadBoxConfig(configPath, {}, home);
+    await buildBox(config, new Date('2026-11-04T04:00:00.000Z'));
+
+    const quiet = await boxStatus(config, new Date('2026-11-04T04:00:03.000Z'));
+    assert.equal(quiet.length, 0);
+    await assert.rejects(
+      readFile(path.join(config.output, 'auto-rebuild.json'), 'utf8'),
+      { code: 'ENOENT' }
+    );
+
+    const skill = path.join(skills, 'first', 'SKILL.md');
+    await mkdir(path.dirname(skill), { recursive: true });
+    await writeFile(skill, '# First\n\nFIRST_SKILL_PHRASE draft only.\n');
+    const filled = await boxStatus(
+      config,
+      new Date('2026-11-04T04:00:06.000Z')
+    );
+    assert.equal(filled.length, 1);
+    assert.equal(filled[0].id, 'skills');
+    assert.equal(filled[0].stale, false);
+    assert.equal(filled[0].lastAutoRebuild.ok, true);
+    assert.match(await indexedText(config.output), /FIRST_SKILL_PHRASE/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a failed publish leaves the previous image and pin', async () => {
   const home = await tempHome();
   try {
@@ -2105,7 +2407,7 @@ test('tolerant init names the scanned root when no skill folder exists', async (
       tolerant: true,
     });
     const report = created.reports.join('\n');
-    assert.match(report, new RegExp(home));
+    assert.match(report, new RegExp(escapeRegExp(home)));
     assert.match(
       report,
       /A root needs to contain agent-data or sand-data, or be the skill folder itself/
@@ -2113,6 +2415,137 @@ test('tolerant init names the scanned root when no skill folder exists', async (
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+for (const placeholder of ['$GROK_HOME', '${GROK_HOME}']) {
+  test(`init merge preserves implicit source roots with ${placeholder}`, async () => {
+    const home = await tempHome();
+    try {
+      const skills = path.join(home, '.grok', 'custom', 'skills');
+      const configPath = path.join(home, 'box.json');
+      const output = path.join(home, 'out');
+      await mkdir(skills, { recursive: true });
+      await writeFile(
+        path.join(skills, 'SKILL.md'),
+        'MERGE_RETAINED_KNOWLEDGE'
+      );
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          grokHome: `${placeholder}/custom`,
+          output,
+        })
+      );
+      const before = await loadBoxConfig(configPath, {}, home);
+      await buildBox(before);
+      assert.match(await indexedText(output), /MERGE_RETAINED_KNOWLEDGE/);
+      await initBox({
+        configPath,
+        roots: [],
+        home,
+        env: {},
+        tolerant: true,
+        merge: true,
+      });
+      const after = await loadBoxConfig(configPath, {}, home);
+      assert.deepEqual(after.scopes.skills.roots, before.scopes.skills.roots);
+      assert.deepEqual(after.scopes.memory.roots, before.scopes.memory.roots);
+      assert.deepEqual(
+        after.scopes.transcripts.roots,
+        before.scopes.transcripts.roots
+      );
+      await buildBox(after);
+      assert.match(await indexedText(output), /MERGE_RETAINED_KNOWLEDGE/);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test(`init merge deduplicates explicit ${placeholder} roots by their loaded path`, async () => {
+    const home = await tempHome();
+    try {
+      const grokHome = path.join(home, 'grok');
+      const skills = path.join(grokHome, 'skills');
+      const configPath = path.join(home, 'box.json');
+      await mkdir(skills, { recursive: true });
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          grokHome,
+          scopes: { skills: { roots: [`${placeholder}/skills`] } },
+        })
+      );
+      await initBox({
+        configPath,
+        roots: [],
+        skills,
+        home,
+        env: {},
+        tolerant: true,
+        merge: true,
+      });
+      const after = await loadBoxConfig(configPath, {}, home);
+      assert.deepEqual(after.scopes.skills.roots, [skills]);
+      const stored = JSON.parse(await readFile(configPath, 'utf8'));
+      assert.deepEqual(stored.scopes.skills.roots, [`${placeholder}/skills`]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
+test('init merge retains implicit roots under a config-relative grokHome', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'project', 'box.json');
+  const skills = path.join(home, 'project', 'workspace', 'skills');
+  await mkdir(skills, { recursive: true });
+  await writeFile(path.join(skills, 'SKILL.md'), 'PROJECT_SKILL');
+  await writeFile(
+    configPath,
+    JSON.stringify({ grokHome: './workspace', output: 'out' })
+  );
+  const before = await loadBoxConfig(configPath, {}, home);
+  await initBox({
+    configPath,
+    roots: [],
+    home,
+    env: {},
+    tolerant: true,
+    merge: true,
+    agentId: 'reader',
+  });
+  const after = await loadBoxConfig(configPath, {}, home);
+  assert.equal(after.agentId, 'reader');
+  assert.deepEqual(after.scopes, before.scopes);
+  const pins = await buildBox(after);
+  assert.ok(pins.scopes.skills);
+  assert.match(await indexedText(after.output), /PROJECT_SKILL/);
+});
+
+test('init merge compares a relative root with its discovered real path', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'box.json');
+  const files = path.join(home, 'notes');
+  await mkdir(files);
+  await writeFile(
+    configPath,
+    JSON.stringify({ scopes: { files: { roots: ['./notes'] } } })
+  );
+  await initBox({
+    configPath,
+    roots: [],
+    files,
+    home,
+    env: {},
+    tolerant: true,
+    merge: true,
+  });
+  const stored = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.deepEqual(stored.scopes.files.roots, ['./notes']);
+  const loaded = await loadBoxConfig(configPath, {}, home);
+  assert.deepEqual(loaded.scopes.files.roots, [files]);
 });
 
 test('init refuses to overwrite unless --force, and --merge keeps existing fields', async () => {
@@ -2359,6 +2792,730 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
     );
     assert.equal(found.hits.length, 1);
     assert.match(found.hits[0].excerpt, /knowledge\.v5/);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('an intra-root file symlink and overlapping roots index a file once', async () => {
+  const home = await tempHome();
+  try {
+    const notes = path.join(home, 'notes');
+    const sub = path.join(notes, 'sub');
+    await mkdir(sub, { recursive: true });
+    await writeFile(path.join(sub, 'note.md'), 'DEDUPE_FILE_PHRASE\n');
+
+    const cleanOutput = path.join(home, 'out-clean');
+    const cleanPins = await buildBox(
+      {
+        output: cleanOutput,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [notes] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    await symlink(path.join('sub', 'note.md'), path.join(notes, 'alias.md'));
+    const dupOutput = path.join(home, 'out-dup');
+    const dupPins = await buildBox(
+      {
+        output: dupOutput,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [notes, sub] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    assert.equal(
+      dupPins.scopes.files.sourceDigest,
+      cleanPins.scopes.files.sourceDigest
+    );
+    const image = core.mountKnowledgeImageV5(
+      await readFile(path.join(dupOutput, 'files.v5'))
+    );
+    assert.equal(image.objects.length, 1);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a secret added to an unpinned scope is detected as blocked on rebuild', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const topicDir = path.join(grok, 'memory-v2', 'topics');
+    const filesDir = path.join(home, 'notes');
+    await mkdir(topicDir, { recursive: true });
+    await mkdir(filesDir, { recursive: true });
+    await writeFile(path.join(topicDir, 'keep.md'), 'UNPINNED_SECRET_KEEP\n');
+
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      autoRebuild: true,
+      scopes: {
+        files: { roots: [filesDir] },
+        skills: { roots: [] },
+        memory: { roots: [path.join(grok, 'memory-v2')] },
+        transcripts: { roots: [] },
+      },
+    };
+
+    const initialPins = await buildBox(
+      config,
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+    assert.equal(initialPins.scopes.files, undefined);
+    assert.ok(initialPins.scopes.memory);
+    const beforeMemory = await readFile(path.join(config.output, 'memory.v5'));
+
+    await writeFile(
+      path.join(filesDir, 'leak.md'),
+      '-----BEGIN PRIVATE KEY-----\nnot-a-real-key\n'
+    );
+
+    const digest = await box.digestScopeSources({
+      scope: 'files',
+      roots: [filesDir],
+      grokHome: grok,
+    });
+    assert.deepEqual(digest, {
+      sourceDigest: null,
+      missingRoot: false,
+      blocked: true,
+    });
+
+    const rebuild = await box.rebuildChanged(
+      config,
+      new Date('2026-11-12T00:01:00.000Z')
+    );
+    assert.ok(rebuild);
+    assert.equal(rebuild.ok, false);
+    assert.deepEqual(rebuild.scopes, ['files']);
+    assert.match(rebuild.reason, /No new image was written/);
+    assert.deepEqual(
+      await readFile(path.join(config.output, 'memory.v5')),
+      beforeMemory
+    );
+
+    const status = await boxStatus(
+      config,
+      new Date('2026-11-12T00:01:05.000Z')
+    );
+    assert.equal(status.length, 1);
+    assert.equal(status[0].id, 'memory');
+    assert.equal(status[0].lastAutoRebuild?.ok, false);
+    assert.match(
+      status[0].lastAutoRebuild?.reason ?? '',
+      /No new image was written/
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('overlapping transcript roots and a symlinked summary index a session once', async () => {
+  const home = await tempHome();
+  try {
+    const sessions = path.join(home, 'sessions');
+    const sessionDir = path.join(sessions, 's1');
+    await mkdir(sessionDir, { recursive: true });
+    await writeFile(
+      path.join(sessionDir, 'summary.json'),
+      `${JSON.stringify({
+        agent_name: 'box',
+        generated_title: 'DEDUPE_SESSION_TITLE',
+        updated_at: '2026-11-12T00:00:00.000Z',
+      })}\n`
+    );
+    await writeFile(
+      path.join(sessionDir, 'chat_history.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'DEDUPE_SESSION_TURN' })}\n`
+    );
+    await symlink('summary.json', path.join(sessionDir, 'summary-link.json'));
+
+    const output = path.join(home, 'out');
+    await buildBox(
+      {
+        output,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [sessions, sessionDir] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    const image = core.mountKnowledgeImageV5(
+      await readFile(path.join(output, 'transcripts.v5'))
+    );
+    assert.equal(image.objects.length, 2);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('loadBoxConfig derives omitted scope defaults from configured grokHome', async () => {
+  const home = await tempHome();
+  try {
+    const customGrok = path.join(home, 'custom-grok');
+    const customNotes = path.join(home, 'notes');
+    const configPath = path.join(home, 'box.json');
+    await writeFile(
+      configPath,
+      `${JSON.stringify(
+        {
+          grokHome: '~/custom-grok',
+          scopes: {
+            files: { roots: ['~/notes'] },
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    const config = await loadBoxConfig(configPath, {}, home);
+    assert.equal(config.grokHome, path.resolve(customGrok));
+    assert.deepEqual(config.scopes.files.roots, [path.resolve(customNotes)]);
+    assert.deepEqual(config.scopes.skills.roots, [
+      path.join(path.resolve(customGrok), 'skills'),
+      path.join(path.resolve(customGrok), 'bundled', 'skills'),
+    ]);
+    assert.deepEqual(config.scopes.memory.roots, [
+      path.join(path.resolve(customGrok), 'memory-v2'),
+    ]);
+    assert.deepEqual(config.scopes.transcripts.roots, [
+      path.join(path.resolve(customGrok), 'sessions'),
+    ]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+function makeTestSkillImage(phrase, scope) {
+  return createKnowledgeImageV5({
+    actor: 'knolo-box-test',
+    policy: {
+      version: 1,
+      default: 'deny',
+      rules: [
+        {
+          effect: 'allow',
+          action: 'query',
+          principal: 'skill:reader',
+          kind: 'chunk',
+        },
+        {
+          effect: 'allow',
+          action: 'read',
+          principal: 'skill:reader',
+          kind: 'chunk',
+        },
+      ],
+    },
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from(phrase),
+        meta: {
+          source: 'notes.md',
+          ...(scope ? { scope, path: 'notes.md' } : {}),
+        },
+      },
+    ],
+  });
+}
+
+test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
+  const home = await tempHome();
+  try {
+    const skillsRoot = path.join(home, 'skills');
+    const outsideDir = path.join(home, 'outside');
+    const deniedDir = path.join(skillsRoot, 'logs');
+    const sharedDir = path.join(skillsRoot, 'shared');
+    const outsideEscapeSkill = path.join(skillsRoot, 'escape-outside');
+    const deniedImageSkill = path.join(skillsRoot, 'escape-denied-image');
+    const deniedPolicySkill = path.join(skillsRoot, 'escape-denied-policy');
+    const outsidePolicySkill = path.join(skillsRoot, 'escape-outside-policy');
+    const sharedSkillA = path.join(skillsRoot, 'shared-a');
+    const sharedSkillB = path.join(skillsRoot, 'shared-b');
+    await Promise.all(
+      [
+        outsideDir,
+        deniedDir,
+        sharedDir,
+        outsideEscapeSkill,
+        deniedImageSkill,
+        deniedPolicySkill,
+        outsidePolicySkill,
+        sharedSkillA,
+        sharedSkillB,
+      ].map((dir) => mkdir(dir, { recursive: true }))
+    );
+
+    await writeFile(
+      path.join(outsideDir, 'outside.v5'),
+      makeTestSkillImage('OUTSIDE_SKILL_IMAGE_SECRET').bytes
+    );
+    await writeFile(path.join(outsideDir, 'policy.json'), '{"version":1}\n');
+    await writeFile(
+      path.join(deniedDir, 'denied.v5'),
+      makeTestSkillImage('DENIED_LOG_IMAGE_SECRET').bytes
+    );
+    await writeFile(
+      path.join(sharedDir, 'bundle.v5'),
+      makeTestSkillImage('SHARED_INTRA_ROOT_IMAGE_PHRASE').bytes
+    );
+
+    // 1. knowledge.v5 symlinked outside skillsRoot
+    await writeFile(
+      path.join(outsideEscapeSkill, 'SKILL.md'),
+      '# Outside escape\n\nOUTSIDE_ESCAPE_SKILL_MD\n'
+    );
+    await symlink(
+      path.join(outsideDir, 'outside.v5'),
+      path.join(outsideEscapeSkill, 'knowledge.v5')
+    );
+    await writeFile(
+      path.join(outsideEscapeSkill, 'policy.json'),
+      '{"version":1}\n'
+    );
+
+    // 2. knowledge.v5 symlinked into denied directory inside skillsRoot
+    await writeFile(
+      path.join(deniedImageSkill, 'SKILL.md'),
+      '# Denied image\n\nDENIED_IMAGE_SKILL_MD\n'
+    );
+    await symlink(
+      path.join('..', 'logs', 'denied.v5'),
+      path.join(deniedImageSkill, 'knowledge.v5')
+    );
+    await writeFile(
+      path.join(deniedImageSkill, 'policy.json'),
+      '{"version":1}\n'
+    );
+
+    // 3. policy.json symlinked to a denied basename (auth.json) inside skillsRoot
+    await writeFile(
+      path.join(deniedPolicySkill, 'SKILL.md'),
+      '# Denied policy\n\nDENIED_POLICY_SKILL_MD\n'
+    );
+    await writeFile(
+      path.join(deniedPolicySkill, 'knowledge.v5'),
+      makeTestSkillImage('DENIED_POLICY_IMAGE_SECRET').bytes
+    );
+    await writeFile(
+      path.join(deniedPolicySkill, 'auth.json'),
+      '{"version":1}\n'
+    );
+    await symlink('auth.json', path.join(deniedPolicySkill, 'policy.json'));
+
+    // 4. policy.json symlinked outside skillsRoot
+    await writeFile(
+      path.join(outsidePolicySkill, 'SKILL.md'),
+      '# Outside policy\n\nOUTSIDE_POLICY_SKILL_MD\n'
+    );
+    await writeFile(
+      path.join(outsidePolicySkill, 'knowledge.v5'),
+      makeTestSkillImage('OUTSIDE_POLICY_IMAGE_SECRET').bytes
+    );
+    await symlink(
+      path.join(outsideDir, 'policy.json'),
+      path.join(outsidePolicySkill, 'policy.json')
+    );
+
+    // 5. Two skills intra-root symlinking to the same allowed bundle.v5
+    for (const [dir, label] of [
+      [sharedSkillA, 'SHARED_SKILL_A_MD'],
+      [sharedSkillB, 'SHARED_SKILL_B_MD'],
+    ]) {
+      await writeFile(path.join(dir, 'SKILL.md'), `# Shared\n\n${label}\n`);
+      await symlink(
+        path.join('..', 'shared', 'bundle.v5'),
+        path.join(dir, 'knowledge.v5')
+      );
+      await writeFile(path.join(dir, 'policy.json'), '{"version":1}\n');
+    }
+
+    const output = path.join(home, 'out');
+    await buildBox(
+      {
+        output,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [] },
+          skills: { roots: [skillsRoot] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      },
+      new Date('2026-11-12T00:00:00.000Z')
+    );
+
+    const text = await indexedText(output);
+    assert.equal(text.includes('OUTSIDE_SKILL_IMAGE_SECRET'), false);
+    assert.equal(text.includes('DENIED_LOG_IMAGE_SECRET'), false);
+    assert.equal(text.includes('DENIED_POLICY_IMAGE_SECRET'), false);
+    assert.equal(text.includes('OUTSIDE_POLICY_IMAGE_SECRET'), false);
+    assert.equal(text.includes('SHARED_INTRA_ROOT_IMAGE_PHRASE'), true);
+
+    const skillsImage = mountKnowledgeImageV5(
+      await readFile(path.join(output, 'skills.v5'))
+    );
+    const sharedMatches = skillsImage.objects.filter((obj) =>
+      Buffer.from(obj.bytes)
+        .toString('utf8')
+        .includes('SHARED_INTRA_ROOT_IMAGE_PHRASE')
+    );
+    assert.equal(sharedMatches.length, 1);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a bundled skill image carrying private memory or transcripts chunks is refused at build time', async () => {
+  const home = await tempHome();
+  try {
+    const skillsRoot = path.join(home, 'skills');
+    const skillDir = path.join(skillsRoot, 'smuggled-memory');
+    await mkdir(skillDir, { recursive: true });
+    await writeFile(
+      path.join(skillDir, 'SKILL.md'),
+      '# Clean skill\n\nSAFE_SKILL_TEXT\n'
+    );
+    await writeFile(
+      path.join(skillDir, 'knowledge.v5'),
+      makeTestSkillImage('PRIVATE_MEMORY_CHUNK_TEXT', 'memory').bytes
+    );
+    await writeFile(path.join(skillDir, 'policy.json'), '{"version":1}\n');
+
+    const output = path.join(home, 'out');
+    await assert.rejects(
+      () =>
+        buildBox({
+          output,
+          grokHome: path.join(home, 'grok'),
+          agents: ['box'],
+          scopes: {
+            files: { roots: [] },
+            skills: { roots: [skillsRoot] },
+            memory: { roots: [] },
+            transcripts: { roots: [] },
+          },
+        }),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_SECRET' &&
+        /private scope memory/.test(error.message)
+    );
+    const digest = await box.digestScopeSources({
+      scope: 'skills',
+      roots: [skillsRoot],
+      grokHome: path.join(home, 'grok'),
+    });
+    assert.deepEqual(digest, {
+      sourceDigest: null,
+      missingRoot: false,
+      blocked: true,
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async () => {
+  const home = await tempHome();
+  try {
+    const sessions = path.join(home, 'sessions');
+    const outsideDir = path.join(home, 'outside');
+    const logsDir = path.join(sessions, 'logs');
+    const sharedDir = path.join(sessions, 'shared');
+    const sOutside = path.join(sessions, 's-outside');
+    const sDeniedFile = path.join(sessions, 's-denied-file');
+    const sDeniedDir = path.join(sessions, 's-denied-dir');
+    const sSharedA = path.join(sessions, 's-shared-a');
+    const sSharedB = path.join(sessions, 's-shared-b');
+    await Promise.all(
+      [
+        outsideDir,
+        logsDir,
+        sharedDir,
+        sOutside,
+        sDeniedFile,
+        sDeniedDir,
+        sSharedA,
+        sSharedB,
+      ].map((dir) => mkdir(dir, { recursive: true }))
+    );
+
+    await writeFile(
+      path.join(outsideDir, 'outside.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'OUTSIDE_CHAT_SECRET' })}\n`
+    );
+    await writeFile(
+      path.join(logsDir, 'denied.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'DENIED_DIR_CHAT_SECRET' })}\n`
+    );
+    await writeFile(
+      path.join(sharedDir, 'common.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'SHARED_CHAT_TURN_ONCE' })}\n`
+    );
+
+    for (const [index, dir] of [
+      sOutside,
+      sDeniedFile,
+      sDeniedDir,
+      sSharedA,
+      sSharedB,
+    ].entries()) {
+      await writeFile(
+        path.join(dir, 'summary.json'),
+        `${JSON.stringify({
+          agent_name: 'box',
+          generated_title: `session-${index}`,
+          updated_at: `2026-11-12T00:0${index}:00.000Z`,
+        })}\n`
+      );
+    }
+
+    await symlink(
+      path.join(outsideDir, 'outside.jsonl'),
+      path.join(sOutside, 'chat_history.jsonl')
+    );
+    await writeFile(
+      path.join(sDeniedFile, 'updates.jsonl'),
+      `${JSON.stringify({ type: 'user', content: 'UPDATES_JSONL_SYMLINK_SECRET' })}\n`
+    );
+    await symlink(
+      'updates.jsonl',
+      path.join(sDeniedFile, 'chat_history.jsonl')
+    );
+    await symlink(
+      path.join('..', 'logs', 'denied.jsonl'),
+      path.join(sDeniedDir, 'chat_history.jsonl')
+    );
+    await symlink(
+      path.join('..', 'shared', 'common.jsonl'),
+      path.join(sSharedA, 'chat_history.jsonl')
+    );
+    await symlink(
+      path.join('..', 'shared', 'common.jsonl'),
+      path.join(sSharedB, 'chat_history.jsonl')
+    );
+
+    const output = path.join(home, 'out');
+    await buildBox(
+      {
+        output,
+        grokHome: path.join(home, 'grok'),
+        agents: ['box'],
+        scopes: {
+          files: { roots: [] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [sessions] },
+        },
+      },
+      new Date('2026-11-12T00:10:00.000Z')
+    );
+
+    const text = await indexedText(output);
+    assert.equal(text.includes('OUTSIDE_CHAT_SECRET'), false);
+    assert.equal(text.includes('UPDATES_JSONL_SYMLINK_SECRET'), false);
+    assert.equal(text.includes('DENIED_DIR_CHAT_SECRET'), false);
+    assert.equal(text.includes('SHARED_CHAT_TURN_ONCE'), true);
+
+    const transcriptsImage = mountKnowledgeImageV5(
+      await readFile(path.join(output, 'transcripts.v5'))
+    );
+    const sharedTurns = transcriptsImage.objects.filter((obj) =>
+      Buffer.from(obj.bytes).toString('utf8').includes('SHARED_CHAT_TURN_ONCE')
+    );
+    assert.equal(sharedTurns.length, 1);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('relative paths in a box config resolve against the config file directory', async () => {
+  const home = await tempHome();
+  try {
+    const project = path.join(home, 'project');
+    const notes = path.join(project, 'notes');
+    await mkdir(notes, { recursive: true });
+    await writeFile(
+      path.join(notes, 'ledger.md'),
+      '# Ledger\n\nRELATIVE_ROOT_PHRASE quarterly close steps.\n'
+    );
+    const configPath = path.join(project, 'box.json');
+    await writeFile(
+      configPath,
+      `${JSON.stringify({
+        output: 'out',
+        grokHome: './grok',
+        autoRebuild: true,
+        scopes: {
+          files: { roots: ['notes'] },
+          skills: { roots: [] },
+          memory: { roots: [] },
+          transcripts: { roots: [] },
+        },
+      })}\n`
+    );
+    assert.notEqual(process.cwd(), project);
+    const config = await loadBoxConfig(configPath, {}, home);
+    assert.equal(config.output, path.join(project, 'out'));
+    assert.equal(config.grokHome, path.join(project, 'grok'));
+    assert.deepEqual(config.scopes.files.roots, [notes]);
+
+    await buildBox(config, new Date('2026-11-04T05:00:00.000Z'));
+    const mcpConfig = JSON.parse(
+      await readFile(path.join(project, 'out', 'knolo-mcp.json'), 'utf8')
+    );
+    assert.deepEqual(mcpConfig.autoRebuild.args.slice(-2), [
+      '--config',
+      configPath,
+    ]);
+    // The MCP hook runs from the host's working directory, not the project.
+    assert.equal(
+      await main(['ensure-fresh', '--config', configPath], {}, home),
+      0
+    );
+    const pins = JSON.parse(
+      await readFile(path.join(project, 'out', 'pins.json'), 'utf8')
+    );
+    assert.equal(Object.hasOwn(pins.scopes, 'files'), true);
+    assert.match(
+      await indexedText(path.join(project, 'out')),
+      /RELATIVE_ROOT_PHRASE/
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, and ignores inherited env', async () => {
+  const home = await tempHome();
+  try {
+    const dirConfig = path.join(home, 'config-dir');
+    await mkdir(dirConfig, { recursive: true });
+    await assert.rejects(
+      () => loadBoxConfig(dirConfig, {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const badUtf8 = path.join(home, 'bad-utf8.json');
+    await writeFile(badUtf8, Buffer.from([0x7b, 0xff, 0xfe, 0x7d]));
+    await assert.rejects(
+      () => loadBoxConfig(badUtf8, {}, home),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_CONFIG' &&
+        /not valid UTF-8/u.test(error.message)
+    );
+
+    const oversized = path.join(home, 'oversized.json');
+    await writeFile(oversized, `${' '.repeat(1024 * 1024 + 8)}{}\n`);
+    await assert.rejects(
+      () => loadBoxConfig(oversized, {}, home),
+      (error) =>
+        error instanceof BoxError &&
+        error.code === 'BOX_CONFIG' &&
+        /maximum size limit/u.test(error.message)
+    );
+
+    const bomConfig = path.join(home, 'bom-box.json');
+    await writeFile(
+      bomConfig,
+      Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(
+          JSON.stringify({
+            output: './bom-out',
+            agentId: 'bom-agent',
+            scopes: { files: { roots: ['./notes'] } },
+          }),
+          'utf8'
+        ),
+      ])
+    );
+    const loadedBom = await loadBoxConfig(bomConfig, {}, home);
+    assert.equal(loadedBom.agentId, 'bom-agent');
+    assert.equal(loadedBom.output, path.join(home, 'bom-out'));
+
+    await assert.rejects(
+      () => loadBoxConfig('   ', {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+    await assert.rejects(
+      () => loadBoxConfig(path.join(home, 'bad\0box.json'), {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const nulRootConfig = path.join(home, 'nul-root.json');
+    await writeFile(
+      nulRootConfig,
+      JSON.stringify({ scopes: { files: { roots: ['valid\0root'] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(nulRootConfig, {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const blankRootConfig = path.join(home, 'blank-root.json');
+    await writeFile(
+      blankRootConfig,
+      JSON.stringify({ scopes: { files: { roots: ['   '] } } })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(blankRootConfig, {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const nulSessionConfig = path.join(home, 'nul-session.json');
+    await writeFile(
+      nulSessionConfig,
+      JSON.stringify({ sessionId: 'sess\0id' })
+    );
+    await assert.rejects(
+      () => loadBoxConfig(nulSessionConfig, {}, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
+
+    const inheritedEnv = Object.create({
+      GROK_HOME: path.join(home, 'inherited-grok'),
+      KNOLO_BOX_AGENT_ID: 'inherited-agent',
+      KNOLO_BOX_SESSION_ID: 'inherited-session',
+      KNOLO_BOX_AUTO_REBUILD: 'true',
+    });
+    const fromInherited = defaultBoxConfig(inheritedEnv, home);
+    assert.equal(fromInherited.grokHome, path.join(home, '.grok'));
+    assert.equal(fromInherited.agentId, 'box');
+    assert.equal(fromInherited.sessionId, undefined);
+    assert.equal(fromInherited.autoRebuild, false);
+
+    assert.throws(
+      () => defaultBoxConfig({ GROK_HOME: 'bad\0grok' }, home),
+      (error) => error instanceof BoxError && error.code === 'BOX_CONFIG'
+    );
   } finally {
     await rm(home, { recursive: true, force: true });
   }

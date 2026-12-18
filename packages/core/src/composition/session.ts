@@ -5,7 +5,6 @@ import { evaluateKnowledgeQueryPolicyV5 } from '../knowledge_policy_v5.js';
 import { queryKnowledgeImageV5, type KnowledgeQueryHitV1 } from '../knowledge_query_v5.js';
 import { mountPackFromBuffer } from '../pack.runtime.js';
 import { query, type Hit } from '../query.js';
-import { getTextDecoder } from '../utils/utf8.js';
 import { copyBuffer } from './codec.js';
 import { CompositionError } from './errors.js';
 import {
@@ -118,9 +117,9 @@ export function evaluateComposedKar(
   if (!member || member.kind !== 'kar-sidecar') {
     throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'Alias is not a KAR sidecar.', input.alias);
   }
-  const graphBytes = bytesOf(session.material[member.alias]);
+  const graphBytes = bytesOf(ownMaterial(session.material, member.alias));
   if (!graphBytes) throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'KAR sidecar bytes are missing.', member.alias);
-  const imageBytes = member.bindsTo === 'host' ? session.hostBytes : bytesOf(session.material[member.bindsTo]);
+  const imageBytes = member.bindsTo === 'host' ? session.hostBytes : bytesOf(ownMaterial(session.material, member.bindsTo));
   if (!imageBytes) throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR image bytes are missing.', member.alias);
   try {
     const kar = createKarSession({ image: imageBytes, graph: parseGraph(graphBytes, member.alias) });
@@ -141,7 +140,7 @@ function queryMember(
   question: string | undefined,
   input: ComposedQueryInput,
 ): ComposedQueryMemberResult {
-  const bytes = bytesOf(session.material[alias]);
+  const bytes = bytesOf(ownMaterial(session.material, alias));
   if (kind === 'v5-image' && eql && bytes) return queryImage(alias, bytes, eql, input);
   if (kind === 'v4-pack' && question && bytes) return queryPack(alias, bytes, question);
   if (input.requireQueryable) {
@@ -193,15 +192,25 @@ function queryPack(alias: string, bytes: Uint8Array, question: string): Composed
   }
 }
 
+function ownMaterial(
+  material: Record<string, MemberMaterial> | undefined,
+  alias: string
+): MemberMaterial | undefined {
+  if (!material || !Object.prototype.hasOwnProperty.call(material, alias)) {
+    return undefined;
+  }
+  return material[alias];
+}
+
 function bytesOf(material: MemberMaterial | undefined): Uint8Array | undefined {
-  if (!material || !('bytes' in material)) return undefined;
+  if (!material || typeof material !== 'object' || !('bytes' in material)) return undefined;
   return material.bytes;
 }
 
 function parseGraph(bytes: Uint8Array, path: string): unknown {
   try {
-    return JSON.parse(getTextDecoder().decode(bytes));
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   } catch (error) {
-    throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR sidecar is not JSON.', path, error);
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR sidecar is not valid UTF-8 JSON.', path, error);
   }
 }

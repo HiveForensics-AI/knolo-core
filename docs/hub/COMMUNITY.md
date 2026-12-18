@@ -26,7 +26,7 @@ Knowledge packs on the hub have a catalog, search, versions, stars, yank, report
 
 Skill packs ship as [Skills](../skills/README.md). `publish` sends the pack to `https://hub.knolo.dev` unless `--hub` names a local directory. The same pin republishes as unchanged. A different pin for the same name is refused, and the catalog row stays. `install <publisher>/<name>` checks the archive pin and the pins inside it, then writes `<dir>/<name>/`. `--dir` defaults to `~/.knolo/skills`. A mismatch writes nothing. Install refuses to replace an existing directory. The site lists skills at `/skills` and `/skills/<publisher>/<name>`.
 
-`@knolo/box` builds pinned images of skills, memory, and transcripts and starts read-only `knolo-mcp`. The default computer is `$GROK_HOME` or `~/.grok`. Output is `~/.knolo/box/`. The Grok plugin is `plugins/knolo-box`. Its MCP command is `npx -y @knolo/box@0.1.2 mcp`. npm `latest` for Box is `0.1.2` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. The published CLI is `npx -y @knolo/cli@6.2.11`. `@knolo/cli` depends on `@knolo/core` and `@knolo/exchange`. It does not depend on Box. npm `latest` for the server is `@knolo/mcp@0.2.4`.
+`@knolo/box` builds pinned images of skills, memory, and transcripts and starts read-only `knolo-mcp`. The default computer is `$GROK_HOME` or `~/.grok`. Output is `~/.knolo/box/`. The Grok plugin is `plugins/knolo-box`. Its MCP command is `npx -y @knolo/box@0.1.3 mcp`. npm `latest` for Box is `0.1.3` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. The published CLI is `npx -y @knolo/cli@6.2.12`. `@knolo/cli` depends on `@knolo/core` and `@knolo/exchange`. It does not depend on Box. npm `latest` for the server is `@knolo/mcp@0.2.5`.
 
 ## Install
 
@@ -46,7 +46,7 @@ The Grok connector stays:
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-`@knolo/box@0.1.2` is the npm release this tree stamps. The plugin command is `npx -y @knolo/box@0.1.2 mcp`. `@knolo/box@0.1.1` is the previous npm release.
+`@knolo/box@0.1.3` is the npm release this tree stamps. The plugin command is `npx -y @knolo/box@0.1.3 mcp`. `@knolo/box@0.1.1` is the previous npm release.
 
 ## Auth
 
@@ -56,7 +56,9 @@ GitHub sign-in is for the hub dashboard. The dashboard mints a `kno_…` token. 
 
 ## Sharing
 
-Browse knowledge packs at `/explore` and with `knolo search` / `knolo info`. Browse skill packs at `/skills`, or with `knolo skill search`, `knolo skill list`, and `knolo skill info`. Skill search and skill list read `GET /api/v1/skills`. Search filters on this machine. List prints every `publisher/name`. The list has no `q` parameter. Skill info reads one detail row. None of these commands send a token.
+Browse knowledge packs at `/explore` and with `knolo search` / `knolo info`. Browse skill packs at `/skills`, or with `knolo skill search`, `knolo skill list`, and `knolo skill info`. Skill search and skill list follow this rule. Search filters the combined catalog on this machine and does not send the query. The list has no `q` parameter. List prints every `publisher/name` from the pages that were read. Skill info reads one detail row. None of these commands send a token.
+
+Reads GET /api/v1/skills one page at a time. Each request sends limit=100 and the same filters. When the response includes nextCursor, the next request sends that value as cursor. The command stops when nextCursor is absent, null, or empty. A registry that omits nextCursor returns that single response. At most 100 pages are read. A longer catalog exits with an error and does not print a partial list. A 400 invalid_cursor does the same. Retry the command. A cursor is only valid with the same filters and sort as the request that produced it.
 
 A skill catalog row carries the name (`publisher/name`), description, publisher, skill SHA-256, and policy SHA-256. When the pack includes an image, it also carries the image SHA-256 and state root. The detail response adds the archive SHA-256, the Blob URL, and the size. The list omits the archive URL. The hub does not search the image.
 
@@ -88,7 +90,7 @@ New skill images are built with `@knolo/core` `^6.2.0`, the same floor as `@knol
 
 These are the commands that exist in this tree. `knolo setup` runs when `knolo-box` is on `PATH`, then prints the connector command. A custom registry uses `--registry <url>` on `setup`, `login`, `publish`, and `yank`.
 
-1. Install with `npx -y @knolo/cli@6.2.11`. The connector package on npm is `npx -y @knolo/box@0.1.2`.
+1. Install with `npx -y @knolo/cli@6.2.12`. The connector package on npm is `npx -y @knolo/box@0.1.3`.
 2. Build a local index: `knolo setup --root <dir> --agent <id> --auto-rebuild`. `--root` and `--agent` and `--auto-rebuild` are optional. Setup scans `~/.grok` when it exists and does not require it. The printed connector command is `knolo-box mcp --config <path>`. The host then calls `knolo_search`. For a `.knolo` file already on disk, `knolo query` or `knolo verify` is the local check.
 3. Browse skills at `https://hub.knolo.dev/skills`, or run `knolo skill list` or `knolo skill search "refund"`. Knowledge packs: `knolo search "refund policy"`. None of these require login.
 4. Install one skill: `knolo skill install <publisher>/<name>`. That writes `~/.knolo/skills/<name>` unless `--dir` is set, then rebuilds the local index when that folder is configured. This does not require `knolo login`.
@@ -103,9 +105,9 @@ File these only when asked. The acceptance notes are the scope. Do not start a b
 
 1. **`knolo setup`.** Implemented. The contract is in [Install](#install).
 2. **Public skill install.** Implemented. `knolo skill install <publisher>/<name>` resolves the registry with `resolveRegistryUrl` and does not call `loadCredentials()`.
-3. **`knolo skill search` and `knolo skill info`.** Implemented. Search reads `GET /api/v1/skills` and filters on this machine. Info reads one detail row.
+3. **`knolo skill search` and `knolo skill info`.** Implemented. Search reads `GET /api/v1/skills`, follows `nextCursor`, and filters on this machine. Info reads one detail row.
 4. **Skill install `@version` and `knolo-skills.lock.json`.** Wait for hub item 6. `--force` replaces a directory only when the downloaded pin matches. A mismatch writes nothing.
-5. **Box npm release.** This tree stamps `@knolo/box@0.1.2`. The plugin command is `npx -y @knolo/box@0.1.2 mcp`. `@knolo/box@0.1.1` remains the previous published release.
+5. **Box npm release.** This tree stamps `@knolo/box@0.1.3`. The plugin command is `npx -y @knolo/box@0.1.3 mcp`. `@knolo/box@0.1.1` remains the previous published release.
 
 ### knolo-hub
 

@@ -1,6 +1,6 @@
 {
   "name": "@knolo/exchange",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "Authenticated host transport for Knolo Exchange offers. Core verifies the image. This package moves the bytes.",
   "license": "Apache-2.0",
@@ -34,7 +34,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepublishOnly": "npm run build",
-    "test": "npm run build && node --test test/*.test.mjs"
+    "test": "npm run build && node ../../scripts/run-node-tests.mjs test"
   },
   "dependencies": {
     "@knolo/core": "^6.2.2"

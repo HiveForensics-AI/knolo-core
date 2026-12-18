@@ -1,6 +1,6 @@
 {
   "name": "@knolo/mcp",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "mcpName": "io.github.HiveForensics-AI/knolo",
   "type": "module",
   "description": "Read-only MCP tools an agent uses on a pinned Knowledge Image.",
@@ -40,7 +40,7 @@
   },
   "scripts": {
     "build": "npm run build --workspace @knolo/tools && tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && node ../../scripts/run-node-tests.mjs test",
     "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {

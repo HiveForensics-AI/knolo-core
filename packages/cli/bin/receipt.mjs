@@ -1,5 +1,15 @@
-import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import {
+  mkdir,
+  readdir,
+  readFile,
+  link,
+  rmdir,
+  stat,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { cachePath } from './registry/lockfile.mjs';
@@ -8,6 +18,7 @@ const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
 const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
+const EXPORT_MANIFEST_VERSION = 'knolo-receipt-export-manifest-v1';
 const ANSWER_VERSION = 'knolo-verified-answer-v1';
 const QUERY_ID = /^qr_[a-f0-9]{24}$/;
 const EVIDENCE_ID = /^er_[a-f0-9]{24}$/;
@@ -24,10 +35,12 @@ export async function runReceiptCli(args, options = {}) {
 
 function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
+With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
@@ -39,6 +52,10 @@ Evidence verify checks the record digest and the image pins. It does not replay 
 
 async function exportReceipt(args, options) {
   const { positional, flags } = parseFlags(args);
+  if (flags.all) {
+    if (positional.length !== 0) throw new Error(usage());
+    return exportAllReceipts(flags, options);
+  }
   const receiptId = positional[0];
   if (!receiptId || positional.length !== 1) throw new Error(usage());
   if (!QUERY_ID.test(receiptId) && !EVIDENCE_ID.test(receiptId)) {
@@ -58,6 +75,195 @@ async function exportReceipt(args, options) {
   if (receipt.receiptId !== receiptId) {
     throw new Error('Receipt id does not match the file. Nothing was written.');
   }
+  const bundle = await buildAndValidateBundle(receipt, {
+    config,
+    flags,
+    cwd,
+    core,
+    imageCache: new Map(),
+  });
+  const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+  if (!flags.out) {
+    (options.print ?? console.log)(serialized.trimEnd());
+    return bundle;
+  }
+  const outPath = path.resolve(cwd, flags.out);
+  await writeNewFile(outPath, serialized);
+  (options.print ?? console.log)(
+    JSON.stringify({
+      ok: true,
+      action: 'export',
+      out: outPath,
+      redactedCaller: flags.redact,
+    })
+  );
+  return bundle;
+}
+
+async function exportAllReceipts(flags, options) {
+  const outTarget = flags.outDir ?? flags.out;
+  if (!outTarget) {
+    throw new Error('Batch export requires --out <dir>. Nothing was written.');
+  }
+  if (flags.packRef && !PACK_REF.test(flags.packRef)) {
+    throw new Error(
+      'Pack reference must be publisher/slug@version. Nothing was written.'
+    );
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const core = requiredCore(options.core);
+  const config = flags.config
+    ? await readJson(path.resolve(cwd, flags.config), 'knolo-mcp.json')
+    : null;
+  const auditDir = resolveAuditDir(flags, config, cwd);
+  const entries = await readAuditDirEntries(auditDir);
+  const outDir = path.resolve(cwd, outTarget);
+  const outExisted = await assertDirectoryTarget(outDir);
+
+  const imageCache = new Map();
+  const prepared = [];
+  const skipped = [];
+
+  for (const entry of entries) {
+    if (!entry.isFile()) {
+      skipped.push({
+        file: entry.name,
+        reason: entry.isDirectory() ? 'directory' : 'non-file',
+      });
+      continue;
+    }
+    if (!entry.name.endsWith('.json')) {
+      skipped.push({ file: entry.name, reason: 'non-json' });
+      continue;
+    }
+    const stem = entry.name.slice(0, -'.json'.length);
+    const looksLikeQueryFile = stem.startsWith('qr_');
+    const filePath = path.join(auditDir, entry.name);
+    let record;
+    try {
+      record = await readJson(filePath, 'Receipt');
+    } catch (error) {
+      if (looksLikeQueryFile) {
+        throw new Error(`${messageOf(error)} Nothing was written.`);
+      }
+      skipped.push({ file: entry.name, reason: 'invalid-json' });
+      continue;
+    }
+    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+      if (looksLikeQueryFile) {
+        throw new Error(
+          `Receipt ${entry.name} must be a JSON object. Nothing was written.`
+        );
+      }
+      skipped.push({ file: entry.name, reason: 'non-query-receipt' });
+      continue;
+    }
+    if (record.version !== QUERY_VERSION) {
+      if (looksLikeQueryFile) {
+        throw new Error(
+          `Unsupported receipt version in ${entry.name}. Nothing was written.`
+        );
+      }
+      skipped.push({
+        file: entry.name,
+        reason: 'non-query-receipt',
+        ...(typeof record.version === 'string'
+          ? { version: record.version }
+          : {}),
+      });
+      continue;
+    }
+    if (
+      typeof record.receiptId !== 'string' ||
+      !QUERY_ID.test(record.receiptId) ||
+      record.receiptId !== stem
+    ) {
+      throw new Error(
+        `Receipt id does not match ${entry.name}. Nothing was written.`
+      );
+    }
+    const bundle = await buildAndValidateBundle(record, {
+      config,
+      flags,
+      cwd,
+      core,
+      imageCache,
+    });
+    const fileName = `${record.receiptId}.receipt.json`;
+    const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
+    prepared.push({
+      receiptId: record.receiptId,
+      fileName,
+      serialized,
+      bundleSha256: `sha256-${digest(Buffer.from(serialized, 'utf8'))}`,
+      bundle,
+      createdAt: typeof record.createdAt === 'string' ? record.createdAt : null,
+      imageId: typeof record.imageId === 'string' ? record.imageId : null,
+    });
+  }
+
+  const manifest = {
+    version: EXPORT_MANIFEST_VERSION,
+    auditDir,
+    redactedCaller: flags.redact,
+    exportedCount: prepared.length,
+    skippedCount: skipped.length,
+    entries: prepared.map((item) => ({
+      receiptId: item.receiptId,
+      file: item.fileName,
+      bundleSha256: item.bundleSha256,
+      type: item.bundle.type,
+      createdAt: item.createdAt,
+      imageId: item.imageId,
+      pack: item.bundle.pack,
+      principal: item.bundle.principal,
+      redactedCaller: flags.redact,
+    })),
+    skipped,
+  };
+  const manifestPath = path.join(outDir, 'manifest.json');
+  const manifestSerialized = `${JSON.stringify(manifest, null, 2)}\n`;
+
+  const writtenFiles = [];
+  try {
+    await mkdir(outDir, { recursive: true, mode: 0o700 });
+    for (const item of prepared) {
+      const target = path.join(outDir, item.fileName);
+      await writeNewFile(target, item.serialized);
+      writtenFiles.push(target);
+    }
+    await writeNewFile(manifestPath, manifestSerialized);
+    writtenFiles.push(manifestPath);
+  } catch (error) {
+    for (const file of writtenFiles) {
+      await unlink(file).catch(() => {});
+    }
+    if (!outExisted) {
+      // Another exporter may have published here after our preflight.
+      // Remove only an empty directory, never its remaining contents.
+      await rmdir(outDir).catch(() => {});
+    }
+    throw new Error(`${messageOf(error)} Nothing was written.`);
+  }
+
+  (options.print ?? console.log)(
+    JSON.stringify({
+      ok: true,
+      action: 'export-all',
+      outDir,
+      manifest: manifestPath,
+      exportedCount: prepared.length,
+      skippedCount: skipped.length,
+      redactedCaller: flags.redact,
+    })
+  );
+  return manifest;
+}
+
+async function buildAndValidateBundle(
+  receipt,
+  { config, flags, cwd, core, imageCache }
+) {
   const mount = findMount(config, receipt);
   const policy = await loadPolicy(flags, mount, cwd);
   const principal = resolvePrincipal(receipt, flags);
@@ -83,34 +289,62 @@ async function exportReceipt(args, options) {
     throw new Error('Unsupported receipt version. Nothing was written.');
   }
   if (mount?.path) {
-    const bytes = await readImage(mount.path);
-    if (digest(bytes) !== receipt.byteSha256) {
+    const resolvedMountPath = path.resolve(cwd, mount.path);
+    let cached = imageCache.get(resolvedMountPath);
+    if (!cached) {
+      const bytes = await readImage(resolvedMountPath);
+      cached = { bytes, sha256: digest(bytes) };
+      imageCache.set(resolvedMountPath, cached);
+    }
+    if (cached.sha256 !== receipt.byteSha256) {
       throw new Error(
         'Receipt byte digest does not match the mounted image. Nothing was written.'
       );
     }
     try {
-      core.verifyKnoloReceiptBundleV1(bundle, bytes);
+      core.verifyKnoloReceiptBundleV1(bundle, cached.bytes);
     } catch (error) {
       throw new Error(`${messageOf(error)} Nothing was written.`);
     }
   }
-  const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
-  if (!flags.out) {
-    (options.print ?? console.log)(serialized.trimEnd());
-    return bundle;
-  }
-  const outPath = path.resolve(cwd, flags.out);
-  await writeNewFile(outPath, serialized);
-  (options.print ?? console.log)(
-    JSON.stringify({
-      ok: true,
-      action: 'export',
-      out: outPath,
-      redactedCaller: flags.redact,
-    })
-  );
   return bundle;
+}
+
+async function readAuditDirEntries(auditDir) {
+  let entries;
+  try {
+    entries = await readdir(auditDir, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new Error(
+        `Audit directory was not found: ${auditDir}. Nothing was written.`
+      );
+    }
+    if (error?.code === 'ENOTDIR') {
+      throw new Error(
+        `Audit path is not a directory: ${auditDir}. Nothing was written.`
+      );
+    }
+    throw new Error(`${messageOf(error)} Nothing was written.`);
+  }
+  return entries.sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+  );
+}
+
+async function assertDirectoryTarget(outDir) {
+  try {
+    const info = await stat(outDir);
+    if (!info.isDirectory()) {
+      throw new Error(
+        `Batch export --out path is not a directory: ${outDir}. Nothing was written.`
+      );
+    }
+    return true;
+  } catch (error) {
+    if (error?.code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 async function verifyBundle(args, options) {
@@ -170,10 +404,20 @@ async function citeBundle(args, options) {
   const homeDir = options.homeDir ?? homedir();
   const core = requiredCore(options.core);
   const absolute = path.resolve(cwd, bundlePath);
-  const raw = await readFile(absolute);
+  let raw;
+  try {
+    raw = await readFile(absolute);
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      throw new Error(`Receipt bundle was not found: ${absolute}`);
+    }
+    throw error;
+  }
   let bundle;
   try {
-    bundle = JSON.parse(raw.toString('utf8'));
+    // Windows editors often save JSON with a UTF-8 byte order mark.
+    // Keep hashing `raw` unchanged so bundleSha256 matches the file bytes on disk.
+    bundle = JSON.parse(raw.toString('utf8').replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
@@ -348,7 +592,25 @@ function requiredCore(core) {
   return core;
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
+
+function decodeUtf8OrThrow(bytes, label, filePath) {
+  try {
+    return FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(`${label} is not valid UTF-8: ${filePath}`);
+  }
+}
+
 async function readImage(filePath) {
+  const metadata = await stat(filePath);
+  if (!metadata.isFile()) {
+    throw new Error(`Image must be a regular file: ${filePath}`);
+  }
+  if (metadata.size > MAX_IMAGE_BYTES) {
+    throw new Error(`Image is larger than ${MAX_IMAGE_BYTES} bytes.`);
+  }
   const bytes = await readFile(filePath);
   if (bytes.byteLength > MAX_IMAGE_BYTES) {
     throw new Error(`Image is larger than ${MAX_IMAGE_BYTES} bytes.`);
@@ -357,16 +619,25 @@ async function readImage(filePath) {
 }
 
 async function readJson(filePath, label) {
-  let text;
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath);
+    if (!metadata.isFile()) {
+      throw new Error(`${label} must be a regular file: ${filePath}`);
+    }
+    if (metadata.size > MAX_JSON_BYTES) {
+      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+    }
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, label, filePath);
   try {
-    return JSON.parse(text);
+    // Windows editors often save JSON with a UTF-8 byte order mark.
+    return JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`${label} is invalid JSON: ${filePath}`);
   }
@@ -374,21 +645,30 @@ async function readJson(filePath, label) {
 
 async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
-  let text;
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error('knolo.lock.json must be a regular file within size limits.');
+    }
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, 'knolo.lock.json', filePath);
   let value;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('knolo.lock.json is invalid JSON.');
   }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('knolo.lock.json must be a JSON object.');
+  }
   const packs =
-    value?.packs &&
+    Object.hasOwn(value, 'packs') &&
+    value.packs &&
     typeof value.packs === 'object' &&
     !Array.isArray(value.packs)
       ? value.packs
@@ -397,27 +677,46 @@ async function readLock(cwd) {
 }
 
 async function writeNewFile(filePath, text) {
+  refuseOverwrite(filePath);
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = path.join(
     path.dirname(filePath),
-    `.${path.basename(filePath)}.${process.pid}.next`
+    `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.next`
   );
   try {
-    await writeFile(tempPath, text, { mode: 0o600 });
-    await rename(tempPath, filePath);
+    await writeFile(tempPath, text, { mode: 0o600, flag: 'wx' });
+    // Linking a complete same-directory temp file publishes atomically and
+    // fails with EEXIST rather than replacing another exporter's output.
+    await link(tempPath, filePath);
   } catch (error) {
-    await unlink(tempPath).catch(() => {});
+    if (error?.code === 'EEXIST') throw overwriteError(filePath);
     throw error;
+  } finally {
+    await unlink(tempPath).catch(() => {});
   }
+}
+
+function refuseOverwrite(filePath) {
+  if (existsSync(filePath)) throw overwriteError(filePath);
+}
+
+function overwriteError(filePath) {
+  return new Error(
+    `Refusing to overwrite ${filePath}. Choose a new --out path. Nothing was written.`
+  );
 }
 
 function parseFlags(args) {
   const positional = [];
-  const flags = { redact: false };
+  const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--redact') {
       flags.redact = true;
+      continue;
+    }
+    if (arg === '--all') {
+      flags.all = true;
       continue;
     }
     if (
@@ -425,6 +724,7 @@ function parseFlags(args) {
       arg === '--config' ||
       arg === '--policy' ||
       arg === '--out' ||
+      arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
       arg === '--pack'
@@ -434,6 +734,7 @@ function parseFlags(args) {
         throw new Error(`${arg} requires a value.`);
       index += 1;
       if (arg === '--audit-dir') flags.auditDir = value;
+      else if (arg === '--out-dir') flags.outDir = value;
       else if (arg === '--pack-ref') flags.packRef = value;
       else flags[arg.slice(2)] = value;
       continue;

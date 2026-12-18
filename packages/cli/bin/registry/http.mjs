@@ -4,26 +4,72 @@ import {
   registryErrorMessage,
 } from './errors.mjs';
 
-export async function getJson(
-  url,
-  { fetchImpl = globalThis.fetch, headers = {} } = {}
-) {
+function formatUrlLabel(url) {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return String(url);
+  }
+}
+
+function headerEntries(incoming) {
+  if (!incoming || typeof incoming !== 'object') return [];
+  if (Array.isArray(incoming)) {
+    return incoming.filter(
+      (entry) => Array.isArray(entry) && entry.length >= 2
+    );
+  }
+  if (typeof incoming.entries === 'function') {
+    return incoming.entries();
+  }
+  return Object.entries(incoming);
+}
+
+function mergeHeaders(defaults, incoming) {
+  const byLower = new Map();
+  for (const [key, value] of Object.entries(defaults)) {
+    byLower.set(key.toLowerCase(), [key, value]);
+  }
+  for (const [rawKey, value] of headerEntries(incoming)) {
+    if (value === undefined) continue;
+    const key = String(rawKey);
+    byLower.set(key.toLowerCase(), [key, value]);
+  }
+  return Object.fromEntries(byLower.values());
+}
+
+function ownString(obj, key) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return undefined;
+  if (!Object.hasOwn(obj, key)) return undefined;
+  return typeof obj[key] === 'string' && obj[key] ? obj[key] : undefined;
+}
+
+function normalizeOptions(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  return {
+    fetchImpl:
+      Object.hasOwn(opts, 'fetchImpl') && opts.fetchImpl !== undefined
+        ? opts.fetchImpl
+        : globalThis.fetch,
+    headers:
+      Object.hasOwn(opts, 'headers') && opts.headers !== undefined
+        ? opts.headers
+        : {},
+  };
+}
+
+export async function getJson(url, options = {}) {
+  const { fetchImpl, headers } = normalizeOptions(options);
   return requestJson(url, { fetchImpl, headers, method: 'GET' });
 }
 
-export async function postJson(
-  url,
-  body,
-  { fetchImpl = globalThis.fetch, headers = {} } = {}
-) {
+export async function postJson(url, body, options = {}) {
+  const { fetchImpl, headers } = normalizeOptions(options);
   return requestJson(url, { fetchImpl, headers, method: 'POST', body });
 }
 
-export async function putBytes(
-  url,
-  bytes,
-  { fetchImpl = globalThis.fetch, headers = {} } = {}
-) {
+export async function putBytes(url, bytes, options = {}) {
+  const { fetchImpl, headers } = normalizeOptions(options);
   if (typeof fetchImpl !== 'function')
     throw new Error('This Node runtime does not provide fetch.');
 
@@ -32,12 +78,15 @@ export async function putBytes(
     response = await fetchImpl(url, {
       method: 'PUT',
       redirect: 'follow',
-      headers: { 'content-type': 'application/octet-stream', ...headers },
+      headers: mergeHeaders(
+        { 'content-type': 'application/octet-stream' },
+        headers
+      ),
       body: bytes,
     });
   } catch (error) {
     throw new RegistryNetworkError(
-      `Could not upload artifact to ${new URL(url).origin}.`,
+      `Could not upload artifact to ${formatUrlLabel(url)}.`,
       { url: String(url), cause: error }
     );
   }
@@ -53,10 +102,17 @@ export async function putBytes(
   }
 
   if (!response.ok) {
+    const errorObj =
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      Object.hasOwn(parsed, 'error')
+        ? parsed.error
+        : undefined;
     const detail =
-      (parsed && typeof parsed.error === 'object' && parsed.error?.message) ||
-      (typeof parsed?.error === 'string' && parsed.error) ||
-      (typeof parsed?.message === 'string' && parsed.message) ||
+      ownString(errorObj, 'message') ||
+      ownString(parsed, 'error') ||
+      ownString(parsed, 'message') ||
       (text ? text.slice(0, 240) : '');
     throw new RegistryError(
       `Blob upload failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`,
@@ -68,14 +124,11 @@ export async function putBytes(
     );
   }
 
-  const publicUrl =
-    (parsed && typeof parsed.url === 'string' && parsed.url) ||
-    response.url ||
-    String(url);
+  const publicUrl = ownString(parsed, 'url') || response.url || String(url);
   return {
     status: response.status,
     url: publicUrl,
-    pathname: parsed && typeof parsed.pathname === 'string' ? parsed.pathname : undefined,
+    pathname: ownString(parsed, 'pathname'),
     body: parsed,
   };
 }
@@ -97,20 +150,22 @@ async function requestJson(
     response = await fetchImpl(url, {
       method,
       redirect: 'follow',
-      headers: {
-        accept: 'application/json',
-        ...(requestBody !== undefined
-          ? { 'content-type': 'application/json' }
-          : {}),
-        ...headers,
-      },
+      headers: mergeHeaders(
+        {
+          accept: 'application/json',
+          ...(requestBody !== undefined
+            ? { 'content-type': 'application/json' }
+            : {}),
+        },
+        headers
+      ),
       ...(requestBody !== undefined
         ? { body: JSON.stringify(requestBody) }
         : {}),
     });
   } catch (error) {
     throw new RegistryNetworkError(
-      `Could not reach registry at ${new URL(url).origin}.`,
+      `Could not reach registry at ${formatUrlLabel(url)}.`,
       { url: String(url), cause: error }
     );
   }
@@ -141,7 +196,7 @@ async function requestJson(
   }
 
   if (!response.ok) {
-    const code = typeof body?.code === 'string' ? body.code : undefined;
+    const code = ownString(body, 'code');
     throw new RegistryError(
       registryErrorMessage({
         status: response.status,
@@ -166,7 +221,7 @@ async function readResponseText(response, url) {
     return await response.text();
   } catch (error) {
     throw new RegistryNetworkError(
-      `Could not read registry response from ${new URL(url).origin}.`,
+      `Could not read registry response from ${formatUrlLabel(url)}.`,
       { url: String(url), cause: error }
     );
   }

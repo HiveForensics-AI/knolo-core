@@ -69,20 +69,34 @@ export function resolveEvidenceSelector(
   return { ok: true, id: match.id, text: match.text };
 }
 
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 function selectorMatches(selector: CegEvidenceSelector, object: EvidenceObject): boolean {
-  if ('objectId' in selector) return object.id === selector.objectId;
-  if ('locator' in selector) return object.locator === selector.locator;
-  if ('source' in selector) {
-    if (object.source !== selector.source) return false;
-    if (selector.namespace !== undefined && object.namespace !== selector.namespace) return false;
+  if (!isPlainRecord(selector)) return false;
+  const record = selector as Record<string, unknown>;
+  if (hasOwn(record, 'objectId')) return typeof record.objectId === 'string' && object.id === record.objectId;
+  if (hasOwn(record, 'locator')) return typeof record.locator === 'string' && object.locator === record.locator;
+  if (hasOwn(record, 'source')) {
+    if (typeof record.source !== 'string' || object.source !== record.source) return false;
+    if (hasOwn(record, 'namespace') && record.namespace !== undefined && object.namespace !== record.namespace) return false;
     return true;
   }
-  for (const [key, value] of Object.entries(selector.meta)) {
+  if (!hasOwn(record, 'meta') || !isPlainRecord(record.meta)) return false;
+  const entries = Object.entries(record.meta);
+  if (entries.length === 0) return false;
+  for (const [key, value] of entries) {
+    if (typeof value !== 'string') return false;
     if (key === 'kind') {
       if (object.kind !== value) return false;
       continue;
     }
-    if (object.meta[key] !== value) return false;
+    if (!hasOwn(object.meta, key) || object.meta[key] !== value) return false;
   }
   return true;
 }
@@ -90,11 +104,13 @@ function selectorMatches(selector: CegEvidenceSelector, object: EvidenceObject):
 function toEvidenceObject(object: KnowledgeObjectV1, text: string): EvidenceObject {
   const meta: Record<string, string> = {};
   for (const [key, value] of Object.entries(object.meta)) {
-    if (typeof value === 'string') meta[key] = value;
+    if (typeof value === 'string') {
+      Object.defineProperty(meta, key, { value, enumerable: true, writable: true, configurable: true });
+    }
   }
   const row: EvidenceObject = { id: object.id, kind: object.kind, meta, text };
-  if (typeof object.meta.source === 'string' && object.meta.source.length > 0) row.source = object.meta.source;
-  if (typeof object.meta.namespace === 'string' && object.meta.namespace.length > 0) row.namespace = object.meta.namespace;
-  if (typeof object.meta.locator === 'string' && object.meta.locator.length > 0) row.locator = object.meta.locator;
+  if (hasOwn(object.meta, 'source') && typeof object.meta.source === 'string' && object.meta.source.length > 0) row.source = object.meta.source;
+  if (hasOwn(object.meta, 'namespace') && typeof object.meta.namespace === 'string' && object.meta.namespace.length > 0) row.namespace = object.meta.namespace;
+  if (hasOwn(object.meta, 'locator') && typeof object.meta.locator === 'string' && object.meta.locator.length > 0) row.locator = object.meta.locator;
   return row;
 }

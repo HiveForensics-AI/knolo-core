@@ -1,6 +1,6 @@
 {
   "name": "@knolo/reflex",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Deterministic Reflex behavior packs and runtime selection for Knolo.",
   "author": "Sam Paniagua",
@@ -38,7 +38,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && node ../../scripts/run-node-tests.mjs test",
     "benchmark:local": "npm run build && node scripts/benchmark-local.mjs",
     "prepublishOnly": "npm run build && npm test"
   },

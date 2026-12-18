@@ -1,14 +1,16 @@
 import { createHash, type Hash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { openKnowledgeImageV5 } from '@knolo/core';
+import {
+  matchKnowledgePublishSecretsV5,
+  openKnowledgeImageV5,
+} from '@knolo/core';
 import { citationHeader, sliceText } from './chunk.js';
 import type { BoxConfig, BoxScopeName } from './config.js';
 import { isDeniedPath, isInsideRoot } from './deny.js';
 import {
   chatFileTooLarge,
   FILE_BYTE_CAP,
-  SECRET_PATTERN,
   SESSION_BYTE_CAP,
   SESSION_COUNT_CAP,
   turnTooLarge,
@@ -37,13 +39,18 @@ export type ScopeCorpus = {
 };
 
 const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
+const PRIVATE_BUNDLED_SCOPES = new Set(['memory', 'transcripts']);
 const encoder = new TextEncoder();
 
 export async function digestScopeSources(input: {
   scope: BoxScopeName;
   roots: readonly string[];
   grokHome: string;
-}): Promise<{ sourceDigest: string | null; missingRoot: boolean }> {
+}): Promise<{
+  sourceDigest: string | null;
+  missingRoot: boolean;
+  blocked?: boolean;
+}> {
   const scopes: BoxConfig['scopes'] = {
     files: { roots: [] },
     skills: { roots: [] },
@@ -66,6 +73,9 @@ export async function digestScopeSources(input: {
       missingRoot: scopeMissingRoot(input.roots, corpus),
     };
   } catch (error) {
+    if (error instanceof BoxError && error.code === 'BOX_SECRET') {
+      return { sourceDigest: null, missingRoot: false, blocked: true };
+    }
     if (isUnreadableSource(error)) {
       return { sourceDigest: null, missingRoot: true };
     }
@@ -83,6 +93,20 @@ export function scopeMissingRoot(
       corpus.skipped.some(
         (item) => item.reason === 'missing-root' && item.path === root
       )
+    )
+  );
+}
+
+// True when no configured root exists. An empty scope with at least one
+// readable root records its fingerprint, so text added to that root later is
+// seen even while a sibling root is still missing.
+export function scopeRootsAllMissing(
+  roots: readonly string[],
+  corpus: ScopeCorpus
+): boolean {
+  return roots.every((root) =>
+    corpus.skipped.some(
+      (item) => item.reason === 'missing-root' && item.path === root
     )
   );
 }
@@ -127,13 +151,43 @@ export async function collectCorpora(
 export function selectNewestSessions<
   T extends { updatedAt: string; path: string },
 >(sessions: readonly T[], limit = SESSION_COUNT_CAP): T[] {
-  return [...sessions]
-    .sort(
-      (left, right) =>
-        right.updatedAt.localeCompare(left.updatedAt) ||
-        left.path.localeCompare(right.path)
-    )
-    .slice(0, limit);
+  // A tie at the cap decides which sessions enter the image. Compare UTF-8
+  // bytes so changing the host locale cannot change that selection.
+  return sessions
+    .map((session) => ({
+      session,
+      ...sessionTimestamp(session.updatedAt),
+      pathKey: Buffer.from(session.path),
+    }))
+    .sort((left, right) => {
+      if (left.time !== right.time) {
+        if (left.time === null) return 1;
+        if (right.time === null) return -1;
+        return right.time - left.time;
+      }
+      return (
+        Buffer.compare(right.timeKey, left.timeKey) ||
+        Buffer.compare(left.pathKey, right.pathKey)
+      );
+    })
+    .slice(0, limit)
+    .map(({ session }) => session);
+}
+
+function sessionTimestamp(value: string) {
+  // Require a zone: a local datetime must not depend on the builder's TZ.
+  const match =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.(\d+))?(?:Z|[+-]\d{2}:\d{2})$/iu.exec(
+      value
+    );
+  const time = match ? Date.parse(value) : Number.NaN;
+  if (!Number.isFinite(time))
+    return { time: null, timeKey: Buffer.from(value) };
+  // Date.parse truncates at milliseconds, and .1234 and .123400 are equal.
+  const fraction = match?.[1]?.slice(3) ?? '';
+  let end = fraction.length;
+  while (fraction[end - 1] === '0') end -= 1;
+  return { time, timeKey: Buffer.from(fraction.slice(0, end)) };
 }
 
 async function collectFiles(
@@ -141,7 +195,14 @@ async function collectFiles(
   scope: 'files' | 'skills' | 'memory'
 ): Promise<ScopeCorpus> {
   const skipped: SkippedPath[] = [];
-  const files: Array<{ abs: string; source: string; root: string }> = [];
+  const files: Array<{
+    abs: string;
+    source: string;
+    root: string;
+    key: Buffer;
+  }> = [];
+  const seenFiles = new Set<string>();
+  const seenImages = new Set<string>();
   for (const root of config.scopes[scope].roots) {
     let realRoot: string;
     try {
@@ -157,6 +218,8 @@ async function collectFiles(
     }
     await walk(realRoot, async (abs) => {
       if (!wantedFile(scope, realRoot, abs)) return;
+      if (seenFiles.has(abs)) return;
+      seenFiles.add(abs);
       const info = await stat(abs);
       if (info.size > FILE_BYTE_CAP) {
         skipped.push({
@@ -165,19 +228,17 @@ async function collectFiles(
         });
         return;
       }
-      files.push({
-        abs,
-        source: displayPath(abs, config, realRoot),
-        root: realRoot,
-      });
+      const source = displayPath(abs, config, realRoot);
+      files.push({ abs, source, root: realRoot, key: Buffer.from(source) });
     });
   }
-  files.sort((left, right) => left.source.localeCompare(right.source));
+  // The digest depends on order. Sort by the exact bytes fed into the hash.
+  files.sort((left, right) => Buffer.compare(left.key, right.key));
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
     const text = await readFile(file.abs, 'utf8');
-    digest.update(file.source);
+    digest.update(file.key);
     digest.update('\0');
     digest.update(text);
     digest.update('\0');
@@ -201,7 +262,8 @@ async function collectFiles(
           file.root,
           config,
           digest,
-          skipped
+          skipped,
+          seenImages
         ))
       );
     }
@@ -219,36 +281,57 @@ async function bundledSkillChunks(
   scopeRoot: string,
   config: BoxConfig,
   digest: Hash,
-  skipped: SkippedPath[]
+  skipped: SkippedPath[],
+  seenImages: Set<string>
 ): Promise<IndexedChunk[]> {
   const dir = path.dirname(skillFile);
-  const imagePath = path.join(dir, 'knowledge.v5');
-  const policyPath = path.join(dir, 'policy.json');
-  let imageInfo;
-  let policyInfo;
-  try {
-    imageInfo = await stat(imagePath);
-    policyInfo = await stat(policyPath);
-  } catch {
-    return [];
-  }
-  if (!imageInfo.isFile() || !policyInfo.isFile()) return [];
-  const imageSource = displayPath(imagePath, config, scopeRoot);
-  if (imageInfo.size > FILE_BYTE_CAP) {
+  const imageFile = await resolveAllowedSidecar(
+    path.join(dir, 'knowledge.v5'),
+    scopeRoot
+  );
+  const policyFile = await resolveAllowedSidecar(
+    path.join(dir, 'policy.json'),
+    scopeRoot
+  );
+  if (!imageFile || !policyFile) return [];
+  if (seenImages.has(imageFile.realPath)) return [];
+  seenImages.add(imageFile.realPath);
+  const imageSource = displayPath(imageFile.realPath, config, scopeRoot);
+  if (imageFile.size > FILE_BYTE_CAP) {
     skipped.push({ path: imageSource, reason: 'too-large' });
     return [];
   }
-  const bytes = await readFile(imagePath);
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(imageFile.realPath);
+  } catch {
+    return [];
+  }
   digest.update(imageSource);
   digest.update('\0');
   digest.update(bytes);
   digest.update('\0');
-  let objects: Array<{ kind: string; bytes: Uint8Array }>;
+  let objects: Array<{
+    kind: string;
+    bytes: Uint8Array;
+    meta?: Record<string, unknown>;
+  }>;
   try {
     objects = openKnowledgeImageV5(bytes).materialize().objects;
   } catch {
     skipped.push({ path: imageSource, reason: 'unreadable-image' });
     return [];
+  }
+  for (const object of objects) {
+    if (object.kind !== 'chunk') continue;
+    const objectScope =
+      typeof object.meta?.scope === 'string' ? object.meta.scope : '';
+    if (PRIVATE_BUNDLED_SCOPES.has(objectScope)) {
+      throw new BoxError(
+        'BOX_SECRET',
+        `Bundled skill image ${imageSource} contains private scope ${objectScope} and cannot be indexed into skills. No new image was written.`
+      );
+    }
   }
   const chunks: IndexedChunk[] = [];
   for (const object of objects) {
@@ -278,6 +361,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     root: string;
     updatedAt: string;
   }> = [];
+  const seenSessions = new Set<string>();
   for (const root of config.scopes.transcripts.roots) {
     let realRoot: string;
     try {
@@ -293,9 +377,12 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
     }
     await walk(realRoot, async (abs) => {
       if (path.basename(abs) !== 'summary.json') return;
+      const dir = path.dirname(abs);
+      if (seenSessions.has(dir)) return;
+      seenSessions.add(dir);
       const summary = await readSummary(abs);
       found.push({
-        dir: path.dirname(abs),
+        dir,
         root: realRoot,
         updatedAt: summary.updated_at ?? summary.created_at ?? '',
       });
@@ -310,6 +397,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   );
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
+  const seenChats = new Set<string>();
   for (const session of selected) {
     const summaryPath = path.join(session.dir, 'summary.json');
     const summary = await readSummary(summaryPath);
@@ -333,54 +421,59 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
         })
       );
     }
-    const chatPath = path.join(session.dir, 'chat_history.jsonl');
-    try {
-      const info = await stat(chatPath);
-      if (chatFileTooLarge(info.size)) {
+    const chatFile = await resolveAllowedSidecar(
+      path.join(session.dir, 'chat_history.jsonl'),
+      session.root
+    );
+    if (chatFile && !seenChats.has(chatFile.realPath)) {
+      seenChats.add(chatFile.realPath);
+      const chatSource = displayPath(chatFile.realPath, config, session.root);
+      if (chatFileTooLarge(chatFile.size)) {
         skipped.push({
-          path: displayPath(chatPath, config, session.root),
+          path: chatSource,
           reason: 'too-large',
         });
       } else {
-        const raw = await readFile(chatPath, 'utf8');
-        let turn = 0;
-        let keptBytes = 0;
-        for (const line of raw.split('\n')) {
-          if (!line.trim()) continue;
-          let row: { type?: unknown; content?: unknown };
-          try {
-            row = JSON.parse(line) as { type?: unknown; content?: unknown };
-          } catch {
-            continue;
+        try {
+          const raw = await readFile(chatFile.realPath, 'utf8');
+          let turn = 0;
+          let keptBytes = 0;
+          for (const line of raw.split('\n')) {
+            if (!line.trim()) continue;
+            let row: { type?: unknown; content?: unknown };
+            try {
+              row = JSON.parse(line) as { type?: unknown; content?: unknown };
+            } catch {
+              continue;
+            }
+            if (row.type !== 'user' && row.type !== 'assistant') continue;
+            turn += 1;
+            const text = textFromContent(row.content).trim();
+            if (!text || turnTooLarge(text)) continue;
+            const size = Buffer.byteLength(text);
+            if (keptBytes + size > SESSION_BYTE_CAP) break;
+            keptBytes += size;
+            const locator = `turn ${turn}`;
+            digest.update(chatSource);
+            digest.update('\0');
+            digest.update(String(turn));
+            digest.update('\0');
+            digest.update(text);
+            digest.update('\0');
+            chunks.push(
+              chunk({
+                source: chatSource,
+                locator,
+                when,
+                agent,
+                body: text,
+              })
+            );
           }
-          if (row.type !== 'user' && row.type !== 'assistant') continue;
-          turn += 1;
-          const text = textFromContent(row.content).trim();
-          if (!text || turnTooLarge(text)) continue;
-          const size = Buffer.byteLength(text);
-          if (keptBytes + size > SESSION_BYTE_CAP) break;
-          keptBytes += size;
-          const chatSource = displayPath(chatPath, config, session.root);
-          const locator = `turn ${turn}`;
-          digest.update(chatSource);
-          digest.update('\0');
-          digest.update(String(turn));
-          digest.update('\0');
-          digest.update(text);
-          digest.update('\0');
-          chunks.push(
-            chunk({
-              source: chatSource,
-              locator,
-              when,
-              agent,
-              body: text,
-            })
-          );
+        } catch {
+          // A session chat file may become unreadable between stat and read.
         }
       }
-    } catch {
-      // A session can have a summary and no chat file.
     }
   }
   return {
@@ -431,14 +524,35 @@ type SessionSummary = {
 };
 
 async function readSummary(filePath: string): Promise<SessionSummary> {
+  let parsed: unknown;
   try {
-    const parsed = JSON.parse(
-      await readFile(filePath, 'utf8')
-    ) as SessionSummary;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    parsed = JSON.parse(await readFile(filePath, 'utf8'));
   } catch {
     return {};
   }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {};
+  }
+  // Keep only string fields. A number or object here (an epoch timestamp, a
+  // hand-edited file) must not reach the session sort or the citation text.
+  const record = parsed as Record<string, unknown>;
+  const summary: SessionSummary = {};
+  for (const key of [
+    'agent_name',
+    'generated_title',
+    'session_summary',
+    'created_at',
+    'updated_at',
+  ] as const) {
+    const value = record[key];
+    if (typeof value === 'string') summary[key] = value;
+  }
+  const info = record.info;
+  if (info && typeof info === 'object' && !Array.isArray(info)) {
+    const cwd = (info as Record<string, unknown>).cwd;
+    if (typeof cwd === 'string') summary.info = { cwd };
+  }
+  return summary;
 }
 
 function textFromContent(content: unknown): string {
@@ -530,6 +644,32 @@ async function walk(
   await descend(root);
 }
 
+async function resolveAllowedSidecar(
+  candidatePath: string,
+  scopeRoot: string
+): Promise<{ realPath: string; size: number } | null> {
+  let realPath: string;
+  try {
+    realPath = await realpath(candidatePath);
+  } catch {
+    return null;
+  }
+  if (
+    !isInsideRoot(scopeRoot, realPath) ||
+    deniedResolvedPath(scopeRoot, realPath)
+  ) {
+    return null;
+  }
+  let info;
+  try {
+    info = await stat(realPath);
+  } catch {
+    return null;
+  }
+  if (!info.isFile()) return null;
+  return { realPath, size: info.size };
+}
+
 function deniedResolvedPath(root: string, target: string): boolean {
   const relative = path.relative(root, target);
   return relative !== '' && isDeniedPath(relative);
@@ -557,10 +697,25 @@ function displayPath(
 
 function assertNoSecrets(chunks: readonly IndexedChunk[]): void {
   for (const chunk of chunks) {
-    if (SECRET_PATTERN.test(chunk.text)) {
+    // Check both chunk text and citation/meta fields so build matches checkKnowledgePublishV5.
+    const candidateText = [
+      chunk.text,
+      chunk.scope,
+      chunk.source,
+      chunk.locator,
+      chunk.when,
+      chunk.agent,
+    ]
+      .filter(
+        (value): value is string =>
+          typeof value === 'string' && value.length > 0
+      )
+      .join('\n');
+    const matched = matchKnowledgePublishSecretsV5(candidateText);
+    if (matched.length > 0) {
       throw new BoxError(
         'BOX_SECRET',
-        'A private-key or token pattern matched indexed text. No new image was written.'
+        `Indexed content matched a publish secret check (${matched.join(', ')}). No new image was written.`
       );
     }
   }

@@ -36,6 +36,32 @@ const cliPath = path.resolve(
   '../bin/knolo.mjs'
 );
 
+// The fake knolo-box is a POSIX script. On Windows the CLI resolves the
+// npm-style .cmd shim, so write one that forwards to the same script. The
+// tests set PATH to the shim directory only, so the wrapper embeds an
+// absolute bash path instead of relying on PATH.
+function bashPath() {
+  if (process.platform !== 'win32') return 'bash';
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    const candidate = path.join(dir, 'bash.exe');
+    if (existsSync(candidate)) return candidate;
+  }
+  return 'bash';
+}
+
+function writeBox(binDir, script) {
+  const file = path.join(binDir, 'knolo-box');
+  writeFileSync(file, script);
+  chmodSync(file, 0o755);
+  if (process.platform === 'win32') {
+    writeFileSync(
+      path.join(binDir, 'knolo-box.cmd'),
+      `@"${bashPath()}" "%~dp0knolo-box" %*\r\n`
+    );
+  }
+  return file;
+}
+
 const receiptBody = [
   'Cite the receipt id.',
   'A receipt is an integrity check. It does not mean a claim is proven.',
@@ -95,6 +121,54 @@ test('skill names and guidance stay explicit', () => {
   assert.match(
     guidanceError(`Cite the receipt in /home/shared.\n${receiptBody}`),
     /SKILL_GUIDANCE/
+  );
+});
+
+test('a SKILL.md saved with CRLF line endings checks, packs, and installs', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillDir = path.join(root, 'refund-policy');
+  const skillFile = path.join(skillDir, 'SKILL.md');
+  writeFileSync(
+    skillFile,
+    readFileSync(skillFile, 'utf8').replace(/\n/g, '\r\n')
+  );
+  writeFileSync(
+    path.join(skillDir, 'knowledge', 'refunds.md'),
+    'Refunds are allowed within thirty days.\r\n'
+  );
+  const checked = run(['skill', 'check', 'refund-policy'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  const packed = run(['skill', 'pack', 'refund-policy', '--out', 'pack'], root);
+  assert.equal(packed.status, 0, packed.stderr);
+  const manifest = JSON.parse(
+    readFileSync(path.join(root, 'pack', 'manifest.json'), 'utf8')
+  );
+  assert.equal(manifest.name, 'refund-policy');
+  assert.equal(
+    manifest.description,
+    'Cite the pinned Knolo image for refund-policy before answering.'
+  );
+  assert.deepEqual(
+    readFileSync(path.join(root, 'pack', 'SKILL.md')),
+    readFileSync(skillFile)
+  );
+  const installed = run(
+    [
+      'skill',
+      'install',
+      '--pack',
+      path.join(root, 'pack'),
+      '--dir',
+      path.join(root, 'skills'),
+    ],
+    root
+  );
+  assert.equal(installed.status, 0, installed.stderr);
+  assert.equal(
+    existsSync(path.join(root, 'skills', 'refund-policy', 'SKILL.md')),
+    true
   );
 });
 
@@ -799,7 +873,8 @@ test('skill search and info read the public catalog without a token', async () =
       : undefined;
     calls.push({ url: String(url), auth: auth?.[1] });
     const href = String(url);
-    if (href.endsWith('/api/v1/skills')) {
+    const parsed = new URL(href);
+    if (parsed.pathname === '/api/v1/skills') {
       return json(200, {
         skills: [
           {
@@ -859,7 +934,12 @@ test('skill search and info read the public catalog without a token', async () =
   assert.equal(found.skills[0].archiveSha256, undefined);
   assert.match(lines.join('\n'), /acme\/refund-policy/);
   assert.equal(calls[0].auth, undefined);
-  assert.match(calls[0].url, /^https:\/\/hub\.example\.test\/api\/v1\/skills$/);
+  const firstCatalog = new URL(calls[0].url);
+  assert.equal(firstCatalog.origin, 'https://hub.example.test');
+  assert.equal(firstCatalog.pathname, '/api/v1/skills');
+  assert.equal(firstCatalog.searchParams.get('limit'), '100');
+  assert.equal(firstCatalog.searchParams.get('cursor'), null);
+  assert.equal(firstCatalog.searchParams.get('q'), null);
 
   const none = [];
   const empty = await searchSkills('not-in-catalog', {
@@ -951,15 +1031,13 @@ test('skill install defaults to ~/.knolo/skills and rebuilds once', async (t) =>
     })}\n`
   );
   mkdirSync(bin);
-  const box = path.join(bin, 'knolo-box');
-  writeFileSync(
-    box,
+  const box = writeBox(
+    bin,
     `#!/bin/sh
 printf '%s\\n' "$*" >> ${JSON.stringify(log)}
 exit 0
 `
   );
-  chmodSync(box, 0o755);
   const warnings = [];
   const installed = await installSkill(undefined, {
     pack: path.join(root, 'pack'),
@@ -1069,15 +1147,13 @@ test('skill install adds the hub skills root before rebuild', async () => {
     })}\n`
   );
   mkdirSync(bin);
-  const box = path.join(bin, 'knolo-box');
-  writeFileSync(
-    box,
+  const box = writeBox(
+    bin,
     `#!/bin/sh
 printf '%s\\n' "$*" >> ${JSON.stringify(log)}
 exit 0
 `
   );
-  chmodSync(box, 0o755);
   await installSkill(undefined, {
     pack: path.join(root, 'pack'),
     env: { HOME: home, PATH: bin },
@@ -1116,9 +1192,7 @@ test('skill install writes the hub skills root as HOME spells it', async () => {
     `${JSON.stringify({ scopes: { skills: { roots: ['/keep-me'] } } })}\n`
   );
   mkdirSync(bin);
-  const box = path.join(bin, 'knolo-box');
-  writeFileSync(box, '#!/bin/sh\nexit 0\n');
-  chmodSync(box, 0o755);
+  const box = writeBox(bin, '#!/bin/sh\nexit 0\n');
   const errors = [];
   const install = (dir) =>
     installSkill(undefined, {
@@ -1246,5 +1320,58 @@ test('research skills check, pack, and install from a local catalog', (t) => {
     assert.match(text, new RegExp(`^name: ${name}$`, 'm'));
     assert.match(text, /integrity check/);
     assertNoHostLayout(text);
+  }
+});
+
+test('assertSkillPutUrl rejects bracketed IPv6, IPv4-mapped, CGNAT, and internal hosts', async () => {
+  const { assertSkillPutUrl } = await import('../bin/skill.mjs');
+  for (const blocked of [
+    'https://[::1]/upload',
+    'https://[::]/upload',
+    'https://[fe80::1]/upload',
+    'https://[fc00::1]/upload',
+    'https://[fd12:3456:789a::1]/upload',
+    'https://[::ffff:127.0.0.1]/upload',
+    'https://[::ffff:10.0.0.5]/upload',
+    'https://[::ffff:169.254.169.254]/upload',
+    'https://100.64.0.1/upload',
+    'https://192.0.0.1/upload',
+    'https://192.0.2.1/upload',
+    'https://198.18.0.1/upload',
+    'https://198.51.100.1/upload',
+    'https://203.0.113.1/upload',
+    'https://224.0.0.1/upload',
+    'https://service.internal/upload',
+    'https://router.home.arpa/upload',
+    'https://private.example.com/upload',
+  ]) {
+    assert.throws(
+      () => assertSkillPutUrl(blocked),
+      /refusing a private upload URL/,
+      `expected ${blocked} to be rejected`
+    );
+  }
+
+  for (const allowed of [
+    'https://abc.public.blob.vercel-storage.com/sha256/test',
+    'https://192.0.1.1/upload',
+  ]) {
+    assert.equal(assertSkillPutUrl(allowed), allowed);
+  }
+});
+
+test('runSkillCli rejects unknown options, cross-subcommand flags, and extra positional arguments', async () => {
+  const { runSkillCli } = await import('../bin/skill.mjs');
+  for (const [args, pattern] of [
+    [['init', 'my-skill', '--bogus'], /Unknown skill option "--bogus"/],
+    [['init', 'my-skill', '--__proto__', 'x'], /Unknown skill option "--__proto__"/],
+    [['init', 'my-skill', '--registry', 'https://hub.example'], /Unknown skill option "--registry" for init/],
+    [['init', 'my-skill', 'stray'], /Unexpected skill argument "stray"/],
+    [['check', '.', '--pack', 'x.knolo-skill'], /Unknown skill option "--pack" for check/],
+    [['list', '--out', 'dist'], /Unknown skill option "--out" for list/],
+    [['list', 'stray'], /Unexpected skill argument "stray"/],
+    [['info', 'acme/refund', 'stray'], /Unexpected skill argument "stray"/],
+  ]) {
+    await assert.rejects(() => runSkillCli(args), pattern);
   }
 });

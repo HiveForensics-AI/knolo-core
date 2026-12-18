@@ -51,7 +51,9 @@ function headingSlugs(markdown) {
       .toLowerCase()
       .replace(/[^\p{L}\p{N}\s-]/gu, '')
       .trim()
-      .replace(/\s+/g, '-');
+      // GitHub keeps adjacent spaces as separate hyphens after removing punctuation:
+      // 'Querying & Results' becomes 'querying--results'.
+      .replace(/\s/g, '-');
     if (!heading) continue;
     const count = counts.get(heading) ?? 0;
     counts.set(heading, count + 1);
@@ -61,7 +63,9 @@ function headingSlugs(markdown) {
 }
 
 function isExternalTarget(target) {
-  return target.startsWith('#') || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target);
+  // A #fragment is an internal heading link, not an external URL.
+  // Skipping it hides broken links in the same Markdown document.
+  return /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target);
 }
 
 const markdownFiles = collectMarkdownFiles(root);

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present && node --test .github/actions/knolo-verify/test/run.test.mjs && node --test plugins/knolo/test/skill.test.mjs plugins/cursor-knolo/test/plugin.test.mjs packages/mcp/listings/lobehub/plugin.test.mjs examples/pack-share/smoke.mjs examples/scheduled-rebuild/smoke.mjs examples/compose-packs/smoke.mjs",
+    "test": "npm run test --workspaces --if-present && node --test .github/actions/knolo-verify/test/run.test.mjs && node --test plugins/knolo/test/skill.test.mjs plugins/cursor-knolo/test/plugin.test.mjs packages/mcp/listings/lobehub/plugin.test.mjs examples/pack-share/smoke.mjs examples/scheduled-rebuild/smoke.mjs examples/compose-packs/smoke.mjs examples/box-offline-query/smoke.mjs",
     "format": "npm run format --workspace @knolo/core",
     "format:check": "npm run format:check --workspace @knolo/core",
     "knolo": "node ./packages/cli/bin/knolo.mjs",

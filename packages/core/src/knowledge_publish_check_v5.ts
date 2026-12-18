@@ -1,10 +1,11 @@
 import {
+  decodeCanonicalCbor,
   mountKnowledgeImageV5,
   verifyKnowledgeImageV5,
   type KnowledgeObjectV1,
 } from './knowledge_image_v5.js';
 import { sha256Hex } from './utils/sha256.js';
-import { getTextDecoder } from './utils/utf8.js';
+import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 
 const SPDX_LICENSE =
   /^(?:[A-Za-z0-9][A-Za-z0-9.+-]{0,63})(?: (?:AND|OR|WITH) [A-Za-z0-9][A-Za-z0-9.+-]{0,63})*$/u;
@@ -15,29 +16,70 @@ const HOME_PATH =
   /(?:^|[\s"'`=(])(?:~\/|\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/u;
 
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
+const TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/gu;
 
-const SECRET_RULES: ReadonlyArray<{ id: string; pattern: RegExp }> = [
-  {
-    id: 'private-key',
-    pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
-  },
-  { id: 'github-token', pattern: /\bghp_[A-Za-z0-9]{20,}\b/u },
-  { id: 'github-fine-grained-pat', pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u },
-  { id: 'aws-access-key', pattern: /\bAKIA[0-9A-Z]{16}\b/u },
-  { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
-  { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
-  { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
-  {
-    id: 'bearer-token',
-    pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
-  },
-  { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
-  {
-    id: 'env-secret',
-    pattern:
-      /^(?:export[ \t]+)?(?:AWS_SECRET_ACCESS_KEY|AWS_SECRET_KEY|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|DATABASE_URL|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+/mu,
-  },
-];
+export type KnowledgePublishSecretRuleV5 = {
+  id: string;
+  pattern: RegExp;
+};
+
+/**
+ * Shared secret rules enforced at both build time (@knolo/box) and publish/export time.
+ */
+export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSecretRuleV5> =
+  [
+    {
+      id: 'private-key',
+      pattern: /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/u,
+    },
+    // ghp_ personal, gho_ OAuth, ghu_ user-to-server, ghs_ server-to-server,
+    // ghr_ refresh.
+    { id: 'github-token', pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/u },
+    { id: 'github-fine-grained-pat', pattern: /\bgithub_pat_[A-Za-z0-9_]+\b/u },
+    // AKIA long-lived keys and ASIA temporary STS keys.
+    { id: 'aws-access-key', pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/u },
+    { id: 'google-api-key', pattern: /\bAIza[0-9A-Za-z_-]{35}\b/u },
+    { id: 'slack-token', pattern: /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/u },
+    { id: 'stripe-live-key', pattern: /\b(?:sk|rk)_live_[0-9A-Za-z]{16,}\b/u },
+    {
+      id: 'bearer-token',
+      pattern: /\bBearer[ \t]+[A-Za-z0-9\-._~+/]{20,}={0,2}\b/u,
+    },
+    { id: 'hub-token', pattern: /\bkno_[A-Za-z0-9]{16,}\b/u },
+    { id: 'npm-token', pattern: /\bnpm_[A-Za-z0-9]{36}\b/u },
+    { id: 'gitlab-token', pattern: /\bglpat-[0-9A-Za-z_-]{20,}/u },
+    { id: 'ai-api-key', pattern: /\bsk-(?:ant|proj)-[0-9A-Za-z_-]{20,}/u },
+    {
+      id: 'slack-webhook',
+      pattern:
+        /\bhooks\.slack\.com\/services\/T[0-9A-Z]+\/B[0-9A-Z]+\/[0-9A-Za-z]{20,}/u,
+    },
+    {
+      id: 'env-secret',
+      // A variable whose name says it holds a secret, such as API_KEY,
+      // OPENAI_API_KEY, GITHUB_TOKEN or DB_PASSWORD, set to a non-empty value.
+      // The name must end in the secret word, so TOKEN_LIMIT=5 is not a hit.
+      // A bare TOKEN suffix also names tokenizer special tokens and token
+      // counts (PAD_TOKEN = "<pad>", EOS_TOKEN, MAX_TOKEN = 512), which are
+      // common in ML code samples and are not credentials.
+      pattern:
+        /^[ \t]*(?:export[ \t]+)?(?:[A-Z][A-Z0-9]*_)*(?:SECRET|SECRET_KEY|API_KEY|API_TOKEN|ACCESS_TOKEN|AUTH_TOKEN|PRIVATE_TOKEN|ACCESS_KEY|PRIVATE_KEY|(?<!(?:^|[ \t_])(?:PAD|UNK|BOS|EOS|SOS|EOT|SEP|CLS|MASK|START|END|STOP|SPECIAL|MAX|MIN|NUM)_)TOKEN|PASSWORD|PASSWD)[ \t]*=[ \t]*\S+|^[ \t]*(?:export[ \t]+)?DATABASE_URL[ \t]*=[ \t]*\S+/mu,
+    },
+  ];
+
+/**
+ * Returns the rule ids of any publish secret rules that match the supplied text.
+ * Matched secret text is never copied into the return value.
+ */
+export function matchKnowledgePublishSecretsV5(text: string): string[] {
+  const matched: string[] = [];
+  for (const rule of KNOWLEDGE_PUBLISH_SECRET_RULES_V5) {
+    if (rule.pattern.test(text)) {
+      matched.push(rule.id);
+    }
+  }
+  return matched;
+}
 
 export type KnowledgePublishFindingCodeV5 =
   'secret' | 'email' | 'home-path' | 'path' | 'private-scope' | 'license';
@@ -73,11 +115,29 @@ export function checkKnowledgePublishV5(
   input: ArrayBufferLike | Uint8Array,
   options: KnowledgePublishCheckOptionsV5 = {}
 ): KnowledgePublishReportV5 {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new Error('Publish check options must be an object.');
+  }
+  const rawLicense = ownField(options, 'license');
+  if (rawLicense !== undefined && typeof rawLicense !== 'string') {
+    throw new Error('Publish check license option must be a string.');
+  }
+  const rawAllowPrivate = ownField(options, 'allowPrivate');
+  if (rawAllowPrivate !== undefined && typeof rawAllowPrivate !== 'boolean') {
+    throw new Error('Publish check allowPrivate option must be a boolean.');
+  }
+  const rawAllowFindings = ownField(options, 'allowFindings');
+  if (rawAllowFindings !== undefined && typeof rawAllowFindings !== 'boolean') {
+    throw new Error('Publish check allowFindings option must be a boolean.');
+  }
+  const allowPrivate = rawAllowPrivate === true;
+  const allowFindings = rawAllowFindings === true;
+
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const verified = verifyKnowledgeImageV5(bytes);
   const image = mountKnowledgeImageV5(bytes);
   const findings: KnowledgePublishFindingV5[] = [];
-  const license = options.license?.trim() ?? '';
+  const license = rawLicense?.trim() ?? '';
   if (!SPDX_LICENSE.test(license)) {
     findings.push({
       code: 'license',
@@ -86,35 +146,69 @@ export function checkKnowledgePublishV5(
   }
 
   const boxImage = image.commit.actor === 'knolo-box';
-  const chunks = image.objects.filter((object) => object.kind === 'chunk');
   const scopes = new Set<string>();
   const privateScopes = new Set<string>();
-  for (const chunk of chunks) {
-    const scope = stringField(chunk.meta, 'scope');
-    const chunkPath = stringField(chunk.meta, 'path');
-    if (scope) scopes.add(scope);
+  let chunks = 0;
+  for (const object of image.objects) {
+    const scope = stringField(object.meta, 'scope');
+    const reportScope = safeReportValue(scope);
+    if (reportScope) scopes.add(reportScope);
     if (scope && PRIVATE_SCOPES.has(scope)) privateScopes.add(scope);
-    const located = chunkPath ?? citationSource(chunk);
-    if (boxImage && !chunkPath) {
-      findings.push(pathFinding(scope, undefined, 'chunk path is missing'));
-    }
-    if (chunkPath) {
-      const problem = relativePathProblem(chunkPath);
-      if (problem) {
-        findings.push(
-          pathFinding(scope, chunkPath, 'chunk path is not relative')
-        );
+
+    if (object.kind !== 'chunk') {
+      const matches = new Set<string>();
+      for (const value of [object.meta, nonChunkPayload(object)]) {
+        for (const text of stringsIn(value, true)) {
+          for (const ruleId of matchSecretsWithControlSeparators(text)) {
+            matches.add(ruleId);
+          }
+        }
       }
+      for (const ruleId of matches) {
+        findings.push({
+          code: 'secret',
+          ...(reportScope ? { scope: reportScope } : {}),
+          detail: `matched ${ruleId} in ${object.kind} object ${object.id}`,
+        });
+      }
+      continue;
     }
-    const source = citationSource(chunk);
+
+    const chunk = object;
+    chunks++;
+    const chunkPath = stringField(chunk.meta, 'path');
+    const chunkText = getTextDecoder().decode(chunk.bytes);
+    const header = citationHeader(chunkText);
+    const source = header
+      ?.split('\n')
+      .find((line) => line.startsWith('source: '))
+      ?.slice('source: '.length);
+    const located = safeReportValue(chunkPath ?? source);
+    if (boxImage && !chunkPath) {
+      findings.push(
+        pathFinding(reportScope, undefined, 'chunk path is missing')
+      );
+    }
+    if (chunkPath && relativePathProblem(chunkPath)) {
+      findings.push(
+        pathFinding(reportScope, located, 'chunk path is not relative')
+      );
+    }
     if (source && source !== chunkPath && relativePathProblem(source)) {
-      findings.push(pathFinding(scope, source, 'chunk path is not relative'));
+      findings.push(
+        pathFinding(
+          reportScope,
+          safeReportValue(source),
+          'chunk path is not relative'
+        )
+      );
     }
-    const headers = headerStrings(chunk);
+    const headers = [...stringsIn(chunk.meta)];
+    if (header) headers.push(header);
     if (headers.some((value) => EMAIL_ADDRESS.test(value))) {
       findings.push({
         code: 'email',
-        ...(scope ? { scope } : {}),
+        ...(reportScope ? { scope: reportScope } : {}),
         ...(located ? { path: located } : {}),
         detail: 'email address in a chunk header',
       });
@@ -122,21 +216,18 @@ export function checkKnowledgePublishV5(
     if (headers.some((value) => HOME_PATH.test(value))) {
       findings.push({
         code: 'home-path',
-        ...(scope ? { scope } : {}),
+        ...(reportScope ? { scope: reportScope } : {}),
         ...(located ? { path: located } : {}),
         detail: 'absolute home path in a chunk header',
       });
     }
-    const secretText = [getTextDecoder().decode(chunk.bytes), ...headers].join(
-      '\n'
-    );
-    for (const rule of SECRET_RULES) {
-      if (!rule.pattern.test(secretText)) continue;
+    const secretText = [chunkText, ...headers].join('\n');
+    for (const ruleId of matchKnowledgePublishSecretsV5(secretText)) {
       findings.push({
         code: 'secret',
-        ...(scope ? { scope } : {}),
+        ...(reportScope ? { scope: reportScope } : {}),
         ...(located ? { path: located } : {}),
-        detail: `matched ${rule.id}`,
+        detail: `matched ${ruleId}`,
       });
     }
   }
@@ -150,18 +241,18 @@ export function checkKnowledgePublishV5(
   }
 
   const overrides: string[] = [];
-  if (options.allowPrivate) overrides.push('allow-private');
-  if (options.allowFindings) overrides.push('allow-findings');
+  if (allowPrivate) overrides.push('allow-private');
+  if (allowFindings) overrides.push('allow-findings');
   const confirmations: string[] = [];
-  if (options.allowPrivate && privateScopes.size > 0) {
+  if (allowPrivate && privateScopes.size > 0) {
     confirmations.push(
       `Private scopes included: ${[...privateScopes].sort().join(', ')}.`
     );
   }
   const blocking = findings.filter((finding) => {
     if (finding.code === 'license') return true;
-    if (finding.code === 'private-scope') return options.allowPrivate !== true;
-    return options.allowFindings !== true;
+    if (finding.code === 'private-scope') return !allowPrivate;
+    return !allowFindings;
   });
 
   return {
@@ -170,7 +261,7 @@ export function checkKnowledgePublishV5(
     stateRoot: verified.stateRoot,
     sha256: sha256Hex(bytes),
     bytes: bytes.byteLength,
-    chunks: chunks.length,
+    chunks,
     scopes: [...scopes].sort(),
     license: license || null,
     overrides,
@@ -192,12 +283,32 @@ function pathFinding(
   };
 }
 
+function ownField<T extends object, K extends keyof T>(
+  value: T,
+  key: K
+): T[K] | undefined {
+  return Object.prototype.hasOwnProperty.call(value, key)
+    ? value[key]
+    : undefined;
+}
+
 function stringField(
   meta: Record<string, unknown>,
   key: string
 ): string | undefined {
-  const value = meta[key];
+  const value = ownField(meta, key);
   return typeof value === 'string' ? value : undefined;
+}
+
+function matchSecretsWithControlSeparators(text: string): string[] {
+  // Preserve line-anchored rules on either side of control separators.
+  return matchKnowledgePublishSecretsV5(text.replace(TEXT_CONTROLS, '\n'));
+}
+
+function safeReportValue(value: string | undefined): string | undefined {
+  if (value && matchSecretsWithControlSeparators(value).length === 0)
+    return value;
+  return undefined;
 }
 
 function relativePathProblem(value: string): string | undefined {
@@ -216,14 +327,6 @@ function relativePathProblem(value: string): string | undefined {
   return undefined;
 }
 
-function headerStrings(chunk: KnowledgeObjectV1): string[] {
-  const values: string[] = [];
-  collectStrings(chunk.meta, values);
-  const header = citationHeader(getTextDecoder().decode(chunk.bytes));
-  if (header) values.push(header);
-  return values;
-}
-
 function citationHeader(text: string): string | undefined {
   const splitAt = text.indexOf('\n\n');
   if (splitAt <= 0) return undefined;
@@ -238,25 +341,71 @@ function citationHeader(text: string): string | undefined {
   return header;
 }
 
-function citationSource(chunk: KnowledgeObjectV1): string | undefined {
-  const header = citationHeader(getTextDecoder().decode(chunk.bytes));
-  if (!header) return undefined;
-  const line = header
-    .split('\n')
-    .find((candidate) => candidate.startsWith('source: '));
-  return line?.slice('source: '.length);
+function nonChunkPayload(object: KnowledgeObjectV1): unknown {
+  const { bytes } = object;
+  const initial = bytes[0];
+  // CBOR major types 2–5 cover byte strings, text strings, arrays, and maps.
+  // Decode the full canonical metadata payload so text and bytes stay typed.
+  if (object.kind === 'metadata' && initial >= 0x40 && initial < 0xc0) {
+    try {
+      return decodeCanonicalCbor(bytes);
+    } catch {
+      // UTF-8 metadata can share the same initial byte. Check plain text next.
+    }
+  }
+
+  const text = decodePublishText(bytes);
+  if (text === undefined) return undefined;
+  // Migrated claims and agents, and some metadata producers, store JSON.
+  const first = text.trimStart()[0];
+  if (first === '{' || first === '[' || first === '"') {
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      // Standalone source and metadata text can also start with punctuation.
+    }
+  }
+  return text;
 }
 
-function collectStrings(value: unknown, out: string[]): void {
-  if (typeof value === 'string') {
-    out.push(value);
-    return;
+function decodePublishText(bytes: Uint8Array): string | undefined {
+  if (typeof TextDecoder === 'function') {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      return undefined;
+    }
   }
-  if (Array.isArray(value)) {
-    for (const item of value) collectStrings(item, out);
-    return;
+  const text = getTextDecoder().decode(bytes);
+  const encoded = getTextEncoder().encode(text);
+  if (
+    encoded.length === bytes.length &&
+    encoded.every((byte, i) => byte === bytes[i])
+  ) {
+    return text;
   }
-  if (value && typeof value === 'object') {
-    for (const item of Object.values(value)) collectStrings(item, out);
+  return undefined;
+}
+
+function* stringsIn(root: unknown, includeKeys = false): Generator<string> {
+  const pending = [root];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === 'string') {
+      yield value;
+    } else if (Array.isArray(value)) {
+      for (let i = value.length - 1; i >= 0; i--) pending.push(value[i]);
+    } else if (
+      value &&
+      typeof value === 'object' &&
+      !(value instanceof Uint8Array)
+    ) {
+      const entries = Object.entries(value);
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const [key, child] = entries[i];
+        pending.push(child);
+        if (includeKeys) pending.push(key);
+      }
+    }
   }
 }

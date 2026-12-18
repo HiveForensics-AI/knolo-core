@@ -1,21 +1,14 @@
 import { createHash } from 'node:crypto';
-import {
-  access,
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
-import { BoxError } from './errors.js';
+import { withBuildLock } from './build-lock.js';
 import {
   collectCorpora,
   digestScopeSources,
-  scopeMissingRoot,
+  scopeRootsAllMissing,
   utf8,
 } from './sources.js';
 
@@ -89,7 +82,18 @@ export function boxPolicy(): KnowledgePolicyV1 {
 
 export async function buildBox(
   config: BoxConfig,
-  now = new Date()
+  now?: Date
+): Promise<BoxPins> {
+  return withBuildLock(config.output, () =>
+    buildBoxUnlocked(config, now ?? new Date())
+  );
+}
+
+// Only called while the output lock is held. ensureFresh must keep its checks
+// and rebuild in the same transaction without acquiring the lock twice.
+async function buildBoxUnlocked(
+  config: BoxConfig,
+  now: Date
 ): Promise<BoxPins> {
   const corpora = await collectCorpora(config);
   const previous = await readPins(config.output);
@@ -106,21 +110,20 @@ export async function buildBox(
   ];
   for (const corpus of corpora) {
     if (corpus.chunks.length === 0) {
-      if (!scopeMissingRoot(config.scopes[corpus.scope].roots, corpus)) {
+      if (!scopeRootsAllMissing(config.scopes[corpus.scope].roots, corpus)) {
         emptyDigests[corpus.scope] = corpus.sourceDigest;
       }
       continue;
     }
     const imagePath = path.join(config.output, `${corpus.scope}.v5`);
     const prior = previous.scopes[corpus.scope];
-    if (prior && prior.sourceDigest === corpus.sourceDigest) {
-      try {
-        await access(imagePath);
-        scopes[corpus.scope] = prior;
-        continue;
-      } catch {
-        // The pin matches the source, and the image file is gone. Write it again.
-      }
+    if (
+      prior &&
+      prior.sourceDigest === corpus.sourceDigest &&
+      (await pinMatches(config.output, corpus.scope, prior))
+    ) {
+      scopes[corpus.scope] = prior;
+      continue;
     }
     const image = createKnowledgeImageV5({
       actor: 'knolo-box',
@@ -164,7 +167,7 @@ export async function buildBox(
 
 export async function boxStatus(
   config: BoxConfig,
-  now = new Date()
+  now?: Date
 ): Promise<BoxScopeStatus[]> {
   const lastAutoRebuild = await ensureFresh(config, now);
   const pins = await readPins(config.output);
@@ -190,16 +193,148 @@ export async function boxStatus(
   return scopes;
 }
 
+export type BoxVerifyScope = {
+  id: BoxScopeName;
+  stateRoot: string;
+  builtAt: string;
+  pinMatches: boolean;
+  stale: boolean;
+};
+
+export type BoxVerifyReport = {
+  ok: boolean;
+  strict: boolean;
+  scopes: BoxVerifyScope[];
+  reason?: string;
+};
+
+/**
+ * Checks every pinned image against `pins.json` without writing anything.
+ * Unlike `boxStatus`, it never triggers an auto-rebuild, so a failed check
+ * leaves the files exactly as they were for inspection.
+ */
+export async function verifyBox(
+  config: BoxConfig,
+  options: { strict?: boolean } = {}
+): Promise<BoxVerifyReport> {
+  const strict = options.strict === true;
+  const pins = await readPins(config.output);
+  const scopes: BoxVerifyScope[] = [];
+  for (const name of SCOPE_NAMES) {
+    const pin = pins.scopes[name];
+    if (!pin) continue;
+    const digest = await readScopeDigest(
+      config,
+      name,
+      pin,
+      pins.emptyDigests?.[name]
+    );
+    scopes.push({
+      id: name,
+      stateRoot: pin.stateRoot,
+      builtAt: pin.builtAt,
+      pinMatches: await pinMatches(config.output, name, pin),
+      stale: digest.stale,
+    });
+  }
+  if (scopes.length === 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: 'No pinned images. Run knolo-box build first.',
+    };
+  }
+  const mismatched = scopes.filter((scope) => !scope.pinMatches);
+  if (mismatched.length > 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: `Image does not match its pin: ${mismatched
+        .map((scope) => scope.id)
+        .join(', ')}.`,
+    };
+  }
+  if (!strict) return { ok: true, strict, scopes };
+  // A scope with no image is still stale once it gains text, the same way
+  // changedScopes (watch, ensure-fresh) decides to rebuild it.
+  const stale: BoxScopeName[] = [];
+  for (const name of SCOPE_NAMES) {
+    const pinned = scopes.find((scope) => scope.id === name);
+    if (pinned) {
+      if (pinned.stale) stale.push(name);
+      continue;
+    }
+    const digest = await readScopeDigest(
+      config,
+      name,
+      undefined,
+      pins.emptyDigests?.[name]
+    );
+    if (digest.blocked || digest.stale) stale.push(name);
+  }
+  if (stale.length > 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      reason: `Sources changed since the last build: ${stale.join(', ')}.`,
+    };
+  }
+  return { ok: true, strict, scopes };
+}
+
 export async function ensureFresh(
   config: BoxConfig,
-  now = new Date()
+  now?: Date
 ): Promise<BoxAutoRebuild | null> {
   if (config.autoRebuild !== true) return null;
+  return withBuildLock(config.output, () =>
+    ensureFreshUnlocked(config, now ?? new Date())
+  );
+}
+
+async function ensureFreshUnlocked(
+  config: BoxConfig,
+  now: Date
+): Promise<BoxAutoRebuild | null> {
   const previous = await readAutoRebuild(config.output);
   if (previous && withinAutoRebuildInterval(previous, now)) {
     return previous;
   }
-  if (!(await sourcesChanged(config))) return previous;
+  const result = await rebuildChangedUnlocked(config, now);
+  if (!result) return previous;
+  return result.reason
+    ? { at: result.at, ok: result.ok, reason: result.reason }
+    : { at: result.at, ok: result.ok };
+}
+
+export type BoxRebuild = BoxAutoRebuild & { scopes: BoxScopeName[] };
+
+/**
+ * Rebuild when at least one scope's source fingerprint differs from its pin.
+ * Returns null and writes nothing when every scope is fresh. Otherwise it
+ * records the attempt in `auto-rebuild.json`, so `knolo-box status` reports
+ * it as `lastAutoRebuild`, and returns the scopes that had changed. A failed
+ * build leaves the previous images and pins in place.
+ */
+export async function rebuildChanged(
+  config: BoxConfig,
+  now?: Date
+): Promise<BoxRebuild | null> {
+  return withBuildLock(config.output, () =>
+    rebuildChangedUnlocked(config, now ?? new Date())
+  );
+}
+
+// Called only by entry points that already hold the output lock.
+async function rebuildChangedUnlocked(
+  config: BoxConfig,
+  now: Date
+): Promise<BoxRebuild | null> {
+  const scopes = await changedScopes(config);
+  if (scopes.length === 0) return null;
   const at = now.toISOString();
   await writeAutoRebuild(config.output, {
     version: 1,
@@ -208,9 +343,9 @@ export async function ensureFresh(
     reason: 'rebuild did not finish',
   });
   try {
-    await buildBox(config, now);
+    await buildBoxUnlocked(config, now);
     await writeAutoRebuild(config.output, { version: 1, at, ok: true });
-    return { at, ok: true };
+    return { at, ok: true, scopes };
   } catch (error) {
     const reason = rebuildReason(error);
     await writeAutoRebuild(config.output, {
@@ -219,7 +354,7 @@ export async function ensureFresh(
       ok: false,
       reason,
     });
-    return { at, ok: false, reason };
+    return { at, ok: false, reason, scopes };
   }
 }
 
@@ -325,6 +460,7 @@ async function publishArtifacts(artifacts: StagedArtifact[]): Promise<void> {
   }
 
   const backups: Array<{ live: string; backup: string }> = [];
+  const installed: string[] = [];
   try {
     for (const artifact of artifacts) {
       const backup = `${artifact.live}.prev`;
@@ -336,10 +472,13 @@ async function publishArtifacts(artifacts: StagedArtifact[]): Promise<void> {
       }
       if (artifact.remove) continue;
       await rename(artifact.temp, artifact.live);
+      installed.push(artifact.live);
     }
   } catch (error) {
+    for (const live of installed.reverse()) {
+      await rm(live, { force: true }).catch(() => undefined);
+    }
     for (const item of backups.reverse()) {
-      await rm(item.live, { force: true }).catch(() => undefined);
       await rename(item.backup, item.live).catch(() => undefined);
     }
     await discardTemps(written);
@@ -424,35 +563,33 @@ async function readScopeDigest(
   pin: BoxPin | undefined,
   emptyDigest: string | undefined
 ): Promise<{ stale: boolean; sourceDigest: string | null; blocked: boolean }> {
-  try {
-    const digest = await digestScopeSources({
-      scope: name,
-      roots: config.scopes[name].roots,
-      grokHome: config.grokHome,
-    });
-    const unchangedEmpty =
-      !pin &&
-      emptyDigest !== undefined &&
-      digest.sourceDigest === emptyDigest &&
-      !digest.missingRoot;
-    const stale = pin
-      ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
-      : !unchangedEmpty && digest.sourceDigest !== null && !digest.missingRoot;
-    return {
-      stale,
-      sourceDigest: digest.sourceDigest,
-      blocked: false,
-    };
-  } catch (error) {
-    if (error instanceof BoxError && error.code === 'BOX_SECRET') {
-      return { stale: true, sourceDigest: null, blocked: true };
-    }
-    throw error;
+  const digest = await digestScopeSources({
+    scope: name,
+    roots: config.scopes[name].roots,
+    grokHome: config.grokHome,
+  });
+  if (digest.blocked) {
+    return { stale: true, sourceDigest: null, blocked: true };
   }
+  // A recorded empty fingerprint already covers a missing root, so compare
+  // against it. Without one, a missing root alone does not mark the scope.
+  const unchangedEmpty =
+    !pin && emptyDigest !== undefined && digest.sourceDigest === emptyDigest;
+  const stale = pin
+    ? digest.sourceDigest === null || digest.sourceDigest !== pin.sourceDigest
+    : !unchangedEmpty &&
+      digest.sourceDigest !== null &&
+      (emptyDigest !== undefined || !digest.missingRoot);
+  return {
+    stale,
+    sourceDigest: digest.sourceDigest,
+    blocked: false,
+  };
 }
 
-async function sourcesChanged(config: BoxConfig): Promise<boolean> {
+async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
   const pins = await readPins(config.output);
+  const changed: BoxScopeName[] = [];
   for (const name of SCOPE_NAMES) {
     const digest = await readScopeDigest(
       config,
@@ -460,9 +597,9 @@ async function sourcesChanged(config: BoxConfig): Promise<boolean> {
       pins.scopes[name],
       pins.emptyDigests?.[name]
     );
-    if (digest.blocked || digest.stale) return true;
+    if (digest.blocked || digest.stale) changed.push(name);
   }
-  return false;
+  return changed;
 }
 
 type StoredAutoRebuild = {

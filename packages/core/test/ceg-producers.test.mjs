@@ -54,6 +54,27 @@ test('domain packs preserve support, opposition, qualification, time, authority,
   }
 });
 
+test('an exact rule over its match cap fails the run instead of truncating', () => {
+  const pack = (count) => interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'match-cap',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [{ id: 'foo.v1', kind: 'phrase', pattern: 'foo', autoAccept: true, concept: 'record' }],
+    planTemplates: {},
+  });
+  const text = (count) => Array.from({ length: count }, (_, index) => `foo ${index}`).join(' ');
+  const interpreted = pack();
+  assert.equal(interpreted.ok, true);
+  const atCap = runRuleProducer({ pack: interpreted.pack, image: imageFrom('ceg-producers', [{ source: 'doc.md', text: text(100) }]).bytes });
+  assert.equal(atCap.ok, true);
+  const overCap = runRuleProducer({ pack: interpreted.pack, image: imageFrom('ceg-producers', [{ source: 'doc.md', text: text(101) }]).bytes });
+  assert.equal(overCap.ok, false);
+  assert.equal(overCap.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'), true);
+});
+
 test('rule order, metadata key order, and cache hits stay byte-identical', () => {
   const loaded = domain('contracts');
   const image = imageFrom('ceg-producers', [
@@ -469,4 +490,12 @@ test('model proposals stay proposed, grounded, and free of invented authority', 
   assert.equal(JSON.stringify(ran.run.fragment).includes('lodging'), false);
   const applied = applyProducerDecisions(ran.run, { format: 'ceg-decisions-1', decisions: [] });
   assert.equal(applied.source.relations.length, 0);
+});
+
+test('the authoring entry point exports openEvidenceCatalog for model proposals', () => {
+  assert.equal(typeof authoring.openEvidenceCatalog, 'function');
+  const image = imageFrom('catalog-export', [{ source: 'terms.md', text: 'The agreement may terminate after notice.' }]);
+  const opened = authoring.openEvidenceCatalog(image.bytes);
+  assert.equal(opened.ok, true);
+  assert.equal(opened.catalog.objects.length, 1);
 });

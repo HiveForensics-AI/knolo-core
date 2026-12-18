@@ -3,10 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
-import { boxStatus, buildBox, ensureFresh } from './build.js';
-import { exportBox } from './export.js';
+import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
+import { exportBox, type BoxExportReport } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
+import { watchBox } from './watch.js';
 
 export async function main(
   argv: readonly string[],
@@ -16,7 +17,7 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export [--config <file>] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
     );
     return command ? 0 : 1;
   }
@@ -77,6 +78,14 @@ export async function main(
       console.log(JSON.stringify(await boxStatus(config), null, 2));
       return 0;
     }
+    if (command === 'verify') {
+      const report = await verifyBox(config, {
+        strict: argv.includes('--strict'),
+      });
+      if (report.reason) console.error(`knolo-box: ${report.reason}`);
+      console.log(JSON.stringify(report, null, 2));
+      return report.ok ? 0 : 1;
+    }
     if (command === 'ensure-fresh') {
       await ensureFresh(config);
       return 0;
@@ -90,8 +99,32 @@ export async function main(
         allowPrivate: argv.includes('--allow-private'),
         allowFindings: argv.includes('--allow-findings'),
       });
+      if (!report.ok) {
+        console.error(`knolo-box: ${formatExportFailure(report)}`);
+      }
       console.log(JSON.stringify(report, null, 2));
       return report.ok ? 0 : 1;
+    }
+    if (command === 'watch') {
+      const debounceMs = msFlag(argv, '--debounce');
+      const intervalMs = msFlag(argv, '--interval');
+      const controller = new AbortController();
+      const stop = () => controller.abort();
+      process.once('SIGINT', stop);
+      process.once('SIGTERM', stop);
+      try {
+        await watchBox(config, {
+          debounceMs,
+          intervalMs,
+          signal: controller.signal,
+          onLog: (line) => console.error(`knolo-box watch: ${line}`),
+          onRebuild: (event) => console.log(JSON.stringify(event)),
+        });
+      } finally {
+        process.off('SIGINT', stop);
+        process.off('SIGTERM', stop);
+      }
+      return 0;
     }
     if (command === 'mcp') {
       const configPath = path.join(config.output, 'knolo-mcp.json');
@@ -114,7 +147,9 @@ export async function main(
 async function assertMcpConfig(configPath: string): Promise<void> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(configPath, 'utf8'));
+    parsed = JSON.parse(
+      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
+    );
   } catch {
     throw new BoxError(
       'BOX_CONFIG',
@@ -153,6 +188,44 @@ function flags(argv: readonly string[], name: string): string[] {
     index += 1;
   }
   return values;
+}
+
+function msFlag(argv: readonly string[], name: string): number | undefined {
+  const index = argv.indexOf(name);
+  if (index === -1) return undefined;
+  if (argv.indexOf(name, index + 1) !== -1) {
+    throw new BoxError('BOX_CONFIG', `${name} accepts one value.`);
+  }
+  const value = argv[index + 1];
+  if (!value || !/^\d+$/u.test(value)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `${name} needs a whole number of milliseconds.`
+    );
+  }
+  return Number(value);
+}
+
+function formatExportFailure(report: BoxExportReport): string {
+  const pin = report.findings.find((finding) => finding.code === 'pin');
+  if (pin) {
+    return `export blocked (${pin.scope}): ${pin.detail}. Nothing was written.`;
+  }
+  const license = report.findings.find((finding) => finding.code === 'license');
+  if (license) {
+    return `export blocked: ${license.detail}. Pass a valid SPDX id with --license <SPDX>. Nothing was written.`;
+  }
+  const priv = report.findings.find(
+    (finding) => finding.code === 'private-scope'
+  );
+  if (priv) {
+    return `export blocked: ${priv.detail}. Omit private scopes or pass --allow-private only if sharing is intentional. Nothing was written.`;
+  }
+  const first = report.findings[0];
+  if (first) {
+    return `export blocked (${first.code}): ${first.detail}. Remove the flagged content or review before passing --allow-findings. Nothing was written.`;
+  }
+  return 'export blocked. Check pins.json and --license, then retry. Nothing was written.';
 }
 
 function optionalEnv(value: string | undefined): string | undefined {

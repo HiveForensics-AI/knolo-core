@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-knolo",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "n8n node for read-only Knolo search, get, verify, status, KAR, and Cortex.",
   "license": "Apache-2.0",
   "keywords": [
@@ -28,7 +28,7 @@
   },
   "scripts": {
     "build": "npm run build --workspace @knolo/core && npm run build --workspace @knolo/tools && tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && node ../../scripts/run-node-tests.mjs test",
     "prepublishOnly": "npm test"
   },
   "n8n": {

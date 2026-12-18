@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,7 +12,27 @@ const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..'
 );
-const published = '@knolo/mcp@0.2.4';
+const published = '@knolo/mcp@0.2.5';
+
+// The published configs name `npx`, which hosts resolve through a shell.
+// Node cannot spawn the npm.cmd shim on Windows without the extension.
+function hostCommand(name) {
+  if (process.platform !== 'win32' || name !== 'npx') return name;
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    for (const candidate of ['npx.cmd', 'npx.exe']) {
+      if (existsSync(path.join(dir, candidate))) return candidate;
+    }
+  }
+  return 'npx.cmd';
+}
+
+function spawnHost(command, args, options) {
+  const executable = hostCommand(command);
+  if (executable === command) return spawn(command, args, options);
+  // A .cmd shim still needs cmd.exe; quote args so paths with spaces stay intact.
+  const quoted = args.map((arg) => (/[\s"]/.test(arg) ? `"${arg}"` : arg));
+  return spawn(executable, quoted, { ...options, shell: true });
+}
 
 test('goose extension is a stdio npx draft', () => {
   const text = readFileSync(
@@ -68,7 +88,7 @@ test('codex plugin starts the published stdio server', () => {
   );
   assert.deepEqual(mcp.mcpServers.knolo, {
     command: 'npx',
-    args: ['-y', '@knolo/mcp@0.2.4', '--config', '${KNOLO_MCP_CONFIG}'],
+    args: ['-y', '@knolo/mcp@0.2.5', '--config', '${KNOLO_MCP_CONFIG}'],
   });
   const encoded = JSON.stringify(mcp);
   assert.equal(encoded.includes('http'), false);
@@ -115,7 +135,7 @@ test('awesome-mcp-servers entry matches the directory line', () => {
     'utf8'
   );
   const line =
-    '- [HiveForensics-AI/knolo-core](https://github.com/HiveForensics-AI/knolo-core/tree/main/packages/mcp) 📇 🏠 🍎 🪟 🐧 - Read-only stdio search over a pinned local Knolo Knowledge Image (@knolo/mcp@0.2.4), with receipt ids from an integrity check.';
+    '- [HiveForensics-AI/knolo-core](https://github.com/HiveForensics-AI/knolo-core/tree/main/packages/mcp) 📇 🏠 🍎 🪟 🐧 - Read-only stdio search over a pinned local Knolo Knowledge Image (@knolo/mcp@0.2.5), with receipt ids from an integrity check.';
   assert.ok(text.includes(line));
   assert.equal(text.includes('glama.ai'), false);
   assert.match(text, /Knowledge & Memory/);
@@ -136,13 +156,13 @@ const bannedInstallPhrases = [
 
 test('cline install docs keep the published pins', () => {
   for (const text of [installDoc, readme]) {
-    assert.match(text, /@knolo\/mcp@0\.2\.4/);
-    assert.match(text, /@knolo\/cli@6\.2\.11/);
+    assert.match(text, /@knolo\/mcp@0\.2\.5/);
+    assert.match(text, /@knolo\/cli@6\.2\.12/);
     for (const phrase of bannedInstallPhrases) {
       assert.doesNotMatch(text, phrase);
     }
   }
-  assert.match(installDoc, /npx -y @knolo\/cli@6\.2\.11 verify /);
+  assert.match(installDoc, /npx -y @knolo\/cli@6\.2\.12 verify /);
   assert.match(installDoc, /"command": "npx"/);
   const serverBlocks = installDoc.match(/```json[\s\S]*?```/g) ?? [];
   assert.equal(serverBlocks.length > 0, true);
@@ -209,7 +229,7 @@ test('opencode config starts the published stdio server', async () => {
   assert.doesNotMatch(encoded, /https?:\/\//);
   assert.doesNotMatch(encoded, /"url"/);
   assert.doesNotMatch(encoded, /\bport\b/i);
-  assert.match(readme, /opencode mcp add knolo -- npx -y @knolo\/mcp@0\.2\.4/);
+  assert.match(readme, /opencode mcp add knolo -- npx -y @knolo\/mcp@0\.2\.5/);
   assert.match(readme, /A missing or invalid config fails closed\./);
 
   const destination = await mkdtemp(path.join(os.tmpdir(), 'knolo-opencode-'));
@@ -226,7 +246,7 @@ test('opencode config starts the published stdio server', async () => {
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const command = server.command.slice();
     command[4] = configPath;
-    const child = spawn(command[0], command.slice(1), {
+    const child = spawnHost(command[0], command.slice(1), {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -331,7 +351,7 @@ test('kilo config starts the published stdio server', async () => {
     path.join(packageRoot, 'listings/kilo/MCP.yaml'),
     'utf8'
   );
-  assert.match(listing, /@knolo\/mcp@0\.2\.4/);
+  assert.match(listing, /@knolo\/mcp@0\.2\.5/);
   assert.match(listing, /--config/);
   assert.doesNotMatch(listing, /https?:\/\/mcp\./);
 
@@ -349,7 +369,7 @@ test('kilo config starts the published stdio server', async () => {
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const command = server.command.slice();
     command[4] = configPath;
-    const child = spawn(command[0], command.slice(1), {
+    const child = spawnHost(command[0], command.slice(1), {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -468,7 +488,7 @@ test('openhands config starts the published stdio server', async () => {
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const args = server.args.slice();
     args[3] = configPath;
-    const child = spawn(server.command, args, {
+    const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -560,7 +580,7 @@ test('gemini and antigravity configs start the published stdio server', async ()
     )
   );
   assert.equal(gemini.name, 'knolo');
-  assert.equal(gemini.version, '0.2.4');
+  assert.equal(gemini.version, '0.2.5');
   const gallery = JSON.parse(
     readFileSync(path.join(repoRoot, 'gemini-extension.json'), 'utf8')
   );
@@ -623,7 +643,7 @@ test('gemini and antigravity configs start the published stdio server', async ()
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const args = server.args.slice();
     args[3] = configPath;
-    const child = spawn(server.command, args, {
+    const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -726,7 +746,7 @@ test('zed settings start the published stdio server', async () => {
     path.join(repoRoot, 'packages/zed-extension/src/lib.rs'),
     'utf8'
   );
-  assert.match(extension, /@knolo\/mcp@0\.2\.4/);
+  assert.match(extension, /@knolo\/mcp@0\.2\.5/);
   assert.match(extension, /config_path/);
   assert.doesNotMatch(extension, /npm_package_latest_version/);
   assert.doesNotMatch(extension, /npm_install_package/);
@@ -745,7 +765,7 @@ test('zed settings start the published stdio server', async () => {
     const configPath = prepared.stdout.trim().split('\n').at(-1);
     const args = server.args.slice();
     args[3] = configPath;
-    const child = spawn(server.command, args, {
+    const child = spawnHost(server.command, args, {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -912,7 +932,7 @@ test('documented pin commands search the fixture', async () => {
 });
 
 function run(command, args, cwd) {
-  const child = spawn(command, args, {
+  const child = spawnHost(command, args, {
     cwd,
     stdio: ['ignore', 'pipe', 'pipe'],
   });

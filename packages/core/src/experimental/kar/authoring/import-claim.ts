@@ -1,6 +1,6 @@
 import { openEvidenceCatalog } from './catalog.js';
 import { CEG_SOURCE_VERSION } from './constants.js';
-import { diagnostic, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
+import { diagnostic, isReservedObjectKey, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
 import { canonicalCegSource, type CegEvidenceSelector, type CegSourceV1 } from './model.js';
 import type { KarImageInput } from '../v5.js';
 
@@ -52,8 +52,8 @@ export function importClaimGraph(
       continue;
     }
     const row = node as { id?: unknown; label?: unknown };
-    if (typeof row.id !== 'string' || row.id.length === 0) {
-      diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', 'nodes', 'Claim node id is missing.'));
+    if (typeof row.id !== 'string' || row.id.length === 0 || isReservedObjectKey(row.id)) {
+      diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', 'nodes', 'Claim node id is missing or reserved.'));
       continue;
     }
     if (Object.prototype.hasOwnProperty.call(concepts, row.id)) {
@@ -81,7 +81,9 @@ export function importClaimGraph(
     if (options.blockEvidence && Array.isArray(row.evidence)) {
       for (const block of row.evidence) {
         const key = String(block);
-        const selector = options.blockEvidence[key];
+        const selector = Object.prototype.hasOwnProperty.call(options.blockEvidence, key)
+          ? options.blockEvidence[key]
+          : undefined;
         if (!selector) {
           unmappedEvidence += 1;
           continue;

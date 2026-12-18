@@ -44,10 +44,47 @@ export type BuildPackOptions = {
   };
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownOption(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 export async function buildPack(
   docs: BuildInputDoc[],
   opts: BuildPackOptions = {}
 ): Promise<Uint8Array> {
+  if (!isPlainRecord(opts)) {
+    throw new Error('buildPack options must be an object.');
+  }
+  const format = ownOption(opts, 'format');
+  if (format !== undefined && format !== 3 && format !== 4) {
+    throw new Error(
+      `Unsupported pack format: ${String(format)}. Expected 3 or 4.`
+    );
+  }
+  const graphOpt = ownOption(opts, 'graph');
+  if (graphOpt !== undefined && !isPlainRecord(graphOpt)) {
+    throw new Error('buildPack graph options must be an object.');
+  }
+  const graphEnabledOpt = graphOpt ? ownOption(graphOpt, 'enabled') : undefined;
+  if (graphEnabledOpt !== undefined && typeof graphEnabledOpt !== 'boolean') {
+    throw new Error('buildPack graph.enabled must be a boolean.');
+  }
+  const semanticOpt = ownOption(opts, 'semantic');
+  if (semanticOpt !== undefined) {
+    if (!isPlainRecord(semanticOpt)) {
+      throw new Error('buildPack semantic options must be an object.');
+    }
+    const enabled = ownOption(semanticOpt, 'enabled');
+    if (typeof enabled !== 'boolean') {
+      throw new Error('buildPack semantic.enabled must be a boolean.');
+    }
+  }
   const normalizedDocs = validateDocs(docs);
 
   // Preserve source text exactly. Tokenization is an indexing concern; the
@@ -65,15 +102,22 @@ export async function buildPack(
   const totalTokens = blockTokenLens.reduce((sum, len) => sum + len, 0);
   const avgBlockLen = blocks.length ? totalTokens / blocks.length : 1;
 
-  const agents = normalizeAgents(opts.agents);
-  const graphEnabled = opts.graph?.enabled ?? true;
+  const agents = normalizeAgents(
+    ownOption(opts, 'agents') as BuildPackOptions['agents']
+  );
+  const graphEnabled = (graphEnabledOpt as boolean | undefined) ?? true;
+  const maxEdgesPerDoc = graphOpt
+    ? (ownOption(graphOpt, 'maxEdgesPerDoc') as number | undefined)
+    : undefined;
   const claimGraph = graphEnabled
     ? buildClaimGraph(normalizedDocs, {
-        maxEdgesPerDoc: opts.graph?.maxEdgesPerDoc,
+        maxEdgesPerDoc,
       })
     : null;
 
-  const analyzer = resolveAnalyzerProfile(opts.analyzer);
+  const analyzer = resolveAnalyzerProfile(
+    ownOption(opts, 'analyzer') as BuildPackOptions['analyzer']
+  );
   const meta = {
     version: 3,
     analyzer: {
@@ -114,10 +158,14 @@ export async function buildPack(
   const lexBytes = enc.encode(JSON.stringify(lexicon));
   const blocksBytes = enc.encode(JSON.stringify(blocksPayload));
 
-  const semanticEnabled = Boolean(opts.semantic?.enabled);
+  const semanticConfig = semanticOpt as
+    NonNullable<BuildPackOptions['semantic']> | undefined;
+  const semanticEnabled = Boolean(
+    semanticConfig && ownOption(semanticConfig, 'enabled')
+  );
   const semanticSection =
-    semanticEnabled && opts.semantic
-      ? buildSemanticSection(blocks.length, opts.semantic)
+    semanticEnabled && semanticConfig
+      ? buildSemanticSection(blocks.length, semanticConfig)
       : undefined;
   const semBytes = semanticSection
     ? enc.encode(JSON.stringify(semanticSection.semJson))
@@ -188,14 +236,14 @@ export async function buildPack(
     out.set(graphBytes, offset);
   }
 
-  if (opts.format === 3) return out;
+  if (format === 3) return out;
   return serializePackV4(mountPackFromBuffer(out.buffer), normalizedDocs);
 }
 
 function normalizeAgents(
   input?: BuildPackOptions['agents']
 ): AgentRegistry | undefined {
-  if (!input) return undefined;
+  if (input === undefined) return undefined;
   const registry = Array.isArray(input)
     ? { version: 1 as const, agents: input }
     : input;
@@ -207,7 +255,11 @@ function buildSemanticSection(
   blockCount: number,
   semantic: NonNullable<BuildPackOptions['semantic']>
 ): { semJson: object; semBlob: Uint8Array } {
-  const { embeddings } = semantic;
+  const modelId = ownOption(semantic, 'modelId');
+  if (typeof modelId !== 'string' || !modelId.trim()) {
+    throw new Error('semantic.modelId must be a non-empty string.');
+  }
+  const embeddings = ownOption(semantic, 'embeddings');
   if (!Array.isArray(embeddings) || embeddings.length !== blockCount) {
     throw new Error(
       `semantic.embeddings must be provided with one embedding per block (expected ${blockCount}).`
@@ -287,8 +339,15 @@ function validateDocs(docs: BuildInputDoc[]): BuildInputDoc[] {
     );
   }
 
-  return docs.map((doc, i) => {
-    if (!doc || typeof doc !== 'object') {
+  const validated: BuildInputDoc[] = [];
+  for (let i = 0; i < docs.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(docs, i)) {
+      throw new Error(
+        `Invalid doc at index ${i}: expected an object with a string "text" field.`
+      );
+    }
+    const doc = docs[i];
+    if (!isPlainRecord(doc)) {
       throw new Error(
         `Invalid doc at index ${i}: expected an object with a string "text" field.`
       );
@@ -313,6 +372,7 @@ function validateDocs(docs: BuildInputDoc[]): BuildInputDoc[] {
         `Invalid doc at index ${i}: "namespace" must be a string when provided.`
       );
     }
-    return doc;
-  });
+    validated.push(doc as BuildInputDoc);
+  }
+  return validated;
 }

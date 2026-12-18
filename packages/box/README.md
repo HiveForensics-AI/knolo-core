@@ -5,7 +5,7 @@ Image and starts the existing read-only `knolo-mcp` server as one process.
 It is a builder and a launcher. It does not proxy JSON-RPC, and it does not
 call a model.
 
-npm `latest` is `@knolo/box@0.1.2` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. From this repository, after the workspace build:
+npm `latest` is `@knolo/box@0.1.3` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. From this repository, after the workspace build:
 
 ```bash
 node packages/box/bin/knolo-box.mjs build
@@ -17,7 +17,7 @@ node packages/box/bin/knolo-box.mjs mcp
 
 ## What gets indexed
 
-The default computer is `$GROK_HOME` or `~/.grok`. Output defaults to `~/.knolo/box/`. Paths in a config file may use `~`, `$GROK_HOME`, and `${GROK_HOME}`.
+The default computer is `$GROK_HOME` or `~/.grok`. Output defaults to `~/.knolo/box/`. Paths in a config file may use `~`, `$GROK_HOME`, and `${GROK_HOME}`. A relative path in a config file is resolved against the directory that holds the file, so `build`, `watch`, and the MCP `ensure-fresh` hook read the same roots from any working directory.
 
 | Scope         | Default roots                                                                                                                                   | Who can read                      |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
@@ -48,9 +48,72 @@ A later build removes a config that would have no mounts. `knolo-box mcp` stops 
 
 - `audit/` beside the images, capped at 10,000 records and 256 MiB
 
+Box orders source paths by UTF-8 bytes when computing the source digest. The same order breaks ties between sessions with equal timestamps at the 2,000-session limit. Changing the host locale leaves these choices unchanged. If a previous version used a different order, `knolo-box verify --strict` may report stale sources after upgrading. Run `knolo-box build` once with the same config to refresh the pins.
+
 The same source digest keeps the same image bytes, `stateRoot`, and `builtAt`. `knolo-box status` prints `stateRoot`, `builtAt`, `pinMatches`, `stale`, and `lastAutoRebuild`. `stale: true` means the source fingerprint differs from the pin, or indexed text is unreadable as a secret. A root that was already missing when the image was built does not, by itself, mark the scope stale. A root that contributed files and then disappears does. The pin can still match. `knolo_status` and `knolo_verify` include `builtAt` and `stale` only when the mount records `sourceRoots`. A config without those fields omits them. `knolo_verify` stays `valid: true` when the pin matches and the sources are stale.
 
-`autoRebuild` is off when the field is absent. `KNOLO_BOX_AUTO_REBUILD` is read only when the field is absent: `true` or `1` turns it on, and `false` or `0` leaves it off. While it is off, a source change leaves `stale: true` and does not write a new image or pin. While it is on, the next `knolo-box status`, `knolo_status`, or `knolo_search` that sees a changed source fingerprint rebuilds that scope. A second call inside 2 seconds does not rebuild again. Success writes a new image and a new pin, status reports `stale: false`, and `lastAutoRebuild` records the time and `ok: true`. Failure leaves the previous image and pin, leaves `stale: true`, and records `ok: false` with a short reason. The new image, pin, and MCP config replace those files only after every new file has been written. An unchanged empty scope keeps its fingerprint and is not rebuilt again. `knolo_status` then shows that new pin, or the previous pin when the rebuild failed. There is no file-watcher daemon. The MCP hook is written when `knolo-box` was started with `--config`, because the hook keeps that config path.
+`autoRebuild` is off when the field is absent. `KNOLO_BOX_AUTO_REBUILD` is read only when the field is absent: `true` or `1` turns it on, and `false` or `0` leaves it off. While it is off, a source change leaves `stale: true` and does not write a new image or pin. While it is on, the next `knolo-box status`, `knolo_status`, or `knolo_search` that sees a changed source fingerprint rebuilds that scope. A second call inside 2 seconds does not rebuild again. Success writes a new image and a new pin, status reports `stale: false`, and `lastAutoRebuild` records the time and `ok: true`. Failure leaves the previous image and pin, leaves `stale: true`, and records `ok: false` with a short reason. The new image, pin, and MCP config replace those files only after every new file has been written. An unchanged empty scope keeps its fingerprint and is not rebuilt again. `knolo_status` then shows that new pin, or the previous pin when the rebuild failed. Nothing watches the files unless you start `knolo-box watch`. The MCP hook is written when `knolo-box` was started with `--config`, because the hook keeps that config path.
+
+## Watch
+
+`knolo-box watch --config <file>` keeps the images fresh in the background, so a changed scope is rebuilt before the next query and not during it. It is opt-in and runs as its own process beside `knolo-box mcp`. It does not need `autoRebuild`.
+
+```bash
+node packages/box/bin/knolo-box.mjs watch --config box.config.json
+```
+
+It watches every scope root recursively. After file events stop for `--debounce` milliseconds (default 1000), it compares each scope's source fingerprint with its pin and rebuilds through the same staging and atomic swap as `build`. A burst of writes gives one rebuild. A file event alone does not rebuild: an edit that leaves the fingerprint unchanged writes nothing. Every `--interval` milliseconds (default 30000, `0` turns it off) it checks even without events. That check picks up a root created after the watch started, then watches it. The first check runs at start, so changes made while nothing was watching are built at once. Checks never overlap. Events inside `output` are ignored.
+
+Each attempt prints one JSON line on stdout: `at`, `ok`, `scopes`, and `reason` when it failed. Logs go to stderr. The attempt is also written to `auto-rebuild.json`, so `knolo-box status` shows it as `lastAutoRebuild` when `autoRebuild` is on, and a hook inside the 2 second interval does not rebuild the same change again. A failed rebuild, such as a private-key header in kept text, leaves the previous images and pins in place and the watch keeps running. The next clean edit rebuilds. `SIGINT` or `SIGTERM` stops the watch with exit code 0.
+
+`knolo-box verify` checks every pinned image against `pins.json` and writes nothing. It never rebuilds, even when `autoRebuild` is on, so a failed check leaves the files as they were. It prints `ok`, `strict`, and each scope's `stateRoot`, `builtAt`, `pinMatches`, and `stale`, plus a `reason` when the check fails. It exits 1 when no image is pinned or when any image does not match its pin. Stale sources still exit 0, because the pinned image is intact. `--strict` also exits 1 when any scope is stale, including a scope that had no image at the last build and now has text. A host schedule or CI step can run it after a copy or a mount:
+
+```bash
+knolo-box verify --strict || echo "box image changed or out of date"
+```
+
+Manual builds, watcher checks, and automatic rebuilds targeting the same output directory share
+an exclusive `.build.lock` directory. The lock covers reading pins, checking
+freshness and the 2 second cooldown, collecting sources, publishing artifacts,
+and recording the rebuild result. A waiting process rechecks freshness after
+acquiring the lock. Different output directories can build independently.
+Contention waits up to 10 seconds, then fails with `BOX_BUSY` without changing
+artifacts or the rebuild record. The MCP hook still checks the installed pins
+after a failed command. All writers must use a version with this lock.
+Watcher checks retry contention after the configured debounce even with
+`--interval 0`. Shutdown closes watchers and waits for the in-flight check;
+a contended check can take up to the 10 second lock wait to finish.
+
+The lock is removed on normal completion, including a handled build failure.
+Release errors are reported and can leave a lock requiring recovery. If both
+the locked operation throws and release fails, both exceptions and the original
+cause are retained. Published artifacts remain installed if release later fails.
+A killed process or machine interruption leaves it in place. Locks never expire
+automatically: a paused writer must not lose exclusion because a timer elapsed
+or a PID was reused. For recovery, stop every writer and scheduled rebuild for
+that output, and preserve a copy of the output directory. If publication was
+interrupted, restore the `.prev` files over their corresponding live files;
+they are the backups from the interrupted build. Remove leftover `.next` files
+and the empty `.build.lock` directory only while all writers remain stopped.
+Verify image hashes against `pins.json` and the MCP mount pins before serving
+the recovered files. If they cannot be verified, build into a new empty output
+directory and use its generated MCP config. Restart writers after recovery.
+
+The MCP rebuild hook defaults to a 60 second timeout for the whole command,
+including the lock wait and build. If that timeout kills a writer holding the
+lock, subsequent rebuilds report `BOX_BUSY` until recovery. Installed images
+that still match their pins can be served; interrupted publication can instead
+leave a missing file or pin mismatch that readers reject. Allow enough hook
+time for legitimate builds. Before recovering a timed-out writer, stop the MCP
+hosts and scheduled rebuilds and confirm their writer process trees have exited;
+the timeout returning does not itself confirm termination has finished.
+
+Publication replaces several files separately. Readers can encounter a missing
+file or a pin mismatch during publication and must keep failing closed. This
+writer lock does not provide an atomic multi-file reader snapshot or a source
+filesystem snapshot; source edits during a build can require another rebuild.
+The lock assumes a local filesystem with exclusive directory creation. Sharing
+one output between machines or using a network filesystem is unsupported.
 
 A user crontab can still refresh the images:
 
@@ -68,6 +131,6 @@ Grok Build can install the skill and the MCP server with `--trust`:
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-The plugin command is `npx -y @knolo/box@0.1.2 mcp`. npm `latest` is `0.1.2`. See [the box doc](../../docs/box/README.md), [the plugin README](../../plugins/knolo-box/README.md), and [Share a box image and mount it](../../docs/guides/pack-share-mount.md).
+The plugin command is `npx -y @knolo/box@0.1.3 mcp`. npm `latest` is `0.1.3`. See [the box doc](../../docs/box/README.md), [the plugin README](../../plugins/knolo-box/README.md), and [Share a box image and mount it](../../docs/guides/pack-share-mount.md).
 
 Repository code stays on [@knolo/code](../code/README.md). This package does not index `.ts`, `.js`, or `.py` trees.

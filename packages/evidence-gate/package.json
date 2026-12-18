@@ -1,6 +1,6 @@
 {
   "name": "@knolo/evidence-gate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Deterministic claim-level evidence decisions and offline certificates for Knolo Knowledge Images.",
   "keywords": [
@@ -45,7 +45,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && node ../../scripts/run-node-tests.mjs test",
     "prepublishOnly": "npm run build && npm test"
   },
   "dependencies": {

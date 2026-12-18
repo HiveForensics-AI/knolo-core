@@ -26,6 +26,7 @@ import {
 import { normalizeCategories } from './categories.mjs';
 import { RegistryError } from './errors.mjs';
 import { getJson, postJson, putBytes } from './http.mjs';
+import { collectRegistryList } from './pages.mjs';
 import {
   cachePath,
   stageLockfileUpdate,
@@ -58,21 +59,28 @@ export async function runHubSearch(
 ) {
   const { query, flags } = parseSearchArgs(args);
   const registry = resolveRegistryUrl({ value: flags.registry, env });
-  const url = registryApiUrl(registry, ['packs'], {
-    q: query,
-    format: flags.format,
-    license: flags.license,
-    official: flags.official ? 'true' : undefined,
-    agents: flags.agents ? 'true' : undefined,
-    research: flags.research ? 'true' : undefined,
+  const collected = await collectRegistryList({
+    registry,
+    segments: ['packs'],
+    itemKey: 'packs',
+    fetchImpl,
+    searchParams: {
+      q: query,
+      format: flags.format,
+      license: flags.license,
+      official: flags.official ? 'true' : undefined,
+      agents: flags.agents ? 'true' : undefined,
+      research: flags.research ? 'true' : undefined,
+    },
   });
-  const body = await getJson(url, { fetchImpl });
+  const body = { ...collected.firstBody, packs: collected.items };
+  delete body.nextCursor;
   validatePacksResponse(body);
 
   if (flags.json) print(JSON.stringify(body, null, 2));
   else print(renderSearchTable(body.packs));
 
-  return { registry, url: String(url), body };
+  return { registry, url: collected.url, body };
 }
 
 export async function runHubInfo(
@@ -327,6 +335,7 @@ export async function runHubPublish(
     cwd = process.cwd(),
     homeDir,
     print = console.log,
+    warn = console.error,
     sleep = wait,
     pollIntervalMs = 1000,
     maxPollAttempts = 120,
@@ -338,7 +347,12 @@ export async function runHubPublish(
   if (bytes.length > MAX_ARTIFACT_BYTES)
     throw new Error('Artifact exceeds Hub’s 250 MB limit.');
   if (looksLikeKnowledgeImageV5(bytes)) {
-    const report = await preflightKnowledgeImage(bytes, flags, print);
+    // With --json, stdout carries only the result object.
+    const report = await preflightKnowledgeImage(
+      bytes,
+      flags,
+      flags.json ? warn : print
+    );
     if (!report.ok) {
       throw new Error('Publish preflight failed before any network request.');
     }
@@ -1223,12 +1237,12 @@ export function parseLoginArgs(args) {
 }
 
 export function isHubAddInvocation(args) {
-  if (!args[0] || args[0].startsWith('--')) return false;
+  if (!args.length) return false;
   const positional = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (['--out', '--registry'].includes(arg)) {
-      i += 1;
+      if (args[i + 1] !== undefined && !args[i + 1].startsWith('--')) i += 1;
       continue;
     }
     if (arg === '--force' || arg === '--json') continue;

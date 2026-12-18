@@ -1,5 +1,7 @@
 # Knolo
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-HiveForensics--AI-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/HiveForensics-AI)
+
 Knolo is the open framework AI agents use to share knowledge with one
 another: pack it into a portable Knowledge Image, pin it by digest, mount
 it locally, and prove what was used.
@@ -33,11 +35,11 @@ import {
 
 The root `@knolo/core` entry does not load KAR. `@knolo/core/experimental/kar` remains a compatibility entry for this cycle. `SATISFIED` means the declared evidence requirements were met. It does not mean a claim is proven. `UNSATISFIED_EVIDENCE_REQUIREMENTS` means those requirements were not met. It does not mean the claim is false.
 
-Published `@knolo/core` is `6.2.5`. This tree's core package file is `6.2.5`. `6.2.1` adds optional `textQuery` plans: a kept term matches as a whole word. An EQL `SEARCH` plan without `textQuery` still requires every term as a substring, in object id order. `@knolo/langchain`, `@knolo/llamaindex`, `@knolo/semantic-ollama`, and `create-knolo-app` stay `6.2.0` and depend on `@knolo/core` `^6.0.0`. This tree's `@knolo/cli` package file is `6.2.11` and depends on `@knolo/core` `^6.2.3` and `@knolo/exchange` `^0.1.1`. npm `latest` for the CLI is `6.2.11`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. It includes `knolo kite`, `knolo research verify`, and `knolo exchange relay`. `@knolo/cli@6.2.7` includes `knolo kite` and does not include research verify or the relay. `@knolo/cli@6.2.5` does not include `knolo kite`. npm `latest` for `@knolo/exchange` is `0.1.1`. `@knolo/exchange@0.1.0` has no relay. `@knolo/tools` is `0.2.2` and depends on `@knolo/core` `^6.2.3`. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools. This tree's `@knolo/mcp` is `0.2.4` and depends on `@knolo/core` `^6.2.1` and `@knolo/tools` `^0.2.2`. npm `latest` for MCP is `0.2.4`. `@knolo/mcp@0.2.3` has no KITE tools. `@knolo/ai-sdk` is `0.1.1` and depends on `@knolo/core` `^6.2.3` and `@knolo/tools` `^0.2.2`. `@knolo/ai-sdk@0.1.0` does not include the KITE host tools. npm `latest` for `@knolo/box` is `0.1.2` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. `@knolo/code` is `0.1.1`. `@knolo/reflex` stays `0.2.0`. `@knolo/evidence-gate` stays `0.1.0`. Rust and the ICP canister stay `5.5.1`. Rust evaluates public KAR V5 and replays a KITE certificate. It does not implement Cortex or composition. This tree's Python package is `5.6.0`. It evaluates and verifies public KAR V5 and replays a KITE certificate. It does not implement a pack builder, Cortex, or composition. The ICP canister does not implement KAR, Cortex, or composition. The bundled contracts, policy, and operations Domain Packs are `review-required`. The local tag `v6.0.0` stays on the 6.0.0 commit. The local tag `v6.1.0` stays on the 6.1.0 commit. Do not republish these versions.
+Published `@knolo/core` is `6.2.6`. This tree's core package file is `6.2.6`. `6.2.1` adds optional `textQuery` plans: a kept term matches as a whole word. An EQL `SEARCH` plan without `textQuery` still requires every term as a substring, in object id order. `@knolo/langchain`, `@knolo/llamaindex`, `@knolo/semantic-ollama`, and `create-knolo-app` stay `6.2.1` and depend on `@knolo/core` `^6.0.0`. This tree's `@knolo/cli` package file is `6.2.12` and depends on `@knolo/core` `^6.2.3` and `@knolo/exchange` `^0.1.1`. npm `latest` for the CLI is `6.2.12`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. It includes `knolo kite`, `knolo research verify`, and `knolo exchange relay`. `@knolo/cli@6.2.7` includes `knolo kite` and does not include research verify or the relay. `@knolo/cli@6.2.5` does not include `knolo kite`. npm `latest` for `@knolo/exchange` is `0.1.2`. `@knolo/exchange@0.1.0` has no relay. `@knolo/tools` is `0.2.4` and depends on `@knolo/core` `^6.2.3`. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools. This tree's `@knolo/mcp` is `0.2.5` and depends on `@knolo/core` `^6.2.1` and `@knolo/tools` `^0.2.2`. npm `latest` for MCP is `0.2.5`. `@knolo/mcp@0.2.3` has no KITE tools. `@knolo/ai-sdk` is `0.1.2` and depends on `@knolo/core` `^6.2.3` and `@knolo/tools` `^0.2.2`. `@knolo/ai-sdk@0.1.0` does not include the KITE host tools. npm `latest` for `@knolo/box` is `0.1.3` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. `@knolo/code` is `0.1.2`. `@knolo/reflex` stays `0.2.1`. `@knolo/evidence-gate` stays `0.1.1`. Rust and the ICP canister stay `5.5.1`. Rust evaluates public KAR V5 and replays a KITE certificate. It does not implement Cortex or composition. This tree's Python package is `5.6.0`. It evaluates and verifies public KAR V5 and replays a KITE certificate. It does not implement a pack builder, Cortex, or composition. The ICP canister does not implement KAR, Cortex, or composition. The bundled contracts, policy, and operations Domain Packs are `review-required`. The local tag `v6.0.0` stays on the 6.0.0 commit. The local tag `v6.1.0` stays on the 6.1.0 commit. Do not republish these versions.
 
 The `description` fields in this tree name the sharing job above. npm still shows the previous descriptions until a later publish.
 
-Start with the [KAR guide](docs/kar/README.md), the [composition guide](docs/composition/README.md), the [Cortex guide](docs/cortex/README.md), the [6.2.0 release notes](docs/releases/v6.2.0.md), [`examples/kar-v6`](examples/kar-v6/README.md), [`examples/kar-coverage`](examples/kar-coverage/README.md), and [`examples/composition-v1`](examples/composition-v1/README.md).
+Start with the [KAR guide](docs/kar/README.md), the [composition guide](docs/composition/README.md), the [Cortex guide](docs/cortex/README.md), the [6.2.0 release notes](docs/releases/v6.2.0.md), [`examples/kar-v6`](examples/kar-v6/README.md), [`examples/kar-coverage`](examples/kar-coverage/README.md), [`examples/composition-v1`](examples/composition-v1/README.md), and [`examples/cortex-v1`](examples/cortex-v1/README.md).
 
 ## The opportunity
 
@@ -207,6 +209,28 @@ knolo add acme/refund-policy@1.2.0
 knolo ask "what is the refund window?" --model llama3.2
 ```
 
+`knolo search` reads the pack list with this rule. `knolo skill list` and
+`knolo skill search` use the same rule for skills. Skill search filters the
+combined catalog on this machine and does not send the query.
+
+Reads GET /api/v1/packs one page at a time. Each request sends limit=100
+and the same filters. When the response includes nextCursor, the next
+request sends that value as cursor. The command stops when nextCursor is
+absent, null, or empty. A registry that omits nextCursor returns that
+single response. At most 100 pages are read. A longer catalog exits with
+an error and does not print a partial list. A 400 invalid_cursor does the
+same. Retry the command. A cursor is only valid with the same filters and
+sort as the request that produced it.
+
+Reads GET /api/v1/skills one page at a time. Each request sends limit=100
+and the same filters. When the response includes nextCursor, the next
+request sends that value as cursor. The command stops when nextCursor is
+absent, null, or empty. A registry that omits nextCursor returns that
+single response. At most 100 pages are read. A longer catalog exits with
+an error and does not print a partial list. A 400 invalid_cursor does the
+same. Retry the command. A cursor is only valid with the same filters and
+sort as the request that produced it.
+
 `knolo ask` grounds that model in Hub excerpts. The model is the engine you
 already run: Ollama by default at `http://127.0.0.1:11434/v1`, or any
 OpenAI-compatible endpoint in `KNOLO_MODEL_BASE_URL` (a cloud gateway such as
@@ -256,7 +280,7 @@ in [llms-install.md](packages/mcp/llms-install.md), then register the server
 with Claude Code:
 
 ```bash
-claude mcp add knolo -- npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+claude mcp add knolo -- npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json
 ```
 
 `claude mcp list` shows the server. Claude Desktop, Cursor, VS Code, and other
@@ -430,10 +454,11 @@ packages/core-rust/  Native Rust V5 kernel and verifier (5.5.1), including publi
 packages/cli/        Knolo command-line interface, including `knolo kar`, `knolo compose`, and `knolo cortex`
 packages/core-python/ Python V5 verifier/query package (5.6.0), including public KAR V5 evaluate/verify and KITE certificate replay. No pack builder, Cortex, or composition
 packages/icp-canister/ Internet Computer compatibility package (5.5.1, no KAR or Cortex)
-packages/mcp/        `@knolo/mcp` read-only stdio MCP server for a pinned Knowledge Image (0.2.4)
-packages/reflex/     `@knolo/reflex` verifiable behavior packs (0.2.0)
+packages/mcp/        `@knolo/mcp` read-only stdio MCP server for a pinned Knowledge Image (0.2.5)
+packages/reflex/     `@knolo/reflex` verifiable behavior packs (0.2.1)
 domains/             Review-required Domain Packs
 examples/kar-v6/     Redistributable KAR demos
+examples/cortex-v1/  Cortex find / abstain / verify demo
 examples/            Framework and product integration examples
 spec/                KIP contracts, including KAR-1
 conformance/kar/v1/  Public KAR vectors
@@ -450,7 +475,26 @@ docs/cortex/         Knolo Cortex reasoned evidence retrieval
 
 Knolo 6.2.0 is the product line in this repository. V5 Knowledge Images remain the evidence container. V4 retrieval remains the compatibility path for ordinary search. KAR semantics stay `kar-1-research-1`. Composition cites those artifacts and does not change their roots. Cortex retrieves over them and does not change their roots. Domain Packs stay review-required until a person validates them.
 
-Before opening a change, run the relevant package tests and `npm run release:check`. Changes to byte formats, digest domains, identity rules, or required sections must include updated specification text and cross-runtime fixtures.
+Before opening a change, read [CONTRIBUTING.md](CONTRIBUTING.md), then run the relevant package tests and `npm run release:check`. Changes to byte formats, digest domains, identity rules, or required sections must include updated specification text and cross-runtime fixtures.
+
+## Sponsor Knolo
+
+Knolo is open source under Apache-2.0, built under Hive Forensics AI Inc. Corp R&D. Sponsorship funds ongoing maintenance, security fixes, Knolo Hub, and documentation.
+
+Sponsor through GitHub Sponsors: https://github.com/sponsors/HiveForensics-AI
+
+Tiers:
+
+- Supporter, $5 a month
+- Backer, $25 a month: your name in this README
+- Company, $250 a month: your logo on knolo.dev and in this README
+- Partner, $1,000 a month: logo placement plus issue priority (sponsor issues are triaged first; this is not a commitment to ship specific features)
+
+### Sponsors
+
+Partners: (your logo here)
+Companies: (your logo here)
+Backers: (your name here)
 
 ## License
 

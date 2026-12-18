@@ -4,7 +4,14 @@
  * SATISFIED is not a truth verdict. This runner never claims a proposition is proven.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -91,6 +98,21 @@ collectLiteral('cortex-traces', input['cortex-traces'], (entry) => {
   if (graph) args.push('--graph', graph);
   rows.push(check('cortex verify', label([image, answer]), args, acceptCortex));
 });
+collectLiteral('receipt-bundles', input['receipt-bundles'], (entry) => {
+  if (!versionAtLeast(input['cli-version'], '6.2.11')) {
+    throw new Error('receipt-bundles requires @knolo/cli 6.2.11 or later.');
+  }
+  const [bundle, image] = pair(entry, 2, 'receipt-bundles');
+  rows.push(
+    check(
+      'receipt bundle verify',
+      label([bundle, image]),
+      ['receipt', 'verify', bundle, '--pack', image],
+      acceptReceiptBundle
+    )
+  );
+});
+
 collectLiteral('flight-logs', input['flight-logs'], (entry) => {
   const [image, log] = pair(entry, 2, 'flight-logs');
   rows.push(
@@ -358,16 +380,30 @@ function diffAgainstBase(file, ref) {
   if (!gitObjectExists(spec)) {
     return diffChange(file, 'Pack is not present at diff-base.');
   }
-  const shown = spawnSync('git', ['show', spec], {
-    cwd: workspace,
-    encoding: 'buffer',
-  });
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-'));
+  try {
+    return compareCommittedPack(file, spec, path.join(dir, 'base.knolo'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function compareCommittedPack(file, spec, baseFile) {
+  // Stream the committed bytes straight to the file. A piped stdout is
+  // capped by spawnSync maxBuffer (1 MiB), which real packs exceed.
+  const fd = openSync(baseFile, 'w');
+  let shown;
+  try {
+    shown = spawnSync('git', ['show', spec], {
+      cwd: workspace,
+      stdio: ['ignore', fd, 'ignore'],
+    });
+  } finally {
+    closeSync(fd);
+  }
   if (shown.status !== 0) {
     return failed(file, 'pack diff', new Error('diff-base could not be read.'));
   }
-  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-'));
-  const baseFile = path.join(dir, 'base.knolo');
-  writeFileSync(baseFile, shown.stdout);
   return check(
     'pack diff',
     file,
@@ -409,6 +445,43 @@ function acceptExact(markers) {
       return { ok: false, detail: text || 'unexpected verify output' };
     return { ok: true };
   };
+}
+
+function acceptReceiptBundle({ code, stdout }) {
+  if (code !== 0) return { ok: false };
+  const json = parseJson(stdout, 'receipt verify output was not JSON');
+  if (json.ok !== true) {
+    return {
+      ok: false,
+      detail:
+        typeof json.message === 'string'
+          ? json.message
+          : 'receipt verification did not report ok',
+      root: rootOf(json),
+    };
+  }
+  return { ok: true, root: rootOf(json) };
+}
+
+function versionAtLeast(actual, minimum) {
+  const parse = (value) => {
+    const match =
+      /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(
+        String(value ?? '')
+      );
+    return match
+      ? { parts: match.slice(1, 4).map(Number), prerelease: Boolean(match[4]) }
+      : null;
+  };
+  const current = parse(actual);
+  const required = parse(minimum);
+  if (!current || !required) return false;
+  for (let index = 0; index < 3; index += 1) {
+    if (current.parts[index] !== required.parts[index]) {
+      return current.parts[index] > required.parts[index];
+    }
+  }
+  return !current.prerelease || Boolean(required.prerelease);
 }
 
 function acceptCortex({ code, stdout }) {

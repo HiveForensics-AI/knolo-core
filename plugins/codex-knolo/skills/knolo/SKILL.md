@@ -7,7 +7,13 @@ description: Search a pinned local Knolo Knowledge Image with the read-only MCP 
 
 Use `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status` for questions about mounted knowledge. Cite the `imageId`, `objectId`, and `stateRoot`.
 
-The server is `@knolo/mcp@0.2.4` over stdio. `KNOLO_MCP_CONFIG` is the absolute path of `knolo-mcp.json`. A missing or invalid config fails closed. Tool arguments cannot set the caller, the image, or the policy.
+The server is `@knolo/mcp@0.2.5` over stdio. `KNOLO_MCP_CONFIG` is the absolute path of `knolo-mcp.json`. A missing or invalid config fails closed. Tool arguments cannot set the caller, the image, or the policy.
+
+## Cite a verified receipt bundle
+
+When the user requests a portable receipt citation and you have both a local receipt bundle and its matching pinned Knowledge Image, run `knolo receipt verify <bundle.json> --pack <pack.v5>` first. Only after it exits successfully, run `knolo receipt cite <bundle.json> --pack <pack.v5>` and paste the complete `knolo-verified-answer-v1` JSON object beneath the answer. Use the same bundle and pinned pack for both commands. See `docs/guides/verified-answer.md`.
+
+If verification or citation fails, do not paste or invent a verified-answer object; instead state that verification was unsuccessful. Do not publish private receipt bundles or image content. The object verifies the bundle bytes and pack pin, **not** the truth of the sentence beside it.
 
 ## Pack this
 

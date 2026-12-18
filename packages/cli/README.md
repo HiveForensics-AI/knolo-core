@@ -19,8 +19,8 @@ reader.
 
 `knolo compose`, `knolo attest`, and `knolo verify-attestation` cite local
 Knowledge Images and write an attestation sidecar. This tree's `@knolo/cli`
-package file is `6.2.11` and depends on `@knolo/core` `^6.2.3` and
-`@knolo/exchange` `^0.1.1`. npm `latest` is `6.2.11`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `6.2.9` includes `knolo ask` and `--category`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `knolo kite`, `knolo research verify`, and `knolo exchange relay` are in this
+package file is `6.2.12` and depends on `@knolo/core` `^6.2.3` and
+`@knolo/exchange` `^0.1.1`. npm `latest` is `6.2.12`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `6.2.9` includes `knolo ask` and `--category`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `knolo kite`, `knolo research verify`, and `knolo exchange relay` are in this
 package and in `@knolo/cli@6.2.8`. `knolo kite` is not in published `@knolo/cli@6.2.5`. `knolo exchange` hands
 a verified V5 image to another agent. Shipped configs keep `adopt: deny`.
 Discover reads a public advertisement and does not download a pack. They do
@@ -52,7 +52,7 @@ a model. A receipt is an integrity check. It does not mean a claim is proven.
 `knolo persona` builds a signed persona pack from style exemplars, a profile,
 a disclosure line, and KITE boundary obligations. The creator signs the consent
 manifest. The private key stays out of the image. `knolo persona` is in npm
-`latest` `6.2.11`, and it has been since `6.2.10`. A receipt is an integrity check. A KITE verdict
+`latest` `6.2.12`, and it has been since `6.2.10`. A receipt is an integrity check. A KITE verdict
 describes the contract. It does not mean the claim is true. The host owns the
 model. See [Persona packs](../../docs/guides/persona-packs.md).
 
@@ -102,6 +102,18 @@ knolo ask "what is the refund window?" --category business --model llama3.2
 knolo ask "how does rust ownership work" --category coding --category math --evidence
 knolo ask "what changed overnight" --all --model llama3.2
 ```
+
+`knolo search` reads the pack list with this rule. `knolo search --json`
+prints the combined `packs` and omits `nextCursor`.
+
+Reads GET /api/v1/packs one page at a time. Each request sends limit=100
+and the same filters. When the response includes nextCursor, the next
+request sends that value as cursor. The command stops when nextCursor is
+absent, null, or empty. A registry that omits nextCursor returns that
+single response. At most 100 pages are read. A longer catalog exits with
+an error and does not print a partial list. A 400 invalid_cursor does the
+same. Retry the command. A cursor is only valid with the same filters and
+sort as the request that produced it.
 
 `knolo ask` posts the question to `POST /api/v1/knowledge/query`, checks each
 excerpt sha256, and sends the verified excerpts and skill instructions to an
@@ -245,9 +257,22 @@ install runs one `knolo-box build`. A root written as `~/...` or
 default `~/.grok` skill folders. A folder outside those roots is still
 written, and install prints that it was not indexed. A failed build leaves
 the installed files in place and prints that the install was not indexed.
-`search`, `list`, and `info` read the public skill catalog. `list` prints
-every `publisher/name`. `check` reads a source directory that contains
+`search`, `list`, and `info` read the public skill catalog. `info` reads
+one row. `check` reads a source directory that contains
 `knowledge/`. An installed pack contains `knowledge.v5` instead.
+
+`knolo skill list` and `knolo skill search` read the skill list with this
+rule. Search filters the combined catalog on this machine and does not send
+the query. List prints every `publisher/name` from the pages that were read.
+
+Reads GET /api/v1/skills one page at a time. Each request sends limit=100
+and the same filters. When the response includes nextCursor, the next
+request sends that value as cursor. The command stops when nextCursor is
+absent, null, or empty. A registry that omits nextCursor returns that
+single response. At most 100 pages are read. A longer catalog exits with
+an error and does not print a partial list. A 400 invalid_cursor does the
+same. Retry the command. A cursor is only valid with the same filters and
+sort as the request that produced it.
 
 `knolo setup` runs `knolo-box init --tolerant` and then `knolo-box build`
 when `knolo-box` is on `PATH`. It scans `~/.grok` when that directory
@@ -390,7 +415,12 @@ export default {
 - Validates agent registry
 - Generates compact `.knolo` bundle
 
-All builds are deterministic.
+`knolo build` (V4) and `knolo icp build-pack` (V3) sort relative document
+IDs by their UTF-8 bytes with `/` as the path separator. This keeps block
+IDs and the order of tied search hits independent of the build machine's
+locale. Case and Unicode spelling are preserved. Existing packs remain
+readable. A rebuild can change the byte digest if the old locale sorted
+those files differently.
 
 ---
 
@@ -426,7 +456,7 @@ This ensures:
 ## 🗺 Roadmap
 
 The active roadmap is maintained in [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
-The published npm release is `6.2.11`. This tree's package file is `6.2.11`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `@knolo/cli@6.2.7` does not include `knolo research verify` or `knolo exchange relay`. `@knolo/cli@6.2.5` does not include `knolo kite`. The published release preserves the V4 CLI, keeps V5 verification,
+The published npm release is `6.2.12`. This tree's package file is `6.2.12`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds `knolo receipt export`, `knolo receipt verify`, `knolo receipt cite`, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. `@knolo/cli@6.2.7` does not include `knolo research verify` or `knolo exchange relay`. `@knolo/cli@6.2.5` does not include `knolo kite`. The published release preserves the V4 CLI, keeps V5 verification,
 migration, diagnostics, and read-only Studio management, and adds offline
 composition, attestation, and `knolo cortex`. Cortex verification does not
 mean an answer is true.

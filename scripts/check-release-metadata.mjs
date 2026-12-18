@@ -4,10 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const releaseVersion = '6.2.0';
-const coreReleaseVersion = '6.2.5';
-const cliReleaseVersion = '6.2.11';
-const reflexReleaseVersion = '0.2.0';
+const releaseVersion = '6.2.1';
+const coreReleaseVersion = '6.2.6';
+const cliReleaseVersion = '6.2.12';
+const reflexReleaseVersion = '0.2.1';
 const platformVersion = '5.5.1';
 const pythonVersion = '5.6.0';
 const coreRange = '^6.0.0';
@@ -131,10 +131,10 @@ assert.match(
   /V5 Knowledge Image verification/i
 );
 
-const toolsVersion = '0.2.2';
+const toolsVersion = '0.2.4';
 const toolsCoreRange = '^6.2.1';
 const toolsKiteCoreRange = '^6.2.3';
-const mcpVersion = '0.2.4';
+const mcpVersion = '0.2.5';
 const openclawVersion = '0.1.0';
 const toolsPackage = readJson('packages/knolo-tools/package.json');
 assert.equal(toolsPackage.name, '@knolo/tools');
@@ -167,17 +167,17 @@ const mcpIndex = readFileSync(
   path.join(root, 'packages/mcp/src/index.ts'),
   'utf8'
 );
-assert.match(mcpIndex, /name: 'knolo', version: '0\.2\.4'/);
+assert.match(mcpIndex, /name: 'knolo', version: '0\.2\.5'/);
 
 const boxPackage = readJson('packages/box/package.json');
 assert.equal(boxPackage.name, '@knolo/box');
-assert.equal(boxPackage.version, '0.1.2');
+assert.equal(boxPackage.version, '0.1.3');
 assert.equal(boxPackage.private, undefined);
 assert.equal(boxPackage.dependencies?.['@knolo/core'], toolsCoreRange);
 assert.equal(boxPackage.dependencies?.['@knolo/mcp'], '^0.2.3');
 assert.equal(boxPackage.devDependencies?.['@knolo/tools'], '^0.2.1');
 
-const aiSdkVersion = '0.1.1';
+const aiSdkVersion = '0.1.2';
 const aiSdkPackage = readJson('packages/ai-sdk/package.json');
 assert.equal(aiSdkPackage.name, '@knolo/ai-sdk');
 assert.equal(aiSdkPackage.version, aiSdkVersion);
@@ -191,7 +191,7 @@ assert.equal(aiSdkPackage.peerDependencies?.ai, '^7.0.0');
 assert.equal(aiSdkPackage.dependencies?.ai, undefined);
 assert.equal(aiSdkPackage.devDependencies?.ai, '7.0.166');
 
-const mastraVersion = '0.1.1';
+const mastraVersion = '0.1.2';
 const mastraPackage = readJson('packages/mastra/package.json');
 assert.equal(mastraPackage.name, '@knolo/mastra');
 assert.equal(mastraPackage.version, mastraVersion);
@@ -206,7 +206,7 @@ assert.equal(mastraPackage.dependencies?.['@mastra/core'], undefined);
 assert.equal(mastraPackage.devDependencies?.['@mastra/core'], '1.82.0');
 assert.equal(mastraPackage.devDependencies?.['@knolo/mcp'], '^0.2.4');
 
-const openaiAgentsVersion = '0.1.1';
+const openaiAgentsVersion = '0.1.2';
 const openaiAgentsPackage = readJson('packages/openai-agents/package.json');
 assert.equal(openaiAgentsPackage.name, '@knolo/openai-agents');
 assert.equal(openaiAgentsPackage.version, openaiAgentsVersion);
@@ -226,7 +226,7 @@ assert.equal(
 assert.equal(openaiAgentsPackage.dependencies?.['@openai/agents'], undefined);
 assert.equal(openaiAgentsPackage.devDependencies?.['@openai/agents'], '0.21.0');
 
-const n8nNodesVersion = '0.1.1';
+const n8nNodesVersion = '0.1.2';
 const n8nNodesPackage = readJson('packages/n8n-nodes-knolo/package.json');
 assert.equal(n8nNodesPackage.name, 'n8n-nodes-knolo');
 assert.equal(n8nNodesPackage.version, n8nNodesVersion);
@@ -254,7 +254,7 @@ assert.equal(
 
 const exchangePackage = readJson('packages/exchange/package.json');
 assert.equal(exchangePackage.name, '@knolo/exchange');
-assert.equal(exchangePackage.version, '0.1.1');
+assert.equal(exchangePackage.version, '0.1.2');
 assert.equal(exchangePackage.dependencies?.['@knolo/core'], '^6.2.2');
 
 const openclawPackage = readJson('packages/openclaw/package.json');
@@ -265,5 +265,5 @@ assert.equal(openclawPackage.dependencies?.['@knolo/tools'], '^0.1.0');
 assert.equal(openclawPackage.engines?.node, '>=24.16.0');
 
 console.log(
-  `Release metadata passed for npm ${releaseVersion} with core ${coreReleaseVersion} and CLI ${cliReleaseVersion}. Rust and ICP stay ${platformVersion}. Python is ${pythonVersion}. @knolo/tools is ${toolsVersion}. @knolo/mcp is ${mcpVersion}. @knolo/ai-sdk is ${aiSdkVersion}. @knolo/mastra is ${mastraVersion} and is not published. @knolo/openai-agents is ${openaiAgentsVersion} and is not published. n8n-nodes-knolo is ${n8nNodesVersion} and is not published. @knolo/openclaw stays ${openclawVersion}. @knolo/box is 0.1.2.`
+  `Release metadata passed for npm ${releaseVersion} with core ${coreReleaseVersion} and CLI ${cliReleaseVersion}. Rust and ICP stay ${platformVersion}. Python is ${pythonVersion}. @knolo/tools is ${toolsVersion}. @knolo/mcp is ${mcpVersion}. @knolo/ai-sdk is ${aiSdkVersion}. @knolo/mastra is ${mastraVersion} and is not published. @knolo/openai-agents is ${openaiAgentsVersion} and is not published. n8n-nodes-knolo is ${n8nNodesVersion} and is not published. @knolo/openclaw stays ${openclawVersion}. @knolo/box is 0.1.3.`
 );

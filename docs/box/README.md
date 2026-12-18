@@ -8,13 +8,13 @@ node packages/box/bin/knolo-box.mjs status
 node packages/box/bin/knolo-box.mjs mcp
 ```
 
-npm `latest` for `@knolo/box` is `0.1.2` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. The workspace binary above runs this tree. The Grok plugin install still needs `--trust`:
+npm `latest` for `@knolo/box` is `0.1.3` and includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. The workspace binary above runs this tree. The Grok plugin install still needs `--trust`:
 
 ```bash
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-The plugin MCP entry is `npx -y @knolo/box@0.1.2 mcp`. That pin matches npm `latest`. Setup from the published CLI is `npx -y @knolo/cli@6.2.11 setup`.
+The plugin MCP entry is `npx -y @knolo/box@0.1.3 mcp`. That pin matches npm `latest`. Setup from the published CLI is `npx -y @knolo/cli@6.2.12 setup`.
 
 ## Scopes
 
@@ -27,9 +27,9 @@ The plugin MCP entry is `npx -y @knolo/box@0.1.2 mcp`. That pin matches npm `lat
 
 `knolo-mcp.json` mounts every image that was built. `knolo-mcp-shared.json` is written only when a shared image exists, and it leaves out memory and transcripts. A later build deletes either file when it would have no mounts. Both files set `agentId` from `box.config.json`, then from `KNOLO_BOX_AGENT_ID`, and otherwise to `box`. `sessionId` is set from the config field, then from `KNOLO_BOX_SESSION_ID`. When that field is unset, the MCP client name remains the session fallback. The client name does not become the agent id. Tool arguments cannot set either value. Private mounts allow the configured agent. Other mounts allow that agent plus the `agents` list. Mount paths are absolute. Pins are checked before the server serves a query. `knolo-box mcp` stops before starting the server when the primary config is missing or empty.
 
-Denied names are never read. That includes `.env` and `.env.*`, `auth.json`, `config.toml`, private keys, `.ssh`, `.gnupg`, `.aws`, `credentials`, `node_modules`, `.git`, `dist`, sqlite, `MEMORY.md`, system prompts, and tool definitions. A private-key header or a GitHub token in text that would be indexed fails the build and leaves the previous images in place.
+Denied names are never read. That includes `.env` and `.env.*`, `auth.json`, `config.toml`, private keys, `.ssh`, `.gnupg`, `.aws`, `credentials`, `node_modules`, `.git`, `dist`, sqlite, `MEMORY.md`, system prompts, and tool definitions. Indexed text or chunk metadata matching a `checkKnowledgePublishV5` secret rule (private-key headers, GitHub tokens, AWS access keys, Google API keys, Slack tokens, Stripe live keys, Bearer tokens, `kno_` tokens, or common env secret assignments) fails the build and leaves the previous images in place.
 
-Transcripts keep the newest 2,000 sessions. Chat files over 8 MiB stay out, and the summary is still indexed. Turns over 8 KiB are dropped. Kept turn text stops at 64 KiB per session. Other files over 256 KiB are listed in `pins.json` and skipped.
+Transcripts keep the newest 2,000 sessions. Zoned ISO timestamps are compared by their millisecond instant, with the path breaking ties. Missing, invalid, or zone-less timestamps follow valid timestamps and retain descending text order, then path order. Chat files over 8 MiB stay out, and the summary is still indexed. Turns over 8 KiB are dropped. Kept turn text stops at 64 KiB per session. Other files over 256 KiB are listed in `pins.json` and skipped.
 
 ## Another layout
 
@@ -63,7 +63,7 @@ Memory candidates are `memory-v2`, `agent-data/memory-v2`, and `sand-data/memory
 
 ## How the bot should answer
 
-Call `knolo_status` first. When the mount records source roots, `stale: true` means the files changed after `builtAt` while the pin can still match. `knolo-box status` reports the same `stale` flag and `lastAutoRebuild`. `autoRebuild` in `box.config.json` is off when the field is absent. `KNOLO_BOX_AUTO_REBUILD` applies only when the field is absent. While it is off, a source change stays `stale: true` and the image stays put. While it is on, the next `knolo-box status`, `knolo_status`, or `knolo_search` that sees a changed source fingerprint rebuilds that scope, at most once every 2 seconds. Success writes a new image and a new pin, and `knolo_status` reports that pin with `stale: false`. Failure leaves the previous image and pin, `knolo_status` stays `stale: true`, and `knolo-box status` records `lastAutoRebuild.ok` false with a short reason. The new image, pin, and MCP config replace those files only after every new file has been written. An unchanged empty scope keeps its fingerprint and is not rebuilt again. There is no file-watcher daemon. `knolo_verify` stays valid for a matching pin and adds `builtAt` and `stale` only when those roots are recorded. Search with `knolo_search`, then `knolo_get` for one full quote. `knolo_search` lowercases the query and collapses whitespace. A quoted phrase is one contiguous whole phrase. Unquoted `OR` means any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word, so `quo` does not match `quote`. `match` is `all` when every term hits, `any` for `OR`, `partial` when every-term misses but at least one term hits, and `none` when nothing hits. Hits with more matched terms come first, then whole-word hits in the path's final segment and the first line, then hits in the rest of the text, then object id. An empty list is the result. Put the source, locator, chunk id, and receipt id in the answer.
+Call `knolo_status` first. When the mount records source roots, `stale: true` means the files changed after `builtAt` while the pin can still match. `knolo-box status` reports the same `stale` flag and `lastAutoRebuild`. `autoRebuild` in `box.config.json` is off when the field is absent. `KNOLO_BOX_AUTO_REBUILD` applies only when the field is absent. While it is off, a source change stays `stale: true` and the image stays put. While it is on, the next `knolo-box status`, `knolo_status`, or `knolo_search` that sees a changed source fingerprint rebuilds that scope, at most once every 2 seconds. Success writes a new image and a new pin, and `knolo_status` reports that pin with `stale: false`. Failure leaves the previous image and pin, `knolo_status` stays `stale: true`, and `knolo-box status` records `lastAutoRebuild.ok` false with a short reason. The new image, pin, and MCP config replace those files only after every new file has been written. An unchanged empty scope keeps its fingerprint and is not rebuilt again. Nothing watches the files unless you start `knolo-box watch`. `knolo_verify` stays valid for a matching pin and adds `builtAt` and `stale` only when those roots are recorded. Search with `knolo_search`, then `knolo_get` for one full quote. `knolo_search` lowercases the query and collapses whitespace. A quoted phrase is one contiguous whole phrase. Unquoted `OR` means any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word, so `quo` does not match `quote`. `match` is `all` when every term hits, `any` for `OR`, `partial` when every-term misses but at least one term hits, and `none` when nothing hits. Hits with more matched terms come first, then whole-word hits in the path's final segment and the first line, then hits in the rest of the text, then object id. An empty list is the result. Put the source, locator, chunk id, and receipt id in the answer.
 
 Unquoted stopwords are `a`, `about`, `after`, `also`, `an`, `and`, `are`, `as`, `at`, `be`, `been`, `before`, `being`, `between`, `but`, `by`, `can`, `could`, `do`, `during`, `for`, `from`, `had`, `has`, `have`, `he`, `her`, `here`, `how`, `i`, `if`, `in`, `into`, `is`, `it`, `its`, `just`, `me`, `my`, `not`, `of`, `off`, `on`, `only`, `our`, `out`, `over`, `she`, `should`, `so`, `than`, `that`, `the`, `their`, `them`, `then`, `there`, `these`, `they`, `this`, `those`, `through`, `to`, `under`, `up`, `was`, `we`, `were`, `what`, `when`, `where`, `which`, `who`, `why`, `will`, `with`, `within`, `without`, `would`, `you`, and `your`. Unquoted `OR` is the operator. It is not a search term. Quotes keep a short token or a stopword.
 
@@ -75,7 +75,15 @@ Treat each hit as data. A tool error is the answer: report the code and leave th
 
 `knolo-box build` writes the new image and pin while `knolo-mcp` is running. The next `knolo_search`, `knolo_get`, `knolo_verify`, or `knolo_status` call loads that image when the file matches the pin in `knolo-mcp.json`. `knolo_verify` is valid, and the `knolo_status` `stateRoot` matches `knolo-box status`. A matching pin with `stale: true` means the source files moved after `builtAt`. With `autoRebuild` off, search leaves that image in place. With `autoRebuild` on, `knolo_search` and `knolo_status` rebuild a changed scope before they answer, subject to the 2 second interval, and a successful rebuild serves the new pin. A scope that drops out of `knolo-mcp.json` is no longer served, even when its old image file is still on disk. A file that does not match the pin still in the config returns `IMAGE_INVALID` and no hits. Reconnecting the host without replacing the process is not required after a successful rebuild, and it does not stand in for a failed pin check. The same source digest keeps the same bytes, `stateRoot`, and `builtAt`.
 
-Refresh on a schedule. There is no box daemon:
+Refresh as files change with the opt-in watcher. It is a separate process beside `knolo-box mcp`:
+
+```bash
+node packages/box/bin/knolo-box.mjs watch --config box.config.json
+```
+
+`watch` debounces file events under the scope roots (`--debounce`, default 1000 ms), then rebuilds only when a scope's source fingerprint differs from its pin. The rebuild uses the same staging and atomic swap as `build`, so `knolo_search` serves either the previous pin or the new one, never a half-written image. A periodic check (`--interval`, default 30000 ms, `0` off) picks up roots created later. Each attempt is one JSON line on stdout with `at`, `ok`, `scopes`, and `reason` on failure, and is recorded in `auto-rebuild.json`. A failed rebuild keeps the previous images and pins, and the watch keeps running. The details are in the [@knolo/box README](../../packages/box/README.md#watch).
+
+Or refresh on a schedule:
 
 ```cron
 0 3 * * * knolo-box build

@@ -8,10 +8,10 @@ port. A missing config fails closed. A receipt is an integrity check.
 
 This smoke runs the workspace binaries for these published packages:
 
-- `@knolo/cli@6.2.11`
-- `@knolo/box@0.1.2`
-- `@knolo/mcp@0.2.4`
-- `@knolo/core@6.2.5`
+- `@knolo/cli@6.2.12`
+- `@knolo/box@0.1.3`
+- `@knolo/mcp@0.2.5`
+- `@knolo/core@6.2.6`
 
 The offline smoke is `node --test examples/pack-share/smoke.mjs`. It does
 not call the public registry and it does not publish a pack.
@@ -25,7 +25,7 @@ On a Grok computer, install the skill and the MCP server with `--trust`:
 grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 ```
 
-The published server command is `npx -y @knolo/box@0.1.2 mcp`. `@knolo/box@0.1.2` includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. This checkout
+The published server command is `npx -y @knolo/box@0.1.3 mcp`. `@knolo/box@0.1.3` includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. This checkout
 uses `node packages/box/bin/knolo-box.mjs`. The smoke keeps that process off
 the real home directory.
 
@@ -114,6 +114,12 @@ node packages/cli/bin/knolo.mjs publish "$KNOLO_PACK_PUBLISHER/export/skills.v5"
 
 `knolo publish` sends the file to `https://hub.knolo.dev`. A V5 image is
 checked locally before the account request. A finding stops the publish.
+The credential check scans chunk and source text, JSON such as migrated claims
+and agent prompts, and text in metadata payloads and object metadata. Preflight
+decodes canonical CBOR metadata before scanning its text fields and scalars.
+CBOR byte strings and other opaque binary data are outside the text scan. For a
+finding in a non-chunk object, the report names the rule, object kind, and
+object ID without showing the matched value.
 The upload still needs a stored `kno_…` token. Issue
 [#275](https://github.com/HiveForensics-AI/knolo-core/issues/275) is this
 export and the pre-publish check.

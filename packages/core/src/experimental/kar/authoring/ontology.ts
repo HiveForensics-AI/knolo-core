@@ -65,7 +65,7 @@ export function runOntologyProducer(input: {
   const observations: CegObservation[] = [];
   const proposals: CegProposal[] = [];
   for (const [alias, selector] of Object.entries(source.evidence).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)) {
-    const evidenceId = 'objectId' in selector ? selector.objectId : alias;
+    const evidenceId = selectorObjectId(selector) ?? alias;
     const observation = baseObservation(evidenceId, `ontology.evidence.${alias}`, selector);
     observations.push(observation);
   }
@@ -76,13 +76,14 @@ export function runOntologyProducer(input: {
     proposals.push(proposalFor({ relations: [relation] }, state, `ontology.relation.${relation.from}.${relation.type}.${relation.to}`, undefined));
   }
   for (const binding of source.bindings) {
-    const selector = source.evidence[binding.evidence];
-    const evidenceId = selector && 'objectId' in selector ? selector.objectId : binding.evidence;
+    const selector = hasOwn(source.evidence, binding.evidence) ? source.evidence[binding.evidence] : undefined;
+    const concept = hasOwn(source.concepts, binding.concept) ? (source.concepts[binding.concept] ?? {}) : {};
+    const evidenceId = selectorObjectId(selector) ?? binding.evidence;
     const observation = observations.find((item) => item.evidenceId === evidenceId) ?? baseObservation(evidenceId, `ontology.binding.${binding.concept}`, { objectId: evidenceId });
     if (!observations.includes(observation)) observations.push(observation);
     proposals.push(proposalFor({
-      concepts: { [binding.concept]: source.concepts[binding.concept] ?? {} },
-      evidence: { [binding.evidence]: source.evidence[binding.evidence] ?? { objectId: evidenceId } },
+      concepts: { [binding.concept]: concept },
+      evidence: { [binding.evidence]: selector ?? { objectId: evidenceId } },
       bindings: [binding],
       requirements: [...binding.requirements],
     }, state, `ontology.binding.${binding.concept}`, observation.id, evidenceId));
@@ -150,13 +151,27 @@ function baseObservation(evidenceId: string, ruleId: string, selector: CegEviden
   return observation;
 }
 
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function selectorObjectId(selector: CegEvidenceSelector | undefined): string | undefined {
+  return selector && hasOwn(selector, 'objectId') && 'objectId' in selector ? selector.objectId : undefined;
+}
+
 function normalizeMapping(value: unknown): { ok: true; value: unknown } | { ok: false; diagnostics: CegDiagnostic[] } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'mapping', 'Ontology mapping must be an object.')] };
   }
   const record = value as Record<string, unknown>;
-  if (record.format !== CEG_ONTOLOGY_MAP_FORMAT && record.format !== CEG_IMPORT_MAP_FORMAT) {
+  const format = hasOwn(record, 'format') ? record.format : undefined;
+  if (format !== CEG_ONTOLOGY_MAP_FORMAT && format !== CEG_IMPORT_MAP_FORMAT) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'mapping.format', 'Mapping format must be ceg-ontology-map-1.')] };
   }
-  return { ok: true, value: { ...record, format: CEG_IMPORT_MAP_FORMAT } };
+  const normalized: Record<string, unknown> = Object.create(null);
+  for (const key of Object.keys(record)) {
+    if (key !== 'format') normalized[key] = record[key];
+  }
+  normalized.format = CEG_IMPORT_MAP_FORMAT;
+  return { ok: true, value: normalized };
 }
