@@ -315,6 +315,60 @@ test('python line ranges end at the last line of the block', async () => {
   ]);
 });
 
+test('python multi-line def and class headers keep full signatures and bodies', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'multiline.py'),
+    [
+      'class Service(',
+      '    BaseService,',
+      '    AuditedMixin,',
+      '):',
+      '    async def fetch_quote(',
+      '        self,',
+      '        symbol: str = "a:b)c",',
+      '        timeout: float = 5.0,',
+      '    ) -> dict[str, str]:',
+      '        marker = "method-body-marker"',
+      '        return {"symbol": symbol, "m": marker}',
+      '',
+      'def helper(',
+      '    items: list[str],',
+      ') -> int:',
+      '    return len(items)  # helper-body-marker',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const service = chunks.find(
+    (chunk) => chunk.kind === 'class' && chunk.name === 'Service'
+  );
+  const fetchQuote = chunks.find(
+    (chunk) => chunk.kind === 'method' && chunk.name === 'fetch_quote'
+  );
+  const helper = chunks.find(
+    (chunk) => chunk.kind === 'function' && chunk.name === 'helper'
+  );
+  const structure = chunks.find((chunk) => chunk.kind === 'structure');
+  assert.ok(service);
+  assert.ok(fetchQuote);
+  assert.ok(helper);
+  assert.ok(structure);
+
+  assert.equal(service.text.includes('method-body-marker'), true);
+  assert.equal(fetchQuote.text.includes('method-body-marker'), true);
+  assert.equal(fetchQuote.text.includes('return {"symbol": symbol'), true);
+  assert.equal(helper.text.includes('helper-body-marker'), true);
+
+  // Structure chunk includes full multi-line signatures while omitting bodies.
+  assert.equal(structure.text.includes('AuditedMixin,'), true);
+  assert.equal(structure.text.includes(') -> dict[str, str]:'), true);
+  assert.equal(structure.text.includes(') -> int:'), true);
+  assert.equal(structure.text.includes('method-body-marker'), false);
+  assert.equal(structure.text.includes('helper-body-marker'), false);
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
