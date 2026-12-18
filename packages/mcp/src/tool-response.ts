@@ -43,46 +43,57 @@ export function callerFrom(
   // client-derived ones; blank or non-string values fall through.
   const pinned = normalizeSessionId(sessionId);
   if (pinned !== undefined) return { agentId, sessionId: pinned };
-  const inner =
-    server && typeof server === 'object'
-      ? (server as { server?: unknown }).server
-      : undefined;
-  const getClientVersion =
-    inner && typeof inner === 'object'
-      ? (inner as { getClientVersion?: unknown }).getClientVersion
-      : undefined;
-  if (typeof getClientVersion !== 'function') return { agentId };
-  let clientInfo: unknown;
+  let name: unknown;
   try {
-    clientInfo = (getClientVersion as () => unknown).call(inner);
+    const inner =
+      server && typeof server === 'object'
+        ? (server as { server?: unknown }).server
+        : undefined;
+    const getClientVersion =
+      inner && typeof inner === 'object'
+        ? (inner as { getClientVersion?: unknown }).getClientVersion
+        : undefined;
+    if (typeof getClientVersion !== 'function') return { agentId };
+    const clientInfo = (getClientVersion as () => unknown).call(inner);
+    name =
+      clientInfo &&
+      typeof clientInfo === 'object' &&
+      !Array.isArray(clientInfo) &&
+      Object.prototype.hasOwnProperty.call(clientInfo, 'name')
+        ? (clientInfo as { name?: unknown }).name
+        : undefined;
   } catch {
     return { agentId };
   }
-  const name =
-    clientInfo &&
-    typeof clientInfo === 'object' &&
-    !Array.isArray(clientInfo) &&
-    Object.prototype.hasOwnProperty.call(clientInfo, 'name')
-      ? (clientInfo as { name?: unknown }).name
-      : undefined;
   const clientSession = normalizeSessionId(name);
   if (clientSession === undefined) return { agentId };
   return { agentId, sessionId: clientSession };
 }
 
 export function failure(error: unknown) {
-  if (
-    error instanceof KnoloPluginError &&
-    typeof error.code === 'string' &&
-    error.code.trim().length > 0 &&
-    typeof error.message === 'string'
-  ) {
-    return {
-      isError: true as const,
-      content: [
-        { type: 'text' as const, text: `${error.code}: ${error.message}` },
-      ],
-    };
+  if (error instanceof KnoloPluginError) {
+    let rawCode: unknown;
+    let rawMessage: unknown;
+    try {
+      rawCode = error.code;
+      rawMessage = error.message;
+    } catch {
+      rawCode = undefined;
+      rawMessage = undefined;
+    }
+    if (typeof rawCode === 'string' && typeof rawMessage === 'string') {
+      const code = rawCode.trim();
+      if (
+        code.length > 0 &&
+        !CONTROL_CHAR_PATTERN.test(code) &&
+        !hasLoneSurrogate(code)
+      ) {
+        return {
+          isError: true as const,
+          content: [{ type: 'text' as const, text: `${code}: ${rawMessage}` }],
+        };
+      }
+    }
   }
   return {
     isError: true as const,
@@ -103,8 +114,12 @@ export function success(value: object) {
   if (typeof text !== 'string') {
     throw new TypeError('MCP tool result must be JSON-serializable.');
   }
+  const parsed: unknown = JSON.parse(text);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new TypeError('MCP tool result must be a JSON object.');
+  }
   return {
     content: [{ type: 'text' as const, text }],
-    structuredContent: value as Record<string, unknown>,
+    structuredContent: parsed as Record<string, unknown>,
   };
 }
