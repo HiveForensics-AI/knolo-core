@@ -6,6 +6,19 @@ Hub knowledge packs use `knolo publish` and `knolo add`. Skill packs use
 pin is the digest. A receipt is an integrity check. It does not mean a
 claim is proven.
 
+Run `knolo mount check --config knolo-mcp.json` after moving a workspace
+or before starting a host. It checks the local image digest, V5 format,
+state root and matching policy root for every mount in order. It never
+installs a pack, starts a rebuild, or updates the config. A broken file
+does not stop the checks on later mounts.
+
+The command prints one JSON report. Inspect `mounts[].id`, `ok`, and
+`error` on failures. Exit status is 0 for a clean report and 1 if any
+mount failed. An unreadable config, empty list, or invalid or repeated
+mount ID fails before the report. Paths must be absolute. This check
+covers pinned files only. It does not validate access rules, sidecars,
+or the rest of the host configuration. Reports can include local paths.
+
 The CLI preserves the Knolo V4 pack workflow and adds explicit V5 Knowledge
 Image inspection and querying. Normal builds emit V4; the ICP legacy build path explicitly
 emits V3 until the canister gains a V4 profile. V5 Studio output is a verified

@@ -22,6 +22,7 @@ const PACK_PATTERN = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
 export async function runMountCli(args, options = {}) {
   const action = args[0];
   if (!action) throw new Error(usage());
+  if (action === 'check') return checkMounts(args.slice(1), options);
   if (action === 'list') return listMounts(args.slice(1), options);
   if (action === 'remove') return removeMount(args.slice(1), options);
   if (action === 'add') return addMount(args.slice(1), options);
@@ -30,6 +31,7 @@ export async function runMountCli(args, options = {}) {
 
 function usage() {
   return `Usage: knolo mount add <publisher/slug@version | sha256:hex> --config <knolo-mcp.json> --policy <policy.json> [--path <image>] [--id <id>] [--agent <id>] [--audit-dir <dir>]
+       knolo mount check --config <knolo-mcp.json>
        knolo mount list --config <knolo-mcp.json>
        knolo mount remove <id> --config <knolo-mcp.json>`;
 }
@@ -54,6 +56,53 @@ async function addMount(args, options) {
     lock: await readLock(cwd),
     addPack: options.addPack ?? ((spec) => defaultAddPack(spec, options)),
   });
+  const { sha256, image, policy } = await verifyFiles(
+    core,
+    resolved,
+    policyPath
+  );
+  const principal = readerPrincipal(policy);
+  const identity = mountIdentity(loaded.value, flags.agent);
+  const id = flags.id ?? resolved.id;
+  assertId(id, 'mount id');
+  // Every sha256: reference defaults to the id "pack". Without this check a
+  // second digest mount would silently take the place of the first one.
+  if (loaded.existed && !flags.id && DIGEST_PATTERN.test(ref)) {
+    const current = mountsOf(loaded.value).find((item) => item.id === id);
+    if (current && current.sha256 !== sha256) {
+      throw new Error(
+        `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
+      );
+    }
+  }
+  const mount = {
+    id,
+    path: resolved.filePath,
+    sha256,
+    stateRoot: image.stateRoot,
+    policyPath,
+    agents: identity.agents,
+    principal,
+  };
+  const next = loaded.existed
+    ? replaceMount(loaded.value, mount)
+    : newConfig(identity.agentId, flags.auditDir, cwd, mount);
+  await writeConfig(configPath, next);
+  const report = {
+    ok: true,
+    action: 'add',
+    id,
+    path: mount.path,
+    sha256,
+    stateRoot: image.stateRoot,
+    principal,
+    config: configPath,
+  };
+  (options.print ?? console.log)(JSON.stringify(report, null, 2));
+  return report;
+}
+
+async function verifyFiles(core, resolved, policyPath) {
   const bytes = await readImage(resolved.filePath);
   const sha256 = digest(bytes);
   if (sha256 !== resolved.sha256) {
@@ -92,42 +141,69 @@ async function addMount(args, options) {
       `Policy root does not match the image (policy ${policyRoot}, image ${image.commit.policyRoot}). Check that --policy points to the exact policy JSON used when building this image. Nothing was written.`
     );
   }
-  const principal = readerPrincipal(policy);
-  const identity = mountIdentity(loaded.value, flags.agent);
-  const id = flags.id ?? resolved.id;
-  assertId(id, 'mount id');
-  // Every sha256: reference defaults to the id "pack". Without this check a
-  // second digest mount would silently take the place of the first one.
-  if (loaded.existed && !flags.id && DIGEST_PATTERN.test(ref)) {
-    const current = mountsOf(loaded.value).find((item) => item.id === id);
-    if (current && current.sha256 !== sha256) {
-      throw new Error(
-        `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
-      );
+  return { sha256, image, policy };
+}
+
+async function checkMounts(args, options) {
+  if (
+    args.length !== 2 ||
+    args[0] !== '--config' ||
+    !args[1] ||
+    args[1].startsWith('--')
+  ) {
+    throw new Error(usage());
+  }
+  const core = requiredCore(options.core);
+  const config = path.resolve(options.cwd ?? process.cwd(), args[1]);
+  const loaded = await readConfig(config);
+  if (!loaded.existed) throw new Error(`Config not found: ${config}`);
+  const entries = mountsOf(loaded.value);
+  if (!entries.length) throw new Error('Expected at least one mount.');
+  const seen = new Set();
+  for (const entry of entries) {
+    if (
+      typeof entry?.id !== 'string' ||
+      entry.id === '.' ||
+      entry.id === '..'
+    ) {
+      throw new Error('Expected a mount id.');
+    }
+    assertId(entry.id, 'mount id');
+    if (seen.has(entry.id)) throw new Error(`Duplicate mount id: ${entry.id}`);
+    seen.add(entry.id);
+  }
+
+  // Check one image at a time. Keep only the outcome, never the mounted bytes.
+  const mounts = [];
+  for (const { id, path: filePath, sha256, stateRoot, policyPath } of entries) {
+    try {
+      if (
+        typeof filePath !== 'string' ||
+        !path.isAbsolute(filePath) ||
+        typeof policyPath !== 'string' ||
+        !path.isAbsolute(policyPath)
+      ) {
+        throw new Error('Expected absolute image and policy paths.');
+      }
+      if (
+        typeof sha256 !== 'string' ||
+        !SHA256_PATTERN.test(sha256) ||
+        typeof stateRoot !== 'string' ||
+        !ROOT_PATTERN.test(stateRoot)
+      ) {
+        throw new Error('Expected both sha256 and stateRoot pins.');
+      }
+      await verifyFiles(core, { filePath, sha256, stateRoot }, policyPath);
+      mounts.push({ id, ok: true });
+    } catch (error) {
+      mounts.push({ id, ok: false, error: messageOf(error) });
     }
   }
-  const mount = {
-    id,
-    path: resolved.filePath,
-    sha256,
-    stateRoot: image.stateRoot,
-    policyPath,
-    agents: identity.agents,
-    principal,
-  };
-  const next = loaded.existed
-    ? replaceMount(loaded.value, mount)
-    : newConfig(identity.agentId, flags.auditDir, cwd, mount);
-  await writeConfig(configPath, next);
   const report = {
-    ok: true,
-    action: 'add',
-    id,
-    path: mount.path,
-    sha256,
-    stateRoot: image.stateRoot,
-    principal,
-    config: configPath,
+    ok: mounts.every((mount) => mount.ok),
+    action: 'check',
+    config,
+    mounts,
   };
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
@@ -484,7 +560,9 @@ async function readLock(cwd) {
     throw new Error('knolo.lock.json is invalid JSON. Nothing was written.');
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new Error('knolo.lock.json must be a JSON object. Nothing was written.');
+    throw new Error(
+      'knolo.lock.json must be a JSON object. Nothing was written.'
+    );
   }
   const packs =
     Object.hasOwn(value, 'packs') &&
