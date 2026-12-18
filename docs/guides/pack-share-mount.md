@@ -148,6 +148,11 @@ node packages/cli/bin/knolo.mjs add hiveforensicsai/refund-notes@1.0.0
 refund-notes ./skills.v5` writes a source path into `knolo.config.json`. It
 does not copy the image and it does not write `knolo.lock.json`.
 
+When `knolo mount add` creates a config, pass `--audit-dir` for its receipts.
+An existing config already supplies that directory. The CLI checks this
+requirement and the requested mount and agent IDs before fetching a missing
+pack, so a typo in these options cannot pin an unwanted version.
+
 ## Mount the copied image
 
 Copy `skills.v5` and `policy.json`. Check the copy with `knolo verify`.
