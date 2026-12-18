@@ -143,15 +143,17 @@ memory and when it is deserialized, with one addition: it does not record a
 `textQuery`, or a term, that is an array, even when the array carries the
 expected own properties, because canonical CBOR encodes an array as an array,
 without those properties. Query history also rejects such arrays without a
-`matcher`. `queryKnowledgeImageV5` accepts them, and then `planRoot` does not
-bind their properties: a `textQuery` that is an array is encoded as an empty
-array, whatever its `matcher`, `mode`, `rank` and `terms`, and an array used as
-a term is encoded as an empty array, whatever its `text` and `phrase`. With a
-`matcher`, `queryKnowledgeImageV5` rejects them too, as it rejects a
-`textQuery` or a term that is not a plain object, a `terms` array whose
-prototype is not `Array.prototype` or that has its own iterator, and `mode`,
-`rank`, `terms`, `text` or `phrase` that is not an enumerable data property.
-Without a `matcher`, deserialization keeps
+`matcher`.
+`queryKnowledgeImageV5` takes one snapshot of its input plan before any other
+read, with or without a `matcher`, and rejects them too. With or without a
+`matcher`, it rejects a `textQuery` or a term that is an array or not a plain
+object (prototype `Object.prototype` or `null`), a `terms` array that is not a
+plain array (prototype `Array.prototype`, no own iterator), has extra keys or
+has holes, and any own property that is non-enumerable, a symbol key or an
+accessor, wherever it is in the plan. Only the strict rejection of unknown
+`textQuery` and term keys is specific to plans with a `matcher`, and the
+rejection of lone surrogates in terms is specific to `unicode-nfkc-v2`. Without
+a `matcher`, deserialization keeps
 its earlier rules: it drops an unknown `textQuery` key and an unknown term key.
 
 Plan version: a plan whose `matcher` is `unicode-nfkc-v2` has `version: 2`, and

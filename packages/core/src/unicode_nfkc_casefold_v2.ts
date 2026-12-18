@@ -345,12 +345,12 @@ function foldSegment(t: Tables, text: string): string {
 
   const mapped: number[] = [];
   for (const cp of decomposed) {
-    if (cp < 0x80) {
-      mapped.push(cp >= 0x41 && cp <= 0x5a ? cp + 0x20 : cp);
-      continue;
-    }
     if (cp === STREAM_SAFE_BREAK) {
       mapped.push(cp);
+      continue;
+    }
+    if (cp < 0x80) {
+      mapped.push(cp >= 0x41 && cp <= 0x5a ? cp + 0x20 : cp);
       continue;
     }
     const folded = caseFold(t, cp);

@@ -169,14 +169,13 @@ property; a plan without one accepts other keys as before. Only
 them, as before). For plans with a `matcher`, query history applies the same
 rules, in memory and when it is deserialized. Query history also does not
 record a `textQuery`, or a term, that is an array, with or without a
-`matcher`. With a `matcher`, `queryKnowledgeImageV5` also rejects a `textQuery`
-or a term that is an array or not a plain object, a `terms` array that is not a
-plain array or has its own iterator, and `mode`, `rank`, `terms`, `text` or
-`phrase` that is not an enumerable data property, because `planRoot` would not
-commit them as executed. Without a `matcher`, the query accepts such values as
-before. Without a `matcher`,
-deserialization keeps the rules it had before `matcher` existed: it drops an
-unknown `textQuery` key and an unknown term key.
+`matcher`. With or without a `matcher`, `queryKnowledgeImageV5` also rejects a
+`textQuery` or a term that is an array or not a plain object, a `terms` array
+that is not a plain array or has its own iterator, and `mode`, `rank`, `terms`,
+`text` or `phrase` that is not an enumerable data property, because `planRoot`
+would not commit them as executed; its input snapshot rejects such values in
+every plan. Without a `matcher`, deserialization keeps the rules it had before
+`matcher` existed: it drops an unknown `textQuery` key and an unknown term key.
 
 A plan whose `matcher` is `unicode-nfkc-v2` uses plan `version: 2`, and only
 such a plan does; every other plan keeps `version: 1`. The fold is exported as
