@@ -326,6 +326,15 @@ export async function verifyCompositionAttestation(
     requireUsage?: boolean;
   } = {}
 ): Promise<AttestationVerification> {
+  // Read every option once: a getter must not hand validation one value and
+  // verification another.
+  const checkSignature = options.checkSignature;
+  const now = options.now;
+  const publicKey = options.publicKey;
+  const keyring = options.keyring;
+  const verifySignature = options.verifySignature;
+  const karMaterial = options.karMaterial;
+  const requireUsage = options.requireUsage;
   try {
     const parsed = parseAttestation(attestation);
     if (attestationRootOf(parsed) !== parsed.attestationRoot) {
@@ -336,13 +345,18 @@ export async function verifyCompositionAttestation(
       };
     }
     let signature: 'absent' | 'verified' | 'content-only' = 'absent';
-    if (parsed.signature && options.checkSignature !== false) {
-      await verifyEnvelope(parsed.signature, parsed.attestationRoot, options);
+    if (parsed.signature && checkSignature !== false) {
+      await verifyEnvelope(parsed.signature, parsed.attestationRoot, {
+        now,
+        publicKey,
+        keyring,
+        verifySignature,
+      });
       signature = 'verified';
     } else if (parsed.signature) {
       signature = 'content-only';
     }
-    const usage = confirmUsage(parsed, options);
+    const usage = confirmUsage(parsed, { karMaterial, requireUsage });
     return {
       ok: true,
       attestationRoot: parsed.attestationRoot,
@@ -440,11 +454,12 @@ async function verifyEnvelope(
     ) => Promise<boolean> | boolean;
   }
 ): Promise<void> {
+  const now = options.now;
   if (
-    typeof options.now !== 'number' ||
-    !Number.isSafeInteger(options.now) ||
-    options.now < 0 ||
-    Object.is(options.now, -0)
+    typeof now !== 'number' ||
+    !Number.isSafeInteger(now) ||
+    now < 0 ||
+    Object.is(now, -0)
   ) {
     throw new CompositionError(
       'ATTESTATION_INVALID',
@@ -452,7 +467,6 @@ async function verifyEnvelope(
       'now'
     );
   }
-  const now = options.now as number;
   if (now < signature.issuedAt || now >= signature.expiresAt) {
     throw new CompositionError(
       'ATTESTATION_EXPIRED',
