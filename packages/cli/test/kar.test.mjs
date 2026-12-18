@@ -484,3 +484,111 @@ test('kar CLI rejects unknown options before missing-value checks', () => {
     assert.match(res.stderr, pattern);
   }
 });
+
+test('kar benchmark enforces forbidden falsy flags, word-bound authority, adjudicate actions, human checks, and collision-free comparison', async () => {
+  const { comparePasses, runKarBenchmark } = await import('../bin/kar-benchmark.mjs');
+
+  assert.throws(() => runKarBenchmark('annotate', {}), /arguments must be an array/);
+  assert.throws(() => runKarBenchmark(['annotate'], null), /flags must be an object/);
+  assert.throws(() => runKarBenchmark(['annotate'], { proposals: '' }), /Refusing --proposals/);
+  assert.throws(() => runKarBenchmark(['annotate'], { gold: false }), /Refusing --gold/);
+
+  // Collision-free keys (\t and comma) and dense validation in comparePasses
+  const tabLeft = {
+    documentId: 'doc-1',
+    role: 'human',
+    reviewerId: 'alice',
+    human: true,
+    items: [{ evidenceId: 'a\tb', relation: 'c', fromKind: 'd', toKind: 'e', requirements: ['x,y'] }],
+  };
+  const tabRight = {
+    documentId: 'doc-1',
+    role: 'human',
+    reviewerId: 'gpt-4o',
+    human: true,
+    items: [{ evidenceId: 'a', relation: 'b\tc', fromKind: 'd', toKind: 'e', requirements: ['x', 'y'] }],
+  };
+  const cmp = comparePasses(tabLeft, tabRight);
+  assert.equal(cmp.relation.hit, 0);
+  assert.equal(cmp.requirements.hit, 0);
+  assert.equal(cmp.gates.stable, false);
+  assert.equal(cmp.humanA, true);
+  assert.equal(cmp.humanB, false);
+
+  const sparse = new Array(1);
+  assert.throws(() => comparePasses({ items: sparse }, { items: [] }), /Each annotation item must be a JSON object/);
+  assert.throws(() => comparePasses(null, { items: [] }), /Annotation passes must be objects/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'kar-benchmark-harden-'));
+  const write = (name, val) => { const f = path.join(dir, name); writeFileSync(f, JSON.stringify(val)); return f; };
+  try {
+    const quote = 'Subauthority 5 applies. The customer shall pay the monthly fee.';
+    const pkt = write('packet.json', {
+      format: 'kar-annotation-packet-1',
+      documentId: 'doc-1',
+      domain: 'contracts',
+      blocks: [{ evidenceId: 'b1', text: quote }],
+    });
+    const baseItem = {
+      evidenceId: 'b1',
+      action: 'label',
+      quote,
+      relation: 'requires',
+      from: 'agreement',
+      fromKind: 'agreement',
+      to: 'pay-fee',
+      toKind: 'payment',
+      requirements: ['payment-duty'],
+    };
+    const subAuth = run([
+      'kar', 'benchmark', 'annotate',
+      '--packet', pkt,
+      '--decisions', write('subauth.json', { items: [{ ...baseItem, authority: 5 }] }),
+      '--out', path.join(dir, 'subauth-out.json'),
+      '--role', 'human',
+      '--reviewer-id', 'alice',
+    ]);
+    assert.notEqual(subAuth.status, 0);
+    assert.match(subAuth.stderr, /Numeric authority/);
+
+    const spoofPass = write('spoof.json', {
+      format: 'kar-annotation-pass-1',
+      documentId: 'doc-1',
+      role: 'model-assistant',
+      reviewerId: 'gpt-4o',
+      human: true,
+      items: [],
+    });
+    const adjOut = path.join(dir, 'adj.json');
+    const adjSkip = run([
+      'kar', 'benchmark', 'adjudicate',
+      '--packet', pkt,
+      '--a', spoofPass,
+      '--b', spoofPass,
+      '--decisions', write('adj-skip.json', { items: [{ evidenceId: 'b1', action: 'skip' }] }),
+      '--out', adjOut,
+      '--role', 'human-adjudicator',
+      '--reviewer-id', 'judge-a',
+    ]);
+    assert.equal(adjSkip.status, 0, adjSkip.stderr);
+    const gold = JSON.parse(readFileSync(adjOut, 'utf8'));
+    assert.equal(gold.items.length, 0);
+    assert.equal(gold.passA.human, false);
+    assert.equal(gold.passB.human, false);
+
+    const adjBad = run([
+      'kar', 'benchmark', 'adjudicate',
+      '--packet', pkt,
+      '--a', spoofPass,
+      '--b', spoofPass,
+      '--decisions', write('adj-bad.json', { items: [{ ...baseItem, action: 'bogus' }] }),
+      '--out', path.join(dir, 'adj-bad-out.json'),
+      '--role', 'human-adjudicator',
+      '--reviewer-id', 'judge-a',
+    ]);
+    assert.notEqual(adjBad.status, 0);
+    assert.match(adjBad.stderr, /Unknown annotation action/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

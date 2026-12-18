@@ -22,36 +22,54 @@ export type KarComplexity = {
 
 const COMBINATION_CAP = 1e15;
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function ownField<T extends object, K extends keyof T>(value: T, key: K): T[K] | undefined {
+  return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : undefined;
+}
+
 /**
  * Advisory exact-cover cost estimate.
  * It does not select evidence and it does not change later evaluations.
  */
 export function inspectKarComplexity(session: KarSession, planInput: unknown, proposition = ''): KarComplexity {
+  if (!isPlainObject(session)) {
+    return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+  }
+  const graph = ownField(session, 'graph');
+  const texts = ownField(session, 'texts');
+  const nodeById = ownField(session, 'nodeById');
+  const indexes = ownField(session, 'indexes');
+  if (!isPlainObject(graph) || !(texts instanceof Map) || !(nodeById instanceof Map) || !isPlainObject(indexes)) {
+    return unknown('KAR_GRAPH_INVALID', 'The KAR session is not valid, so cover cost was not estimated.');
+  }
   const plan = validatePlan(planInput);
-  if (!plan || typeof planInput !== 'object' || typeof proposition !== 'string') {
+  if (!plan || !isPlainObject(planInput) || typeof proposition !== 'string') {
     return unknown('KAR_PLAN_INVALID', 'The plan is not valid, so cover cost was not estimated.');
   }
   if (plan.lexical) {
     for (const evidenceId of plan.lexical.evidenceIds) {
-      if (!session.texts.has(evidenceId)) {
+      if (!texts.has(evidenceId)) {
         return unknown('KAR_GRAPH_NOT_BOUND', 'The plan lexical evidence is not bound to this knowledge image.');
       }
     }
   }
-  const nodeIds = new Set(session.nodeById.keys());
+  const nodeIds = new Set(nodeById.keys());
   const resolved = resolveAnchor(proposition, nodeIds, plan.anchor);
   const propositionNodes = resolved.commitment.nodes;
   if (plan.anchor.mode === 'supplied' && resolved.rejected) {
     return unknown('KAR_ANCHOR_REJECTED', 'The supplied anchor names a node outside the committed graph.');
   }
-  const closed = closeFrontiers(session.graph, plan, propositionNodes, session.indexes);
+  const closed = closeFrontiers(graph as unknown as KarSession['graph'], plan, propositionNodes, indexes as unknown as KarSession['indexes']);
   if (!closed.ok) {
     return {
       ...unknown('KAR_CLOSURE_BOUND_EXCEEDED', 'Closure exceeded a resource bound, so the cover pool was not estimated.'),
       risk: 'high',
     };
   }
-  const shape = inspectCoverShape(plan, closed.admissions, session.texts);
+  const shape = inspectCoverShape(plan, closed.admissions, texts);
   const maxSize = Math.min(plan.cardinalityBound, shape.searchPool);
   const upper = combinationUpperBound(shape.searchPool, maxSize);
   let risk: KarComplexityRisk = 'low';

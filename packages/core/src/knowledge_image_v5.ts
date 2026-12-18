@@ -442,7 +442,8 @@ export function mountKnowledgeImageV5(
 export function openKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array
 ): KnowledgeImageReaderV5 {
-  const ownedBytes = asBytes(input).slice();
+  // Buffer.slice() would share the caller's storage.
+  const ownedBytes = new Uint8Array(asBytes(input));
   const verified = mountKnowledgeImageV5(ownedBytes);
   const objects = new Map(
     verified.objects.map((object) => [object.id, object])

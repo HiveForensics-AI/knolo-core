@@ -366,30 +366,11 @@ async function verifyBundle(args, options) {
     path.resolve(cwd, bundlePath),
     'Receipt bundle'
   );
-  const resolved = await resolvePack(flags.pack, cwd, homeDir);
-  if (
-    bundle?.pack?.reference &&
-    resolved.reference &&
-    bundle.pack.reference !== resolved.reference
-  ) {
-    throw new Error('Receipt bundle pack reference does not match --pack.');
-  }
-  const bytes = await readImage(resolved.filePath);
-  const sha256 = digest(bytes);
-  if (resolved.sha256 && resolved.sha256 !== sha256) {
-    throw new Error('Image bytes do not match the lockfile pin.');
-  }
-  if (resolved.stateRoot) {
-    let image;
-    try {
-      image = core.mountKnowledgeImageV5(bytes);
-    } catch (error) {
-      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
-    }
-    if (image.stateRoot !== resolved.stateRoot) {
-      throw new Error('Image stateRoot does not match the lockfile pin.');
-    }
-  }
+  const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
+    cwd,
+    homeDir,
+    core,
+  });
   const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
@@ -425,30 +406,11 @@ async function citeBundle(args, options) {
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
-  const resolved = await resolvePack(flags.pack, cwd, homeDir);
-  if (
-    bundle?.pack?.reference &&
-    resolved.reference &&
-    bundle.pack.reference !== resolved.reference
-  ) {
-    throw new Error('Receipt bundle pack reference does not match --pack.');
-  }
-  const bytes = await readImage(resolved.filePath);
-  const sha256 = digest(bytes);
-  if (resolved.sha256 && resolved.sha256 !== sha256) {
-    throw new Error('Image bytes do not match the lockfile pin.');
-  }
-  if (resolved.stateRoot) {
-    let image;
-    try {
-      image = core.mountKnowledgeImageV5(bytes);
-    } catch (error) {
-      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
-    }
-    if (image.stateRoot !== resolved.stateRoot) {
-      throw new Error('Image stateRoot does not match the lockfile pin.');
-    }
-  }
+  const bytes = await readBundleImage(bundle, flags.pack, 'cite', {
+    cwd,
+    homeDir,
+    core,
+  });
   try {
     core.verifyKnoloReceiptBundleV1(bundle, bytes);
   } catch (error) {
@@ -472,7 +434,45 @@ async function citeBundle(args, options) {
   return answer;
 }
 
-async function resolvePack(spec, cwd, homeDir) {
+async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
+  const resolved = await resolvePack(spec, cwd, homeDir, action);
+  if (
+    bundle?.pack?.reference &&
+    resolved.reference &&
+    bundle.pack.reference !== resolved.reference
+  ) {
+    throw new Error('Receipt bundle pack reference does not match --pack.');
+  }
+  let bytes;
+  try {
+    bytes = await readImage(resolved.filePath);
+  } catch (error) {
+    if (resolved.reference && error?.code === 'ENOENT') {
+      throw new Error(
+        `Pack ${resolved.reference} is not in the local cache. Receipt ${action} does not contact a registry.`
+      );
+    }
+    throw error;
+  }
+  const sha256 = digest(bytes);
+  if (resolved.sha256 && resolved.sha256 !== sha256) {
+    throw new Error('Image bytes do not match the lockfile pin.');
+  }
+  if (resolved.stateRoot) {
+    let image;
+    try {
+      image = core.mountKnowledgeImageV5(bytes);
+    } catch (error) {
+      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
+    }
+    if (image.stateRoot !== resolved.stateRoot) {
+      throw new Error('Image stateRoot does not match the lockfile pin.');
+    }
+  }
+  return bytes;
+}
+
+async function resolvePack(spec, cwd, homeDir, action) {
   const packMatch = PACK_REF.exec(spec);
   if (!packMatch) {
     return {
@@ -489,27 +489,16 @@ async function resolvePack(spec, cwd, homeDir) {
   const entry = lock.packs[name];
   if (!entry?.sha256 || !HEX_64.test(entry.sha256)) {
     throw new Error(
-      `Pack ${reference} is not in knolo.lock.json. Receipt verify does not contact a registry.`
+      `Pack ${reference} is not in knolo.lock.json. Receipt ${action} does not contact a registry.`
     );
   }
   if (String(entry.version) !== version) {
     throw new Error(
-      `Lockfile pins ${name} at ${entry.version}. Receipt verify does not contact a registry.`
+      `Lockfile pins ${name} at ${entry.version}. Receipt ${action} does not contact a registry.`
     );
   }
-  const filePath = cachePath(homeDir, entry.sha256);
-  try {
-    await readFile(filePath);
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      throw new Error(
-        `Pack ${reference} is not in the local cache. Receipt verify does not contact a registry.`
-      );
-    }
-    throw error;
-  }
   return {
-    filePath,
+    filePath: cachePath(homeDir, entry.sha256),
     reference,
     sha256: entry.sha256,
     stateRoot: typeof entry.stateRoot === 'string' ? entry.stateRoot : null,
