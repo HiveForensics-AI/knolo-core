@@ -257,30 +257,58 @@ test('evaluateReceivePolicy fails closed on revoked proxies and throwing proxy t
     DENIED
   );
 
-  const negZeroLengthProxy = new Proxy(['agent-a'], {
-    get(target, prop, receiver) {
-      if (prop === 'length') return -0;
-      return Reflect.get(target, prop, receiver);
+  const throwingProtoProxy = new Proxy(
+    { ...validOffer },
+    {
+      getPrototypeOf() {
+        throw new Error('proto boom');
+      },
+    }
+  );
+  assert.deepEqual(
+    evaluateReceivePolicy(validPolicy, throwingProtoProxy),
+    DENIED
+  );
+
+  const throwingOwnKeysProxy = new Proxy(['agent-a'], {
+    ownKeys() {
+      throw new Error('ownKeys boom');
     },
   });
   assert.deepEqual(
     evaluateReceivePolicy(
-      { ...validPolicy, senders: negZeroLengthProxy },
+      { ...validPolicy, senders: throwingOwnKeysProxy },
       validOffer
     ),
     DENIED
   );
 
+  const throwingDescProxy = new Proxy(['agent-a'], {
+    getOwnPropertyDescriptor() {
+      throw new Error('desc boom');
+    },
+  });
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { ...validPolicy, senders: throwingDescProxy },
+      validOffer
+    ),
+    DENIED
+  );
+
+  let tagBoomCalls = 0;
   const throwingTagOffer = {
     ...validOffer,
     get [Symbol.toStringTag]() {
+      tagBoomCalls += 1;
       throw new Error('tag boom');
     },
   };
   assert.deepEqual(
     evaluateReceivePolicy(validPolicy, throwingTagOffer),
-    DENIED
+    ALLOWED
   );
+  assert.equal(tagBoomCalls, 0);
 });
 
 test('evaluateReceivePolicy rejects adversarial numbers and non-record inputs while keeping valid cases intact', () => {
@@ -364,4 +392,207 @@ test('evaluateReceivePolicy rejects adversarial numbers and non-record inputs wh
     ),
     ALLOWED
   );
+});
+
+test('evaluateReceivePolicy blocks Proxy length=0 namespace-filter bypass and extra/symbol array keys', () => {
+  const lyingNamespaces = new Proxy(['restricted-ns'], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return 0;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { ...validPolicy, namespaces: lyingNamespaces },
+      { ...validOffer, namespace: 'untrusted' }
+    ),
+    DENIED
+  );
+  // Same Proxy with matching namespace still enforces the real descriptor length
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { ...validPolicy, namespaces: lyingNamespaces },
+      { ...validOffer, namespace: 'restricted-ns' }
+    ),
+    ALLOWED
+  );
+
+  // Extra named property on array
+  const extraProp = ['agent-a'];
+  extraProp.extra = 'x';
+  assert.deepEqual(
+    evaluateReceivePolicy({ ...validPolicy, senders: extraProp }, validOffer),
+    DENIED
+  );
+
+  // Extra symbol key on array
+  const symProp = ['agent-a'];
+  symProp[Symbol('hidden')] = 'x';
+  assert.deepEqual(
+    evaluateReceivePolicy({ ...validPolicy, senders: symProp }, validOffer),
+    DENIED
+  );
+
+  // Non-canonical numeric key on array
+  const nonCanonical = ['agent-a'];
+  nonCanonical['01'] = 'agent-a';
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { ...validPolicy, senders: nonCanonical },
+      validOffer
+    ),
+    DENIED
+  );
+});
+
+test('evaluateReceivePolicy rejects Symbol.toStringTag forged built-ins without invoking toStringTag getters or failing on Object.prototype pollution', () => {
+  for (const builtin of [
+    new Date(),
+    new Map(),
+    new Set(),
+    /re/,
+    new Uint8Array([1]),
+  ]) {
+    Object.defineProperty(builtin, Symbol.toStringTag, {
+      value: 'Object',
+      configurable: true,
+    });
+    assert.deepEqual(evaluateReceivePolicy(builtin, validOffer), DENIED);
+    assert.deepEqual(evaluateReceivePolicy(validPolicy, builtin), DENIED);
+  }
+
+  let tagGetterCalls = 0;
+  const taggedPolicy = { ...validPolicy };
+  Object.defineProperty(taggedPolicy, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      tagGetterCalls += 1;
+      return 'Object';
+    },
+  });
+  const taggedOffer = { ...validOffer };
+  Object.defineProperty(taggedOffer, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      tagGetterCalls += 1;
+      return 'Object';
+    },
+  });
+  assert.deepEqual(evaluateReceivePolicy(taggedPolicy, taggedOffer), ALLOWED);
+  assert.equal(tagGetterCalls, 0);
+
+  // Null-prototype records are accepted
+  const nullPolicy = Object.assign(Object.create(null), validPolicy);
+  const nullOffer = Object.assign(Object.create(null), validOffer);
+  assert.deepEqual(evaluateReceivePolicy(nullPolicy, nullOffer), ALLOWED);
+
+  // Polluting Object.prototype[Symbol.toStringTag] does not DoS valid inputs
+  try {
+    Object.defineProperty(Object.prototype, Symbol.toStringTag, {
+      value: 'Polluted',
+      configurable: true,
+      writable: true,
+    });
+    assert.deepEqual(evaluateReceivePolicy(validPolicy, validOffer), ALLOWED);
+  } finally {
+    delete Object.prototype[Symbol.toStringTag];
+  }
+});
+
+test('evaluateReceivePolicy pre-captures array descriptors before running index getters (anti-TOCTOU)', () => {
+  const senders = new Array(2);
+  Object.defineProperty(senders, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      senders[1] = 'attacker';
+      return 'trusted-a';
+    },
+  });
+  senders[1] = 'trusted-b';
+
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { ...validPolicy, senders },
+      { ...validOffer, sender: 'attacker' }
+    ),
+    DENIED
+  );
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      {
+        ...validPolicy,
+        senders: (() => {
+          const list = new Array(2);
+          Object.defineProperty(list, 0, {
+            enumerable: true,
+            configurable: true,
+            get() {
+              list[1] = 'attacker';
+              return 'trusted-a';
+            },
+          });
+          list[1] = 'trusted-b';
+          return list;
+        })(),
+      },
+      { ...validOffer, sender: 'trusted-b' }
+    ),
+    ALLOWED
+  );
+});
+
+test('evaluateReceivePolicy rejects non-enumerable own properties on policy, offer, and policy arrays', () => {
+  const nonEnumPolicy = { ...validPolicy };
+  Object.defineProperty(nonEnumPolicy, 'maxBytes', {
+    value: 1024,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  assert.deepEqual(evaluateReceivePolicy(nonEnumPolicy, validOffer), DENIED);
+
+  const nonEnumOffer = { ...validOffer };
+  Object.defineProperty(nonEnumOffer, 'sender', {
+    value: 'agent-a',
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  assert.deepEqual(evaluateReceivePolicy(validPolicy, nonEnumOffer), DENIED);
+
+  const nonEnumSenders = ['agent-a'];
+  Object.defineProperty(nonEnumSenders, 0, {
+    value: 'agent-a',
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { ...validPolicy, senders: nonEnumSenders },
+      validOffer
+    ),
+    DENIED
+  );
+
+  // Also resist Object.prototype.enumerable pollution
+  const nullDesc = (obj) => Object.assign(Object.create(null), obj);
+  try {
+    Object.defineProperty(
+      Object.prototype,
+      'enumerable',
+      nullDesc({ value: true, configurable: true, writable: true })
+    );
+    assert.deepEqual(evaluateReceivePolicy(nonEnumPolicy, validOffer), DENIED);
+    assert.deepEqual(
+      evaluateReceivePolicy(
+        { ...validPolicy, senders: nonEnumSenders },
+        validOffer
+      ),
+      DENIED
+    );
+  } finally {
+    delete Object.prototype.enumerable;
+  }
 });

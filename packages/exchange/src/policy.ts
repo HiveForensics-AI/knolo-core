@@ -2,10 +2,13 @@ import type { KnowledgeExchangeOfferV1 } from '@knolo/core';
 import type { ExchangeReceivePolicy } from './config.js';
 
 const hasOwn = Object.prototype.hasOwnProperty;
-const objectToString = Object.prototype.toString;
+const objectPrototype = Object.prototype;
+const objectCreate = Object.create;
+const getPrototypeOf = Object.getPrototypeOf;
 const stringTrim = String.prototype.trim;
 const arrayIsArray = Array.isArray;
 const reflectApply = Reflect.apply;
+const reflectOwnKeys = Reflect.ownKeys;
 const getOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
 const defineProperty = Object.defineProperty;
 const isSafeInteger = Number.isSafeInteger;
@@ -26,7 +29,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     if (arrayIsArray(value)) {
       return false;
     }
-    return reflectApply(objectToString, value, []) === '[object Object]';
+    const proto = getPrototypeOf(value);
+    return proto === objectPrototype || proto === null;
   } catch {
     return false;
   }
@@ -46,6 +50,8 @@ function readOwnDataProperty(
     return { ok: true, found: false, value: undefined };
   }
   if (
+    !reflectApply(hasOwn, desc, ['enumerable']) ||
+    desc.enumerable !== true ||
     reflectApply(hasOwn, desc, ['get']) ||
     reflectApply(hasOwn, desc, ['set']) ||
     !reflectApply(hasOwn, desc, ['value'])
@@ -71,24 +77,94 @@ function includesExact(list: readonly string[], target: string): boolean {
   return false;
 }
 
+function readOwnArrayLength(value: object): number | null {
+  const lengthDesc = getOwnPropertyDescriptor(value, 'length');
+  if (
+    lengthDesc === undefined ||
+    reflectApply(hasOwn, lengthDesc, ['get']) ||
+    reflectApply(hasOwn, lengthDesc, ['set']) ||
+    !reflectApply(hasOwn, lengthDesc, ['value'])
+  ) {
+    return null;
+  }
+  const length: unknown = lengthDesc.value;
+  if (
+    typeof length !== 'number' ||
+    !isSafeInteger(length) ||
+    objectIs(length, -0) ||
+    length < 0 ||
+    length > MAX_POLICY_ARRAY_LENGTH
+  ) {
+    return null;
+  }
+  return length;
+}
+
 function snapshotNonEmptyStringArray(value: unknown): string[] | null {
   try {
     if (!arrayIsArray(value)) {
       return null;
     }
-    const length: unknown = value.length;
-    if (
-      typeof length !== 'number' ||
-      !isSafeInteger(length) ||
-      objectIs(length, -0) ||
-      length < 0 ||
-      length > MAX_POLICY_ARRAY_LENGTH
-    ) {
+    const length = readOwnArrayLength(value);
+    if (length === null) {
       return null;
     }
+    const ownKeys = reflectOwnKeys(value);
+    if (ownKeys.length !== length + 1) {
+      return null;
+    }
+
+    // Pass 1: capture and validate all own descriptors before invoking any getter.
+    const descriptors = objectCreate(null) as Record<
+      number,
+      PropertyDescriptor | undefined
+    >;
+    let seenLength = false;
+    let descriptorCount = 0;
+    for (let i = 0; i < ownKeys.length; i += 1) {
+      const key = ownKeys[i];
+      if (typeof key !== 'string') {
+        return null;
+      }
+      if (key === 'length') {
+        if (seenLength) {
+          return null;
+        }
+        seenLength = true;
+        continue;
+      }
+      const index = Number(key);
+      if (
+        !isSafeInteger(index) ||
+        objectIs(index, -0) ||
+        index < 0 ||
+        index >= length ||
+        String(index) !== key
+      ) {
+        return null;
+      }
+      if (descriptors[index] !== undefined) {
+        return null;
+      }
+      const desc = getOwnPropertyDescriptor(value, key);
+      if (
+        desc === undefined ||
+        !reflectApply(hasOwn, desc, ['enumerable']) ||
+        desc.enumerable !== true
+      ) {
+        return null;
+      }
+      descriptors[index] = desc;
+      descriptorCount += 1;
+    }
+    if (!seenLength || descriptorCount !== length) {
+      return null;
+    }
+
+    // Pass 2: materialize values from the pre-captured descriptors.
     const out: string[] = [];
     for (let index = 0; index < length; index += 1) {
-      const desc = getOwnPropertyDescriptor(value, String(index));
+      const desc = descriptors[index];
       if (desc === undefined) {
         return null;
       }
@@ -108,14 +184,14 @@ function snapshotNonEmptyStringArray(value: unknown): string[] | null {
       if (!isNonEmptyString(item)) {
         return null;
       }
-      const outDesc = Object.create(null) as PropertyDescriptor;
+      const outDesc = objectCreate(null) as PropertyDescriptor;
       outDesc.value = item;
       outDesc.writable = true;
       outDesc.enumerable = true;
       outDesc.configurable = true;
       defineProperty(out, index, outDesc);
     }
-    if (value.length !== length) {
+    if (readOwnArrayLength(value) !== length) {
       return null;
     }
     return out;
