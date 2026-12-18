@@ -92,6 +92,11 @@ export function createKnowledgeStudioServiceV5(
       return json({ error: 'invalid_request_url' }, 400);
     }
 
+    // A request-like object whose method is not a string is answered like an
+    // invalid URL, instead of throwing a TypeError from toUpperCase.
+    if (typeof request.method !== 'string') {
+      return json({ error: 'invalid_request_method' }, 400);
+    }
     const method = request.method.toUpperCase();
     if (pathname !== path) return json({ error: 'not_found' }, 404);
     if (method !== 'GET' && method !== 'HEAD') {
