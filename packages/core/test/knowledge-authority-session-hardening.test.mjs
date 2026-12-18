@@ -139,7 +139,7 @@ test('verifyKnowledgeAuthoritySessionWithEd25519 validates now, action, expressi
   ];
 
   const detached = new Uint8Array(image.bytes);
-  detached.buffer.transfer();
+  structuredClone(detached.buffer, { transfer: [detached.buffer] });
   badInputs.push({ image: detached, expression, policy, envelope, now: 150 });
 
   for (const bad of badInputs) {
