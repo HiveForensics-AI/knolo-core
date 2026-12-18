@@ -88,7 +88,10 @@ function isValidIsoTimestamp(ts: string): boolean {
     const offMinute = Number(match[9]);
     if (offHour > 23 || offMinute > 59) return false;
   }
-  const date = new Date(Date.UTC(year, month - 1, day));
+  // Date.UTC maps years 0000-0099 to 1900-1999; set the full date on an
+  // existing epoch date so early ISO years keep their real calendar date.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
   if (
     date.getUTCFullYear() !== year ||
     date.getUTCMonth() !== month - 1 ||
