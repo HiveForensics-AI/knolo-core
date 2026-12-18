@@ -3520,3 +3520,28 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('defaultBoxConfig and loadBoxConfig reject invalid home paths and bound descriptor reads', async () => {
+  for (const badHome of ['', '   ', '/tmp/bad\0home', 123, null]) {
+    assert.throws(
+      () => defaultBoxConfig({}, badHome),
+      /home must be a valid path/i
+    );
+    await assert.rejects(
+      () => loadBoxConfig(undefined, {}, badHome),
+      /home must be a valid path/i
+    );
+  }
+
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-fd-bound-'));
+  try {
+    const bigConfig = path.join(root, 'big.json');
+    await writeFile(bigConfig, Buffer.alloc(1024 * 1024 + 1, 0x20));
+    await assert.rejects(
+      () => loadBoxConfig(bigConfig, {}, root),
+      /maximum size limit/i
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
