@@ -71,6 +71,27 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+### Verify a batch export
+
+Pass the `manifest.json` written by `receipt export --all` and a local image
+or lockfile-pinned pack for each image in the batch.
+
+```bash
+knolo receipt verify --manifest ./exported-receipts/manifest.json \
+  --pack ./skills.v5
+```
+
+Repeat `--pack` when the export covers several images. Keep the manifest
+and its listed bundles together. The verifier checks each file's exact bytes
+against `bundleSha256`, checks that the entry identifies the same receipt
+and pack, then replays the receipt against the supplied image. All reads
+are local.
+
+Once the manifest and pack inputs load, the command prints one JSON report
+with `verifiedCount`, `failedCount`, and a `results` entry for each indexed
+receipt. It exits nonzero on an empty or invalid manifest, or when any
+listed receipt fails. Items recorded under `skipped` are counted as skipped.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to

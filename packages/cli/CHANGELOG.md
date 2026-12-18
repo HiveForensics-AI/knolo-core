@@ -6,6 +6,12 @@ This file does not publish the package.
 
 ## Unreleased
 
+### Added
+
+- `knolo receipt verify --manifest` verifies every indexed bundle in a
+  batch export against its exact byte hash and supplied pinned pack, then
+  reports the results together.
+
 ### Changed
 
 - `knolo search`, `knolo skill list`, and `knolo skill search` follow
