@@ -200,17 +200,40 @@ test('M4: @knolo/tools declarations compile with skipLibCheck: false against a l
   const tscBin = require.resolve('typescript/bin/tsc');
   const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-skiplib-'));
   try {
-    const toolsDist = path.resolve(
+    const toolsDistDir = path.resolve(
       path.dirname(fileURLToPath(import.meta.url)),
-      '../dist/index.d.ts'
+      '../dist'
     );
+    // Copy @knolo/tools .d.ts files into the temp node_modules so NodeNext
+    // resolves '@knolo/core' against the legacy stub in dir/node_modules
+    // rather than walking up to the workspace's own @knolo/core.
+    const toolsPkgDir = path.join(dir, 'node_modules', '@knolo', 'tools');
     const legacyCoreDir = path.join(dir, 'node_modules', '@knolo', 'core');
+    await mkdir(toolsPkgDir, { recursive: true });
     await mkdir(legacyCoreDir, { recursive: true });
+    await writeFile(
+      path.join(toolsPkgDir, 'package.json'),
+      JSON.stringify({
+        name: '@knolo/tools',
+        version: '0.2.4',
+        type: 'module',
+        types: 'index.d.ts',
+      })
+    );
+    await writeFile(
+      path.join(toolsPkgDir, 'index.d.ts'),
+      await readFile(path.join(toolsDistDir, 'index.d.ts'))
+    );
+    await writeFile(
+      path.join(toolsPkgDir, 'receipt.d.ts'),
+      await readFile(path.join(toolsDistDir, 'receipt.d.ts'))
+    );
     await writeFile(
       path.join(legacyCoreDir, 'package.json'),
       JSON.stringify({
         name: '@knolo/core',
         version: '6.2.3',
+        type: 'module',
         types: 'index.d.ts',
       })
     );
@@ -241,12 +264,14 @@ test('M4: @knolo/tools declarations compile with skipLibCheck: false against a l
         'export type KnowledgeAuthorizationResultV1 = { version: 1 };',
         'export type KnowledgeImageV5 = { stateRoot: string };',
         'export type KnowledgePolicyV1 = { version: 1 };',
+        'export type KnoloReceiptBundleReportV1 = { ok: true };',
+        'export type KnoloReceiptBundleV1 = { version: "knolo-receipt-bundle-v1" };',
       ].join('\n')
     );
     await writeFile(
       path.join(dir, 'consumer.ts'),
       [
-        `import type { KnoloQueryReceipt, KnoloQueryReceiptV1, KnoloQueryReceiptV2, KnoloTextMatcher } from ${JSON.stringify(toolsDist)};`,
+        "import type { KnoloQueryReceipt, KnoloQueryReceiptV1, KnoloQueryReceiptV2, KnoloTextMatcher } from '@knolo/tools';",
         'export type Check = [KnoloQueryReceipt, KnoloQueryReceiptV1, KnoloQueryReceiptV2, KnoloTextMatcher];',
       ].join('\n')
     );
@@ -260,6 +285,7 @@ test('M4: @knolo/tools declarations compile with skipLibCheck: false against a l
           module: 'NodeNext',
           moduleResolution: 'NodeNext',
           target: 'ES2022',
+          types: [],
         },
         files: ['consumer.ts'],
       })
