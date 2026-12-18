@@ -169,19 +169,22 @@ function evaluateSubset(
   };
 }
 
+/**
+ * Selection order shared with the offline frontier: fewer tokens, then fewer
+ * atoms, then higher predicted success, then byte order of the atom IDs.
+ */
 function isBetter(
   candidate: ReflexMRSSubsetV1,
   current: ReflexMRSSubsetV1
 ): boolean {
   return (
-    candidate.tokenCost < current.tokenCost ||
-    (candidate.tokenCost === current.tokenCost &&
-      (candidate.selectedAtomIds.length < current.selectedAtomIds.length ||
-        (candidate.selectedAtomIds.length === current.selectedAtomIds.length &&
-          compareBytes(
-            candidate.selectedAtomIds.join('\0'),
-            current.selectedAtomIds.join('\0')
-          ) < 0)))
+    (candidate.tokenCost - current.tokenCost ||
+      candidate.selectedAtomIds.length - current.selectedAtomIds.length ||
+      current.predictedSuccess - candidate.predictedSuccess ||
+      compareBytes(
+        candidate.selectedAtomIds.join('\0'),
+        current.selectedAtomIds.join('\0')
+      )) < 0
   );
 }
 
