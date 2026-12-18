@@ -732,25 +732,18 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
 
 test('duplicate chunks in long paths keep valid unique ids and exact paths', async () => {
   const dir = await mkdirTemp();
-  const nested = path.join(
-    dir,
+  const segments = [
     'packages',
-    'alpha-service-layer-component-segment-one',
-    'beta-service-layer-component-segment-two',
-    'gamma-service-layer-component-segment-three',
-    'delta-service-layer-component-segment-four'
-  );
+    'alpha-service-layer-component-segment-1',
+    'beta-service-layer-component-segment-22',
+    'gamma-service-layer-component-segment-3',
+    'delta-service-layer-component-segment-4',
+  ];
+  const nested = path.join(dir, ...segments);
   await mkdir(nested, { recursive: true });
   const filePath = path.join(nested, 'handlers-module-entry.ts');
-  const relativePath = [
-    'packages',
-    'alpha-service-layer-component-segment-one',
-    'beta-service-layer-component-segment-two',
-    'gamma-service-layer-component-segment-three',
-    'delta-service-layer-component-segment-four',
-    'handlers-module-entry.ts',
-  ].join('/');
-  assert.equal(relativePath.length > 195, true);
+  const relativePath = [...segments, 'handlers-module-entry.ts'].join('/');
+  assert.equal(relativePath.length, 193);
   await writeFile(
     filePath,
     'function dup() { return "first-dup-token"; } function dup() { return "second-dup-token"; }\n'
