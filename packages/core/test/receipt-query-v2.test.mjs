@@ -339,6 +339,29 @@ test('the v1 receipt schema is unchanged and the v2 schema is strict', () => {
   const v1 = bundle({ version: V1, matcher: null }).receipt;
   assert.equal(validates('openclaw-knolo-query-v2.schema.json', v2), true);
   assert.equal(validates('openclaw-knolo-query-v1.schema.json', v1), true);
+  // Full (unredacted) v1 bundle carrying matcher: 'legacy-v1' is rejected by
+  // both the bundle schema and the runtime verifier.
+  const v1BundleWithMatcher = bundle({ version: V1, matcher: null });
+  v1BundleWithMatcher.receipt.queryResult.plan.textQuery.matcher = 'legacy-v1';
+  assert.equal(
+    validates('knolo-receipt-bundle-v1.schema.json', v1BundleWithMatcher),
+    false
+  );
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(v1BundleWithMatcher, image.bytes),
+    /version does not match the text query matcher|Malformed V5 query plan/
+  );
+  // v2 schema rejects terms containing only Unicode White_Space (U+0085) or
+  // default-ignorable U+00AD, matching runtime rejection.
+  for (const blank of ['\u0085', '\u00ad']) {
+    const badTerm = withTextQuery(v2, (tq) => {
+      tq.terms = [{ text: blank, phrase: false }];
+    });
+    assert.equal(
+      validates('openclaw-knolo-query-v2.schema.json', badTerm),
+      false
+    );
+  }
   // v1 never carries matcher; v2 always carries unicode-nfkc-v2.
   assert.equal(validates('openclaw-knolo-query-v1.schema.json', v2), false);
   assert.equal(

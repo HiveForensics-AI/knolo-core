@@ -174,7 +174,7 @@ whose SHA-256 values the script pins. A later Unicode version needs a new
 matcher name. Only the TypeScript core executes `textQuery`; the Python and Rust
 cores parse EQL strings only. `conformance/v5/query-v1.fixture.json` holds one EQL
 expression that every runtime replays, `conformance/v5/query-v2-text-matcher.fixture.json`
-pins the committed `unicode-nfkc-v2` plan, result, and history roots, and the
+pins the committed `unicode-nfkc-v2` plan and result roots, and the
 full `textQuery` test vectors live in
 `packages/core/test/fixtures/text-query-unicode-nfkc-v2.json` and
 `text-query-legacy-v1.json`, next to `unicode17-normalization-test.json`
@@ -195,7 +195,7 @@ collapse for `unicode-nfkc-v2` records, so it too is host-independent.
 ### Verifiers that do not know `matcher`
 
 A plan with `matcher: "unicode-nfkc-v2"` has plan `version: 2`. Older
-`@knolo/core` releases without matcher support (including `6.2.5` and `6.2.6`)
+`@knolo/core` releases without matcher support
 accept only plan `version: 1`, so they reject
 such a plan before replay (`Malformed V5 query plan.`), whether the result
 carries the `unicode-nfkc-v2` hits or the `legacy-v1` hits. They reject a query

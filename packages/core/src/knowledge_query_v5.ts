@@ -329,18 +329,43 @@ export function queryKnowledgeImageV5(
   const textQuery = plan.textQuery
     ? prepareTextQuery(plan.textQuery)
     : undefined;
-  const matched = image.objects
-    .filter((object) => candidates === undefined || candidates.has(object.id))
-    .filter((object) => matchesPlan(object, plan, textQuery))
-    .map((object) => ({
-      object,
-      joinedObjectIds: resolveJoins(image.objects, object, joins),
-      score:
-        rankByRelevance && textQuery
-          ? relevanceScore(object, textQuery)
-          : undefined,
-    }))
-    .filter((entry) => entry.joinedObjectIds !== undefined)
+  const ranked: Array<{
+    object: KnowledgeObjectV1;
+    joinedObjectIds: Digest[];
+    score: RelevanceScore | undefined;
+  }> = [];
+  for (const object of image.objects) {
+    if (candidates !== undefined && !candidates.has(object.id)) continue;
+    if (!matchesPlanFiltersAndSearch(object, plan, textQuery !== undefined))
+      continue;
+    let score: RelevanceScore | undefined;
+    if (textQuery) {
+      if (textQuery.terms.length === 0) continue;
+      const folded = textQuery.foldObject(object);
+      const matchedTerms = termHits(textQuery, folded).matched;
+      const ok =
+        textQuery.mode === 'all'
+          ? matchedTerms === textQuery.terms.length
+          : matchedTerms > 0;
+      if (!ok) continue;
+      const joinedObjectIds = resolveJoins(image.objects, object, joins);
+      if (joinedObjectIds === undefined) continue;
+      if (rankByRelevance) {
+        score = relevanceScoreFromFolded(
+          object,
+          textQuery,
+          folded,
+          matchedTerms
+        );
+      }
+      ranked.push({ object, joinedObjectIds, score });
+      continue;
+    }
+    const joinedObjectIds = resolveJoins(image.objects, object, joins);
+    if (joinedObjectIds === undefined) continue;
+    ranked.push({ object, joinedObjectIds, score: undefined });
+  }
+  const matched = ranked
     .sort((left, right) => compareRanked(left, right, plan))
     .slice(0, plan.limit)
     .map(({ object, joinedObjectIds }) =>
@@ -635,9 +660,13 @@ const weakSetAdd = uncurryThisV1(
 const ErrorV1 = Error;
 const objectPrototype = Object.prototype;
 const arrayPrototype = Array.prototype;
-// Most object references visited by one snapshot (shared references count
-// once per reference, not once per path).
+// Most object references visited by one snapshot (or by one history entry when
+// snapshotting a multi-entry query history). Shared references count once per
+// reference, not once per path.
 const SNAPSHOT_MAX_VISITS_V1 = 1_000_000;
+// Most primitive values copied by one snapshot (or by one history entry), so an
+// oversized primitive array in an unknown field is rejected before copying.
+const SNAPSHOT_MAX_PRIMITIVES_V1 = 5_000_000;
 // Most objects nested on one path (the root counts as one), as a guard
 // against exhausting the stack here and in later recursive code. It is far
 // above the canonical CBOR depth limit plus any envelope, so nothing that
@@ -729,6 +758,7 @@ function snapshotContextV1(
 
 type SnapshotStateV1 = {
   visits: number;
+  primitives: number;
   // Caller object -> its copy, or IN_PROGRESS while it is being copied.
   copies: WeakMap<object, unknown>;
   // Caller arrays copied with holes (entries / bundleReturned) so reusing the
@@ -760,6 +790,7 @@ function snapshotRootV1(
 ): unknown {
   const state = objectCreate(null) as SnapshotStateV1;
   state.visits = 0;
+  state.primitives = 0;
   state.copies = new WeakMapV1<object, unknown>();
   state.sparseArrays = new WeakSetV1<object>();
   state.heights = new WeakMapV1<object, number>();
@@ -864,6 +895,9 @@ function snapshotValueV1(
 ): unknown {
   if (value === null || typeof value !== 'object') {
     if (typeof value === 'function' || typeof value === 'symbol')
+      throw snapshotErrorV1(malformed);
+    state.primitives += 1;
+    if (state.primitives > SNAPSHOT_MAX_PRIMITIVES_V1)
       throw snapshotErrorV1(malformed);
     return value;
   }
@@ -1075,6 +1109,12 @@ function snapshotArrayV1(
   // property stays absent), and the verifier reports them where main does,
   // after the checks that come first on main. Every other array stays dense.
   const keepHoles = ctx.role === 'entries' || ctx.role === 'bundleReturned';
+  if (
+    !keepHoles &&
+    length > SNAPSHOT_MAX_PRIMITIVES_V1 - state.primitives
+  ) {
+    throw snapshotErrorV1(malformed);
+  }
   // Any non-index own key (string, symbol, accessor or non-enumerable) on an
   // array appears after "length" in Reflect.ownKeys and is rejected here,
   // including for empty entries/returned arrays.
@@ -1116,7 +1156,14 @@ function snapshotArrayV1(
   }
   let height = 0;
   const positions = holes ? listedCount : length;
+  const perEntryBudget = ctx.role === 'entries';
+  const savedVisits = state.visits;
+  const savedPrimitives = state.primitives;
   for (let at = 0; at < positions; at++) {
+    if (perEntryBudget) {
+      state.visits = 0;
+      state.primitives = 0;
+    }
     const key = holes ? (keys[at] as string) : `${at}`;
     let descriptor: PropertyDescriptor | undefined;
     if (holes) {
@@ -1147,6 +1194,10 @@ function snapshotArrayV1(
     );
     const childHeight = snapshotHeightV1(state, source);
     if (childHeight > height) height = childHeight;
+  }
+  if (perEntryBudget) {
+    state.visits = savedVisits;
+    state.primitives = savedPrimitives;
   }
   weakMapSet(state.heights, value, height + 1);
   return out;
@@ -1615,10 +1666,10 @@ function describeForError(value: unknown): string {
   );
 }
 
-function matchesPlan(
+function matchesPlanFiltersAndSearch(
   object: KnowledgeObjectV1,
   plan: KnowledgeQueryPlanV5,
-  textQuery: PreparedTextQuery | undefined
+  hasTextQuery: boolean
 ): boolean {
   if (plan.kind !== null && object.kind !== plan.kind) return false;
   for (const filter of plan.filters) {
@@ -1630,24 +1681,12 @@ function matchesPlan(
           : object.meta[filter.field.slice(5)];
     if (!isScalar(actual) || !sameScalar(actual, filter.value)) return false;
   }
-  if (textQuery) return matchesTextQuery(object, textQuery);
-  if (plan.search !== null) {
+  if (!hasTextQuery && plan.search !== null) {
     const text = normalizeQueryText(getTextDecoder().decode(object.bytes));
     if (!plan.search.split(' ').every((term) => text.includes(term)))
       return false;
   }
   return true;
-}
-
-function matchesTextQuery(
-  object: KnowledgeObjectV1,
-  textQuery: PreparedTextQuery
-): boolean {
-  if (textQuery.terms.length === 0) return false;
-  const matched = termHits(textQuery, textQuery.foldObject(object)).matched;
-  const ok =
-    textQuery.mode === 'all' ? matched === textQuery.terms.length : matched > 0;
-  return ok;
 }
 
 type RelevanceScore = { matched: number; title: number; body: number };
@@ -1656,17 +1695,22 @@ type RankedMatch = { object: KnowledgeObjectV1; score?: RelevanceScore };
 // The title is the folded last path segment, a newline, and the first line
 // of the folded text. The body is every later line. Lines split on \n or
 // \r\n after folding.
-function relevanceScore(
+function relevanceScoreFromFolded(
   object: KnowledgeObjectV1,
-  textQuery: PreparedTextQuery
+  textQuery: PreparedTextQuery,
+  folded: string,
+  matched: number
 ): RelevanceScore {
-  const raw = textQuery.foldObject(object);
-  const lines = raw.split(/\r?\n/u);
-  const title = `${textQuery.fold(pathSegment(object))}\n${lines[0] ?? ''}`;
+  const lineBreak = /\r?\n/u.exec(folded);
+  const firstLine = lineBreak ? folded.slice(0, lineBreak.index) : folded;
+  const bodyText = lineBreak
+    ? folded.slice(lineBreak.index + lineBreak[0].length)
+    : '';
+  const title = `${textQuery.fold(pathSegment(object))}\n${firstLine}`;
   return {
-    matched: termHits(textQuery, raw).matched,
+    matched,
     title: termHits(textQuery, title).occurrences,
-    body: termHits(textQuery, lines.slice(1).join('\n')).occurrences,
+    body: bodyText.length > 0 ? termHits(textQuery, bodyText).occurrences : 0,
   };
 }
 

@@ -20,6 +20,7 @@ type Tables = {
   ccc: Int32Array;
   decomposition: Map<number, number[]>;
   composition: Map<number, number>;
+  supplementaryComposesSecond: Set<number>;
   casefoldSingle: Map<number, number[]>;
   casefoldRanges: Int32Array;
   casefoldRangeValues: number[][];
@@ -40,8 +41,8 @@ let tables: Tables | undefined;
 const MAX_NON_STARTERS = 30;
 // Marks a UAX #15 Combining Grapheme Joiner inserted by the Stream-Safe step.
 // It acts as a starter (blocks reordering and composition) and is removed at
-// the end, as NFKC_Casefold removes U+034F.
-const STREAM_SAFE_BREAK = -1;
+// the end, as NFKC_Casefold removes U+034F. Fits in Uint32Array outside Unicode.
+const STREAM_SAFE_BREAK = 0xffffffff;
 
 const HANGUL_S = 0xac00;
 const HANGUL_L = 0x1100;
@@ -52,6 +53,28 @@ const HANGUL_V_COUNT = 21;
 const HANGUL_T_COUNT = 28;
 const HANGUL_N_COUNT = HANGUL_V_COUNT * HANGUL_T_COUNT;
 const HANGUL_S_COUNT = HANGUL_L_COUNT * HANGUL_N_COUNT;
+
+class Uint32Buffer {
+  data: Uint32Array;
+  length = 0;
+
+  constructor(initialCapacity = 2048) {
+    this.data = new Uint32Array(initialCapacity);
+  }
+
+  push(value: number): void {
+    if (this.length === this.data.length) {
+      const next = new Uint32Array(this.data.length * 2);
+      next.set(this.data);
+      this.data = next;
+    }
+    this.data[this.length++] = value;
+  }
+
+  clear(): void {
+    this.length = 0;
+  }
+}
 
 function cps(value: string): number[] {
   return value.length === 0 ? [] : value.split(' ').map((s) => parseInt(s, 16));
@@ -119,17 +142,23 @@ function load(): Tables {
   for (let i = 0; i < ranges.length; i += 2)
     flagRange(ranges[i], ranges[i + 1], HAS_CASEFOLD);
   for (const cp of streamSafe.keys()) flagRange(cp, cp, HAS_STREAM_SAFE);
-  for (const key of composition.keys())
-    flagRange(key % 0x110000, key % 0x110000, COMPOSES_SECOND);
+  const supplementaryComposesSecond = new Set<number>();
+  for (const key of composition.keys()) {
+    const second = key % 0x110000;
+    if (second <= 0xffff) flagRange(second, second, COMPOSES_SECOND);
+    else supplementaryComposesSecond.add(second);
+  }
   flagRange(HANGUL_V, HANGUL_V + HANGUL_V_COUNT - 1, COMPOSES_SECOND);
   flagRange(HANGUL_T + 1, HANGUL_T + HANGUL_T_COUNT - 1, COMPOSES_SECOND);
+  const whiteSpace = rangeList(UNICODE17_WHITE_SPACE);
   tables = {
     bmp,
     word: rangeList(UNICODE17_WORD),
-    whiteSpace: rangeList(UNICODE17_WHITE_SPACE),
+    whiteSpace,
     ccc,
     decomposition,
     composition,
+    supplementaryComposesSecond,
     casefoldSingle,
     casefoldRanges: Int32Array.from(ranges),
     casefoldRangeValues,
@@ -152,7 +181,12 @@ function findRange(list: Int32Array, stride: number, cp: number): number {
 }
 
 function combiningClass(t: Tables, cp: number): number {
-  if (cp < 0x300 || (cp <= 0xffff && (t.bmp[cp] & HAS_CCC) === 0)) return 0;
+  if (
+    cp < 0x300 ||
+    cp === STREAM_SAFE_BREAK ||
+    (cp <= 0xffff && (t.bmp[cp] & HAS_CCC) === 0)
+  )
+    return 0;
   const row = findRange(t.ccc, 3, cp);
   return row < 0 ? 0 : t.ccc[row * 3 + 2];
 }
@@ -180,7 +214,7 @@ export function isUnicode17WhiteSpace(cp: number): boolean {
 function pushCanonicalDecomposition(
   t: Tables,
   cp: number,
-  out: number[]
+  out: Uint32Buffer
 ): void {
   if (cp < 0xc0) {
     out.push(cp);
@@ -206,26 +240,32 @@ function pushCanonicalDecomposition(
 // Stable sort of each run of non-starters by combining class. Long runs use
 // Array.prototype.sort (stable, O(n log n)), so the cost stays bounded even
 // when removed default-ignorables join runs the Stream-Safe step split.
-function canonicalOrder(t: Tables, values: number[]): void {
+function canonicalOrder(t: Tables, values: Uint32Buffer): void {
+  const data = values.data;
+  const len = values.length;
   let start = 0;
-  while (start < values.length) {
-    if (values[start] < 0x300 || combiningClass(t, values[start]) === 0) {
+  while (start < len) {
+    if (data[start] < 0x300 || combiningClass(t, data[start]) === 0) {
       start++;
       continue;
     }
     let end = start;
     while (
-      end < values.length &&
-      values[end] >= 0x300 &&
-      combiningClass(t, values[end]) !== 0
+      end < len &&
+      data[end] >= 0x300 &&
+      combiningClass(t, data[end]) !== 0
     )
       end++;
     if (end - start > 1) {
-      const run = values
-        .slice(start, end)
-        .map((cp, index) => ({ cp, index, ccc: combiningClass(t, cp) }));
+      const run: Array<{ cp: number; index: number; ccc: number }> = new Array(
+        end - start
+      );
+      for (let i = start; i < end; i++) {
+        const cp = data[i];
+        run[i - start] = { cp, index: i - start, ccc: combiningClass(t, cp) };
+      }
       run.sort((a, b) => a.ccc - b.ccc || a.index - b.index);
-      for (let i = 0; i < run.length; i++) values[start + i] = run[i].cp;
+      for (let i = 0; i < run.length; i++) data[start + i] = run[i].cp;
     }
     start = end;
   }
@@ -289,7 +329,7 @@ export function foldUnicodeNfkcCasefoldV2(text: string): string {
   // starter just before it, goes through foldSegment. Each segment starts at
   // the start of the text or at a stable starter, so the result equals
   // foldSegment of the whole text.
-  let result = '';
+  const parts: string[] = [];
   let copyFrom = 0;
   let i = 0;
   while (i < text.length) {
@@ -308,12 +348,13 @@ export function foldUnicodeNfkcCasefoldV2(text: string): string {
       if (next <= 0xffff && (t.bmp[next] & UNSTABLE) === 0) break;
       end += next > 0xffff ? 2 : 1;
     }
-    result +=
-      text.slice(copyFrom, start) + foldSegment(t, text.slice(start, end));
+    if (start > copyFrom) parts.push(text.slice(copyFrom, start));
+    parts.push(foldSegment(t, text, start, end));
     copyFrom = end;
     i = end;
   }
-  return result + text.slice(copyFrom);
+  if (copyFrom < text.length) parts.push(text.slice(copyFrom));
+  return parts.length === 1 ? parts[0] : parts.join('');
 }
 
 const FOLD_CHUNK_THRESHOLD = 16_384;
@@ -329,12 +370,33 @@ function firstCanonicalCodePoint(t: Tables, cp: number): number {
   return mapped === undefined || mapped.length === 0 ? cp : mapped[0];
 }
 
+function isHangulV(cp: number): boolean {
+  return cp >= HANGUL_V && cp < HANGUL_V + HANGUL_V_COUNT;
+}
+
+function isHangulT(cp: number): boolean {
+  return cp > HANGUL_T && cp < HANGUL_T + HANGUL_T_COUNT;
+}
+
+function isSelfEmptyFoldStarter(t: Tables, cp: number, info: number): boolean {
+  if (info !== 0 || combiningClass(t, cp) !== 0) return false;
+  if (cp <= 0xffff && (t.bmp[cp] & HAS_DECOMPOSITION) !== 0) return false;
+  if (cp > 0xffff && t.decomposition.has(cp)) return false;
+  const folded = caseFold(t, cp);
+  return folded !== undefined && folded.length === 0;
+}
+
 // True when splitting right before `cp` is guaranteed to produce the exact
 // same Stream-Safe + NFD + NFKC_Casefold + NFC output as folding the full run
 // together: cp starts with a starter, never triggers a Stream-Safe break, resets
 // the trailing non-starter count, does not fold away to empty, and its folded
-// leading starter cannot compose with any preceding starter.
-function isSafeFoldChunkBoundary(t: Tables, cp: number, info: number): boolean {
+// leading starter cannot compose with any preceding starter in `decomposed`.
+function isSafeFoldChunkBoundary(
+  t: Tables,
+  cp: number,
+  info: number,
+  decomposed: Uint32Buffer
+): boolean {
   if ((info & 0xff) !== 0 || (info >> 16) !== 0) return false;
   const s0 = firstCanonicalCodePoint(t, cp);
   if (combiningClass(t, s0) !== 0) return false;
@@ -342,25 +404,39 @@ function isSafeFoldChunkBoundary(t: Tables, cp: number, info: number): boolean {
   if (folded !== undefined && folded.length === 0) return false;
   const f0 = folded !== undefined ? folded[0] : s0;
   const d0 = firstCanonicalCodePoint(t, f0);
-  if (d0 > 0xffff) return false;
   if (combiningClass(t, d0) !== 0) return false;
-  if ((t.bmp[d0] & COMPOSES_SECOND) !== 0) return false;
-  if (
-    (d0 >= HANGUL_V && d0 < HANGUL_V + HANGUL_V_COUNT) ||
-    (d0 >= HANGUL_T && d0 < HANGUL_T + HANGUL_T_COUNT)
-  ) {
+  if (d0 <= 0xffff) {
+    if (isHangulV(d0)) {
+      if (decomposed.length === 0) return false;
+      const last = decomposed.data[decomposed.length - 1];
+      return isHangulV(last) || isHangulT(last);
+    }
+    if (isHangulT(d0)) {
+      if (decomposed.length === 0) return false;
+      const last = decomposed.data[decomposed.length - 1];
+      return isHangulT(last);
+    }
+    if ((t.bmp[d0] & COMPOSES_SECOND) !== 0) return false;
+  } else if (t.supplementaryComposesSecond.has(d0)) {
     return false;
   }
   return true;
 }
 
-function finishDecomposedChunk(t: Tables, decomposed: number[]): string {
+function finishDecomposedChunk(
+  t: Tables,
+  decomposed: Uint32Buffer,
+  mapped: Uint32Buffer,
+  out: Uint32Buffer
+): string {
   if (decomposed.length === 0) return '';
   canonicalOrder(t, decomposed);
 
-  const mapped: number[] = [];
-  for (let i = 0; i < decomposed.length; i++) {
-    const cp = decomposed[i];
+  mapped.clear();
+  const decData = decomposed.data;
+  const decLen = decomposed.length;
+  for (let i = 0; i < decLen; i++) {
+    const cp = decData[i];
     if (cp === STREAM_SAFE_BREAK) {
       mapped.push(cp);
       continue;
@@ -380,22 +456,26 @@ function finishDecomposedChunk(t: Tables, decomposed: number[]): string {
   canonicalOrder(t, mapped);
 
   // Canonical composition (UAX #15, D117).
-  const out: number[] = [];
+  out.clear();
   let starter = -1;
   let lastClass = 0;
-  for (let i = 0; i < mapped.length; i++) {
-    const cp = mapped[i];
+  const mapData = mapped.data;
+  const mapLen = mapped.length;
+  for (let i = 0; i < mapLen; i++) {
+    const cp = mapData[i];
     const cc =
       cp < 0x300 || cp === STREAM_SAFE_BREAK ? 0 : combiningClass(t, cp);
     if (
       starter >= 0 &&
       cp !== STREAM_SAFE_BREAK &&
-      (cp > 0xffff || (t.bmp[cp] & COMPOSES_SECOND) !== 0) &&
+      (cp <= 0xffff
+        ? (t.bmp[cp] & COMPOSES_SECOND) !== 0
+        : t.supplementaryComposesSecond.has(cp)) &&
       (out.length - 1 === starter || lastClass < cc)
     ) {
-      const composite = compose(t, out[starter], cp);
+      const composite = compose(t, out.data[starter], cp);
       if (composite !== undefined) {
-        out[starter] = composite;
+        out.data[starter] = composite;
         continue;
       }
     }
@@ -406,34 +486,51 @@ function finishDecomposedChunk(t: Tables, decomposed: number[]): string {
     out.push(cp);
   }
 
-  let result = '';
+  const outData = out.data;
+  const outLen = out.length;
+  const chunks: string[] = [];
   let chunk: number[] = [];
-  for (let i = 0; i < out.length; i++) {
-    const cp = out[i];
+  for (let i = 0; i < outLen; i++) {
+    const cp = outData[i];
     if (cp === STREAM_SAFE_BREAK) continue;
     chunk.push(cp);
     if (chunk.length === 4096) {
-      result += String.fromCodePoint(...chunk);
+      chunks.push(String.fromCodePoint(...chunk));
       chunk = [];
     }
   }
-  return result + String.fromCodePoint(...chunk);
+  if (chunk.length > 0) chunks.push(String.fromCodePoint(...chunk));
+  return chunks.length === 0
+    ? ''
+    : chunks.length === 1
+      ? chunks[0]
+      : chunks.join('');
 }
 
-function foldSegment(t: Tables, text: string): string {
+function foldSegment(
+  t: Tables,
+  text: string,
+  start: number,
+  end: number
+): string {
   const parts: string[] = [];
-  let decomposed: number[] = [];
+  const decomposed = new Uint32Buffer(2048);
+  const mapped = new Uint32Buffer(2048);
+  const out = new Uint32Buffer(2048);
   let nonStarters = 0;
-  for (let i = 0; i < text.length; ) {
+  let lastWasEmptyFold = false;
+  for (let i = start; i < end; ) {
     const cp = text.codePointAt(i) as number;
     i += cp > 0xffff ? 2 : 1;
     if (cp < 0xa0) {
       if (decomposed.length >= FOLD_CHUNK_THRESHOLD) {
-        parts.push(finishDecomposedChunk(t, decomposed));
-        decomposed = [];
+        parts.push(finishDecomposedChunk(t, decomposed, mapped, out));
+        decomposed.clear();
+        lastWasEmptyFold = false;
       }
       nonStarters = 0;
       decomposed.push(cp);
+      lastWasEmptyFold = false;
       continue;
     }
     // Non-starters of NFKD(cp): leading << 16 | trailing << 8 | all.
@@ -443,40 +540,58 @@ function foldSegment(t: Tables, text: string): string {
         : undefined) ?? (combiningClass(t, cp) === 0 ? 0 : 0x010101);
     const lead = info >> 16;
     const all = info & 0xff;
+    if (isSelfEmptyFoldStarter(t, cp, info)) {
+      nonStarters = 0;
+      if (!lastWasEmptyFold) {
+        decomposed.push(cp);
+        lastWasEmptyFold = true;
+      }
+      continue;
+    }
     if (nonStarters + lead > MAX_NON_STARTERS) {
       if (decomposed.length >= FOLD_CHUNK_THRESHOLD) {
-        parts.push(finishDecomposedChunk(t, decomposed));
-        decomposed = [];
+        parts.push(finishDecomposedChunk(t, decomposed, mapped, out));
+        decomposed.clear();
       } else {
         decomposed.push(STREAM_SAFE_BREAK);
       }
       nonStarters = 0;
     } else if (
       decomposed.length >= FOLD_CHUNK_THRESHOLD &&
-      isSafeFoldChunkBoundary(t, cp, info)
+      isSafeFoldChunkBoundary(t, cp, info, decomposed)
     ) {
-      parts.push(finishDecomposedChunk(t, decomposed));
-      decomposed = [];
+      parts.push(finishDecomposedChunk(t, decomposed, mapped, out));
+      decomposed.clear();
     }
     nonStarters = all > 0 ? nonStarters + all : (info >> 8) & 0xff;
     pushCanonicalDecomposition(t, cp, decomposed);
+    lastWasEmptyFold = false;
   }
   if (decomposed.length > 0) {
-    parts.push(finishDecomposedChunk(t, decomposed));
+    parts.push(finishDecomposedChunk(t, decomposed, mapped, out));
   }
-  return parts.length === 1 ? parts[0] : parts.join('');
+  return parts.length === 0
+    ? ''
+    : parts.length === 1
+      ? parts[0]
+      : parts.join('');
 }
 
 /**
  * Replaces each run of Unicode 17.0 White_Space with one U+0020 and trims the
  * ends. Used on folded text and folded terms before matching. Every
- * White_Space code point is in the BMP, so code units are enough.
+ * White_Space code point is in the BMP, checked against UNICODE17_WHITE_SPACE
+ * (no host \s or \p{} dependency), and words are joined in 4096-word blocks so
+ * large inputs do not build deep string ropes.
  */
 export function collapseUnicode17WhiteSpace(text: string): string {
-  let result = '';
+  const len = text.length;
+  if (len === 0) return '';
+  const blocks: string[] = [];
+  let words: string[] = [];
   let start = -1;
-  for (let i = 0; i <= text.length; i++) {
-    const c = i < text.length ? text.charCodeAt(i) : 0x20;
+  for (let i = 0; i <= len; i++) {
+    const c = i < len ? text.charCodeAt(i) : 0x20;
     const space =
       c === 0x20 ||
       (c >= 0x09 && c <= 0x0d) ||
@@ -484,10 +599,18 @@ export function collapseUnicode17WhiteSpace(text: string): string {
     if (!space) {
       if (start < 0) start = i;
     } else if (start >= 0) {
-      result +=
-        result.length > 0 ? ' ' + text.slice(start, i) : text.slice(start, i);
+      words.push(text.slice(start, i));
+      if (words.length === 4096) {
+        blocks.push(words.join(' '));
+        words = [];
+      }
       start = -1;
     }
   }
-  return result;
+  if (words.length > 0) blocks.push(words.join(' '));
+  return blocks.length === 0
+    ? ''
+    : blocks.length === 1
+      ? blocks[0]
+      : blocks.join(' ');
 }

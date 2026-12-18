@@ -77,36 +77,29 @@ function historyWithExtra(result, extraObjects) {
   return history;
 }
 
-test('r11 B1: append never returns a history over the object-reference budget', () => {
+test('per-entry snapshot budget rejects an oversized entry while allowing large multi-entry histories', () => {
   const result = queryKnowledgeImageV5(image, 'FROM chunk');
-  // 5 references without the extra field, plus the extra array and its items.
-  const full = historyWithExtra(result, 999_994);
-  assert.equal(countReferences(full), 1_000_000);
-  assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(full));
-  // The new entry adds references: the final history would be over the
-  // budget, so the append fails instead of returning it. The budget can run
-  // out while a plan is walked, so the message can be the plan message.
+  // A single entry holds 3 object references (entry, plan, filters) plus the
+  // extra array and its items; 999,996 extra objects fits within the 1,000,000
+  // per-entry budget.
+  const atLimit = historyWithExtra(result, 999_996);
+  assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(atLimit));
+  // Appending a second normal entry succeeds because each entry has its own
+  // snapshot budget, so multi-entry histories over 1,000,000 total references
+  // remain verifiable and appendable.
+  const next = appendKnowledgeQueryHistoryV5(atLimit, result, 2);
+  assert.equal(next.entries.length, 2);
+  assert.ok(countReferences(next) > 1_000_000);
+  assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(next));
+
+  // A single entry over 1,000,000 object references is still rejected.
+  const overEntry = historyWithExtra(result, 999_997);
   assert.throws(
-    () => appendKnowledgeQueryHistoryV5(full, result, 2),
+    () => verifyKnowledgeQueryHistoryV5(overEntry),
     malformedHistory
   );
-
-  // Just below: the append succeeds, and the history it returns is exactly
-  // at the budget and verifies.
-  const below = historyWithExtra(result, 999_991);
-  const next = appendKnowledgeQueryHistoryV5(below, result, 2);
-  assert.equal(next.entries.length, 2);
-  assert.equal(next.entries[0].extra.length, 999_991);
-  assert.equal(countReferences(next), 1_000_000);
-  assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(next));
-  // One more extra object: the result would hold 1,000,001 references.
   assert.throws(
-    () =>
-      appendKnowledgeQueryHistoryV5(
-        historyWithExtra(result, 999_992),
-        result,
-        2
-      ),
+    () => appendKnowledgeQueryHistoryV5(overEntry, result, 2),
     malformedHistory
   );
 
@@ -367,7 +360,7 @@ const lengthBomb = (fill) => {
 const verifyBundle = (bundle) =>
   verifyKnoloReceiptBundleV1(bundle, bundleImage.bytes);
 
-test('r14 B1: a hostile error thrown by a bundle trap is neither inspected nor rethrown', () => {
+test('a hostile error thrown by a bundle trap is neither inspected nor rethrown', () => {
   let messageReads = 0;
   const thrown = new Error('trap');
   Object.defineProperty(thrown, 'message', {

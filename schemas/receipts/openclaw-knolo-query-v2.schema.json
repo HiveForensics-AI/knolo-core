@@ -177,7 +177,7 @@
                   "text": {
                     "type": "string",
                     "minLength": 1,
-                    "pattern": "\\S"
+                    "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\u00ad\\u034f\\u200b-\\u200f\\u2060\\ufeff]"
                   },
                   "phrase": { "type": "boolean" }
                 }

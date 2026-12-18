@@ -560,6 +560,15 @@ function checkQueryText(
   const textQuery = queryResult.plan.textQuery;
   const terms = textQuery?.terms;
   if (typeof query !== 'string' || terms === undefined) return;
+  // Cap receipt.query before Unicode folding so untrusted external bundles
+  // cannot trigger multi-megabyte folding work during verification.
+  const MAX_RECEIPT_QUERY_BYTES = 64 * 1024;
+  if (
+    query.length > MAX_RECEIPT_QUERY_BYTES ||
+    getTextEncoder().encode(query).byteLength > MAX_RECEIPT_QUERY_BYTES
+  ) {
+    throw new Error('Receipt bundle query text exceeds maximum byte length.');
+  }
   const unescaped = query.replace(/\\(["\\])/g, '$1');
   const v2 = textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2';
   // The recorded query and its unescaped form are folded once each, before

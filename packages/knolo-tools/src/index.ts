@@ -21,11 +21,7 @@ import {
   type KnowledgeAuthorizationResultV1,
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
-  type KnowledgeQueryPlanV1,
-  type KnowledgeQueryPlanV2,
   type KnowledgeQueryPlanV5,
-  type KnowledgeQueryResultV1,
-  type KnowledgeQueryResultV2,
   type KnowledgeQueryResultV5,
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
@@ -316,7 +312,7 @@ export type KnoloQueryReceiptV1 = {
   match?: KnoloSearchMatch;
   hitCount?: number;
   durationMs?: number;
-  queryResult: KnowledgeQueryResultV1;
+  queryResult: KnowledgeQueryResultV5;
   authorization: KnowledgeAuthorizationResultV1;
   returned: Array<{ objectId: string; start: number; end: number }>;
 };
@@ -334,7 +330,7 @@ export type KnoloQueryReceiptV2 = {
   match?: KnoloSearchMatch;
   hitCount?: number;
   durationMs?: number;
-  queryResult: KnowledgeQueryResultV2;
+  queryResult: KnowledgeQueryResultV5;
   authorization: KnowledgeAuthorizationResultV1;
   returned: Array<{ objectId: string; start: number; end: number }>;
 };

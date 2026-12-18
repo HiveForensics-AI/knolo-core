@@ -104,10 +104,10 @@ test('B1: unicode-nfkc-v2 plans use plan version 2, and only they do', async () 
 });
 
 const OLD_CORE =
-  process.env.KNOLO_CORE_625 ?? '/tmp/core625/package/dist/index.js';
+  process.env.KNOLO_CORE_LEGACY_DIR ?? '/tmp/core-legacy/package/dist/index.js';
 test(
-  'B1: older @knolo/core releases without matcher support (e.g. 6.2.5/6.2.6) reject unicode-nfkc-v2 results and histories',
-  { skip: existsSync(OLD_CORE) ? false : 'KNOLO_CORE_625 not installed' },
+  'older @knolo/core releases without matcher support reject unicode-nfkc-v2 results and histories',
+  { skip: existsSync(OLD_CORE) ? false : 'KNOLO_CORE_LEGACY_DIR not installed' },
   async () => {
     const old = await import(pathToFileURL(OLD_CORE).href);
     const texts = { a: 'Le cafe\u0301 ouvre.', b: 'A cafe.' };
@@ -136,7 +136,7 @@ test(
         () => old.verifyKnowledgeQueryResultV5(oldImage, result),
         /Malformed V5 query plan\./
       );
-    // The same plans with version 1 are what 6.2.5 would replay as legacy.
+    // The same plans with version 1 are what an older core would replay as legacy.
     assert.throws(
       () =>
         old.verifyKnowledgeQueryResultV5(oldImage, {
@@ -156,7 +156,7 @@ test(
       () => old.deserializeKnowledgeQueryHistoryV1(bytes),
       /Malformed V5 query history plan\./
     );
-    // Legacy histories still deserialize on 6.2.5.
+    // Legacy histories still deserialize on older cores.
     const legacyHistory = appendKnowledgeQueryHistoryV5(
       createKnowledgeQueryHistoryV5(),
       legacy,
@@ -283,19 +283,11 @@ test('M1: with a matcher, executed fields must be enumerable data properties rea
   for (const [label, textQuery] of cases) {
     // The snapshot rejects an own key other than "length" and the indices, a
     // symbol key and a foreign prototype, so every case is rejected.
-    const expectReject = true;
-    if (expectReject)
-      assert.throws(
-        () => queryKnowledgeImageV5(image, plan(textQuery)),
-        /enumerable data propert|plain array|accessors are rejected/,
-        label
-      );
-    else
-      assert.equal(
-        queryKnowledgeImageV5(image, plan(textQuery)).hits.length,
-        label === 'own terms iterator' ? 0 : 1,
-        label
-      );
+    assert.throws(
+      () => queryKnowledgeImageV5(image, plan(textQuery)),
+      /enumerable data propert|plain array|accessors are rejected/,
+      label
+    );
   }
   // History agrees.
   const good = queryKnowledgeImageV5(image, plan(tq({ matcher: V2 })));

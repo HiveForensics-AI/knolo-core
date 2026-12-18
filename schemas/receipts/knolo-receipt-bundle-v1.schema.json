@@ -36,7 +36,16 @@
       "properties": {
         "type": { "const": "openclaw-knolo-query-v1" },
         "redacted": { "type": "null" },
-        "receipt": { "$ref": "openclaw-knolo-query-v1.schema.json" }
+        "receipt": {
+          "allOf": [
+            { "$ref": "openclaw-knolo-query-v1.schema.json" },
+            {
+              "properties": {
+                "queryResult": { "$ref": "#/$defs/queryResultWithoutMatcher" }
+              }
+            }
+          ]
+        }
       }
     },
     {

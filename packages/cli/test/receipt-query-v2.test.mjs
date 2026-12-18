@@ -165,3 +165,34 @@ test('a v1 receipt that carries the v2 matcher does not verify', async () => {
     await cleanup();
   }
 });
+
+test('cite and export --all accept openclaw-knolo-query-v2 receipts', async () => {
+  const { cwd, run, record, cleanup } = await exported(
+    'openclaw-knolo-query-v2'
+  );
+  try {
+    const outDir = path.join(cwd, 'exported-all');
+    await run([
+      'export',
+      '--all',
+      '--audit-dir',
+      'audit',
+      '--policy',
+      'policy.json',
+      '--out',
+      outDir,
+    ]);
+    const exportedFile = path.join(outDir, `${record.receiptId}.receipt.json`);
+    const bundle = JSON.parse(await readFile(exportedFile, 'utf8'));
+    assert.equal(bundle.type, 'openclaw-knolo-query-v2');
+    const verified = await run(['verify', exportedFile, '--pack', 'menu.v5']);
+    assert.equal(verified.ok, true);
+    assert.equal(verified.type, 'openclaw-knolo-query-v2');
+    const cited = await run(['cite', exportedFile, '--pack', 'menu.v5']);
+    assert.equal(cited.version, 'knolo-verified-answer-v1');
+    assert.match(cited.bundleSha256, /^sha256-[0-9a-f]{64}$/);
+    assert.equal(cited.pack.stateRoot, bundle.pack.stateRoot);
+  } finally {
+    await cleanup();
+  }
+});

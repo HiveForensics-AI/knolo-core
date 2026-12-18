@@ -337,7 +337,7 @@ or NFD-normalized pipelines matches `café`, and its receipts use
 `KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`. The server refuses to start otherwise: an older @knolo/tools ignores
 `textMatcher` and would search with `legacy-v1`. With `knolo-box`, set
 `textMatcher` in `box.config.json`, because every `knolo-box build` rewrites
-`knolo-mcp.json`. Version skew: older @knolo/core releases without matcher support (such as 6.2.5 and 6.2.6) do not know `matcher` and accept
+`knolo-mcp.json`. Version skew: older @knolo/core releases without matcher support do not know `matcher` and accept
 only plan `version: 1`. A `unicode-nfkc-v2` plan has `version: 2`, so they
 reject it before replaying it (`Malformed V5 query plan.`) instead of
 replaying it with `legacy-v1`. They also reject a query history that contains

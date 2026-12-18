@@ -209,21 +209,15 @@ test('r6 B2: a descriptor trap that changes hits between snapshots does not chan
       return Reflect.getOwnPropertyDescriptor(t, key);
     },
   });
-  let evaluated;
-  try {
-    evaluated = evaluateKnowledgeQueryPolicyV5(
-      policyImage,
-      trapped,
-      policy,
-      'box:reader'
-    );
-  } catch {
-    evaluated = undefined;
-  }
-  if (evaluated) {
-    assert.equal(evaluated.allowedHits.length, base.allowedHits.length);
-    assert.equal(evaluated.authorizationRoot, base.authorizationRoot);
-  }
+  const evaluated = evaluateKnowledgeQueryPolicyV5(
+    policyImage,
+    trapped,
+    policy,
+    'box:reader'
+  );
+  assert.equal(hitsReads, 1);
+  assert.equal(evaluated.allowedHits.length, base.allowedHits.length);
+  assert.equal(evaluated.authorizationRoot, base.authorizationRoot);
 });
 
 test('r6 M1: a getter on the policy is rejected, not called', () => {
@@ -411,9 +405,9 @@ test('r6 M2: getters on receipt and receipt.authorization are rejected, not call
   assert.equal(calls, 0);
 });
 
-// ---- Gemini M2: non-enumerable own fields rejected everywhere --------------
+// ---- non-enumerable own fields rejected everywhere -------------------------
 
-test('r6 Gemini M2: non-enumerable own fields are rejected on results, histories, entries and hits', () => {
+test('non-enumerable own fields are rejected on results, histories, entries and hits', () => {
   const result = queryKnowledgeImageV5(image, planOf());
   for (const key of ['hits', 'planRoot', 'resultRoot', 'stateRoot']) {
     const r = clone(result);
@@ -451,18 +445,15 @@ test('r6 Gemini M2: non-enumerable own fields are rejected on results, histories
     hide(h.entries[0], key);
     rejects(() => verifyKnowledgeQueryHistoryV5(h), 'entry hidden ' + key);
     rejects(
-      () =>
-        deserializeKnowledgeQueryHistoryV1(
-          serializeKnowledgeQueryHistoryV1(history)
-        ) && verifyKnowledgeQueryHistoryV5(h),
-      'entry hidden ' + key
+      () => serializeKnowledgeQueryHistoryV1(h),
+      'serialize entry hidden ' + key
     );
   }
 });
 
 // ---- orderBy ---------------------------------------------------------------
 
-test("r6 Gemini M3, r7: malformed or falsy orderBy ('', 0, false, null, 'x', []) is rejected by the query (since main #1654) and by the history", () => {
+test("malformed or falsy orderBy ('', 0, false, null, 'x', []) is rejected by the query and by the history", () => {
   const baseResult = queryKnowledgeImageV5(image, planOf());
   for (const orderBy of ['', 0, false, null, 'x', []]) {
     assert.throws(
@@ -549,7 +540,7 @@ test('r6 m2: a thrown object with a message getter is normalized to the malforme
   assert.equal(calls, 0);
 });
 
-test('r6 Gemini m3: an array length that is not a non-negative safe integer is rejected', () => {
+test('an array length that is not a non-negative safe integer is rejected', () => {
   const p = planOf();
   const trapped = new Proxy([], {
     getOwnPropertyDescriptor(t, key) {

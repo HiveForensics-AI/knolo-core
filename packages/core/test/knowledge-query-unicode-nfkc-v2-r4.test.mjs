@@ -212,7 +212,7 @@ test('r4 M2: a legacy plan keeps its exact roots; only non-canonical inputs are 
   );
   assert.equal(result.hits.length, 1);
   // Newly rejected: an own accessor, a hidden known field, an inherited known
-  // field, a class instance (see the PR body, section "Legacy plans").
+  // field, or a non-plain class instance (documented in KIP-0007).
   const counter = { calls: 0 };
   const withAccessor = planOf('legacy-v1');
   delete withAccessor.textQuery.matcher;

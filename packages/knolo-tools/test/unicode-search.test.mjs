@@ -174,7 +174,7 @@ test('textMatcher rejects unknown values', async () => {
 });
 
 // Installs the built @knolo/tools next to an @knolo/core that lacks
-// KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 (as @knolo/core 6.2.5 and earlier do).
+// KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 (as older @knolo/core releases do).
 async function toolsWithOldCore() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-skew-'));
   const toolsDir = path.join(root, 'node_modules', '@knolo', 'tools');
@@ -200,7 +200,7 @@ async function toolsWithOldCore() {
     path.join(coreDir, 'package.json'),
     JSON.stringify({
       name: '@knolo/core',
-      version: '6.2.5',
+      version: '0.0.0-legacy',
       type: 'module',
       exports: { '.': './index.js' },
     })
@@ -257,10 +257,7 @@ test('@knolo/tools fails fast on unicode-nfkc-v2 when @knolo/core is too old', a
   }
 });
 
-// normalize always throws, and the case mappings throw on any non-ASCII
-// string, while fn runs. ASCII case mapping is the same on every host and is
-// left alone (the policy check lower-cases ASCII kinds).
-test('M2: multi-megabyte U+FDFA query is rejected before Unicode folding', async () => {
+test('multi-megabyte U+FDFA query is rejected before Unicode folding', async () => {
   const fixture = await decomposedTextService({
     textMatcher: 'unicode-nfkc-v2',
   });
@@ -284,6 +281,9 @@ test('M2: multi-megabyte U+FDFA query is rejected before Unicode folding', async
   }
 });
 
+// normalize always throws, and the case mappings throw on any non-ASCII
+// string, while fn runs. ASCII case mapping is the same on every host and is
+// left alone (the policy check lower-cases ASCII kinds).
 async function withHostUnicodeSabotaged(fn) {
   const names = [
     'normalize',

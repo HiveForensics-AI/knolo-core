@@ -65,7 +65,7 @@ test('knolo-mcp.json textMatcher is optional and passed to @knolo/tools', () => 
 });
 
 // Installs this @knolo/mcp build next to an @knolo/tools that lacks
-// KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2, as @knolo/tools 0.2.3 and earlier do
+// KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2, as older @knolo/tools releases do
 // (@knolo/mcp depends on @knolo/tools ^0.2.2). Every other package links to
 // the workspace install.
 async function mcpWithOldTools() {
@@ -75,13 +75,18 @@ async function mcpWithOldTools() {
   await mkdir(scope, { recursive: true });
   for (const entry of await readdir(repoModules)) {
     if (entry === '@knolo' || entry === '.bin') continue;
-    await symlink(path.join(repoModules, entry), path.join(modules, entry));
+    await symlink(
+      path.join(repoModules, entry),
+      path.join(modules, entry),
+      'junction'
+    );
   }
   for (const entry of await readdir(path.join(repoModules, '@knolo'))) {
     if (entry === 'tools' || entry === 'mcp') continue;
     await symlink(
       path.join(repoModules, '@knolo', entry),
-      path.join(scope, entry)
+      path.join(scope, entry),
+      'junction'
     );
   }
   const mcpDir = path.join(scope, 'mcp');
@@ -99,7 +104,7 @@ async function mcpWithOldTools() {
     path.join(toolsDir, 'package.json'),
     JSON.stringify({
       name: '@knolo/tools',
-      version: '0.2.3',
+      version: '0.0.0-legacy',
       type: 'module',
       exports: { '.': './index.js' },
     })

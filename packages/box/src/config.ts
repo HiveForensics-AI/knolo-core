@@ -21,8 +21,9 @@ export type BoxConfig = {
   sessionId?: string;
   autoRebuild?: boolean;
   /**
-   * Written into knolo-mcp.json on every build, so a rebuild (build, watch,
-   * autoRebuild) keeps it. Absent means legacy-v1.
+   * Written into knolo-mcp.json on every build when set to 'unicode-nfkc-v2',
+   * and omitted when absent or 'legacy-v1' for compatibility with older strict
+   * knolo-mcp releases. Absent means legacy-v1.
    */
   textMatcher?: BoxTextMatcher;
   configPath?: string;

@@ -225,12 +225,7 @@ test('r3 m1: with a matcher, symbol and non-enumerable extra keys are rejected',
   }
 });
 
-// Older @knolo/core releases without matcher support (6.2.5/6.2.6) accept a plan only when plan.version is 1: their
-// assertExecutablePlan starts with plan.version !== 1, and its history
-// validatePlan does the same. This check runs in CI without any download.
-const acceptsOn625 = (version) => version === 1 || version === 1n;
-
-test('r3 M1: committed fixture, unicode-nfkc-v2 plans are version 2 and older cores without matcher support (6.2.5/6.2.6) reject them', async () => {
+test('committed fixture pins unicode-nfkc-v2 plan version 2 and legacy-v1 plan version 1 wire CBOR', async () => {
   const fixture = JSON.parse(
     readFileSync(
       new URL('./fixtures/plan-version-2-compat.json', import.meta.url),
@@ -244,9 +239,8 @@ test('r3 M1: committed fixture, unicode-nfkc-v2 plans are version 2 and older co
   const legacyPlan = decodeCanonicalCbor(fromHex(fixture.legacy.planCbor));
   assert.equal(Number(v2Plan.version), 2);
   assert.equal(v2Plan.textQuery.matcher, V2);
-  assert.equal(acceptsOn625(v2Plan.version), false);
   assert.equal(Number(legacyPlan.version), 1);
-  assert.equal(acceptsOn625(legacyPlan.version), true);
+  assert.equal('matcher' in legacyPlan.textQuery, false);
 
   // The fixture still matches what this branch produces.
   const v2 = queryKnowledgeImageV5(image, plan(tq({ matcher: V2 })));

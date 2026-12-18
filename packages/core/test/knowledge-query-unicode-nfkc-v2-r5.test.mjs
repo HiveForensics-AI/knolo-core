@@ -562,7 +562,7 @@ test('r5 M1: an array plan or an array result is rejected by the snapshot with i
   );
 });
 
-test('r5 m1 (Gemini), r7: a falsy joins value is ignored by the query; since main #1230 the history rejects it', () => {
+test('a falsy joins value is ignored by the query; history rejects it', () => {
   for (const joins of ['', 0, false]) {
     const result = queryKnowledgeImageV5(image, planOf(null, { joins }));
     assert.throws(

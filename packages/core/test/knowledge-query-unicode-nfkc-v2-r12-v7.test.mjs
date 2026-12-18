@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import {
   appendKnowledgeQueryHistoryV5,
@@ -18,6 +19,7 @@ import {
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   serializeKnowledgeQueryHistoryV1,
+  verifyKnowledgeQueryHistoryV5,
   verifyKnowledgeQueryResultV5,
   verifyKnoloReceiptBundleV1,
 } from '../dist/index.js';
@@ -342,7 +344,6 @@ test('public TypeScript consumer compatibility: parseKnowledgeQueryV5 returns li
             target: 'ES2022',
             module: 'NodeNext',
             moduleResolution: 'NodeNext',
-            baseUrl: '.',
             paths: {
               '@knolo/core': [
                 path.join(repoRoot, 'packages/core/dist/index.d.ts'),
@@ -355,7 +356,8 @@ test('public TypeScript consumer compatibility: parseKnowledgeQueryV5 returns li
         2
       )
     );
-    const tscScript = path.join(repoRoot, 'node_modules/typescript/bin/tsc');
+    const require = createRequire(import.meta.url);
+    const tscScript = require.resolve('typescript/bin/tsc');
     execFileSync(
       process.execPath,
       [tscScript, '-p', path.join(dir, 'tsconfig.json')],
@@ -678,76 +680,294 @@ test('sparse array length bombs are rejected immediately by the serialization bu
   }
 });
 
-test('large non-DAG payloads exceeding 5,000,000 work units still pass the relative serialization budget', () => {
-  // 600,000 distinct object-like entries (>5,400,000 work units) and 120,000
-  // history-like entries (>5,600,000 work units) must remain accepted, unlike
-  // exponential DAGs or sparse length bombs.
+test('exact CBOR byte budget accepts realistic 300k events, 600k objects, and TypedArrays while rejecting bombs', () => {
+  const digest = 'sha256-' + 'a'.repeat(64);
+  // 300,000 realistic document.put events with 71-char digests (~158 MiB exact CBOR, < 520 MiB cap).
+  const events = new Array(300_000);
+  for (let i = 0; i < events.length; i++) {
+    events[i] = {
+      id: digest,
+      version: 1,
+      type: 'document.put',
+      actor: 'box',
+      actorCounter: i + 1,
+      parentIds: [digest],
+      objectId: digest,
+      payloadDigest: digest,
+      prevDigest: digest,
+      rootDigest: digest,
+    };
+  }
+  const eventBudget = assertWithinSerializationBudget(events);
+  assert.ok(eventBudget.work > 5_000_000);
+  assert.ok(eventBudget.bytes < 200 * 1024 * 1024);
+
+  // 600,000 realistic objects with 200-byte payloads (~180 MiB exact CBOR).
+  const payload = new Uint8Array(200);
   const objects = new Array(600_000);
   for (let i = 0; i < objects.length; i++) {
-    objects[i] = { id: i, k: 'chunk', b: 1, m: null };
+    objects[i] = { id: digest, kind: 'chunk', bytes: payload, meta: { n: i } };
   }
   const objBudget = assertWithinSerializationBudget(objects);
-  assert.ok(
-    objBudget.work > 5_000_000,
-    `expected >5M work units, got ${objBudget.work}`
-  );
-  assert.equal(objBudget.height, 1);
+  assert.ok(objBudget.work > 5_000_000);
+  assert.ok(objBudget.bytes < 260 * 1024 * 1024);
+  assert.equal(objBudget.height, 2);
 
-  // Even when a small DAG or sparse bomb is embedded inside a huge payload,
-  // exponential DAGs and sparse length bombs (>5M holes) are still rejected.
+  // TypedArrays are accounted in O(1) via byteLength rather than Object.keys.
+  const startedTyped = performance.now();
+  const typedBudget = assertWithinSerializationBudget(new Int32Array(2_000_000));
+  assert.equal(typedBudget.work, 1);
+  assert.ok(typedBudget.bytes >= 8_000_000 && typedBudget.bytes < 8_000_016);
+  assert.ok(performance.now() - startedTyped < 100);
+
+  // Sparse length bombs (>5M holes) are still rejected even inside a huge payload.
   const hugeSparse = new Array(10_000_000);
   assert.throws(
     () => assertWithinSerializationBudget({ big: objects, bomb: hugeSparse }),
     /V5 serialization work budget exceeded\./
   );
-
-  // 120,000 history-entry-shaped records (>5.4M work units).
-  const history = new Array(120_000);
-  for (let i = 0; i < history.length; i++) {
-    history[i] = {
-      seq: i,
-      planRoot: 'a',
-      resultRoot: 'b',
-      stateRoot: 'c',
-      ts: i,
-      plan: {
-        version: 1,
-        source: 'knowledge-image-v5',
-        kind: null,
-        filters: [],
-        search: null,
-        limit: 10,
-      },
-      hits: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25],
-    };
-  }
-  const histBudget = assertWithinSerializationBudget(history);
-  assert.ok(
-    histBudget.work > 5_000_000,
-    `expected >5M work units, got ${histBudget.work}`
-  );
 });
 
-test('foldUnicodeNfkcCasefoldV2 chunks multi-megabyte U+FDFA runs without OOM under a 256 MiB heap', () => {
+test('realistic multi-entry history exceeding 1,000,000 object references passes verify, append, serialize, and deserialize', () => {
+  const img = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('alpha beta gamma delta epsilon'),
+        meta: { path: 'a.md' },
+      },
+    ],
+  });
+  const res = queryKnowledgeImageV5(img, {
+    version: 2,
+    source: 'knowledge-image-v5',
+    kind: 'chunk',
+    filters: [],
+    search: null,
+    limit: 10,
+    textQuery: {
+      mode: 'all',
+      rank: 'relevance',
+      matcher: 'unicode-nfkc-v2',
+      terms: [
+        { text: 'alpha', phrase: false },
+        { text: 'beta', phrase: false },
+        { text: 'gamma', phrase: false },
+        { text: 'delta', phrase: false },
+        { text: 'epsilon', phrase: false },
+      ],
+    },
+  });
+  const one = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    res,
+    1
+  );
+  const tmpl = one.entries[0];
+  // 105,000 entries x 5 terms = 1,050,000+ object references (> 1,000,000 old cap).
+  const N = 105_000;
+  let entries = new Array(N);
+  for (let i = 0; i < N; i++) {
+    const seq = i + 1;
+    const plan = {
+      version: 2,
+      source: 'knowledge-image-v5',
+      kind: 'chunk',
+      filters: [],
+      search: null,
+      limit: 10,
+      textQuery: {
+        mode: 'all',
+        rank: 'relevance',
+        matcher: 'unicode-nfkc-v2',
+        terms: [
+          { text: 'alpha', phrase: false },
+          { text: 'beta', phrase: false },
+          { text: 'gamma', phrase: false },
+          { text: 'delta', phrase: false },
+          { text: 'epsilon', phrase: false },
+        ],
+      },
+    };
+    const body = {
+      version: 1,
+      sequence: seq,
+      at: seq,
+      stateRoot: tmpl.stateRoot,
+      planRoot: tmpl.planRoot,
+      resultRoot: tmpl.resultRoot,
+      plan,
+    };
+    entries[i] = {
+      ...body,
+      entryRoot: digestDomain('query-history-entry', canonicalCbor(body)),
+    };
+  }
+  const historyRoot = digestDomain(
+    'query-history',
+    canonicalCbor({ version: 1, entries })
+  );
+  let history = { version: 1, entries, historyRoot };
+  entries = null;
+  assert.doesNotThrow(() => verifyKnowledgeQueryHistoryV5(history));
+  const bytes = serializeKnowledgeQueryHistoryV1(history);
+  history = null;
+  const roundtrip = deserializeKnowledgeQueryHistoryV1(bytes);
+  assert.equal(roundtrip.entries.length, N);
+  const appended = appendKnowledgeQueryHistoryV5(roundtrip, res, N + 1);
+  assert.equal(appended.entries.length, N + 1);
+});
+
+test('receipt bundle rejects oversize receipt.query and huge unknown-field primitive arrays before copying or folding', () => {
+  const image = makeV2Image();
+  const res = queryKnowledgeImageV5(image, {
+    version: 2,
+    source: 'knowledge-image-v5',
+    kind: null,
+    filters: [],
+    search: null,
+    limit: 10,
+    textQuery: {
+      mode: 'all',
+      rank: 'relevance',
+      matcher: 'unicode-nfkc-v2',
+      terms: [{ text: 'cafe', phrase: false }],
+    },
+  });
+  const policy = { version: 1, default: 'allow', rules: [] };
+  const hugePrimitives = new Array(6_000_000).fill(0);
+  const startedPrim = performance.now();
+  assert.throws(
+    () =>
+      verifyKnoloReceiptBundleV1(
+        {
+          version: 'knolo-receipt-bundle-v1',
+          type: 'openclaw-knolo-query-v2',
+          pack: {
+            byteSha256: createHash('sha256').update(image.bytes).digest('hex'),
+            stateRoot: image.stateRoot,
+          },
+          principal: 'agent',
+          policy,
+          redacted: { caller: true },
+          receipt: {
+            version: 'openclaw-knolo-query-v2',
+            receiptId: 'r-1',
+            createdAt: '2026-12-18T00:00:00Z',
+            imageId: 'img-1',
+            byteSha256: createHash('sha256').update(image.bytes).digest('hex'),
+            stateRoot: image.stateRoot,
+            query: 'cafe',
+            queryResult: res,
+            authorization: {
+              version: 1,
+              stateRoot: image.stateRoot,
+              policyRoot: 'sha256-' + '0'.repeat(64),
+              planRoot: res.planRoot,
+              principal: 'agent',
+              action: 'query',
+              decision: 'allow',
+              allowedHits: [],
+              deniedHits: [],
+              authorizationRoot: 'sha256-' + '0'.repeat(64),
+            },
+            returned: [],
+          },
+          extraHuge: hugePrimitives,
+        },
+        image.bytes
+      ),
+    /Receipt bundle must be a plain object/
+  );
+  assert.ok(performance.now() - startedPrim < 500);
+
+  // Oversize receipt.query (> 64 KiB) is rejected before Unicode folding.
+  const hugeQuery = 'cafe ' + '\uFDFA'.repeat(30_000);
+  const startedQuery = performance.now();
+  assert.throws(
+    () =>
+      verifyKnoloReceiptBundleV1(
+        {
+          version: 'knolo-receipt-bundle-v1',
+          type: 'openclaw-knolo-query-v2',
+          pack: {
+            byteSha256: createHash('sha256').update(image.bytes).digest('hex'),
+            stateRoot: image.stateRoot,
+          },
+          principal: 'agent',
+          policy,
+          redacted: { caller: true },
+          receipt: {
+            version: 'openclaw-knolo-query-v2',
+            receiptId: 'r-2',
+            createdAt: '2026-12-18T00:00:00Z',
+            imageId: 'img-1',
+            byteSha256: createHash('sha256').update(image.bytes).digest('hex'),
+            stateRoot: image.stateRoot,
+            query: hugeQuery,
+            queryResult: res,
+            authorization: {
+              version: 1,
+              stateRoot: image.stateRoot,
+              policyRoot: 'sha256-' + '0'.repeat(64),
+              planRoot: res.planRoot,
+              principal: 'agent',
+              action: 'query',
+              decision: 'allow',
+              allowedHits: [],
+              deniedHits: [],
+              authorizationRoot: 'sha256-' + '0'.repeat(64),
+            },
+            returned: [],
+          },
+        },
+        image.bytes
+      ),
+    /Receipt bundle/
+  );
+  assert.ok(performance.now() - startedQuery < 500);
+});
+
+test('foldUnicodeNfkcCasefoldV2 and collapseUnicode17WhiteSpace stay bounded under a 256 MiB heap on multi-MB BMP, supplementary, Hangul, ignorable, and whitespace runs', () => {
   const coreEntry = path.join(repoRoot, 'packages/core/dist/index.js');
   const script = `
-    import { foldUnicodeNfkcCasefoldV2 } from ${JSON.stringify(coreEntry)};
-    const count = 3_600_000; // 10.8 MB UTF-8 of U+FDFA
-    const input = '\uFDFA'.repeat(count);
-    const out = foldUnicodeNfkcCasefoldV2(input);
-    const unit = foldUnicodeNfkcCasefoldV2('\uFDFA');
-    if (out.length !== count * unit.length) {
-      throw new Error('length mismatch: ' + out.length);
+    import {
+      foldUnicodeNfkcCasefoldV2,
+      collapseUnicode17WhiteSpace,
+    } from ${JSON.stringify(coreEntry)};
+
+    const cases = [
+      ['U+FDFA x 3.6M', '\uFDFA', 3_600_000],
+      ['U+1D160 x 4M', '\u{1D160}', 4_000_000],
+      ['U+1F600 x 10M', '\u{1F600}', 10_000_000],
+      ['U+1161 x 4M', '\u1161', 4_000_000],
+      ['U+00AD x 4M', '\u00AD', 4_000_000],
+    ];
+    for (const [label, ch, count] of cases) {
+      const input = ch.repeat(count);
+      const out = foldUnicodeNfkcCasefoldV2(input);
+      const unit = foldUnicodeNfkcCasefoldV2(ch);
+      if (out.length !== count * unit.length) {
+        throw new Error(label + ' length mismatch: ' + out.length);
+      }
+      if (unit.length > 0 && (!out.startsWith(unit) || !out.endsWith(unit))) {
+        throw new Error(label + ' content mismatch');
+      }
     }
-    if (!out.startsWith(unit) || !out.endsWith(unit)) {
-      throw new Error('content mismatch');
-    }
-    process.stdout.write(String(out.length));
+
+    // 20 MB ASCII whitespace + 28 MB mixed Unicode White_Space under 256 MiB.
+    const ws1 = 'abcd '.repeat(4_000_000);
+    const out1 = collapseUnicode17WhiteSpace(ws1);
+    if (out1.length !== 20_000_000 - 1) throw new Error('ws1 len: ' + out1.length);
+    const ws2 = 'abcd\t\n\u00a0'.repeat(4_000_000);
+    const out2 = collapseUnicode17WhiteSpace(ws2);
+    if (out2.length !== 20_000_000 - 1) throw new Error('ws2 len: ' + out2.length);
+    process.stdout.write('OK');
   `;
   const stdout = execFileSync(
     process.execPath,
     ['--max-old-space-size=256', '--input-type=module', '-e', script],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
   );
-  assert.equal(Number(stdout.trim()), 3_600_000 * 18);
+  assert.equal(stdout.trim(), 'OK');
 });

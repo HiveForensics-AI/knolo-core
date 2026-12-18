@@ -52,7 +52,7 @@ frozen Unicode 17.0 fold that @knolo/core exports, never the host's
 `normalize('NFKC')` or `toLowerCase()`, and `verifyReceipt` checks the query
 text the same way. The public `KnoloTextMatcher` type is declared here, so the
 type declarations compile against an older @knolo/core with `skipLibCheck`
-off. Version skew: older @knolo/core releases without matcher support (such as 6.2.5 and 6.2.6) reject the `version: 2` plans that
+off. Version skew: older @knolo/core releases without matcher support reject the `version: 2` plans that
 `unicode-nfkc-v2` uses (see the [@knolo/core README](../core/README.md)).
 
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not

@@ -16,8 +16,9 @@ The base64 fixtures are checked-in byte fixtures, not generated test output:
   `sha256-fbd098cf220b414a1dea60fe237da2bfbe4728831db6bd6f43b3c8125987d059`.
 - `runtime-diagnostics-studio-v1.fixture.json` binds the shared image to the
   TypeScript and Rust KIP-0025 diagnostics root and KIP-0026 management root.
-- `query-v2-text-matcher.fixture.json` pins the `unicode-nfkc-v2` plan (`version: 2`),
-  query result, and query history roots against the `legacy-v1` baseline.
+- `query-v2-text-matcher.fixture.json` pins the `unicode-nfkc-v2` plan (`version: 2`)
+  and query result roots against `knowledge-image-v5.fixture.base64` (verified
+  by the TypeScript core, which is the only runtime that executes `textQuery`).
 
 TypeScript and Rust tests load these exact bytes and compare verification or
 migration output byte-for-byte, including the diagnostics and Studio snapshot
