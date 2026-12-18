@@ -39,6 +39,9 @@ export type ScopeCorpus = {
 };
 
 const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
+// Markdown files split chunks at each heading. `.txt` is plain text, so a
+// heading-looking line stays in the surrounding window.
+const MARKDOWN_EXTENSIONS = new Set(['.md', '.mdx', '.markdown']);
 const PRIVATE_BUNDLED_SCOPES = new Set(['memory', 'transcripts']);
 const encoder = new TextEncoder();
 
@@ -242,7 +245,12 @@ async function collectFiles(
     digest.update('\0');
     digest.update(text);
     digest.update('\0');
-    const markdown = file.abs.endsWith('.txt') === false;
+    // wantedFile accepts any extension casing, so the chunk mode must not
+    // depend on it. A case-preserving check makes NOTES.TXT split at headings
+    // while notes.txt does not, and the same text then indexes differently.
+    const markdown = MARKDOWN_EXTENSIONS.has(
+      path.extname(file.abs).toLowerCase()
+    );
     for (const slice of sliceText(text, markdown)) {
       chunks.push({
         scope,
