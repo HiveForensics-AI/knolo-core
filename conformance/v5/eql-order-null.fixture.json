@@ -1,0 +1,47 @@
+{
+  "image": "eql-order-null.fixture.base64",
+  "stateRoot": "sha256-6fb723fac61a56a9f480c32c2273d13317fd0f47ebcb1da2e965314e5eda7106",
+  "cases": [
+    {
+      "expression": "FROM row ORDER BY meta.n",
+      "planRoot": "sha256-957c9cf11e06a47e89aaa6c37339a36ca465de5eec85bbe58525c319e49f342e",
+      "resultRoot": "sha256-31840a075ead77329a10ac26073562222e92b9b334df22426a567aeb229f3b42",
+      "objectIds": [
+        "sha256-cb4e2ce0c935b71418dbc423c218ed2465ef50957aafc45535b6cd9f4cde2d83",
+        "sha256-30254faf5611b43f70ada2b91f26dc35905a56f2135db2ec375c65116aa213ab",
+        "sha256-b7f89b6ea0e5bc84e462116b0ebbd55407433711b5852af0c73ad78b1f19ee18",
+        "sha256-2069bb51b164d204c548adc4cc97497e001b0f354f20a418719f1eb715b7d086",
+        "sha256-f364272444fc5153a6a9610fa57d363a03b1871e3788135968e3092b14185491"
+      ]
+    },
+    {
+      "expression": "FROM row ORDER BY meta.n DESC",
+      "planRoot": "sha256-86cfdf9e9b2250fd568610766a85ac1733bee3fe804df3d538c46324c8fe79a1",
+      "resultRoot": "sha256-3b6c4d2571767b420a3c7d37a0ca8a5ed22c66af986dc2a0980b5ab67644700a",
+      "objectIds": [
+        "sha256-2069bb51b164d204c548adc4cc97497e001b0f354f20a418719f1eb715b7d086",
+        "sha256-f364272444fc5153a6a9610fa57d363a03b1871e3788135968e3092b14185491",
+        "sha256-b7f89b6ea0e5bc84e462116b0ebbd55407433711b5852af0c73ad78b1f19ee18",
+        "sha256-30254faf5611b43f70ada2b91f26dc35905a56f2135db2ec375c65116aa213ab",
+        "sha256-cb4e2ce0c935b71418dbc423c218ed2465ef50957aafc45535b6cd9f4cde2d83"
+      ]
+    },
+    {
+      "expression": "FROM row WHERE meta.n = 2",
+      "planRoot": "sha256-ac95047e23064be8151e1f1bed96799790efc2ec5522018974bd78c16dfedf3f",
+      "resultRoot": "sha256-af03fbd82af31bb9df5e7a8551f3cd47a669315a06e3c21f5a050415b0ce6148",
+      "objectIds": [
+        "sha256-b7f89b6ea0e5bc84e462116b0ebbd55407433711b5852af0c73ad78b1f19ee18"
+      ]
+    },
+    {
+      "expression": "FROM row WHERE meta.n = null",
+      "planRoot": "sha256-78c9f8671831078d2dd2dc20a21fec2bb6816c860825e7a7f079b6110d7e8f1b",
+      "resultRoot": "sha256-d58bd9e2819219caf5cec15366f43a8917b0beac13868b1da3f9dcbddbcf8e15",
+      "objectIds": [
+        "sha256-2069bb51b164d204c548adc4cc97497e001b0f354f20a418719f1eb715b7d086",
+        "sha256-f364272444fc5153a6a9610fa57d363a03b1871e3788135968e3092b14185491"
+      ]
+    }
+  ]
+}
