@@ -498,7 +498,10 @@ test('parseKiteRules memoizes aliased arrays (support/oppose) and repeated contr
         },
         { obligations: [mutatingObligation, mutatingObligation] }
       ),
-    rulesError('A rule id must name an obligation in the contract.', 'rules.oppose')
+    rulesError(
+      'A rule id must name an obligation in the contract.',
+      'rules.oppose'
+    )
   );
   assert.equal(obIdReads, 1);
 });
@@ -532,4 +535,36 @@ test('parseKiteCompleteness memoizes repeated context rules so one reference can
   );
   assert.equal(ruleIdReads, 1);
   assert.equal(ruleColReads, 1);
+});
+
+test('parseKiteCompleteness memoizes repeated declaration objects so one declaration cannot produce two IDs', () => {
+  let idReads = 0;
+  const repeatedDecl = {
+    get id() {
+      idReads += 1;
+      return idReads === 1 ? 'r1' : 'r2';
+    },
+    collection: 'approvals',
+    signed: true,
+  };
+  assert.throws(
+    () =>
+      parseKiteCompleteness(
+        {
+          format: 'knolo-kite-completeness-1',
+          declarations: [repeatedDecl, repeatedDecl],
+        },
+        {
+          completeness: [
+            { id: 'r1', collection: 'approvals' },
+            { id: 'r2', collection: 'approvals' },
+          ],
+        }
+      ),
+    rulesError(
+      'A declaration must name one completeness rule once.',
+      'completeness.declarations.1.id'
+    )
+  );
+  assert.equal(idReads, 1);
 });

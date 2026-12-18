@@ -389,7 +389,7 @@ export function parseKiteCompleteness(
       path,
       'KITE_RULES_INVALID'
     );
-    const id = row.id;
+    const id = readCachedProp(cache, row, 'id');
     if (typeof id !== 'string' || !byId.has(id) || seen.has(id)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -405,7 +405,7 @@ export function parseKiteCompleteness(
         path
       );
     }
-    const collection = row.collection;
+    const collection = readCachedProp(cache, row, 'collection');
     if (collection !== rule.collection) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -413,7 +413,7 @@ export function parseKiteCompleteness(
         path
       );
     }
-    const signed = row.signed;
+    const signed = readCachedProp(cache, row, 'signed');
     if (signed !== true) {
       throw new KiteError(
         'KITE_RULES_INVALID',
