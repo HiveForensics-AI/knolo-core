@@ -123,6 +123,9 @@ operational guides for Knolo.
   `objectId`, and `stateRoot`. A receipt is an integrity check. `SATISFIED`
   means evidence requirements were met. The upstream skills listing is
   separate.
+- [R with ellmer and mcptools](../examples/ellmer/README.md) — compute a
+  percentile using a pinned reporting manual and replay the query receipt
+  locally. The offline test calls the tool registered with an ellmer chat.
 - [Pydantic AI](integrations/pydantic-ai.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.5` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
