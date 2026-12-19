@@ -1,4 +1,5 @@
 import {
+  type BigIntStats,
   closeSync,
   fstatSync,
   fsyncSync,
@@ -103,13 +104,23 @@ export class DurableKnowledgeWriterLeaseV5 {
     return { ...this.record };
   }
 
+  private assertOwnership(expected = this.record): void {
+    try {
+      if (
+        sameLease(readLeaseRecord(this.leasePath), expected) &&
+        publishesRecord(this.leasePath, this.recordPath, this.recordFd)
+      )
+        return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+    throw new Error('V5 writer lease ownership was lost.');
+  }
+
   assertActive(): void {
     if (this.released) throw new Error('V5 writer lease has been released.');
-    const current = readLeaseRecord(this.leasePath);
-    if (!sameLease(current, this.record)) {
-      throw new Error('V5 writer lease ownership was lost.');
-    }
-    if (validateNow(this.clock()) >= current.expiresAt) {
+    this.assertOwnership();
+    if (validateNow(this.clock()) >= this.record.expiresAt) {
       throw new Error('V5 writer lease has expired.');
     }
   }
@@ -132,20 +143,8 @@ export class DurableKnowledgeWriterLeaseV5 {
     // successor.
     writeLeaseRecord(this.recordFd, next);
     try {
-      const current = readLeaseRecord(this.leasePath);
-      if (
-        !publishesRecord(this.leasePath, this.recordPath, this.recordFd) ||
-        !sameLease(current, next)
-      ) {
-        throw new Error('V5 writer lease ownership was lost.');
-      }
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message === 'V5 writer lease ownership was lost.'
-      ) {
-        throw error;
-      }
+      this.assertOwnership(next);
+    } catch {
       throw new Error('V5 writer lease ownership was lost.');
     }
     this.record = next;
@@ -155,13 +154,7 @@ export class DurableKnowledgeWriterLeaseV5 {
   release(): void {
     if (this.released) return;
     try {
-      const current = readLeaseRecord(this.leasePath);
-      if (
-        !sameLease(current, this.record) ||
-        !publishesRecord(this.leasePath, this.recordPath, this.recordFd)
-      ) {
-        throw new Error('V5 writer lease ownership was lost.');
-      }
+      this.assertOwnership();
       unlinkSync(this.leasePath);
       rmSync(this.recordPath, { force: true });
     } finally {
@@ -176,46 +169,52 @@ export function recoverStaleWriterLeaseV5(
   leasePath: string,
   now: (() => number) | number = Date.now
 ): boolean {
-  let record: DurableKnowledgeWriterLeaseRecordV1;
+  let fd: number;
   try {
-    record = readLeaseRecord(leasePath);
+    fd = openSync(leasePath, 'r');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;
   }
-  const clock = typeof now === 'function' ? now : () => now;
-  const currentNow = validateNow(clock());
-  if (currentNow < record.expiresAt) {
-    throw new Error(
-      `V5 writer lease is still active until ${record.expiresAt}.`
-    );
-  }
 
-  const recordPath = currentLeaseRecordPath(leasePath);
-  const linkedRecords = recordPath ? [] : hardLinkedRecordPaths(leasePath);
-
-  // Re-read before unlinking so an intervening renewal or replacement is not
-  // silently removed by the recovery caller. A lease acquired by this V5
-  // implementation publishes a private record through a symlink. Removing
-  // that symlink fences the old owner from the pathname before a successor
-  // can publish its own record.
-  const confirmed = readLeaseRecord(leasePath);
-  if (
-    !sameLease(confirmed, record) ||
-    currentLeaseRecordPath(leasePath) !== recordPath ||
-    !sameFiles(linkedRecords, hardLinkedRecordPaths(leasePath))
-  ) {
-    throw new Error('V5 writer lease changed during stale recovery.');
-  }
-
+  let privatePath: string | undefined;
+  // Pin the original file across the caller's clock callback. A successor
+  // can reuse both the token and the timestamps, but not an open file ID.
   try {
-    unlinkSync(leasePath);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
+    const original = fileIdentity(fd, leasePath);
+    const bytes = readFileSync(fd);
+    const record = parseLeaseRecord(leasePath, bytes.toString('utf8'));
+    const recordPath = currentLeaseRecordPath(leasePath);
+    const currentNow = validateNow(typeof now === 'function' ? now() : now);
+    if (currentNow < record.expiresAt) {
+      throw new Error(
+        `V5 writer lease is still active until ${record.expiresAt}.`
+      );
+    }
+
+    privatePath =
+      recordPath ??
+      hardLinkedRecordPath(leasePath, record.token, original, bytes);
+    if (
+      currentLeaseRecordPath(leasePath) !== recordPath ||
+      !matchesRecord(recordPath ?? leasePath, original, 1n, bytes) ||
+      (!recordPath &&
+        privatePath !==
+          hardLinkedRecordPath(leasePath, record.token, original, bytes))
+    ) {
+      throw new Error('V5 writer lease changed during stale recovery.');
+    }
+
+    try {
+      unlinkSync(leasePath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      throw error;
+    }
+  } finally {
+    closeSync(fd);
   }
-  if (recordPath) removeRecordFile(recordPath);
-  for (const linked of linkedRecords) removeRecordFile(linked);
+  if (privatePath) removeRecordFile(privatePath);
   return true;
 }
 
@@ -344,59 +343,86 @@ function publishesRecord(
   if (stat.isSymbolicLink()) {
     return currentLeaseRecordPath(leasePath) === recordPath;
   }
+  if (!stat.isFile()) return false;
   const own = fstatSync(recordFd, { bigint: true });
   // Both files sit in one directory, so one volume. On Windows a handle-based
   // fstat reports the volume serial in `dev` while a path-based lstat reports
   // 0, so `dev` is only compared when both sides carry one.
   const sameVolume = stat.dev === 0n || own.dev === 0n || stat.dev === own.dev;
-  return sameVolume && stat.ino === own.ino && stat.nlink >= 2n;
+  return (
+    sameVolume && stat.ino !== 0n && stat.ino === own.ino && stat.nlink >= 2n
+  );
 }
 
-/** Records in the lease directory that share an inode with a hard-linked lease. */
-function hardLinkedRecordPaths(leasePath: string): string[] {
-  let leaseStat;
-  try {
-    leaseStat = lstatSync(leasePath, { bigint: true });
-  } catch {
-    return [];
+function fileIdentity(fd: number, leasePath: string): BigIntStats {
+  const stat = fstatSync(fd, { bigint: true });
+  if (!stat.isFile()) {
+    throw new Error(`Malformed V5 writer lease: ${leasePath}.`);
   }
-  if (leaseStat.isSymbolicLink()) return [];
+  return stat;
+}
+
+function matchesRecord(
+  candidatePath: string,
+  original: BigIntStats,
+  minNlink: bigint,
+  bytes: Buffer
+): boolean {
+  let stat: BigIntStats;
+  try {
+    stat = lstatSync(candidatePath, { bigint: true });
+  } catch {
+    return false;
+  }
+  if (!stat.isFile() || stat.nlink < minNlink) return false;
+  // Path stats on Windows often report `dev` as 0 while a handle stat of the
+  // same file reports the volume serial. A zero device is not a different
+  // volume. A zero inode matches every file, so it is not evidence that two
+  // names are the same file.
+  const sameVolume =
+    stat.dev === 0n || original.dev === 0n || stat.dev === original.dev;
+  if (!sameVolume) return false;
+  if (stat.ino !== 0n && original.ino !== 0n && stat.ino !== original.ino) {
+    return false;
+  }
+  try {
+    return readFileSync(candidatePath).equals(bytes);
+  } catch {
+    return false;
+  }
+}
+
+/** Private record in the lease directory that shares a hard link with the lease. */
+function hardLinkedRecordPath(
+  leasePath: string,
+  token: string,
+  original: BigIntStats,
+  bytes: Buffer
+): string | undefined {
+  if (original.nlink < 2n) return undefined;
   const directory = resolve(dirname(leasePath));
   const prefix = `${basename(leasePath)}.`;
-  const byInode: string[] = [];
-  const byBytes: string[] = [];
-  let leaseBytes: Buffer | undefined;
+  const suffix = `.${token}.record`;
+  let linked: string | undefined;
   for (const name of readdirSync(directory)) {
-    if (!name.startsWith(prefix) || !name.endsWith('.record')) continue;
+    if (
+      !name.startsWith(prefix) ||
+      !name.endsWith(suffix) ||
+      !/^[0-9]+$/.test(name.slice(prefix.length, -suffix.length))
+    )
+      continue;
     const candidate = resolve(directory, name);
-    try {
-      const stat = lstatSync(candidate, { bigint: true });
-      // Path stats on Windows often report `dev` as 0 while another stat of
-      // the same file reports the volume serial. A zero device is not a
-      // different volume. A zero inode matches every file, so it is not
-      // evidence that two names are the same hard link.
-      const sameVolume =
-        stat.dev === 0n || leaseStat.dev === 0n || stat.dev === leaseStat.dev;
-      if (!sameVolume) continue;
-      if (stat.ino !== 0n && stat.ino === leaseStat.ino) {
-        byInode.push(candidate);
-        continue;
-      }
-      // The file index is missing or does not agree across the two names.
-      // The private record is the other link, so it has the same bytes and
-      // at least two names while the lease path is still present.
-      if (stat.nlink < 2n || leaseStat.nlink < 2n) continue;
-      leaseBytes ??= readFileSync(leasePath);
-      if (readFileSync(candidate).equals(leaseBytes)) byBytes.push(candidate);
-    } catch {
-      // The record vanished while scanning; it is no longer ours to remove.
+    if (
+      !lstatSync(candidate, { throwIfNoEntry: false })?.isFile() ||
+      !matchesRecord(candidate, original, 2n, bytes)
+    )
+      continue;
+    if (linked) {
+      throw new Error('V5 writer lease changed during stale recovery.');
     }
+    linked = candidate;
   }
-  return (byInode.length > 0 ? byInode : byBytes).sort();
-}
-
-function sameFiles(left: string[], right: string[]): boolean {
-  return left.length === right.length && left.every((v, i) => v === right[i]);
+  return linked;
 }
 
 function writeLeaseRecord(
@@ -433,7 +459,14 @@ function currentLeaseRecordPath(leasePath: string): string | undefined {
 function readLeaseRecord(
   leasePath: string
 ): DurableKnowledgeWriterLeaseRecordV1 {
-  const parsed: unknown = JSON.parse(readFileSync(leasePath, 'utf8'));
+  return parseLeaseRecord(leasePath, readFileSync(leasePath, 'utf8'));
+}
+
+function parseLeaseRecord(
+  leasePath: string,
+  contents: string
+): DurableKnowledgeWriterLeaseRecordV1 {
+  const parsed: unknown = JSON.parse(contents);
   if (!isRecord(parsed))
     throw new Error(`Malformed V5 writer lease: ${leasePath}.`);
   const version = parsed.version;
