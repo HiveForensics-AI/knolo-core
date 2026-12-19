@@ -1190,6 +1190,14 @@ async function cmdQuery(core, args) {
   });
 }
 
+function v5HitSource(metadata, objectId) {
+  return (
+    [metadata?.source, metadata?.docId, metadata?.path].find(
+      (value) => typeof value === 'string' && value.trim()
+    ) ?? objectId
+  );
+}
+
 async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   const image = core.mountKnowledgeImageV5(bytes);
   const result = core.queryKnowledgeImageV5(image, expression);
@@ -1206,12 +1214,7 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
       ? querySnippet(new TextDecoder().decode(object.bytes))
       : '';
     const metadata = object?.meta ?? {};
-    const source =
-      typeof metadata.source === 'string'
-        ? metadata.source
-        : typeof metadata.docId === 'string'
-          ? metadata.docId
-          : hit.objectId;
+    const source = v5HitSource(metadata, hit.objectId);
     return {
       objectId: hit.objectId,
       kind: hit.kind,
@@ -1414,12 +1417,7 @@ async function cmdExplain(core, args) {
             return {
               objectId: hit.objectId,
               kind: hit.kind,
-              source:
-                typeof object?.meta?.source === 'string'
-                  ? object.meta.source
-                  : typeof object?.meta?.docId === 'string'
-                    ? object.meta.docId
-                    : undefined,
+              source: v5HitSource(object?.meta, hit.objectId),
             };
           }),
         },
