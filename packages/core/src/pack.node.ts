@@ -1,13 +1,132 @@
 import { fileURLToPath } from 'node:url';
-import { mountPackFromBuffer, toArrayBuffer } from './pack.runtime.js';
+import { mountPackFromBuffer } from './pack.runtime.js';
 import type { MountOptions, Pack } from './pack.runtime.js';
 export { hasSemantic } from './pack.runtime.js';
 export type { MountOptions, PackMeta, Pack } from './pack.runtime.js';
+
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const BLOCKED_URL_PROTOCOLS = new Set([
+  'javascript:',
+  'data:',
+  'blob:',
+  'about:',
+  'vbscript:',
+  'file:',
+]);
+
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+function isDetachedArrayBuffer(buffer: unknown): boolean {
+  if (!buffer || typeof buffer !== 'object') return false;
+  try {
+    new DataView(buffer as ArrayBufferLike);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function isUint8ArrayLike(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
+  try {
+    return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function isArrayBufferLike(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof ArrayBuffer) return true;
+  if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    typeof SharedArrayBuffer === 'undefined'
+  ) {
+    return false;
+  }
+  if (value instanceof SharedArrayBuffer) return true;
+  if (!SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  try {
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function copyBinaryToArrayBuffer(src: unknown): ArrayBuffer {
+  if (isUint8ArrayLike(src)) {
+    const backing = TYPED_ARRAY_BUFFER_GETTER
+      ? TYPED_ARRAY_BUFFER_GETTER.call(src)
+      : src.buffer;
+    if (isDetachedArrayBuffer(backing)) {
+      throw new TypeError('mountPack src buffer is detached.');
+    }
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
+      ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(src))
+      : src.byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(src);
+    return copy.buffer;
+  }
+  if (isArrayBufferLike(src)) {
+    if (isDetachedArrayBuffer(src)) {
+      throw new TypeError('mountPack src buffer is detached.');
+    }
+    const view = new Uint8Array(src);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy.buffer;
+  }
+  if (isSharedArrayBufferLike(src)) {
+    const view = new Uint8Array(src);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy.buffer;
+  }
+  throw new TypeError(
+    'mountPack src must be a string, Uint8Array, or ArrayBuffer.'
+  );
 }
 
 export async function mountPack(opts: MountOptions): Promise<Pack> {
@@ -23,18 +142,40 @@ export async function mountPack(opts: MountOptions): Promise<Pack> {
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
-    if (!src.trim()) {
-      throw new Error('mountPack src path or URL must be a non-empty string.');
+    if (!src.trim() || src.includes('\0')) {
+      throw new Error(
+        'mountPack src path or URL must be a non-empty string without NUL bytes.'
+      );
     }
     const isFileURL = /^file:\//i.test(src);
     if (isFileURL || isLikelyLocalPath(src)) {
       const { readFile } = await import('node:fs/promises');
       const filePath = isFileURL ? fileURLToPath(src) : src;
+      if (filePath.includes('\0')) {
+        throw new Error(
+          'mountPack src path or URL must be a non-empty string without NUL bytes.'
+        );
+      }
       const data = await readFile(filePath);
       return data.buffer.slice(
         data.byteOffset,
         data.byteOffset + data.byteLength
       );
+    }
+    if (CONTROL_CHAR_RE.test(src)) {
+      throw new Error(`Invalid mountPack URL: ${src}`);
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(src);
+    } catch {
+      throw new Error(`Invalid mountPack URL: ${src}`);
+    }
+    if (BLOCKED_URL_PROTOCOLS.has(parsed.protocol)) {
+      throw new Error(`Unsupported mountPack URL protocol: ${parsed.protocol}`);
+    }
+    if (parsed.username || parsed.password) {
+      throw new Error('mountPack URL must not include embedded credentials.');
     }
     const res = await fetch(src);
     if (!res.ok) {
@@ -43,21 +184,9 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
         : String(res.status);
       throw new Error(`Failed to fetch pack: HTTP ${status}.`);
     }
-    return await res.arrayBuffer();
+    return copyBinaryToArrayBuffer(await res.arrayBuffer());
   }
-  if (
-    !(src instanceof Uint8Array) &&
-    !(src instanceof ArrayBuffer) &&
-    !(
-      typeof SharedArrayBuffer !== 'undefined' &&
-      src instanceof SharedArrayBuffer
-    )
-  ) {
-    throw new TypeError(
-      'mountPack src must be a string, Uint8Array, or ArrayBuffer.'
-    );
-  }
-  return toArrayBuffer(src);
+  return copyBinaryToArrayBuffer(src);
 }
 
 function isLikelyLocalPath(value: string): boolean {

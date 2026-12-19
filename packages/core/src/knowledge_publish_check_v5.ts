@@ -16,7 +16,21 @@ const HOME_PATH =
   /(?:^|[\s"'`=(])(?:~\/|\/home\/|\/Users\/|[A-Za-z]:[\\/]Users[\\/])/u;
 
 const PRIVATE_SCOPES = new Set(['memory', 'transcripts']);
-const TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000e-\u001f\u007f]/gu;
+const TEXT_CONTROLS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
+const PATH_CONTROLS = /[\u0000-\u001f\u007f]/u;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
 
 export type KnowledgePublishSecretRuleV5 = {
   id: string;
@@ -72,9 +86,13 @@ export const KNOWLEDGE_PUBLISH_SECRET_RULES_V5: ReadonlyArray<KnowledgePublishSe
  * Matched secret text is never copied into the return value.
  */
 export function matchKnowledgePublishSecretsV5(text: string): string[] {
+  if (typeof text !== 'string') {
+    throw new Error('Publish secret scan input must be a string.');
+  }
+  const normalized = normalizeControlSeparators(text);
   const matched: string[] = [];
   for (const rule of KNOWLEDGE_PUBLISH_SECRET_RULES_V5) {
-    if (rule.pattern.test(text)) {
+    if (rule.pattern.test(normalized)) {
       matched.push(rule.id);
     }
   }
@@ -133,7 +151,7 @@ export function checkKnowledgePublishV5(
   const allowPrivate = rawAllowPrivate === true;
   const allowFindings = rawAllowFindings === true;
 
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const bytes = snapshotInputBytes(input);
   const verified = verifyKnowledgeImageV5(bytes);
   const image = mountKnowledgeImageV5(bytes);
   const findings: KnowledgePublishFindingV5[] = [];
@@ -188,13 +206,16 @@ export function checkKnowledgePublishV5(
       findings.push(
         pathFinding(reportScope, undefined, 'chunk path is missing')
       );
-    }
-    if (chunkPath && relativePathProblem(chunkPath)) {
+    } else if (chunkPath !== undefined && relativePathProblem(chunkPath)) {
       findings.push(
         pathFinding(reportScope, located, 'chunk path is not relative')
       );
     }
-    if (source && source !== chunkPath && relativePathProblem(source)) {
+    if (
+      source !== undefined &&
+      source !== chunkPath &&
+      relativePathProblem(source)
+    ) {
       findings.push(
         pathFinding(
           reportScope,
@@ -203,9 +224,12 @@ export function checkKnowledgePublishV5(
         )
       );
     }
-    const headers = [...stringsIn(chunk.meta)];
+    const headers = [...stringsIn(chunk.meta, true)];
     if (header) headers.push(header);
-    if (headers.some((value) => EMAIL_ADDRESS.test(value))) {
+    const normalizedHeaders = headers.map((value) =>
+      normalizeControlSeparators(value)
+    );
+    if (normalizedHeaders.some((value) => EMAIL_ADDRESS.test(value))) {
       findings.push({
         code: 'email',
         ...(reportScope ? { scope: reportScope } : {}),
@@ -213,7 +237,7 @@ export function checkKnowledgePublishV5(
         detail: 'email address in a chunk header',
       });
     }
-    if (headers.some((value) => HOME_PATH.test(value))) {
+    if (normalizedHeaders.some((value) => HOME_PATH.test(value))) {
       findings.push({
         code: 'home-path',
         ...(reportScope ? { scope: reportScope } : {}),
@@ -300,9 +324,89 @@ function stringField(
   return typeof value === 'string' ? value : undefined;
 }
 
-function matchSecretsWithControlSeparators(text: string): string[] {
+function normalizeControlSeparators(text: string): string {
   // Preserve line-anchored rules on either side of control separators.
-  return matchKnowledgePublishSecretsV5(text.replace(TEXT_CONTROLS, '\n'));
+  return text.replace(TEXT_CONTROLS, '\n');
+}
+
+function matchSecretsWithControlSeparators(text: string): string[] {
+  return matchKnowledgePublishSecretsV5(text);
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH) {
+    return false;
+  }
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (!value || typeof value !== 'object' || !SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    return false;
+  }
+  try {
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) {
+    return true;
+  }
+  try {
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function snapshotInputBytes(input: unknown): Uint8Array {
+  if (
+    ArrayBuffer.isView(input) &&
+    TYPED_ARRAY_TO_STRING_TAG?.call(input) === 'Uint8Array'
+  ) {
+    const view = input as Uint8Array;
+    const buffer = view.buffer;
+    if (isArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) {
+        throw new Error('Publish check input buffer must not be detached.');
+      }
+    } else if (!isSharedArrayBuffer(buffer)) {
+      throw new Error(
+        'Publish check input must be a Uint8Array or ArrayBuffer.'
+      );
+    }
+    const byteOffset = view.byteOffset;
+    const byteLength = view.byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+    return copy;
+  }
+  if (isArrayBuffer(input)) {
+    if (isDetachedArrayBuffer(input)) {
+      throw new Error('Publish check input buffer must not be detached.');
+    }
+    const view = new Uint8Array(input);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy;
+  }
+  if (isSharedArrayBuffer(input)) {
+    const view = new Uint8Array(input);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy;
+  }
+  throw new Error('Publish check input must be a Uint8Array or ArrayBuffer.');
 }
 
 function safeReportValue(value: string | undefined): string | undefined {
@@ -313,11 +417,13 @@ function safeReportValue(value: string | undefined): string | undefined {
 
 function relativePathProblem(value: string): string | undefined {
   if (value.length === 0) return 'empty';
+  if (PATH_CONTROLS.test(value)) return 'control';
+  if (value !== value.trim()) return 'whitespace';
   if (
     value.startsWith('/') ||
     value.startsWith('~') ||
     value.startsWith('\\') ||
-    /^[A-Za-z]:[\\/]/u.test(value)
+    /^[A-Za-z]:/u.test(value)
   ) {
     return 'absolute';
   }
@@ -328,10 +434,11 @@ function relativePathProblem(value: string): string | undefined {
 }
 
 function citationHeader(text: string): string | undefined {
-  const match = /\r?\n\r?\n/u.exec(text);
-  if (!match || match.index <= 0) return undefined;
-  const header = text.slice(0, match.index);
-  const lines = header.split(/\r?\n/u);
+  const normalized = text.replace(/\r\n/gu, '\n').replace(/\r/gu, '\n');
+  const splitAt = normalized.indexOf('\n\n');
+  if (splitAt <= 0) return undefined;
+  const header = normalized.slice(0, splitAt);
+  const lines = header.split('\n');
   if (
     lines.length === 0 ||
     lines.some((line) => !/^(?:source|locator|when|agent): \S/u.test(line))
@@ -398,7 +505,7 @@ function* stringsIn(root: unknown, includeKeys = false): Generator<string> {
     } else if (
       value &&
       typeof value === 'object' &&
-      !(value instanceof Uint8Array)
+      !ArrayBuffer.isView(value)
     ) {
       const entries = Object.entries(value);
       for (let i = entries.length - 1; i >= 0; i--) {
