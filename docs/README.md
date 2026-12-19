@@ -201,6 +201,10 @@ operational guides for Knolo.
   `@knolo/tools`. Knolo does not call a model. A search returns a query
   receipt. `SATISFIED` means evidence requirements were met.
   `@knolo/mastra@0.1.2` is published. `@knolo/mastra@0.1.0` does not include the KITE host tools.
+- [Rust MCP SDK (rmcp)](integrations/rmcp-rust.md) — official Rust MCP SDK
+  (`rmcp`) stdio example over `@knolo/mcp@0.2.5`. Knolo does not call a model.
+  A search returns an `openclaw-knolo-query-v1` receipt. `SATISFIED` means
+  evidence requirements were met.
 - [n8n](integrations/n8n.md) — `n8n-nodes-knolo` search, get, verify,
   status, KAR, and Cortex for a pinned Knowledge Image. Knolo does not call a model. A search
   returns a query receipt. A receipt is an integrity check. `SATISFIED`
