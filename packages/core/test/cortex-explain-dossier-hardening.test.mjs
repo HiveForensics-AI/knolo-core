@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import vm from 'node:vm';
 import { digest } from '../dist/experimental/kar/canonicalize.js';
 import {
   MAX_DOSSIER_SNAPSHOT_NODES,
@@ -812,15 +813,20 @@ test('C2: shared DAG objects across trace and dossier are read once while preser
   assert.equal(explained.finalAnswer.citations.length, 2);
   assert.equal(repeatedReads, 1);
 
-  // Reusing a cached subtree at a depth where depth + height > 64 must still fail.
+  // Reusing a cached subtree at a depth where depth + height > 64 must still fail
+  // on the cached-height branch (61 wrappers -> tall at depth 63, 63 + 1 = 64 passes;
+  // 62 wrappers -> tall at depth 64, 64 <= 64 enters cache hit, 64 + 1 = 65 > 64 rejects).
   const tall = { a: { b: 1 } }; // height 1
-  let deep = { ref: tall };
-  for (let i = 0; i < 63; i += 1) {
-    deep = { next: deep };
+  let deep61 = { ref: tall };
+  for (let i = 0; i < 61; i += 1) {
+    deep61 = { next: deep61 };
   }
-  // Root has tall at depth 1 (ok) and again at depth 64 (64 + 1 = 65 > 64 -> reject).
+  const okSnap = snapshotCortexJson({ first: tall, deep: deep61 }, 'root');
+  assert.ok(okSnap && typeof okSnap === 'object');
+
+  const deep62 = { next: deep61 };
   assert.throws(
-    () => snapshotCortexJson({ first: tall, deep }, 'root'),
+    () => snapshotCortexJson({ first: tall, deep: deep62 }, 'root'),
     (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
   );
 });
@@ -1083,4 +1089,86 @@ test('C7: -0 array length and non-canonical numbers on extra fields are rejected
       (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
     );
   }
+});
+
+test('C8: explainCortexAnswer, createCortexDossier, and verifyCortexDossier work without globalThis.structuredClone and stay detached', async () => {
+  const trace = await citedTrace();
+  const baselineExplanation = explainCortexAnswer(trace);
+  const baselineDossier = createCortexDossier(trace);
+
+  const savedDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'structuredClone'
+  );
+  Object.defineProperty(globalThis, 'structuredClone', {
+    value: undefined,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    const noGlobalExplanation = explainCortexAnswer(trace);
+    const noGlobalDossier = createCortexDossier(trace);
+    const verified = verifyCortexDossier(noGlobalDossier, trace);
+
+    assert.equal(verified.ok, true);
+    assert.deepStrictEqual(noGlobalExplanation, baselineExplanation);
+    assert.deepStrictEqual(noGlobalDossier, baselineDossier);
+    assert.equal(noGlobalDossier.dossierRoot, baselineDossier.dossierRoot);
+    assert.equal(noGlobalDossier.traceRoot, baselineDossier.traceRoot);
+    assert.equal(noGlobalDossier.answerRoot, baselineDossier.answerRoot);
+    assert.equal(noGlobalDossier.evidenceRoot, baselineDossier.evidenceRoot);
+
+    // Mutating the returned projections must not mutate the source trace.
+    const originalQuestion = trace.question;
+    const originalText = trace.answer.text;
+    noGlobalExplanation.finalAnswer.text = 'mutated';
+    noGlobalDossier.answer.text = 'mutated';
+    assert.equal(trace.question, originalQuestion);
+    assert.equal(trace.answer.text, originalText);
+  } finally {
+    if (savedDescriptor) {
+      Object.defineProperty(globalThis, 'structuredClone', savedDescriptor);
+    } else {
+      delete globalThis.structuredClone;
+    }
+  }
+});
+
+test('C9: mixed-realm trace wrapper is accepted while foreign class instances and inherited wrappers remain rejected', async () => {
+  const trace = await citedTrace();
+  const baselineExplanation = explainCortexAnswer(trace);
+  const baselineDossier = createCortexDossier(trace);
+
+  // Outer object created in another JS realm wrapping local trace properties.
+  const foreignWrapper = vm.runInNewContext('Object.assign({}, localTrace)', {
+    localTrace: trace,
+  });
+  assert.notEqual(Object.getPrototypeOf(foreignWrapper), Object.prototype);
+
+  const foreignExplanation = explainCortexAnswer(foreignWrapper);
+  const foreignDossier = createCortexDossier(foreignWrapper);
+  const verified = verifyCortexDossier(foreignDossier, foreignWrapper);
+
+  assert.equal(verified.ok, true);
+  assert.deepStrictEqual(foreignExplanation, baselineExplanation);
+  assert.deepStrictEqual(foreignDossier, baselineDossier);
+
+  // Foreign class instances and Object.create wrappers must still be rejected.
+  const foreignClassTrace = vm.runInNewContext(
+    'class T {}; Object.assign(new T(), localTrace)',
+    { localTrace: trace }
+  );
+  assert.throws(
+    () => explainCortexAnswer(foreignClassTrace),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+
+  const foreignInheritedTrace = vm.runInNewContext(
+    'Object.create(localTrace)',
+    { localTrace: trace }
+  );
+  assert.throws(
+    () => explainCortexAnswer(foreignInheritedTrace),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
 });

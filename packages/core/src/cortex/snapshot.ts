@@ -243,7 +243,8 @@ function snapshotArray(
     throw invalid('Array length is invalid.', path);
   }
   // Check node budget BEFORE enumerating own keys or reading element
-  // descriptors, so an oversized dense array performs zero descriptor reads.
+  // descriptors, so an oversized dense array performs zero array element
+  // descriptor reads (only reading length).
   const remaining = state.maxNodes - state.visited;
   if (length > remaining) {
     throw invalid('Input exceeds maximum snapshot node budget.', path);
@@ -326,7 +327,11 @@ function snapshotRecord(
   } catch {
     throw invalid('Object could not be inspected.', path);
   }
-  if (proto !== Object.prototype && proto !== null) {
+  if (
+    proto !== Object.prototype &&
+    proto !== null &&
+    !(typeof proto === 'object' && isCrossRealmObjectPrototype(proto))
+  ) {
     throw invalid('Only plain objects are accepted.', path);
   }
   // Check node budget BEFORE reading property descriptors or allocating a
@@ -373,4 +378,72 @@ function snapshotRecord(
     });
   }
   return { value: out, height: maxChildHeight };
+}
+
+function isCrossRealmObjectPrototype(proto: object): boolean {
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+  if (
+    !ctorDesc ||
+    !Object.prototype.hasOwnProperty.call(ctorDesc, 'value') ||
+    typeof ctorDesc.value !== 'function'
+  ) {
+    return false;
+  }
+  const ctor = ctorDesc.value;
+  const ctorProtoDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
+  if (
+    !ctorProtoDesc ||
+    !Object.prototype.hasOwnProperty.call(ctorProtoDesc, 'value') ||
+    ctorProtoDesc.value !== proto
+  ) {
+    return false;
+  }
+  const fnProto = Object.getPrototypeOf(ctor);
+  if (!fnProto || Object.getPrototypeOf(fnProto) !== proto) {
+    return false;
+  }
+  const toStringDesc = Object.getOwnPropertyDescriptor(proto, 'toString');
+  const hasOwnDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+  return (
+    Boolean(
+      toStringDesc &&
+      Object.prototype.hasOwnProperty.call(toStringDesc, 'value') &&
+      typeof toStringDesc.value === 'function'
+    ) &&
+    Boolean(
+      hasOwnDesc &&
+      Object.prototype.hasOwnProperty.call(hasOwnDesc, 'value') &&
+      typeof hasOwnDesc.value === 'function'
+    )
+  );
+}
+
+/**
+ * Portable deep copy for already-snapshotted, acyclic, bounded-depth JSON data.
+ * Avoids requiring the host global structuredClone in browser/RN/minimal runtimes
+ * while returning fresh plain objects/arrays detached from the input.
+ */
+export function cloneSnapshotJson<T>(value: T): T {
+  if (value === null || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i += 1) {
+      out[i] = cloneSnapshotJson(value[i]);
+    }
+    return out as unknown as T;
+  }
+  const out: Record<string, unknown> = {};
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    const descriptor = Object.create(null) as PropertyDescriptor;
+    descriptor.value = cloneSnapshotJson(record[key]);
+    descriptor.enumerable = true;
+    descriptor.writable = true;
+    descriptor.configurable = true;
+    Object.defineProperty(out, key, descriptor);
+  }
+  return out as T;
 }

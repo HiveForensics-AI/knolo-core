@@ -1,5 +1,6 @@
 import { CortexError } from './errors.js';
 import {
+  cloneSnapshotJson,
   createCortexSnapshotCache,
   MAX_TRACE_SNAPSHOT_NODES,
   normalizeCortexError,
@@ -55,15 +56,15 @@ export function explainCortexAnswer(trace: CortexTraceV1): CortexExplanation {
         : [];
     return {
       question: valid.question,
-      rounds: structuredClone(valid.rounds),
-      selectedEvidence: structuredClone(valid.selectedEvidence),
-      rejectedEvidence: structuredClone(
+      rounds: cloneSnapshotJson(valid.rounds),
+      selectedEvidence: cloneSnapshotJson(valid.selectedEvidence),
+      rejectedEvidence: cloneSnapshotJson(
         valid.rounds.flatMap((round) => round.rejected)
       ),
-      gaps: structuredClone(valid.answer.gaps),
-      karEvaluations: structuredClone(karEvaluations),
+      gaps: cloneSnapshotJson(valid.answer.gaps),
+      karEvaluations: cloneSnapshotJson(karEvaluations),
       citationMap,
-      finalAnswer: structuredClone(valid.answer),
+      finalAnswer: cloneSnapshotJson(valid.answer),
     };
   } catch (error) {
     const normalized = normalizeCortexError(

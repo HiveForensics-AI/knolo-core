@@ -1,5 +1,6 @@
 import { digest } from '../experimental/kar/canonicalize.js';
 import {
+  cloneSnapshotJson,
   createCortexSnapshotCache,
   MAX_DOSSIER_SNAPSHOT_NODES,
   MAX_TRACE_SNAPSHOT_NODES,
@@ -59,7 +60,7 @@ export function createCortexDossier(trace: CortexTraceV1): CortexDossier {
     createCortexSnapshotCache(),
     MAX_DOSSIER_SNAPSHOT_NODES
   );
-  return structuredClone(dossier);
+  return cloneSnapshotJson(dossier);
 }
 
 type VerificationFailure = { ok: false; code: string; message: string };
