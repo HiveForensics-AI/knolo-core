@@ -1889,6 +1889,8 @@ fn parse_v5_image(bytes: &[u8]) -> Result<KnowledgeImage, KnoloError> {
         if segment.kind <= 3 && segment.flags != 0 && !(matches!(segment.kind, 1 | 2) && segment.flags == 1) {
             return Err(KnoloError::InvalidPack("unsupported required V5 segment flags".into()));
         }
+        // Optional segments carry flags 0 so their physical digest is always verified (KIP-0001, KIP-0027).
+        if segment.kind >= 128 && segment.flags != 0 { return Err(KnoloError::InvalidPack("unsupported optional V5 segment flags".into())); }
         if segment.kind <= 3 && segment.schema != 1 { return Err(KnoloError::InvalidPack("unsupported required V5 segment schema".into())); }
         if (1..=3).contains(&segment.kind) {
             if required_seen[segment.kind as usize - 1] { return Err(KnoloError::InvalidPack("duplicate required V5 segment".into())); }
