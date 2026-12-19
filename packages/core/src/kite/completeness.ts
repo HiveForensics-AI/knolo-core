@@ -107,13 +107,19 @@ function assertDenseArray<T>(
   } catch {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  if (
-    typeof length !== 'number' ||
-    !Number.isInteger(length) ||
-    length < 0 ||
-    length > MAX_ARRAY_LENGTH
-  ) {
-    throw new KiteError('KITE_RULES_INVALID', message, path);
+  if (typeof length !== 'number' || !Number.isInteger(length) || length < 0) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} has an invalid array length.`,
+      path
+    );
+  }
+  if (length > MAX_ARRAY_LENGTH) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} exceeds maximum allowed array length (${MAX_ARRAY_LENGTH}).`,
+      path
+    );
   }
   const snapshot: T[] = [];
   for (let i = 0; i < length; i += 1) {
