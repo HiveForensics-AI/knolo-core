@@ -280,3 +280,25 @@ test('V5 run authority requires strict boolean verification, non-empty keys, own
     /Malformed or expired/i
   );
 });
+
+test('run authority payload omits absent keyId and keyringRoot', () => {
+  const envelope = {
+    version: 1,
+    issuer: 'root',
+    subject: 'agent',
+    runId: 'run-1',
+    runRoot: 'sha256-' + 'b'.repeat(64),
+    imageStateRoot: 'sha256-' + 'c'.repeat(64),
+    issuedAt: 10,
+    expiresAt: 30,
+    algorithm: 'Ed25519',
+    signature: new Uint8Array(),
+  };
+  const decoder = new TextDecoder();
+  const bare = decoder.decode(runAuthorityPayloadV1(envelope));
+  assert.equal(bare.includes('keyId'), false);
+  assert.equal(bare.includes('keyringRoot'), false);
+  const withKey = decoder.decode(runAuthorityPayloadV1({ ...envelope, keyId: 'root-1', keyringRoot: 'sha256-' + 'a'.repeat(64) }));
+  assert.equal(withKey.includes('keyId'), true);
+  assert.equal(withKey.includes('keyringRoot'), true);
+});
