@@ -1,10 +1,12 @@
+import { types } from 'node:util';
 import { resolveAnchor } from '../dist/anchor.js';
 import { closeFrontiers } from '../dist/closure.js';
 import { prepareGraph } from '../dist/graph.js';
 import { validatePlan } from '../dist/plan.js';
 
 const FRONTIERS = ['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'];
-const MAX_EXPLAIN_ARRAY_LEN = 100_000;
+const MAX_EXPLAIN_ELEMENTS = 100_000;
+const MAX_EXPLAIN_DEPTH = 128;
 const ROOT_NAMES = [
   'knowledgeRoot',
   'semanticRoot',
@@ -41,7 +43,8 @@ function safeOwn(record, key) {
   }
 }
 
-function safeArray(value) {
+function safeArray(value, budget) {
+  if (!budget || budget.remaining <= 0) return [];
   if (!value || typeof value !== 'object') return [];
   let isArr = false;
   try {
@@ -60,10 +63,11 @@ function safeArray(value) {
     typeof len !== 'number' ||
     !Number.isSafeInteger(len) ||
     len < 0 ||
-    len > MAX_EXPLAIN_ARRAY_LEN
+    len > budget.remaining
   ) {
     return [];
   }
+  budget.remaining -= len;
   const out = [];
   for (let i = 0; i < len; i += 1) {
     try {
@@ -76,25 +80,152 @@ function safeArray(value) {
   return out;
 }
 
-function safeStringArray(value) {
-  return safeArray(value).filter((item) => typeof item === 'string');
+function safeStringArray(value, budget) {
+  return safeArray(value, budget).filter((item) => typeof item === 'string');
 }
 
-function sanitizeFrontiers(rawFrontiers) {
+function snapshotBoundedInner(value, seen, depth, state) {
+  if (state.remaining <= 0) return { ok: false };
+  state.remaining -= 1;
+
+  if (value === null) return { ok: true, value: null };
+  const kind = typeof value;
+  if (kind === 'boolean' || kind === 'string') return { ok: true, value };
+  if (kind === 'number') {
+    if (!Number.isFinite(value)) return { ok: false };
+    return { ok: true, value: Object.is(value, -0) ? 0 : value };
+  }
+  if (
+    value === undefined ||
+    kind === 'function' ||
+    kind === 'symbol' ||
+    kind === 'bigint'
+  ) {
+    return { ok: false };
+  }
+
+  if (depth > MAX_EXPLAIN_DEPTH) return { ok: false };
+  if (seen.has(value)) return { ok: false };
+  if (types.isProxy(value) || types.isStringObject(value)) return { ok: false };
+
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    return { ok: false };
+  }
+
+  let isView = false;
+  try {
+    isView = ArrayBuffer.isView(value);
+  } catch {
+    return { ok: false };
+  }
+  if (isView) return { ok: false };
+
+  seen.add(value);
+  try {
+    if (isArr) {
+      let len = 0;
+      try {
+        len = value.length;
+      } catch {
+        return { ok: false };
+      }
+      if (
+        typeof len !== 'number' ||
+        !Number.isSafeInteger(len) ||
+        len < 0 ||
+        len > state.remaining
+      ) {
+        return { ok: false };
+      }
+      const out = [];
+      for (let i = 0; i < len; i += 1) {
+        let hasIndex = false;
+        try {
+          hasIndex = Object.prototype.hasOwnProperty.call(value, i);
+        } catch {
+          return { ok: false };
+        }
+        if (!hasIndex) return { ok: false };
+        let item;
+        try {
+          item = value[i];
+        } catch {
+          return { ok: false };
+        }
+        const snapped = snapshotBoundedInner(item, seen, depth + 1, state);
+        if (!snapped.ok) return { ok: false };
+        out.push(snapped.value);
+      }
+      return { ok: true, value: out };
+    }
+
+    let keys;
+    try {
+      keys = Object.keys(value);
+    } catch {
+      return { ok: false };
+    }
+    if (keys.length > state.remaining) return { ok: false };
+
+    const out = {};
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      let prop;
+      try {
+        prop = value[key];
+      } catch {
+        return { ok: false };
+      }
+      if (prop === undefined) {
+        if (state.remaining <= 0) return { ok: false };
+        state.remaining -= 1;
+        Object.defineProperty(out, key, {
+          value: undefined,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        continue;
+      }
+      const snapped = snapshotBoundedInner(prop, seen, depth + 1, state);
+      if (!snapped.ok) return { ok: false };
+      Object.defineProperty(out, key, {
+        value: snapped.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return { ok: true, value: out };
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function snapshotBoundedJson(value) {
+  return snapshotBoundedInner(value, new Set(), 0, {
+    remaining: MAX_EXPLAIN_ELEMENTS,
+  });
+}
+
+function sanitizeFrontiers(rawFrontiers, budget) {
   if (!isObjectRecord(rawFrontiers)) return undefined;
   const out = {};
   for (const frontier of FRONTIERS) {
-    out[frontier] = safeStringArray(safeOwn(rawFrontiers, frontier));
+    out[frontier] = safeStringArray(safeOwn(rawFrontiers, frontier), budget);
   }
   return out;
 }
 
-function sanitizeGrounding(planAnchor) {
+function sanitizeGrounding(planAnchor, budget) {
   if (!isObjectRecord(planAnchor)) return null;
   const mode = safeOwn(planAnchor, 'mode');
   if (mode === 'supplied') {
     const witness = [];
-    for (const row of safeArray(safeOwn(planAnchor, 'witness'))) {
+    for (const row of safeArray(safeOwn(planAnchor, 'witness'), budget)) {
       if (!isObjectRecord(row)) continue;
       const nodeId = safeOwn(row, 'nodeId');
       if (typeof nodeId !== 'string') continue;
@@ -126,11 +257,15 @@ function sanitizeGrounding(planAnchor) {
 
 function admissionsFor(graph, plan, query) {
   if (typeof query !== 'string') return [];
+  const planSnap = snapshotBoundedJson(plan);
+  if (!planSnap.ok) return [];
+  const graphSnap = snapshotBoundedJson(graph);
+  if (!graphSnap.ok) return [];
   let validated;
   let prepared;
   try {
-    validated = validatePlan(plan);
-    prepared = prepareGraph(graph);
+    validated = validatePlan(planSnap.value);
+    prepared = prepareGraph(graphSnap.value);
   } catch {
     return [];
   }
@@ -214,6 +349,8 @@ export function explainKarResult(envelope, context) {
     throw new TypeError('explainKarResult requires a valid KarResult object');
   }
 
+  const budget = { remaining: MAX_EXPLAIN_ELEMENTS };
+
   const plan = safeOwn(context, 'plan');
   const graph = safeOwn(context, 'graph');
   const query = safeOwn(context, 'query');
@@ -221,23 +358,23 @@ export function explainKarResult(envelope, context) {
 
   const rawStatus = safeOwn(kar, 'status');
   const status = typeof rawStatus === 'string' ? rawStatus : 'UNKNOWN';
-  const evidenceIds = safeStringArray(safeOwn(kar, 'evidenceIds'));
+  const evidenceIds = safeStringArray(safeOwn(kar, 'evidenceIds'), budget);
   const selected = new Set(evidenceIds);
 
   const choiceById = new Map();
-  for (const choice of safeArray(safeOwn(kar, 'choices'))) {
+  for (const choice of safeArray(safeOwn(kar, 'choices'), budget)) {
     if (!isObjectRecord(choice)) continue;
     const choiceEvidenceId = safeOwn(choice, 'evidenceId');
     if (typeof choiceEvidenceId === 'string') {
       choiceById.set(
         choiceEvidenceId,
-        safeStringArray(safeOwn(choice, 'frontiers'))
+        safeStringArray(safeOwn(choice, 'frontiers'), budget)
       );
     }
   }
 
   const normalizedWitnesses = [];
-  for (const rawWitness of safeArray(safeOwn(kar, 'witnesses'))) {
+  for (const rawWitness of safeArray(safeOwn(kar, 'witnesses'), budget)) {
     if (!isObjectRecord(rawWitness)) continue;
     const frontier = safeOwn(rawWitness, 'frontier');
     const evidenceId = safeOwn(rawWitness, 'evidenceId');
@@ -246,7 +383,7 @@ export function explainKarResult(envelope, context) {
     const rawAnchorId = safeOwn(rawWitness, 'anchorId');
     const anchorId = typeof rawAnchorId === 'string' ? rawAnchorId : undefined;
     const relations = [];
-    for (const step of safeArray(safeOwn(rawWitness, 'path'))) {
+    for (const step of safeArray(safeOwn(rawWitness, 'path'), budget)) {
       const rel = safeOwn(step, 'relation');
       if (typeof rel === 'string' && rel.length > 0) relations.push(rel);
     }
@@ -303,8 +440,8 @@ export function explainKarResult(envelope, context) {
     );
   });
 
-  const frontiers = sanitizeFrontiers(safeOwn(kar, 'frontiers'));
-  const grounding = sanitizeGrounding(safeOwn(plan, 'anchor'));
+  const frontiers = sanitizeFrontiers(safeOwn(kar, 'frontiers'), budget);
+  const grounding = sanitizeGrounding(safeOwn(plan, 'anchor'), budget);
   const abstention =
     status === 'SATISFIED'
       ? null

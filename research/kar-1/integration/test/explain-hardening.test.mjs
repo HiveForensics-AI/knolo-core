@@ -208,3 +208,135 @@ test('explainKarResult blocks prototype leakage on coverage, frontiers, roots, a
   assert.ok(!explained.lines.some((line) => line.includes('sha256-leaked')));
   assert.doesNotThrow(() => JSON.stringify(explained));
 });
+
+test('explainKarResult sanitizes supplied grounding with hostile witnesses, enforces shared element budget on shared sub-arrays, and bounds context.plan/graph Proxies', () => {
+  const { proxy: revokedWitness, revoke: revokeWitness } = Proxy.revocable(
+    { nodeId: 'bad' },
+    {}
+  );
+  revokeWitness();
+
+  const throwingQueryTermWitness = { nodeId: 'n2' };
+  Object.defineProperty(throwingQueryTermWitness, 'queryTerm', {
+    enumerable: true,
+    get() {
+      throw new Error('queryTerm-boom');
+    },
+  });
+
+  const throwingNodeIdWitness = {};
+  Object.defineProperty(throwingNodeIdWitness, 'nodeId', {
+    enumerable: true,
+    get() {
+      throw new Error('nodeId-boom');
+    },
+  });
+
+  const maxSafeProxy = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return Number.MAX_SAFE_INTEGER;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  // 1. Supplied grounding with hostile witness entries + giant Proxy arrays nested in context.plan/graph
+  const suppliedExplained = explainKarResult(
+    {
+      status: 'SATISFIED',
+      evidenceIds: [],
+      choices: [],
+      witnesses: [],
+      frontiers: { F_S: [], F_O: [], F_Q: [], F_T: [], F_A: [] },
+      decision: { status: 'SATISFIED', coverage: {} },
+      roots: {},
+    },
+    {
+      plan: {
+        ...validPlan(),
+        requirements: {
+          F_S: maxSafeProxy,
+          F_O: [],
+          F_Q: [],
+          F_T: [],
+          F_A: [],
+        },
+        anchor: {
+          mode: 'supplied',
+          witness: [
+            revokedWitness,
+            throwingNodeIdWitness,
+            throwingQueryTermWitness,
+            { nodeId: 'n1', queryTerm: 'q1' },
+          ],
+        },
+      },
+      graph: {
+        version: 1,
+        knowledgeRoot: `sha256-${'0'.repeat(64)}`,
+        provenance: { producer: 'test' },
+        nodes: maxSafeProxy,
+        relations: [],
+        bindings: [],
+      },
+      query: 'n1',
+    }
+  );
+
+  assert.deepEqual(suppliedExplained.grounding, {
+    mode: 'supplied',
+    witness: [{ nodeId: 'n2' }, { nodeId: 'n1', queryTerm: 'q1' }],
+  });
+  assert.ok(suppliedExplained.lines.includes('grounding supplied n1:q1,n2'));
+  assert.doesNotThrow(() => JSON.stringify(suppliedExplained));
+
+  // 2. Shared element budget blocks O(N^2) DoS via witnesses x shared path
+  const sharedPath = Array.from({ length: 1000 }, () => ({
+    relation: 'supports',
+  }));
+  const sharedWitnesses = Array.from({ length: 1000 }, (_, i) => ({
+    frontier: 'F_S',
+    evidenceId: `e${i}`,
+    anchorId: 'a1',
+    path: sharedPath,
+  }));
+  const pathBudgetResult = explainKarResult(
+    {
+      status: 'SATISFIED',
+      evidenceIds: [],
+      choices: [],
+      witnesses: sharedWitnesses,
+      frontiers: { F_S: [], F_O: [], F_Q: [], F_T: [], F_A: [] },
+      decision: { status: 'SATISFIED', coverage: {} },
+      roots: {},
+    },
+    {}
+  );
+  const totalRelations = pathBudgetResult.evidence.reduce(
+    (sum, row) => sum + row.relations.length,
+    0
+  );
+  assert.equal(pathBudgetResult.evidence.length, 1000);
+  assert.ok(totalRelations <= 100_000);
+  assert.ok(totalRelations > 0);
+
+  // 3. Shared element budget blocks O(N^2) DoS via choices x shared frontiers
+  const sharedFrontiers = Array.from({ length: 1000 }, () => 'F_S');
+  const sharedChoices = Array.from({ length: 1000 }, (_, i) => ({
+    evidenceId: `c${i}`,
+    frontiers: sharedFrontiers,
+  }));
+  const choiceBudgetResult = explainKarResult(
+    {
+      status: 'SATISFIED',
+      evidenceIds: [],
+      choices: sharedChoices,
+      witnesses: [],
+      frontiers: { F_S: [], F_O: [], F_Q: [], F_T: [], F_A: [] },
+      decision: { status: 'SATISFIED', coverage: {} },
+      roots: {},
+    },
+    {}
+  );
+  assert.equal(choiceBudgetResult.status, 'SATISFIED');
+  assert.doesNotThrow(() => JSON.stringify(choiceBudgetResult));
+});
