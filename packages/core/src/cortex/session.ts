@@ -76,15 +76,63 @@ export async function createCortexSession(input: {
     }
     image.knowledgeRoot = kar.roots.knowledgeRoot;
   }
+  const hasPlan = Object.prototype.hasOwnProperty.call(input, 'plan') && input.plan !== undefined;
+  const plan = hasPlan ? snapshotPlan(input.plan) : undefined;
   return {
     image,
     policy,
     mounted: { ...mounted, image },
     ...(kar ? { kar } : {}),
-    ...(input.plan !== undefined ? { plan: input.plan, planDigest: digest(input.plan) } : {}),
+    ...(hasPlan ? { plan, planDigest: digest(plan) } : {}),
     model: input.model,
     retriever: input.retriever,
   };
+}
+
+const MAX_PLAN_DEPTH = 128;
+
+function snapshotPlan(value: unknown, seen = new Set<object>(), depth = 0): unknown {
+  if (depth > MAX_PLAN_DEPTH) {
+    throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan exceeds maximum nesting depth.', 'plan');
+  }
+  if (value === null || typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number') {
+    return value;
+  }
+  if (typeof value !== 'object') {
+    throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must be JSON-serializable.', 'plan');
+  }
+  if (seen.has(value)) {
+    throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must not contain circular references.', 'plan');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = [];
+      for (let index = 0; index < value.length; index += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, String(index))) {
+          out.push(null);
+          continue;
+        }
+        const entry = value[index];
+        out.push(entry === undefined ? null : snapshotPlan(entry, seen, depth + 1));
+      }
+      return out;
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry === undefined) continue;
+      Object.defineProperty(out, key, {
+        configurable: true,
+        enumerable: true,
+        value: snapshotPlan(entry, seen, depth + 1),
+        writable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 function parseGraph(graph: unknown): unknown {
