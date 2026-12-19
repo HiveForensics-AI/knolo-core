@@ -6,6 +6,12 @@ This file does not publish the package.
 
 ## Unreleased
 
+### Fixed
+
+- KITE and persona use the shared Core module loader to recover transient
+  dependency import failures. Permanent failures retain the underlying error
+  after bounded retries.
+
 ### Changed
 
 - `knolo search`, `knolo skill list`, and `knolo skill search` follow
