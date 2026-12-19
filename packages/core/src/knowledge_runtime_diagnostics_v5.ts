@@ -62,6 +62,9 @@ export function inspectKnowledgeRuntimeV5(input: KnowledgeRuntimeDiagnosticsInpu
   }
   if (hasOwn(input, 'queryHistory') && input.queryHistory !== undefined) {
     verifyKnowledgeQueryHistoryV5(input.queryHistory);
+    if (input.queryHistory.entries.some((entry) => entry.stateRoot !== imageInspection.stateRoot)) {
+      throw new Error('V5 runtime diagnostic query history image root mismatch.');
+    }
     diagnostics.queryHistory = { historyRoot: input.queryHistory.historyRoot, entryCount: input.queryHistory.entries.length };
   }
   if (hasOwn(input, 'run') && input.run !== undefined) {
