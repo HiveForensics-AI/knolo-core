@@ -158,10 +158,41 @@ function snapshotJsonValue(
           message: 'KITE JSON array could not be read.',
         };
       }
+      if (
+        typeof len !== 'number' ||
+        !Number.isInteger(len) ||
+        len < 0 ||
+        len > 0xffffffff
+      ) {
+        return {
+          ok: false,
+          message: 'KITE JSON array length is invalid.',
+        };
+      }
       const out: unknown[] = [];
-      out.length = len;
+      try {
+        out.length = len;
+      } catch {
+        return {
+          ok: false,
+          message: 'KITE JSON array length is invalid.',
+        };
+      }
       for (let i = 0; i < keys.length; i += 1) {
         const key = keys[i];
+        if (key === '__proto__') {
+          return {
+            ok: false,
+            message:
+              'KITE JSON objects must not contain an own __proto__ property.',
+          };
+        }
+        if (key === 'length') {
+          return {
+            ok: false,
+            message: 'KITE JSON array could not be read.',
+          };
+        }
         let item: unknown;
         try {
           item = (value as unknown as Record<string, unknown>)[key];
@@ -173,12 +204,19 @@ function snapshotJsonValue(
         }
         const snapped = snapshotJsonValue(item, depth + 1, seen);
         if (!snapped.ok) return snapped;
-        Object.defineProperty(out, key, {
-          value: snapped.value,
-          enumerable: true,
-          writable: true,
-          configurable: true,
-        });
+        try {
+          Object.defineProperty(out, key, {
+            value: snapped.value,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        } catch {
+          return {
+            ok: false,
+            message: 'KITE JSON array could not be read.',
+          };
+        }
       }
       return { ok: true, value: out };
     }
@@ -200,6 +238,13 @@ function snapshotJsonValue(
     const out: Record<string, unknown> = {};
     for (let i = 0; i < keys.length; i += 1) {
       const key = keys[i];
+      if (key === '__proto__') {
+        return {
+          ok: false,
+          message:
+            'KITE JSON objects must not contain an own __proto__ property.',
+        };
+      }
       let item: unknown;
       try {
         item = value[key];

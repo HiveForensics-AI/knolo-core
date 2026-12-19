@@ -251,3 +251,90 @@ test('KITE tool schemas fail closed on throwing getters and revoked Proxies with
   });
   assert.equal(revRes.success, false);
 });
+
+test('KITE tool schemas fail closed on invalid array lengths, exposed length keys, and Proxy-grafted __proto__ keys', () => {
+  const srv = fakeServer();
+  registerKiteTools(srv, {
+    service: fakeService(),
+    agentId: 'mcp',
+    prepare: async () => {},
+  });
+  const evalSchema = srv.tools.get('knolo_kite_evaluate').config.inputSchema;
+  const parse = (nested) =>
+    evalSchema.safeParse({ mountId: 'm1', contract: { nested }, rules: {} });
+
+  for (const len of [-1, 1.5, NaN, 'bad', 2 ** 32, Symbol('len')]) {
+    const arr = new Proxy([], {
+      get(t, prop, receiver) {
+        if (prop === 'length') return len;
+        return Reflect.get(t, prop, receiver);
+      },
+    });
+    let res;
+    assert.doesNotThrow(() => {
+      res = parse(arr);
+    });
+    assert.equal(res.success, false);
+  }
+
+  const lengthKey = new Proxy([], {
+    ownKeys() {
+      return ['length'];
+    },
+    getOwnPropertyDescriptor(t, prop) {
+      if (prop === 'length') {
+        return {
+          value: 0,
+          writable: true,
+          enumerable: true,
+          configurable: false,
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(t, prop);
+    },
+  });
+  let lenRes;
+  assert.doesNotThrow(() => {
+    lenRes = parse(lengthKey);
+  });
+  assert.equal(lenRes.success, false);
+
+  const protoTrap = (target) => {
+    let protoChecks = 0;
+    return new Proxy(target, {
+      ownKeys(t) {
+        return [...Reflect.ownKeys(t), '__proto__'];
+      },
+      getOwnPropertyDescriptor(t, prop) {
+        if (prop === '__proto__') {
+          protoChecks += 1;
+          if (protoChecks === 1) return undefined;
+          return {
+            value: { polluted: true },
+            writable: true,
+            enumerable: true,
+            configurable: true,
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(t, prop);
+      },
+      get(t, prop, receiver) {
+        if (prop === '__proto__') return { polluted: true };
+        return Reflect.get(t, prop, receiver);
+      },
+    });
+  };
+  for (const target of [{ safe: true }, [1]]) {
+    let res;
+    assert.doesNotThrow(() => {
+      res = parse(protoTrap(target));
+    });
+    if (res.success) {
+      const nested = res.data.contract.nested;
+      assert.equal(
+        Object.prototype.hasOwnProperty.call(nested, '__proto__'),
+        false
+      );
+    }
+  }
+});
