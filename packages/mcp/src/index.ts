@@ -11,9 +11,12 @@ import { createRebuildRunner } from './rebuild-runner.js';
 import { createImageRefresh, type ImageRefresh } from './refresh.js';
 import { registerKnoloTools } from './tools.js';
 
-function hasCallerKiteMount(config: KnoloMcpConfig): boolean {
+function hasCallerKiteMount(
+  config: KnoloMcpConfig,
+  agentId = config.agentId
+): boolean {
   return config.mounts.some(
-    (mount) => mount.kite !== undefined && mount.agents.includes(config.agentId)
+    (mount) => mount.kite !== undefined && mount.agents.includes(agentId)
   );
 }
 
@@ -70,10 +73,19 @@ export async function openKnoloMcp(configPath: string): Promise<{
   const pluginConfig = knoloPluginConfig(config);
   const service = await KnoloOpenClawService.create(pluginConfig);
   const graphs = await pinConfiguredGraphs(config, service);
-  const refresh = await createImageRefresh({
+  let hasKite = hasCallerKiteMount(config, config.agentId);
+  let loadedHasKite: boolean | undefined;
+  let loadGeneration = 0;
+  let refreshTail: Promise<void> = Promise.resolve();
+  const rawRefresh = await createImageRefresh({
     configPath,
     agentId: config.agentId,
-    loadConfig: () => loadKnoloMcpConfigFile(configPath),
+    loadConfig: async () => {
+      const loaded = await loadKnoloMcpConfigFile(configPath);
+      loadedHasKite = hasCallerKiteMount(loaded, config.agentId);
+      loadGeneration += 1;
+      return loaded;
+    },
     service,
     graphs,
     pluginConfig,
@@ -83,6 +95,20 @@ export async function openKnoloMcp(configPath: string): Promise<{
         : []
     ),
   });
+  const refresh: ImageRefresh = () => {
+    const run = refreshTail.then(async () => {
+      const before = loadGeneration;
+      await rawRefresh();
+      if (loadGeneration !== before && loadedHasKite !== undefined) {
+        hasKite = loadedHasKite;
+      }
+    });
+    refreshTail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  };
   const rebuild = createRebuildRunner();
   const beforeRead = async (): Promise<void> => {
     try {
@@ -104,7 +130,7 @@ export async function openKnoloMcp(configPath: string): Promise<{
         : { sessionId: config.sessionId }),
       maxHits: config.maxHits,
       graphs,
-      hasKite: hasCallerKiteMount(config),
+      hasKite,
       refresh,
       beforeRead,
     });
