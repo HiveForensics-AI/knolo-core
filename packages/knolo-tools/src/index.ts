@@ -331,9 +331,13 @@ export class KnoloPluginError extends Error {
       | 'NOT_FOUND'
       | 'QUERY_INVALID'
       | 'STATE_ROOT_MISMATCH',
-    message: string
+    message: string,
+    options?: { cause?: unknown }
   ) {
     super(message);
+    if (options?.cause !== undefined) {
+      (this as Error & { cause?: unknown }).cause = options.cause;
+    }
     this.name = 'KnoloPluginError';
   }
 }
@@ -1167,7 +1171,8 @@ export class KnoloOpenClawService {
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
-        `Could not persist the Knolo query record: ${safeErrorMessage(error)}`
+        `Could not persist the Knolo query record: ${safeErrorMessage(error)}`,
+        { cause: error }
       );
     } finally {
       if (temporary) await unlink(temporary).catch(() => {});
@@ -1227,7 +1232,8 @@ export class KnoloOpenClawService {
     } catch (error) {
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
-        `Could not persist the Knolo evidence record: ${safeErrorMessage(error)}`
+        `Could not persist the Knolo evidence record: ${safeErrorMessage(error)}`,
+        { cause: error }
       );
     } finally {
       if (temporary) await unlink(temporary).catch(() => {});
@@ -1388,7 +1394,8 @@ async function loadMount(
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
-      `Could not load image ${config.id}: ${safeErrorMessage(error)}`
+      `Could not load image ${config.id}: ${safeErrorMessage(error)}`,
+      { cause: error }
     );
   }
   const byteSha256 = sha256(bytes);
@@ -1405,7 +1412,8 @@ async function loadMount(
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      `Image ${config.id} failed V5 verification: ${safeErrorMessage(error)}`
+      `Image ${config.id} failed V5 verification: ${safeErrorMessage(error)}`,
+      { cause: error }
     );
   }
   if (image.stateRoot !== config.stateRoot) {
@@ -1427,7 +1435,8 @@ async function loadMount(
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
-      `Policy for image ${config.id} is invalid: ${safeErrorMessage(error)}`
+      `Policy for image ${config.id} is invalid: ${safeErrorMessage(error)}`,
+      { cause: error }
     );
   }
   return { config, image, policy, byteSha256, size, mtimeNs };
@@ -1987,7 +1996,8 @@ async function readPinnedImage(
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
-      `Could not read image ${mount.config.id}: ${safeErrorMessage(error)}`
+      `Could not read image ${mount.config.id}: ${safeErrorMessage(error)}`,
+      { cause: error }
     );
   }
   if (sha256(bytes) !== mount.byteSha256) {
