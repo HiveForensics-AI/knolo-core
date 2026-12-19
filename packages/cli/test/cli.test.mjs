@@ -14,7 +14,7 @@ import {
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execSync, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
@@ -263,74 +263,79 @@ const dfxShimSkip =
     ? 'DFX_BIN is execFileSync-ed; a POSIX shim cannot run on Windows.'
     : false;
 
-function shellQuote(value) {
-  return `'${String(value).replace(/'/g, `'\\''`)}'`;
+function quoteForCmd(value) {
+  const text = String(value);
+  return /[\s"&|<>^()!%]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-// The suite builds POSIX shell command lines. Git for Windows ships bash on
-// PATH, but there is no /bin/bash there, so resolve the name instead of the
-// absolute Unix path on win32.
-const posixShell = process.platform === 'win32' ? 'bash' : '/bin/bash';
-
-function runShellCommand(command, { cwd, env = {} } = {}) {
-  const captureDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-shell-'));
-  const stdoutFile = path.join(captureDir, 'stdout.txt');
-  const stderrFile = path.join(captureDir, 'stderr.txt');
-
-  try {
-    try {
-      execSync(
-        `${command} > ${shellQuote(stdoutFile)} 2> ${shellQuote(stderrFile)}`,
-        {
-          cwd,
-          env: { ...process.env, ...env },
-          shell: posixShell,
-          encoding: 'utf8',
-        }
-      );
-    } catch (error) {
-      if (error?.status !== 0) {
-        const stdout = existsSync(stdoutFile)
-          ? readFileSync(stdoutFile, 'utf8')
-          : '';
-        const stderr = existsSync(stderrFile)
-          ? readFileSync(stderrFile, 'utf8')
-          : '';
-        const wrapped = new Error((stderr || stdout || error.message).trim());
-        wrapped.cause = error;
-        wrapped.stdout = stdout;
-        wrapped.stderr = stderr;
-        throw wrapped;
-      }
-    }
-
-    return {
-      stdout: existsSync(stdoutFile) ? readFileSync(stdoutFile, 'utf8') : '',
-      stderr: existsSync(stderrFile) ? readFileSync(stderrFile, 'utf8') : '',
-    };
-  } catch (error) {
-    throw error;
-  } finally {
-    rmSync(captureDir, { recursive: true, force: true });
+function resolveNpmCli() {
+  const npmExecPath = process.env.npm_execpath;
+  if (npmExecPath && /\.[cm]?js$/i.test(npmExecPath) && existsSync(npmExecPath)) {
+    return npmExecPath;
   }
+  const bundled = path.join(
+    path.dirname(process.execPath),
+    'node_modules',
+    'npm',
+    'bin',
+    'npm-cli.js'
+  );
+  return existsSync(bundled) ? bundled : null;
+}
+
+function runCommand(file, args, { cwd, env = {}, shell = false } = {}) {
+  const spawnOptions = {
+    cwd,
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    shell,
+  };
+  const result =
+    args === undefined
+      ? spawnSync(file, spawnOptions)
+      : spawnSync(file, args, spawnOptions);
+  const stdout = result.stdout ?? '';
+  const stderr = result.stderr ?? '';
+  if (result.error || result.status !== 0) {
+    const fallback = result.signal
+      ? `Command terminated by signal ${result.signal}`
+      : `Command failed with status ${result.status}`;
+    const wrapped = new Error(
+      (stderr || stdout || result.error?.message || fallback).trim()
+    );
+    wrapped.cause = result.error ?? result;
+    wrapped.stdout = stdout;
+    wrapped.stderr = stderr;
+    wrapped.status = result.status;
+    wrapped.signal = result.signal;
+    throw wrapped;
+  }
+  return { stdout, stderr };
 }
 
 function runCli(args, cwd, env = {}) {
-  const command = ['node', cliPath, ...args].map(shellQuote).join(' ');
-  return runShellCommand(command, { cwd, env }).stdout;
+  return runCommand(process.execPath, [cliPath, ...args], { cwd, env }).stdout;
 }
 
 function npmPack(workdir, destination) {
-  const out = runShellCommand(
-    `npm pack --json --pack-destination ${shellQuote(destination)}`,
-    {
-      cwd: workdir,
-      env: {
-        ...process.env,
-        npm_config_cache: path.join(destination, '.npm-cache'),
-      },
-    }
-  ).stdout;
+  const npmArgs = ['pack', '--json', '--pack-destination', destination];
+  const npmCli = resolveNpmCli();
+  const options = {
+    cwd: workdir,
+    env: {
+      npm_config_cache: path.join(destination, '.npm-cache'),
+    },
+  };
+  const out = npmCli
+    ? runCommand(process.execPath, [npmCli, ...npmArgs], options).stdout
+    : process.platform === 'win32'
+      ? runCommand(
+          ['npm', ...npmArgs].map(quoteForCmd).join(' '),
+          undefined,
+          { ...options, shell: true }
+        ).stdout
+      : runCommand('npm', npmArgs, options).stdout;
   // npm 12 keys pack results by package name; earlier releases emit an array.
   const parsed = JSON.parse(out);
   const results = Array.isArray(parsed) ? parsed : Object.values(parsed);
@@ -381,10 +386,11 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
 
   // Use the basename with cwd=packDir so GNU tar does not read the
   // Windows drive letter in an absolute path as a remote host.
-  const entries = runShellCommand(`tar -tzf ${shellQuote(path.basename(tarballPath))}`, {
+  const entries = runCommand('tar', ['-tzf', path.basename(tarballPath)], {
     cwd: packDir,
   })
-    .stdout.trim()
+    .stdout.replace(/\r\n/g, '\n')
+    .trim()
     .split('\n')
     .filter(Boolean);
 
@@ -406,8 +412,9 @@ test('packed @knolo/cli tarball includes expected runtime files only', () => {
   );
 
   const packedPackageJson = JSON.parse(
-    runShellCommand(
-      `tar -xOf ${shellQuote(path.basename(tarballPath))} ${shellQuote('package/package.json')}`,
+    runCommand(
+      'tar',
+      ['-xzOf', path.basename(tarballPath), 'package/package.json'],
       { cwd: packDir }
     ).stdout
   );
