@@ -63,7 +63,14 @@ function required(flags, name) {
 }
 
 function readJson(file) {
-  return JSON.parse(readFileSync(file, 'utf8'));
+  const bytes = readFileSync(file);
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('Evidence Gate JSON file must be valid UTF-8.');
+  }
+  return JSON.parse(text);
 }
 
 function readRequest(file, image) {
