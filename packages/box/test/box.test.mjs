@@ -1344,7 +1344,7 @@ test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async
   assert.equal(unknown.code, 1);
   assert.match(unknown.stderr, /knolo-box: BOX_CONFIG/);
   const mcpHelp = await run([mcp, '--help']);
-  assert.equal(mcpHelp.code, 0);
+  assert.equal(mcpHelp.code, 0, mcpHelp.stderr);
   assert.equal(mcpHelp.stdout, '');
   assert.match(mcpHelp.stderr, /knolo-mcp --config/);
 
@@ -1385,6 +1385,31 @@ test('the launcher finds knolo-mcp and the CLI stays off stdout for help', async
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('knolo-box mcp forwards startup failures from the compiled server', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const output = path.join(home, 'box output');
+  const files = path.join(home, 'notes');
+  await mkdir(files);
+  await writeFile(path.join(files, 'note.md'), 'A local note.\n');
+  const configPath = path.join(home, 'box config.json');
+  const config = defaultBoxConfig({}, home);
+  config.output = output;
+  config.scopes.files.roots = [files];
+  await writeFile(configPath, JSON.stringify(config));
+  await buildBox(config);
+
+  // Keep the mount intact so the parent starts the actual MCP child.
+  const serverPath = path.join(output, 'knolo-mcp.json');
+  const server = JSON.parse(await readFile(serverPath, 'utf8'));
+  server.agentId = 'unlisted';
+  await writeFile(serverPath, JSON.stringify(server));
+  const result = await run([binPath, 'mcp', '--config', configPath]);
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /knolo-mcp: IMAGE_INVALID: agentId unlisted/);
 });
 
 const SKILL_BYTES = '# Skill\n\nINIT_SKILL_PHRASE lives here.\n';
