@@ -150,7 +150,9 @@ console.log(result.planRoot, result.resultRoot, result.hits);
 
 EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
-mode. Old plans omit it and keep the substring matcher.
+mode. Old plans omit it and keep the substring matcher. For relevance ranking,
+the final path segment and the first line score separately. A phrase must
+occur within one of those fields to earn title credit.
 
 Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
