@@ -1,13 +1,26 @@
 import type { EvidenceCatalog, EvidenceObject } from './catalog.js';
 import { resolveEvidenceSelector } from './catalog.js';
-import { diagnostic, sortDiagnostics, type CegDiagnostic } from './diagnostics.js';
+import {
+  diagnostic,
+  sortDiagnostics,
+  type CegDiagnostic,
+} from './diagnostics.js';
 import { cegNodeId, cegRelationId } from './ids.js';
 import { lintCegSource } from './lint.js';
-import { compareText, type CegEvidenceSelector, type CegSourceV1 } from './model.js';
+import {
+  compareText,
+  type CegEvidenceSelector,
+  type CegSourceV1,
+} from './model.js';
 
 export type CegReview = {
   concepts: Array<{ name: string; label: string | null; nodeId: string }>;
-  relations: Array<{ from: string; type: string; to: string; relationId: string }>;
+  relations: Array<{
+    from: string;
+    type: string;
+    to: string;
+    relationId: string;
+  }>;
   bindings: Array<{
     concept: string;
     evidence: string;
@@ -22,58 +35,149 @@ export type CegReview = {
 };
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    return false;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
 
-function ownField(record: Record<string, unknown>, key: string): unknown {
-  return hasOwn(record, key) ? record[key] : undefined;
+function defineOwn<T>(target: Record<string, T>, key: string, value: T): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function safeOwnField(
+  record: Record<string, unknown>,
+  key: string
+): { ok: true; value: unknown } | { ok: false } {
+  try {
+    if (!hasOwn(record, key)) return { ok: true, value: undefined };
+    return { ok: true, value: record[key] };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function ownString(
+  record: Record<string, unknown>,
+  key: string
+): string | null {
+  const field = safeOwnField(record, key);
+  return field.ok && typeof field.value === 'string' ? field.value : null;
 }
 
 function isSafeAuthority(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0);
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    !Object.is(value, -0)
+  );
 }
 
-function snapshotPlainShallow(record: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(record)) {
-    out[key] = record[key];
+function snapshotPlainShallow(
+  record: Record<string, unknown>
+): Record<string, unknown> | null {
+  let keys: string[];
+  try {
+    keys = Object.keys(record);
+  } catch {
+    return null;
+  }
+  const out = Object.create(null) as Record<string, unknown>;
+  for (const key of keys) {
+    let value: unknown;
+    try {
+      value = record[key];
+    } catch {
+      return null;
+    }
+    defineOwn(out, key, value);
   }
   return out;
 }
 
 function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
   if (!isPlainRecord(catalog)) return null;
-  const rawObjects = ownField(catalog, 'objects');
-  if (!Array.isArray(rawObjects)) return null;
+  const rawObjectsField = safeOwnField(catalog, 'objects');
+  if (!rawObjectsField.ok || !Array.isArray(rawObjectsField.value)) return null;
+  const rawObjects = rawObjectsField.value;
+  let objLen: number;
+  try {
+    objLen = rawObjects.length;
+  } catch {
+    return null;
+  }
   const objects: EvidenceObject[] = [];
-  for (let i = 0; i < rawObjects.length; i += 1) {
-    if (!hasOwn(rawObjects, i)) return null;
-    const raw = rawObjects[i];
+  for (let i = 0; i < objLen; i += 1) {
+    let raw: unknown;
+    try {
+      if (rawObjects.length !== objLen) return null;
+      if (!hasOwn(rawObjects, i)) return null;
+      raw = rawObjects[i];
+      if (rawObjects.length !== objLen) return null;
+    } catch {
+      return null;
+    }
     if (!isPlainRecord(raw)) return null;
-    const id = ownField(raw, 'id');
-    const text = ownField(raw, 'text');
-    const kind = ownField(raw, 'kind');
-    const source = ownField(raw, 'source');
-    const namespace = ownField(raw, 'namespace');
-    const locator = ownField(raw, 'locator');
-    const rawMeta = ownField(raw, 'meta');
+    const idField = safeOwnField(raw, 'id');
+    const textField = safeOwnField(raw, 'text');
+    const kindField = safeOwnField(raw, 'kind');
+    const sourceField = safeOwnField(raw, 'source');
+    const namespaceField = safeOwnField(raw, 'namespace');
+    const locatorField = safeOwnField(raw, 'locator');
+    const rawMetaField = safeOwnField(raw, 'meta');
+    if (
+      !idField.ok ||
+      !textField.ok ||
+      !kindField.ok ||
+      !sourceField.ok ||
+      !namespaceField.ok ||
+      !locatorField.ok ||
+      !rawMetaField.ok
+    ) {
+      return null;
+    }
+    const id = idField.value;
+    const text = textField.value;
+    const kind = kindField.value;
+    const source = sourceField.value;
+    const namespace = namespaceField.value;
+    const locator = locatorField.value;
+    const rawMeta = rawMetaField.value;
     if (typeof id !== 'string' || typeof text !== 'string') return null;
     if (kind !== undefined && typeof kind !== 'string') return null;
     if (source !== undefined && typeof source !== 'string') return null;
     if (namespace !== undefined && typeof namespace !== 'string') return null;
     if (locator !== undefined && typeof locator !== 'string') return null;
-    const meta: Record<string, string> = {};
+    const meta = Object.create(null) as Record<string, string>;
     if (rawMeta !== undefined) {
       if (!isPlainRecord(rawMeta)) return null;
-      for (const k of Object.keys(rawMeta)) {
-        const v = rawMeta[k];
-        if (typeof v === 'string') meta[k] = v;
+      let metaKeys: string[];
+      try {
+        metaKeys = Object.keys(rawMeta);
+      } catch {
+        return null;
+      }
+      for (const k of metaKeys) {
+        let v: unknown;
+        try {
+          v = rawMeta[k];
+        } catch {
+          return null;
+        }
+        if (typeof v === 'string') defineOwn(meta, k, v);
       }
     }
     objects.push({
@@ -86,33 +190,82 @@ function snapshotCatalog(catalog: unknown): EvidenceCatalog | null {
       text,
     });
   }
-  const stateRoot = ownField(catalog, 'stateRoot');
-  const objectRoot = ownField(catalog, 'objectRoot');
-  const commitDigest = ownField(catalog, 'commitDigest');
-  const knowledgeRoot = ownField(catalog, 'knowledgeRoot');
+  try {
+    if (rawObjects.length !== objLen) return null;
+  } catch {
+    return null;
+  }
+  const stateRootField = safeOwnField(catalog, 'stateRoot');
+  const objectRootField = safeOwnField(catalog, 'objectRoot');
+  const commitDigestField = safeOwnField(catalog, 'commitDigest');
+  const knowledgeRootField = safeOwnField(catalog, 'knowledgeRoot');
+  if (
+    !stateRootField.ok ||
+    !objectRootField.ok ||
+    !commitDigestField.ok ||
+    !knowledgeRootField.ok
+  ) {
+    return null;
+  }
   return {
     objects,
-    stateRoot: typeof stateRoot === 'string' ? stateRoot : '',
-    objectRoot: typeof objectRoot === 'string' ? objectRoot : '',
-    commitDigest: typeof commitDigest === 'string' ? commitDigest : '',
-    knowledgeRoot: typeof knowledgeRoot === 'string' ? knowledgeRoot : '',
+    stateRoot:
+      typeof stateRootField.value === 'string' ? stateRootField.value : '',
+    objectRoot:
+      typeof objectRootField.value === 'string' ? objectRootField.value : '',
+    commitDigest:
+      typeof commitDigestField.value === 'string'
+        ? commitDigestField.value
+        : '',
+    knowledgeRoot:
+      typeof knowledgeRootField.value === 'string'
+        ? knowledgeRootField.value
+        : '',
   };
 }
 
-export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog): CegReview {
+function invalidSourceReview(): CegReview {
+  return {
+    concepts: [],
+    relations: [],
+    bindings: [],
+    diagnostics: [
+      diagnostic(
+        'error',
+        'CEG_SOURCE_INVALID',
+        '',
+        'CEG Source is not a ceg-source-1 object.'
+      ),
+    ],
+  };
+}
+
+export function reviewCegSource(
+  source: CegSourceV1,
+  catalog?: EvidenceCatalog
+): CegReview {
   if (!isPlainRecord(source)) {
-    return {
-      concepts: [],
-      relations: [],
-      bindings: [],
-      diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', '', 'CEG Source is not a ceg-source-1 object.')],
-    };
+    return invalidSourceReview();
   }
-  const format = ownField(source, 'format');
-  const rawConcepts = ownField(source, 'concepts');
-  const rawEvidence = ownField(source, 'evidence');
-  const rawRelations = ownField(source, 'relations');
-  const rawBindings = ownField(source, 'bindings');
+  const formatField = safeOwnField(source, 'format');
+  const rawConceptsField = safeOwnField(source, 'concepts');
+  const rawEvidenceField = safeOwnField(source, 'evidence');
+  const rawRelationsField = safeOwnField(source, 'relations');
+  const rawBindingsField = safeOwnField(source, 'bindings');
+  if (
+    !formatField.ok ||
+    !rawConceptsField.ok ||
+    !rawEvidenceField.ok ||
+    !rawRelationsField.ok ||
+    !rawBindingsField.ok
+  ) {
+    return invalidSourceReview();
+  }
+  const format = formatField.value;
+  const rawConcepts = rawConceptsField.value;
+  const rawEvidence = rawEvidenceField.value;
+  const rawRelations = rawRelationsField.value;
+  const rawBindings = rawBindingsField.value;
   if (
     format !== 'ceg-source-1' ||
     !isPlainRecord(rawConcepts) ||
@@ -120,122 +273,292 @@ export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog):
     !Array.isArray(rawRelations) ||
     !Array.isArray(rawBindings)
   ) {
-    return {
-      concepts: [],
-      relations: [],
-      bindings: [],
-      diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', '', 'CEG Source is not a ceg-source-1 object.')],
-    };
+    return invalidSourceReview();
   }
 
   const extraDiagnostics: CegDiagnostic[] = [];
 
   // Single-pass snapshots for concepts, evidence, relations, bindings, and requirements.
-  const conceptsSnapshot: CegSourceV1['concepts'] = {};
+  const conceptsSnapshot = Object.create(null) as CegSourceV1['concepts'];
   const conceptLabels = new Map<string, string | null>();
   const nodeIds = new Map<string, string>();
-  for (const name of Object.keys(rawConcepts)) {
-    const rawConcept = rawConcepts[name];
-    if (name.length === 0) {
+  let conceptKeys: string[];
+  try {
+    conceptKeys = Object.keys(rawConcepts);
+  } catch {
+    return invalidSourceReview();
+  }
+  for (const name of conceptKeys) {
+    let rawConcept: unknown;
+    try {
+      rawConcept = rawConcepts[name];
+    } catch {
       extraDiagnostics.push(
-        diagnostic('error', 'CEG_INVALID_IDENTIFIER', 'concepts', 'Concept name must be a non-empty string.'),
-      );
-      conceptLabels.set(
-        name,
-        isPlainRecord(rawConcept) && hasOwn(rawConcept, 'label') && typeof rawConcept.label === 'string'
-          ? rawConcept.label
-          : null,
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          `concepts.${name}`,
+          'Concept entry could not be read.'
+        )
       );
       continue;
     }
-    const label =
-      isPlainRecord(rawConcept) && hasOwn(rawConcept, 'label') && typeof rawConcept.label === 'string'
-        ? rawConcept.label
-        : null;
+    const label = isPlainRecord(rawConcept)
+      ? ownString(rawConcept, 'label')
+      : null;
+    if (name.length === 0) {
+      extraDiagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_INVALID_IDENTIFIER',
+          'concepts',
+          'Concept name must be a non-empty string.'
+        )
+      );
+      conceptLabels.set(name, label);
+      continue;
+    }
     conceptLabels.set(name, label);
-    conceptsSnapshot[name] = label !== null ? { label } : {};
+    defineOwn(conceptsSnapshot, name, label !== null ? { label } : {});
     nodeIds.set(name, cegNodeId(name));
   }
 
-  const evidenceSnapshot: Record<string, CegEvidenceSelector> = {};
-  for (const alias of Object.keys(rawEvidence)) {
-    const rawSelector = rawEvidence[alias];
+  const evidenceSnapshot = Object.create(null) as Record<
+    string,
+    CegEvidenceSelector
+  >;
+  let evidenceKeys: string[];
+  try {
+    evidenceKeys = Object.keys(rawEvidence);
+  } catch {
+    return invalidSourceReview();
+  }
+  for (const alias of evidenceKeys) {
+    let rawSelector: unknown;
+    try {
+      rawSelector = rawEvidence[alias];
+    } catch {
+      extraDiagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          `evidence.${alias}`,
+          'Evidence selector could not be read.'
+        )
+      );
+      continue;
+    }
     if (isPlainRecord(rawSelector)) {
-      const cloned: Record<string, unknown> = snapshotPlainShallow(rawSelector);
-      if (isPlainRecord(cloned.meta)) {
-        cloned.meta = snapshotPlainShallow(cloned.meta);
+      const cloned = snapshotPlainShallow(rawSelector);
+      if (!cloned) {
+        extraDiagnostics.push(
+          diagnostic(
+            'error',
+            'CEG_SOURCE_INVALID',
+            `evidence.${alias}`,
+            'Evidence selector could not be read.'
+          )
+        );
+        continue;
       }
-      evidenceSnapshot[alias] = cloned as CegEvidenceSelector;
+      if (hasOwn(cloned, 'meta') && isPlainRecord(cloned.meta)) {
+        const metaCopy = snapshotPlainShallow(cloned.meta);
+        if (!metaCopy) {
+          extraDiagnostics.push(
+            diagnostic(
+              'error',
+              'CEG_SOURCE_INVALID',
+              `evidence.${alias}`,
+              'Evidence selector metadata could not be read.'
+            )
+          );
+          continue;
+        }
+        defineOwn(cloned, 'meta', metaCopy);
+      }
+      defineOwn(evidenceSnapshot, alias, cloned as CegEvidenceSelector);
     } else {
-      evidenceSnapshot[alias] = rawSelector as CegEvidenceSelector;
+      defineOwn(evidenceSnapshot, alias, rawSelector as CegEvidenceSelector);
     }
   }
 
   const relationsSnapshot: unknown[] = [];
-  for (let i = 0; i < rawRelations.length; i += 1) {
-    if (!hasOwn(rawRelations, i)) {
+  let relLen: number;
+  try {
+    relLen = rawRelations.length;
+  } catch {
+    return invalidSourceReview();
+  }
+  for (let i = 0; i < relLen; i += 1) {
+    try {
+      if (rawRelations.length !== relLen) return invalidSourceReview();
+      if (!hasOwn(rawRelations, i)) {
+        relationsSnapshot.push(undefined);
+      } else {
+        const rel = rawRelations[i];
+        if (rawRelations.length !== relLen) return invalidSourceReview();
+        relationsSnapshot.push(
+          isPlainRecord(rel) ? (snapshotPlainShallow(rel) ?? undefined) : rel
+        );
+      }
+    } catch {
       relationsSnapshot.push(undefined);
-    } else {
-      const rel = rawRelations[i];
-      relationsSnapshot.push(isPlainRecord(rel) ? snapshotPlainShallow(rel) : rel);
     }
+  }
+  try {
+    if (rawRelations.length !== relLen) return invalidSourceReview();
+  } catch {
+    return invalidSourceReview();
   }
 
   const bindingsSnapshot: unknown[] = [];
-  for (let i = 0; i < rawBindings.length; i += 1) {
-    if (!hasOwn(rawBindings, i)) {
-      bindingsSnapshot.push(undefined);
-    } else {
-      const rawBinding = rawBindings[i];
-      if (!isPlainRecord(rawBinding)) {
-        bindingsSnapshot.push(rawBinding);
+  let bindLen: number;
+  try {
+    bindLen = rawBindings.length;
+  } catch {
+    return invalidSourceReview();
+  }
+  for (let i = 0; i < bindLen; i += 1) {
+    try {
+      if (rawBindings.length !== bindLen) return invalidSourceReview();
+      if (!hasOwn(rawBindings, i)) {
+        bindingsSnapshot.push(undefined);
       } else {
-        const cloned = snapshotPlainShallow(rawBinding);
-        if (Array.isArray(cloned.requirements)) {
-          const reqs: unknown[] = [];
-          for (let j = 0; j < cloned.requirements.length; j += 1) {
-            if (hasOwn(cloned.requirements, j)) {
-              reqs.push(cloned.requirements[j]);
+        const rawBinding = rawBindings[i];
+        if (rawBindings.length !== bindLen) return invalidSourceReview();
+        if (!isPlainRecord(rawBinding)) {
+          bindingsSnapshot.push(rawBinding);
+        } else {
+          const cloned = snapshotPlainShallow(rawBinding);
+          if (!cloned) {
+            bindingsSnapshot.push(undefined);
+          } else {
+            const rawBindingReqs = hasOwn(cloned, 'requirements')
+              ? cloned.requirements
+              : undefined;
+            if (Array.isArray(rawBindingReqs)) {
+              let reqLen: number;
+              let mutated = false;
+              const reqs: unknown[] = [];
+              try {
+                reqLen = rawBindingReqs.length;
+                if (reqLen > 100_000 && !hasOwn(rawBindingReqs, 0)) {
+                  reqs.push(undefined);
+                } else {
+                  for (let j = 0; j < reqLen; j += 1) {
+                    if (rawBindingReqs.length !== reqLen) {
+                      mutated = true;
+                      break;
+                    }
+                    if (!hasOwn(rawBindingReqs, j)) {
+                      reqs.push(undefined);
+                    } else {
+                      let item: unknown;
+                      try {
+                        item = rawBindingReqs[j];
+                      } catch {
+                        item = undefined;
+                      }
+                      if (rawBindingReqs.length !== reqLen) {
+                        mutated = true;
+                        break;
+                      }
+                      reqs.push(item);
+                    }
+                  }
+                  if (!mutated && rawBindingReqs.length !== reqLen) {
+                    mutated = true;
+                  }
+                }
+              } catch {
+                mutated = true;
+              }
+              defineOwn(cloned, 'requirements', mutated ? null : reqs);
             }
+            bindingsSnapshot.push(cloned);
           }
-          cloned.requirements = reqs;
         }
-        bindingsSnapshot.push(cloned);
       }
+    } catch {
+      bindingsSnapshot.push(undefined);
     }
+  }
+  try {
+    if (rawBindings.length !== bindLen) return invalidSourceReview();
+  } catch {
+    return invalidSourceReview();
   }
 
   let requirementsSnapshot: string[] | undefined;
-  if (hasOwn(source, 'requirements')) {
-    const rawRequirements = source.requirements;
-    if (rawRequirements !== undefined) {
-      if (!Array.isArray(rawRequirements)) {
-        extraDiagnostics.push(
-          diagnostic('error', 'CEG_SOURCE_INVALID', 'requirements', 'Source requirements must be an array of strings.'),
-        );
-        requirementsSnapshot = [];
-      } else {
-        const reqs: string[] = [];
-        let malformedReq = false;
-        for (let i = 0; i < rawRequirements.length; i += 1) {
+  const rawRequirementsField = safeOwnField(source, 'requirements');
+  if (!rawRequirementsField.ok) {
+    extraDiagnostics.push(
+      diagnostic(
+        'error',
+        'CEG_SOURCE_INVALID',
+        'requirements',
+        'Source requirements must be an array of strings.'
+      )
+    );
+    requirementsSnapshot = [];
+  } else if (rawRequirementsField.value !== undefined) {
+    const rawRequirements = rawRequirementsField.value;
+    if (!Array.isArray(rawRequirements)) {
+      extraDiagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'requirements',
+          'Source requirements must be an array of strings.'
+        )
+      );
+      requirementsSnapshot = [];
+    } else {
+      const reqs: string[] = [];
+      let malformedReq = false;
+      try {
+        const reqLen = rawRequirements.length;
+        for (let i = 0; i < reqLen; i += 1) {
+          if (rawRequirements.length !== reqLen) {
+            malformedReq = true;
+            break;
+          }
           if (!hasOwn(rawRequirements, i)) {
             malformedReq = true;
             continue;
           }
-          const item = rawRequirements[i];
+          let item: unknown;
+          try {
+            item = rawRequirements[i];
+          } catch {
+            malformedReq = true;
+            continue;
+          }
+          if (rawRequirements.length !== reqLen) {
+            malformedReq = true;
+            break;
+          }
           if (typeof item !== 'string') {
             malformedReq = true;
             continue;
           }
           reqs.push(item);
         }
-        if (malformedReq) {
-          extraDiagnostics.push(
-            diagnostic('error', 'CEG_SOURCE_INVALID', 'requirements', 'Source requirements must be a dense array of strings.'),
-          );
-        }
-        requirementsSnapshot = reqs;
+        if (rawRequirements.length !== reqLen) malformedReq = true;
+      } catch {
+        malformedReq = true;
       }
+      if (malformedReq) {
+        extraDiagnostics.push(
+          diagnostic(
+            'error',
+            'CEG_SOURCE_INVALID',
+            'requirements',
+            'Source requirements must be a dense array of strings.'
+          )
+        );
+      }
+      requirementsSnapshot = reqs;
     }
   }
 
@@ -244,7 +567,12 @@ export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog):
     const snapCatalog = snapshotCatalog(catalog);
     if (!snapCatalog) {
       extraDiagnostics.push(
-        diagnostic('error', 'CEG_IMAGE_REJECTED', 'catalog', 'Evidence catalog is malformed.'),
+        diagnostic(
+          'error',
+          'CEG_IMAGE_REJECTED',
+          'catalog',
+          'Evidence catalog is malformed.'
+        )
       );
     } else {
       validCatalog = snapCatalog;
@@ -260,16 +588,27 @@ export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog):
     requirements: requirementsSnapshot ?? [],
   };
 
-  const lintDiagnostics = lintCegSource(sanitizedSource, validCatalog ? { catalog: validCatalog } : {});
-  const diagnostics = sortDiagnostics([...extraDiagnostics, ...lintDiagnostics]);
+  const lintDiagnostics = lintCegSource(
+    sanitizedSource,
+    validCatalog ? { catalog: validCatalog } : {}
+  );
+  const diagnostics = sortDiagnostics([
+    ...extraDiagnostics,
+    ...lintDiagnostics,
+  ]);
 
   const texts = new Map<string, { id: string; text: string }>();
   if (validCatalog) {
     for (const alias of Object.keys(evidenceSnapshot)) {
       const selector = evidenceSnapshot[alias];
       if (!isPlainRecord(selector)) continue;
-      const resolved = resolveEvidenceSelector(selector, validCatalog, `evidence.${alias}`);
-      if (resolved.ok) texts.set(alias, { id: resolved.id, text: resolved.text });
+      const resolved = resolveEvidenceSelector(
+        selector,
+        validCatalog,
+        `evidence.${alias}`
+      );
+      if (resolved.ok)
+        texts.set(alias, { id: resolved.id, text: resolved.text });
     }
   }
 
@@ -280,7 +619,9 @@ export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog):
       nodeId: nodeIds.get(name) ?? '',
     })),
     relations: relationsSnapshot
-      .filter((relation): relation is Record<string, unknown> => isPlainRecord(relation))
+      .filter((relation): relation is Record<string, unknown> =>
+        isPlainRecord(relation)
+      )
       .map((relation) => {
         const from = typeof relation.from === 'string' ? relation.from : '';
         const type = typeof relation.type === 'string' ? relation.type : '';
@@ -289,26 +630,41 @@ export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog):
           from,
           type,
           to,
-          relationId: cegRelationId(nodeIds.get(from) ?? '', type, nodeIds.get(to) ?? ''),
+          relationId: cegRelationId(
+            nodeIds.get(from) ?? '',
+            type,
+            nodeIds.get(to) ?? ''
+          ),
         };
       }),
     bindings: bindingsSnapshot
-      .filter((binding): binding is Record<string, unknown> => isPlainRecord(binding))
+      .filter((binding): binding is Record<string, unknown> =>
+        isPlainRecord(binding)
+      )
       .map((binding) => {
-        const concept = typeof binding.concept === 'string' ? binding.concept : '';
-        const evidence = typeof binding.evidence === 'string' ? binding.evidence : '';
+        const concept =
+          typeof binding.concept === 'string' ? binding.concept : '';
+        const evidence =
+          typeof binding.evidence === 'string' ? binding.evidence : '';
         const resolved = texts.get(evidence);
-        const rawReqs = Array.isArray(binding.requirements) ? binding.requirements : [];
+        const rawReqs = Array.isArray(binding.requirements)
+          ? binding.requirements
+          : [];
         const requirements: string[] = [];
         for (let index = 0; index < rawReqs.length; index += 1) {
-          if (hasOwn(rawReqs, index) && typeof rawReqs[index] === 'string') {
-            requirements.push(rawReqs[index]);
+          if (hasOwn(rawReqs, index)) {
+            const req = rawReqs[index];
+            if (typeof req === 'string') requirements.push(req);
           }
         }
-        const rawAuthority = hasOwn(binding, 'authority') ? binding.authority : undefined;
+        const rawAuthority = hasOwn(binding, 'authority')
+          ? binding.authority
+          : undefined;
         const authority = isSafeAuthority(rawAuthority) ? rawAuthority : null;
-        const validFrom = typeof binding.validFrom === 'string' ? binding.validFrom : null;
-        const validUntil = typeof binding.validUntil === 'string' ? binding.validUntil : null;
+        const validFrom =
+          typeof binding.validFrom === 'string' ? binding.validFrom : null;
+        const validUntil =
+          typeof binding.validUntil === 'string' ? binding.validUntil : null;
         return {
           concept,
           evidence,
@@ -324,90 +680,137 @@ export function reviewCegSource(source: CegSourceV1, catalog?: EvidenceCatalog):
   };
 }
 
+function safeArraySnapshot(value: unknown[]): unknown[] | null {
+  let len: number;
+  try {
+    len = value.length;
+  } catch {
+    return null;
+  }
+  const out: unknown[] = [];
+  for (let i = 0; i < len; i += 1) {
+    try {
+      if (value.length !== len) return null;
+      if (!hasOwn(value, i)) continue;
+      const item = value[i];
+      if (value.length !== len) return null;
+      out.push(item);
+    } catch {
+      continue;
+    }
+  }
+  try {
+    return value.length === len ? out : null;
+  } catch {
+    return null;
+  }
+}
+
 export function renderCegReview(review: CegReview): string {
   if (!isPlainRecord(review)) {
     return 'CEG SOURCE REVIEW\ninvalid review';
   }
-  const rawConcepts = ownField(review, 'concepts');
-  const rawRelations = ownField(review, 'relations');
-  const rawBindings = ownField(review, 'bindings');
-  const rawDiagnostics = ownField(review, 'diagnostics');
+  const rawConceptsField = safeOwnField(review, 'concepts');
+  const rawRelationsField = safeOwnField(review, 'relations');
+  const rawBindingsField = safeOwnField(review, 'bindings');
+  const rawDiagnosticsField = safeOwnField(review, 'diagnostics');
   if (
-    !Array.isArray(rawConcepts) ||
-    !Array.isArray(rawRelations) ||
-    !Array.isArray(rawBindings) ||
-    !Array.isArray(rawDiagnostics)
+    !rawConceptsField.ok ||
+    !rawRelationsField.ok ||
+    !rawBindingsField.ok ||
+    !rawDiagnosticsField.ok ||
+    !Array.isArray(rawConceptsField.value) ||
+    !Array.isArray(rawRelationsField.value) ||
+    !Array.isArray(rawBindingsField.value) ||
+    !Array.isArray(rawDiagnosticsField.value)
   ) {
+    return 'CEG SOURCE REVIEW\ninvalid review';
+  }
+
+  const conceptsList = safeArraySnapshot(rawConceptsField.value);
+  const relationsList = safeArraySnapshot(rawRelationsField.value);
+  const bindingsList = safeArraySnapshot(rawBindingsField.value);
+  const diagnosticsList = safeArraySnapshot(rawDiagnosticsField.value);
+  if (!conceptsList || !relationsList || !bindingsList || !diagnosticsList) {
     return 'CEG SOURCE REVIEW\ninvalid review';
   }
 
   const lines = ['CEG SOURCE REVIEW', ''];
   lines.push('CONCEPTS');
-  for (let i = 0; i < rawConcepts.length; i += 1) {
-    if (!hasOwn(rawConcepts, i)) continue;
-    const concept = rawConcepts[i];
+  for (const concept of conceptsList) {
     if (!isPlainRecord(concept)) continue;
-    const name = typeof ownField(concept, 'name') === 'string' ? (concept.name as string) : '';
-    const label = typeof ownField(concept, 'label') === 'string' ? (concept.label as string) : null;
-    const nodeId = typeof ownField(concept, 'nodeId') === 'string' ? (concept.nodeId as string) : '';
+    const name = ownString(concept, 'name') ?? '';
+    const label = ownString(concept, 'label');
+    const nodeId = ownString(concept, 'nodeId') ?? '';
     lines.push(`${name}  ${label ?? '(no label)'}  ${nodeId}`);
   }
   lines.push('', 'RELATIONS');
-  for (let i = 0; i < rawRelations.length; i += 1) {
-    if (!hasOwn(rawRelations, i)) continue;
-    const relation = rawRelations[i];
+  for (const relation of relationsList) {
     if (!isPlainRecord(relation)) continue;
-    const from = typeof ownField(relation, 'from') === 'string' ? (relation.from as string) : '';
-    const type = typeof ownField(relation, 'type') === 'string' ? (relation.type as string) : '';
-    const to = typeof ownField(relation, 'to') === 'string' ? (relation.to as string) : '';
+    const from = ownString(relation, 'from') ?? '';
+    const type = ownString(relation, 'type') ?? '';
+    const to = ownString(relation, 'to') ?? '';
     lines.push(`${from}  ${type}  ${to}`);
   }
   lines.push('', 'BINDINGS');
-  for (let i = 0; i < rawBindings.length; i += 1) {
-    if (!hasOwn(rawBindings, i)) continue;
-    const binding = rawBindings[i];
+  for (const binding of bindingsList) {
     if (!isPlainRecord(binding)) continue;
-    const concept = typeof ownField(binding, 'concept') === 'string' ? (binding.concept as string) : '';
-    const evidence = typeof ownField(binding, 'evidence') === 'string' ? (binding.evidence as string) : '';
-    const evidenceId = typeof ownField(binding, 'evidenceId') === 'string' ? (binding.evidenceId as string) : null;
-    const rawReqs = ownField(binding, 'requirements');
+    const concept = ownString(binding, 'concept') ?? '';
+    const evidence = ownString(binding, 'evidence') ?? '';
+    const evidenceId = ownString(binding, 'evidenceId');
+    const rawReqsField = safeOwnField(binding, 'requirements');
     const reqs: string[] = [];
-    if (Array.isArray(rawReqs)) {
-      for (let j = 0; j < rawReqs.length; j += 1) {
-        if (hasOwn(rawReqs, j) && typeof rawReqs[j] === 'string') reqs.push(rawReqs[j]);
+    if (rawReqsField.ok && Array.isArray(rawReqsField.value)) {
+      const reqItems = safeArraySnapshot(rawReqsField.value);
+      if (reqItems) {
+        for (const reqItem of reqItems) {
+          if (typeof reqItem === 'string') reqs.push(reqItem);
+        }
       }
     }
-    const rawAuth = ownField(binding, 'authority');
-    const authority = isSafeAuthority(rawAuth) ? rawAuth : null;
-    const validFrom = typeof ownField(binding, 'validFrom') === 'string' ? (binding.validFrom as string) : null;
-    const validUntil = typeof ownField(binding, 'validUntil') === 'string' ? (binding.validUntil as string) : null;
-    const bindingExcerpt = typeof ownField(binding, 'excerpt') === 'string' ? (binding.excerpt as string) : null;
-    lines.push([
-      concept,
-      evidence,
-      evidenceId ?? '(unresolved)',
-      reqs.join(', ') || '(no requirements)',
-      authority === null ? 'authority (none)' : `authority ${authority}`,
-      validFrom || validUntil ? `${validFrom ?? ''}..${validUntil ?? ''}` : 'validity (none)',
-      bindingExcerpt ?? '(no excerpt)',
-    ].join('  |  '));
+    const rawAuthField = safeOwnField(binding, 'authority');
+    const authority =
+      rawAuthField.ok && isSafeAuthority(rawAuthField.value)
+        ? rawAuthField.value
+        : null;
+    const validFrom = ownString(binding, 'validFrom');
+    const validUntil = ownString(binding, 'validUntil');
+    const bindingExcerpt = ownString(binding, 'excerpt');
+    lines.push(
+      [
+        concept,
+        evidence,
+        evidenceId ?? '(unresolved)',
+        reqs.join(', ') || '(no requirements)',
+        authority === null ? 'authority (none)' : `authority ${authority}`,
+        validFrom || validUntil
+          ? `${validFrom ?? ''}..${validUntil ?? ''}`
+          : 'validity (none)',
+        bindingExcerpt ?? '(no excerpt)',
+      ].join('  |  ')
+    );
   }
-  const validDiagnostics: Array<{ severity: string; code: string; path: string; message: string }> = [];
-  for (let i = 0; i < rawDiagnostics.length; i += 1) {
-    if (!hasOwn(rawDiagnostics, i)) continue;
-    const item = rawDiagnostics[i];
+  const validDiagnostics: Array<{
+    severity: string;
+    code: string;
+    path: string;
+    message: string;
+  }> = [];
+  for (const item of diagnosticsList) {
     if (!isPlainRecord(item)) continue;
     validDiagnostics.push({
-      severity: typeof ownField(item, 'severity') === 'string' ? (item.severity as string) : '',
-      code: typeof ownField(item, 'code') === 'string' ? (item.code as string) : '',
-      path: typeof ownField(item, 'path') === 'string' ? (item.path as string) : '',
-      message: typeof ownField(item, 'message') === 'string' ? (item.message as string) : '',
+      severity: ownString(item, 'severity') ?? '',
+      code: ownString(item, 'code') ?? '',
+      path: ownString(item, 'path') ?? '',
+      message: ownString(item, 'message') ?? '',
     });
   }
   if (validDiagnostics.length > 0) {
     lines.push('', 'DIAGNOSTICS');
     for (const item of validDiagnostics) {
-      lines.push(`${item.severity}  ${item.code}  ${item.path}  ${item.message}`);
+      lines.push(
+        `${item.severity}  ${item.code}  ${item.path}  ${item.message}`
+      );
     }
   }
   return lines.join('\n');
