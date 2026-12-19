@@ -34,7 +34,10 @@ function isPlainRecord(value) {
   if (!isObjectRecord(value)) return false;
   try {
     const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    if (proto === null || proto === Object.prototype) return true;
+    // Cross-realm plain objects (e.g. vm contexts) have their realm's
+    // Object.prototype, whose own prototype is null.
+    return Object.getPrototypeOf(proto) === null;
   } catch {
     return false;
   }
@@ -118,7 +121,7 @@ function defineOwnDataProperty(target, key, value) {
   });
 }
 
-function copyOwnRecord(record, context) {
+function copyOwnRecord(record, context, budget) {
   if (!isObjectRecord(record)) {
     throw new TypeError(`expected object record for ${context}`);
   }
@@ -127,6 +130,14 @@ function copyOwnRecord(record, context) {
     keys = Object.keys(record);
   } catch {
     throw new TypeError(`unreadable keys on ${context}`);
+  }
+  if (budget) {
+    if (keys.length > budget.remaining) {
+      throw new RangeError(
+        `cumulative element budget (${MAX_TOTAL_MATERIALIZE_ITEMS}) exceeded at ${context}`
+      );
+    }
+    budget.remaining -= keys.length;
   }
   const copy = {};
   for (const key of keys) {
@@ -191,9 +202,9 @@ function resolveContainedPath(baseDir, ...segments) {
   return target;
 }
 
-function snapshotDocument(doc, index) {
+function snapshotDocument(doc, index, budget) {
   const ctx = `scenario.documents[${index}]`;
-  const copy = copyOwnRecord(doc, ctx);
+  const copy = copyOwnRecord(doc, ctx, budget);
   const label = readOwnString(copy, 'label', ctx);
   const text = readOwnString(copy, 'text', ctx, true);
   const sourceRead = safeOwnRead(copy, 'source', ctx);
@@ -208,7 +219,7 @@ function snapshotDocument(doc, index) {
 
 function snapshotBinding(binding, index, budget) {
   const ctx = `scenario.bindings[${index}]`;
-  const copy = copyOwnRecord(binding, ctx);
+  const copy = copyOwnRecord(binding, ctx, budget);
   const id = readOwnString(copy, 'id', ctx);
   const nodeId = readOwnString(copy, 'nodeId', ctx);
   const evidence = readOwnString(copy, 'evidence', ctx);
@@ -236,9 +247,9 @@ function snapshotBinding(binding, index, budget) {
   return snapshot;
 }
 
-function snapshotCaseSpec(caseSpec, index) {
+function snapshotCaseSpec(caseSpec, index, budget) {
   const ctx = `scenario.cases[${index}]`;
-  const copy = copyOwnRecord(caseSpec, ctx);
+  const copy = copyOwnRecord(caseSpec, ctx, budget);
   const name = assertSafeSegment(readOwnString(copy, 'name', ctx), 'case name');
   defineOwnDataProperty(copy, 'name', name);
   const patchRead = safeOwnRead(copy, 'patch', ctx);
@@ -246,7 +257,7 @@ function snapshotCaseSpec(caseSpec, index) {
     defineOwnDataProperty(
       copy,
       'patch',
-      copyOwnRecord(patchRead.value, `${ctx}.patch`)
+      copyOwnRecord(patchRead.value, `${ctx}.patch`, budget)
     );
   }
   return copy;
@@ -258,7 +269,7 @@ function snapshotScenarioSpec(spec, options = {}) {
     requireCases = false,
     budget = createItemBudget(),
   } = options;
-  const copy = copyOwnRecord(spec, 'scenario spec');
+  const copy = copyOwnRecord(spec, 'scenario spec', budget);
   const id = readOwnString(copy, 'id', 'scenario spec');
   defineOwnDataProperty(copy, 'id', id);
 
@@ -278,7 +289,7 @@ function snapshotScenarioSpec(spec, options = {}) {
   const rawDocuments = readOwnArray(copy, 'documents', 'scenario spec', budget);
   const seenDocLabels = new Set();
   const documents = rawDocuments.map((doc, index) => {
-    const snapDoc = snapshotDocument(doc, index);
+    const snapDoc = snapshotDocument(doc, index, budget);
     if (seenDocLabels.has(snapDoc.label)) {
       throw new Error(`duplicate document label "${snapDoc.label}"`);
     }
@@ -298,7 +309,7 @@ function snapshotScenarioSpec(spec, options = {}) {
 
   const rawRelations = readOwnArray(copy, 'relations', 'scenario spec', budget);
   const relations = rawRelations.map((relation, index) =>
-    copyOwnRecord(relation, `scenario.relations[${index}]`)
+    copyOwnRecord(relation, `scenario.relations[${index}]`, budget)
   );
   defineOwnDataProperty(copy, 'relations', relations);
 
@@ -323,7 +334,7 @@ function snapshotScenarioSpec(spec, options = {}) {
     defineOwnDataProperty(
       copy,
       mapKey,
-      copyOwnRecord(mapRead.value, `scenario.${mapKey}`)
+      copyOwnRecord(mapRead.value, `scenario.${mapKey}`, budget)
     );
   }
 
@@ -331,7 +342,7 @@ function snapshotScenarioSpec(spec, options = {}) {
     const rawCases = readOwnArray(copy, 'cases', 'scenario spec', budget);
     const seenCaseNames = new Set();
     const cases = rawCases.map((caseSpec, index) => {
-      const snapCase = snapshotCaseSpec(caseSpec, index);
+      const snapCase = snapshotCaseSpec(caseSpec, index, budget);
       if (seenCaseNames.has(snapCase.name)) {
         throw new Error(
           `duplicate case name "${snapCase.name}" in scenario "${id}"`
@@ -364,8 +375,9 @@ function materializeSnapshottedScenario(specSnapshot) {
   }
 
   const nodes = specSnapshot.nodes.map((id) => ({ id }));
+  const relationBudget = createItemBudget();
   const relations = specSnapshot.relations.map((relation, index) =>
-    copyOwnRecord(relation, `scenario.relations[${index}]`)
+    copyOwnRecord(relation, `scenario.relations[${index}]`, relationBudget)
   );
   const bindings = specSnapshot.bindings.map((binding) => {
     const row = {
