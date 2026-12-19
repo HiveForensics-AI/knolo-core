@@ -6,7 +6,7 @@ import {
   resolveLimits,
 } from '../dist/experimental/kar/authoring/constants.js';
 
-test('resolveLimits rejects revoked Proxy with contract Error instead of raw V8 TypeError', () => {
+test('resolveLimits rejects revoked Proxy and throwing getPrototypeOf trap with contract Error', () => {
   const revoked = Proxy.revocable({ maxDepth: 10 }, {});
   revoked.revoke();
   assert.throws(
@@ -16,10 +16,26 @@ test('resolveLimits rejects revoked Proxy with contract Error instead of raw V8 
       !(err instanceof TypeError) &&
       err.message === 'CEG limits override must be an object.'
   );
+
+  const throwingProto = new Proxy(
+    { maxDepth: 10 },
+    {
+      getPrototypeOf() {
+        throw new Error('proto boom');
+      },
+    }
+  );
+  assert.throws(
+    () => resolveLimits(throwingProto),
+    (err) =>
+      err instanceof Error &&
+      !(err instanceof TypeError) &&
+      err.message === 'CEG limits override must be an object.'
+  );
 });
 
-test('resolveLimits rejects cross-realm built-in non-record objects', () => {
-  const crossRealmBuiltIns = [
+test('resolveLimits rejects cross-realm, Proxy-wrapped, inherited, and primitive-boxed built-ins', () => {
+  const badObjects = [
     vm.runInNewContext('new Date()'),
     vm.runInNewContext('/abc/'),
     vm.runInNewContext('new Map()'),
@@ -32,14 +48,38 @@ test('resolveLimits rejects cross-realm built-in non-record objects', () => {
     vm.runInNewContext('new Number(5)'),
     vm.runInNewContext('new String("5")'),
     vm.runInNewContext('new Boolean(true)'),
+    new Proxy(new Date(), {}),
+    new Proxy(/abc/, {}),
+    new Proxy(new Number(5), {}),
+    new Proxy(new String('5'), {}),
+    new Proxy(new Boolean(true), {}),
+    Object.create(Date.prototype),
+    Object(1n),
+    Object(Symbol('s')),
+    new Uint8Array(4),
   ];
-  for (const bad of crossRealmBuiltIns) {
+
+  if (typeof SharedArrayBuffer === 'function') {
+    const spoofedSab = vm.runInNewContext(
+      'const b = new SharedArrayBuffer(8); Object.defineProperty(b, Symbol.toStringTag, { value: "Object" }); b'
+    );
+    badObjects.push(spoofedSab);
+  }
+
+  if (typeof Error.isError === 'function') {
+    const spoofedErr = vm.runInNewContext(
+      'const e = new Error("x"); Object.defineProperty(e, Symbol.toStringTag, { value: "Object" }); e'
+    );
+    badObjects.push(spoofedErr);
+  }
+
+  for (const bad of badObjects) {
     assert.throws(
       () => resolveLimits(bad),
       (err) =>
         err instanceof Error &&
         err.message === 'CEG limits override must be an object.',
-      `expected rejection for cross-realm ${Object.prototype.toString.call(bad)}`
+      `expected rejection for built-in ${Object.prototype.toString.call(bad)}`
     );
   }
 });
@@ -65,7 +105,7 @@ test('resolveLimits reads each limit property at most once (no TOCTOU double-rea
   assert.equal(reads, 1);
 });
 
-test('resolveLimits wraps throwing getters into contract Error and resists Object.prototype.value pollution', () => {
+test('resolveLimits wraps throwing getters into contract Error and resists Object.prototype.value and Object.prototype.get pollution', () => {
   const throwing = {};
   Object.defineProperty(throwing, 'maxConcepts', {
     enumerable: true,
@@ -92,8 +132,25 @@ test('resolveLimits wraps throwing getters into contract Error and resists Objec
       return 16;
     },
   });
+
+  const setterOnly = {};
+  Object.defineProperty(setterOnly, 'maxDepth', {
+    enumerable: true,
+    configurable: true,
+    set() {},
+  });
+
+  let pollutedGetCalls = 0;
   Object.defineProperty(Object.prototype, 'value', {
     value: 777,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(Object.prototype, 'get', {
+    value: () => {
+      pollutedGetCalls += 1;
+      return 99;
+    },
     configurable: true,
     writable: true,
   });
@@ -101,7 +158,12 @@ test('resolveLimits wraps throwing getters into contract Error and resists Objec
     const resolved = resolveLimits(withGetter);
     assert.equal(resolved.maxDepth, 16);
     assert.equal(seenThis, withGetter);
+
+    const resolvedSetterOnly = resolveLimits(setterOnly);
+    assert.equal(resolvedSetterOnly.maxDepth, CEG_LIMITS.maxDepth);
+    assert.equal(pollutedGetCalls, 0);
   } finally {
     delete Object.prototype.value;
+    delete Object.prototype.get;
   }
 });

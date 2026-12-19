@@ -61,6 +61,15 @@ const arrayBufferByteLengthGet = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
+const sharedArrayBufferByteLengthGet =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const errorIsError =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError(v: unknown): boolean }).isError
+    : undefined;
 const numberValueOf = Number.prototype.valueOf;
 const stringValueOf = String.prototype.valueOf;
 const booleanValueOf = Boolean.prototype.valueOf;
@@ -102,9 +111,24 @@ function matchesBrand(
 
 function isBuiltInNonRecord(value: object): boolean {
   if (ArrayBuffer.isView(value)) return true;
+  if (errorIsError && errorIsError(value)) return true;
   if (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof WeakMap ||
+    value instanceof WeakSet ||
     value instanceof Error ||
     value instanceof Promise ||
+    value instanceof ArrayBuffer ||
+    (typeof SharedArrayBuffer === 'function' &&
+      value instanceof SharedArrayBuffer) ||
+    value instanceof Number ||
+    value instanceof String ||
+    value instanceof Boolean ||
+    value instanceof BigInt ||
+    value instanceof Symbol ||
     matchesBrand(dateGetTime, value) ||
     matchesBrand(regExpSourceGet, value) ||
     matchesBrand(mapHas, value, [undefined]) ||
@@ -112,6 +136,7 @@ function isBuiltInNonRecord(value: object): boolean {
     matchesBrand(weakMapHas, value, [value]) ||
     matchesBrand(weakSetHas, value, [value]) ||
     matchesBrand(arrayBufferByteLengthGet, value) ||
+    matchesBrand(sharedArrayBufferByteLengthGet, value) ||
     matchesBrand(numberValueOf, value) ||
     matchesBrand(stringValueOf, value) ||
     matchesBrand(booleanValueOf, value) ||
@@ -160,8 +185,6 @@ export function resolveLimits(override?: Partial<CegLimits>): CegLimits {
     if (Array.isArray(override) || isBuiltInNonRecord(override)) {
       throw new Error('CEG limits override must be an object.');
     }
-    // Probe prototype access inside try/catch so revoked Proxies fail cleanly.
-    Object.getPrototypeOf(override);
   } catch {
     throw new Error('CEG limits override must be an object.');
   }
@@ -175,8 +198,7 @@ export function resolveLimits(override?: Partial<CegLimits>): CegLimits {
     if (
       typeof value !== 'number' ||
       !Number.isSafeInteger(value) ||
-      value < 1 ||
-      Object.is(value, -0)
+      value < 1
     ) {
       throw new Error(`CEG limit ${key} must be a positive safe integer.`);
     }
