@@ -50,8 +50,11 @@ building the core and box packages:
 npm install
 npm run build --workspace @knolo/core
 npm run build --workspace @knolo/box
+npm run build --workspace @knolo/tools
+npm run build --workspace @knolo/mcp
 node examples/shell-quoting-pack/build.mjs
 node examples/shell-quoting-pack/verify.mjs
+node examples/shell-quoting-pack/mcp-smoke.mjs
 ```
 
 `build.mjs` initializes a temporary box publisher, builds the deterministic
@@ -63,6 +66,15 @@ V5 image, verifies it, and exports it to `verification/` under Apache-2.0.
 `knolo-receipt-bundle-v1` (`verification/search.receipt.json`), runs
 `knolo receipt verify` and `knolo receipt cite`, and asserts that a tampered
 bundle is rejected (`verification/search.verify-tampered.json`).
+
+`mcp-smoke.mjs` runs the real `@knolo/mcp` stdio server against the pinned
+image (no model call, no network): it creates a temporary HOME/config/audit
+directory with `knolo mount add`, performs the MCP `initialize` handshake and
+`tools/list` (all four read-only tools), calls `knolo_status` and
+`knolo_search` for `argv` and `single quote` (five hits each), then exports the
+server-written audit receipts with `knolo receipt export --redact`, verifies
+and cites both bundles, and checks that a tampered copy exits non-zero. Its
+summary is committed at `verification/mcp-smoke.json`.
 
 ## Direct CLI verification output
 
