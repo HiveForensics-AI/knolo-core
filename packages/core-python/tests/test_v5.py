@@ -96,6 +96,23 @@ def test_v5_query_is_deterministic_over_utf8_objects(image_bytes: bytes):
     assert query_knowledge_image_v5(image, 'FROM metadata SEARCH "missing" LIMIT 10').hits == ()
 
 
+def test_v5_query_accepts_any_whitespace_after_from(image_bytes: bytes):
+    image = mount_knowledge_image_v5(image_bytes)
+    expected = query_knowledge_image_v5(image, 'FROM metadata SEARCH "hello" LIMIT 10')
+
+    for separator in ("\t", "\n", "\r\n", "  \n\t "):
+        result = query_knowledge_image_v5(image, f'FROM{separator}metadata SEARCH "hello" LIMIT 10')
+        assert result.plan_root == expected.plan_root
+        assert result.result_root == expected.result_root
+        assert len(result.hits) == 1
+
+    with pytest.raises(ValueError):
+        query_knowledge_image_v5(image, "FROM\nmetadata LIMIT 0")
+
+    lexical = query_knowledge_image_v5(image, "fromage hello")
+    assert isinstance(lexical, list)
+
+
 def test_v5_eql_order_by_keeps_missing_values_last_in_both_directions(image_bytes: bytes):
     # KIP-0018: missing values sort after present values. A list or map is not
     # a scalar, so it counts as missing for ORDER BY in ASC and in DESC.
