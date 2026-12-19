@@ -313,9 +313,13 @@ export function spawnBoxCommand(command, args) {
       // cmd /s /c strips the first and last quote, so a quoted executable
       // needs one more outer pair around the whole command line.
       args: ['/d', '/s', '/c', quotedFile.startsWith('"') ? `"${line}"` : line],
+      // Pass that line through as is. Otherwise Node quotes it again and
+      // escapes the inner quotes as \", which cmd.exe does not understand,
+      // so a path with a space reaches knolo-box as two arguments.
+      windowsVerbatimArguments: true,
     };
   }
-  return { file: command, args };
+  return { file: command, args, windowsVerbatimArguments: false };
 }
 
 export function spawnBox(command, args, options = {}) {
@@ -325,6 +329,7 @@ export function spawnBox(command, args, options = {}) {
       env: options.env,
       cwd: options.cwd,
       stdio: ['ignore', 'ignore', 'inherit'],
+      windowsVerbatimArguments: target.windowsVerbatimArguments,
     });
     child.on('error', reject);
     child.on('exit', (code, signal) => {
