@@ -1,0 +1,9 @@
+{
+  "query": "money cents rounding",
+  "receiptId": "qr_44d27ee4809240dd96e32090",
+  "rejected": {
+    "imageByteFlipped": "knolo: Receipt bundle pack byte digest mismatch.",
+    "queryTextEdited": "knolo: Receipt bundle query text does not match its plan.",
+    "matchEdited": "knolo: Receipt bundle match does not agree with its result."
+  }
+}
