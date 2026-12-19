@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
+import vm from 'node:vm';
+import {
+  loadExchangeConfig,
+  MAX_POLICY_ARRAY_LENGTH,
+  MAX_POLICY_STRING_LENGTH,
+} from '../dist/config.js';
 import { evaluateReceivePolicy } from '../dist/policy.js';
 
 const validPolicy = {
@@ -417,6 +426,25 @@ test('evaluateReceivePolicy blocks Proxy length=0 namespace-filter bypass and ex
     ALLOWED
   );
 
+  // Paired case: identical content is allowed as a plain array and denied once annotated
+  assert.deepEqual(
+    evaluateReceivePolicy({ ...validPolicy, senders: ['agent-a'] }, validOffer),
+    ALLOWED
+  );
+  const annotated = ['agent-a'];
+  annotated.note = 'x';
+  assert.deepEqual(
+    evaluateReceivePolicy({ ...validPolicy, senders: annotated }, validOffer),
+    DENIED
+  );
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { ...validPolicy, senders: JSON.parse(JSON.stringify(annotated)) },
+      validOffer
+    ),
+    ALLOWED
+  );
+
   // Extra named property on array
   const extraProp = ['agent-a'];
   extraProp.extra = 'x';
@@ -433,12 +461,28 @@ test('evaluateReceivePolicy blocks Proxy length=0 namespace-filter bypass and ex
     DENIED
   );
 
-  // Non-canonical numeric key on array
-  const nonCanonical = ['agent-a'];
-  nonCanonical['01'] = 'agent-a';
+  // Non-canonical numeric key on array (extra key fails count check)
+  const nonCanonicalExtra = ['agent-a'];
+  nonCanonicalExtra['01'] = 'agent-a';
   assert.deepEqual(
     evaluateReceivePolicy(
-      { ...validPolicy, senders: nonCanonical },
+      { ...validPolicy, senders: nonCanonicalExtra },
+      validOffer
+    ),
+    DENIED
+  );
+
+  // Same-count non-canonical numeric key isolates canonical-key check (ownKeys.length === length + 1)
+  const nonCanonicalSameCount = new Array(2);
+  nonCanonicalSameCount[0] = 'agent-a';
+  nonCanonicalSameCount['01'] = 'agent-b';
+  assert.equal(
+    Reflect.ownKeys(nonCanonicalSameCount).length,
+    nonCanonicalSameCount.length + 1
+  );
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { ...validPolicy, senders: nonCanonicalSameCount },
       validOffer
     ),
     DENIED
@@ -446,18 +490,38 @@ test('evaluateReceivePolicy blocks Proxy length=0 namespace-filter bypass and ex
 });
 
 test('evaluateReceivePolicy rejects Symbol.toStringTag forged built-ins without invoking toStringTag getters or failing on Object.prototype pollution', () => {
-  for (const builtin of [
+  // Positive control with the exact same own fields
+  assert.deepEqual(
+    evaluateReceivePolicy({ ...validPolicy }, { ...validOffer }),
+    ALLOWED
+  );
+
+  const makeBuiltins = () => [
     new Date(),
     new Map(),
     new Set(),
     /re/,
     new Uint8Array([1]),
-  ]) {
+    new ArrayBuffer(4),
+    new Error('e'),
+    Promise.resolve('ok'),
+  ];
+
+  for (const builtin of makeBuiltins()) {
+    Object.assign(builtin, validPolicy);
     Object.defineProperty(builtin, Symbol.toStringTag, {
       value: 'Object',
       configurable: true,
     });
     assert.deepEqual(evaluateReceivePolicy(builtin, validOffer), DENIED);
+  }
+
+  for (const builtin of makeBuiltins()) {
+    Object.assign(builtin, validOffer);
+    Object.defineProperty(builtin, Symbol.toStringTag, {
+      value: 'Object',
+      configurable: true,
+    });
     assert.deepEqual(evaluateReceivePolicy(validPolicy, builtin), DENIED);
   }
 
@@ -594,5 +658,298 @@ test('evaluateReceivePolicy rejects non-enumerable own properties on policy, off
     );
   } finally {
     delete Object.prototype.enumerable;
+  }
+});
+
+test('evaluateReceivePolicy accepts cross-realm records, class instances, frozen records, and null-prototype records independently', () => {
+  // Cross-realm policy with host offer
+  const foreignPolicy = vm.runInNewContext(`({
+    senders: ['agent-a'],
+    kinds: ['knowledge-image'],
+    maxBytes: 1024,
+    namespaces: ['contracts'],
+  })`);
+  assert.deepEqual(evaluateReceivePolicy(foreignPolicy, validOffer), ALLOWED);
+
+  // Host policy with cross-realm offer
+  const foreignOffer = vm.runInNewContext(`({
+    sender: 'agent-a',
+    artifactKind: 'knowledge-image',
+    sizeBytes: 128,
+    namespace: 'contracts',
+  })`);
+  assert.deepEqual(evaluateReceivePolicy(validPolicy, foreignOffer), ALLOWED);
+
+  // Both cross-realm
+  assert.deepEqual(evaluateReceivePolicy(foreignPolicy, foreignOffer), ALLOWED);
+
+  // Cross-realm built-in carrying valid own fields is still rejected
+  const foreignDateOffer = vm.runInNewContext(`
+    const d = new Date();
+    Object.assign(d, {
+      sender: 'agent-a',
+      artifactKind: 'knowledge-image',
+      sizeBytes: 128,
+      namespace: 'contracts',
+    });
+    d;
+  `);
+  assert.deepEqual(
+    evaluateReceivePolicy(validPolicy, foreignDateOffer),
+    DENIED
+  );
+
+  // Ordinary class instances carrying valid own enumerable data fields
+  class PolicyRecord {
+    constructor() {
+      this.senders = ['agent-a'];
+      this.kinds = ['knowledge-image'];
+      this.maxBytes = 1024;
+      this.namespaces = ['contracts'];
+    }
+  }
+  class OfferRecord {
+    constructor() {
+      this.sender = 'agent-a';
+      this.artifactKind = 'knowledge-image';
+      this.sizeBytes = 128;
+      this.namespace = 'contracts';
+    }
+  }
+  assert.deepEqual(
+    evaluateReceivePolicy(new PolicyRecord(), validOffer),
+    ALLOWED
+  );
+  assert.deepEqual(
+    evaluateReceivePolicy(validPolicy, new OfferRecord()),
+    ALLOWED
+  );
+
+  // Frozen and null-prototype records independently
+  const frozenPolicy = Object.freeze({
+    senders: Object.freeze(['agent-a']),
+    kinds: Object.freeze(['knowledge-image']),
+    maxBytes: 1024,
+    namespaces: Object.freeze(['contracts']),
+  });
+  const frozenOffer = Object.freeze({ ...validOffer });
+  const nullPolicy = Object.assign(Object.create(null), validPolicy);
+  const nullOffer = Object.assign(Object.create(null), validOffer);
+
+  assert.deepEqual(evaluateReceivePolicy(frozenPolicy, validOffer), ALLOWED);
+  assert.deepEqual(evaluateReceivePolicy(validPolicy, frozenOffer), ALLOWED);
+  assert.deepEqual(evaluateReceivePolicy(nullPolicy, validOffer), ALLOWED);
+  assert.deepEqual(evaluateReceivePolicy(validPolicy, nullOffer), ALLOWED);
+});
+
+test('evaluateReceivePolicy captures all three policy array descriptor sets before invoking any array getter (cross-list TOCTOU)', () => {
+  const kinds = ['knowledge-image'];
+  const namespaces = ['contracts'];
+  const senders = new Array(1);
+  Object.defineProperty(senders, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      // Attempt to widen kinds and namespaces while senders[0] runs
+      kinds[0] = 'evil-kind';
+      namespaces[0] = 'untrusted';
+      return 'agent-a';
+    },
+  });
+
+  // Offer trying to exploit the mutated kinds/namespaces must be DENIED
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      { senders, kinds, maxBytes: 1024, namespaces },
+      { ...validOffer, artifactKind: 'evil-kind', namespace: 'untrusted' }
+    ),
+    DENIED
+  );
+
+  // Fresh fixture: offer matching the pre-mutation values is ALLOWED
+  const kinds2 = ['knowledge-image'];
+  const namespaces2 = ['contracts'];
+  const senders2 = new Array(1);
+  Object.defineProperty(senders2, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      kinds2[0] = 'evil-kind';
+      namespaces2[0] = 'untrusted';
+      return 'agent-a';
+    },
+  });
+  assert.deepEqual(
+    evaluateReceivePolicy(
+      {
+        senders: senders2,
+        kinds: kinds2,
+        maxBytes: 1024,
+        namespaces: namespaces2,
+      },
+      validOffer
+    ),
+    ALLOWED
+  );
+});
+
+test('loadExchangeConfig and evaluateReceivePolicy enforce identical shared array-length and string-length boundaries', () => {
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'knolo-exchange-bounds-')
+  );
+  try {
+    const writeConfig = (name, senders, namespaces) => {
+      const cfgPath = path.join(tmpDir, name);
+      const raw = {
+        identity: {
+          principal: 'agent-b',
+          keyId: 'key-b',
+          privateKeyPath: './priv.pem',
+          keyringPath: './keyring.json',
+        },
+        listen: '127.0.0.1:8443',
+        tls: { cert: './cert.pem', key: './key.pem' },
+        store: './store',
+        peers: {},
+        policy: {
+          adopt: 'deny',
+          receive: {
+            senders,
+            kinds: ['knowledge-image'],
+            maxBytes: 1024,
+            namespaces,
+          },
+        },
+      };
+      fs.writeFileSync(cfgPath, JSON.stringify(raw), 'utf8');
+      return cfgPath;
+    };
+
+    const sendersMax = Array.from(
+      { length: MAX_POLICY_ARRAY_LENGTH },
+      (_, i) => (i === 0 ? 'agent-a' : `sender-${i}`)
+    );
+    const sendersOver = [...sendersMax, 'sender-overflow'];
+
+    const nsMaxLen = 'n'.repeat(MAX_POLICY_STRING_LENGTH);
+    const nsOverLen = 'n'.repeat(MAX_POLICY_STRING_LENGTH + 1);
+
+    const nsMaxCount = Array.from(
+      { length: MAX_POLICY_ARRAY_LENGTH },
+      (_, i) => (i === 0 ? 'contracts' : `ns-${i}`)
+    );
+    const nsOverCount = [...nsMaxCount, 'ns-overflow'];
+
+    // 1. Dense 10,000 senders: loader accepts AND evaluator allows matching offer
+    const loadedSendersMax = loadExchangeConfig(
+      writeConfig('senders-max.json', sendersMax, ['contracts'])
+    );
+    assert.deepEqual(
+      evaluateReceivePolicy(loadedSendersMax.policy.receive, validOffer),
+      ALLOWED
+    );
+
+    // 2. Dense 10,001 senders: loader throws field-specific error AND evaluator denies
+    assert.throws(
+      () =>
+        loadExchangeConfig(
+          writeConfig('senders-over.json', sendersOver, ['contracts'])
+        ),
+      /policy\.receive\.senders exceeds maximum length/
+    );
+    assert.deepEqual(
+      evaluateReceivePolicy(
+        { ...validPolicy, senders: sendersOver },
+        validOffer
+      ),
+      DENIED
+    );
+
+    // 3. Contract values pinned independently of the exported constants
+    assert.equal(MAX_POLICY_ARRAY_LENGTH, 10000);
+    assert.equal(MAX_POLICY_STRING_LENGTH, 4096);
+
+    // 4. Loader follows the Core V1 namespace grammar (1..128 ASCII)
+    const ns128 = 'a'.repeat(128);
+    const ns129 = 'a'.repeat(129);
+    const loadedNs128 = loadExchangeConfig(
+      writeConfig('ns-128.json', ['agent-a'], ['contracts', ns128])
+    );
+    assert.deepEqual(
+      evaluateReceivePolicy(loadedNs128.policy.receive, {
+        ...validOffer,
+        namespace: ns128,
+      }),
+      ALLOWED
+    );
+    assert.deepEqual(
+      loadExchangeConfig(
+        writeConfig('ns-grammar-ok.json', ['agent-a'], ['a1.b_c:d-e', 'Z'])
+      ).policy.receive.namespaces,
+      ['a1.b_c:d-e', 'Z']
+    );
+    for (const [name, list] of [
+      ['ns-129.json', [ns129]],
+      ['ns-initial.json', ['-contracts']],
+      ['ns-initial-dot.json', ['.contracts']],
+      ['ns-space.json', ['con tracts']],
+      ['ns-non-ascii.json', ['contrats\u00e9']],
+      ['ns-mixed.json', ['contracts', ns129]],
+      ['ns-4096.json', ['contracts', nsMaxLen]],
+    ]) {
+      assert.throws(
+        () => loadExchangeConfig(writeConfig(name, ['agent-a'], list)),
+        /policy\.receive\.namespaces entry must match the Core V1 namespace grammar/,
+        name
+      );
+    }
+    assert.throws(
+      () =>
+        loadExchangeConfig(
+          writeConfig('ns-overlen.json', ['agent-a'], ['contracts', nsOverLen])
+        ),
+      /policy\.receive\.namespaces entry exceeds maximum length/
+    );
+
+    // Direct evaluator keeps the generic 4,096 / 4,097 string bound
+    assert.deepEqual(
+      evaluateReceivePolicy(
+        { ...validPolicy, namespaces: ['contracts', nsMaxLen] },
+        { ...validOffer, namespace: nsMaxLen }
+      ),
+      ALLOWED
+    );
+    assert.deepEqual(
+      evaluateReceivePolicy(
+        { ...validPolicy, namespaces: ['contracts', nsOverLen] },
+        validOffer
+      ),
+      DENIED
+    );
+
+    // 5. Dense 10,000 vs 10,001 namespaces
+    const loadedNsMaxCount = loadExchangeConfig(
+      writeConfig('ns-maxcount.json', ['agent-a'], nsMaxCount)
+    );
+    assert.deepEqual(
+      evaluateReceivePolicy(loadedNsMaxCount.policy.receive, validOffer),
+      ALLOWED
+    );
+    assert.throws(
+      () =>
+        loadExchangeConfig(
+          writeConfig('ns-overcount.json', ['agent-a'], nsOverCount)
+        ),
+      /policy\.receive\.namespaces exceeds maximum length/
+    );
+    assert.deepEqual(
+      evaluateReceivePolicy(
+        { ...validPolicy, namespaces: nsOverCount },
+        validOffer
+      ),
+      DENIED
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

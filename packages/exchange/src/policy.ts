@@ -1,8 +1,12 @@
+import { types as nodeUtilTypes } from 'node:util';
 import type { KnowledgeExchangeOfferV1 } from '@knolo/core';
-import type { ExchangeReceivePolicy } from './config.js';
+import {
+  MAX_POLICY_ARRAY_LENGTH,
+  MAX_POLICY_STRING_LENGTH,
+  type ExchangeReceivePolicy,
+} from './config.js';
 
 const hasOwn = Object.prototype.hasOwnProperty;
-const objectPrototype = Object.prototype;
 const objectCreate = Object.create;
 const getPrototypeOf = Object.getPrototypeOf;
 const stringTrim = String.prototype.trim;
@@ -13,24 +17,66 @@ const getOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
 const defineProperty = Object.defineProperty;
 const isSafeInteger = Number.isSafeInteger;
 const objectIs = Object.is;
+const numberFn = Number;
+const stringFn = String;
 
-const MAX_POLICY_ARRAY_LENGTH = 10_000;
-const MAX_POLICY_STRING_LENGTH = 4_096;
+const isDate = nodeUtilTypes.isDate;
+const isMap = nodeUtilTypes.isMap;
+const isSet = nodeUtilTypes.isSet;
+const isRegExp = nodeUtilTypes.isRegExp;
+const isArrayBufferView = nodeUtilTypes.isArrayBufferView;
+const isAnyArrayBuffer = nodeUtilTypes.isAnyArrayBuffer;
+const isPromise = nodeUtilTypes.isPromise;
+const isNativeError = nodeUtilTypes.isNativeError;
+const isBoxedPrimitive = nodeUtilTypes.isBoxedPrimitive;
+const isWeakMap = nodeUtilTypes.isWeakMap;
+const isWeakSet = nodeUtilTypes.isWeakSet;
+const isMapIterator = nodeUtilTypes.isMapIterator;
+const isSetIterator = nodeUtilTypes.isSetIterator;
+const isGeneratorObject = nodeUtilTypes.isGeneratorObject;
+const isArgumentsObject = nodeUtilTypes.isArgumentsObject;
 
 const DENIED = { ok: false, code: 'policy-denied' } as const;
 
-type OwnDataRead = { ok: true; found: boolean; value: unknown } | { ok: false };
+type OwnDataRead = { ok: true; value: unknown } | { ok: false };
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+type CapturedStringArray = {
+  source: object;
+  length: number;
+  descriptors: Record<number, PropertyDescriptor | undefined>;
+};
+
+function isRejectedBuiltin(value: object): boolean {
+  return (
+    isDate(value) ||
+    isMap(value) ||
+    isSet(value) ||
+    isRegExp(value) ||
+    isArrayBufferView(value) ||
+    isAnyArrayBuffer(value) ||
+    isPromise(value) ||
+    isNativeError(value) ||
+    isBoxedPrimitive(value) ||
+    isWeakMap(value) ||
+    isWeakSet(value) ||
+    isMapIterator(value) ||
+    isSetIterator(value) ||
+    isGeneratorObject(value) ||
+    isArgumentsObject(value)
+  );
+}
+
+function isValidRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') {
     return false;
   }
   try {
-    if (arrayIsArray(value)) {
+    if (arrayIsArray(value) || isRejectedBuiltin(value)) {
       return false;
     }
-    const proto = getPrototypeOf(value);
-    return proto === objectPrototype || proto === null;
+    // Verify prototype inspection does not throw (e.g., revoked or throwing Proxy).
+    getPrototypeOf(value);
+    return true;
   } catch {
     return false;
   }
@@ -47,7 +93,7 @@ function readOwnDataProperty(
     return { ok: false };
   }
   if (desc === undefined) {
-    return { ok: true, found: false, value: undefined };
+    return { ok: true, value: undefined };
   }
   if (
     !reflectApply(hasOwn, desc, ['enumerable']) ||
@@ -58,7 +104,7 @@ function readOwnDataProperty(
   ) {
     return { ok: false };
   }
-  return { ok: true, found: true, value: desc.value };
+  return { ok: true, value: desc.value };
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -100,7 +146,9 @@ function readOwnArrayLength(value: object): number | null {
   return length;
 }
 
-function snapshotNonEmptyStringArray(value: unknown): string[] | null {
+function captureStringArrayDescriptors(
+  value: unknown
+): CapturedStringArray | null {
   try {
     if (!arrayIsArray(value)) {
       return null;
@@ -114,7 +162,6 @@ function snapshotNonEmptyStringArray(value: unknown): string[] | null {
       return null;
     }
 
-    // Pass 1: capture and validate all own descriptors before invoking any getter.
     const descriptors = objectCreate(null) as Record<
       number,
       PropertyDescriptor | undefined
@@ -133,13 +180,13 @@ function snapshotNonEmptyStringArray(value: unknown): string[] | null {
         seenLength = true;
         continue;
       }
-      const index = Number(key);
+      const index = numberFn(key);
       if (
         !isSafeInteger(index) ||
         objectIs(index, -0) ||
         index < 0 ||
         index >= length ||
-        String(index) !== key
+        stringFn(index) !== key
       ) {
         return null;
       }
@@ -160,8 +207,17 @@ function snapshotNonEmptyStringArray(value: unknown): string[] | null {
     if (!seenLength || descriptorCount !== length) {
       return null;
     }
+    return { source: value, length, descriptors };
+  } catch {
+    return null;
+  }
+}
 
-    // Pass 2: materialize values from the pre-captured descriptors.
+function materializeStringArray(
+  captured: CapturedStringArray
+): string[] | null {
+  try {
+    const { source, length, descriptors } = captured;
     const out: string[] = [];
     for (let index = 0; index < length; index += 1) {
       const desc = descriptors[index];
@@ -175,7 +231,7 @@ function snapshotNonEmptyStringArray(value: unknown): string[] | null {
         if (!hasGetter || typeof desc.get !== 'function') {
           return null;
         }
-        item = reflectApply(desc.get, value, []);
+        item = reflectApply(desc.get, source, []);
       } else if (reflectApply(hasOwn, desc, ['value'])) {
         item = desc.value;
       } else {
@@ -191,7 +247,7 @@ function snapshotNonEmptyStringArray(value: unknown): string[] | null {
       outDesc.configurable = true;
       defineProperty(out, index, outDesc);
     }
-    if (readOwnArrayLength(value) !== length) {
+    if (readOwnArrayLength(source) !== length) {
       return null;
     }
     return out;
@@ -207,7 +263,7 @@ export function evaluateReceivePolicy(
     'sender' | 'artifactKind' | 'sizeBytes' | 'namespace'
   >
 ): { ok: true; rule: 'receive' } | { ok: false; code: 'policy-denied' } {
-  if (!isPlainRecord(policy) || !isPlainRecord(offer)) {
+  if (!isValidRecord(policy) || !isValidRecord(offer)) {
     return { ...DENIED };
   }
   const sendersField = readOwnDataProperty(policy, 'senders');
@@ -232,10 +288,21 @@ export function evaluateReceivePolicy(
     return { ...DENIED };
   }
 
-  const senders = snapshotNonEmptyStringArray(sendersField.value);
-  const kinds = snapshotNonEmptyStringArray(kindsField.value);
+  // Pass 1: capture all three array descriptor sets before invoking any array getter.
+  const sendersCaptured = captureStringArrayDescriptors(sendersField.value);
+  const kindsCaptured = captureStringArrayDescriptors(kindsField.value);
+  const namespacesCaptured = captureStringArrayDescriptors(
+    namespacesField.value
+  );
+  if (!sendersCaptured || !kindsCaptured || !namespacesCaptured) {
+    return { ...DENIED };
+  }
+
+  // Pass 2: materialize values from the pre-captured descriptors.
+  const senders = materializeStringArray(sendersCaptured);
+  const kinds = materializeStringArray(kindsCaptured);
+  const namespaces = materializeStringArray(namespacesCaptured);
   const maxBytes = maxBytesField.value;
-  const namespaces = snapshotNonEmptyStringArray(namespacesField.value);
   const sender = senderField.value;
   const artifactKind = artifactKindField.value;
   const sizeBytes = sizeBytesField.value;
@@ -268,7 +335,7 @@ export function evaluateReceivePolicy(
   }
   if (
     namespaces.length > 0 &&
-    (namespace === undefined || !includesExact(namespaces, namespace))
+    (!isNonEmptyString(namespace) || !includesExact(namespaces, namespace))
   ) {
     return { ...DENIED };
   }
