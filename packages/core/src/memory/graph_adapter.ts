@@ -1,4 +1,8 @@
-import { computeEdgeId, computeNodeId, normalizeClaimLabel } from '../graph/claim_graph.js';
+import {
+  computeEdgeId,
+  computeNodeId,
+  normalizeClaimLabel,
+} from '../graph/claim_graph.js';
 import type { ClaimOp } from '../graph/log.js';
 import type { MemoryEngramV1, MemoryLinkV1 } from './engram.js';
 import { validateMemoryLabels } from './label.js';
@@ -7,33 +11,70 @@ type ClaimNodeOp = Extract<ClaimOp, { op: 'upsert_node' }>;
 type ClaimEdgeOp = Extract<ClaimOp, { op: 'add_edge' }>;
 
 export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
+  if (!isPlainObject(memory)) {
+    throw new Error('Memory engram must be a plain object.');
+  }
+  const rawId = ownField(memory, 'id');
+  const memoryLabel = memoryNodeLabel(rawId as string);
+  if (!memoryLabel) {
+    throw new Error('Memory id must be a non-empty string.');
+  }
+  const rawTs = ownField(memory, 'ts');
+  if (
+    typeof rawTs !== 'number' ||
+    !Number.isFinite(rawTs) ||
+    Object.is(rawTs, -0)
+  ) {
+    throw new Error('Memory timestamp must be a finite number.');
+  }
+  const actor = ownField(memory, 'actor');
+  if (typeof actor !== 'string' || !actor.trim()) {
+    throw new Error('Memory actor must be a non-empty string.');
+  }
+  const links = ownField(memory, 'links');
+  if (!Array.isArray(links)) {
+    throw new Error('Memory links must be an array.');
+  }
+  const rawLabels = ownField(memory, 'labels') as
+    MemoryEngramV1['labels'] | undefined;
+
   const nodeOps = new Map<string, ClaimNodeOp>();
   const edgeOps = new Map<string, ClaimEdgeOp>();
 
-  const memoryLabel = memoryNodeLabel(memory.id);
-  upsertNode(nodeOps, memoryLabel, memory.ts, memory.actor);
+  upsertNode(nodeOps, memoryLabel, rawTs, actor);
 
-  for (const label of validateMemoryLabels(memory.labels)) {
+  for (const label of validateMemoryLabels(rawLabels)) {
     const entityLabel = normalizeClaimLabel(label);
     if (!entityLabel) continue;
-    upsertNode(nodeOps, entityLabel, memory.ts, memory.actor);
-    upsertEdge(edgeOps, memoryLabel, 'mentions', entityLabel, memory.ts, memory.actor);
+    upsertNode(nodeOps, entityLabel, rawTs, actor);
+    upsertEdge(edgeOps, memoryLabel, 'mentions', entityLabel, rawTs, actor);
   }
 
-  for (const link of sortedLinks(memory.links)) {
+  for (const link of sortedLinks(links)) {
     const relation = normalizeClaimLabel(link.relation);
     if (!relation) continue;
 
     const targetLabel = memoryNodeLabel(link.to);
+    if (!targetLabel) continue;
     upsertNode(nodeOps, targetLabel, link.ts, link.actor);
-    upsertEdge(edgeOps, memoryLabel, relation, targetLabel, link.ts, link.actor);
+    upsertEdge(
+      edgeOps,
+      memoryLabel,
+      relation,
+      targetLabel,
+      link.ts,
+      link.actor
+    );
   }
 
   return [...nodeOps.values(), ...edgeOps.values()];
 }
 
 function memoryNodeLabel(id: string): string {
-  return normalizeClaimLabel(`memory ${id}`);
+  if (typeof id !== 'string') return '';
+  const normalizedId = normalizeClaimLabel(id);
+  if (!normalizedId) return '';
+  return normalizeClaimLabel(`memory ${normalizedId}`);
 }
 
 function upsertNode(
@@ -79,12 +120,66 @@ function upsertEdge(
   });
 }
 
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownField(obj: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
 function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
-  return [...memoryLinks].sort((a, b) =>
-    a.ts - b.ts ||
-    a.actor.localeCompare(b.actor) ||
-    a.relation.localeCompare(b.relation) ||
-    a.to.localeCompare(b.to) ||
-    a.id.localeCompare(b.id)
+  const copy: MemoryLinkV1[] = [];
+  for (let i = 0; i < memoryLinks.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(memoryLinks, i)) {
+      throw new Error('Memory links must not contain sparse holes.');
+    }
+    const link = memoryLinks[i];
+    if (!isPlainObject(link)) {
+      throw new Error('Memory link must be a plain object.');
+    }
+    const ts = ownField(link, 'ts');
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || Object.is(ts, -0)) {
+      throw new Error('Memory link timestamp must be a finite number.');
+    }
+    const actor = ownField(link, 'actor');
+    const relation = ownField(link, 'relation');
+    const from = ownField(link, 'from');
+    const to = ownField(link, 'to');
+    const id = ownField(link, 'id');
+    if (
+      typeof actor !== 'string' ||
+      typeof relation !== 'string' ||
+      typeof to !== 'string' ||
+      typeof id !== 'string'
+    ) {
+      throw new Error('Memory link fields must be strings.');
+    }
+    if (!actor.trim()) {
+      throw new Error('Memory link actor must be a non-empty string.');
+    }
+    copy.push({
+      version: 1,
+      id,
+      from: typeof from === 'string' ? from : '',
+      to,
+      relation,
+      ts,
+      actor,
+    });
+  }
+  return copy.sort(
+    (a, b) =>
+      a.ts - b.ts ||
+      compareCodeUnits(a.actor, b.actor) ||
+      compareCodeUnits(a.relation, b.relation) ||
+      compareCodeUnits(a.to, b.to) ||
+      compareCodeUnits(a.id, b.id)
   );
 }

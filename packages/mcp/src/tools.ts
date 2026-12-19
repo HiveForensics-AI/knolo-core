@@ -1,5 +1,6 @@
 import {
   KNOLO_SEARCH_DESCRIPTION,
+  KnoloPluginError,
   type KnoloOpenClawService,
 } from '@knolo/tools';
 import { type McpServer } from '@modelcontextprotocol/server';
@@ -17,6 +18,12 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
+function ownOption(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 export function registerKnoloTools(
   server: McpServer,
   options: {
@@ -30,16 +37,63 @@ export function registerKnoloTools(
     beforeRead?: () => Promise<void>;
   }
 ): void {
-  const {
-    service,
-    agentId,
-    sessionId,
-    maxHits,
-    graphs,
-    hasKite,
-    refresh,
-    beforeRead,
-  } = options;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Tool registration options must be an object.'
+    );
+  }
+  const record = options as Record<string, unknown>;
+  const service = ownOption(record, 'service') as KnoloOpenClawService;
+  const agentId = ownOption(record, 'agentId') as string;
+  const sessionId = ownOption(record, 'sessionId') as string | undefined;
+  const maxHits = ownOption(record, 'maxHits') as number;
+  const graphs = ownOption(record, 'graphs') as ReadonlyMap<
+    string,
+    PinnedKarGraph
+  >;
+  const hasKite = ownOption(record, 'hasKite') as boolean | undefined;
+  const refresh = ownOption(record, 'refresh') as ImageRefresh | undefined;
+  const beforeRead = ownOption(record, 'beforeRead') as
+    (() => Promise<void>) | undefined;
+
+  if (!service || typeof service !== 'object') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'service must be a valid KnoloOpenClawService instance.'
+    );
+  }
+  if (typeof agentId !== 'string' || !agentId.trim()) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'agentId must be a non-empty string.'
+    );
+  }
+  if (
+    typeof maxHits !== 'number' ||
+    !Number.isSafeInteger(maxHits) ||
+    maxHits < 1
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'maxHits must be a positive safe integer.'
+    );
+  }
+  if (!(graphs instanceof Map)) {
+    throw new KnoloPluginError('IMAGE_INVALID', 'graphs must be a Map.');
+  }
+  if (refresh !== undefined && typeof refresh !== 'function') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'refresh must be a function when provided.'
+    );
+  }
+  if (beforeRead !== undefined && typeof beforeRead !== 'function') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'beforeRead must be a function when provided.'
+    );
+  }
   const prepare = async () => {
     if (beforeRead) {
       await beforeRead();
@@ -68,9 +122,10 @@ export function registerKnoloTools(
             ...(imageIds === undefined || imageIds === null
               ? {}
               : { imageIds }),
-            ...(limit === undefined || limit === null
-              ? {}
-              : { limit: Math.min(limit, maxHits) }),
+            limit:
+              limit === undefined || limit === null
+                ? maxHits
+                : Math.min(limit, maxHits),
           },
           callerFrom(server, agentId, sessionId)
         );

@@ -121,37 +121,147 @@ export type ReflexEvaluationReportV1 = {
   >;
 };
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 export async function evaluateReflexPolicyV1(
   session: ReflexSessionV1,
   tasks: ReflexEvaluationTaskV1[],
   model: ReflexModelAdapterV1,
   config: ReflexEvaluationConfig = {}
 ): Promise<ReflexEvaluationReportV1> {
-  const alpha = config.alpha ?? 0.05;
-  const riskCeiling = config.riskCeiling ?? 0.05;
-  const minCoverage = config.minCoverage ?? 1;
-  const minFamilyCoverage = { ...(config.minFamilyCoverage ?? {}) };
-  if (!(alpha > 0 && alpha < 1))
-    throw new Error('Evaluation alpha must be between 0 and 1.');
-  if (!(riskCeiling > 0 && riskCeiling < 1))
-    throw new Error('Evaluation risk ceiling must be between 0 and 1.');
-  if (!(minCoverage >= 0 && minCoverage <= 1))
-    throw new Error('Evaluation minimum coverage must be between 0 and 1.');
-  for (const [family, floor] of Object.entries(minFamilyCoverage)) {
-    if (!(floor >= 0 && floor <= 1))
-      throw new Error(
-        `Evaluation minimum coverage for ${family} must be between 0 and 1.`
-      );
-  }
+  if (!config || typeof config !== 'object' || Array.isArray(config))
+    throw new Error('Evaluation config must be an object.');
+  const alpha =
+    own(config, 'alpha') && config.alpha !== undefined ? config.alpha : 0.05;
+  const riskCeiling =
+    own(config, 'riskCeiling') && config.riskCeiling !== undefined
+      ? config.riskCeiling
+      : 0.05;
+  const minCoverage =
+    own(config, 'minCoverage') && config.minCoverage !== undefined
+      ? config.minCoverage
+      : 1;
+  const rawMinFamilyCoverage = own(config, 'minFamilyCoverage')
+    ? config.minFamilyCoverage
+    : undefined;
   if (
-    config.datasetSplitDigest !== undefined &&
-    !/^sha256-[0-9a-f]{64}$/.test(config.datasetSplitDigest)
+    rawMinFamilyCoverage !== undefined &&
+    (!rawMinFamilyCoverage ||
+      typeof rawMinFamilyCoverage !== 'object' ||
+      Array.isArray(rawMinFamilyCoverage))
+  ) {
+    throw new Error('Evaluation minFamilyCoverage must be an object.');
+  }
+  const minFamilyCoverage: Record<string, number> = Object.create(null);
+  if (rawMinFamilyCoverage) {
+    for (const [family, floor] of Object.entries(rawMinFamilyCoverage)) {
+      if (
+        typeof floor !== 'number' ||
+        !(floor >= 0 && floor <= 1) ||
+        Object.is(floor, -0)
+      )
+        throw new Error(
+          `Evaluation minimum coverage for ${family} must be between 0 and 1.`
+        );
+      minFamilyCoverage[family] = floor;
+    }
+  }
+  if (typeof alpha !== 'number' || !(alpha > 0 && alpha < 1))
+    throw new Error('Evaluation alpha must be between 0 and 1.');
+  if (typeof riskCeiling !== 'number' || !(riskCeiling > 0 && riskCeiling < 1))
+    throw new Error('Evaluation risk ceiling must be between 0 and 1.');
+  if (
+    typeof minCoverage !== 'number' ||
+    !(minCoverage >= 0 && minCoverage <= 1) ||
+    Object.is(minCoverage, -0)
+  )
+    throw new Error('Evaluation minimum coverage must be between 0 and 1.');
+  const datasetSplitDigest = own(config, 'datasetSplitDigest')
+    ? config.datasetSplitDigest
+    : undefined;
+  if (
+    datasetSplitDigest !== undefined &&
+    (typeof datasetSplitDigest !== 'string' ||
+      !/^sha256-[0-9a-f]{64}$/.test(datasetSplitDigest))
   )
     throw new Error('Evaluation datasetSplitDigest must be a SHA-256 digest.');
-  if (!Array.isArray(tasks) || tasks.some((task) => !task.id || !task.family)) {
+  const rawPolicyId = own(config, 'policyId') ? config.policyId : undefined;
+  if (
+    rawPolicyId !== undefined &&
+    (typeof rawPolicyId !== 'string' || !rawPolicyId.trim())
+  ) {
+    throw new Error('Evaluation policyId must be a non-empty string.');
+  }
+  const policyId = rawPolicyId ?? 'reflex-finite-policy-v1';
+  if (!Array.isArray(tasks)) {
     throw new Error('Evaluation tasks require IDs and families.');
   }
-  const byFamily: ReflexEvaluationReportV1['byFamily'] = {};
+  for (let i = 0; i < tasks.length; i += 1) {
+    if (!own(tasks, i)) {
+      throw new Error('Evaluation tasks require IDs and families.');
+    }
+    const task = tasks[i];
+    if (
+      !task ||
+      typeof task !== 'object' ||
+      Array.isArray(task) ||
+      !own(task, 'id') ||
+      typeof task.id !== 'string' ||
+      !task.id.trim() ||
+      !own(task, 'family') ||
+      typeof task.family !== 'string' ||
+      !task.family.trim() ||
+      !own(task, 'query') ||
+      typeof task.query !== 'string'
+    ) {
+      throw new Error('Evaluation tasks require IDs and families.');
+    }
+  }
+  if (
+    !session ||
+    typeof session !== 'object' ||
+    Array.isArray(session) ||
+    !own(session, 'config') ||
+    !session.config ||
+    typeof session.config !== 'object' ||
+    Array.isArray(session.config) ||
+    !own(session.config, 'tokenizerId') ||
+    typeof session.config.tokenizerId !== 'string' ||
+    !session.config.tokenizerId.trim() ||
+    !own(session.config, 'maxInputTokens') ||
+    typeof session.config.maxInputTokens !== 'number' ||
+    !Number.isSafeInteger(session.config.maxInputTokens) ||
+    session.config.maxInputTokens < 0 ||
+    Object.is(session.config.maxInputTokens, -0) ||
+    !own(session, 'manifest') ||
+    !session.manifest ||
+    typeof session.manifest !== 'object' ||
+    Array.isArray(session.manifest) ||
+    !own(session.manifest, 'behaviorRoot') ||
+    typeof session.manifest.behaviorRoot !== 'string' ||
+    !session.manifest.behaviorRoot.trim()
+  ) {
+    throw new Error('Evaluation session is invalid.');
+  }
+  if (
+    !model ||
+    typeof model !== 'object' ||
+    Array.isArray(model) ||
+    !own(model, 'modelId') ||
+    typeof model.modelId !== 'string' ||
+    !model.modelId.trim() ||
+    !own(model, 'revision') ||
+    typeof model.revision !== 'string' ||
+    !model.revision.trim() ||
+    typeof model.run !== 'function'
+  ) {
+    throw new Error(
+      'Evaluation model must provide modelId, revision, and run.'
+    );
+  }
+  const byFamily: ReflexEvaluationReportV1['byFamily'] = Object.create(null);
   let answeredTasks = 0;
   let failures = 0;
   let policyViolations = 0;
@@ -159,6 +269,7 @@ export async function evaluateReflexPolicyV1(
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
   const latencies: number[] = [];
+  let runningMeanLatency = 0;
   for (const task of tasks) {
     const family = (byFamily[task.family] ??= {
       total: 0,
@@ -176,16 +287,68 @@ export async function evaluateReflexPolicyV1(
       context: selection.context,
       selectedAtomIds: selection.selectedAtomIds,
     });
-    const elapsed = performance.now() - started;
+    const elapsed = Math.max(0, performance.now() - started);
+    if (
+      !result ||
+      typeof result !== 'object' ||
+      Array.isArray(result) ||
+      !own(result, 'failure') ||
+      typeof result.failure !== 'boolean'
+    ) {
+      throw new Error(
+        `Model result for task ${task.id} must be an object with a boolean failure field.`
+      );
+    }
+    const policyViolation = own(result, 'policyViolation')
+      ? result.policyViolation
+      : undefined;
+    if (policyViolation !== undefined && typeof policyViolation !== 'boolean') {
+      throw new Error(
+        `Model result policyViolation for task ${task.id} must be a boolean.`
+      );
+    }
+    const outputTokens = own(result, 'outputTokens')
+      ? result.outputTokens
+      : undefined;
+    if (
+      outputTokens !== undefined &&
+      (typeof outputTokens !== 'number' ||
+        !Number.isSafeInteger(outputTokens) ||
+        outputTokens < 0 ||
+        Object.is(outputTokens, -0))
+    ) {
+      throw new Error(
+        `Model result outputTokens for task ${task.id} must be a non-negative safe integer.`
+      );
+    }
+    const latencyMs = own(result, 'latencyMs') ? result.latencyMs : undefined;
+    if (
+      latencyMs !== undefined &&
+      (typeof latencyMs !== 'number' ||
+        !Number.isFinite(latencyMs) ||
+        latencyMs < 0 ||
+        Object.is(latencyMs, -0))
+    ) {
+      throw new Error(
+        `Model result latencyMs for task ${task.id} must be a non-negative finite number.`
+      );
+    }
+    const resolvedTokens = outputTokens ?? 0;
+    if (totalOutputTokens + resolvedTokens > Number.MAX_SAFE_INTEGER) {
+      throw new Error('Evaluation totalOutputTokens exceeded safe range.');
+    }
+    const resolvedLatency = latencyMs ?? elapsed;
     answeredTasks++;
     totalInputTokens += selection.receipt.inputTokens;
-    totalOutputTokens += result.outputTokens ?? 0;
-    latencies.push(result.latencyMs ?? elapsed);
+    totalOutputTokens += resolvedTokens;
+    latencies.push(resolvedLatency);
+    runningMeanLatency +=
+      (resolvedLatency - runningMeanLatency) / latencies.length;
     family.answered++;
+    const output = own(result, 'output') ? result.output : undefined;
     const outputInvalid =
-      result.output !== undefined &&
-      !validateReflexOutputV1(result.output, { schema: selection.outputSchema })
-        .valid;
+      output !== undefined &&
+      !validateReflexOutputV1(output, { schema: selection.outputSchema }).valid;
     if (outputInvalid) {
       outputValidationFailures++;
     }
@@ -193,7 +356,7 @@ export async function evaluateReflexPolicyV1(
       failures++;
       family.failures++;
     }
-    if (result.policyViolation) policyViolations++;
+    if (policyViolation) policyViolations++;
   }
   for (const family of Object.values(byFamily)) {
     family.coverage = family.total ? family.answered / family.total : 0;
@@ -202,7 +365,8 @@ export async function evaluateReflexPolicyV1(
     ? clopperPearsonUpper(failures, answeredTasks, alpha)
     : null;
   const coverage = tasks.length ? answeredTasks / tasks.length : 0;
-  const policyId = config.policyId ?? 'reflex-finite-policy-v1';
+  const meanLatencyMs = latencies.length ? runningMeanLatency : null;
+  const p95LatencyMs = latencies.length ? percentile(latencies, 0.95) : null;
   const policyDigest = digestDomain(
     'reflex-policy',
     canonicalCbor({
@@ -229,7 +393,7 @@ export async function evaluateReflexPolicyV1(
     policyId,
     policyDigest,
     selectionPolicyDigest: computeReflexSelectionPolicyDigestV1(session),
-    datasetSplitDigest: config.datasetSplitDigest ?? null,
+    datasetSplitDigest: datasetSplitDigest ?? null,
     metricScale: REFLEX_PROFILE_SCALE_V1 as typeof REFLEX_PROFILE_SCALE_V1,
     metrics: {
       totalTasks: tasks.length,
@@ -245,14 +409,10 @@ export async function evaluateReflexPolicyV1(
         upperFailureBound !== null ? fixedUp(upperFailureBound) : null,
       totalInputTokens,
       totalOutputTokens,
-      meanLatencyMicros: latencies.length
-        ? fixedNearest(
-            latencies.reduce((sum, value) => sum + value, 0) / latencies.length
-          )
-        : null,
-      p95LatencyMicros: latencies.length
-        ? fixedNearest(percentile(latencies, 0.95))
-        : null,
+      meanLatencyMicros:
+        meanLatencyMs !== null ? fixedNearest(meanLatencyMs) : null,
+      p95LatencyMicros:
+        p95LatencyMs !== null ? fixedNearest(p95LatencyMs) : null,
     },
     qualityByFamily: Object.fromEntries(
       Object.entries(byFamily).map(([family, value]) => [
@@ -295,7 +455,7 @@ export async function evaluateReflexPolicyV1(
     upperFailureBound !== null &&
     upperFailureBound <= riskCeiling &&
     policyViolations === 0 &&
-    config.datasetSplitDigest !== undefined &&
+    datasetSplitDigest !== undefined &&
     coverage >= minCoverage &&
     familyCoverageSatisfied;
   return {
@@ -318,10 +478,8 @@ export async function evaluateReflexPolicyV1(
     minFamilyCoverage,
     totalInputTokens,
     totalOutputTokens,
-    meanLatencyMs: latencies.length
-      ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length
-      : null,
-    p95LatencyMs: latencies.length ? percentile(latencies, 0.95) : null,
+    meanLatencyMs,
+    p95LatencyMs,
     byFamily,
   };
 }
@@ -335,7 +493,11 @@ function fixedUp(value: number): number {
 }
 
 function fixedNearest(value: number): number {
-  return Math.round(value * REFLEX_PROFILE_SCALE_V1);
+  const scaled = Math.round(value * REFLEX_PROFILE_SCALE_V1);
+  if (!Number.isFinite(value) || !Number.isSafeInteger(scaled)) {
+    throw new Error('Evaluation metric exceeds safe fixed-point range.');
+  }
+  return scaled;
 }
 
 function percentile(values: number[], quantile: number): number {
@@ -353,17 +515,21 @@ export function clopperPearsonUpper(
   alpha: number
 ): number {
   if (
-    !Number.isInteger(failures) ||
-    !Number.isInteger(trials) ||
+    typeof failures !== 'number' ||
+    typeof trials !== 'number' ||
+    !Number.isSafeInteger(failures) ||
+    !Number.isSafeInteger(trials) ||
+    Object.is(failures, -0) ||
+    Object.is(trials, -0) ||
     failures < 0 ||
     failures > trials
   ) {
     throw new Error('Invalid binomial counts.');
   }
-  if (!(alpha > 0 && alpha < 1))
+  if (typeof alpha !== 'number' || !(alpha > 0 && alpha < 1))
     throw new Error('Alpha must be between 0 and 1.');
   if (trials === 0 || failures === trials) return 1;
-  if (failures === 0) return 1 - Math.pow(alpha, 1 / trials);
+  if (failures === 0) return -Math.expm1(Math.log(alpha) / trials);
   return betaQuantile(1 - alpha, failures + 1, trials - failures);
 }
 
