@@ -231,10 +231,10 @@ async function exportAllReceipts(flags, options) {
     await mkdir(outDir, { recursive: true, mode: 0o700 });
     for (const item of prepared) {
       const target = path.join(outDir, item.fileName);
-      await writeNewFile(target, item.serialized);
+      await writeNewFile(target, item.serialized, { batch: true });
       writtenFiles.push(target);
     }
-    await writeNewFile(manifestPath, manifestSerialized);
+    await writeNewFile(manifestPath, manifestSerialized, { batch: true });
     writtenFiles.push(manifestPath);
   } catch (error) {
     for (const file of writtenFiles) {
@@ -364,30 +364,11 @@ async function verifyBundle(args, options) {
     path.resolve(cwd, bundlePath),
     'Receipt bundle'
   );
-  const resolved = await resolvePack(flags.pack, cwd, homeDir);
-  if (
-    bundle?.pack?.reference &&
-    resolved.reference &&
-    bundle.pack.reference !== resolved.reference
-  ) {
-    throw new Error('Receipt bundle pack reference does not match --pack.');
-  }
-  const bytes = await readImage(resolved.filePath);
-  const sha256 = digest(bytes);
-  if (resolved.sha256 && resolved.sha256 !== sha256) {
-    throw new Error('Image bytes do not match the lockfile pin.');
-  }
-  if (resolved.stateRoot) {
-    let image;
-    try {
-      image = core.mountKnowledgeImageV5(bytes);
-    } catch (error) {
-      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
-    }
-    if (image.stateRoot !== resolved.stateRoot) {
-      throw new Error('Image stateRoot does not match the lockfile pin.');
-    }
-  }
+  const bytes = await readBundleImage(bundle, flags.pack, 'verify', {
+    cwd,
+    homeDir,
+    core,
+  });
   const report = core.verifyKnoloReceiptBundleV1(bundle, bytes);
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
@@ -426,30 +407,11 @@ async function citeBundle(args, options) {
   } catch {
     throw new Error(`Receipt bundle is invalid JSON: ${absolute}`);
   }
-  const resolved = await resolvePack(flags.pack, cwd, homeDir);
-  if (
-    bundle?.pack?.reference &&
-    resolved.reference &&
-    bundle.pack.reference !== resolved.reference
-  ) {
-    throw new Error('Receipt bundle pack reference does not match --pack.');
-  }
-  const bytes = await readImage(resolved.filePath);
-  const sha256 = digest(bytes);
-  if (resolved.sha256 && resolved.sha256 !== sha256) {
-    throw new Error('Image bytes do not match the lockfile pin.');
-  }
-  if (resolved.stateRoot) {
-    let image;
-    try {
-      image = core.mountKnowledgeImageV5(bytes);
-    } catch (error) {
-      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
-    }
-    if (image.stateRoot !== resolved.stateRoot) {
-      throw new Error('Image stateRoot does not match the lockfile pin.');
-    }
-  }
+  const bytes = await readBundleImage(bundle, flags.pack, 'cite', {
+    cwd,
+    homeDir,
+    core,
+  });
   try {
     core.verifyKnoloReceiptBundleV1(bundle, bytes);
   } catch (error) {
@@ -501,7 +463,45 @@ function checkCitation(saved, answer) {
   throw new Error('Saved citation contains unexpected fields.');
 }
 
-async function resolvePack(spec, cwd, homeDir) {
+async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
+  const resolved = await resolvePack(spec, cwd, homeDir, action);
+  if (
+    bundle?.pack?.reference &&
+    resolved.reference &&
+    bundle.pack.reference !== resolved.reference
+  ) {
+    throw new Error('Receipt bundle pack reference does not match --pack.');
+  }
+  let bytes;
+  try {
+    bytes = await readImage(resolved.filePath);
+  } catch (error) {
+    if (resolved.reference && error?.code === 'ENOENT') {
+      throw new Error(
+        `Pack ${resolved.reference} is not in the local cache. Receipt ${action} does not contact a registry.`
+      );
+    }
+    throw error;
+  }
+  const sha256 = digest(bytes);
+  if (resolved.sha256 && resolved.sha256 !== sha256) {
+    throw new Error('Image bytes do not match the lockfile pin.');
+  }
+  if (resolved.stateRoot) {
+    let image;
+    try {
+      image = core.mountKnowledgeImageV5(bytes);
+    } catch (error) {
+      throw new Error(`Image failed V5 verification: ${messageOf(error)}`);
+    }
+    if (image.stateRoot !== resolved.stateRoot) {
+      throw new Error('Image stateRoot does not match the lockfile pin.');
+    }
+  }
+  return bytes;
+}
+
+async function resolvePack(spec, cwd, homeDir, action) {
   const packMatch = PACK_REF.exec(spec);
   if (!packMatch) {
     return {
@@ -518,27 +518,16 @@ async function resolvePack(spec, cwd, homeDir) {
   const entry = lock.packs[name];
   if (!entry?.sha256 || !HEX_64.test(entry.sha256)) {
     throw new Error(
-      `Pack ${reference} is not in knolo.lock.json. Receipt verify does not contact a registry.`
+      `Pack ${reference} is not in knolo.lock.json. Receipt ${action} does not contact a registry.`
     );
   }
   if (String(entry.version) !== version) {
     throw new Error(
-      `Lockfile pins ${name} at ${entry.version}. Receipt verify does not contact a registry.`
+      `Lockfile pins ${name} at ${entry.version}. Receipt ${action} does not contact a registry.`
     );
   }
-  const filePath = cachePath(homeDir, entry.sha256);
-  try {
-    await readFile(filePath);
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      throw new Error(
-        `Pack ${reference} is not in the local cache. Receipt verify does not contact a registry.`
-      );
-    }
-    throw error;
-  }
   return {
-    filePath,
+    filePath: cachePath(homeDir, entry.sha256),
     reference,
     sha256: entry.sha256,
     stateRoot: typeof entry.stateRoot === 'string' ? entry.stateRoot : null,
@@ -625,7 +614,25 @@ function requiredCore(core) {
   return core;
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
+
+function decodeUtf8OrThrow(bytes, label, filePath) {
+  try {
+    return FATAL_UTF8_DECODER.decode(bytes);
+  } catch {
+    throw new Error(`${label} is not valid UTF-8: ${filePath}`);
+  }
+}
+
 async function readImage(filePath) {
+  const metadata = await stat(filePath);
+  if (!metadata.isFile()) {
+    throw new Error(`Image must be a regular file: ${filePath}`);
+  }
+  if (metadata.size > MAX_IMAGE_BYTES) {
+    throw new Error(`Image is larger than ${MAX_IMAGE_BYTES} bytes.`);
+  }
   const bytes = await readFile(filePath);
   if (bytes.byteLength > MAX_IMAGE_BYTES) {
     throw new Error(`Image is larger than ${MAX_IMAGE_BYTES} bytes.`);
@@ -634,14 +641,22 @@ async function readImage(filePath) {
 }
 
 async function readJson(filePath, label) {
-  let text;
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath);
+    if (!metadata.isFile()) {
+      throw new Error(`${label} must be a regular file: ${filePath}`);
+    }
+    if (metadata.size > MAX_JSON_BYTES) {
+      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+    }
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT')
       throw new Error(`${label} was not found: ${filePath}`);
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, label, filePath);
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
     return JSON.parse(text.replace(/^\uFEFF/, ''));
@@ -652,21 +667,30 @@ async function readJson(filePath, label) {
 
 async function readLock(cwd) {
   const filePath = path.resolve(cwd, 'knolo.lock.json');
-  let text;
+  let bytes;
   try {
-    text = await readFile(filePath, 'utf8');
+    const metadata = await stat(filePath);
+    if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
+      throw new Error('knolo.lock.json must be a regular file within size limits.');
+    }
+    bytes = await readFile(filePath);
   } catch (error) {
     if (error?.code === 'ENOENT') return { packs: {} };
     throw error;
   }
+  const text = decodeUtf8OrThrow(bytes, 'knolo.lock.json', filePath);
   let value;
   try {
     value = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error('knolo.lock.json is invalid JSON.');
   }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('knolo.lock.json must be a JSON object.');
+  }
   const packs =
-    value?.packs &&
+    Object.hasOwn(value, 'packs') &&
+    value.packs &&
     typeof value.packs === 'object' &&
     !Array.isArray(value.packs)
       ? value.packs
@@ -674,7 +698,7 @@ async function readLock(cwd) {
   return { packs };
 }
 
-async function writeNewFile(filePath, text) {
+async function writeNewFile(filePath, text, { batch = false } = {}) {
   refuseOverwrite(filePath);
   await mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tempPath = path.join(
@@ -688,6 +712,20 @@ async function writeNewFile(filePath, text) {
     await link(tempPath, filePath);
   } catch (error) {
     if (error?.code === 'EEXIST') throw overwriteError(filePath);
+    if (
+      error?.syscall === 'link' &&
+      ['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS'].includes(
+        error.code
+      )
+    ) {
+      const hint = batch
+        ? ''
+        : ' Alternatively, omit --out to print JSON to stdout.';
+      throw new Error(
+        `Cannot publish ${filePath} (${error.code}). Choose a directory that permits hard links.${hint}`,
+        { cause: error }
+      );
+    }
     throw error;
   } finally {
     await unlink(tempPath).catch(() => {});
