@@ -112,6 +112,7 @@ export async function runHubAdd(
     env = process.env,
     fetchImpl = globalThis.fetch,
     core,
+    beforeInstall,
     cwd = process.cwd(),
     homeDir,
     print = console.log,
@@ -229,6 +230,7 @@ export async function runHubAdd(
         `artifact stateRoot mismatch: expected ${manifest.stateRoot}, got ${validation.stateRoot || 'none'}`
       );
     }
+    if (beforeInstall) await beforeInstall(bytes);
     const stagedCachePath = await stageCachedArtifact(
       download.tempPath,
       finalCachePath

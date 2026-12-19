@@ -52,7 +52,8 @@ async function addMount(args, options) {
     cwd,
     homeDir,
     lock: await readLock(cwd),
-    addPack: options.addPack ?? ((spec) => defaultAddPack(spec, options)),
+    addPack:
+      options.addPack ?? ((spec) => defaultAddPack(spec, options, policyPath)),
   });
   const bytes = await readImage(resolved.filePath);
   const sha256 = digest(bytes);
@@ -78,21 +79,7 @@ async function addMount(args, options) {
       `Image stateRoot does not match the pin (expected ${resolved.stateRoot}, got ${image.stateRoot}). Check knolo.lock.json and the image file before retrying. Nothing was written.`
     );
   }
-  const policy = await readPolicy(policyPath);
-  let policyRoot;
-  try {
-    policyRoot = core.knowledgePolicyRootV5(policy);
-  } catch (error) {
-    throw new Error(
-      `Policy is invalid: ${messageOf(error)} Nothing was written.`
-    );
-  }
-  if (policyRoot !== image.commit.policyRoot) {
-    throw new Error(
-      `Policy root does not match the image (policy ${policyRoot}, image ${image.commit.policyRoot}). Check that --policy points to the exact policy JSON used when building this image. Nothing was written.`
-    );
-  }
-  const principal = readerPrincipal(policy);
+  const principal = await readMountPrincipal(core, policyPath, image);
   const identity = mountIdentity(loaded.value, flags.agent);
   const id = flags.id ?? resolved.id;
   assertId(id, 'mount id');
@@ -264,10 +251,33 @@ function lockStateRoot(lock, sha256) {
   return found;
 }
 
-async function defaultAddPack(ref, options) {
+async function readMountPrincipal(core, policyPath, image) {
+  const policy = await readPolicy(policyPath);
+  let policyRoot;
+  try {
+    policyRoot = core.knowledgePolicyRootV5(policy);
+  } catch (error) {
+    throw new Error(
+      `Policy is invalid: ${messageOf(error)} Nothing was written.`
+    );
+  }
+  if (image && policyRoot !== image.commit.policyRoot) {
+    throw new Error(
+      `Policy root does not match the image (policy ${policyRoot}, image ${image.commit.policyRoot}). Check that --policy points to the exact policy JSON used when building this image. Nothing was written.`
+    );
+  }
+  return readerPrincipal(policy);
+}
+
+async function defaultAddPack(ref, options, policyPath) {
   const { runHubAdd } = await import('./registry/commands.mjs');
+  const { core } = options;
+  await readMountPrincipal(core, policyPath);
   return runHubAdd([ref], {
-    core: options.core,
+    core,
+    // The policy can change during a download, before the registry commits the pin.
+    beforeInstall: (bytes) =>
+      readMountPrincipal(core, policyPath, core.mountKnowledgeImageV5(bytes)),
     cwd: options.cwd ?? process.cwd(),
     homeDir: options.homeDir ?? homedir(),
     env: options.env ?? process.env,
