@@ -548,31 +548,49 @@ export class KnoloOpenClawService {
     request: KnoloGetRequest,
     caller: KnoloCaller
   ): Promise<KnoloGetResult> {
-    const mount = this.requireMount(request.imageId, caller);
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'get request must be an object.'
+      );
+    }
+    // Snapshot every field once. Authorization below must decide on the
+    // same objectId that is later looked up and returned; re-reading
+    // request fields would let a changing getter authorize one object
+    // and read another.
+    const imageId = request.imageId;
+    const objectId = request.objectId;
+    const stateRoot = request.stateRoot;
+    const start = request.start;
+    const end = request.end;
+    const mount = this.requireMount(imageId, caller);
     if (!canReadAnyObject(mount.policy, mount.config.principal)) {
       throw new KnoloPluginError(
         'ACCESS_DENIED',
         `Knolo policy denies read access to image ${mount.config.id}.`
       );
     }
-    if (
-      typeof request.stateRoot !== 'string' ||
-      !ROOT_PATTERN.test(request.stateRoot)
-    ) {
+    if (typeof stateRoot !== 'string' || !ROOT_PATTERN.test(stateRoot)) {
       throw new KnoloPluginError(
         'QUERY_INVALID',
         'stateRoot must be a V5 SHA-256 root.'
       );
     }
-    if (request.stateRoot !== mount.image.stateRoot) {
+    if (stateRoot !== mount.image.stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
-        `Image ${request.imageId} is no longer mounted at the requested state root.`
+        `Image ${imageId} is no longer mounted at the requested state root.`
+      );
+    }
+    if (typeof objectId !== 'string' || !objectId) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'objectId must be a non-empty string.'
       );
     }
     const result = queryKnowledgeImageV5(
       mount.image,
-      `FROM * WHERE id = "${escapeEql(request.objectId)}" LIMIT 1`
+      `FROM * WHERE id = "${escapeEql(objectId)}" LIMIT 1`
     );
     if (!result.hits.length) {
       throw new KnoloPluginError(
@@ -593,11 +611,11 @@ export class KnoloOpenClawService {
     ) {
       throw new KnoloPluginError(
         'ACCESS_DENIED',
-        `Knolo policy denies read access to object ${request.objectId}.`
+        `Knolo policy denies read access to object ${objectId}.`
       );
     }
     const object = mount.image.objects.find(
-      (candidate) => candidate.id === request.objectId
+      (candidate) => candidate.id === objectId
     );
     if (!object) {
       throw new KnoloPluginError(
@@ -607,8 +625,8 @@ export class KnoloOpenClawService {
     }
     const excerpt = readExcerpt(
       object.bytes,
-      request.start,
-      request.end,
+      start,
+      end,
       this.#config.maxExcerptBytes
     );
     return {
