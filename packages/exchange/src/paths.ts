@@ -1,5 +1,8 @@
 import { homedir } from 'node:os';
 import * as path from 'node:path';
+import { hasOwnProp, isPlainRecord } from './record.js';
+
+export const MAX_EXCHANGE_PATH_LENGTH = 4_096;
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const OFFER_ID = /^sha256-[0-9a-f]{64}$/;
@@ -8,33 +11,26 @@ const POST_TRIM_CTRL = /[\u0000-\u001F\u007F]/;
 const LONE_SURROGATE =
   /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
 
-function isEnvRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
-  if (
-    value instanceof Date ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof RegExp ||
-    value instanceof Error ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value)
-  ) {
-    return false;
-  }
-  return true;
+const REFLECT_APPLY = Reflect.apply;
+const REFLECT_GET_OWN_PROPERTY_DESCRIPTOR = Reflect.getOwnPropertyDescriptor;
+const REGEXP_TEST = RegExp.prototype.test;
+const STRING_TRIM = String.prototype.trim;
+
+function testRegex(re: RegExp, value: string): boolean {
+  return REFLECT_APPLY(REGEXP_TEST, re, [value]);
 }
 
 function requireBaseDir(value: unknown, label: string): string {
   if (
     typeof value !== 'string' ||
-    PRE_TRIM_CTRL.test(value) ||
-    LONE_SURROGATE.test(value)
+    value.length > MAX_EXCHANGE_PATH_LENGTH ||
+    testRegex(PRE_TRIM_CTRL, value) ||
+    testRegex(LONE_SURROGATE, value)
   ) {
     throw new Error(`Malformed V5 exchange ${label}.`);
   }
-  const trimmed = value.trim();
-  if (trimmed.length === 0 || POST_TRIM_CTRL.test(trimmed)) {
+  const trimmed = REFLECT_APPLY(STRING_TRIM, value, []);
+  if (trimmed.length === 0 || testRegex(POST_TRIM_CTRL, trimmed)) {
     throw new Error(`Malformed V5 exchange ${label}.`);
   }
   // Return the trimmed directory: padding was already rejected as blank
@@ -48,26 +44,40 @@ export function knoloHome(
   env: NodeJS.ProcessEnv = process.env,
   home = homedir()
 ): string {
-  if (!isEnvRecord(env)) {
+  if (env !== process.env && !isPlainRecord(env)) {
     throw new Error('Malformed V5 exchange env.');
   }
-  const configured = Object.prototype.hasOwnProperty.call(env, 'KNOLO_HOME')
-    ? env.KNOLO_HOME
-    : undefined;
-  if (configured !== undefined) {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = REFLECT_GET_OWN_PROPERTY_DESCRIPTOR(env, 'KNOLO_HOME');
+  } catch {
+    throw new Error('Malformed V5 exchange KNOLO_HOME.');
+  }
+  if (desc !== undefined) {
     if (
-      typeof configured !== 'string' ||
-      PRE_TRIM_CTRL.test(configured) ||
-      LONE_SURROGATE.test(configured)
+      !desc.enumerable ||
+      hasOwnProp(desc, 'get') ||
+      hasOwnProp(desc, 'set')
     ) {
       throw new Error('Malformed V5 exchange KNOLO_HOME.');
     }
-    const trimmed = configured.trim();
-    if (trimmed.length > 0) {
-      if (POST_TRIM_CTRL.test(trimmed)) {
+    const configured = desc.value;
+    if (configured !== undefined) {
+      if (
+        typeof configured !== 'string' ||
+        configured.length > MAX_EXCHANGE_PATH_LENGTH ||
+        testRegex(PRE_TRIM_CTRL, configured) ||
+        testRegex(LONE_SURROGATE, configured)
+      ) {
         throw new Error('Malformed V5 exchange KNOLO_HOME.');
       }
-      return path.resolve(trimmed);
+      const trimmed = REFLECT_APPLY(STRING_TRIM, configured, []);
+      if (trimmed.length > 0) {
+        if (testRegex(POST_TRIM_CTRL, trimmed)) {
+          throw new Error('Malformed V5 exchange KNOLO_HOME.');
+        }
+        return path.resolve(trimmed);
+      }
     }
   }
   return path.join(requireBaseDir(home, 'home directory'), '.knolo');
@@ -76,7 +86,7 @@ export function knoloHome(
 /** Same layout as the CLI cache. This module never writes knolo.lock.json. */
 export function contentCachePath(home: string, sha256: string): string {
   const validHome = requireBaseDir(home, 'home directory');
-  if (typeof sha256 !== 'string' || !SHA256.test(sha256)) {
+  if (typeof sha256 !== 'string' || !testRegex(SHA256, sha256)) {
     throw new Error('Malformed V5 exchange sha256.');
   }
   return path.join(validHome, 'cache', 'sha256', `${sha256}.knolo`);
@@ -84,7 +94,7 @@ export function contentCachePath(home: string, sha256: string): string {
 
 export function receiptPath(home: string, receiptId: string): string {
   const validHome = requireBaseDir(home, 'home directory');
-  if (typeof receiptId !== 'string' || !OFFER_ID.test(receiptId)) {
+  if (typeof receiptId !== 'string' || !testRegex(OFFER_ID, receiptId)) {
     throw new Error('Malformed V5 exchange receipt id.');
   }
   return path.join(validHome, 'exchange', 'receipts', `${receiptId}.cbor`);
@@ -92,7 +102,7 @@ export function receiptPath(home: string, receiptId: string): string {
 
 export function partialPath(home: string, offerId: string): string {
   const validHome = requireBaseDir(home, 'home directory');
-  if (typeof offerId !== 'string' || !OFFER_ID.test(offerId)) {
+  if (typeof offerId !== 'string' || !testRegex(OFFER_ID, offerId)) {
     throw new Error('Malformed V5 exchange offer id.');
   }
   return path.join(validHome, 'exchange', 'partial', `${offerId}.part`);
@@ -100,7 +110,7 @@ export function partialPath(home: string, offerId: string): string {
 
 export function offerClaimPath(home: string, offerId: string): string {
   const validHome = requireBaseDir(home, 'home directory');
-  if (typeof offerId !== 'string' || !OFFER_ID.test(offerId)) {
+  if (typeof offerId !== 'string' || !testRegex(OFFER_ID, offerId)) {
     throw new Error('Malformed V5 exchange offer id.');
   }
   return path.join(validHome, 'exchange', 'claims', offerId);
