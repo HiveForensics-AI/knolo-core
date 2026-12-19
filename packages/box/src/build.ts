@@ -514,7 +514,10 @@ function isEnoent(error: unknown): boolean {
 async function readPins(output: string): Promise<BoxPins> {
   try {
     const parsed = JSON.parse(
-      await readFile(path.join(output, 'pins.json'), 'utf8')
+      (await readFile(path.join(output, 'pins.json'), 'utf8')).replace(
+        /^\uFEFF/,
+        ''
+      )
     ) as BoxPins;
     if (!parsed || parsed.version !== 1 || !parsed.scopes) {
       return { version: 1, scopes: {}, skipped: [] };
@@ -621,7 +624,10 @@ function autoRebuildPath(output: string): string {
 async function readAutoRebuild(output: string): Promise<BoxAutoRebuild | null> {
   try {
     const parsed = JSON.parse(
-      await readFile(autoRebuildPath(output), 'utf8')
+      (await readFile(autoRebuildPath(output), 'utf8')).replace(
+        /^\uFEFF/,
+        ''
+      )
     ) as StoredAutoRebuild;
     if (
       !parsed ||

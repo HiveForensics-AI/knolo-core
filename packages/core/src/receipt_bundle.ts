@@ -340,6 +340,7 @@ function verifyEvidence(
     );
   } else {
     requireFields(receipt, ['caller', 'recordDigest'], 'Evidence receipt');
+    rejectUnknown(receipt, EVIDENCE_FIELDS, 'Evidence receipt');
     const digest = stringField(receipt, 'recordDigest', 'Evidence receipt');
     if (!HEX_64.test(digest) || digest !== evidenceRecordDigest(receipt)) {
       throw new Error('Receipt bundle record digest mismatch.');
@@ -374,7 +375,11 @@ function verifyEvidence(
 }
 
 function parseBundle(value: unknown): ParsedBundle {
-  const bundle = record(value, 'Receipt bundle');
+  record(value, 'Receipt bundle');
+  const bundle = snapshotBundleValue(value, new Set(), '') as Record<
+    string,
+    unknown
+  >;
   rejectUnknown(
     bundle,
     ['version', 'type', 'pack', 'principal', 'policy', 'redacted', 'receipt'],
@@ -647,18 +652,19 @@ function checkQueryMatch(
   queryResult: KnowledgeQueryResultV5,
   allowedHitCount: number
 ): void {
-  if (receipt.match === undefined) return;
+  const match = own(receipt, 'match') ? receipt.match : undefined;
+  if (match === undefined) return;
   const textQuery = queryResult.plan.textQuery;
   if (textQuery) {
     const none = queryResult.hits.length === 0 || textQuery.terms.length === 0;
-    if (receipt.match !== (none ? 'none' : textQuery.mode)) {
+    if (match !== (none ? 'none' : textQuery.mode)) {
       throw new Error('Receipt bundle match does not agree with its result.');
     }
     return;
   }
-  const count =
-    typeof receipt.hitCount === 'number' ? receipt.hitCount : allowedHitCount;
-  if ((receipt.match === 'none') !== (count === 0)) {
+  const hitCount = own(receipt, 'hitCount') ? receipt.hitCount : undefined;
+  const count = typeof hitCount === 'number' ? hitCount : allowedHitCount;
+  if ((match === 'none') !== (count === 0)) {
     throw new Error('Receipt bundle match does not agree with its result.');
   }
 }
@@ -681,22 +687,65 @@ function evidenceRecordDigest(receipt: Record<string, unknown>): string {
   );
 }
 
-// main's canonicalizeJson, unchanged, so the evidence digest is the same bytes
-// as on main (since #1176 an own "__proto__" key is kept, as there).
 function canonicalizeJson(value: unknown): unknown {
   assertWithinSerializationBudget(value);
-  return canonicalizeJsonInner(value);
+  return canonicalizeJsonInner(value, new Set<object>());
 }
 
-function canonicalizeJsonInner(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalizeJsonInner);
-  if (value && typeof value === 'object') {
+function canonicalizeJsonInner(value: unknown, seen: Set<object>): unknown {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('Receipt bundle contains non-finite number.');
+    }
+    return value;
+  }
+  if (
+    typeof value === 'function' ||
+    typeof value === 'symbol' ||
+    typeof value === 'bigint' ||
+    value === undefined
+  ) {
+    throw new Error('Receipt bundle contains non-JSON value.');
+  }
+  if (typeof value !== 'object') {
+    throw new Error('Receipt bundle contains non-JSON value.');
+  }
+  if (seen.has(value)) {
+    throw new Error('Receipt bundle contains circular reference.');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        if (!own(value, i)) {
+          throw new Error('Receipt bundle contains sparse array.');
+        }
+        out[i] = canonicalizeJsonInner(value[i], seen);
+      }
+      return out;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (
+      (proto !== Object.prototype && proto !== null) ||
+      typeof (value as { toJSON?: unknown }).toJSON === 'function'
+    ) {
+      throw new Error('Receipt bundle contains non-plain object.');
+    }
     const source = value as Record<string, unknown>;
     const sorted: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(source).sort()) {
-      if (source[key] !== undefined) {
+      const entry = source[key];
+      if (entry !== undefined) {
         Object.defineProperty(sorted, key, {
-          value: canonicalizeJsonInner(source[key]),
+          value: canonicalizeJsonInner(entry, seen),
           enumerable: true,
           configurable: true,
           writable: true,
@@ -704,8 +753,9 @@ function canonicalizeJsonInner(value: unknown): unknown {
       }
     }
     return sorted;
+  } finally {
+    seen.delete(value);
   }
-  return value;
 }
 
 function parseCaller(value: unknown): void {
@@ -726,6 +776,7 @@ function parseCaller(value: unknown): void {
 
 function parseOutcome(value: unknown): void {
   const outcome = record(value, 'Evidence outcome');
+  rejectUnknown(outcome, ['status', 'ok', 'code', 'roots'], 'Evidence outcome');
   if (
     own(outcome, 'status') &&
     outcome.status !== undefined &&
@@ -822,9 +873,177 @@ function isNonNegativeSafeInt(value: unknown): value is number {
   );
 }
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+function isExoticObject(value: object): boolean {
+  return (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof Error ||
+    ArrayBuffer.isView(value) ||
+    isArrayBuffer(value) ||
+    isSharedArrayBuffer(value)
+  );
+}
+
+function snapshotBundleValue(
+  value: unknown,
+  seen: Set<object>,
+  path: string
+): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('Receipt bundle contains non-finite number.');
+    }
+    return value;
+  }
+  if (
+    typeof value === 'function' ||
+    typeof value === 'symbol' ||
+    typeof value === 'bigint' ||
+    typeof value !== 'object'
+  ) {
+    throw new Error('Receipt bundle contains non-JSON value.');
+  }
+  if (seen.has(value)) {
+    throw new Error('Receipt bundle contains circular reference.');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        if (!own(value, i)) {
+          if (path === 'receipt.returned') {
+            throw new Error('Query receipt returned entries are invalid.');
+          }
+          throw new Error('Receipt bundle contains sparse array.');
+        }
+        const item = snapshotBundleValue(value[i], seen, `${path}[${i}]`);
+        if (item === undefined) {
+          throw new Error('Receipt bundle contains non-JSON value.');
+        }
+        out[i] = item;
+      }
+      return out;
+    }
+    if (
+      isExoticObject(value) ||
+      typeof (value as { toJSON?: unknown }).toJSON === 'function'
+    ) {
+      throw new Error('Receipt bundle contains non-plain object.');
+    }
+    const source = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(source)) {
+      const childPath = path ? `${path}.${key}` : key;
+      const child = snapshotBundleValue(source[key], seen, childPath);
+      Object.defineProperty(out, key, {
+        value: child,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof ArrayBuffer) return true;
+  try {
+    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !sharedArrayBufferByteLengthGetter ||
+    !value ||
+    typeof value !== 'object'
+  ) {
+    return false;
+  }
+  if (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    value instanceof SharedArrayBuffer
+  ) {
+    return true;
+  }
+  try {
+    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  try {
+    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function assertAttachedBuffer(buf: ArrayBuffer): void {
+  try {
+    arrayBufferSlice.call(buf, 0, 0);
+  } catch {
+    throw new Error('Receipt bundle image buffer is detached.');
+  }
+}
+
 function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
-  if (input instanceof Uint8Array) return input;
-  return new Uint8Array(input);
+  if (isUint8Array(input)) {
+    if (isArrayBuffer(input.buffer)) {
+      assertAttachedBuffer(input.buffer);
+    } else if (!isSharedArrayBuffer(input.buffer)) {
+      throw new Error(
+        'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
+      );
+    }
+    return Uint8Array.from(input);
+  }
+  if (isArrayBuffer(input)) {
+    assertAttachedBuffer(input);
+    return Uint8Array.from(new Uint8Array(input));
+  }
+  if (isSharedArrayBuffer(input)) {
+    return Uint8Array.from(new Uint8Array(input));
+  }
+  throw new Error(
+    'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
+  );
 }
 
 function messageOf(error: unknown): string {
