@@ -374,10 +374,14 @@ def _optional_date(value: Json | None) -> str | None | object:
     return _MISSING
 
 
+def _is_ascii_digits(value: str) -> bool:
+    return bool(value) and all("0" <= char <= "9" for char in value)
+
+
 def _is_date(value: str) -> bool:
     if len(value) != 10 or value[4] != "-" or value[7] != "-":
         return False
-    return all(index in (4, 7) or char.isdigit() for index, char in enumerate(value))
+    return all(index in (4, 7) or "0" <= char <= "9" for index, char in enumerate(value))
 
 
 def graph_json(graph: Graph) -> Json:
@@ -744,20 +748,23 @@ def floor_micros(floor: str) -> int | None:
     if len(pieces) > 2:
         return None
     whole = pieces[0]
-    fraction = pieces[1] if len(pieces) == 2 else ""
-    if not whole or not whole.isdigit():
+    if not _is_ascii_digits(whole):
         return None
-    if fraction and (len(fraction) > 6 or not fraction.isdigit()):
+    if len(pieces) == 2:
+        fraction = pieces[1]
+        if len(fraction) > 6 or not _is_ascii_digits(fraction):
+            return None
+    else:
+        fraction = ""
+    stripped_whole = whole.lstrip("0") or "0"
+    if len(stripped_whole) > 16:
         return None
-    whole_number = int(whole)
+    whole_number = int(stripped_whole)
     if whole_number > _MAX_SAFE:
         return None
     # Rust format!("{fraction:0<6}") pads with zeros on the right.
     padded = fraction + ("0" * (6 - len(fraction)))
-    try:
-        return whole_number * 1_000_000 + int(padded)
-    except ValueError:
-        return None
+    return whole_number * 1_000_000 + int(padded)
 
 
 def _validate_bounds(value: Json) -> Bounds | None:
