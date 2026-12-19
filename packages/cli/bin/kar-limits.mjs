@@ -1,4 +1,11 @@
-import { readFileSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  openSync,
+  readSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 
 /** Matches the CEG Source byte limit. JSON and YAML reads use this cap. */
@@ -7,7 +14,14 @@ export const KAR_CLI_MAX_TEXT_BYTES = 32 * 1024 * 1024;
 /** Knowledge Image reads. Larger than source text, still bounded. */
 export const KAR_CLI_MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 
+const CHUNK_BYTES = 65536;
+
 export function resolveUserPath(file) {
+  if (typeof file !== 'string' || file.trim().length === 0 || file.includes('\0')) {
+    throw new Error(
+      'KAR_INPUT_PATH_INVALID: file path must be a non-empty string without NUL bytes.'
+    );
+  }
   return path.resolve(process.cwd(), file);
 }
 
@@ -16,15 +30,53 @@ export function resolveUserPath(file) {
  * The caller chooses the path. This does not sandbox `..`. It refuses oversized inputs.
  */
 export function readBounded(file, maxBytes) {
-  const resolved = resolveUserPath(file);
-  const stat = statSync(resolved);
-  if (!stat.isFile()) throw new Error(`KAR_INPUT_NOT_A_FILE: ${file}`);
-  if (stat.size > maxBytes) {
+  if (
+    typeof maxBytes !== 'number' ||
+    !Number.isSafeInteger(maxBytes) ||
+    Object.is(maxBytes, -0) ||
+    maxBytes < 0
+  ) {
     throw new Error(
-      `KAR_INPUT_TOO_LARGE: ${file} is ${stat.size} bytes; limit is ${maxBytes}.`
+      `KAR_INPUT_LIMIT_INVALID: maxBytes must be a non-negative safe integer.`
     );
   }
-  return readFileSync(resolved);
+  const resolved = resolveUserPath(file);
+  const preStat = statSync(resolved);
+  if (!preStat.isFile()) throw new Error(`KAR_INPUT_NOT_A_FILE: ${file}`);
+  if (preStat.size > maxBytes) {
+    throw new Error(
+      `KAR_INPUT_TOO_LARGE: ${file} is ${preStat.size} bytes; limit is ${maxBytes}.`
+    );
+  }
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  const fd = openSync(resolved, openFlags);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`KAR_INPUT_NOT_A_FILE: ${file}`);
+    if (stat.size > maxBytes) {
+      throw new Error(
+        `KAR_INPUT_TOO_LARGE: ${file} is ${stat.size} bytes; limit is ${maxBytes}.`
+      );
+    }
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const want = Math.min(CHUNK_BYTES, maxBytes - total + 1);
+      const buffer = Buffer.allocUnsafe(want);
+      const bytesRead = readSync(fd, buffer, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error(
+          `KAR_INPUT_TOO_LARGE: ${file} exceeds limit of ${maxBytes} bytes.`
+        );
+      }
+      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 // Fatal, like the other CLI readers: an invalid byte must fail the command, not

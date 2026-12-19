@@ -3,30 +3,68 @@ import * as path from 'node:path';
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const OFFER_ID = /^sha256-[0-9a-f]{64}$/;
+const PRE_TRIM_CTRL = /[\u0000-\u0008\u000A-\u001F\u007F]/;
+const POST_TRIM_CTRL = /[\u0000-\u001F\u007F]/;
+const LONE_SURROGATE =
+  /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+
+function isEnvRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
+  if (
+    value instanceof Date ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof RegExp ||
+    value instanceof Error ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 function requireBaseDir(value: unknown, label: string): string {
   if (
     typeof value !== 'string' ||
-    value.trim().length === 0 ||
-    value.includes('\0')
+    PRE_TRIM_CTRL.test(value) ||
+    LONE_SURROGATE.test(value)
   ) {
     throw new Error(`Malformed V5 exchange ${label}.`);
   }
-  return value;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || POST_TRIM_CTRL.test(trimmed)) {
+    throw new Error(`Malformed V5 exchange ${label}.`);
+  }
+  // Return the trimmed directory: padding was already rejected as blank
+  // when it leaves nothing, and a padded valid directory must not turn
+  // into a space-prefixed relative path (the same class knoloHome fixes
+  // for KNOLO_HOME by resolving the trimmed value).
+  return trimmed;
 }
 
 export function knoloHome(
   env: NodeJS.ProcessEnv = process.env,
   home = homedir()
 ): string {
-  const configured =
-    env && Object.prototype.hasOwnProperty.call(env, 'KNOLO_HOME')
-      ? env.KNOLO_HOME
-      : undefined;
-  if (typeof configured === 'string') {
+  if (!isEnvRecord(env)) {
+    throw new Error('Malformed V5 exchange env.');
+  }
+  const configured = Object.prototype.hasOwnProperty.call(env, 'KNOLO_HOME')
+    ? env.KNOLO_HOME
+    : undefined;
+  if (configured !== undefined) {
+    if (
+      typeof configured !== 'string' ||
+      PRE_TRIM_CTRL.test(configured) ||
+      LONE_SURROGATE.test(configured)
+    ) {
+      throw new Error('Malformed V5 exchange KNOLO_HOME.');
+    }
     const trimmed = configured.trim();
     if (trimmed.length > 0) {
-      if (trimmed.includes('\0')) {
+      if (POST_TRIM_CTRL.test(trimmed)) {
         throw new Error('Malformed V5 exchange KNOLO_HOME.');
       }
       return path.resolve(trimmed);
