@@ -66,31 +66,32 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
     }
     // Block IDs are stored as id + 1 in a Uint32Array with 0 as the
     // delimiter, so id must leave room for the +1 without wrapping to 0.
-    const id: unknown = block.id;
+    const blockId: unknown = block.id;
     if (
-      typeof id !== 'number' ||
-      !Number.isSafeInteger(id) ||
-      Object.is(id, -0) ||
-      id < 0 ||
-      id > 4_294_967_294
+      typeof blockId !== 'number' ||
+      !Number.isSafeInteger(blockId) ||
+      Object.is(blockId, -0) ||
+      blockId < 0 ||
+      blockId > 4_294_967_294
     ) {
       throw new RangeError('Block ID must be a non-negative safe integer.');
     }
-    if (seenBlockIds.has(id)) {
-      throw new RangeError(`Duplicate block ID: ${id}.`);
+    if (seenBlockIds.has(blockId)) {
+      throw new RangeError(`Duplicate block ID: ${blockId}.`);
     }
-    seenBlockIds.add(id);
-    if (typeof block.text !== 'string') {
+    seenBlockIds.add(blockId);
+    const text: unknown = block.text;
+    if (typeof text !== 'string') {
       throw new TypeError('Block text must be a string.');
     }
-    const toks = tokenize(block.text);
+    const toks = tokenize(text);
     const perTermPositions = new Map<number, number[]>();
     for (const tk of toks) {
-      const id = getTermId(tk.term);
-      let positions = perTermPositions.get(id);
+      const termId = getTermId(tk.term);
+      let positions = perTermPositions.get(termId);
       if (!positions) {
         positions = [];
-        perTermPositions.set(id, positions);
+        perTermPositions.set(termId, positions);
       }
       positions.push(tk.pos);
     }
@@ -101,7 +102,7 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
         blockMap = new Map();
         termBlockPositions.set(tid, blockMap);
       }
-      blockMap.set(block.id, positions);
+      blockMap.set(blockId, positions);
     }
   }
 
