@@ -17,7 +17,6 @@ import {
   evaluateKnowledgeQueryPolicyV5,
   queryKnowledgeImageV5,
   serializeKnowledgeQueryHistoryV1,
-  textQueryMatcherOfV1,
   verifyKnowledgeAuthorizationResultV5,
   verifyKnowledgeQueryHistoryV5,
   verifyKnowledgeQueryResultV5,
@@ -459,7 +458,10 @@ test('r7 G-B6: a receipt bundle verifies exactly when its query result does, at 
       },
     };
   };
-  assert.equal(verifyKnoloReceiptBundleV1(bundleOf({}, true), image.bytes).ok, true);
+  assert.equal(
+    verifyKnoloReceiptBundleV1(bundleOf({}, true), image.bytes).ok,
+    true
+  );
   assert.equal(verifyKnoloReceiptBundleV1(bundleOf({}), image.bytes).ok, true);
   const verified = [];
   for (let depth = 24; depth <= 31; depth++) {

@@ -296,13 +296,13 @@ class CborSink {
   pos = 0;
 
   constructor(initialCapacity: number) {
-    this.buf = new Uint8Array(Math.max(64, initialCapacity));
+    this.buf = new Uint8Array(Math.max(0, initialCapacity));
   }
 
   private ensure(extra: number): void {
     const needed = this.pos + extra;
     if (needed <= this.buf.length) return;
-    let nextLen = this.buf.length * 2;
+    let nextLen = Math.max(64, this.buf.length * 2);
     while (nextLen < needed) nextLen *= 2;
     const next = new Uint8Array(nextLen);
     next.set(this.buf.subarray(0, this.pos));

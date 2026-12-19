@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import {
-  canonicalCbor,
-  createKnowledgeImageV5,
-  digestDomain,
-} from '@knolo/core';
+import { createKnowledgeImageV5 } from '@knolo/core';
 
 import { KnoloOpenClawService, KnoloPluginError } from '../dist/index.js';
 

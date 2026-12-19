@@ -11,7 +11,7 @@ import {
   digestDomain,
 } from '@knolo/core';
 
-import { KnoloOpenClawService, KnoloPluginError } from '../dist/index.js';
+import { KnoloOpenClawService } from '../dist/index.js';
 
 const encoder = new TextEncoder();
 const principal = 'openclaw:support-agent';

@@ -13,12 +13,9 @@ import {
   appendKnowledgeQueryHistoryV5,
   createKnowledgeImageV5,
   createKnowledgeQueryHistoryV5,
-  deserializeKnowledgeQueryHistoryV1,
   evaluateKnowledgeQueryPolicyV5,
   queryKnowledgeImageV5,
   serializeKnowledgeQueryHistoryV1,
-  textQueryMatcherOfV1,
-  verifyKnowledgeAuthorizationResultV5,
   verifyKnowledgeQueryHistoryV5,
   verifyKnowledgeQueryResultV5,
   verifyKnoloReceiptBundleV1,
@@ -375,7 +372,10 @@ test('r8 A-m1 / B-M4: a plan error inside a query result keeps the plan message'
 test('r8 A-m2 / B-M4: falsy joins are accepted by the query and, since main #1230, rejected by the history; since r9, wrong-shaped filters and joins are rejected by the query', () => {
   for (const joins of [null, false, 0, '']) {
     const result = queryKnowledgeImageV5(image, planOf({ joins }));
-    assert.throws(() => historyOf(result), /Malformed V5 query history joins\./);
+    assert.throws(
+      () => historyOf(result),
+      /Malformed V5 query history joins\./
+    );
   }
   // r9: the query checks the shape of filters and joins before it runs, so
   // a filters or joins record is rejected even when no object has the kind.

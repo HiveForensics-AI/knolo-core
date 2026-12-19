@@ -1097,7 +1097,11 @@ function snapshotArrayV1(
   // Reject oversized dense arrays in O(1) before Reflect.ownKeys allocates an
   // index-string array proportional to length.
   const keepHoles = ctx.role === 'entries' || ctx.role === 'bundleReturned';
-  if (!keepHoles && length > SNAPSHOT_MAX_PRIMITIVES_V1 - state.primitives) {
+  const remainingElements =
+    SNAPSHOT_MAX_PRIMITIVES_V1 -
+    state.primitives +
+    (SNAPSHOT_MAX_VISITS_V1 - state.visits);
+  if (!keepHoles && length > remainingElements) {
     throw snapshotErrorV1(malformed);
   }
   let keys: readonly PropertyKey[];

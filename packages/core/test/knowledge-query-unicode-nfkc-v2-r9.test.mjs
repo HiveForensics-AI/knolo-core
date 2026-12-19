@@ -4,7 +4,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
-  snapshotPlanV1,
   snapshotRecordOnceV1,
   textQueryViolationV1,
 } from '../dist/knowledge_query_v5.js';
@@ -13,18 +12,12 @@ import {
   appendKnowledgeQueryHistoryV5,
   createKnowledgeImageV5,
   createKnowledgeQueryHistoryV5,
-  deserializeKnowledgeQueryHistoryV1,
   evaluateKnowledgeQueryPolicyV5,
   queryKnowledgeImageV5,
-  serializeKnowledgeQueryHistoryV1,
-  textQueryMatcherOfV1,
-  verifyKnowledgeAuthorizationResultV5,
-  verifyKnowledgeQueryHistoryV5,
   verifyKnowledgeQueryResultV5,
   verifyKnoloReceiptBundleV1,
   canonicalCbor,
   digestDomain,
-  parseKnowledgeQueryV5,
 } from '../dist/index.js';
 
 // Round 9: one test per round 8 review finding, plus the r9 sweep. "A" is
@@ -72,9 +65,6 @@ const planOf = (extra = {}) => ({
   },
   ...extra,
 });
-const snap = (value) => snapshotPlanV1(value, MALFORMED);
-const throwsMalformed = (fn, label) =>
-  assert.throws(fn, (error) => error.message === MALFORMED, label);
 const nest = (depth) => {
   let value = 1;
   for (let index = 0; index < depth; index++) value = { a: value };
@@ -82,12 +72,6 @@ const nest = (depth) => {
 };
 const historyOf = (result) =>
   appendKnowledgeQueryHistoryV5(createKnowledgeQueryHistoryV5(), result, 1);
-
-const nestOn = (depth, leaf) => {
-  let value = leaf;
-  for (let index = 0; index < depth; index++) value = { a: value };
-  return value;
-};
 const PLAN_MESSAGE =
   'V5 query plan must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.';
 const byteSha256 = createHash('sha256').update(image.bytes).digest('hex');

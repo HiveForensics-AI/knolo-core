@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   appendKnowledgeQueryHistoryV5,
   canonicalCbor,
@@ -17,7 +17,6 @@ import {
   digestDomain,
   evaluateKnowledgeQueryPolicyV5,
   mountKnowledgeImageV5,
-  parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   serializeKnowledgeQueryHistoryV1,
   verifyKnowledgeQueryHistoryV5,
@@ -925,7 +924,7 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
           terms: [{ text: 'cafe', phrase: false }],
         },
       }),
-    /Malformed V5 query plan\./
+    /V5 query plan must be a plain object/
   );
   assert.ok(performance.now() - startedKnownHuge < 500);
 
@@ -978,7 +977,7 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
   const policyImage = createKnowledgeImageV5({
     actor: 'test',
     policy,
-    objects: [{ kind: 'chunk', bytes: Buffer.from('café\n') }],
+    objects: [{ kind: 'chunk', bytes: Buffer.from('café\n'), meta: {} }],
   });
   const policyByteSha = createHash('sha256')
     .update(policyImage.bytes)
@@ -994,9 +993,10 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
       mode: 'all',
       rank: 'relevance',
       matcher: 'unicode-nfkc-v2',
-      terms: [{ text: 'cafe', phrase: false }],
+      terms: [{ text: 'café', phrase: false }],
     },
   });
+  assert.equal(policyRes.hits.length, 1);
   const policyAuth = evaluateKnowledgeQueryPolicyV5(
     policyImage,
     policyRes,
@@ -1033,7 +1033,7 @@ test('receipt bundle rejects oversize receipt.query and huge unknown-field primi
       policyImage.bytes
     )
   );
-  const hugeQuery = 'cafe ' + '\uFDFA'.repeat(30_000);
+  const hugeQuery = 'café ' + '\uFDFA'.repeat(30_000);
   const startedQuery = performance.now();
   assert.throws(
     () =>
@@ -1075,7 +1075,8 @@ test('legacy-v1 body relevance scoring normalizes CRLF to LF for parity with mai
       terms: [{ text: 'alpha\nbeta', phrase: true }],
     },
   });
-  // With CRLF normalized to LF in bodyText, b.md has 2 body occurrences vs 1 for a.md.
+  // Candidate filtering in legacy-v1 uses wholeWordCount -> normalizeQueryText (collapsing \s+),
+  // so both CRLF docs match; with CRLF normalized to LF in bodyText, b.md has 2 body occurrences vs 1 for a.md.
   assert.equal(res.hits.length, 2);
   const hitPaths = res.hits.map(
     (h) => crlfImage.objects.find((o) => o.id === h.objectId)?.meta?.path
@@ -1089,7 +1090,7 @@ test('foldUnicodeNfkcCasefoldV2 and collapseUnicode17WhiteSpace stay bounded und
     import {
       foldUnicodeNfkcCasefoldV2,
       collapseUnicode17WhiteSpace,
-    } from ${JSON.stringify(coreEntry)};
+    } from ${JSON.stringify(pathToFileURL(coreEntry).href)};
 
     const cases = [
       ['U+FDFA x 3.6M', '\uFDFA', 3_600_000],
