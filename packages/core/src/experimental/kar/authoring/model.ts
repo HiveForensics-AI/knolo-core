@@ -444,8 +444,60 @@ export function isRealDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const [year, month, day] = value.split('-').map((part) => Number(part));
   if (!year || !month || !day) return false;
-  const date = new Date(Date.UTC(year, month - 1, day));
+  // Date.UTC maps the years 0 to 99 to 1900 to 1999, so set the year directly.
+  const date = new Date(0);
+  date.setUTCFullYear(year, month - 1, day);
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+// A date that a producer reads out of evidence text only counts when no digit touches it,
+// so 10050-06-15 and 2026-01-011 give no date. Any decimal digit counts (Unicode category
+// Nd, as in Arabic-Indic or fullwidth digits), and a digit outside the basic plane is one
+// character of two UTF-16 units. The digits are listed here instead of read from \p{Nd},
+// so the result does not depend on the Unicode tables of the running engine.
+// The list is the Nd ranges of Unicode 17.0 (start and end of each range, 72 ranges,
+// 770 characters), read from the Unicode Character Database file
+// https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt: every line whose General_Category
+// (third field) is Nd, with the First/Last pairs of a range joined. The same ranges come
+// from listing the code points that /^\p{Nd}$/u matches on Node 24.22.3 and Node 20.20.2,
+// which both report Unicode 17.0.
+const DECIMAL_DIGIT_RANGES: readonly number[] = [
+  0x30, 0x39, 0x660, 0x669, 0x6f0, 0x6f9, 0x7c0, 0x7c9, 0x966, 0x96f, 0x9e6, 0x9ef, 0xa66, 0xa6f, 0xae6, 0xaef,
+  0xb66, 0xb6f, 0xbe6, 0xbef, 0xc66, 0xc6f, 0xce6, 0xcef, 0xd66, 0xd6f, 0xde6, 0xdef, 0xe50, 0xe59, 0xed0, 0xed9,
+  0xf20, 0xf29, 0x1040, 0x1049, 0x1090, 0x1099, 0x17e0, 0x17e9, 0x1810, 0x1819, 0x1946, 0x194f, 0x19d0, 0x19d9, 0x1a80, 0x1a89,
+  0x1a90, 0x1a99, 0x1b50, 0x1b59, 0x1bb0, 0x1bb9, 0x1c40, 0x1c49, 0x1c50, 0x1c59, 0xa620, 0xa629, 0xa8d0, 0xa8d9, 0xa900, 0xa909,
+  0xa9d0, 0xa9d9, 0xa9f0, 0xa9f9, 0xaa50, 0xaa59, 0xabf0, 0xabf9, 0xff10, 0xff19, 0x104a0, 0x104a9, 0x10d30, 0x10d39, 0x10d40, 0x10d49,
+  0x11066, 0x1106f, 0x110f0, 0x110f9, 0x11136, 0x1113f, 0x111d0, 0x111d9, 0x112f0, 0x112f9, 0x11450, 0x11459, 0x114d0, 0x114d9, 0x11650, 0x11659,
+  0x116c0, 0x116c9, 0x116d0, 0x116e3, 0x11730, 0x11739, 0x118e0, 0x118e9, 0x11950, 0x11959, 0x11bf0, 0x11bf9, 0x11c50, 0x11c59, 0x11d50, 0x11d59,
+  0x11da0, 0x11da9, 0x11de0, 0x11de9, 0x11f50, 0x11f59, 0x16130, 0x16139, 0x16a60, 0x16a69, 0x16ac0, 0x16ac9, 0x16b50, 0x16b59, 0x16d70, 0x16d79,
+  0x1ccf0, 0x1ccf9, 0x1d7ce, 0x1d7ff, 0x1e140, 0x1e149, 0x1e2f0, 0x1e2f9, 0x1e4f0, 0x1e4f9, 0x1e5f1, 0x1e5fa, 0x1e950, 0x1e959, 0x1fbf0, 0x1fbf9,
+];
+
+function isDecimalDigit(codePoint: number): boolean {
+  let low = 0;
+  let high = DECIMAL_DIGIT_RANGES.length / 2 - 1;
+  while (low <= high) {
+    const middle = (low + high) >> 1;
+    if (codePoint < DECIMAL_DIGIT_RANGES[middle * 2]) high = middle - 1;
+    else if (codePoint > DECIMAL_DIGIT_RANGES[middle * 2 + 1]) low = middle + 1;
+    else return true;
+  }
+  return false;
+}
+
+// True when the character that ends right before index is a decimal digit.
+export function isDigitBefore(text: string, index: number): boolean {
+  if (index <= 0 || index > text.length) return false;
+  const last = text.charCodeAt(index - 1);
+  const high = index >= 2 ? text.charCodeAt(index - 2) : 0;
+  const pair = last >= 0xdc00 && last <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
+  return isDecimalDigit(pair ? (high - 0xd800) * 0x400 + (last - 0xdc00) + 0x10000 : last);
+}
+
+// True when the character that starts at index is a decimal digit.
+export function isDigitAt(text: string, index: number): boolean {
+  if (index < 0 || index >= text.length) return false;
+  return isDecimalDigit(text.codePointAt(index) as number);
 }
 
 export function validIdentifier(value: string, max: number): boolean {
