@@ -5,7 +5,11 @@ export type RetrievalPlan = {
   version: 'retrieval-v4.0';
   analyzer?: { id: string; digest: string };
   normalize: string;
-  scope: { namespace?: string[]; source?: string[]; requiredPhrases?: string[][] };
+  scope: {
+    namespace?: string[];
+    source?: string[];
+    requiredPhrases?: string[][];
+  };
   generate: string[];
   constrain: string[];
   expand: { enabled: boolean; graph: boolean };
@@ -17,7 +21,25 @@ export type RetrievalPlan = {
   planHash: string;
 };
 
-export function createRetrievalPlan(input: Omit<RetrievalPlan, 'planHash'>): RetrievalPlan {
-  const canonical = JSON.stringify(input);
-  return { ...input, planHash: `sha256-${sha256Hex(getTextEncoder().encode(canonical))}` };
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function createRetrievalPlan(
+  input: Omit<RetrievalPlan, 'planHash'>
+): RetrievalPlan {
+  if (!isPlainObject(input)) {
+    throw new TypeError('Retrieval plan input must be a plain object.');
+  }
+  const { planHash: _ignored, ...rest } = input as Record<string, unknown>;
+  const canonical = JSON.stringify(rest);
+  if (typeof canonical !== 'string') {
+    throw new TypeError('Retrieval plan input must be JSON-serializable.');
+  }
+  return {
+    ...(rest as Omit<RetrievalPlan, 'planHash'>),
+    planHash: `sha256-${sha256Hex(getTextEncoder().encode(canonical))}`,
+  };
 }
