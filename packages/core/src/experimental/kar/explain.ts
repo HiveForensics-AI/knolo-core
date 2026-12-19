@@ -96,7 +96,9 @@ const ROOT_KEY_SET: ReadonlySet<string> = new Set(ROOT_KEYS);
 
 const ROOT_PATTERN = /^sha256-[0-9a-f]{64}$/;
 
-function keySet<T extends object>(record: Record<keyof T, true>): ReadonlySet<string> {
+function keySet<T extends object>(
+  record: Record<keyof T, true>
+): ReadonlySet<string> {
   return new Set(Object.keys(record));
 }
 
@@ -134,16 +136,28 @@ const DECISION_KEYS = keySet<Decision>({
   redundancy: true,
 } satisfies Record<keyof Decision, true>);
 
-const COVERAGE_PAIR_KEYS = keySet<CoveragePair>({ covered: true, required: true } satisfies Record<keyof CoveragePair, true>);
-const RATIONAL_KEYS = keySet<Rational>({ numerator: true, denominator: true } satisfies Record<keyof Rational, true>);
-const CHOICE_KEYS = keySet<EvidenceChoice>({ evidenceId: true, frontiers: true } satisfies Record<keyof EvidenceChoice, true>);
+const COVERAGE_PAIR_KEYS = keySet<CoveragePair>({
+  covered: true,
+  required: true,
+} satisfies Record<keyof CoveragePair, true>);
+const RATIONAL_KEYS = keySet<Rational>({
+  numerator: true,
+  denominator: true,
+} satisfies Record<keyof Rational, true>);
+const CHOICE_KEYS = keySet<EvidenceChoice>({
+  evidenceId: true,
+  frontiers: true,
+} satisfies Record<keyof EvidenceChoice, true>);
 const WITNESS_KEYS = keySet<Witness>({
   evidenceId: true,
   frontier: true,
   anchorId: true,
   path: true,
 } satisfies Record<keyof Witness, true>);
-const PATH_STEP_KEYS = keySet<PathStep>({ node: true, relation: true } satisfies Record<keyof PathStep, true>);
+const PATH_STEP_KEYS = keySet<PathStep>({
+  node: true,
+  relation: true,
+} satisfies Record<keyof PathStep, true>);
 const SELECTED_EVIDENCE_KEYS = keySet<KarSelectedEvidence>({
   id: true,
   source: true,
@@ -172,7 +186,11 @@ const mapPrototypeGet = Map.prototype.get;
 const mapPrototypeEntries = Map.prototype.entries;
 const mapPrototypeKeys = Map.prototype.keys;
 
-function defineOwnValue(target: object, key: PropertyKey, value: unknown): void {
+function defineOwnValue(
+  target: object,
+  key: PropertyKey,
+  value: unknown
+): void {
   // Null-prototype descriptor: a literal descriptor would inherit get/set if
   // Object.prototype.get or Object.prototype.set is polluted, making it invalid.
   const descriptor = Object.create(null) as PropertyDescriptor;
@@ -207,12 +225,52 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   }
 }
 
+function isCrossRealmObjectPrototype(proto: object): boolean {
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+  if (
+    !ctorDesc ||
+    !hasOwnField(ctorDesc, 'value') ||
+    typeof ctorDesc.value !== 'function'
+  ) {
+    return false;
+  }
+  const ctor = ctorDesc.value;
+  const ctorProtoDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
+  if (
+    !ctorProtoDesc ||
+    !hasOwnField(ctorProtoDesc, 'value') ||
+    ctorProtoDesc.value !== proto
+  ) {
+    return false;
+  }
+  const fnProto = Object.getPrototypeOf(ctor);
+  if (!fnProto || Object.getPrototypeOf(fnProto) !== proto) {
+    return false;
+  }
+  const toStringDesc = Object.getOwnPropertyDescriptor(proto, 'toString');
+  const hasOwnDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+  return (
+    Boolean(
+      toStringDesc &&
+      hasOwnField(toStringDesc, 'value') &&
+      typeof toStringDesc.value === 'function'
+    ) &&
+    Boolean(
+      hasOwnDesc &&
+      hasOwnField(hasOwnDesc, 'value') &&
+      typeof hasOwnDesc.value === 'function'
+    )
+  );
+}
+
 function isStrictPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
     if (Array.isArray(value)) return false;
     const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    if (proto === Object.prototype || proto === null) return true;
+    return isCrossRealmObjectPrototype(proto);
   } catch {
     return false;
   }
@@ -220,7 +278,7 @@ function isStrictPlainObject(value: unknown): value is Record<string, unknown> {
 
 function readDescriptorValue(
   target: object,
-  descriptor: PropertyDescriptor,
+  descriptor: PropertyDescriptor
 ): { ok: true; value: unknown } | { ok: false } {
   if (hasOwnField(descriptor, 'get') || hasOwnField(descriptor, 'set')) {
     if (!descriptor.get) return { ok: true, value: undefined };
@@ -242,7 +300,7 @@ function readDescriptorValue(
 function collectOwnEnumerableDescriptors(
   record: Record<string, unknown>,
   allowed: ReadonlySet<string>,
-  precomputedKeys?: (string | symbol)[],
+  precomputedKeys?: (string | symbol)[]
 ): Map<string, PropertyDescriptor> | null {
   let keys: (string | symbol)[];
   if (precomputedKeys !== undefined) {
@@ -276,7 +334,7 @@ function collectOwnEnumerableDescriptors(
  */
 function optionalEnumerableOwn(
   record: Record<string, unknown>,
-  key: string,
+  key: string
 ): { ok: true; present: boolean; value: unknown } | { ok: false } {
   let descriptor: PropertyDescriptor | undefined;
   try {
@@ -284,7 +342,8 @@ function optionalEnumerableOwn(
   } catch {
     return { ok: false };
   }
-  if (descriptor === undefined) return { ok: true, present: false, value: undefined };
+  if (descriptor === undefined)
+    return { ok: true, present: false, value: undefined };
   if (descriptor.enumerable !== true) return { ok: false };
   const read = readDescriptorValue(record, descriptor);
   if (!read.ok) return { ok: false };
@@ -297,7 +356,12 @@ function readOwn(record: Record<string, unknown>, key: string): unknown {
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
 }
 
 function isFrontier(value: unknown): value is Frontier {
@@ -314,7 +378,7 @@ function isRootDigest(value: unknown): value is string {
 
 function snapshotDenseArray(
   value: unknown,
-  options?: { rejectAccessors?: boolean; maxLength?: number },
+  options?: { rejectAccessors?: boolean; maxLength?: number }
 ): unknown[] | null {
   if (!safeIsArray(value)) return null;
   let lengthDesc: PropertyDescriptor | undefined;
@@ -323,18 +387,29 @@ function snapshotDenseArray(
   } catch {
     return null;
   }
-  const length = lengthDesc && hasOwnField(lengthDesc, 'value') ? lengthDesc.value : undefined;
-  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || Object.is(length, -0) || length > MAX_ARRAY_LENGTH) {
+  const length =
+    lengthDesc && hasOwnField(lengthDesc, 'value')
+      ? lengthDesc.value
+      : undefined;
+  if (
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0) ||
+    length > MAX_ARRAY_LENGTH
+  ) {
     return null;
   }
-  if (options?.maxLength !== undefined && length > options.maxLength) return null;
+  if (options?.maxLength !== undefined && length > options.maxLength)
+    return null;
   let keys: (string | symbol)[];
   try {
     keys = Reflect.ownKeys(value);
   } catch {
     return null;
   }
-  if (options?.maxLength !== undefined && keys.length > options.maxLength + 1) return null;
+  if (options?.maxLength !== undefined && keys.length > options.maxLength + 1)
+    return null;
   // Reject symbol keys, extra named properties, and non-enumerable indexes.
   // Reflect.ownKeys only lists keys that exist, so sparse arrays stay cheap,
   // and each descriptor is captured once before reading values.
@@ -343,7 +418,13 @@ function snapshotDenseArray(
     if (key === 'length') continue;
     if (typeof key !== 'string') return null;
     const index = Number(key);
-    if (!Number.isInteger(index) || index < 0 || index >= length || String(index) !== key) return null;
+    if (
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= length ||
+      String(index) !== key
+    )
+      return null;
     let descriptor: PropertyDescriptor | undefined;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, key);
@@ -351,7 +432,8 @@ function snapshotDenseArray(
       return null;
     }
     if (!descriptor || descriptor.enumerable !== true) return null;
-    if (options?.rejectAccessors && !hasOwnField(descriptor, 'value')) return null;
+    if (options?.rejectAccessors && !hasOwnField(descriptor, 'value'))
+      return null;
     descriptors.set(index, descriptor);
   }
   if (descriptors.size !== length) return null;
@@ -388,7 +470,9 @@ function snapshotFrontierArray(value: unknown): Frontier[] | null {
   return out;
 }
 
-function snapshotFrontiersRecord(value: unknown): Record<Frontier, string[]> | null {
+function snapshotFrontiersRecord(
+  value: unknown
+): Record<Frontier, string[]> | null {
   if (!isPlainObject(value)) return null;
   const descriptors = collectOwnEnumerableDescriptors(value, FRONTIER_SET);
   if (!descriptors) return null;
@@ -420,7 +504,9 @@ function snapshotRoots(value: unknown): Roots | null {
   return out;
 }
 
-function snapshotCoverage(value: unknown): Record<Frontier, CoveragePair> | null {
+function snapshotCoverage(
+  value: unknown
+): Record<Frontier, CoveragePair> | null {
   if (!isPlainObject(value)) return null;
   const descriptors = collectOwnEnumerableDescriptors(value, FRONTIER_SET);
   if (!descriptors) return null;
@@ -439,8 +525,15 @@ function snapshotCoverage(value: unknown): Record<Frontier, CoveragePair> | null
     const coveredRead = readDescriptorValue(pair, coveredDesc);
     const requiredRead = readDescriptorValue(pair, requiredDesc);
     if (!coveredRead.ok || !requiredRead.ok) return null;
-    if (!isNonNegativeSafeInt(coveredRead.value) || !isNonNegativeSafeInt(requiredRead.value)) return null;
-    defineOwnValue(out, frontier, { covered: coveredRead.value, required: requiredRead.value });
+    if (
+      !isNonNegativeSafeInt(coveredRead.value) ||
+      !isNonNegativeSafeInt(requiredRead.value)
+    )
+      return null;
+    defineOwnValue(out, frontier, {
+      covered: coveredRead.value,
+      required: requiredRead.value,
+    });
   }
   return out;
 }
@@ -455,11 +548,19 @@ function snapshotRational(value: unknown): Rational | null {
   const numRead = readDescriptorValue(value, numDesc);
   const denRead = readDescriptorValue(value, denDesc);
   if (!numRead.ok || !denRead.ok) return null;
-  if (!isNonNegativeSafeInt(numRead.value) || !isNonNegativeSafeInt(denRead.value) || denRead.value <= 0) return null;
+  if (
+    !isNonNegativeSafeInt(numRead.value) ||
+    !isNonNegativeSafeInt(denRead.value) ||
+    denRead.value <= 0
+  )
+    return null;
   return { numerator: numRead.value, denominator: denRead.value };
 }
 
-function snapshotDecision(value: unknown, expectedStatus: Status): Decision | null {
+function snapshotDecision(
+  value: unknown,
+  expectedStatus: Status
+): Decision | null {
   if (!isPlainObject(value)) return null;
   const descriptors = collectOwnEnumerableDescriptors(value, DECISION_KEYS);
   if (!descriptors) return null;
@@ -467,13 +568,15 @@ function snapshotDecision(value: unknown, expectedStatus: Status): Decision | nu
   const profileDesc = descriptors.get('profile');
   const cardinalityDesc = descriptors.get('cardinality');
   const coverageDesc = descriptors.get('coverage');
-  if (!statusDesc || !profileDesc || !cardinalityDesc || !coverageDesc) return null;
+  if (!statusDesc || !profileDesc || !cardinalityDesc || !coverageDesc)
+    return null;
   const statusRead = readDescriptorValue(value, statusDesc);
   if (!statusRead.ok || statusRead.value !== expectedStatus) return null;
   const profileRead = readDescriptorValue(value, profileDesc);
   if (!profileRead.ok || typeof profileRead.value !== 'string') return null;
   const cardinalityRead = readDescriptorValue(value, cardinalityDesc);
-  if (!cardinalityRead.ok || !isNonNegativeSafeInt(cardinalityRead.value)) return null;
+  if (!cardinalityRead.ok || !isNonNegativeSafeInt(cardinalityRead.value))
+    return null;
   const coverageRead = readDescriptorValue(value, coverageDesc);
   if (!coverageRead.ok) return null;
   const coverage = snapshotCoverage(coverageRead.value);
@@ -553,7 +656,11 @@ function snapshotWitnesses(value: unknown): Witness[] | null {
     const frontierRead = readDescriptorValue(item, frontierDesc);
     if (!frontierRead.ok || !isFrontier(frontierRead.value)) return null;
     const anchorRead = readDescriptorValue(item, anchorDesc);
-    if (!anchorRead.ok || (anchorRead.value !== null && typeof anchorRead.value !== 'string')) return null;
+    if (
+      !anchorRead.ok ||
+      (anchorRead.value !== null && typeof anchorRead.value !== 'string')
+    )
+      return null;
     const pathRead = readDescriptorValue(item, pathDesc);
     if (!pathRead.ok) return null;
     const rawPath = snapshotDenseArray(pathRead.value);
@@ -564,14 +671,26 @@ function snapshotWitnesses(value: unknown): Witness[] | null {
       if (!step) return null;
       path.push(step);
     }
-    out.push({ evidenceId: idRead.value, frontier: frontierRead.value, anchorId: anchorRead.value, path });
+    out.push({
+      evidenceId: idRead.value,
+      frontier: frontierRead.value,
+      anchorId: anchorRead.value,
+      path,
+    });
   }
   return out;
 }
 
-function snapshotCertificate(value: unknown, precomputedKeys?: (string | symbol)[]): KarResult | null {
+function snapshotCertificate(
+  value: unknown,
+  precomputedKeys?: (string | symbol)[]
+): KarResult | null {
   if (!isPlainObject(value)) return null;
-  const descriptors = collectOwnEnumerableDescriptors(value, CERTIFICATE_KEYS, precomputedKeys);
+  const descriptors = collectOwnEnumerableDescriptors(
+    value,
+    CERTIFICATE_KEYS,
+    precomputedKeys
+  );
   if (!descriptors) return null;
   for (const key of CERTIFICATE_KEYS) {
     if (!descriptors.has(key)) return null;
@@ -580,7 +699,10 @@ function snapshotCertificate(value: unknown, precomputedKeys?: (string | symbol)
   if (!versionRead.ok || versionRead.value !== KAR_VERSION) return null;
   const statusRead = readDescriptorValue(value, descriptors.get('status')!);
   if (!statusRead.ok || !isStatus(statusRead.value)) return null;
-  const evidenceIdsRead = readDescriptorValue(value, descriptors.get('evidenceIds')!);
+  const evidenceIdsRead = readDescriptorValue(
+    value,
+    descriptors.get('evidenceIds')!
+  );
   if (!evidenceIdsRead.ok) return null;
   const evidenceIds = snapshotStringArray(evidenceIdsRead.value);
   if (!evidenceIds) return null;
@@ -588,11 +710,17 @@ function snapshotCertificate(value: unknown, precomputedKeys?: (string | symbol)
   if (!choicesRead.ok) return null;
   const choices = snapshotChoices(choicesRead.value);
   if (!choices) return null;
-  const frontiersRead = readDescriptorValue(value, descriptors.get('frontiers')!);
+  const frontiersRead = readDescriptorValue(
+    value,
+    descriptors.get('frontiers')!
+  );
   if (!frontiersRead.ok) return null;
   const frontiers = snapshotFrontiersRecord(frontiersRead.value);
   if (!frontiers) return null;
-  const witnessesRead = readDescriptorValue(value, descriptors.get('witnesses')!);
+  const witnessesRead = readDescriptorValue(
+    value,
+    descriptors.get('witnesses')!
+  );
   if (!witnessesRead.ok) return null;
   const witnesses = snapshotWitnesses(witnessesRead.value);
   if (!witnesses) return null;
@@ -626,7 +754,7 @@ function cloneMetadataValue(
   value: unknown,
   ancestors: Set<object>,
   depth: number,
-  state: { visited: number },
+  state: { visited: number }
 ): { ok: true; value: unknown } | { ok: false } {
   state.visited += 1;
   if (state.visited > MAX_METADATA_NODES) return { ok: false };
@@ -634,7 +762,9 @@ function cloneMetadataValue(
   const kind = typeof value;
   if (kind === 'string' || kind === 'boolean') return { ok: true, value };
   if (kind === 'number') {
-    return Number.isFinite(value) && !Object.is(value, -0) ? { ok: true, value } : { ok: false };
+    return Number.isFinite(value) && !Object.is(value, -0)
+      ? { ok: true, value }
+      : { ok: false };
   }
   if (kind !== 'object' || depth > MAX_METADATA_DEPTH) return { ok: false };
   const object = value as object;
@@ -643,7 +773,10 @@ function cloneMetadataValue(
   try {
     if (safeIsArray(object)) {
       const remaining = MAX_METADATA_NODES - state.visited;
-      const items = snapshotDenseArray(object, { rejectAccessors: true, maxLength: remaining });
+      const items = snapshotDenseArray(object, {
+        rejectAccessors: true,
+        maxLength: remaining,
+      });
       if (!items) return { ok: false };
       const out: unknown[] = [];
       for (const item of items) {
@@ -660,8 +793,18 @@ function cloneMetadataValue(
     for (const key of keys) {
       if (typeof key !== 'string') return { ok: false };
       const descriptor = Object.getOwnPropertyDescriptor(object, key);
-      if (!descriptor || descriptor.enumerable !== true || !hasOwnField(descriptor, 'value')) return { ok: false };
-      const cloned = cloneMetadataValue(descriptor.value, ancestors, depth + 1, state);
+      if (
+        !descriptor ||
+        descriptor.enumerable !== true ||
+        !hasOwnField(descriptor, 'value')
+      )
+        return { ok: false };
+      const cloned = cloneMetadataValue(
+        descriptor.value,
+        ancestors,
+        depth + 1,
+        state
+      );
       if (!cloned.ok) return { ok: false };
       defineOwnValue(out, key, cloned.value);
     }
@@ -675,7 +818,9 @@ function cloneMetadataValue(
 
 function cloneMetadata(value: unknown): Record<string, unknown> | null {
   if (!isStrictPlainObject(value)) return null;
-  const cloned = cloneMetadataValue(value, new Set<object>(), 0, { visited: 0 });
+  const cloned = cloneMetadataValue(value, new Set<object>(), 0, {
+    visited: 0,
+  });
   return cloned.ok ? (cloned.value as Record<string, unknown>) : null;
 }
 
@@ -684,11 +829,24 @@ function cloneMetadata(value: unknown): Record<string, unknown> | null {
  * multi-read getter TOCTOU, rejects inherited prototypes (Object.create(plan)),
  * non-enumerable/symbol keys, sparse arrays, -0, cycles, and excessive depth/nodes.
  */
+type PlanSnapshotStage =
+  'root' | 'anchor' | 'witnessArray' | 'witnessItem' | 'other';
+
+function nextPlanStage(
+  stage: PlanSnapshotStage,
+  key: string
+): PlanSnapshotStage {
+  if (stage === 'root' && key === 'anchor') return 'anchor';
+  if (stage === 'anchor' && key === 'witness') return 'witnessArray';
+  return 'other';
+}
+
 function snapshotPlanValue(
   value: unknown,
   ancestors: Set<object>,
   depth: number,
   state: { visited: number },
+  stage: PlanSnapshotStage
 ): { ok: true; value: unknown } | { ok: false } {
   state.visited += 1;
   if (state.visited > MAX_PLAN_NODES) return { ok: false };
@@ -696,7 +854,9 @@ function snapshotPlanValue(
   const kind = typeof value;
   if (kind === 'string' || kind === 'boolean') return { ok: true, value };
   if (kind === 'number') {
-    return Number.isFinite(value) && !Object.is(value, -0) ? { ok: true, value } : { ok: false };
+    return Number.isFinite(value) && !Object.is(value, -0)
+      ? { ok: true, value }
+      : { ok: false };
   }
   if (kind !== 'object' || depth > MAX_PLAN_DEPTH) return { ok: false };
   const object = value as object;
@@ -707,9 +867,17 @@ function snapshotPlanValue(
       const remaining = MAX_PLAN_NODES - state.visited;
       const items = snapshotDenseArray(object, { maxLength: remaining });
       if (!items) return { ok: false };
+      const itemStage: PlanSnapshotStage =
+        stage === 'witnessArray' ? 'witnessItem' : 'other';
       const out: unknown[] = [];
       for (const item of items) {
-        const cloned = snapshotPlanValue(item, ancestors, depth + 1, state);
+        const cloned = snapshotPlanValue(
+          item,
+          ancestors,
+          depth + 1,
+          state,
+          itemStage
+        );
         if (!cloned.ok) return { ok: false };
         out.push(cloned.value);
       }
@@ -731,7 +899,22 @@ function snapshotPlanValue(
     for (const [key, descriptor] of captured) {
       const read = readDescriptorValue(object, descriptor);
       if (!read.ok) return { ok: false };
-      const cloned = snapshotPlanValue(read.value, ancestors, depth + 1, state);
+      // Normalize the optional supplied-witness queryTerm: undefined to absence
+      // before strict validation, preserving parity with validatePlan.
+      if (
+        stage === 'witnessItem' &&
+        key === 'queryTerm' &&
+        read.value === undefined
+      ) {
+        continue;
+      }
+      const cloned = snapshotPlanValue(
+        read.value,
+        ancestors,
+        depth + 1,
+        state,
+        nextPlanStage(stage, key)
+      );
       if (!cloned.ok) return { ok: false };
       defineOwnValue(out, key, cloned.value);
     }
@@ -745,17 +928,28 @@ function snapshotPlanValue(
 
 function snapshotRawPlan(value: unknown): unknown | null {
   if (!isStrictPlainObject(value)) return null;
-  const cloned = snapshotPlanValue(value, new Set<object>(), 0, { visited: 0 });
+  const cloned = snapshotPlanValue(
+    value,
+    new Set<object>(),
+    0,
+    { visited: 0 },
+    'root'
+  );
   return cloned.ok ? cloned.value : null;
 }
 
-function snapshotSelectedEvidence(value: unknown): KarSelectedEvidence[] | null {
+function snapshotSelectedEvidence(
+  value: unknown
+): KarSelectedEvidence[] | null {
   const raw = snapshotDenseArray(value);
   if (!raw) return null;
   const out: KarSelectedEvidence[] = [];
   for (const item of raw) {
     if (!isPlainObject(item)) return null;
-    const descriptors = collectOwnEnumerableDescriptors(item, SELECTED_EVIDENCE_KEYS);
+    const descriptors = collectOwnEnumerableDescriptors(
+      item,
+      SELECTED_EVIDENCE_KEYS
+    );
     if (!descriptors) return null;
     const idDesc = descriptors.get('id');
     const frontiersDesc = descriptors.get('frontiers');
@@ -800,7 +994,9 @@ function snapshotSelectedEvidence(value: unknown): KarSelectedEvidence[] | null 
   return out;
 }
 
-function cloneFrontiers(frontiers: Record<Frontier, string[]>): Record<Frontier, string[]> {
+function cloneFrontiers(
+  frontiers: Record<Frontier, string[]>
+): Record<Frontier, string[]> {
   return {
     F_S: [...frontiers.F_S],
     F_O: [...frontiers.F_O],
@@ -810,7 +1006,9 @@ function cloneFrontiers(frontiers: Record<Frontier, string[]>): Record<Frontier,
   };
 }
 
-function cloneCoverage(coverage: Record<Frontier, CoveragePair>): Record<Frontier, CoveragePair> {
+function cloneCoverage(
+  coverage: Record<Frontier, CoveragePair>
+): Record<Frontier, CoveragePair> {
   return {
     F_S: { ...coverage.F_S },
     F_O: { ...coverage.F_O },
@@ -870,9 +1068,16 @@ function snapshotSession(value: unknown): SessionSnapshot | null {
   if (!isPlainObject(image) || !isPlainObject(roots)) return null;
   const knowledgeRoot = readOwn(image, 'knowledgeRoot');
   const semanticRoot = readOwn(roots, 'semanticRoot');
-  if (typeof knowledgeRoot !== 'string' || typeof semanticRoot !== 'string') return null;
-  if (!isRealMap(objects) || !isRealMap(texts) || !isRealMap(nodeById)) return null;
-  if (!isPlainObject(graph) || !isPlainObject(projection) || !isPlainObject(indexes)) return null;
+  if (typeof knowledgeRoot !== 'string' || typeof semanticRoot !== 'string')
+    return null;
+  if (!isRealMap(objects) || !isRealMap(texts) || !isRealMap(nodeById))
+    return null;
+  if (
+    !isPlainObject(graph) ||
+    !isPlainObject(projection) ||
+    !isPlainObject(indexes)
+  )
+    return null;
   return {
     knowledgeRoot,
     semanticRoot,
@@ -890,7 +1095,10 @@ function snapshotSession(value: unknown): SessionSnapshot | null {
  * Applicability and necessity are filled only when the session and plan
  * recompute the same certificate. Missing inputs stay null.
  */
-export function explainKarResult(session: KarSession, result: KarEvaluation | KarResult): KarExplanation {
+export function explainKarResult(
+  session: KarSession,
+  result: KarEvaluation | KarResult
+): KarExplanation {
   // Session shape is validated once, up front (own enumerable reads, real Map
   // slots), and the same snapshot is reused so the session is never re-read.
   const sessionSnapshot = snapshotSession(session);
@@ -901,13 +1109,20 @@ export function explainKarResult(session: KarSession, result: KarEvaluation | Ka
 }
 
 /** Explain a certificate without inventing image or graph facts. */
-export function explainKarCertificate(result: KarEvaluation | KarResult): KarExplanation {
+export function explainKarCertificate(
+  result: KarEvaluation | KarResult
+): KarExplanation {
   return buildExplanation(null, result);
 }
 
-function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation | KarResult): KarExplanation {
+function buildExplanation(
+  session: SessionSnapshot | null,
+  result: KarEvaluation | KarResult
+): KarExplanation {
   if (!isPlainObject(result)) {
-    throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+    throw new Error(
+      'explainKarResult requires a KAR evaluation or certificate.'
+    );
   }
 
   let rawCertificate: unknown;
@@ -921,25 +1136,37 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
   try {
     ownKeys = Reflect.ownKeys(resultRecord);
   } catch {
-    throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+    throw new Error(
+      'explainKarResult requires a KAR evaluation or certificate.'
+    );
   }
   let precomputedCertKeys: (string | symbol)[] | undefined;
   if (ownKeys.includes('certificate')) {
-    const evalDescriptors = collectOwnEnumerableDescriptors(resultRecord, EVALUATION_KEYS, ownKeys);
+    const evalDescriptors = collectOwnEnumerableDescriptors(
+      resultRecord,
+      EVALUATION_KEYS,
+      ownKeys
+    );
     const certDesc = evalDescriptors?.get('certificate');
     if (!evalDescriptors || !certDesc) {
-      throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+      throw new Error(
+        'explainKarResult requires a KAR evaluation or certificate.'
+      );
     }
     const certRead = readDescriptorValue(resultRecord, certDesc);
     if (!certRead.ok) {
-      throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+      throw new Error(
+        'explainKarResult requires a KAR evaluation or certificate.'
+      );
     }
     rawCertificate = certRead.value;
     const planDesc = evalDescriptors.get('plan');
     if (planDesc) {
       const planRead = readDescriptorValue(resultRecord, planDesc);
       if (!planRead.ok) {
-        throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+        throw new Error(
+          'explainKarResult requires a KAR evaluation or certificate.'
+        );
       }
       rawPlan = planRead.value;
     }
@@ -947,7 +1174,9 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
     if (propDesc) {
       const propRead = readDescriptorValue(resultRecord, propDesc);
       if (!propRead.ok) {
-        throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+        throw new Error(
+          'explainKarResult requires a KAR evaluation or certificate.'
+        );
       }
       rawProposition = propRead.value;
     }
@@ -956,7 +1185,9 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
     if (selDesc) {
       const selRead = readDescriptorValue(resultRecord, selDesc);
       if (!selRead.ok) {
-        throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+        throw new Error(
+          'explainKarResult requires a KAR evaluation or certificate.'
+        );
       }
       rawSelectedEvidence = selRead.value;
     }
@@ -967,14 +1198,18 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
 
   const certificate = snapshotCertificate(rawCertificate, precomputedCertKeys);
   if (!certificate) {
-    throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+    throw new Error(
+      'explainKarResult requires a KAR evaluation or certificate.'
+    );
   }
 
   let providedSelectedEvidence: KarSelectedEvidence[] | null = null;
   if (hasSelectedEvidence && rawSelectedEvidence !== undefined) {
     providedSelectedEvidence = snapshotSelectedEvidence(rawSelectedEvidence);
     if (!providedSelectedEvidence) {
-      throw new Error('explainKarResult requires valid selectedEvidence entries.');
+      throw new Error(
+        'explainKarResult requires valid selectedEvidence entries.'
+      );
     }
   }
 
@@ -989,7 +1224,8 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
       }
     }
   }
-  const proposition = typeof rawProposition === 'string' ? rawProposition : null;
+  const proposition =
+    typeof rawProposition === 'string' ? rawProposition : null;
   const usableSession = session;
   const sessionMatches = Boolean(
     usableSession &&
@@ -1000,7 +1236,11 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
   if (sessionMatches && usableSession) {
     try {
       safeTexts = new Map<string, string>();
-      for (const [k, v] of reflectApply(mapPrototypeEntries, usableSession.texts, []) as Iterable<[unknown, unknown]>) {
+      for (const [k, v] of reflectApply(
+        mapPrototypeEntries,
+        usableSession.texts,
+        []
+      ) as Iterable<[unknown, unknown]>) {
         safeTexts.set(k as string, v as string);
       }
     } catch {
@@ -1008,10 +1248,19 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
     }
   }
   const selected = new Set(certificate.evidenceIds);
-  const choiceById = new Map(certificate.choices.map((choice) => [choice.evidenceId, choice]));
-  const admissions = sessionMatches && usableSession && plan && proposition !== null
-    ? admissionsFor(usableSession, plan, proposition, certificate, safeTexts ?? new Map())
-    : null;
+  const choiceById = new Map(
+    certificate.choices.map((choice) => [choice.evidenceId, choice])
+  );
+  const admissions =
+    sessionMatches && usableSession && plan && proposition !== null
+      ? admissionsFor(
+          usableSession,
+          plan,
+          proposition,
+          certificate,
+          safeTexts ?? new Map()
+        )
+      : null;
 
   const evidence: KarExplanationEvidence[] = [];
   const seen = new Map<Frontier, Set<string>>();
@@ -1027,7 +1276,9 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
     const requirements = admissions
       ? uniqueRequirements(admissions, witness.evidenceId, witness.frontier)
       : [];
-    const applicable = admissions ? applicableEvidence(admissions, witness.evidenceId, witness.frontier) : null;
+    const applicable = admissions
+      ? applicableEvidence(admissions, witness.evidenceId, witness.frontier)
+      : null;
     let necessary: boolean | null = null;
     if (selected.has(witness.evidenceId) && plan && admissions) {
       try {
@@ -1035,14 +1286,19 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
           plan,
           admissions,
           safeTexts ?? new Map(),
-          certificate.evidenceIds.filter((id) => id !== witness.evidenceId),
+          certificate.evidenceIds.filter((id) => id !== witness.evidenceId)
         );
       } catch {
         necessary = null;
       }
     }
     const relations = witness.path
-      .filter((step) => hasOwnField(step, 'relation') && typeof step.relation === 'string' && step.relation.length > 0)
+      .filter(
+        (step) =>
+          hasOwnField(step, 'relation') &&
+          typeof step.relation === 'string' &&
+          step.relation.length > 0
+      )
       .map((step) => step.relation!);
     evidence.push({
       evidenceId: witness.evidenceId,
@@ -1053,57 +1309,77 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
       relations,
       applicable,
       requirements,
-      necessaryForSelectedSet: certificate.status === 'SATISFIED' ? necessary : null,
-      reason: evidenceReason(certificate.status, selected.has(witness.evidenceId), necessary, requirements),
+      necessaryForSelectedSet:
+        certificate.status === 'SATISFIED' ? necessary : null,
+      reason: evidenceReason(
+        certificate.status,
+        selected.has(witness.evidenceId),
+        necessary,
+        requirements
+      ),
     });
   }
 
-  const abstention = certificate.status === 'SATISFIED' ? null : {
-    status: certificate.status,
-    reason: abstentionReason(certificate),
-  };
-  const bound = certificate.status === 'CLOSURE_BOUND_EXCEEDED' || certificate.status === 'SEARCH_BOUND_EXCEEDED'
-    ? { code: certificate.status, reason: abstentionReason(certificate) }
-    : null;
+  const abstention =
+    certificate.status === 'SATISFIED'
+      ? null
+      : {
+          status: certificate.status,
+          reason: abstentionReason(certificate),
+        };
+  const bound =
+    certificate.status === 'CLOSURE_BOUND_EXCEEDED' ||
+    certificate.status === 'SEARCH_BOUND_EXCEEDED'
+      ? { code: certificate.status, reason: abstentionReason(certificate) }
+      : null;
 
   const explanation: KarExplanation = {
     status: certificate.status,
     anchor: {
       mode: plan?.anchor.mode ?? null,
-      procedure: plan?.anchor.mode === 'recompute' ? plan.anchor.procedure : null,
-      witness: plan?.anchor.mode === 'supplied'
-        ? plan.anchor.witness.map((row) => ({
-            nodeId: row.nodeId,
-            ...(hasOwnField(row, 'queryTerm') && row.queryTerm !== undefined ? { queryTerm: row.queryTerm } : {}),
-          }))
-        : null,
+      procedure:
+        plan?.anchor.mode === 'recompute' ? plan.anchor.procedure : null,
+      witness:
+        plan?.anchor.mode === 'supplied'
+          ? plan.anchor.witness.map((row) => ({
+              nodeId: row.nodeId,
+              ...(hasOwnField(row, 'queryTerm') && row.queryTerm !== undefined
+                ? { queryTerm: row.queryTerm }
+                : {}),
+            }))
+          : null,
       anchorRoot: certificate.roots.anchorRoot,
     },
     grounding: groundingLine(plan),
     frontiers: cloneFrontiers(certificate.frontiers),
-    selectedEvidence: providedSelectedEvidence ?? certificate.evidenceIds.map((id) => {
-      const object = sessionMatches && usableSession
-        ? mapGet(usableSession.objects as Map<unknown, unknown>, id)
-        : undefined;
-      const row: KarSelectedEvidence = {
-        id,
-        frontiers: [...(choiceById.get(id)?.frontiers ?? [])],
-      };
-      // Session objects are display data: read each field once, validate its
-      // type, and omit anything malformed instead of throwing or polluting.
-      if (isPlainObject(object)) {
-        const textOwn = optionalEnumerableOwn(object, 'text');
-        if (textOwn.ok && typeof textOwn.value === 'string') defineOwnValue(row, 'text', textOwn.value);
-        const sourceOwn = optionalEnumerableOwn(object, 'source');
-        if (sourceOwn.ok && typeof sourceOwn.value === 'string') defineOwnValue(row, 'source', sourceOwn.value);
-        const metadataOwn = optionalEnumerableOwn(object, 'metadata');
-        if (metadataOwn.ok && metadataOwn.value !== undefined) {
-          const metadata = cloneMetadata(metadataOwn.value);
-          if (metadata) defineOwnValue(row, 'metadata', metadata);
+    selectedEvidence:
+      providedSelectedEvidence ??
+      certificate.evidenceIds.map((id) => {
+        const object =
+          sessionMatches && usableSession
+            ? mapGet(usableSession.objects as Map<unknown, unknown>, id)
+            : undefined;
+        const row: KarSelectedEvidence = {
+          id,
+          frontiers: [...(choiceById.get(id)?.frontiers ?? [])],
+        };
+        // Session objects are display data: read each field once, validate its
+        // type, and omit anything malformed instead of throwing or polluting.
+        if (isPlainObject(object)) {
+          const textOwn = optionalEnumerableOwn(object, 'text');
+          if (textOwn.ok && typeof textOwn.value === 'string')
+            defineOwnValue(row, 'text', textOwn.value);
+          const sourceOwn = optionalEnumerableOwn(object, 'source');
+          if (sourceOwn.ok && typeof sourceOwn.value === 'string')
+            defineOwnValue(row, 'source', sourceOwn.value);
+          const metadataOwn = optionalEnumerableOwn(object, 'metadata');
+          if (metadataOwn.ok && metadataOwn.value !== undefined) {
+            const metadata = cloneMetadata(metadataOwn.value);
+            if (metadata) defineOwnValue(row, 'metadata', metadata);
+          }
         }
-      }
-      return row;
-    }),
+        return row;
+      }),
     evidence,
     coverage: cloneCoverage(certificate.decision.coverage),
     abstention,
@@ -1117,7 +1393,9 @@ function buildExplanation(session: SessionSnapshot | null, result: KarEvaluation
 
 export function renderKarExplanation(explanation: KarExplanation): string {
   if (!isPlainObject(explanation)) {
-    throw new TypeError('renderKarExplanation requires a KAR explanation object.');
+    throw new TypeError(
+      'renderKarExplanation requires a KAR explanation object.'
+    );
   }
   const statusOwn = optionalEnumerableOwn(explanation, 'status');
   if (!statusOwn.ok || !statusOwn.present || !isStatus(statusOwn.value)) {
@@ -1125,44 +1403,77 @@ export function renderKarExplanation(explanation: KarExplanation): string {
   }
   const status = statusOwn.value;
   const groundingOwn = optionalEnumerableOwn(explanation, 'grounding');
-  if (!groundingOwn.ok || (groundingOwn.value !== null && groundingOwn.value !== undefined && typeof groundingOwn.value !== 'string')) {
-    throw new TypeError('renderKarExplanation requires a string or null grounding.');
+  if (
+    !groundingOwn.ok ||
+    (groundingOwn.value !== null &&
+      groundingOwn.value !== undefined &&
+      typeof groundingOwn.value !== 'string')
+  ) {
+    throw new TypeError(
+      'renderKarExplanation requires a string or null grounding.'
+    );
   }
   const grounding = groundingOwn.value as string | null | undefined;
   const anchorOwn = optionalEnumerableOwn(explanation, 'anchor');
-  if (!anchorOwn.ok || !anchorOwn.present || !isStrictPlainObject(anchorOwn.value)) {
+  if (
+    !anchorOwn.ok ||
+    !anchorOwn.present ||
+    !isStrictPlainObject(anchorOwn.value)
+  ) {
     throw new TypeError('renderKarExplanation requires an own anchor object.');
   }
   const anchorRootOwn = optionalEnumerableOwn(anchorOwn.value, 'anchorRoot');
-  if (!anchorRootOwn.ok || (anchorRootOwn.value !== null && anchorRootOwn.value !== undefined && typeof anchorRootOwn.value !== 'string')) {
-    throw new TypeError('renderKarExplanation requires a string or null anchorRoot.');
+  if (
+    !anchorRootOwn.ok ||
+    (anchorRootOwn.value !== null &&
+      anchorRootOwn.value !== undefined &&
+      typeof anchorRootOwn.value !== 'string')
+  ) {
+    throw new TypeError(
+      'renderKarExplanation requires a string or null anchorRoot.'
+    );
   }
   const anchorRoot = anchorRootOwn.value as string | null | undefined;
   const rawFrontiersOwn = optionalEnumerableOwn(explanation, 'frontiers');
-  if (!rawFrontiersOwn.ok || !rawFrontiersOwn.present || !isStrictPlainObject(rawFrontiersOwn.value)) {
-    throw new TypeError('renderKarExplanation requires an own frontiers object.');
+  if (
+    !rawFrontiersOwn.ok ||
+    !rawFrontiersOwn.present ||
+    !isStrictPlainObject(rawFrontiersOwn.value)
+  ) {
+    throw new TypeError(
+      'renderKarExplanation requires an own frontiers object.'
+    );
   }
   const rawFrontiers = rawFrontiersOwn.value;
   const frontiers = {} as Record<Frontier, string[]>;
   for (const frontier of FRONTIERS) {
     const rawListOwn = optionalEnumerableOwn(rawFrontiers, frontier);
     if (!rawListOwn.ok) {
-      throw new TypeError(`renderKarExplanation requires an enumerable own array for frontier ${frontier}.`);
+      throw new TypeError(
+        `renderKarExplanation requires an enumerable own array for frontier ${frontier}.`
+      );
     }
     if (!rawListOwn.present || rawListOwn.value === undefined) {
       defineOwnValue(frontiers, frontier, []);
     } else {
       const list = snapshotStringArray(rawListOwn.value);
       if (!list) {
-        throw new TypeError(`renderKarExplanation requires a dense string array for frontier ${frontier}.`);
+        throw new TypeError(
+          `renderKarExplanation requires a dense string array for frontier ${frontier}.`
+        );
       }
       defineOwnValue(frontiers, frontier, list);
     }
   }
   const rawEvidenceOwn = optionalEnumerableOwn(explanation, 'evidence');
-  const rawEvidence = rawEvidenceOwn.ok && rawEvidenceOwn.present ? snapshotDenseArray(rawEvidenceOwn.value) : null;
+  const rawEvidence =
+    rawEvidenceOwn.ok && rawEvidenceOwn.present
+      ? snapshotDenseArray(rawEvidenceOwn.value)
+      : null;
   if (!rawEvidence) {
-    throw new TypeError('renderKarExplanation requires a dense evidence array.');
+    throw new TypeError(
+      'renderKarExplanation requires a dense evidence array.'
+    );
   }
   const evidenceRows: {
     selected: boolean;
@@ -1177,7 +1488,9 @@ export function renderKarExplanation(explanation: KarExplanation): string {
   }[] = [];
   for (const item of rawEvidence) {
     if (!isPlainObject(item)) {
-      throw new TypeError('renderKarExplanation requires plain evidence entries.');
+      throw new TypeError(
+        'renderKarExplanation requires plain evidence entries.'
+      );
     }
     const selectedOwn = optionalEnumerableOwn(item, 'selected');
     const evidenceIdOwn = optionalEnumerableOwn(item, 'evidenceId');
@@ -1188,20 +1501,37 @@ export function renderKarExplanation(explanation: KarExplanation): string {
     const requirementsOwn = optionalEnumerableOwn(item, 'requirements');
     const necessaryOwn = optionalEnumerableOwn(item, 'necessaryForSelectedSet');
     const reasonOwn = optionalEnumerableOwn(item, 'reason');
-    const relations = relationsOwn.ok && relationsOwn.present ? snapshotStringArray(relationsOwn.value) : null;
-    const requirements = requirementsOwn.ok && requirementsOwn.present ? snapshotStringArray(requirementsOwn.value) : null;
+    const relations =
+      relationsOwn.ok && relationsOwn.present
+        ? snapshotStringArray(relationsOwn.value)
+        : null;
+    const requirements =
+      requirementsOwn.ok && requirementsOwn.present
+        ? snapshotStringArray(requirementsOwn.value)
+        : null;
     if (
-      !selectedOwn.ok || typeof selectedOwn.value !== 'boolean' ||
-      !evidenceIdOwn.ok || typeof evidenceIdOwn.value !== 'string' ||
-      !frontierOwn.ok || !isFrontier(frontierOwn.value) ||
-      !anchorIdOwn.ok || (anchorIdOwn.value !== null && typeof anchorIdOwn.value !== 'string') ||
+      !selectedOwn.ok ||
+      typeof selectedOwn.value !== 'boolean' ||
+      !evidenceIdOwn.ok ||
+      typeof evidenceIdOwn.value !== 'string' ||
+      !frontierOwn.ok ||
+      !isFrontier(frontierOwn.value) ||
+      !anchorIdOwn.ok ||
+      (anchorIdOwn.value !== null && typeof anchorIdOwn.value !== 'string') ||
       !relations ||
-      !applicableOwn.ok || (applicableOwn.value !== null && typeof applicableOwn.value !== 'boolean') ||
+      !applicableOwn.ok ||
+      (applicableOwn.value !== null &&
+        typeof applicableOwn.value !== 'boolean') ||
       !requirements ||
-      !necessaryOwn.ok || (necessaryOwn.value !== null && typeof necessaryOwn.value !== 'boolean') ||
-      !reasonOwn.ok || typeof reasonOwn.value !== 'string'
+      !necessaryOwn.ok ||
+      (necessaryOwn.value !== null &&
+        typeof necessaryOwn.value !== 'boolean') ||
+      !reasonOwn.ok ||
+      typeof reasonOwn.value !== 'string'
     ) {
-      throw new TypeError('renderKarExplanation received a malformed evidence entry.');
+      throw new TypeError(
+        'renderKarExplanation received a malformed evidence entry.'
+      );
     }
     evidenceRows.push({
       selected: selectedOwn.value,
@@ -1217,17 +1547,23 @@ export function renderKarExplanation(explanation: KarExplanation): string {
   }
   const rawAbstentionOwn = optionalEnumerableOwn(explanation, 'abstention');
   if (!rawAbstentionOwn.ok) {
-    throw new TypeError('renderKarExplanation requires a valid abstention object.');
+    throw new TypeError(
+      'renderKarExplanation requires a valid abstention object.'
+    );
   }
   const rawAbstention = rawAbstentionOwn.value;
   let abstentionReasonText: string | null = null;
   if (rawAbstention !== null && rawAbstention !== undefined) {
     if (!isStrictPlainObject(rawAbstention)) {
-      throw new TypeError('renderKarExplanation requires a valid abstention object.');
+      throw new TypeError(
+        'renderKarExplanation requires a valid abstention object.'
+      );
     }
     const rawReasonOwn = optionalEnumerableOwn(rawAbstention, 'reason');
     if (!rawReasonOwn.ok || typeof rawReasonOwn.value !== 'string') {
-      throw new TypeError('renderKarExplanation requires a valid abstention object.');
+      throw new TypeError(
+        'renderKarExplanation requires a valid abstention object.'
+      );
     }
     abstentionReasonText = rawReasonOwn.value;
   }
@@ -1239,13 +1575,17 @@ export function renderKarExplanation(explanation: KarExplanation): string {
   let roots: Record<(typeof ROOT_KEYS)[number], string> | null = null;
   if (rawRoots !== null && rawRoots !== undefined) {
     if (!isStrictPlainObject(rawRoots)) {
-      throw new TypeError('renderKarExplanation requires a plain roots object.');
+      throw new TypeError(
+        'renderKarExplanation requires a plain roots object.'
+      );
     }
     roots = {} as Record<(typeof ROOT_KEYS)[number], string>;
     for (const name of ROOT_KEYS) {
       const valueOwn = optionalEnumerableOwn(rawRoots, name);
       if (!valueOwn.ok || typeof valueOwn.value !== 'string') {
-        throw new TypeError(`renderKarExplanation requires an own string root for ${name}.`);
+        throw new TypeError(
+          `renderKarExplanation requires an own string root for ${name}.`
+        );
       }
       defineOwnValue(roots, name, valueOwn.value);
     }
@@ -1259,19 +1599,22 @@ export function renderKarExplanation(explanation: KarExplanation): string {
     lines.push(`frontier ${frontier} ${frontiers[frontier].join(',')}`);
   }
   for (const row of evidenceRows) {
-    lines.push([
-      row.selected ? 'selected' : 'frontier-member',
-      row.evidenceId,
-      `frontier ${row.frontier}`,
-      `anchor ${row.anchorId ?? 'lexical'}`,
-      `relations ${row.relations.join(',') || 'none'}`,
-      `applicable ${row.applicable === null ? 'unknown' : row.applicable}`,
-      `requirements ${row.requirements.join(',') || 'none'}`,
-      `necessary ${row.necessaryForSelectedSet === null ? 'unknown' : row.necessaryForSelectedSet}`,
-      row.reason,
-    ].join(' | '));
+    lines.push(
+      [
+        row.selected ? 'selected' : 'frontier-member',
+        row.evidenceId,
+        `frontier ${row.frontier}`,
+        `anchor ${row.anchorId ?? 'lexical'}`,
+        `relations ${row.relations.join(',') || 'none'}`,
+        `applicable ${row.applicable === null ? 'unknown' : row.applicable}`,
+        `requirements ${row.requirements.join(',') || 'none'}`,
+        `necessary ${row.necessaryForSelectedSet === null ? 'unknown' : row.necessaryForSelectedSet}`,
+        row.reason,
+      ].join(' | ')
+    );
   }
-  if (abstentionReasonText !== null) lines.push(`abstention ${abstentionReasonText}`);
+  if (abstentionReasonText !== null)
+    lines.push(`abstention ${abstentionReasonText}`);
   if (roots) {
     for (const name of ROOT_KEYS) {
       lines.push(`root ${name} ${roots[name]}`);
@@ -1283,44 +1626,67 @@ export function renderKarExplanation(explanation: KarExplanation): string {
 /** Human rendering of an evaluation for the CLI. */
 export function renderKarEvaluation(evaluation: KarEvaluation): string {
   if (!isPlainObject(evaluation)) {
-    throw new TypeError('renderKarEvaluation requires a KAR evaluation object.');
+    throw new TypeError(
+      'renderKarEvaluation requires a KAR evaluation object.'
+    );
   }
   const status = readOwn(evaluation, 'status');
   if (!isStatus(status)) {
     throw new TypeError('renderKarEvaluation requires a valid own status.');
   }
-  const selectedEvidence = snapshotSelectedEvidence(readOwn(evaluation, 'selectedEvidence'));
+  const selectedEvidence = snapshotSelectedEvidence(
+    readOwn(evaluation, 'selectedEvidence')
+  );
   if (!selectedEvidence) {
-    throw new TypeError('renderKarEvaluation requires a valid own selectedEvidence array.');
+    throw new TypeError(
+      'renderKarEvaluation requires a valid own selectedEvidence array.'
+    );
   }
   const frontiers = snapshotFrontiersRecord(readOwn(evaluation, 'frontiers'));
   if (!frontiers) {
-    throw new TypeError('renderKarEvaluation requires a valid own frontiers record.');
+    throw new TypeError(
+      'renderKarEvaluation requires a valid own frontiers record.'
+    );
   }
   const certificate = readOwn(evaluation, 'certificate');
   if (!isPlainObject(certificate)) {
-    throw new TypeError('renderKarEvaluation requires an own certificate object.');
+    throw new TypeError(
+      'renderKarEvaluation requires an own certificate object.'
+    );
   }
   const certRoots = readOwn(certificate, 'roots');
   if (!isPlainObject(certRoots)) {
-    throw new TypeError('renderKarEvaluation requires an own certificate.roots.karRoot string.');
+    throw new TypeError(
+      'renderKarEvaluation requires an own certificate.roots.karRoot string.'
+    );
   }
   const karRoot = readOwn(certRoots, 'karRoot');
   if (typeof karRoot !== 'string') {
-    throw new TypeError('renderKarEvaluation requires an own certificate.roots.karRoot string.');
+    throw new TypeError(
+      'renderKarEvaluation requires an own certificate.roots.karRoot string.'
+    );
   }
   const image = readOwn(evaluation, 'image');
   if (!isPlainObject(image)) {
     throw new TypeError('renderKarEvaluation requires an own image object.');
   }
   const stateRootOwn = optionalEnumerableOwn(image, 'stateRoot');
-  if (!stateRootOwn.ok || (stateRootOwn.value !== null && stateRootOwn.value !== undefined && typeof stateRootOwn.value !== 'string')) {
-    throw new TypeError('renderKarEvaluation requires a string or null image.stateRoot.');
+  if (
+    !stateRootOwn.ok ||
+    (stateRootOwn.value !== null &&
+      stateRootOwn.value !== undefined &&
+      typeof stateRootOwn.value !== 'string')
+  ) {
+    throw new TypeError(
+      'renderKarEvaluation requires a string or null image.stateRoot.'
+    );
   }
   const stateRoot = stateRootOwn.value as string | null | undefined;
   const knowledgeRoot = readOwn(image, 'knowledgeRoot');
   if (typeof knowledgeRoot !== 'string') {
-    throw new TypeError('renderKarEvaluation requires an own image.knowledgeRoot string.');
+    throw new TypeError(
+      'renderKarEvaluation requires an own image.knowledgeRoot string.'
+    );
   }
 
   const lines: string[] = [];
@@ -1334,8 +1700,12 @@ export function renderKarEvaluation(evaluation: KarEvaluation): string {
     if (members.length === 0) lines.push('(none)');
     for (const id of members) {
       const row = byId.get(id);
-      const source = row && hasOwnField(row, 'source') && row.source ? `  ${row.source}` : '';
-      const text = row && hasOwnField(row, 'text') && row.text ? `  ${row.text}` : '';
+      const source =
+        row && hasOwnField(row, 'source') && row.source
+          ? `  ${row.source}`
+          : '';
+      const text =
+        row && hasOwnField(row, 'text') && row.text ? `  ${row.text}` : '';
       lines.push(`${id}${source}${text}`);
     }
     lines.push('');
@@ -1362,7 +1732,7 @@ function admissionsFor(
   validated: Plan,
   proposition: string,
   certificate: KarResult,
-  safeTexts: Map<string, string>,
+  safeTexts: Map<string, string>
 ) {
   try {
     const recomputed = evaluateBound({
@@ -1382,15 +1752,26 @@ function admissionsFor(
     });
     if (canonicalize(recomputed) !== canonicalize(certificate)) return null;
     const nodeIds = new Set<string>();
-    for (const key of reflectApply(mapPrototypeKeys, session.nodeById, []) as Iterable<unknown>) {
+    for (const key of reflectApply(
+      mapPrototypeKeys,
+      session.nodeById,
+      []
+    ) as Iterable<unknown>) {
       nodeIds.add(key as string);
     }
     const resolved = resolveAnchor(proposition, nodeIds, validated.anchor);
     if (resolved.rejected) return null;
-    const closed = closeFrontiers(session.graph, validated, resolved.commitment.nodes, session.indexes);
+    const closed = closeFrontiers(
+      session.graph,
+      validated,
+      resolved.commitment.nodes,
+      session.indexes
+    );
     if (!closed.ok) return null;
-    if (canonicalize(closed.witnesses) !== canonicalize(certificate.witnesses)) return null;
-    if (canonicalize(closed.frontiers) !== canonicalize(certificate.frontiers)) return null;
+    if (canonicalize(closed.witnesses) !== canonicalize(certificate.witnesses))
+      return null;
+    if (canonicalize(closed.frontiers) !== canonicalize(certificate.frontiers))
+      return null;
     return closed.admissions;
   } catch {
     return null;
@@ -1398,31 +1779,54 @@ function admissionsFor(
 }
 
 function uniqueRequirements(
-  admissions: readonly { evidenceId: string; frontier: Frontier; applicable: boolean; requirements: string[] }[],
+  admissions: readonly {
+    evidenceId: string;
+    frontier: Frontier;
+    applicable: boolean;
+    requirements: string[];
+  }[],
   evidenceId: string,
-  frontier: Frontier,
+  frontier: Frontier
 ): string[] {
   const found = new Set<string>();
   for (const admission of admissions) {
-    if (admission.evidenceId !== evidenceId || admission.frontier !== frontier || !admission.applicable) continue;
+    if (
+      admission.evidenceId !== evidenceId ||
+      admission.frontier !== frontier ||
+      !admission.applicable
+    )
+      continue;
     for (const requirement of admission.requirements) found.add(requirement);
   }
   return [...found].sort();
 }
 
 function applicableEvidence(
-  admissions: readonly { evidenceId: string; frontier: Frontier; applicable: boolean }[],
+  admissions: readonly {
+    evidenceId: string;
+    frontier: Frontier;
+    applicable: boolean;
+  }[],
   evidenceId: string,
-  frontier: Frontier,
+  frontier: Frontier
 ): boolean | null {
-  const rows = admissions.filter((admission) => admission.evidenceId === evidenceId && admission.frontier === frontier);
+  const rows = admissions.filter(
+    (admission) =>
+      admission.evidenceId === evidenceId && admission.frontier === frontier
+  );
   if (rows.length === 0) return null;
   return rows.some((admission) => admission.applicable);
 }
 
-function evidenceReason(status: Status, selected: boolean, necessary: boolean | null, requirements: string[]): string {
+function evidenceReason(
+  status: Status,
+  selected: boolean,
+  necessary: boolean | null,
+  requirements: string[]
+): string {
   if (!selected) return 'left out of the selected set';
-  if (status !== 'SATISFIED') return 'listed on a frontier while the decision did not select a set';
+  if (status !== 'SATISFIED')
+    return 'listed on a frontier while the decision did not select a set';
   if (necessary === null) return 'selected; necessity was not recomputed';
   if (necessary) {
     return requirements.length > 0
@@ -1454,22 +1858,31 @@ function abstentionReason(certificate: KarResult): string {
       const pair = certificate.decision.coverage[frontier];
       return pair.required > 0 && pair.covered < pair.required;
     });
-    const populated = FRONTIERS.filter((frontier) => certificate.frontiers[frontier].length > 0);
+    const populated = FRONTIERS.filter(
+      (frontier) => certificate.frontiers[frontier].length > 0
+    );
     const which = unmet.length > 0 ? unmet.join(',') : 'requirements';
     return `unsatisfied ${which}; returned evidence count ${certificate.evidenceIds.length}; populated frontiers ${populated.join(',') || 'none'}; no top-k fallback`;
   }
-  if (status === 'GRAPH_NOT_BOUND') return 'the committed evidence graph is not bound to this knowledge image';
-  if (status === 'ANCHOR_REJECTED') return 'the supplied anchor names a node outside the committed graph';
-  if (status === 'CLOSURE_BOUND_EXCEEDED') return 'closure exceeded a plan resource bound and the frontiers were emptied';
-  if (status === 'SEARCH_BOUND_EXCEEDED') return 'exact cover exceeded maxCoverVisits before a minimum set was proven; the selected set is empty';
+  if (status === 'GRAPH_NOT_BOUND')
+    return 'the committed evidence graph is not bound to this knowledge image';
+  if (status === 'ANCHOR_REJECTED')
+    return 'the supplied anchor names a node outside the committed graph';
+  if (status === 'CLOSURE_BOUND_EXCEEDED')
+    return 'closure exceeded a plan resource bound and the frontiers were emptied';
+  if (status === 'SEARCH_BOUND_EXCEEDED')
+    return 'exact cover exceeded maxCoverVisits before a minimum set was proven; the selected set is empty';
   if (status === 'PLAN_INVALID') return 'the plan is not a valid KAR plan';
-  if (status === 'GRAPH_INVALID') return 'the image or committed evidence graph is not valid';
+  if (status === 'GRAPH_INVALID')
+    return 'the image or committed evidence graph is not valid';
   return status;
 }
 
 function witnessOrder(left: Witness, right: Witness): number {
-  if (left.frontier !== right.frontier) return left.frontier < right.frontier ? -1 : 1;
-  if (left.evidenceId !== right.evidenceId) return left.evidenceId < right.evidenceId ? -1 : 1;
+  if (left.frontier !== right.frontier)
+    return left.frontier < right.frontier ? -1 : 1;
+  if (left.evidenceId !== right.evidenceId)
+    return left.evidenceId < right.evidenceId ? -1 : 1;
   const a = left.anchorId ?? '';
   const b = right.anchorId ?? '';
   return a < b ? -1 : a > b ? 1 : 0;
