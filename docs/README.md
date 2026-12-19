@@ -140,6 +140,9 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.5` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
   evidence requirements were met.
+- [OpenInference](../examples/openinference/README.md) — trace local retrieval
+  with OpenTelemetry. Replay every query receipt before returning hits and
+  keep queries, excerpts and caller details out of the span.
 - [Haystack](integrations/haystack.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.5` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
