@@ -15,6 +15,8 @@ node packages/box/bin/knolo-box.mjs mcp
 
 `mcp` spawns `knolo-mcp --config <output>/knolo-mcp.json` with stdio inherited. The parent does not write to stdout. Logs stay on stderr. A changed image, or a changed `knolo-mcp.json`, is checked on the next tool call. When the file matches the pin in `knolo-mcp.json`, that call serves the new image, `knolo_verify` is valid, and the `knolo_status` `stateRoot` matches `knolo-box status`. A scope removed from that config is no longer served, even when its old image file is still on disk. A file that does not match the pin returns `IMAGE_INVALID` and no hits. An unchanged file stays loaded.
 
+When you call `initBox` with `merge: true`, you can pass the result directly to `buildBox`. The returned paths resolve as they do in `loadBoxConfig`. The config file keeps the original relative paths and placeholders.
+
 ## What gets indexed
 
 The default computer is `$GROK_HOME` or `~/.grok`. Output defaults to `~/.knolo/box/`. Paths in a config file may use `~`, `$GROK_HOME`, and `${GROK_HOME}`. A relative path in a config file is resolved against the directory that holds the file, so `build`, `watch`, and the MCP `ensure-fresh` hook read the same roots from any working directory.
