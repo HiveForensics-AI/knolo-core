@@ -15,6 +15,15 @@ _KITE_WORLD_FORMAT = "knolo-kite-world-1"
 _KITE_RULES_FORMAT = "knolo-kite-rules-1"
 _KITE_COMPLETENESS_FORMAT = "knolo-kite-completeness-1"
 _KITE_CHANGE_KINDS = frozenset({"retract", "amend", "conflict"})
+# Caps from KITE_BOUNDS, enforced by resolveKiteBounds in packages/core/src/kite.
+# Replay enumerates every change subset up to maxCounterfactualChanges, so an
+# uncapped world can demand 2^n variants.
+_KITE_BOUND_CAPS = {
+    "maxCounterfactualChanges": 2,
+    "maxGraphNodes": 5000,
+    "maxRetrievals": 64,
+    "maxVariants": 2048,
+}
 
 
 @dataclass
@@ -387,6 +396,12 @@ def _parse_world(value: Json) -> _World:
         bounds_json,
         ["maxCounterfactualChanges", "maxGraphNodes", "maxRetrievals", "maxVariants"],
     )
+    bounds = _Bounds(
+        _bound(bounds_json, "maxGraphNodes"),
+        _bound(bounds_json, "maxVariants"),
+        _bound(bounds_json, "maxCounterfactualChanges"),
+        _bound(bounds_json, "maxRetrievals"),
+    )
     rules_json = _get(value, "rules")
     _expect_keys(
         rules_json,
@@ -481,12 +496,7 @@ def _parse_world(value: Json) -> _World:
         ),
         declarations,
         changes,
-        _Bounds(
-            _integer(bounds_json, "maxGraphNodes"),
-            _integer(bounds_json, "maxVariants"),
-            _integer(bounds_json, "maxCounterfactualChanges"),
-            _integer(bounds_json, "maxRetrievals"),
-        ),
+        bounds,
     )
 
 
@@ -631,6 +641,14 @@ def _integer(value: Json, key: str) -> int:
     number = item.as_int()
     if number is None or number < 0:
         raise ValueError(f"{key} must be unsigned")
+    return number
+
+
+def _bound(value: Json, key: str) -> int:
+    number = _integer(value, key)
+    cap = _KITE_BOUND_CAPS[key]
+    if number < 1 or number > cap:
+        raise ValueError(f"{key} must be an integer from 1 to {cap}")
     return number
 
 
