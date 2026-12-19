@@ -787,7 +787,9 @@ const V5_SUPERBLOCK_SIZE: usize = 128;
 const V5_SEGMENT_HEADER_SIZE: usize = 48;
 const V5_DATA_START: usize = V5_HEADER_SIZE + V5_SUPERBLOCK_SIZE * 2;
 const V5_MAX_SEGMENT: u64 = 512 * 1024 * 1024;
+const V5_MAX_SEGMENTS: usize = 1024;
 const V5_MAX_CBOR_DEPTH: u32 = 32;
+const V5_EQL_MAX_SAFE_INT: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnowledgeObjectV1 {
@@ -1672,8 +1674,15 @@ fn parse_query_literal(token: Option<&QueryToken>) -> Result<CborValue, KnoloErr
         Some(QueryToken::Word(value)) if value == "true" => Ok(CborValue::Bool(true)),
         Some(QueryToken::Word(value)) if value == "false" => Ok(CborValue::Bool(false)),
         Some(QueryToken::Word(value)) if value == "null" => Ok(CborValue::Null),
-        Some(QueryToken::Word(value)) if value.parse::<i64>().is_ok() => {
-            let number = value.parse::<i64>().unwrap();
+        Some(QueryToken::Word(value)) => {
+            let digits = value.strip_prefix('-').unwrap_or(value);
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(KnoloError::InvalidPack("V5 EQL WHERE requires a scalar literal".into()));
+            }
+            let number = value.parse::<i64>().map_err(|_| KnoloError::InvalidPack("V5 EQL integer literal out of safe range".into()))?;
+            if !(-V5_EQL_MAX_SAFE_INT..=V5_EQL_MAX_SAFE_INT).contains(&number) {
+                return Err(KnoloError::InvalidPack("V5 EQL integer literal out of safe range".into()));
+            }
             if number >= 0 { Ok(CborValue::UInt(number as u64)) } else { Ok(CborValue::NInt(number)) }
         }
         _ => Err(KnoloError::InvalidPack("V5 EQL WHERE requires a scalar literal".into())),
@@ -1884,6 +1893,9 @@ fn parse_v5_image(bytes: &[u8]) -> Result<KnowledgeImage, KnoloError> {
     let mut offset = V5_DATA_START;
     let mut required_seen = [false; 3];
     while offset < bytes.len() {
+        if segments.len() >= V5_MAX_SEGMENTS {
+            return Err(KnoloError::InvalidPack("V5 image exceeds the segment limit".into()));
+        }
         let segment = read_v5_segment(bytes, offset)?;
         if !matches!(segment.kind, 1..=3) && segment.kind < 128 { return Err(KnoloError::InvalidPack("unknown non-optional V5 segment".into())); }
         if segment.kind <= 3 && segment.flags != 0 && !(matches!(segment.kind, 1 | 2) && segment.flags == 1) {
