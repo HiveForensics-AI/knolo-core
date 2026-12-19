@@ -39,12 +39,29 @@ function isReadableValue(value) {
   }
 }
 
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function isSharedArrayBuffer(buffer) {
+  if (!isNonNullObject(buffer)) return false;
+  if (typeof sharedArrayBufferByteLengthGetter === 'function') {
+    try {
+      sharedArrayBufferByteLengthGetter.call(buffer);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return (
+    Object.prototype.toString.call(buffer) === '[object SharedArrayBuffer]'
+  );
+}
+
 function decodeBytes(bytes) {
-  if (
-    ArrayBuffer.isView(bytes) &&
-    typeof SharedArrayBuffer === 'function' &&
-    bytes.buffer instanceof SharedArrayBuffer
-  ) {
+  if (ArrayBuffer.isView(bytes) && isSharedArrayBuffer(bytes.buffer)) {
     return textDecoder.decode(
       new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice()
     );
@@ -88,41 +105,63 @@ function formatErrorMessage(error) {
   }
 }
 
-function clonePlainFallback(value, seen) {
+function clonePlainFallback(value, active, cloned) {
   if (!isNonNullObject(value)) return value;
-  if (seen.has(value)) return Object.create(null);
-  seen.add(value);
-  if (Array.isArray(value)) {
-    const len = value.length;
-    if (!Number.isSafeInteger(len) || len < 0) return [];
-    const arr = [];
-    for (let i = 0; i < len; i += 1) {
-      if (Object.prototype.hasOwnProperty.call(value, i)) {
-        arr.push(clonePlainFallback(value[i], seen));
+  if (active.has(value)) return Object.create(null);
+  if (cloned.has(value)) return cloned.get(value);
+  active.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const len = value.length;
+      if (!Number.isSafeInteger(len) || len < 0) return [];
+      const arr = [];
+      for (const key of Object.keys(value)) {
+        const idx = Number(key);
+        if (
+          Number.isInteger(idx) &&
+          idx >= 0 &&
+          String(idx) === key &&
+          idx < len
+        ) {
+          Object.defineProperty(arr, idx, {
+            __proto__: null,
+            value: clonePlainFallback(value[key], active, cloned),
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
       }
+      if (len <= 0xffffffff && arr.length < len) {
+        arr.length = len;
+      }
+      cloned.set(value, arr);
+      return arr;
     }
-    return arr;
+    const copy = Object.create(null);
+    for (const key of Object.keys(value)) {
+      Object.defineProperty(copy, key, {
+        __proto__: null,
+        value: clonePlainFallback(value[key], active, cloned),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    cloned.set(value, copy);
+    return copy;
+  } finally {
+    active.delete(value);
   }
-  const copy = Object.create(null);
-  for (const key of Object.keys(value)) {
-    Object.defineProperty(copy, key, {
-      __proto__: null,
-      value: clonePlainFallback(value[key], seen),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
-  }
-  return copy;
 }
 
-function cloneMeta(meta) {
+export function cloneMeta(meta) {
   if (!isNonNullObject(meta)) return meta;
   try {
     return structuredClone(meta);
   } catch {
     try {
-      return clonePlainFallback(meta, new WeakSet());
+      return clonePlainFallback(meta, new WeakSet(), new WeakMap());
     } catch {
       return Object.create(null);
     }

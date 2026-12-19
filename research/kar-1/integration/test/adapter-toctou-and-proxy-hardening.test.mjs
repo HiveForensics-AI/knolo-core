@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import {
+  cloneMeta,
   createPilotImage,
   openKarImage,
   projectKnowledgeImage,
@@ -188,17 +189,67 @@ test('runKar and createPilotImage support Object.create(null) inputs and SharedA
   const res = runKar(imageBytes, nullSidecar, query, nullPlan);
   assert.equal(res.status, 'SATISFIED');
 
-  // SharedArrayBuffer-backed view in projectKnowledgeImage
+  // SharedArrayBuffer-backed view (same-realm and cross-realm) in projectKnowledgeImage
   const sab = new SharedArrayBuffer(5);
   const sabView = new Uint8Array(sab);
   sabView.set([104, 101, 108, 108, 111]); // "hello"
+  const crossRealmSabView = vm.runInNewContext(`(() => {
+    const buf = new SharedArrayBuffer(5);
+    const view = new Uint8Array(buf);
+    view.set([119, 111, 114, 108, 100]); // "world"
+    return view;
+  })()`);
   const projected = projectKnowledgeImage({
     stateRoot: 's1',
     commit: { objectRoot: 'o1' },
     commitDigest: 'c1',
-    objects: [{ id: 'e-sab', bytes: sabView }],
+    objects: [
+      { id: 'e-sab', bytes: sabView },
+      { id: 'e-sab-xrealm', bytes: crossRealmSabView },
+    ],
   });
   assert.equal(projected.image.evidence[0].text, 'hello');
+  assert.equal(projected.image.evidence[1].text, 'world');
+
+  // clonePlainFallback exercised directly via non-structuredCloneable function & symbol:
+  // preserves shared DAG references, breaks true cycles safely, and keeps sparse array indices.
+  const sharedLeaf = { tag: 'shared-dag-leaf' };
+  const sparseArr = new Array(4);
+  sparseArr[2] = { at: 2 };
+  const cyclicMeta = {
+    fn: () => 'non-cloneable-by-structuredClone',
+    sym: Symbol('non-cloneable'),
+    first: sharedLeaf,
+    second: sharedLeaf,
+    sparse: sparseArr,
+  };
+  cyclicMeta.self = cyclicMeta;
+  const clonedMeta = cloneMeta(cyclicMeta);
+  assert.equal(clonedMeta.first.tag, 'shared-dag-leaf');
+  assert.equal(clonedMeta.second.tag, 'shared-dag-leaf');
+  assert.equal(clonedMeta.first, clonedMeta.second);
+  assert.notEqual(clonedMeta.first, sharedLeaf);
+  assert.deepEqual(Object.keys(clonedMeta.self), []);
+  assert.equal(clonedMeta.sparse.length, 4);
+  assert.equal(0 in clonedMeta.sparse, false);
+  assert.equal(1 in clonedMeta.sparse, false);
+  assert.equal(2 in clonedMeta.sparse, true);
+  assert.equal(clonedMeta.sparse[2].at, 2);
+
+  // Also exercise clonePlainFallback indirectly through openKarImage.evidenceMetadata
+  const origStructuredClone = globalThis.structuredClone;
+  globalThis.structuredClone = () => {
+    throw new Error('forced fallback');
+  };
+  try {
+    const opened = openKarImage(imageBytes);
+    const firstId = opened.evidenceIds()[0];
+    const fallbackMeta = opened.evidenceMetadata(firstId);
+    assert.ok(fallbackMeta && fallbackMeta.meta);
+    assert.equal(typeof fallbackMeta.meta.source, 'string');
+  } finally {
+    globalThis.structuredClone = origStructuredClone;
+  }
 });
 
 test('createPilotImage rejects sparse arrays, revoked Proxies, invalid Proxy lengths, inherited props, and non-string document fields', () => {
