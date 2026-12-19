@@ -112,11 +112,11 @@ test('activate handles nullish artifact/claims, bounds sparse/huge arrays, and r
     emptyExpected
   );
 
-  // Huge sparse claims array must fail fast with RangeError before looping
+  // Huge sparse claims array must fail fast as sparse (TypeError) before looping
   assert.throws(
     () =>
       activate('lantern end', { claims: new Array(1e9) }, simpleTokenize, {}),
-    RangeError
+    TypeError
   );
 
   // Sparse evidenceIds with huge length must still read index 0 in O(1) without OOM
