@@ -36,3 +36,10 @@ test('validatePlan rejects impossible calendar dates in asOf', () => {
   assert.ok(validatePlan(makePlan('2024-02-29')));
   assert.ok(validatePlan(makePlan('2026-06-01')));
 });
+
+test('validatePlan accepts real dates in years below 100', () => {
+  // Date.UTC maps 0-99 to 1900-1999, which made these look impossible.
+  assert.ok(validatePlan(makePlan('0050-01-31')));
+  assert.ok(validatePlan(makePlan('0099-12-31')));
+  assert.equal(validatePlan(makePlan('0050-02-30')), null);
+});

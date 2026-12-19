@@ -16,8 +16,35 @@ export function validateReflexLogicalGraphV1(
   manifest: ReflexManifestV1,
   objects: KnowledgeObjectV1[]
 ): void {
+  if (
+    !manifest ||
+    typeof manifest !== 'object' ||
+    Array.isArray(manifest) ||
+    !Array.isArray(manifest.atomIds) ||
+    !Array.isArray(manifest.bundleIds) ||
+    !Array.isArray(manifest.projectionIds) ||
+    !Array.isArray(manifest.sourceIds)
+  ) {
+    throw new Error('Reflex manifest must be an object with ID arrays.');
+  }
+  if (!Array.isArray(objects)) {
+    throw new Error('Reflex objects must be a dense array of objects.');
+  }
   const byId = new Map<string, KnowledgeObjectV1>();
-  for (const object of objects) {
+  for (let index = 0; index < objects.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(objects, index)) {
+      throw new Error('Reflex objects must be a dense array of objects.');
+    }
+    const object = objects[index];
+    if (
+      !object ||
+      typeof object !== 'object' ||
+      Array.isArray(object) ||
+      typeof object.id !== 'string' ||
+      !object.id
+    ) {
+      throw new Error('Reflex objects must be a dense array of objects.');
+    }
     if (byId.has(object.id)) {
       throw new Error(`Duplicate Reflex object ID: ${object.id}`);
     }
@@ -101,15 +128,32 @@ export function validateReflexLogicalGraphV1(
   }
   const visiting = new Set<string>();
   const visited = new Set<string>();
-  const visit = (atomId: string): void => {
-    if (visiting.has(atomId)) throw new Error('Reflex atom dependency cycle.');
-    if (visited.has(atomId)) return;
-    visiting.add(atomId);
-    for (const dependency of requires.get(atomId) ?? []) visit(dependency);
-    visiting.delete(atomId);
-    visited.add(atomId);
-  };
-  for (const atomId of atoms.keys()) visit(atomId);
+  for (const startId of atoms.keys()) {
+    if (visited.has(startId)) continue;
+    const stack: Array<{ id: string; nextIndex: number }> = [
+      { id: startId, nextIndex: 0 },
+    ];
+    visiting.add(startId);
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      const deps = requires.get(frame.id) ?? [];
+      if (frame.nextIndex < deps.length) {
+        const dependency = deps[frame.nextIndex];
+        frame.nextIndex += 1;
+        if (visiting.has(dependency)) {
+          throw new Error('Reflex atom dependency cycle.');
+        }
+        if (!visited.has(dependency)) {
+          visiting.add(dependency);
+          stack.push({ id: dependency, nextIndex: 0 });
+        }
+      } else {
+        visiting.delete(frame.id);
+        visited.add(frame.id);
+        stack.pop();
+      }
+    }
+  }
 
   const bundleKeys = new Set<string>();
   for (const bundleId of manifest.bundleIds) {
@@ -142,7 +186,12 @@ export function validateReflexLogicalGraphV1(
     }
   }
   const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+  const seenProjections = new Set<string>();
   for (const projectionId of manifest.projectionIds) {
+    if (seenProjections.has(projectionId)) {
+      throw new Error(`Duplicate Reflex projection ID: ${projectionId}`);
+    }
+    seenProjections.add(projectionId);
     const object = byId.get(projectionId);
     assertRole(object, 'chunk', 'projection');
     const atomId = ownMeta(object, 'reflex_atom');

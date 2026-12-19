@@ -21,12 +21,32 @@ function cancelResponseBody(response) {
   } catch {}
 }
 
+function safeUrlString(url) {
+  if (typeof url === 'string') return url;
+  if (url instanceof URL) return url.href;
+  try {
+    return String(url);
+  } catch {
+    return '[invalid url]';
+  }
+}
+
 function formatUrlLabel(url) {
   try {
-    return new URL(url).origin;
+    return new URL(safeUrlString(url)).origin;
   } catch {
-    return String(url);
+    return safeUrlString(url);
   }
+}
+
+function isHeadersLike(value) {
+  if (typeof Headers === 'function' && value instanceof Headers) return true;
+  return (
+    typeof value.entries === 'function' &&
+    typeof value.get === 'function' &&
+    typeof value.append === 'function' &&
+    !(value instanceof Map)
+  );
 }
 
 function headerEntries(incoming) {
@@ -36,10 +56,32 @@ function headerEntries(incoming) {
       (entry) => Array.isArray(entry) && entry.length >= 2
     );
   }
-  if (typeof incoming.entries === 'function') {
+  if (isHeadersLike(incoming)) {
     return incoming.entries();
   }
+  if (
+    incoming instanceof Set ||
+    incoming instanceof Map ||
+    ArrayBuffer.isView(incoming)
+  ) {
+    return [];
+  }
   return Object.entries(incoming);
+}
+
+function validateHeaderPart(value, label) {
+  let text;
+  try {
+    text = typeof value === 'string' ? value : String(value);
+  } catch {
+    throw new TypeError(`Invalid HTTP header ${label}.`);
+  }
+  if (/[\r\n\0]/.test(text)) {
+    throw new TypeError(
+      `HTTP header ${label} must not contain CR, LF, or NUL.`
+    );
+  }
+  return text;
 }
 
 function mergeHeaders(defaults, incoming) {
@@ -49,8 +91,10 @@ function mergeHeaders(defaults, incoming) {
   }
   for (const [rawKey, value] of headerEntries(incoming)) {
     if (value === undefined) continue;
-    const key = String(rawKey);
-    byLower.set(key.toLowerCase(), [key, value]);
+    const key = validateHeaderPart(rawKey, 'name');
+    if (!key) throw new TypeError('HTTP header name must not be empty.');
+    const normalizedValue = validateHeaderPart(value, 'value');
+    byLower.set(key.toLowerCase(), [key, normalizedValue]);
   }
   return Object.fromEntries(byLower.values());
 }
@@ -89,6 +133,12 @@ export async function putBytes(url, bytes, options = {}) {
   const { fetchImpl, headers } = normalizeOptions(options);
   if (typeof fetchImpl !== 'function')
     throw new Error('This Node runtime does not provide fetch.');
+
+  const urlText = safeUrlString(url);
+  const mergedHeaders = mergeHeaders(
+    { 'content-type': 'application/octet-stream' },
+    headers
+  );
 
   let response;
   let currentUrl = url;
@@ -129,7 +179,7 @@ export async function putBytes(url, bytes, options = {}) {
   } catch (error) {
     throw new RegistryNetworkError(
       `Could not upload artifact to ${formatUrlLabel(url)}.`,
-      { url: String(url), cause: error }
+      { url: urlText, cause: error }
     );
   }
 
@@ -160,13 +210,15 @@ export async function putBytes(url, bytes, options = {}) {
       `Blob upload failed with HTTP ${response.status}${detail ? `: ${detail}` : '.'}`,
       {
         status: response.status,
-        url: String(url),
+        url: urlText,
         body: parsed ?? text,
       }
     );
   }
 
-  const publicUrl = ownString(parsed, 'url') || response.url || String(url);
+  const responseUrl =
+    typeof response.url === 'string' && response.url ? response.url : '';
+  const publicUrl = ownString(parsed, 'url') || responseUrl || urlText;
   return {
     status: response.status,
     url: publicUrl,
@@ -186,6 +238,24 @@ async function requestJson(
 ) {
   if (typeof fetchImpl !== 'function')
     throw new Error('This Node runtime does not provide fetch.');
+
+  const urlText = safeUrlString(url);
+  const mergedHeaders = mergeHeaders(
+    {
+      accept: 'application/json',
+      ...(requestBody !== undefined
+        ? { 'content-type': 'application/json' }
+        : {}),
+    },
+    headers
+  );
+  let serializedBody;
+  if (requestBody !== undefined) {
+    serializedBody = JSON.stringify(requestBody);
+    if (typeof serializedBody !== 'string') {
+      throw new TypeError('Request body is not JSON-serializable.');
+    }
+  }
 
   let response;
   let currentUrl = url;
@@ -234,7 +304,7 @@ async function requestJson(
   } catch (error) {
     throw new RegistryNetworkError(
       `Could not reach registry at ${formatUrlLabel(url)}.`,
-      { url: String(url), cause: error }
+      { url: urlText, cause: error }
     );
   }
 
@@ -249,7 +319,7 @@ async function requestJson(
           `Registry returned HTTP ${response.status} with a non-JSON response.`,
           {
             status: response.status,
-            url: String(url),
+            url: urlText,
             body: text.slice(0, 240),
           }
         );
@@ -257,7 +327,7 @@ async function requestJson(
       throw new RegistryError('Registry returned invalid JSON.', {
         status: response.status,
         code: 'invalid_response',
-        url: String(url),
+        url: urlText,
         body: text.slice(0, 240),
       });
     }
@@ -270,12 +340,12 @@ async function requestJson(
         status: response.status,
         code,
         body,
-        url: String(url),
+        url: urlText,
       }),
       {
         status: response.status,
         code,
-        url: String(url),
+        url: urlText,
         body,
       }
     );
@@ -285,12 +355,23 @@ async function requestJson(
 }
 
 async function readResponseText(response, url) {
+  const urlText = safeUrlString(url);
+  if (!response || typeof response.text !== 'function') {
+    throw new RegistryNetworkError(
+      `Could not read registry response from ${formatUrlLabel(url)}.`,
+      { url: urlText }
+    );
+  }
   try {
-    return await response.text();
+    const text = await response.text();
+    if (typeof text !== 'string') {
+      throw new TypeError('Response text is not a string.');
+    }
+    return text;
   } catch (error) {
     throw new RegistryNetworkError(
       `Could not read registry response from ${formatUrlLabel(url)}.`,
-      { url: String(url), cause: error }
+      { url: urlText, cause: error }
     );
   }
 }

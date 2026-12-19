@@ -1,5 +1,6 @@
 import { normalize, tokenize } from '../tokenize.js';
 import type { Pack } from '../pack.runtime.js';
+function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 export type ClaimNode = {
   id: string;
@@ -73,10 +74,10 @@ export function buildGraphIndex(graph: ClaimGraph): ClaimGraph['index'] {
 }
 
 export function finalizeGraph(graph: ClaimGraph): ClaimGraph {
-  const nodes = [...graph.nodes].sort((a, b) => a.id.localeCompare(b.id));
+  const nodes = [...graph.nodes].sort((a, b) => cmpStr(a.id, b.id));
   const edges = [...graph.edges]
     .map((e) => ({ ...e, evidence: canonicalEvidence(e.evidence) }))
-    .sort((a, b) => a.id.localeCompare(b.id));
+    .sort((a, b) => cmpStr(a.id, b.id));
   const out: ClaimGraph = { version: 1, nodes, edges };
   out.index = buildGraphIndex(out);
   return out;
