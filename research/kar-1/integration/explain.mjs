@@ -84,6 +84,28 @@ function safeStringArray(value, budget) {
   return safeArray(value, budget).filter((item) => typeof item === 'string');
 }
 
+function safeIsArrayBufferView(value) {
+  try {
+    return ArrayBuffer.isView(value);
+  } catch {
+    return true;
+  }
+}
+
+// Proxies, boxed strings and typed arrays / DataViews expose huge or
+// trap-driven index key sets; reject them in O(1) before any Object.keys.
+function isExoticOrIndexedObject(value) {
+  try {
+    return (
+      types.isProxy(value) ||
+      types.isStringObject(value) ||
+      safeIsArrayBufferView(value)
+    );
+  } catch {
+    return true;
+  }
+}
+
 function snapshotBoundedInner(value, seen, depth, state) {
   if (state.remaining <= 0) return { ok: false };
   state.remaining -= 1;
@@ -261,7 +283,7 @@ function sanitizeGrounding(planAnchor, budget) {
 // (only when undamaged) and sanitizeGrounding, so the two can never disagree.
 function readAnchorOnce(raw) {
   if (!isObjectRecord(raw)) return { value: raw, damaged: raw !== undefined };
-  if (types.isProxy(raw) || types.isStringObject(raw)) {
+  if (isExoticOrIndexedObject(raw)) {
     return { value: undefined, damaged: true };
   }
   let damaged = false;
@@ -281,6 +303,10 @@ function readAnchorOnce(raw) {
     budget.remaining -= keys.length;
     const out = {};
     for (const key of keys) {
+      if (budget.remaining <= 0) {
+        damaged = true;
+        break;
+      }
       let prop;
       try {
         prop = record[key];
@@ -302,12 +328,17 @@ function readAnchorOnce(raw) {
     }
     return out;
   };
-  const strict = (prop) =>
-    prop === undefined
-      ? { ok: true, value: undefined }
-      : snapshotBoundedJson(prop);
+  // Every property snapshot charges the single shared budget so many keys
+  // that alias one large value cannot multiply the work.
+  const strict = (prop) => {
+    if (prop === undefined) return { ok: true, value: undefined };
+    if (budget.remaining <= 0) return { ok: false };
+    return snapshotBoundedInner(prop, new Set(), 0, budget);
+  };
   const copyRow = (row) => {
-    if (!isObjectRecord(row) || types.isProxy(row)) return { ok: false };
+    if (!isObjectRecord(row) || isExoticOrIndexedObject(row)) {
+      return { ok: false };
+    }
     const value = copyRecord(row, (_key, prop) => strict(prop));
     return value === undefined ? { ok: false } : { ok: true, value };
   };
