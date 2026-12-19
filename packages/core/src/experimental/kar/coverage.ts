@@ -274,7 +274,7 @@ export function verifyKarCoverage(input: {
       'rendering',
       'Coverage rendering must be an own data property.'
     );
-    if (!Array.isArray(rawCases)) {
+    if (!safeIsArray(rawCases)) {
       return {
         ok: false,
         code: 'KAR_COVERAGE_INVALID',
@@ -563,7 +563,7 @@ function countRows(
 }
 
 function normalizeCases(input: unknown): KarCoverageCaseInput[] {
-  if (!Array.isArray(input)) {
+  if (!safeIsArray(input)) {
     throw invalid('cases', 'Coverage requires at least one case.');
   }
   let length: number;
@@ -575,7 +575,7 @@ function normalizeCases(input: unknown): KarCoverageCaseInput[] {
   if (
     typeof length !== 'number' ||
     !Number.isSafeInteger(length) ||
-    length === 0
+    length <= 0
   ) {
     throw invalid('cases', 'Coverage requires at least one case.');
   }
@@ -652,42 +652,74 @@ function normalizeCases(input: unknown): KarCoverageCaseInput[] {
 
 function readDomainPack(value: unknown): KarCoverageDomainPack | null {
   if (value === undefined || value === null) return null;
-  if (!isRecord(value) || !exactKeys(value, ['id', 'version', 'root'])) {
+  if (!isRecord(value)) {
     throw invalid(
       'domainPack',
       'Domain pack identity accepts only id, version, and root.'
     );
   }
-  const id = readOwnData(
-    value,
-    'id',
-    'domainPack.id',
-    'Domain pack id must be an own data property.'
-  );
+  let present: (string | symbol)[];
+  try {
+    present = Reflect.ownKeys(value);
+  } catch {
+    throw invalid(
+      'domainPack',
+      'Domain pack identity accepts only id, version, and root.'
+    );
+  }
+  if (present.length !== 3) {
+    throw invalid(
+      'domainPack',
+      'Domain pack identity accepts only id, version, and root.'
+    );
+  }
+  let idDesc: PropertyDescriptor | undefined;
+  let versionDesc: PropertyDescriptor | undefined;
+  let rootDesc: PropertyDescriptor | undefined;
+  try {
+    idDesc = Object.getOwnPropertyDescriptor(value, 'id');
+    versionDesc = Object.getOwnPropertyDescriptor(value, 'version');
+    rootDesc = Object.getOwnPropertyDescriptor(value, 'root');
+  } catch {
+    throw invalid(
+      'domainPack',
+      'Domain pack identity accepts only id, version, and root.'
+    );
+  }
+  if (
+    !idDesc ||
+    'get' in idDesc ||
+    'set' in idDesc ||
+    !idDesc.enumerable ||
+    !versionDesc ||
+    'get' in versionDesc ||
+    'set' in versionDesc ||
+    !versionDesc.enumerable ||
+    !rootDesc ||
+    'get' in rootDesc ||
+    'set' in rootDesc ||
+    !rootDesc.enumerable
+  ) {
+    throw invalid(
+      'domainPack',
+      'Domain pack identity accepts only id, version, and root.'
+    );
+  }
+  const id = idDesc.value;
   if (typeof id !== 'string' || !validToken(id, 128)) {
     throw invalid(
       'domainPack.id',
       'Domain pack id must be a token of at most 128 characters.'
     );
   }
-  const version = readOwnData(
-    value,
-    'version',
-    'domainPack.version',
-    'Domain pack version must be an own data property.'
-  );
+  const version = versionDesc.value;
   if (typeof version !== 'string' || !validToken(version, 128)) {
     throw invalid(
       'domainPack.version',
       'Domain pack version must be a token of at most 128 characters.'
     );
   }
-  const root = readOwnData(
-    value,
-    'root',
-    'domainPack.root',
-    'Domain pack root must be an own data property.'
-  );
+  const root = rootDesc.value;
   if (typeof root !== 'string' || !/^sha256-[0-9a-f]{64}$/.test(root)) {
     throw invalid(
       'domainPack.root',
@@ -726,8 +758,16 @@ function compareText(left: string, right: string): number {
   return 0;
 }
 
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object' || safeIsArray(value)) return false;
   try {
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null;
@@ -771,25 +811,4 @@ function readOptionalOwnData(
     throw invalid(path, message);
   }
   return desc.value;
-}
-
-function exactKeys(
-  value: Record<string, unknown>,
-  keys: readonly string[]
-): boolean {
-  let present: (string | symbol)[];
-  try {
-    present = Reflect.ownKeys(value);
-  } catch {
-    return false;
-  }
-  if (present.length !== keys.length) return false;
-  return keys.every((key) => {
-    try {
-      const desc = Object.getOwnPropertyDescriptor(value, key);
-      return !!desc && !('get' in desc) && !('set' in desc);
-    } catch {
-      return false;
-    }
-  });
 }

@@ -214,3 +214,137 @@ test('verifyKarCoverage fails closed on null input, non-canonical manifest/repor
   });
   assert.equal(okVerdict.ok, true);
 });
+
+test('createKarCoverage rejects negative/throwing/oversized Proxy cases length, revoked Proxy, and Symbol/non-enumerable domainPack keys', () => {
+  const fixture = makeFixture();
+
+  // Proxy cases with length: -1
+  const negativeLengthCases = new Proxy(fixture.cases, {
+    get(target, prop, receiver) {
+      if (prop === 'length') return -1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () =>
+      createKarCoverage({
+        image: fixture.image,
+        graph: fixture.graph,
+        cases: negativeLengthCases,
+      }),
+    (err) => err && err.code === 'KAR_COVERAGE_INVALID'
+  );
+
+  // Proxy cases whose length getter throws
+  const throwingLengthCases = new Proxy(fixture.cases, {
+    get(target, prop, receiver) {
+      if (prop === 'length') throw new Error('boom-length');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () =>
+      createKarCoverage({
+        image: fixture.image,
+        graph: fixture.graph,
+        cases: throwingLengthCases,
+      }),
+    (err) => err && err.code === 'KAR_COVERAGE_INVALID'
+  );
+
+  // Proxy cases with length > KAR_COVERAGE_MAX_CASES
+  const oversizedCases = new Proxy(fixture.cases, {
+    get(target, prop, receiver) {
+      if (prop === 'length') return 33;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () =>
+      createKarCoverage({
+        image: fixture.image,
+        graph: fixture.graph,
+        cases: oversizedCases,
+      }),
+    (err) => err && err.code === 'KAR_COVERAGE_INVALID'
+  );
+
+  // Revoked Proxy passed to createKarCoverage (as input and as cases)
+  const revokedInput = Proxy.revocable(fixture, {});
+  revokedInput.revoke();
+  assert.throws(
+    () => createKarCoverage(revokedInput.proxy),
+    (err) => err && err.code === 'KAR_COVERAGE_INVALID'
+  );
+
+  const revokedCases = Proxy.revocable(fixture.cases, {});
+  revokedCases.revoke();
+  assert.throws(
+    () =>
+      createKarCoverage({
+        image: fixture.image,
+        graph: fixture.graph,
+        cases: revokedCases.proxy,
+      }),
+    (err) => err && err.code === 'KAR_COVERAGE_INVALID'
+  );
+
+  // domainPack with extra Symbol key
+  const symPack = {
+    id: 'pack',
+    version: '1.0.0',
+    root: 'sha256-' + 'a'.repeat(64),
+    [Symbol('extra')]: true,
+  };
+  assert.throws(
+    () =>
+      createKarCoverage({
+        image: fixture.image,
+        graph: fixture.graph,
+        cases: fixture.cases,
+        domainPack: symPack,
+      }),
+    (err) => err && err.code === 'KAR_COVERAGE_INVALID'
+  );
+
+  // domainPack with extra non-enumerable key
+  const nonEnumExtraPack = {
+    id: 'pack',
+    version: '1.0.0',
+    root: 'sha256-' + 'a'.repeat(64),
+  };
+  Object.defineProperty(nonEnumExtraPack, 'hidden', {
+    value: 'x',
+    enumerable: false,
+  });
+  assert.throws(
+    () =>
+      createKarCoverage({
+        image: fixture.image,
+        graph: fixture.graph,
+        cases: fixture.cases,
+        domainPack: nonEnumExtraPack,
+      }),
+    (err) => err && err.code === 'KAR_COVERAGE_INVALID'
+  );
+
+  // domainPack with non-enumerable id property
+  const nonEnumIdPack = {
+    version: '1.0.0',
+    root: 'sha256-' + 'a'.repeat(64),
+  };
+  Object.defineProperty(nonEnumIdPack, 'id', {
+    value: 'pack',
+    enumerable: false,
+  });
+  assert.throws(
+    () =>
+      createKarCoverage({
+        image: fixture.image,
+        graph: fixture.graph,
+        cases: fixture.cases,
+        domainPack: nonEnumIdPack,
+      }),
+    (err) => err && err.code === 'KAR_COVERAGE_INVALID'
+  );
+});
