@@ -1,4 +1,4 @@
-import { getTextDecoder, getTextEncoder } from '../utils/utf8.js';
+import { getTextEncoder } from '../utils/utf8.js';
 import type { MemoryEngramV1, MemoryLinkV1 } from './engram.js';
 import {
   createMemoryId,
@@ -64,13 +64,29 @@ export function serializeMemoryLog(log: MemoryLogV1): Uint8Array {
 }
 
 export function deserializeMemoryLog(data: Uint8Array): MemoryLogV1 {
-  const dec = getTextDecoder();
-  const parsed = JSON.parse(dec.decode(data));
-  if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.ops)) {
+  if (!(data instanceof Uint8Array)) {
+    throw new Error('Invalid MemoryLog payload');
+  }
+  let parsed: unknown;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid MemoryLog payload');
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    (parsed as { version?: unknown }).version !== 1 ||
+    !Array.isArray((parsed as { ops?: unknown }).ops)
+  ) {
     throw new Error('Invalid MemoryLog payload');
   }
 
-  return normalizeMemoryLog({ version: 1, ops: parsed.ops as MemoryOpV1[] });
+  return normalizeMemoryLog({
+    version: 1,
+    ops: (parsed as { ops: MemoryOpV1[] }).ops,
+  });
 }
 
 export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
