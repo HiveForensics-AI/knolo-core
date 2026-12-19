@@ -153,3 +153,87 @@ test('consolidateMemories reads option and memory getters in a single pass (no T
   assert.equal(nowReads, 1);
   assert.equal(tsReads, 1);
 });
+
+test('consolidateMemories invokes cortex.now bound to cortex for plain objects and class instances, and skips it when opts.now is provided', () => {
+  const plainCortex = {
+    memories: [makeMemory({ id: 'plain-1', ts: 500 })],
+    baseNow: 1000,
+    now() {
+      return this.baseNow;
+    },
+  };
+  const plainDocs = consolidateMemories(plainCortex, {
+    minAgeMs: 400,
+    maxAgeMs: 600,
+  });
+  assert.equal(plainDocs.length, 1);
+  assert.equal(plainDocs[0].id, 'plain-1');
+
+  class CustomCortex {
+    constructor(memories, baseNow) {
+      this.memories = memories;
+      this.baseNow = baseNow;
+    }
+    now() {
+      return this.baseNow;
+    }
+  }
+  const instanceCortex = new CustomCortex(
+    [makeMemory({ id: 'class-1', ts: 200 })],
+    700
+  );
+  const classDocs = consolidateMemories(instanceCortex, {
+    minAgeMs: 400,
+    maxAgeMs: 600,
+  });
+  assert.equal(classDocs.length, 1);
+  assert.equal(classDocs[0].id, 'class-1');
+
+  let getterAccessed = false;
+  const throwingNowCortex = {
+    memories: [makeMemory({ id: 'override-1', ts: 900 })],
+    get now() {
+      getterAccessed = true;
+      throw new Error('cortex.now must not be read when opts.now is supplied');
+    },
+  };
+  const overrideDocs = consolidateMemories(throwingNowCortex, {
+    now: 1000,
+    maxAgeMs: 200,
+  });
+  assert.equal(overrideDocs.length, 1);
+  assert.equal(overrideDocs[0].id, 'override-1');
+  assert.equal(getterAccessed, false);
+});
+
+test('consolidateMemories rejects hostile opts.labels (revoked Proxy, giant length, sparse array)', () => {
+  const valid = [makeMemory()];
+  const { proxy: revokedLabels, revoke: revokeLabels } = Proxy.revocable(
+    ['alpha'],
+    {}
+  );
+  revokeLabels();
+
+  const hugeLabelsProxy = new Proxy(['alpha'], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return 1_000_000_000;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  const sparseLabels = ['alpha'];
+  sparseLabels.length = 3;
+
+  assert.throws(
+    () => consolidateMemories(valid, { labels: revokedLabels }),
+    /labels/i
+  );
+  assert.throws(
+    () => consolidateMemories(valid, { labels: hugeLabelsProxy }),
+    /labels/i
+  );
+  assert.throws(
+    () => consolidateMemories(valid, { labels: sparseLabels }),
+    /labels/i
+  );
+});

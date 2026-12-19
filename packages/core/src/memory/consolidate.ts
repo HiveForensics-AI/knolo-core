@@ -41,14 +41,6 @@ function isBuiltInNonRecord(value: object): boolean {
   );
 }
 
-function safeIsArray(value: unknown): boolean {
-  try {
-    return Array.isArray(value);
-  } catch {
-    return false;
-  }
-}
-
 function isRecordObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false;
   try {
@@ -302,23 +294,25 @@ export function consolidateMemories(
     MAX_CONSOLIDATE_MEMORIES
   );
 
-  const cortexNow = cortex
-    ? readOwnEnumerable(
-        cortex as unknown as Record<string, unknown>,
-        'now',
-        'Memory consolidation now must be a finite number.'
-      )
-    : undefined;
   const now = validateNowOption(
     readOwnEnumerable(
       opts,
       'now',
       'Memory consolidation now must be a finite number.'
     ),
-    () =>
-      typeof cortexNow === 'function'
-        ? (cortexNow as () => number)()
-        : Date.now()
+    () => {
+      if (!cortex) return Date.now();
+      let cortexNow: unknown;
+      try {
+        cortexNow = (cortex as unknown as Record<string, unknown>).now;
+      } catch {
+        throw new Error('Memory consolidation now must be a finite number.');
+      }
+      if (typeof cortexNow === 'function') {
+        return (cortexNow as (this: CortexV1) => number).call(cortex);
+      }
+      return Date.now();
+    }
   );
   const minImportance = validateRatioOption(
     readOwnEnumerable(
@@ -363,11 +357,14 @@ export function consolidateMemories(
     readOwnEnumerable(opts, 'kind', 'Memory consolidation kind is invalid.')
   );
   const labelsFilter = validateMemoryLabels(
-    readOwnEnumerable(
-      opts,
-      'labels',
-      'Memory consolidation labels is invalid.'
-    ) as string | readonly string[] | undefined
+    normalizeStringList(
+      readOwnEnumerable(
+        opts,
+        'labels',
+        'Memory consolidation labels is invalid.'
+      ),
+      'labels'
+    )
   );
   const namespaceFilters = normalizeNamespaceFilters(
     readOwnEnumerable(
@@ -429,7 +426,6 @@ function isCortex(
 ): input is CortexV1 {
   if (!isRecordObject(input)) return false;
   try {
-    if (safeIsArray(input)) return false;
     return Object.prototype.hasOwnProperty.call(input, 'memories');
   } catch {
     return false;
