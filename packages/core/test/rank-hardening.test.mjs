@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { rankBM25L } from '../dist/rank.js';
+
+test('rankBM25L tolerates null/malformed opts, ignores inherited opts, and falls back on out-of-range parameters', () => {
+  const candidates = new Map([[1, { tf: new Map([[10, 2]]) }]]);
+  const dfs = new Map([[10, 1]]);
+  const baseline = rankBM25L(candidates, 4, 2, dfs, [0, 4])[0].score;
+  assert.ok(Number.isFinite(baseline) && baseline > 0);
+
+  // null opts should not throw TypeError
+  assert.equal(rankBM25L(candidates, 4, 2, dfs, [0, 4], null)[0].score, baseline);
+
+  // inherited properties on opts should be ignored
+  const inheritedOpts = Object.create({ k1: -5, b: 9, headingBoost: -1, phraseBoost: -1, proximityBonus: () => -99 });
+  assert.equal(rankBM25L(candidates, 4, 2, dfs, [0, 4], inheritedOpts)[0].score, baseline);
+
+  // NaN / negative / out-of-range parameters should fall back to defaults rather than producing NaN or negative scores
+  const badParamScore = rankBM25L(candidates, 4, 2, dfs, [0, 4], {
+    k1: Number.NaN,
+    b: 2.5,
+    headingBoost: -1,
+    phraseBoost: Number.POSITIVE_INFINITY,
+    proximityBonus: 'not-a-function',
+  })[0].score;
+  assert.equal(badParamScore, baseline);
+});
+
+test('rankBM25L ignores non-finite or negative tf entries when computing fallback document length', () => {
+  const dfs = new Map([[10, 1]]);
+  const clean = new Map([[1, { tf: new Map([[10, 2]]) }]]);
+  const poisoned = new Map([
+    [
+      1,
+      {
+        tf: new Map([
+          [10, 2],
+          [11, Number.POSITIVE_INFINITY],
+          [12, Number.NaN],
+          [13, -100],
+        ]),
+      },
+    ],
+  ]);
+
+  const cleanScore = rankBM25L(clean, 4, 2, dfs)[0].score;
+  const poisonedScore = rankBM25L(poisoned, 4, 2, dfs)[0].score;
+  assert.ok(Number.isFinite(poisonedScore) && poisonedScore > 0);
+  assert.equal(poisonedScore, cleanScore);
+
+  // Invalid blockTokenLens entries (negative or non-finite) should also fall back safely
+  const badLenScore = rankBM25L(clean, 4, 2, dfs, [0, Number.NaN])[0].score;
+  const negLenScore = rankBM25L(clean, 4, 2, dfs, [0, -10])[0].score;
+  assert.equal(badLenScore, cleanScore);
+  assert.equal(negLenScore, cleanScore);
+});
+
+test('rankBM25L avoids overflow to Infinity on huge finite tf values', () => {
+  const candidates = new Map([[1, { tf: new Map([[10, 1e308]]) }]]);
+  const dfs = new Map([[10, 1]]);
+  const ranked = rankBM25L(candidates, 4, 2, dfs, [4]);
+  assert.ok(Number.isFinite(ranked[0].score), `expected finite score, got ${ranked[0].score}`);
+  assert.ok(ranked[0].score > 0);
+});
+
+test('rankBM25L clamps negative boosts and canonicalizes -0 scores', () => {
+  const dfs = new Map([[10, 1]]);
+  const candidates = new Map([
+    [
+      1,
+      {
+        tf: new Map([[10, 2]]),
+        headingScore: -10,
+        fieldScore: -5,
+      },
+    ],
+  ]);
+  const ranked = rankBM25L(candidates, 4, 2, dfs, [4], {
+    proximityBonus: () => -2,
+  });
+  assert.ok(ranked[0].score > 0, `negative boosts should not invert score: ${ranked[0].score}`);
+
+  const zeroBonus = rankBM25L(
+    new Map([[1, { tf: new Map([[10, 2]]) }]]),
+    4,
+    2,
+    dfs,
+    [4],
+    { proximityBonus: () => -0 }
+  );
+  assert.equal(zeroBonus[0].score, 0);
+  assert.equal(Object.is(zeroBonus[0].score, -0), false);
+});
