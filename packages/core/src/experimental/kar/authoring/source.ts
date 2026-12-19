@@ -377,6 +377,7 @@ function cloneSelector(
   }
   const cloned: Record<string, unknown> = {};
   for (const key of keys) {
+    if (key === 'meta') continue;
     if (isReservedObjectKey(key)) {
       diagnostics.push(
         diagnostic(
@@ -1095,6 +1096,20 @@ export class CegSourceBuilder {
     }
   ): CegSourceBuilder {
     const nextDiagnostics = [...this.draft.diagnostics];
+    if (typeof concept !== 'string') {
+      nextDiagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_SOURCE_INVALID',
+          'bindings',
+          'CEG binding concept must be a string.'
+        )
+      );
+      return new CegSourceBuilder({
+        ...this.draft,
+        diagnostics: nextDiagnostics,
+      });
+    }
     const next = cloneBinding(binding, 'bindings', nextDiagnostics, concept);
     if (!next) {
       return new CegSourceBuilder({
@@ -1268,15 +1283,28 @@ export function addCegEvidence(
   alias: string,
   selector: CegEvidenceSelector
 ): { source: CegSourceV1; diagnostics: CegDiagnostic[] } {
-  if (typeof alias !== 'string' || isReservedObjectKey(alias)) {
+  if (typeof alias !== 'string') {
     return {
       source,
       diagnostics: [
         diagnostic(
           'error',
           'CEG_INVALID_IDENTIFIER',
-          `evidence.${String(alias)}`,
-          `Reserved evidence alias "${String(alias)}".`
+          'evidence',
+          'Evidence alias must be a string.'
+        ),
+      ],
+    };
+  }
+  if (isReservedObjectKey(alias)) {
+    return {
+      source,
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_INVALID_IDENTIFIER',
+          `evidence.${alias}`,
+          `Reserved evidence alias "${alias}".`
         ),
       ],
     };
@@ -1496,7 +1524,7 @@ export function mergeCegSources(
               continue;
             }
             const entryRes = readOwnProperty(conceptsRes.value, name);
-            if (!entryRes.ok) {
+            if (!entryRes.ok || !entryRes.present) {
               diagnostics.push(
                 diagnostic(
                   'error',
@@ -1578,7 +1606,7 @@ export function mergeCegSources(
               continue;
             }
             const entryRes = readOwnProperty(evidenceRes.value, alias);
-            if (!entryRes.ok) {
+            if (!entryRes.ok || !entryRes.present) {
               diagnostics.push(
                 diagnostic(
                   'error',
