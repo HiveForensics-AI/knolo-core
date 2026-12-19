@@ -1,9 +1,13 @@
+import { randomBytes } from 'node:crypto';
+import { constants as fsConstants } from 'node:fs';
 import {
   lstat,
   mkdir,
-  readFile,
+  open,
   realpath,
+  rename,
   stat,
+  unlink,
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
@@ -57,75 +61,97 @@ export type InitRequest = {
 
 export type InitResult = BoxConfig & { reports: string[] };
 
+const SCOPE_NAMES = ['files', 'skills', 'memory', 'transcripts'] as const;
+
 export async function initBox(request: InitRequest): Promise<InitResult> {
-  if (request.force === true && request.merge === true) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    throw new BoxError('BOX_CONFIG', 'Init request must be an object.');
+  }
+  const reqRecord = request as unknown as Record<string, unknown>;
+  const rawConfigPath = ownField(reqRecord, 'configPath');
+  const rawHome = ownField(reqRecord, 'home');
+  const rawRoots = ownField(reqRecord, 'roots');
+  const rawSkills = ownField(reqRecord, 'skills');
+  const rawManagedSkills = ownField(reqRecord, 'managedSkills');
+  const rawMemory = ownField(reqRecord, 'memory');
+  const rawTranscripts = ownField(reqRecord, 'transcripts');
+  const rawFiles = ownField(reqRecord, 'files');
+  const rawEnv = ownField(reqRecord, 'env') as NodeJS.ProcessEnv | undefined;
+  const tolerant = ownField(reqRecord, 'tolerant') === true;
+  const rawAgentId = ownField(reqRecord, 'agentId');
+  const autoRebuild = ownField(reqRecord, 'autoRebuild') === true;
+  const rawHubSkills = ownField(reqRecord, 'hubSkills');
+  const force = ownField(reqRecord, 'force') === true;
+  const merge = ownField(reqRecord, 'merge') === true;
+
+  if (!isValidPathString(rawConfigPath)) {
+    throw new BoxError('BOX_CONFIG', 'configPath must be a non-empty path.');
+  }
+  if (!isValidPathString(rawHome)) {
+    throw new BoxError('BOX_CONFIG', 'home must be a non-empty path.');
+  }
+  if (!isValidPathArray(rawRoots)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'roots must be a dense array of non-empty paths.'
+    );
+  }
+  const configPath = rawConfigPath;
+  const home = rawHome;
+  const roots = rawRoots;
+
+  if (force && merge) {
     throw new BoxError('BOX_CONFIG', 'Pass either --merge or --force.');
   }
   // --force replaces the file. A malformed config must not block that.
-  const existing =
-    request.force === true
-      ? undefined
-      : await readConfigFile(request.configPath);
-  if (existing && request.merge !== true && request.force !== true) {
+  const existing = force ? undefined : await readConfigFile(configPath);
+  if (existing && !merge && !force) {
     throw new BoxError(
       'BOX_CONFIG',
-      `Config already exists: ${request.configPath}. Pass --force to replace it.`
+      `Config already exists: ${configPath}. Pass --force to replace it.`
     );
   }
-  if (request.merge === true && !existing) {
-    throw new BoxError(
-      'BOX_CONFIG',
-      `No config to merge at ${request.configPath}.`
-    );
+  if (merge && !existing) {
+    throw new BoxError('BOX_CONFIG', `No config to merge at ${configPath}.`);
   }
-  const base = defaultBoxConfig(request.env ?? process.env, request.home);
+  const base = defaultBoxConfig(rawEnv ?? process.env, home);
   const scanRoots = [
-    ...new Set([
-      ...request.roots.map((root) => path.resolve(root)),
-      base.grokHome,
-    ]),
+    ...new Set([...roots.map((root) => path.resolve(root)), base.grokHome]),
   ];
   const workflows = await resolveRole(
     'workflows',
     WORKFLOW_CANDIDATES,
     scanRoots,
-    request.skills,
-    request.tolerant === true,
+    rawSkills as string | undefined,
+    tolerant,
     '--skills'
   );
   const managed = await resolveRole(
     'managed skills',
     MANAGED_CANDIDATES,
     scanRoots,
-    request.managedSkills,
-    request.tolerant === true,
+    rawManagedSkills as string | undefined,
+    tolerant,
     '--managed-skills'
   );
   const memory = await resolveOptional(
     'memory',
     MEMORY_CANDIDATES,
     scanRoots,
-    request.memory
+    rawMemory as string | undefined
   );
   const transcripts = await resolveOptional(
     'transcripts',
     TRANSCRIPT_CANDIDATES,
     scanRoots,
-    request.transcripts
+    rawTranscripts as string | undefined
   );
-  const files = await resolveFiles(request.files);
+  const files = await resolveFiles(rawFiles as string | undefined);
   const agentId =
-    request.agentId !== undefined ? checkedAgentId(request.agentId) : undefined;
+    rawAgentId !== undefined ? checkedAgentId(rawAgentId) : undefined;
   const skillRoots = [...workflows.roots, ...managed.roots];
-  if (request.hubSkills !== undefined) {
-    await mkdir(request.hubSkills, { recursive: true, mode: 0o700 });
-    const real = await realpath(request.hubSkills);
-    if (!hubSkillsAllowed(real)) {
-      throw new BoxError(
-        'BOX_CONFIG',
-        `hub skills path ${request.hubSkills} resolves to a denied path.`
-      );
-    }
+  if (rawHubSkills !== undefined) {
+    const real = await resolveHubSkills(rawHubSkills);
     skillRoots.push(real);
   }
   const config: BoxConfig = {
@@ -133,7 +159,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     grokHome: base.grokHome,
     agents: ['box'],
     ...(agentId !== undefined ? { agentId } : {}),
-    ...(request.autoRebuild === true ? { autoRebuild: true } : {}),
+    ...(autoRebuild ? { autoRebuild: true } : {}),
     scopes: {
       files: { roots: files.roots },
       skills: { roots: [...new Set(skillRoots)] },
@@ -142,18 +168,16 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     },
   };
   const stored =
-    request.merge === true && existing
-      ? await mergeConfig(existing, config, request.home, request.configPath)
+    merge && existing
+      ? await mergeConfig(existing, config, home, configPath)
       : config;
-  await mkdir(path.dirname(request.configPath), {
-    recursive: true,
-    mode: 0o700,
-  });
-  await writeFile(request.configPath, `${JSON.stringify(stored, null, 2)}\n`, {
-    mode: 0o600,
-  });
+  await writeConfigFile(
+    configPath,
+    `${JSON.stringify(stored, null, 2)}\n`,
+    force || merge
+  );
   const reports = [memory.report, transcripts.report, files.report];
-  if (request.tolerant === true) {
+  if (tolerant) {
     for (const report of [workflows.report, managed.report]) {
       if (report) reports.push(report);
     }
@@ -166,9 +190,184 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
     ...(stringField(stored, 'agentId', '')
       ? { agentId: stringField(stored, 'agentId', '') }
       : {}),
-    ...(stored.autoRebuild === true ? { autoRebuild: true as const } : {}),
+    ...(ownField(stored as Record<string, unknown>, 'autoRebuild') === true
+      ? { autoRebuild: true as const }
+      : {}),
     reports,
   };
+}
+
+function isValidPathString(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    !value.includes('\0')
+  );
+}
+
+function isValidPathArray(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i) || !isValidPathString(value[i])) return false;
+  }
+  return true;
+}
+
+async function resolveCanonicalCandidate(target: string): Promise<string> {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = await realpath(current);
+      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? (error as NodeJS.ErrnoException).code
+          : undefined;
+      if (code !== 'ENOENT') {
+        throw error;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return tail.length > 0
+          ? path.join(current, ...tail.reverse())
+          : current;
+      }
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function resolveHubSkills(rawHubSkills: unknown): Promise<string> {
+  if (!isValidPathString(rawHubSkills)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'hub skills path must be a non-empty path.'
+    );
+  }
+  const target = path.resolve(rawHubSkills);
+  try {
+    const existing = await stat(target);
+    if (!existing.isDirectory()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `hub skills path ${rawHubSkills} is not a directory.`
+      );
+    }
+  } catch (error) {
+    if (error instanceof BoxError) throw error;
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? (error as NodeJS.ErrnoException).code
+        : undefined;
+    if (code !== 'ENOENT') {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Could not use hub skills path ${rawHubSkills}.`
+      );
+    }
+  }
+  let candidateReal: string;
+  try {
+    candidateReal = await resolveCanonicalCandidate(target);
+  } catch {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Could not use hub skills path ${rawHubSkills}.`
+    );
+  }
+  if (!hubSkillsAllowed(candidateReal)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `hub skills path ${rawHubSkills} resolves to a denied path.`
+    );
+  }
+  try {
+    await mkdir(target, { recursive: true, mode: 0o700 });
+    const real = await realpath(target);
+    if (!(await stat(real)).isDirectory()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `hub skills path ${rawHubSkills} is not a directory.`
+      );
+    }
+    if (!hubSkillsAllowed(real)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `hub skills path ${rawHubSkills} resolves to a denied path.`
+      );
+    }
+    return real;
+  } catch (error) {
+    if (error instanceof BoxError) throw error;
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Could not use hub skills path ${rawHubSkills}.`
+    );
+  }
+}
+
+async function writeConfigFile(
+  configPath: string,
+  payload: string,
+  allowReplace: boolean
+): Promise<void> {
+  try {
+    const existing = await lstat(configPath);
+    if (existing.isSymbolicLink()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Refusing to write symlink config at ${configPath}.`
+      );
+    }
+  } catch (error) {
+    if (error instanceof BoxError) throw error;
+    const code =
+      error && typeof error === 'object' && 'code' in error
+        ? (error as NodeJS.ErrnoException).code
+        : undefined;
+    if (code !== 'ENOENT') {
+      throw new BoxError('BOX_CONFIG', `Could not write ${configPath}.`);
+    }
+  }
+  const dir = path.dirname(configPath);
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (!allowReplace) {
+    try {
+      await writeFile(configPath, payload, { flag: 'wx', mode: 0o600 });
+      return;
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? (error as NodeJS.ErrnoException).code
+          : undefined;
+      if (code === 'EEXIST') {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Config already exists: ${configPath}. Pass --force to replace it.`
+        );
+      }
+      throw new BoxError('BOX_CONFIG', `Could not write ${configPath}.`);
+    }
+  }
+  const tempPath = path.join(
+    dir,
+    `.${path.basename(configPath)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
+  );
+  let created = false;
+  try {
+    await writeFile(tempPath, payload, { flag: 'wx', mode: 0o600 });
+    created = true;
+    await rename(tempPath, configPath);
+  } catch (error) {
+    if (created) {
+      await unlink(tempPath).catch(() => undefined);
+    }
+    if (error instanceof BoxError) throw error;
+    throw new BoxError('BOX_CONFIG', `Could not write ${configPath}.`);
+  }
 }
 
 async function readConfigFile(
@@ -176,14 +375,62 @@ async function readConfigFile(
 ): Promise<Record<string, unknown> | undefined> {
   let bytes: Buffer;
   try {
-    const info = await stat(configPath);
-    if (info.size > MAX_BOX_CONFIG_BYTES) {
+    const linkInfo = await lstat(configPath);
+    if (linkInfo.isSymbolicLink()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Refusing to read symlink config at ${configPath}.`
+      );
+    }
+    if (!linkInfo.isFile()) {
+      throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
+    }
+    if (linkInfo.size > MAX_BOX_CONFIG_BYTES) {
       throw new BoxError(
         'BOX_CONFIG',
         `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
       );
     }
-    bytes = await readFile(configPath);
+    const flags =
+      fsConstants.O_RDONLY |
+      (fsConstants.O_NONBLOCK ?? 0) |
+      (fsConstants.O_NOFOLLOW ?? 0);
+    const handle = await open(configPath, flags);
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) {
+        throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
+      }
+      if (info.size > MAX_BOX_CONFIG_BYTES) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+        );
+      }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      const scratch = Buffer.allocUnsafe(16384);
+      for (;;) {
+        const { bytesRead } = await handle.read(
+          scratch,
+          0,
+          scratch.length,
+          null
+        );
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        if (total > MAX_BOX_CONFIG_BYTES) {
+          throw new BoxError(
+            'BOX_CONFIG',
+            `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+          );
+        }
+        chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
+      }
+      bytes = Buffer.concat(chunks, total);
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
     if (error instanceof BoxError) throw error;
     if (
@@ -275,23 +522,22 @@ async function mergeConfig(
   const rawScopes = ownField(existing, 'scopes');
   const priorScopes =
     rawScopes && typeof rawScopes === 'object' && !Array.isArray(rawScopes)
-      ? { ...(rawScopes as Record<string, unknown>) }
+      ? (rawScopes as Record<string, unknown>)
       : {};
-  const scopes: Record<string, unknown> = { ...priorScopes };
+  const scopes: Record<string, unknown> = {};
   // Resolve stored paths exactly as loadBoxConfig does. Discovered roots
   // are already absolute and keep their original meaning.
   const configDir = path.dirname(path.resolve(configPath));
   const rawGrokHome = ownField(existing, 'grokHome');
+  const validGrokHome = isValidPathString(rawGrokHome)
+    ? rawGrokHome
+    : fresh.grokHome;
   const grokHome = path.resolve(
     configDir,
-    expandPath(
-      typeof rawGrokHome === 'string' ? rawGrokHome : fresh.grokHome,
-      home,
-      fresh.grokHome
-    )
+    expandPath(validGrokHome, home, fresh.grokHome)
   );
-  for (const name of ['files', 'skills', 'memory', 'transcripts'] as const) {
-    const priorEntry = ownField(scopes, name);
+  for (const name of SCOPE_NAMES) {
+    const priorEntry = ownField(priorScopes, name);
     const entry =
       priorEntry && typeof priorEntry === 'object' && !Array.isArray(priorEntry)
         ? { ...(priorEntry as Record<string, unknown>) }
@@ -310,16 +556,59 @@ async function mergeConfig(
     scopes[name] = entry;
   }
   next.scopes = scopes;
-  if (typeof ownField(next, 'output') !== 'string') next.output = fresh.output;
-  if (typeof ownField(next, 'grokHome') !== 'string')
+  if (!isValidPathString(ownField(next, 'output'))) next.output = fresh.output;
+  if (!isValidPathString(ownField(next, 'grokHome'))) {
     next.grokHome = fresh.grokHome;
+  }
   const existingAgents = ownField(next, 'agents');
-  if (!isDenseStringArray(existingAgents)) {
+  if (!isValidAgentsArray(existingAgents)) {
     next.agents = fresh.agents;
   }
-  if (fresh.agentId !== undefined) next.agentId = fresh.agentId;
-  if (fresh.autoRebuild === true) next.autoRebuild = true;
+  if (fresh.agentId !== undefined) {
+    next.agentId = fresh.agentId;
+  } else if (Object.hasOwn(next, 'agentId')) {
+    const existingAgentId = ownField(next, 'agentId');
+    if (
+      typeof existingAgentId !== 'string' ||
+      !AGENT_ID.test(existingAgentId)
+    ) {
+      delete next.agentId;
+    }
+  }
+  if (fresh.autoRebuild === true) {
+    next.autoRebuild = true;
+  } else if (
+    Object.hasOwn(next, 'autoRebuild') &&
+    typeof ownField(next, 'autoRebuild') !== 'boolean'
+  ) {
+    delete next.autoRebuild;
+  }
+  if (Object.hasOwn(next, 'sessionId')) {
+    const sid = ownField(next, 'sessionId');
+    if (
+      typeof sid !== 'string' ||
+      sid.trim().length < 1 ||
+      sid.trim().length > 256 ||
+      sid.includes('\0')
+    ) {
+      delete next.sessionId;
+    }
+  }
   return next;
+}
+
+function isValidAgentsArray(value: unknown): value is string[] {
+  if (!Array.isArray(value) || value.length === 0) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (
+      !Object.hasOwn(value, i) ||
+      typeof value[i] !== 'string' ||
+      !AGENT_ID.test(value[i])
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function explicitRoots(entry: unknown): string[] | undefined {
@@ -327,9 +616,13 @@ function explicitRoots(entry: unknown): string[] | undefined {
     return undefined;
   const roots = ownField(entry as Record<string, unknown>, 'roots');
   if (!Array.isArray(roots)) return undefined;
-  return roots.filter(
-    (item): item is string => typeof item === 'string' && item.length > 0
-  );
+  const out: string[] = [];
+  for (let i = 0; i < roots.length; i += 1) {
+    if (Object.hasOwn(roots, i) && isValidPathString(roots[i])) {
+      out.push(roots[i]);
+    }
+  }
+  return out;
 }
 
 function implicitScopeRoots(
@@ -392,8 +685,8 @@ function hubSkillsAllowed(real: string): boolean {
   return !isDeniedInitPath(real);
 }
 
-function checkedAgentId(value: string): string {
-  if (!AGENT_ID.test(value)) {
+function checkedAgentId(value: unknown): string {
+  if (typeof value !== 'string' || !AGENT_ID.test(value)) {
     throw new BoxError(
       'BOX_CONFIG',
       'agentId must be letters, digits, dot, underscore, or hyphen.'
