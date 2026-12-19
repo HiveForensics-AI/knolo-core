@@ -5,10 +5,16 @@ import { fileURLToPath } from 'node:url';
 import { resolveAnchor } from '../../../research/kar-1/dist/anchor.js';
 import { closeFrontiers as researchClose } from '../../../research/kar-1/dist/closure.js';
 import { selectCover as researchCover } from '../../../research/kar-1/dist/cover.js';
-import { prepareGraph, prepareImage } from '../../../research/kar-1/dist/graph.js';
-import { evaluate as researchEvaluate, verify as researchVerify } from '../../../research/kar-1/dist/index.js';
+import {
+  prepareGraph,
+  prepareImage,
+} from '../../../research/kar-1/dist/graph.js';
+import {
+  evaluate as researchEvaluate,
+  verify as researchVerify,
+} from '../../../research/kar-1/dist/index.js';
 import { validatePlan } from '../../../research/kar-1/dist/plan.js';
-import { canonicalize } from '../dist/experimental/kar/canonicalize.js';
+import { canonicalize, digest } from '../dist/experimental/kar/canonicalize.js';
 import { closeFrontiers as coreClose } from '../dist/experimental/kar/closure.js';
 import { selectCover as coreCover } from '../dist/experimental/kar/cover.js';
 import {
@@ -18,28 +24,171 @@ import {
 } from '../dist/experimental/kar/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const outDir = path.resolve(here, '../../../docs/kar');
-const sizes = [100, 1000, 10000, 50000];
-const families = [
+const defaultOutDir = path.resolve(here, '../../../docs/kar');
+const defaultSizes = [100, 1000, 10000, 50000];
+const familyCatalog = [
   { name: 'chain-degree-1', degree: 1, depth: (count) => count - 1 },
   { name: 'local-degree-3-depth-4', degree: 3, depth: () => 4 },
 ];
+const familyByName = new Map(
+  familyCatalog.map((family) => [family.name, family])
+);
+const allowedOptions = new Set(['--sizes', '--families', '--reps', '--output']);
 
-function percentile(samples, p) {
-  const sorted = [...samples].sort((left, right) => left - right);
-  const rank = Math.ceil((p / 100) * sorted.length);
-  return sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))];
+function normalizeZero(value) {
+  return Object.is(value, -0) ? 0 : value;
 }
 
-function summarize(samples) {
+function roundFixed(value, digits) {
+  const rounded = Number(value.toFixed(digits));
+  return normalizeZero(rounded);
+}
+
+function validateSafeInt(value, label, min = 1) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < min
+  ) {
+    throw new RangeError(
+      `Invalid ${label}: expected a safe integer >= ${min}.`
+    );
+  }
+  return value;
+}
+
+function readStrictArray(value, label) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new TypeError(`${label} must be an array.`);
+  }
+  if (!isArr) {
+    throw new TypeError(`${label} must be an array.`);
+  }
+  let len;
+  try {
+    len = value.length;
+  } catch {
+    throw new TypeError(`${label} length could not be read.`);
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    Object.is(len, -0) ||
+    len < 0
+  ) {
+    throw new RangeError(`Invalid ${label} length.`);
+  }
+  const items = [];
+  for (let i = 0; i < len; i += 1) {
+    let desc;
+    try {
+      desc = Object.getOwnPropertyDescriptor(value, i);
+    } catch {
+      throw new TypeError(`${label}[${i}] could not be read.`);
+    }
+    if (!desc) {
+      throw new RangeError(`${label} must not be sparse (missing index ${i}).`);
+    }
+    let item;
+    if (Object.prototype.hasOwnProperty.call(desc, 'value')) {
+      item = desc.value;
+    } else if (typeof desc.get === 'function') {
+      try {
+        item = desc.get.call(value);
+      } catch {
+        throw new TypeError(`${label}[${i}] getter threw.`);
+      }
+    } else {
+      throw new RangeError(`${label}[${i}] is unreadable.`);
+    }
+    items.push(item);
+  }
+  return items;
+}
+
+function readFiniteNumbers(samples, label) {
+  const raw = readStrictArray(samples, label);
+  if (raw.length === 0) {
+    throw new RangeError(`${label} must be a non-empty array.`);
+  }
+  const numbers = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const num = raw[i];
+    if (typeof num !== 'number' || !Number.isFinite(num)) {
+      throw new RangeError(`${label}[${i}] must be a finite number.`);
+    }
+    numbers.push(normalizeZero(num));
+  }
+  return numbers;
+}
+
+function percentileFromSorted(sorted, p) {
+  const rank = Math.ceil((p / 100) * sorted.length);
+  return normalizeZero(
+    sorted[Math.min(sorted.length - 1, Math.max(0, rank - 1))]
+  );
+}
+
+export function percentile(samples, p) {
+  const numbers = readFiniteNumbers(samples, 'samples');
+  if (
+    typeof p !== 'number' ||
+    !Number.isFinite(p) ||
+    Object.is(p, -0) ||
+    p < 0 ||
+    p > 100
+  ) {
+    throw new RangeError('Percentile p must be a finite number in [0, 100].');
+  }
+  const sorted = [...numbers].sort((left, right) => left - right);
+  return percentileFromSorted(sorted, p);
+}
+
+export function summarize(samples) {
+  const numbers = readFiniteNumbers(samples, 'samples');
+  const sorted = [...numbers].sort((left, right) => left - right);
+  const maxVal = sorted[sorted.length - 1];
   return {
-    p50: Number(percentile(samples, 50).toFixed(3)),
-    p95: Number(percentile(samples, 95).toFixed(3)),
-    max: Number(Math.max(...samples).toFixed(3)),
+    p50: roundFixed(percentileFromSorted(sorted, 50), 3),
+    p95: roundFixed(percentileFromSorted(sorted, 95), 3),
+    max: roundFixed(maxVal, 3),
   };
 }
 
-function build(count, degree) {
+export function computeSpeedup(baselineMs, candidateMs) {
+  if (
+    typeof baselineMs !== 'number' ||
+    !Number.isFinite(baselineMs) ||
+    Object.is(baselineMs, -0) ||
+    baselineMs < 0
+  ) {
+    throw new RangeError('baselineMs must be a finite non-negative number.');
+  }
+  if (
+    typeof candidateMs !== 'number' ||
+    !Number.isFinite(candidateMs) ||
+    Object.is(candidateMs, -0) ||
+    candidateMs < 0
+  ) {
+    throw new RangeError('candidateMs must be a finite non-negative number.');
+  }
+  if (candidateMs === 0) {
+    return null;
+  }
+  const ratio = baselineMs / candidateMs;
+  if (!Number.isFinite(ratio)) {
+    return null;
+  }
+  return roundFixed(ratio, 2);
+}
+
+export function build(count, degree) {
+  validateSafeInt(count, 'count', 2);
+  validateSafeInt(degree, 'degree', 1);
   const width = String(count - 1).length;
   const idOf = (index) => `n${String(index).padStart(width, '0')}`;
   const nodes = [];
@@ -49,7 +198,12 @@ function build(count, degree) {
     for (let step = 1; step <= degree; step += 1) {
       const target = index + step;
       if (target >= count) continue;
-      relations.push({ id: `r-${idOf(index)}-${step}`, from: idOf(index), relation: 'supports', to: idOf(target) });
+      relations.push({
+        id: `r-${idOf(index)}-${step}`,
+        from: idOf(index),
+        relation: 'supports',
+        to: idOf(target),
+      });
     }
   }
   const evidence = [];
@@ -58,23 +212,105 @@ function build(count, degree) {
   for (let index = 1; index <= bound; index += 1) {
     const evidenceId = `e${String(index).padStart(2, '0')}`;
     evidence.push({ id: evidenceId, text: `scale evidence ${evidenceId}` });
-    bindings.push({ id: `b-${evidenceId}`, nodeId: idOf(index), evidenceId, requirements: ['need'] });
+    bindings.push({
+      id: `b-${evidenceId}`,
+      nodeId: idOf(index),
+      evidenceId,
+      requirements: ['need'],
+    });
   }
   const image = { version: 1, evidence };
   return { image, nodes, relations, bindings, anchor: idOf(0) };
 }
 
-function repsFor(count) {
+export function repsFor(count) {
+  validateSafeInt(count, 'count', 1);
   if (count <= 100) return 15;
   if (count <= 1000) return 9;
   if (count <= 10000) return 5;
   return 3;
 }
 
-function measure(count, family) {
+function parseIntToken(raw, label, min) {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
+    throw new RangeError(`Invalid ${label} value.`);
+  }
+  return validateSafeInt(Number(raw), label, min);
+}
+
+function validateOutputPath(value) {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0') ||
+    value.startsWith('--')
+  ) {
+    throw new RangeError('Invalid --output value.');
+  }
+  return path.resolve(value);
+}
+
+export function parseBenchKarArgs(argv) {
+  const args = readStrictArray(argv, 'argv');
+  for (let i = 0; i < args.length; i += 1) {
+    if (typeof args[i] !== 'string') {
+      throw new TypeError(`argv[${i}] must be a string.`);
+    }
+  }
+  const seen = new Set();
+  let sizes = [...defaultSizes];
+  let families = familyCatalog.map((family) => family.name);
+  let reps = null;
+  let output = path.join(defaultOutDir, 'benchmarks.json');
+
+  for (let i = 0; i < args.length; i += 1) {
+    const flag = args[i];
+    if (!allowedOptions.has(flag)) {
+      throw new RangeError(`Unknown option: ${flag}`);
+    }
+    if (seen.has(flag)) {
+      throw new RangeError(`Duplicate option: ${flag}`);
+    }
+    seen.add(flag);
+    if (i + 1 >= args.length) {
+      throw new RangeError(`Missing value for ${flag}`);
+    }
+    const val = args[i + 1];
+    i += 1;
+    if (flag === '--sizes') {
+      const parts = val.split(',');
+      if (parts.length === 0) {
+        throw new RangeError('Invalid --sizes value.');
+      }
+      sizes = parts.map((part) => parseIntToken(part, '--sizes', 2));
+    } else if (flag === '--families') {
+      const parts = val.split(',');
+      if (parts.length === 0) {
+        throw new RangeError('Invalid --families value.');
+      }
+      const selected = [];
+      const seenFamilies = new Set();
+      for (const name of parts) {
+        if (!familyByName.has(name) || seenFamilies.has(name)) {
+          throw new RangeError(`Invalid --families value: ${name}`);
+        }
+        seenFamilies.add(name);
+        selected.push(name);
+      }
+      families = selected;
+    } else if (flag === '--reps') {
+      reps = parseIntToken(val, '--reps', 1);
+    } else if (flag === '--output') {
+      output = validateOutputPath(val);
+    }
+  }
+
+  return { sizes, families, reps, output };
+}
+
+function measure(count, family, repsOverride = null) {
   const built = build(count, family.degree);
   const depth = family.depth(count);
-  const { digest } = globalThis.__karDigest;
   const graph = {
     version: 1,
     knowledgeRoot: digest(built.image),
@@ -85,7 +321,10 @@ function measure(count, family) {
   };
   const plan = {
     version: 1,
-    anchor: { mode: 'supplied', witness: [{ nodeId: built.anchor, queryTerm: 'scale' }] },
+    anchor: {
+      mode: 'supplied',
+      witness: [{ nodeId: built.anchor, queryTerm: 'scale' }],
+    },
     frontierMap: { supports: 'F_S' },
     depth,
     cardinalityBound: 1,
@@ -110,9 +349,21 @@ function measure(count, family) {
   const preparedGraph = prepareGraph(graph);
   const validated = validatePlan(plan);
   const nodeIds = new Set(preparedGraph.nodes.map((node) => node.id));
-  const resolved = resolveAnchor('scale the lodging rule', nodeIds, validated.anchor);
-  const researchResult = researchEvaluate(built.image, graph, 'scale the lodging rule', plan);
-  const reps = repsFor(count);
+  const resolved = resolveAnchor(
+    'scale the lodging rule',
+    nodeIds,
+    validated.anchor
+  );
+  const researchResult = researchEvaluate(
+    built.image,
+    graph,
+    'scale the lodging rule',
+    plan
+  );
+  const reps =
+    repsOverride !== null
+      ? validateSafeInt(repsOverride, 'reps', 1)
+      : repsFor(count);
   const buckets = {
     researchClosure: [],
     researchCover: [],
@@ -128,45 +379,93 @@ function measure(count, family) {
   let edges = 0;
   let status = '';
   for (let rep = 0; rep < reps; rep += 1) {
-    if (global.gc) global.gc();
+    if (typeof globalThis.gc === 'function') globalThis.gc();
     const researchClosureStart = performance.now();
-    const researchClosed = researchClose(preparedGraph, validated, resolved.commitment.nodes);
+    const researchClosed = researchClose(
+      preparedGraph,
+      validated,
+      resolved.commitment.nodes
+    );
     buckets.researchClosure.push(performance.now() - researchClosureStart);
     const researchCoverStart = performance.now();
-    researchCover(validated, researchClosed.ok ? researchClosed.admissions : [], preparedImage.texts);
+    researchCover(
+      validated,
+      researchClosed.ok ? researchClosed.admissions : [],
+      preparedImage.texts
+    );
     buckets.researchCover.push(performance.now() - researchCoverStart);
     const researchVerifyStart = performance.now();
-    const researchVerdict = researchVerify(built.image, graph, 'scale the lodging rule', plan, researchResult);
+    const researchVerdict = researchVerify(
+      built.image,
+      graph,
+      'scale the lodging rule',
+      plan,
+      researchResult
+    );
     buckets.researchVerify.push(performance.now() - researchVerifyStart);
-    if (!researchVerdict.ok) throw new Error(`research verify failed ${family.name} ${count}`);
+    if (!researchVerdict.ok) {
+      throw new Error(`research verify failed ${family.name} ${count}`);
+    }
 
-    if (global.gc) global.gc();
+    if (typeof globalThis.gc === 'function') globalThis.gc();
     const before = process.memoryUsage().heapUsed;
     const sessionStart = performance.now();
     const session = createKarProjectionSession({ image: built.image, graph });
     buckets.session.push(performance.now() - sessionStart);
     const coldStart = performance.now();
-    const cold = evaluateKar(session, { proposition: 'scale the lodging rule', plan });
+    const cold = evaluateKar(session, {
+      proposition: 'scale the lodging rule',
+      plan,
+    });
     buckets.coldEval.push(performance.now() - coldStart);
     const warmStart = performance.now();
-    const warm = evaluateKar(session, { proposition: 'scale the lodging rule', plan });
+    const warm = evaluateKar(session, {
+      proposition: 'scale the lodging rule',
+      plan,
+    });
     buckets.warmEval.push(performance.now() - warmStart);
     const closureStart = performance.now();
-    const closed = coreClose(session.graph, validated, resolved.commitment.nodes, session.indexes);
+    const closed = coreClose(
+      session.graph,
+      validated,
+      resolved.commitment.nodes,
+      session.indexes
+    );
     buckets.closure.push(performance.now() - closureStart);
     const coverStart = performance.now();
-    const selected = coreCover(validated, closed.ok ? closed.admissions : [], session.texts);
+    const selected = coreCover(
+      validated,
+      closed.ok ? closed.admissions : [],
+      session.texts
+    );
     buckets.cover.push(performance.now() - coverStart);
     buckets.heap.push(process.memoryUsage().heapUsed - before);
     const verifyStart = performance.now();
-    const verdict = verifyKarProjection(built.image, graph, 'scale the lodging rule', plan, cold.certificate);
+    const verdict = verifyKarProjection(
+      built.image,
+      graph,
+      'scale the lodging rule',
+      plan,
+      cold.certificate
+    );
     buckets.verify.push(performance.now() - verifyStart);
-    if (!verdict.ok) throw new Error(`core verify failed ${family.name} ${count}: ${verdict.reason}`);
-    if (canonicalize(cold.certificate) !== canonicalize(researchResult) || canonicalize(warm.certificate) !== canonicalize(researchResult)) {
+    if (!verdict.ok) {
+      throw new Error(
+        `core verify failed ${family.name} ${count}: ${verdict.reason}`
+      );
+    }
+    if (
+      canonicalize(cold.certificate) !== canonicalize(researchResult) ||
+      canonicalize(warm.certificate) !== canonicalize(researchResult)
+    ) {
       throw new Error(`certificate mismatch ${family.name} ${count}`);
     }
-    if (!closed.ok || !researchClosed.ok) throw new Error(`closure failed ${family.name} ${count}`);
-    if (canonicalize(closed.witnesses) !== canonicalize(researchClosed.witnesses)) {
+    if (!closed.ok || !researchClosed.ok) {
+      throw new Error(`closure failed ${family.name} ${count}`);
+    }
+    if (
+      canonicalize(closed.witnesses) !== canonicalize(researchClosed.witnesses)
+    ) {
       throw new Error(`witness mismatch ${family.name} ${count}`);
     }
     edges = closed.edges;
@@ -175,6 +474,8 @@ function measure(count, family) {
       throw new Error(`expected ${count - 1} edges, saw ${edges}`);
     }
   }
+  const researchP50 = percentile(buckets.researchClosure, 50);
+  const coreP50 = percentile(buckets.closure, 50);
   return {
     family: family.name,
     nodes: count,
@@ -198,20 +499,81 @@ function measure(count, family) {
     researchCoverMs: summarize(buckets.researchCover),
     researchVerifyMs: summarize(buckets.researchVerify),
     heapBytes: summarize(buckets.heap),
-    closureSpeedup: Number((percentile(buckets.researchClosure, 50) / percentile(buckets.closure, 50)).toFixed(2)),
+    closureSpeedup: computeSpeedup(researchP50, coreP50),
   };
 }
 
-const { digest } = await import('../dist/experimental/kar/canonicalize.js');
-globalThis.__karDigest = { digest };
-const results = [];
-for (const family of families) {
-  for (const count of sizes) {
-    const row = measure(count, family);
-    results.push(row);
-    mkdirSync(outDir, { recursive: true });
-    writeFileSync(path.join(outDir, 'benchmarks.json'), `${JSON.stringify({ generatedAt: '2026-10-10', results }, null, 2)}\n`);
-    console.log(`${row.family} n=${row.nodes} researchClosure=${row.researchClosureMs.p50} coreClosure=${row.closureMs.p50} speedup=${row.closureSpeedup} warm=${row.warmEvalMs.p50} session=${row.sessionMs.p50} verify=${row.verifyMs.p50}`);
+export function runKarBenchmark(options = {}) {
+  if (!options || typeof options !== 'object') {
+    throw new TypeError('Options must be an object.');
+  }
+  const sizes =
+    options.sizes !== undefined
+      ? readStrictArray(options.sizes, 'sizes').map((n) =>
+          validateSafeInt(n, 'size', 2)
+        )
+      : [...defaultSizes];
+  if (sizes.length === 0) {
+    throw new RangeError('sizes must be non-empty.');
+  }
+  const familyNames =
+    options.families !== undefined
+      ? readStrictArray(options.families, 'families')
+      : familyCatalog.map((family) => family.name);
+  if (familyNames.length === 0) {
+    throw new RangeError('families must be non-empty.');
+  }
+  const selectedFamilies = familyNames.map((name) => {
+    if (typeof name !== 'string' || !familyByName.has(name)) {
+      throw new RangeError(`Unknown family: ${String(name)}`);
+    }
+    return familyByName.get(name);
+  });
+  const repsOverride =
+    options.reps !== undefined && options.reps !== null
+      ? validateSafeInt(options.reps, 'reps', 1)
+      : null;
+  const output =
+    options.output !== undefined
+      ? validateOutputPath(options.output)
+      : path.join(defaultOutDir, 'benchmarks.json');
+  const silent = options.silent === true;
+
+  const results = [];
+  for (const family of selectedFamilies) {
+    for (const count of sizes) {
+      const row = measure(count, family, repsOverride);
+      results.push(row);
+      mkdirSync(path.dirname(output), { recursive: true });
+      writeFileSync(
+        output,
+        `${JSON.stringify({ generatedAt: '2026-10-10', results }, null, 2)}\n`
+      );
+      if (!silent) {
+        console.log(
+          `${row.family} n=${row.nodes} researchClosure=${row.researchClosureMs.p50} coreClosure=${row.closureMs.p50} speedup=${row.closureSpeedup} warm=${row.warmEvalMs.p50} session=${row.sessionMs.p50} verify=${row.verifyMs.p50}`
+        );
+      }
+    }
+  }
+  if (!silent) {
+    console.log('bench-kar complete');
+  }
+  return { generatedAt: '2026-10-10', results };
+}
+
+function isMainModule() {
+  try {
+    if (typeof process.argv[1] !== 'string' || process.argv[1].length === 0) {
+      return false;
+    }
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
   }
 }
-console.log('bench-kar complete');
+
+if (isMainModule()) {
+  const parsed = parseBenchKarArgs(process.argv.slice(2));
+  runKarBenchmark(parsed);
+}
