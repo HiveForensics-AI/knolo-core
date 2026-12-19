@@ -240,3 +240,7 @@ composition.
 Bundled Domain Packs are `review-required`. Networking,
 credentials, model execution, external side effects, and UI presentation
 remain host responsibilities.
+
+- [Flowise](integrations/flowise.md) — a Flowise Custom MCP flow export and
+  offline stdio smoke against published `@knolo/mcp@0.2.4`. Knolo does not
+  call a model. A search returns a query receipt.
