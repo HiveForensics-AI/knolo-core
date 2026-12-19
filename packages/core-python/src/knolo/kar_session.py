@@ -123,6 +123,8 @@ class _Sidecar:
 def evaluate_kar_v5(
     image: bytes, sidecar_json: str, proposition: str, plan_json_text: str
 ) -> KarEvaluation:
+    if not isinstance(proposition, str):
+        raise KarRunError("KAR_PLAN_INVALID", "KAR proposition must be a string.")
     session = _open_session(image, sidecar_json, plan_json_text)
     return _evaluation_from(session, proposition)
 
@@ -134,6 +136,10 @@ def verify_kar_v5(
     plan_json_text: str,
     claimed_json: str,
 ) -> KarVerification:
+    if not isinstance(proposition, str):
+        return KarVerification(
+            False, "KAR_PLAN_INVALID", "KAR proposition must be a string.", None
+        )
     try:
         session = _open_session(image, sidecar_json, plan_json_text)
     except KarRunError as error:
@@ -145,6 +151,8 @@ def verify_kar_v5(
 def create_kar_dossier_v5(
     image: bytes, sidecar_json: str, proposition: str, plan_json_text: str
 ) -> KarDossier:
+    if not isinstance(proposition, str):
+        raise KarRunError("KAR_PLAN_INVALID", "KAR proposition must be a string.")
     session = _open_session(image, sidecar_json, plan_json_text)
     return _dossier_from(session, proposition)
 
@@ -188,12 +196,18 @@ def verify_kar_dossier_v5(
         return claimed_evaluation
     if canonicalize(claimed_evaluation) != canonicalize(parse_json(actual.evaluation_json)):
         return KarVerification(False, "KAR_RESULT_MISMATCH", "dossier result mismatch", status)
-    if evidence_markdown is not None and evidence_markdown != actual.markdown:
+    if evidence_markdown is not None and (
+        not isinstance(evidence_markdown, str) or evidence_markdown != actual.markdown
+    ):
         return KarVerification(False, "KAR_RESULT_MISMATCH", "dossier rendering mismatch", status)
     return KarVerification(True, "VERIFIED", "", status)
 
 
 def _parse_or_mismatch(text: str, dossier: KarDossier) -> Json | KarVerification:
+    if not isinstance(text, str):
+        return KarVerification(
+            False, "KAR_RESULT_MISMATCH", "Dossier JSON artifact must be a string.", _status_of(dossier)
+        )
     try:
         return parse_json(text)
     except JsonError as error:
@@ -210,8 +224,14 @@ def _status_of(dossier: KarDossier) -> str:
 
 
 def _open_session(image: bytes, sidecar_json: str, plan_json_text: str) -> _Session:
+    if not isinstance(image, (bytes, bytearray, memoryview)):
+        raise KarRunError("KAR_IMAGE_REJECTED", "Knowledge image must be bytes.")
+    if not isinstance(sidecar_json, str):
+        raise KarRunError("KAR_SIDECAR_INVALID", "KAR sidecar JSON must be a string.")
+    if not isinstance(plan_json_text, str):
+        raise KarRunError("KAR_PLAN_INVALID", "KAR plan JSON must be a string.")
     try:
-        mounted = mount_knowledge_image_v5(image)
+        mounted = mount_knowledge_image_v5(bytes(image))
     except InvalidKnowledgeImageError as error:
         raise KarRunError("KAR_IMAGE_REJECTED", str(error)) from error
     try:
@@ -415,6 +435,13 @@ def frontiers_from(certificate: KarResult) -> Json:
 
 
 def _compare_claim(actual: KarEvaluation, claimed_json: str, proposition: str) -> KarVerification:
+    if not isinstance(claimed_json, str):
+        return KarVerification(
+            False,
+            "KAR_RESULT_INVALID",
+            "The claimed result is not a KAR certificate.",
+            actual.status,
+        )
     try:
         claimed_value = parse_json(claimed_json)
     except JsonError:
