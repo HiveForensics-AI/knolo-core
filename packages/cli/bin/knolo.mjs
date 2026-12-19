@@ -854,7 +854,10 @@ function buildDocsFromFiles(files, rootDir) {
   // Input order assigns block IDs and breaks ranking ties. Compare the
   // serialized relative paths once per build, independent of OS and locale.
   const ordered = files.map((file) => {
-    const rel = path.relative(rootDir, file.absolutePath).replace(/\\/g, '/');
+    const rel = path
+      .relative(rootDir, file.absolutePath)
+      .split(path.sep)
+      .join('/');
     return { file, rel, key: Buffer.from(rel, 'utf8') };
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
