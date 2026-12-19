@@ -172,6 +172,9 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.5` is the published
   command. A missing config fails closed.
+- [Jan](integrations/jan.md) — a local stdio server for Jan Desktop and Jan
+  Agent CLI via `mcp_config.json`. The server does not listen on a port.
+  `@knolo/mcp@0.2.5` is the published command. A missing config fails closed.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.5` is the published
   command. A missing config fails closed.
