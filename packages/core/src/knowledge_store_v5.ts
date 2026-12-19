@@ -114,12 +114,19 @@ export class KnowledgeTransactionV5 {
 
   addObject(object: KnowledgeObjectInput): this {
     this.assertOpen();
-    this.objects.push({ ...object, bytes: new Uint8Array(object.bytes), meta: { ...object.meta } });
+    this.objects.push(copyTransactionObject(object));
     return this;
   }
 
   addObjects(objects: KnowledgeObjectInput[]): this {
-    for (const object of objects) this.addObject(object);
+    this.assertOpen();
+    // Check and copy every entry before queuing any, so a bad entry leaves the
+    // transaction as it was.
+    const copies: KnowledgeObjectInput[] = [];
+    for (const object of objects) copies.push(copyTransactionObject(object));
+    // A loop, not push(...copies): spreading a large batch passes one argument
+    // per entry and can exceed the argument limit.
+    for (const copy of copies) this.objects.push(copy);
     return this;
   }
 
@@ -147,4 +154,91 @@ function cloneImage(image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): Kno
   return image instanceof Uint8Array || image instanceof ArrayBuffer || typeof image === 'object' && image !== null && 'bytes' in image
     ? mountKnowledgeImageV5(image instanceof Uint8Array || image instanceof ArrayBuffer ? image : (image as KnowledgeImageV5).bytes)
     : mountKnowledgeImageV5(image as ArrayBufferLike);
+}
+
+const typedArrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag)?.get;
+
+// Reads the typed array's internal name, so a Uint8Array (or Buffer) from
+// another realm is accepted and a Uint16Array, Uint8ClampedArray, DataView or
+// look-alike object is not.
+function isUint8Array(value: unknown): value is Uint8Array {
+  return ArrayBuffer.isView(value) && typedArrayName?.call(value) === 'Uint8Array';
+}
+
+const META_PLAIN_ERROR = 'V5 transaction object meta must be a plain object.';
+
+// The plain-object error, keeping the value a Proxy trap or getter threw as its
+// cause. The cause gets the descriptor ES2022 gives it (writable and
+// configurable, not enumerable). It is defined with Object.defineProperty
+// because the ES2021 lib has no Error options.
+function metaPlainError(cause?: unknown): Error {
+  const error = new Error(META_PLAIN_ERROR);
+  if (arguments.length > 0) Object.defineProperty(error, 'cause', { value: cause, writable: true, enumerable: false, configurable: true });
+  return error;
+}
+
+// A bounded prototype-based check, not an internal brand check. For ordinary
+// objects whose prototypes and properties stay stable while they are inspected,
+// it accepts a non-array object when { ...meta } loses no enumerable key that
+// meta has, inherited ones included:
+// - its prototype is null or this realm's Object.prototype; or
+// - its prototype's own prototype is null (a null-prototype prototype, or
+//   Object.prototype of another realm) and that prototype has no enumerable own
+//   key, string or symbol.
+// Only prototype links, own keys and their descriptors are read, never
+// constructor or Symbol.toStringTag properties, though Proxy traps may run.
+// It is not a security boundary against Proxies: a trap may hide, add or change
+// keys or prototypes between this check and the copy, so for a Proxy meta the
+// copy reflects what the traps return, as the spread on main did.
+// It does not look at internal slots: an exotic object whose prototype was
+// changed to an accepted one (a Date whose prototype is Object.prototype, for
+// one) passes, and so does a Proxy reporting an accepted prototype. Their
+// internal data is not copied, as on main. It assumes Object.prototype has no
+// enumerable key of its own.
+function isPlainMeta(meta: unknown): meta is Record<string, unknown> {
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return false;
+  const proto = Object.getPrototypeOf(meta);
+  if (proto === null || proto === Object.prototype) return true;
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  for (const key of Reflect.ownKeys(proto)) {
+    if (Object.getOwnPropertyDescriptor(proto, key)?.enumerable) return false;
+  }
+  return true;
+}
+
+// new Uint8Array(...) would turn a string into empty bytes, a number into that
+// many zero bytes and a Uint16Array into truncated values, and the spread would
+// turn a string, array or Date meta into index keys or {}. bytes and meta are
+// read once, so the values copied are the ones checked.
+function copyTransactionObject(object: unknown): KnowledgeObjectInput {
+  if (!object || typeof object !== 'object' || Array.isArray(object)) {
+    throw new Error('V5 transaction object must be an object.');
+  }
+  const { bytes, meta, ...rest } = object as KnowledgeObjectInput;
+  if (!isUint8Array(bytes)) throw new Error('V5 transaction object bytes must be a Uint8Array.');
+  // Copy this entry's bytes before its meta is checked or spread, so no Proxy
+  // trap or getter that runs on this entry's meta can change or detach this
+  // entry's source buffer before it is copied. This is per entry: in a batch,
+  // a getter or trap in one entry's meta can still change a later entry's
+  // source buffer before that later entry is copied, as on main. A detached
+  // Uint8Array fails here, before the meta is looked at.
+  const bytesCopy = new Uint8Array(bytes);
+  // A Proxy trap that throws while the meta is checked is reported as the
+  // plain-object error, with the thrown value as its cause.
+  let plain: boolean;
+  try {
+    plain = isPlainMeta(meta);
+  } catch (cause) {
+    throw metaPlainError(cause);
+  }
+  if (!plain) throw metaPlainError();
+  // A Proxy trap or an enumerable getter that throws during the spread is
+  // reported the same way, also with the thrown value as its cause.
+  let metaCopy: Record<string, unknown>;
+  try {
+    metaCopy = { ...meta };
+  } catch (cause) {
+    throw metaPlainError(cause);
+  }
+  return { ...rest, bytes: bytesCopy, meta: metaCopy };
 }
