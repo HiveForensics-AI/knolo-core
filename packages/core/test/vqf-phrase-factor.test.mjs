@@ -256,6 +256,74 @@ test('repeated-term offsets, overlaps, punctuation and block boundaries stay exa
   assert.equal(gappedFactored.used, false);
 });
 
+test('a failing best gain rules out the entire ranked tail', () => {
+  const streams = repeatedTriples();
+  let checks = 0;
+  const factored = factorLexicalPhrases(
+    streams,
+    {
+      ...LOW_COST,
+      exactGain: false,
+      get minPhraseGainBytes() {
+        checks++;
+        return 16_000_000;
+      },
+    },
+    new Map(streams.map(({ termId }, i) => [termId, i]))
+  );
+  assert.equal(factored.used, false);
+  assertSameStreams(factored.literals, streams);
+  // Count threshold checks instead of depending on wall-clock timings.
+  assert.equal(checks, 1);
+});
+
+test('a fanout rejection still allows a lower-ranked independent phrase', () => {
+  // The gap after each pair prevents candidates spanning adjacent pairs.
+  const positions = Array.from({ length: 5 }, () => []);
+  let start = 0;
+  for (const [a, b, count] of [
+    [1, 2, 48],
+    [1, 3, 36],
+    [4, 5, 24],
+  ]) {
+    for (let i = 0; i < count; i++) {
+      positions[a - 1].push(start);
+      positions[b - 1].push(start + 1);
+      start += 3;
+    }
+  }
+  const streams = positions.map((list, i) => ({
+    termId: i + 1,
+    term: String(i + 1),
+    documents: [{ blockId: 0, positions: list }],
+  }));
+  const factor = (maxPhraseFanoutPerTerm) =>
+    factorLexicalPhrases(
+      streams,
+      { ...LOW_COST, maxPhraseFanoutPerTerm, exactGain: false },
+      new Map(streams.map(({ termId }, i) => [termId, i]))
+    );
+  const ids = (result) => result.phrases.map((phrase) => phrase.termIds);
+  assert.deepEqual(ids(factor(2)), [
+    [1, 2],
+    [1, 3],
+    [4, 5],
+  ]);
+  const limited = factor(1);
+  assert.deepEqual(ids(limited), [
+    [1, 2],
+    [4, 5],
+  ]);
+  assertSameStreams(
+    reconstructLexicalStreams(
+      limited.literals,
+      limited.phrases,
+      limited.references
+    ),
+    streams
+  );
+});
+
 test('fanout limits reject extra phrase references per term', () => {
   const streams = [
     {
