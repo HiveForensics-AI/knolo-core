@@ -73,6 +73,11 @@ the mounted `stateRoot` must match the pin.
 
 ## Redaction
 
+Single and batch exports check the original audit record's `recordDigest`
+before removing any fields, including when you use `--audit-dir` and
+`--policy` without a mount. A missing or mismatched digest stops the export
+before it writes any files. Replay still requires the image bytes.
+
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
 `{ "caller": true }`. The query text stays. Search terms live in
 `queryResult.plan`, and that plan is part of the proof. If the question
