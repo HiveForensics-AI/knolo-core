@@ -161,3 +161,22 @@ test('evaluateCompiled validates inputs, rejects prototype-inherited fields and 
   assert.equal(verdict.ok, true);
   assert.notEqual(cancelPlan(), cancelPlan());
 });
+
+test('rejects boxed primitives and Symbol.toStringTag-spoofed TypedArrays', () => {
+  assert.throws(
+    () => chunkImage('actor:1', [new String('boxed')]),
+    TypeError
+  );
+  const spoofed = new Int8Array(8);
+  Object.defineProperty(spoofed, Symbol.toStringTag, { value: 'Uint8Array' });
+  assert.throws(
+    () => evaluateCompiled({ bytes: spoofed }, { sidecar: {} }),
+    TypeError
+  );
+  const sab = new SharedArrayBuffer(8);
+  Object.defineProperty(sab, Symbol.toStringTag, { value: 'ArrayBuffer' });
+  assert.throws(
+    () => evaluateCompiled({ bytes: new Uint8Array(sab) }, { sidecar: {} }),
+    TypeError
+  );
+});

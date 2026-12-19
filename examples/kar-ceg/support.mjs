@@ -1,3 +1,4 @@
+import { types } from 'node:util';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createKnowledgeImageV5 } from '../../packages/core/dist/index.js';
@@ -17,7 +18,13 @@ const MAX_DOCUMENTS = 10_000;
 function isRecordObject(value) {
   if (typeof value !== 'object' || value === null) return false;
   try {
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    if (
+      Array.isArray(value) ||
+      ArrayBuffer.isView(value) ||
+      types.isBoxedPrimitive(value)
+    ) {
+      return false;
+    }
     Reflect.getPrototypeOf(value);
     return true;
   } catch {
@@ -38,12 +45,9 @@ function readOwn(obj, key) {
 function isUint8ArraySafe(value) {
   if (typeof value !== 'object' || value === null) return false;
   try {
-    if (!ArrayBuffer.isView(value)) return false;
-    if (Object.prototype.toString.call(value) !== '[object Uint8Array]') {
-      return false;
-    }
+    if (!types.isUint8Array(value)) return false;
     const buf = value.buffer;
-    if (Object.prototype.toString.call(buf) === '[object SharedArrayBuffer]') {
+    if (types.isSharedArrayBuffer(buf)) {
       return false;
     }
     const { byteOffset, byteLength } = value;
