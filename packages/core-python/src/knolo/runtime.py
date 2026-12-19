@@ -195,7 +195,7 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
             continue
 
         relevant = term_id in term_ids
-        term_df = 0
+        seen_blocks: set[int] = set()
 
         while True:
             if cursor >= len(postings):
@@ -219,13 +219,13 @@ def _scan_postings(pack: Pack, term_ids: set[int]) -> tuple[dict[int, dict[int, 
                     break
                 tf += 1
 
-            term_df += 1
             if relevant and 0 <= block_id < len(pack.blocks):
+                seen_blocks.add(block_id)
                 tf_map = candidates.setdefault(block_id, {})
                 tf_map[term_id] = tf_map.get(term_id, 0) + tf
 
         if relevant:
-            dfs[term_id] = term_df
+            dfs[term_id] = len(seen_blocks)
 
     return candidates, dfs
 
@@ -388,6 +388,10 @@ def _parse_blocks(payload: Any) -> tuple[tuple[str, ...], tuple[str | None, ...]
     )
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise InvalidPackError(f"non-standard JSON constant {token!r} is not allowed")
+
+
 def _read_json_section(view: memoryview, offset: int, name: str) -> tuple[Any, int]:
     length, offset = _read_u32(view, offset)
     if offset + length > len(view):
@@ -402,8 +406,8 @@ def _read_json_section(view: memoryview, offset: int, name: str) -> tuple[Any, i
         raise InvalidPackError(f"{name} section is not valid UTF-8") from exc
 
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
+        payload = json.loads(text, parse_constant=_reject_json_constant)
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise InvalidPackError(f"{name} section is not valid JSON") from exc
 
     return payload, offset

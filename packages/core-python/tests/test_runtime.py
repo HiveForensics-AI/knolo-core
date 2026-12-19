@@ -221,3 +221,42 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
     )
     with pytest.raises(InvalidPackError, match="postings"):
         mount_pack_from_bytes(payload)
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_rejects_non_standard_json_constants_in_legacy_pack(constant: str):
+    meta_bytes = (
+        f'{{"version": 3, "stats": {{"docs": 0, "blocks": 0, "terms": 0, "avgBlockLen": {constant}}}}}'
+    ).encode("utf-8")
+    payload = struct.pack("<I", len(meta_bytes)) + meta_bytes
+    with pytest.raises(InvalidPackError, match="non-standard JSON constant"):
+        mount_pack_from_bytes(payload)
+
+
+def test_rejects_deeply_nested_json_without_recursion_error():
+    deep_json = (b"[" * 10_000) + (b"]" * 10_000)
+    payload = struct.pack("<I", len(deep_json)) + deep_json
+    with pytest.raises(InvalidPackError, match="not valid JSON"):
+        mount_pack_from_bytes(payload)
+
+
+def test_out_of_range_and_duplicate_postings_do_not_skew_bm25_df():
+    clean_payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 2, "blocks": 2, "terms": 1}},
+        [["alpha", 1]],
+        [1, 1, 1, 0, 0],
+        ["alpha", "beta"],
+    )
+    noisy_payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 2, "blocks": 2, "terms": 1}},
+        [["alpha", 1]],
+        # Includes out-of-range block_id 99 (encoded as 100) before valid block_id 0 (encoded as 1)
+        [1, 100, 1, 0, 1, 1, 0, 0],
+        ["alpha", "beta"],
+    )
+    clean_hits = query(mount_pack_from_bytes(clean_payload), "alpha")
+    noisy_hits = query(mount_pack_from_bytes(noisy_payload), "alpha")
+    assert len(clean_hits) == 1
+    assert len(noisy_hits) == 1
+    assert noisy_hits[0].block_id == clean_hits[0].block_id
+    assert noisy_hits[0].score == pytest.approx(clean_hits[0].score)
