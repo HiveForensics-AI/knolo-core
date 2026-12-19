@@ -24,12 +24,16 @@ function isClosingFence(line: string, minLength: number): boolean {
 
 function parseFromFencedBlock(text: string): ToolCallV1 | null {
   const lines = text.split(/\r?\n/);
+  let minUnclosedLength = Number.POSITIVE_INFINITY;
   for (let i = 0; i < lines.length; i += 1) {
     const openMatch = /^\s*(`{3,})(?:json)?\s*$/i.exec(lines[i]);
     if (!openMatch) continue;
     const fenceLength = openMatch[1].length;
+    if (fenceLength >= minUnclosedLength) continue;
+    let closed = false;
     for (let j = i + 1; j < lines.length; j += 1) {
       if (isClosingFence(lines[j], fenceLength)) {
+        closed = true;
         const candidate = lines
           .slice(i + 1, j)
           .join('\n')
@@ -39,6 +43,9 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
         i = j;
         break;
       }
+    }
+    if (!closed && fenceLength < minUnclosedLength) {
+      minUnclosedLength = fenceLength;
     }
   }
   const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
@@ -155,12 +162,13 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
   return null;
 }
 
-function findBalancedJsonObjectEnd(text: string, startIndex: number): number {
-  let depth = 0;
+function buildBraceMatchEnd(text: string): Int32Array {
+  const matchEnd = new Int32Array(text.length).fill(-1);
+  const stack: number[] = [];
   let inString = false;
   let escaped = false;
 
-  for (let i = startIndex; i < text.length; i += 1) {
+  for (let i = 0; i < text.length; i += 1) {
     const char = text[i];
     if (inString) {
       if (char === '\n' || char === '\r') {
@@ -182,23 +190,28 @@ function findBalancedJsonObjectEnd(text: string, startIndex: number): number {
       continue;
     }
 
+    if (stack.length === 0) {
+      if (char === '{') {
+        stack.push(i);
+      }
+      continue;
+    }
+
     if (char === '"') {
       inString = true;
       continue;
     }
     if (char === '{') {
-      depth += 1;
+      stack.push(i);
       continue;
     }
     if (char === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return i + 1;
-      }
+      const start = stack.pop()!;
+      matchEnd[start] = i + 1;
     }
   }
 
-  return -1;
+  return matchEnd;
 }
 
 function skipWhitespace(text: string, startIndex: number): number {
@@ -210,16 +223,18 @@ function skipWhitespace(text: string, startIndex: number): number {
 }
 
 function parseFromMarkerLine(text: string): ToolCallV1 | null {
-  let searchFrom = 0;
-  let lastScannedLineEnd = -1;
-  let maxScannedObjectEnd = -1;
+  let markerIndex = text.indexOf('TOOL_CALL:', 0);
+  if (markerIndex === -1) return null;
 
-  while (searchFrom < text.length) {
-    const markerIndex = text.indexOf('TOOL_CALL:', searchFrom);
-    if (markerIndex === -1) break;
+  const matchEnd = buildBraceMatchEnd(text);
+  const visitedObjectStarts = new Set<number>();
+  let lastScannedLineEnd = -1;
+
+  while (markerIndex !== -1) {
     const afterMarker = markerIndex + 'TOOL_CALL:'.length;
     const lineEnd = text.indexOf('\n', afterMarker);
     const effectiveLineEnd = lineEnd === -1 ? text.length : lineEnd;
+    const nextMarkerIndex = text.indexOf('TOOL_CALL:', afterMarker);
 
     if (effectiveLineEnd > lastScannedLineEnd) {
       const sameLineTail = text.slice(afterMarker, effectiveLineEnd).trim();
@@ -230,25 +245,35 @@ function parseFromMarkerLine(text: string): ToolCallV1 | null {
         if (parsed) return parsed;
       }
       lastScannedLineEnd = effectiveLineEnd;
-    }
-
-    const restStart = skipWhitespace(text, afterMarker);
-    if (
-      restStart < text.length &&
-      text[restStart] === '{' &&
-      restStart >= maxScannedObjectEnd
-    ) {
-      const objectEnd = findBalancedJsonObjectEnd(text, restStart);
-      if (objectEnd !== -1) {
-        const parsed = parseToolCallCandidate(text.slice(restStart, objectEnd));
+    } else {
+      const segmentEnd =
+        nextMarkerIndex !== -1 && nextMarkerIndex < effectiveLineEnd
+          ? nextMarkerIndex
+          : effectiveLineEnd;
+      const sameLineSegment = text.slice(afterMarker, segmentEnd).trim();
+      if (sameLineSegment && sameLineSegment.includes('{')) {
+        const parsed =
+          parseFromJsonObjects(sameLineSegment) ??
+          parseToolCallCandidate(sameLineSegment);
         if (parsed) return parsed;
-        maxScannedObjectEnd = objectEnd;
-      } else {
-        maxScannedObjectEnd = text.length;
       }
     }
 
-    searchFrom = afterMarker;
+    let pos = skipWhitespace(text, afterMarker);
+    while (
+      pos < text.length &&
+      text[pos] === '{' &&
+      !visitedObjectStarts.has(pos)
+    ) {
+      visitedObjectStarts.add(pos);
+      const objectEnd = matchEnd[pos];
+      if (objectEnd === -1) break;
+      const parsed = parseToolCallCandidate(text.slice(pos, objectEnd));
+      if (parsed) return parsed;
+      pos = skipWhitespace(text, objectEnd);
+    }
+
+    markerIndex = nextMarkerIndex;
   }
   return null;
 }
