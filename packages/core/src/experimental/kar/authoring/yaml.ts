@@ -13,13 +13,20 @@ type Line = { indent: number; text: string; number: number };
  * JSON remains available for the same object model.
  */
 export function parseYamlSubset(text: string, limits: CegLimits): YamlParse {
-  if (text.length > limits.maxSourceBytes) {
-    return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${limits.maxSourceBytes} bytes.`);
+  if (typeof text !== 'string') {
+    return fail('CEG_PARSE', '', 'CEG source must be a string.');
+  }
+  const safeLimits = snapshotLimits(limits);
+  if (!safeLimits) {
+    return fail('CEG_LIMIT_EXCEEDED', '', 'Invalid CEG YAML limits.');
+  }
+  if (text.length > safeLimits.maxSourceBytes) {
+    return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${safeLimits.maxSourceBytes} bytes.`);
   }
   if (text.includes('\0')) return fail('CEG_PARSE', '', 'Source contains a NUL byte.');
   const raw = text.split(/\r\n|\n|\r/);
-  if (raw.length > limits.maxLines) {
-    return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${limits.maxLines} lines.`);
+  if (raw.length > safeLimits.maxLines) {
+    return fail('CEG_LIMIT_EXCEEDED', '', `Source exceeds ${safeLimits.maxLines} lines.`);
   }
   const lines: Line[] = [];
   for (let index = 0; index < raw.length; index += 1) {
@@ -34,7 +41,7 @@ export function parseYamlSubset(text: string, limits: CegLimits): YamlParse {
   }
   if (lines.length === 0) return fail('CEG_PARSE', '', 'CEG source is empty.');
   try {
-    const parsed = parseNode(lines, 0, limits, 0);
+    const parsed = parseNode(lines, 0, safeLimits, 0);
     if (parsed.index !== lines.length) {
       const extra = lines[parsed.index];
       return fail('CEG_PARSE', String(extra?.number ?? ''), 'Unexpected trailing YAML content.');
@@ -46,6 +53,30 @@ export function parseYamlSubset(text: string, limits: CegLimits): YamlParse {
   }
 }
 
+function snapshotLimits(limits: CegLimits): Pick<CegLimits, 'maxSourceBytes' | 'maxLines' | 'maxDepth'> | null {
+  if (!limits || typeof limits !== 'object') return null;
+  try {
+    if (Array.isArray(limits)) return null;
+    const maxSourceBytes = limits.maxSourceBytes;
+    const maxLines = limits.maxLines;
+    const maxDepth = limits.maxDepth;
+    if (!isPositiveSafeInt(maxSourceBytes) || !isPositiveSafeInt(maxLines) || !isNonNegativeSafeInt(maxDepth)) {
+      return null;
+    }
+    return { maxSourceBytes, maxLines, maxDepth };
+  } catch {
+    return null;
+  }
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
 class YamlError extends Error {
   readonly diagnostic: CegDiagnostic;
 
@@ -55,10 +86,12 @@ class YamlError extends Error {
   }
 }
 
+type ParsedLimits = Pick<CegLimits, 'maxSourceBytes' | 'maxLines' | 'maxDepth'>;
+
 function parseNode(
   lines: Line[],
   index: number,
-  limits: CegLimits,
+  limits: ParsedLimits,
   depth: number,
 ): { value: unknown; index: number } {
   if (depth > limits.maxDepth) {
@@ -73,7 +106,7 @@ function parseNode(
 function parseMap(
   lines: Line[],
   index: number,
-  limits: CegLimits,
+  limits: ParsedLimits,
   depth: number,
 ): { value: Record<string, unknown>; index: number } {
   const indent = lines[index]?.indent ?? 0;
@@ -111,7 +144,7 @@ function parseMap(
 function parseSequence(
   lines: Line[],
   index: number,
-  limits: CegLimits,
+  limits: ParsedLimits,
   depth: number,
 ): { value: unknown[]; index: number } {
   const indent = lines[index]?.indent ?? 0;
@@ -269,14 +302,23 @@ function parseScalar(text: string, line: number): unknown {
 }
 
 function parseDouble(text: string, line: number): string {
-  if (!text.endsWith('"') || text.length < 2) {
+  if (!text.startsWith('"') || text.length < 2) {
     throw new YamlError('CEG_PARSE', String(line), 'Unclosed double quote.');
   }
   let out = '';
-  for (let index = 1; index < text.length - 1; index += 1) {
+  for (let index = 1; index < text.length; index += 1) {
     const ch = text[index];
+    if (ch === '"') {
+      if (index !== text.length - 1) {
+        throw new YamlError('CEG_PARSE', String(line), 'Unexpected characters after closing double quote.');
+      }
+      return out;
+    }
     if (ch === '\\') {
       const next = text[index + 1];
+      if (next === undefined) {
+        throw new YamlError('CEG_PARSE', String(line), 'Unclosed escape sequence.');
+      }
       if (next === '"' || next === '\\' || next === '/') out += next;
       else if (next === 'n') out += '\n';
       else if (next === 't') out += '\t';
@@ -286,18 +328,30 @@ function parseDouble(text: string, line: number): string {
     }
     out += ch ?? '';
   }
-  return out;
+  throw new YamlError('CEG_PARSE', String(line), 'Unclosed double quote.');
 }
 
 function parseSingle(text: string, line: number): string {
-  if (!text.endsWith("'") || text.length < 2) {
+  if (!text.startsWith("'") || text.length < 2) {
     throw new YamlError('CEG_PARSE', String(line), 'Unclosed single quote.');
   }
-  const body = text.slice(1, -1);
-  if (body.includes("'") && !body.includes("''")) {
-    throw new YamlError('CEG_PARSE', String(line), 'Unescaped single quote.');
+  let out = '';
+  for (let index = 1; index < text.length; index += 1) {
+    const ch = text[index];
+    if (ch === "'") {
+      if (text[index + 1] === "'") {
+        out += "'";
+        index += 1;
+        continue;
+      }
+      if (index !== text.length - 1) {
+        throw new YamlError('CEG_PARSE', String(line), 'Unescaped single quote.');
+      }
+      return out;
+    }
+    out += ch ?? '';
   }
-  return body.replaceAll("''", "'");
+  throw new YamlError('CEG_PARSE', String(line), 'Unclosed single quote.');
 }
 
 function stripComment(line: string): string {
