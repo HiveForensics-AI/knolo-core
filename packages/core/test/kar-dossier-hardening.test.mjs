@@ -1872,3 +1872,272 @@ test('K18: descriptor lookup accounting counts actual descriptor reads without d
     'expected <= 100,000 actual descriptor calls, got ' + actualDescCalls
   );
 });
+
+test('K19: createKarDossier reads input.image/graph/plan/proposition once and wraps throwing getters and image-stage DossierInputError in KarError', () => {
+  const x = baseInput();
+  const srcBytes = x.image instanceof Uint8Array ? x.image : x.image.bytes;
+  const baseline = createKarDossier({
+    image: srcBytes,
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  });
+
+  // 1) Each top-level field getter is invoked at most once.
+  let imageReads = 0;
+  let graphReads = 0;
+  let planReads = 0;
+  let propReads = 0;
+  const singleReadInput = {};
+  Object.defineProperty(singleReadInput, 'image', {
+    enumerable: true,
+    get() {
+      imageReads += 1;
+      if (imageReads > 1) throw new Error('image getter called more than once');
+      return srcBytes;
+    },
+  });
+  Object.defineProperty(singleReadInput, 'graph', {
+    enumerable: true,
+    get() {
+      graphReads += 1;
+      if (graphReads > 1) throw new Error('graph getter called more than once');
+      return x.graph;
+    },
+  });
+  Object.defineProperty(singleReadInput, 'plan', {
+    enumerable: true,
+    get() {
+      planReads += 1;
+      if (planReads > 1) throw new Error('plan getter called more than once');
+      return x.plan;
+    },
+  });
+  Object.defineProperty(singleReadInput, 'proposition', {
+    enumerable: true,
+    get() {
+      propReads += 1;
+      if (propReads > 1)
+        throw new Error('proposition getter called more than once');
+      return x.proposition;
+    },
+  });
+  const created = createKarDossier(singleReadInput);
+  assert.deepStrictEqual(created.roots, baseline.roots);
+  assert.equal(imageReads, 1);
+  assert.equal(graphReads, 1);
+  assert.equal(planReads, 1);
+  assert.equal(propReads, 1);
+
+  // 2) Throwing getter on input.image maps to KarError('KAR_IMAGE_REJECTED').
+  const throwingImageInput = {
+    get image() {
+      throw new Error('raw-image-boom');
+    },
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  };
+  assert.throws(
+    () => createKarDossier(throwingImageInput),
+    (err) =>
+      err &&
+      err.name === 'KarError' &&
+      err.code === 'KAR_IMAGE_REJECTED' &&
+      !String(err.message).includes('raw-image-boom')
+  );
+
+  // 3) Throwing getter on a mounted image object's bytes field maps to KAR_IMAGE_REJECTED (not KAR_RESULT_INVALID).
+  const throwingMountedImage = {
+    get bytes() {
+      throw new Error('mounted-bytes-boom');
+    },
+  };
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: throwingMountedImage,
+        graph: x.graph,
+        plan: x.plan,
+        proposition: x.proposition,
+      }),
+    (err) =>
+      err &&
+      err.name === 'KarError' &&
+      err.code === 'KAR_IMAGE_REJECTED' &&
+      !String(err.message).includes('mounted-bytes-boom')
+  );
+
+  // 4) Throwing getter on input.proposition and non-plain input map to KarError.
+  const throwingPropInput = {
+    image: srcBytes,
+    graph: x.graph,
+    plan: x.plan,
+    get proposition() {
+      throw new Error('prop-boom');
+    },
+  };
+  assert.throws(
+    () => createKarDossier(throwingPropInput),
+    (err) =>
+      err &&
+      err.name === 'KarError' &&
+      err.code === 'KAR_RESULT_INVALID' &&
+      !String(err.message).includes('prop-boom')
+  );
+
+  assert.throws(
+    () => createKarDossier(new Date()),
+    (err) => err && err.name === 'KarError' && err.code === 'KAR_RESULT_INVALID'
+  );
+});
+
+test('K20: cross-realm plain JSON objects succeed across createKarDossier and verifyKarDossier while foreign classes and revoked prototype Proxies fail closed', () => {
+  const x = baseInput();
+  const srcBytes = x.image instanceof Uint8Array ? x.image : x.image.bytes;
+  const baseline = createKarDossier({
+    image: srcBytes,
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  });
+
+  const foreignGraph = vm.runInNewContext('JSON.parse(raw)', {
+    raw: JSON.stringify(x.graph),
+  });
+  const foreignPlan = vm.runInNewContext('JSON.parse(raw)', {
+    raw: JSON.stringify(x.plan),
+  });
+  const foreignManifest = vm.runInNewContext('JSON.parse(raw)', {
+    raw: JSON.stringify(x.manifest),
+  });
+  const foreignCertificate = vm.runInNewContext('JSON.parse(raw)', {
+    raw: JSON.stringify(x.certificate),
+  });
+  const foreignEvaluation = vm.runInNewContext('JSON.parse(raw)', {
+    raw: JSON.stringify(x.evaluation),
+  });
+
+  assert.notEqual(Object.getPrototypeOf(foreignGraph), Object.prototype);
+  assert.notEqual(Object.getPrototypeOf(foreignPlan), Object.prototype);
+
+  const created = createKarDossier({
+    image: srcBytes,
+    graph: foreignGraph,
+    plan: foreignPlan,
+    proposition: x.proposition,
+  });
+  assert.deepStrictEqual(created.roots, baseline.roots);
+
+  const verified = verifyNoThrow({
+    image: srcBytes,
+    graph: foreignGraph,
+    plan: foreignPlan,
+    proposition: x.proposition,
+    manifest: foreignManifest,
+    certificate: foreignCertificate,
+    evaluation: foreignEvaluation,
+  });
+  assert.equal(verified.ok, true);
+
+  // Foreign class instance and Object.create(revokedProxy) remain rejected.
+  const foreignClassGraph = vm.runInNewContext(
+    'class G {}; Object.assign(new G(), JSON.parse(raw))',
+    { raw: JSON.stringify(x.graph) }
+  );
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: srcBytes,
+        graph: foreignClassGraph,
+        plan: x.plan,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.name === 'KarError' && err.code === 'KAR_GRAPH_INVALID'
+  );
+
+  const { proxy: revokedProto, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const revokedObj = Object.create(revokedProto);
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: srcBytes,
+        graph: revokedObj,
+        plan: x.plan,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.name === 'KarError' && err.code === 'KAR_GRAPH_INVALID'
+  );
+  const vRevoked = verifyNoThrow({ ...x, graph: revokedObj });
+  assert.equal(vRevoked.ok, false);
+  assert.equal(vRevoked.code, 'KAR_RESULT_INVALID');
+});
+
+test('K21: NaN, Infinity, and -Infinity in graph or plan are rejected at both createKarDossier and verifyKarDossier', () => {
+  for (const bad of [
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ]) {
+    const xGraph = baseInput();
+    xGraph.graph.extra = { bad };
+    assert.throws(
+      () =>
+        createKarDossier({
+          image: xGraph.image,
+          graph: xGraph.graph,
+          plan: xGraph.plan,
+          proposition: xGraph.proposition,
+        }),
+      (err) =>
+        err && err.name === 'KarError' && err.code === 'KAR_GRAPH_INVALID'
+    );
+    const vGraph = verifyNoThrow(xGraph);
+    assert.equal(vGraph.ok, false);
+    assert.equal(vGraph.code, 'KAR_RESULT_INVALID');
+
+    const xPlan = baseInput();
+    xPlan.plan.extra = { bad };
+    assert.throws(
+      () =>
+        createKarDossier({
+          image: xPlan.image,
+          graph: xPlan.graph,
+          plan: xPlan.plan,
+          proposition: xPlan.proposition,
+        }),
+      (err) => err && err.name === 'KarError' && err.code === 'KAR_PLAN_INVALID'
+    );
+    const vPlan = verifyNoThrow(xPlan);
+    assert.equal(vPlan.ok, false);
+    assert.equal(vPlan.code, 'KAR_RESULT_INVALID');
+  }
+});
+
+test('K22: normalizeFailureVerdict fails closed on throwing getters and ignores non-string status', () => {
+  const throwingVerdict = {
+    ok: false,
+    get code() {
+      throw new Error('verdict-boom');
+    },
+    reason: 'nope',
+  };
+  assert.deepStrictEqual(normalizeFailureVerdict(throwingVerdict), {
+    ok: false,
+    code: 'KAR_RESULT_INVALID',
+    reason: 'Dossier verification failed.',
+  });
+
+  const nonStringStatus = {
+    ok: false,
+    code: 'KAR_IMAGE_REJECTED',
+    reason: 'bad image',
+    status: { forged: true },
+  };
+  assert.deepStrictEqual(normalizeFailureVerdict(nonStringStatus), {
+    ok: false,
+    code: 'KAR_IMAGE_REJECTED',
+    reason: 'bad image',
+  });
+});
