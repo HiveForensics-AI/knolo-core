@@ -225,3 +225,28 @@ test('renderReport preserves real summary.json rendering without error', () => {
   assert.equal(md.includes('Infinity'), false);
   assert.equal(md.includes('-0.0%'), false);
 });
+
+test('rejects boxed primitives and bounds safeJson without invoking toJSON traps', () => {
+  assert.throws(() => renderReport(new String('a'.repeat(50_000))), TypeError);
+  let toJsonCalled = false;
+  const hostileExpand = {
+    a: 1,
+    toJSON() {
+      toJsonCalled = true;
+      return 'hijacked';
+    },
+  };
+  const hugeArr = Array.from({ length: 2000 }, (_, i) => i);
+  const md = renderReport({
+    planExample: {
+      generate: hugeArr,
+      rescore: ['ok'],
+      expand: hostileExpand,
+    },
+    budgetCurve: new String('b'.repeat(50_000)),
+  });
+  assert.equal(toJsonCalled, false);
+  assert.equal(md.includes('generate=[]'), true);
+  assert.equal(md.includes('rescore=["ok"]'), true);
+  assert.equal(md.includes('expand={"a":1}'), true);
+});

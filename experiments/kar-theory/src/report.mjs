@@ -1,9 +1,17 @@
+import { types } from 'node:util';
+
 const MAX_SECTION_ENTRIES = 10_000;
 
 function isRecordObject(value) {
   if (typeof value !== 'object' || value === null) return false;
   try {
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    if (
+      Array.isArray(value) ||
+      ArrayBuffer.isView(value) ||
+      types.isBoxedPrimitive(value)
+    ) {
+      return false;
+    }
     Reflect.getPrototypeOf(value);
     return true;
   } catch {
@@ -107,9 +115,67 @@ function textOrNa(value, fallback = 'n/a') {
   return fallback;
 }
 
+const MAX_JSON_DEPTH = 6;
+const MAX_JSON_NODES = 1_000;
+const MAX_JSON_CHARS = 10_000;
+
+function sanitizeJsonValue(value, depth, state) {
+  state.nodes += 1;
+  if (depth > MAX_JSON_DEPTH || state.nodes > MAX_JSON_NODES) {
+    throw new RangeError('JSON value exceeds safe serialization bounds');
+  }
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    state.chars += value.length;
+    if (state.chars > MAX_JSON_CHARS) {
+      throw new RangeError('JSON string exceeds safe serialization bounds');
+    }
+    return value;
+  }
+  if (typeof value !== 'object') return undefined;
+  if (Array.isArray(value)) {
+    const len = value.length;
+    if (!Number.isSafeInteger(len) || len < 0 || len > MAX_JSON_NODES) {
+      throw new RangeError('JSON array exceeds safe serialization bounds');
+    }
+    const out = [];
+    for (let i = 0; i < len; i += 1) {
+      const elem = Object.hasOwn(value, i) ? value[i] : undefined;
+      const clean = sanitizeJsonValue(elem, depth + 1, state);
+      out.push(clean === undefined ? null : clean);
+    }
+    return out;
+  }
+  if (!isRecordObject(value)) return undefined;
+  const keys = Object.keys(value);
+  if (keys.length > MAX_JSON_NODES) {
+    throw new RangeError('JSON object exceeds safe serialization bounds');
+  }
+  const out = Object.create(null);
+  for (const key of keys) {
+    state.chars += key.length;
+    if (state.chars > MAX_JSON_CHARS) {
+      throw new RangeError('JSON key exceeds safe serialization bounds');
+    }
+    const clean = sanitizeJsonValue(value[key], depth + 1, state);
+    if (clean !== undefined) {
+      Object.defineProperty(out, key, {
+        value: clean,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+  return out;
+}
+
 function safeJson(value, fallback) {
   try {
-    const serialized = JSON.stringify(value);
+    const sanitized = sanitizeJsonValue(value, 0, { nodes: 0, chars: 0 });
+    if (sanitized === undefined) return fallback;
+    const serialized = JSON.stringify(sanitized);
     return typeof serialized === 'string' ? serialized : fallback;
   } catch {
     return fallback;
