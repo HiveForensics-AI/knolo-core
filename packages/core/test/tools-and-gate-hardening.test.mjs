@@ -9,6 +9,7 @@ import {
 import {
   assertToolAllowed,
   isToolAllowed,
+  isToolAllowedByPolicy,
   MAX_TOOL_POLICY_ENTRIES,
   validateAgentDefinition,
 } from '../dist/agent.js';
@@ -741,4 +742,81 @@ test('assertToolCallAllowed reports invalid toolPolicy.tools lengths separately 
       ),
     /must not exceed 10000 entries/
   );
+});
+
+test('agent toolPolicy resists Proxy TOCTOU length flips, revoked Proxies, throwing length, and unknown modes fail-closed', () => {
+  const makeAgent = (tools) => ({
+    id: 'agent-1',
+    version: 1,
+    systemPrompt: ['hello'],
+    retrievalDefaults: { namespace: ['default'] },
+    toolPolicy: { mode: 'allow', tools },
+  });
+
+  // 1. Proxy TOCTOU: returns 1 on first length read, then 100_000 on subsequent reads
+  const makeToctouTools = () => {
+    let reads = 0;
+    return new Proxy(['search'], {
+      get(target, key, receiver) {
+        if (key === 'length') {
+          reads += 1;
+          return reads === 1 ? 1 : 100_000;
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    });
+  };
+  assert.equal(isToolAllowed(makeAgent(makeToctouTools()), 'search'), false);
+  assert.throws(
+    () => assertToolAllowed(makeAgent(makeToctouTools()), 'search'),
+    /does not allow tool/
+  );
+  assert.throws(
+    () => validateAgentDefinition(makeAgent(makeToctouTools())),
+    /toolPolicy.tools must be a string array/
+  );
+
+  // 2. Revoked Proxy as rawTools, policy, or agent fails closed in isToolAllowed without raw TypeError
+  const revTools = Proxy.revocable(['search'], {});
+  revTools.revoke();
+  assert.equal(isToolAllowed(makeAgent(revTools.proxy), 'search'), false);
+  assert.throws(
+    () => validateAgentDefinition(makeAgent(revTools.proxy)),
+    /toolPolicy.tools must be a string array/
+  );
+
+  const revAgent = Proxy.revocable(makeAgent(['search']), {});
+  revAgent.revoke();
+  assert.equal(isToolAllowed(revAgent.proxy, 'search'), false);
+
+  // 3. Throwing length getter and Symbol length fail closed in isToolAllowed and normalize in validateAgentDefinition
+  const throwingLenTools = new Proxy(['search'], {
+    get(target, key, receiver) {
+      if (key === 'length') throw new Error('length boom');
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  assert.equal(isToolAllowed(makeAgent(throwingLenTools), 'search'), false);
+  assert.throws(
+    () => validateAgentDefinition(makeAgent(throwingLenTools)),
+    /toolPolicy.tools must be a string array/
+  );
+
+  const symbolLenTools = new Proxy(['search'], {
+    get(target, key, receiver) {
+      if (key === 'length') return Symbol('len');
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  assert.equal(isToolAllowed(makeAgent(symbolLenTools), 'search'), false);
+  assert.throws(
+    () => validateAgentDefinition(makeAgent(symbolLenTools)),
+    /toolPolicy.tools must be a string array/
+  );
+
+  // 4. isToolAllowedByPolicy fails closed on any runtime mode outside 'allow' | 'deny'
+  for (const badMode of ['unknown', '', null, undefined, 123, 'ALLOW']) {
+    assert.equal(isToolAllowedByPolicy(badMode, ['other'], 'search'), false);
+    assert.equal(isToolAllowedByPolicy(badMode, ['search'], 'search'), false);
+  }
 });

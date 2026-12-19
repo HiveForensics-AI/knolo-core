@@ -1,8 +1,8 @@
-export const MAX_TOOL_POLICY_ENTRIES = 10_000;
-
 import type { Pack } from './pack.js';
 import type { QueryOptions } from './query.js';
 import { validateQueryOptions } from './query.js';
+
+export const MAX_TOOL_POLICY_ENTRIES = 10_000;
 
 export type AgentPromptTemplate =
   | string[]
@@ -95,20 +95,69 @@ function ownField(value: object, key: string | number): unknown {
     : undefined;
 }
 
-function snapshotDenseStringArray(
+type StringArraySnapshotResult =
+  { ok: true; items: string[] } | { ok: false; reason: 'invalid' | 'bound' };
+
+function snapshotDenseStringArrayResult(
   value: unknown,
-  requireNonBlank: boolean
-): string[] | null {
-  if (!Array.isArray(value)) return null;
+  requireNonBlank: boolean,
+  maxEntries?: number
+): StringArraySnapshotResult {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    return { ok: false, reason: 'invalid' };
+  }
+  if (!isArr) return { ok: false, reason: 'invalid' };
+
+  const arr = value as unknown[];
+  let len: number;
+  try {
+    len = arr.length;
+  } catch {
+    return { ok: false, reason: 'invalid' };
+  }
+  if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0) {
+    return { ok: false, reason: 'invalid' };
+  }
+  if (maxEntries !== undefined && len > maxEntries) {
+    return { ok: false, reason: 'bound' };
+  }
+
   const copy: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    if (!own(value, i)) return null;
-    const item = value[i];
-    if (typeof item !== 'string') return null;
-    if (requireNonBlank && !item.trim()) return null;
+  for (let i = 0; i < len; i += 1) {
+    let hasIndex = false;
+    let item: unknown;
+    try {
+      if (arr.length !== len) return { ok: false, reason: 'invalid' };
+      hasIndex = own(arr, i);
+      if (!hasIndex) return { ok: false, reason: 'invalid' };
+      item = arr[i];
+      if (arr.length !== len) return { ok: false, reason: 'invalid' };
+    } catch {
+      return { ok: false, reason: 'invalid' };
+    }
+    if (typeof item !== 'string') return { ok: false, reason: 'invalid' };
+    if (requireNonBlank && !item.trim()) {
+      return { ok: false, reason: 'invalid' };
+    }
     copy.push(item);
   }
-  return copy;
+  return { ok: true, items: copy };
+}
+
+function snapshotDenseStringArray(
+  value: unknown,
+  requireNonBlank: boolean,
+  maxEntries?: number
+): string[] | null {
+  const res = snapshotDenseStringArrayResult(
+    value,
+    requireNonBlank,
+    maxEntries
+  );
+  return res.ok ? res.items : null;
 }
 
 function copyDefinedOwnFields(
@@ -301,15 +350,20 @@ function validateAgentDefinitionInternal(agent: unknown): string {
     if (mode !== 'allow' && mode !== 'deny') {
       throw new Error(`agent ${id} toolPolicy.mode must be "allow" or "deny".`);
     }
-    if (Array.isArray(rawTools) && rawTools.length > MAX_TOOL_POLICY_ENTRIES) {
-      throw new Error(
-        `agent ${id} toolPolicy.tools must not exceed ${MAX_TOOL_POLICY_ENTRIES} entries.`
-      );
-    }
-    const tools = snapshotDenseStringArray(rawTools, true);
-    if (!tools) {
+    const toolsSnap = snapshotDenseStringArrayResult(
+      rawTools,
+      true,
+      MAX_TOOL_POLICY_ENTRIES
+    );
+    if (!toolsSnap.ok) {
+      if (toolsSnap.reason === 'bound') {
+        throw new Error(
+          `agent ${id} toolPolicy.tools must not exceed ${MAX_TOOL_POLICY_ENTRIES} entries.`
+        );
+      }
       throw new Error(`agent ${id} toolPolicy.tools must be a string array.`);
     }
+    const tools = toolsSnap.items;
     if (new Set(tools).size !== tools.length) {
       throw new Error(
         `agent ${id} toolPolicy.tools must contain unique values.`
@@ -601,23 +655,28 @@ export function isToolAllowed(
   agent: AgentDefinitionV1,
   toolId: string
 ): boolean {
-  if (!isPlainObject(agent)) return false;
-  if (typeof toolId !== 'string' || !toolId.trim()) return false;
-  if (!own(agent, 'toolPolicy')) return true;
-  const policy = agent.toolPolicy;
-  if (policy === undefined) return true;
-  if (!isPlainObject(policy)) return false;
+  try {
+    if (!isPlainObject(agent)) return false;
+    if (typeof toolId !== 'string' || !toolId.trim()) return false;
+    if (!own(agent, 'toolPolicy')) return true;
+    const policy = agent.toolPolicy;
+    if (policy === undefined) return true;
+    if (!isPlainObject(policy)) return false;
 
-  const mode = ownField(policy, 'mode');
-  if (mode !== 'allow' && mode !== 'deny') return false;
-  const rawTools = ownField(policy, 'tools');
-  if (Array.isArray(rawTools) && rawTools.length > MAX_TOOL_POLICY_ENTRIES) {
+    const mode = ownField(policy, 'mode');
+    if (mode !== 'allow' && mode !== 'deny') return false;
+    const rawTools = ownField(policy, 'tools');
+    const tools = snapshotDenseStringArray(
+      rawTools,
+      true,
+      MAX_TOOL_POLICY_ENTRIES
+    );
+    if (!tools) return false;
+
+    return isToolAllowedByPolicy(mode, tools, toolId);
+  } catch {
     return false;
   }
-  const tools = snapshotDenseStringArray(rawTools, true);
-  if (!tools) return false;
-
-  return isToolAllowedByPolicy(mode, tools, toolId);
 }
 
 export function isToolAllowedByPolicy(
@@ -625,6 +684,7 @@ export function isToolAllowedByPolicy(
   tools: readonly string[],
   toolId: string
 ): boolean {
+  if (mode !== 'allow' && mode !== 'deny') return false;
   let hasTool = false;
   for (let i = 0; i < tools.length; i += 1) {
     if (tools[i] === toolId) {
@@ -632,7 +692,9 @@ export function isToolAllowedByPolicy(
       break;
     }
   }
-  return mode === 'allow' ? hasTool : !hasTool;
+  if (mode === 'allow') return hasTool;
+  if (mode === 'deny') return !hasTool;
+  return false;
 }
 
 export function assertToolAllowed(
