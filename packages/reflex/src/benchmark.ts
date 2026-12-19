@@ -72,30 +72,128 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
+const MAX_TASK_SNAPSHOT_DEPTH = 32;
+
 function snapshotDenseArray(
   value: unknown,
   nonArrayError: string,
   sparseError: string
 ): unknown[] {
   if (!Array.isArray(value)) throw new Error(nonArrayError);
+  if (own(value, '__proto__')) {
+    throw new Error(
+      'Reflex benchmark tasks must not contain an own __proto__ property.'
+    );
+  }
   const length = value.length;
-  const out = new Array<unknown>(length);
+  const out: unknown[] = [];
   for (let i = 0; i < length; i += 1) {
     if (!own(value, i)) throw new Error(sparseError);
-    out[i] = value[i];
+    out.push(value[i]);
   }
   if (value.length !== length) throw new Error(sparseError);
+  if (own(value, '__proto__')) {
+    throw new Error(
+      'Reflex benchmark tasks must not contain an own __proto__ property.'
+    );
+  }
   return out;
 }
 
-function cloneTaskRecord(
-  raw: Record<string, unknown>
-): Record<string, unknown> {
-  const copy: Record<string, unknown> = {};
-  for (const key of Object.keys(raw)) {
-    copy[key] = raw[key];
+function snapshotTaskValue(
+  value: unknown,
+  seen: Set<object>,
+  sparseError: string,
+  depth = 1
+): unknown {
+  if (value === undefined) {
+    throw new Error('Reflex benchmark task values must not contain undefined.');
   }
-  return copy;
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint' ||
+    typeof value === 'string'
+  ) {
+    return value;
+  }
+  if (typeof value !== 'object') {
+    throw new Error('Reflex benchmark task values must be plain data.');
+  }
+  if (own(value, '__proto__')) {
+    throw new Error(
+      'Reflex benchmark tasks must not contain an own __proto__ property.'
+    );
+  }
+  if (ArrayBuffer.isView(value)) {
+    if (Object.prototype.toString.call(value) !== '[object Uint8Array]') {
+      throw new Error('Reflex benchmark task values must be plain data.');
+    }
+    return new Uint8Array(
+      new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+    );
+  }
+  if (depth > MAX_TASK_SNAPSHOT_DEPTH) {
+    throw new Error('Reflex benchmark task nesting exceeds the limit.');
+  }
+  if (seen.has(value)) {
+    throw new Error(
+      'Reflex benchmark task values must not contain circular references.'
+    );
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const length = value.length;
+      const out: unknown[] = [];
+      for (let i = 0; i < length; i += 1) {
+        if (!own(value, i)) throw new Error(sparseError);
+        out.push(snapshotTaskValue(value[i], seen, sparseError, depth + 1));
+      }
+      if (value.length !== length) throw new Error(sparseError);
+      if (own(value, '__proto__')) {
+        throw new Error(
+          'Reflex benchmark tasks must not contain an own __proto__ property.'
+        );
+      }
+      return out;
+    }
+    if (depth > 1) {
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== Object.prototype && proto !== null) {
+        throw new Error('Reflex benchmark task values must be plain objects.');
+      }
+    }
+    const copy: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      if (key === '__proto__') {
+        throw new Error(
+          'Reflex benchmark tasks must not contain an own __proto__ property.'
+        );
+      }
+      const propValue = snapshotTaskValue(
+        (value as Record<string, unknown>)[key],
+        seen,
+        sparseError,
+        depth + 1
+      );
+      Object.defineProperty(copy, key, {
+        value: propValue,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    if (own(value, '__proto__')) {
+      throw new Error(
+        'Reflex benchmark tasks must not contain an own __proto__ property.'
+      );
+    }
+    return copy;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 function snapshotTasks(
@@ -123,7 +221,17 @@ function snapshotTasks(
       throw new Error(
         'Reflex benchmark tasks require IDs, families, and queries.'
       );
-    const copy = cloneTaskRecord(raw);
+    if (!options.requireSplit && own(raw, 'split')) {
+      throw new Error(
+        'Reflex benchmark input tasks must not include a split field.'
+      );
+    }
+    const copy = snapshotTaskValue(
+      raw,
+      new Set<object>(),
+      options.sparseError,
+      1
+    ) as Record<string, unknown>;
     const id = ownValue(copy, 'id');
     const family = ownValue(copy, 'family');
     const query = ownValue(copy, 'query');
@@ -156,6 +264,10 @@ function snapshotTasks(
         !(SPLIT_NAMES as readonly string[]).includes(split)
       )
         throw new Error(`Invalid benchmark split: ${id}`);
+    } else if (own(copy, 'split')) {
+      throw new Error(
+        'Reflex benchmark input tasks must not include a split field.'
+      );
     }
     snapped.push(copy as ReflexEvaluationTaskV1 | ReflexBenchmarkTaskV1);
   }
