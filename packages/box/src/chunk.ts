@@ -6,17 +6,6 @@ export type TextSlice = {
   text: string;
 };
 
-function startsOtherBlock(line: string): boolean {
-  // These prefixes cannot start a plain top-level title. Leave containers,
-  // lists, code and thematic breaks to the existing window splitter.
-  const content = line.replace(/^ {0,3}/u, '');
-  return (
-    /^[ \t><]/u.test(content) ||
-    /^(?:#{1,6}|[-+*]|\d{1,9}[.)])(?:[ \t]|$)/u.test(content) ||
-    /^(?:-{3,}|_{3,}|\*{3,})[ \t]*$/u.test(content)
-  );
-}
-
 export function sliceText(
   text: string,
   markdown: boolean,
@@ -30,7 +19,8 @@ export function sliceText(
     // A Setext underline belongs to the preceding paragraph, including all
     // its title lines. Do not promote a list, quote or indented example.
     let paragraph: number | undefined;
-    let otherBlock = false;
+    let inContainer = false;
+    let comment = false;
     for (const [index, line] of lines.entries()) {
       const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
       if (match?.[1]) {
@@ -44,28 +34,42 @@ export function sliceText(
           fence = marker;
         }
         paragraph = undefined;
-        otherBlock = false;
+        inContainer = false;
         continue;
       }
       if (fence) continue;
       const heading = /^#{1,6}\s+\S/u.test(line);
-      if (heading || /^[ \t]*$/u.test(line)) {
+      const inComment: boolean = comment || /^ {0,3}<!--/u.test(line);
+      comment = inComment && !line.includes('-->');
+      if (heading || inComment || /^[ \t]*$/u.test(line)) {
         if (heading && index > 0) breaks.push(index);
         paragraph = undefined;
-        otherBlock = false;
+        inContainer = false;
       } else if (
         paragraph !== undefined &&
         /^ {0,3}(?:=+|-+)[ \t]*$/u.test(line)
       ) {
-        if (paragraph > 0) {
+        // A standalone link definition cannot serve as the heading text.
+        if (
+          paragraph > 0 &&
+          !lines
+            .slice(paragraph, index)
+            .every((part) => /^ {0,3}\[[^\]]+\]:[ \t]+\S/u.test(part))
+        ) {
           breaks.push(paragraph);
           onSetextBreak?.(paragraph + 1);
         }
         paragraph = undefined;
-      } else if (startsOtherBlock(line)) {
-        otherBlock = true;
+      } else if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/u.test(line)) {
+        // A thematic break ends the block but a new title can follow immediately.
+        inContainer = false;
         paragraph = undefined;
-      } else if (!otherBlock) {
+      } else if (/^ {0,3}(?:>|(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$))/u.test(line)) {
+        inContainer = true;
+        paragraph = undefined;
+      } else if (/^ {0,3}#{1,6}(?:[ \t]|$)/u.test(line)) {
+        paragraph = undefined;
+      } else if (!inContainer && !/^(?: {4}| {0,3}\t)/u.test(line)) {
         paragraph ??= index;
       }
     }

@@ -1148,6 +1148,62 @@ test('Setext boundaries also invalidate an unchanged bundled skill image once', 
   assert.deepEqual(next.scopes.skills, first.scopes.skills);
 });
 
+test('a Box passage bundled in a skill retains its original citation', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = path.join(home, 'skills', 'guide');
+  const docs = path.join(home, 'docs');
+  const output = path.join(home, 'out');
+  await mkdir(dir, { recursive: true });
+  await mkdir(docs);
+  const text =
+    'Annual plan\n===\nQuartz refund\n\nMonthly plan\n---\nTopaz refund';
+  await writeFile(path.join(docs, 'guide.md'), text);
+  await writeFile(path.join(docs, 'plain.TXT'), text);
+  const config = {
+    output,
+    grokHome: home,
+    agents: ['box'],
+    scopes: {
+      files: { roots: [docs] },
+      skills: { roots: [] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  await buildBox(config);
+  await writeFile(path.join(dir, 'SKILL.md'), 'Guide');
+  await writeFile(
+    path.join(dir, 'knowledge.v5'),
+    await readFile(path.join(output, 'files.v5'))
+  );
+  await writeFile(
+    path.join(dir, 'policy.json'),
+    await readFile(path.join(output, 'policy.json'))
+  );
+  config.scopes.skills.roots.push(path.join(home, 'skills'));
+  await buildBox(config);
+  const skills = mountKnowledgeImageV5(
+    await readFile(path.join(output, 'skills.v5'))
+  );
+  const embedded = skills.objects
+    .map((o) => Buffer.from(o.bytes).toString('utf8'))
+    .filter((s) => s.includes('knowledge.v5'));
+  assert.equal(embedded.length, 3);
+  assert.ok(
+    embedded.some((s) =>
+      s.endsWith(
+        'source: docs/guide.md\nlocator: lines 5-7\n\nMonthly plan\n---\nTopaz refund'
+      )
+    )
+  );
+  assert.ok(
+    embedded.some((s) =>
+      s.endsWith('source: docs/plain.TXT\nlocator: lines 1-7\n\n' + text)
+    )
+  );
+});
+
 test('strict verification survives a locale change but still detects source edits', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));

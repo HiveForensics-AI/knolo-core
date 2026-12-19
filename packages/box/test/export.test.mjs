@@ -188,6 +188,46 @@ test('Setext lookalikes in code, lists and rules stay with the previous section'
   }
 });
 
+test('a thematic break can be followed immediately by a Setext title', () => {
+  for (const rule of ['***', '---', '_ _ _', '  - - -  ']) {
+    assert.deepEqual(
+      markdownRanges(['Opening', '', rule, 'New', '---', 'Body']),
+      [
+        [1, 3],
+        [4, 6],
+      ]
+    );
+  }
+  assert.deepEqual(
+    markdownRanges([
+      'Opening',
+      '',
+      '<!--',
+      '',
+      'Hidden',
+      '===',
+      '-->',
+      'New',
+      '===',
+    ]),
+    [
+      [1, 7],
+      [8, 9],
+    ]
+  );
+  assert.deepEqual(
+    markdownRanges(['Opening', '', '[foo]: /url', '===', '[foo]']),
+    [[1, 5]]
+  );
+  assert.deepEqual(
+    markdownRanges(['Opening', '', '[foo]: /url', 'Title', '===', '[foo]']),
+    [
+      [1, 2],
+      [3, 6],
+    ]
+  );
+});
+
 test('Markdown fences close only on a matching run with optional whitespace', () => {
   for (const marker of ['`', '~']) {
     const fence = marker.repeat(4);
