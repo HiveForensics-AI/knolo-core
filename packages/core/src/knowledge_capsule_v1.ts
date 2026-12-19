@@ -60,6 +60,15 @@ export function createKnowledgeCapsuleV1(input: {
   image: KnowledgeImageV5;
   objectIds: readonly Digest[];
 }): KnowledgeCapsuleV1 {
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    !input.image ||
+    typeof input.image !== 'object' ||
+    !Array.isArray(input.objectIds)
+  ) {
+    throw new Error('Malformed V5 exchange capsule input.');
+  }
   if (input.objectIds.length > MAX_SELECTED)
     throw new Error('V5 exchange capsule selects at most 64 objects.');
   const wanted = new Set(input.objectIds);
@@ -95,6 +104,9 @@ export function createKnowledgeCapsuleV1(input: {
 export function encodeKnowledgeCapsuleV1(
   capsule: KnowledgeCapsuleV1
 ): Uint8Array {
+  if (!isPlainRecord(capsule)) {
+    throw new Error('Malformed V5 exchange capsule.');
+  }
   verifyKnowledgeCapsuleV1(capsule, capsule.stateRoot);
   return canonicalCbor(capsuleToCbor(capsule));
 }
@@ -129,6 +141,7 @@ export function verifyKnowledgeCapsuleV1(
   ) {
     throw new Error('Malformed V5 exchange capsule.');
   }
+  assertKeys(capsule as unknown as Record<string, CborValue>, CAPSULE_KEYS);
   if (!Array.isArray(capsule.objectIds))
     throw new Error('Malformed V5 exchange capsule digest list.');
   if (!Array.isArray(capsule.objects))
@@ -148,6 +161,7 @@ export function verifyKnowledgeCapsuleV1(
     const object = capsule.objects[i];
     if (!isPlainRecord(object))
       throw new Error('Malformed V5 exchange capsule object.');
+    assertKeys(object as unknown as Record<string, CborValue>, OBJECT_KEYS);
     if (!KINDS.has(object.kind))
       throw new Error('Malformed V5 exchange capsule object kind.');
     if (!(object.bytes instanceof Uint8Array))
@@ -279,7 +293,7 @@ function assertCborValue(value: unknown, depth: number): void {
     return;
   }
   if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value)) {
+    if (!Number.isSafeInteger(value) || Object.is(value, -0)) {
       throw new Error('Malformed V5 exchange capsule metadata.');
     }
     return;
@@ -356,7 +370,11 @@ function asPositive(value: CborValue | undefined): number {
 
 function asNumber(value: CborValue | undefined): number {
   const number = typeof value === 'bigint' ? Number(value) : value;
-  if (typeof number !== 'number' || !Number.isSafeInteger(number))
+  if (
+    typeof number !== 'number' ||
+    !Number.isSafeInteger(number) ||
+    Object.is(number, -0)
+  )
     throw new Error('Malformed V5 exchange capsule integer.');
   return number;
 }

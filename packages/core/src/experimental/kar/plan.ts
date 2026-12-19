@@ -10,6 +10,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function isValidCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  // Date.UTC maps years 0-99 to 1900-1999, so set the year explicitly.
+  const parsed = new Date(0);
+  parsed.setUTCFullYear(year, month - 1, day);
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
 function integer(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && Number.isSafeInteger(value);
 }
@@ -37,7 +52,7 @@ export function validatePlan(input: unknown): Plan | null {
   if (!integer(input.cardinalityBound) || input.cardinalityBound < 0) return null;
   if (input.coverageMode !== 'requirements' && input.coverageMode !== 'nonempty') return null;
   if (typeof input.profile !== 'string' || !(PROFILES as readonly string[]).includes(input.profile)) return null;
-  if (typeof input.asOf !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.asOf)) return null;
+  if (typeof input.asOf !== 'string' || !isValidCalendarDate(input.asOf)) return null;
   if (input.minAuthority !== null && !integer(input.minAuthority)) return null;
   const anchor = validateAnchor(input.anchor);
   const frontierMap = validateFrontierMap(input.frontierMap);

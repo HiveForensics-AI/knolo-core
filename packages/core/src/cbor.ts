@@ -1,7 +1,12 @@
 import { sha256Hex } from './utils/sha256.js';
-import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
+import { getTextEncoder } from './utils/utf8.js';
 
 const SHA256_PREFIX = 'sha256-';
+const DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
+const CBOR_UTF8_DECODER = new TextDecoder('utf-8', {
+  fatal: true,
+  ignoreBOM: true,
+});
 export const V5_MAX_CBOR_DEPTH = 32;
 
 export type Digest = string;
@@ -21,18 +26,13 @@ export function digestDomain(domain: string, payload: Uint8Array): Digest {
 }
 
 export function digestBytes(digest: Digest): Uint8Array {
-  if (
-    !digest.startsWith(SHA256_PREFIX) ||
-    digest.length !== SHA256_PREFIX.length + 64
-  ) {
-    throw new Error(`Invalid digest: ${digest}`);
+  if (typeof digest !== 'string' || !DIGEST_PATTERN.test(digest)) {
+    throw new Error(`Invalid digest: ${String(digest)}`);
   }
   const hex = digest.slice(SHA256_PREFIX.length);
   const out = new Uint8Array(32);
   for (let i = 0; i < out.length; i++) {
-    const byte = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-    if (!Number.isInteger(byte)) throw new Error(`Invalid digest: ${digest}`);
-    out[i] = byte;
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
   }
   return out;
 }
@@ -79,8 +79,16 @@ function encodeCbor(value: CborValue, out: number[], depth = 1): void {
   }
   if (Array.isArray(value)) {
     encodeLength(4, value.length, out);
-    for (const item of value) encodeCbor(item, out, depth + 1);
+    for (let i = 0; i < value.length; i++) {
+      if (!Object.prototype.hasOwnProperty.call(value, i)) {
+        throw new Error('Sparse arrays are not supported in V5 CBOR.');
+      }
+      encodeCbor(value[i], out, depth + 1);
+    }
     return;
+  }
+  if (typeof value !== 'object') {
+    throw new Error('Unsupported V5 CBOR value.');
   }
   const entries = Object.entries(value).sort(([a], [b]) => compareUtf8(a, b));
   encodeLength(5, entries.length, out);
@@ -160,8 +168,13 @@ class CborReader {
     if (major === 0) return this.readLength(ai);
     if (major === 1) return -1n - this.readLength(ai);
     if (major === 2) return this.readBytes(this.readLength(ai));
-    if (major === 3)
-      return getTextDecoder().decode(this.readBytes(this.readLength(ai)));
+    if (major === 3) {
+      try {
+        return CBOR_UTF8_DECODER.decode(this.readBytes(this.readLength(ai)));
+      } catch {
+        throw new Error('Invalid UTF-8 in V5 CBOR text string.');
+      }
+    }
     if (major === 4) {
       const length = this.readCollectionLength(ai, 1);
       const out: CborValue[] = [];
@@ -240,6 +253,9 @@ class CborReader {
 }
 
 export function bytesToDigest(bytes: Uint8Array): Digest {
+  if (!(bytes instanceof Uint8Array) || bytes.length !== 32) {
+    throw new Error('Digest bytes must be a 32-byte Uint8Array.');
+  }
   return `${SHA256_PREFIX}${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 

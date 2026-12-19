@@ -35,20 +35,102 @@ statement used means a query or KAR evaluation ran. It does not mean the claim i
 Hub attested: true is a listing flag, not this attestation root.
 Signing requires caller-supplied issued-at and expires-at. The CLI does not read the clock.`;
 
+const SUBCOMMAND_SPECS = new Map([
+  [
+    'compose create',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--members',
+        '--out',
+        '--host',
+        '--host-knowledge-root',
+        '--host-state-root',
+        '--host-object-root',
+        '--host-commit-digest',
+        '--availability',
+        '--policy',
+        '--json',
+      ]),
+    },
+  ],
+  [
+    'compose verify',
+    {
+      maxPositionals: 1,
+      flags: new Set(['--member', '--host', '--require-material']),
+    },
+  ],
+  [
+    'compose excerpt',
+    {
+      maxPositionals: 0,
+      flags: new Set(['--image', '--object', '--out']),
+    },
+  ],
+  [
+    'compose query',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--composition',
+        '--eql',
+        '--question',
+        '--policy',
+        '--principal',
+        '--json',
+        '--require-queryable',
+        '--require-policy',
+      ]),
+    },
+  ],
+  [
+    'attest create',
+    {
+      maxPositionals: 0,
+      flags: new Set([
+        '--composition',
+        '--subject',
+        '--statement',
+        '--out',
+        '--alias',
+        '--kar-root',
+        '--knowledge-root',
+        '--state-root',
+        '--sign-key',
+        '--principal',
+        '--key-id',
+        '--issued-at',
+        '--expires-at',
+        '--keyring',
+      ]),
+    },
+  ],
+  [
+    'attest verify',
+    {
+      maxPositionals: 1,
+      flags: new Set(['--composition', '--public-key', '--keyring', '--now', '--content-only']),
+    },
+  ],
+]);
+
 export async function runComposeCli(command, args) {
-  if (command === 'verify-attestation') return attestVerify(parseFlags(args));
+  if (command === 'verify-attestation') {
+    return attestVerify(parseFlags(args, 'attest verify', ATTEST_USAGE));
+  }
   if (command === 'attest') {
     const sub = args[0];
-    if (sub === 'create') return attestCreate(parseFlags(args.slice(1)));
-    if (sub === 'verify') return attestVerify(parseFlags(args.slice(1)));
+    if (sub === 'create') return attestCreate(parseFlags(args.slice(1), 'attest create', ATTEST_USAGE));
+    if (sub === 'verify') return attestVerify(parseFlags(args.slice(1), 'attest verify', ATTEST_USAGE));
     throw new Error(`Unknown attest command.\n${ATTEST_USAGE}`);
   }
   if (command !== 'compose') throw new Error(`Unknown command ${command}`);
   const sub = args[0];
-  if (sub === 'create') return composeCreate(parseFlags(args.slice(1)));
-  if (sub === 'verify') return composeVerify(parseFlags(args.slice(1)));
-  if (sub === 'excerpt') return composeExcerpt(parseFlags(args.slice(1)));
-  if (sub === 'query') return composeQuery(parseFlags(args.slice(1)));
+  if (sub === 'create') return composeCreate(parseFlags(args.slice(1), 'compose create', COMPOSE_USAGE));
+  if (sub === 'verify') return composeVerify(parseFlags(args.slice(1), 'compose verify', COMPOSE_USAGE));
+  if (sub === 'excerpt') return composeExcerpt(parseFlags(args.slice(1), 'compose excerpt', COMPOSE_USAGE));
+  if (sub === 'query') return composeQuery(parseFlags(args.slice(1), 'compose query', COMPOSE_USAGE));
   throw new Error(`Unknown compose command.\n${COMPOSE_USAGE}`);
 }
 
@@ -681,27 +763,45 @@ function failClosed(error) {
   throw error;
 }
 
-function parseFlags(args) {
-  const flags = { _: [] };
+const BOOLEAN_FLAGS = new Set([
+  '--json',
+  '--require-material',
+  '--content-only',
+  '--require-queryable',
+  '--require-policy',
+]);
+
+function parseFlags(args, label, usage) {
+  const spec = SUBCOMMAND_SPECS.get(label);
+  const flags = Object.assign(Object.create(null), { _: [] });
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
-    if (arg === '--json' || arg === '--require-material' || arg === '--content-only' || arg === '--require-queryable' || arg === '--require-policy') {
+    if (BOOLEAN_FLAGS.has(arg)) {
+      if (!spec.flags.has(arg)) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
       flags[arg.slice(2)] = true;
       continue;
     }
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
       if (!key || key === '_') throw new Error(`Invalid flag ${arg}`);
+      if (!spec.flags.has(arg)) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
       const value = args[index + 1];
       if (!value || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
       index += 1;
       if (key === 'member' || key === 'object') {
         flags[key] = flags[key] ?? [];
         flags[key].push(value);
-      } else flags[key] = value;
+      } else {
+        if (Object.hasOwn(flags, key)) throw new Error(`Duplicate flag --${key}.\n${usage}`);
+        flags[key] = value;
+      }
       continue;
     }
+    if (arg.startsWith('-')) throw new Error(`Unknown flag ${arg} for ${label}.\n${usage}`);
     flags._.push(arg);
+  }
+  if (flags._.length > spec.maxPositionals) {
+    throw new Error(`Unexpected argument "${flags._[spec.maxPositionals]}".\n${usage}`);
   }
   return flags;
 }

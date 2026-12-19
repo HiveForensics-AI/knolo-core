@@ -16,7 +16,7 @@ const lineArrayAgent = () => ({
 const isPatchError = (error) =>
   error instanceof TypeError &&
   error.message ===
-    'agent prompt.agent system prompt patch must be a keyed object, not a primitive, a function, an array, an ArrayBuffer view or a String object';
+    'agent prompt.agent system prompt patch must be an object, not null, a primitive, a function, an array, an ArrayBuffer view or a String object';
 const missing = (key) => (error) =>
   error instanceof Error &&
   !(error instanceof TypeError) &&
@@ -28,9 +28,10 @@ const invalidValue = (key) => (error) =>
   error.message ===
     'agent prompt.agent system prompt patch value for placeholder ' +
       key +
-      ' must be a string, number or boolean';
+      ' must be a string, boolean, or finite number.';
 
 const INVALID_PATCHES = [
+  ['null', null],
   ['a string', 'x'],
   ['a number', 42],
   ['a boolean', true],
@@ -71,31 +72,32 @@ test('buildSystemPrompt rejects primitive, function, array, ArrayBuffer view and
   }
 });
 
-test('a null or undefined patch is treated like no patch', () => {
-  for (const patch of [null, undefined]) {
-    assert.equal(buildSystemPrompt(templateAgent('Hello.'), patch), 'Hello.');
-    assert.equal(buildSystemPrompt(lineArrayAgent(), patch), 'Line 1\nLine 2');
-    assert.throws(
-      () => buildSystemPrompt(templateAgent('Hello {{name}}.'), patch),
-      missing('name')
-    );
-  }
+test('an undefined patch is treated like no patch', () => {
+  assert.equal(buildSystemPrompt(templateAgent('Hello.'), undefined), 'Hello.');
+  assert.equal(
+    buildSystemPrompt(lineArrayAgent(), undefined),
+    'Line 1\nLine 2'
+  );
+  assert.throws(
+    () => buildSystemPrompt(templateAgent('Hello {{name}}.'), undefined),
+    missing('name')
+  );
 });
 
-test('an own property set to undefined or null is treated as a missing placeholder value', () => {
-  for (const empty of [undefined, null]) {
+test('an own property set to undefined, null, NaN or Infinity is rejected with TypeError', () => {
+  for (const invalid of [undefined, null, Number.NaN, Infinity, -Infinity]) {
     assert.throws(
       () =>
-        buildSystemPrompt(templateAgent('Hello {{name}}.'), { name: empty }),
-      missing('name')
+        buildSystemPrompt(templateAgent('Hello {{name}}.'), { name: invalid }),
+      invalidValue('name')
     );
     assert.throws(
       () =>
         buildSystemPrompt(templateAgent('{{ name }} and {{tone}}'), {
           name: 'Ava',
-          tone: empty,
+          tone: invalid,
         }),
-      missing('tone')
+      invalidValue('tone')
     );
   }
 });
@@ -158,7 +160,7 @@ test('values read through getters are checked when they are read', () => {
   };
   assert.throws(
     () => buildSystemPrompt(templateAgent('{{name}} {{name}}'), repeated),
-    missing('name')
+    invalidValue('name')
   );
   assert.equal(reads, 2);
   const changesLater = {
@@ -170,7 +172,7 @@ test('values read through getters are checked when they are read', () => {
   };
   assert.throws(
     () => buildSystemPrompt(templateAgent('{{a}} {{b}}'), changesLater),
-    missing('b')
+    invalidValue('b')
   );
   const becomesObject = {
     get a() {
@@ -188,8 +190,8 @@ test('values read through getters are checked when they are read', () => {
 test('missing, empty and invalid placeholder values are reported before any patch getter runs', () => {
   for (const [patch, check] of [
     [{}, missing('b')],
-    [{ b: undefined }, missing('b')],
-    [{ b: null }, missing('b')],
+    [{ b: undefined }, invalidValue('b')],
+    [{ b: null }, invalidValue('b')],
     [{ b: {} }, invalidValue('b')],
   ]) {
     let reads = 0;
@@ -243,7 +245,8 @@ test('get or value keys inherited by property descriptors do not bypass the pre-
     } finally {
       delete Object.prototype[key];
     }
-    assert.ok(missing('b')(thrown), key + ': ' + thrown);
+    const expectedCheck = key === 'value' ? missing('b') : invalidValue('b');
+    assert.ok(expectedCheck(thrown), key + ': ' + thrown);
     assert.equal(reads, 0, key);
   }
 });
@@ -280,15 +283,6 @@ test('valid patches still render, including falsy own values', () => {
   assert.equal(
     buildSystemPrompt(templateAgent('{{name}}'), throwingTag),
     'Ava'
-  );
-  // Numbers are numbers: NaN and the infinities are still rendered as text.
-  assert.equal(
-    buildSystemPrompt(templateAgent('{{a}}|{{b}}|{{c}}'), {
-      a: Number.NaN,
-      b: Infinity,
-      c: -Infinity,
-    }),
-    'NaN|Infinity|-Infinity'
   );
   assert.equal(
     buildSystemPrompt(templateAgent('{{name}}'), {
