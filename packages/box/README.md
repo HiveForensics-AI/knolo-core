@@ -41,12 +41,13 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 - `skills.v5`, `files.v5`, `memory.v5`, `transcripts.v5` for scopes that had text
 - `policy.json` with default deny, and query plus read for principal `box:reader`
 - `pins.json` with the file SHA-256, `stateRoot`, `builtAt`, and the source digest
-- `knolo-mcp.json` for the configured agent, default `box`, including private mounts, when at least one image was built
+- `knolo-mcp.json` for the configured agent, default `box`, including private mounts, when there is an image or a rebuild hook
 - `knolo-mcp-shared.json` when at least one shared mount remains, without memory and transcripts
-
-A later build removes a config that would have no mounts. `knolo-box mcp` stops before starting the server when `knolo-mcp.json` is missing or has no mounts.
-
 - `audit/` beside the images, capped at 10,000 records and 256 MiB
+
+When the last scope loses its text, Box removes both MCP configs unless `autoRebuild` is enabled with `--config`. In that case it writes a fresh `knolo-mcp.json` with `mounts: []` and the rebuild hook. It always removes an empty shared config.
+
+An already running primary MCP server returns `IMAGE_INVALID` while there are no mounts. Once text returns and the 2-second rebuild interval has elapsed, `knolo_status` or `knolo_search` can rebuild and serve it. Both `knolo-box mcp` and `knolo-mcp` require a mount at startup. If the server stops while empty, restore the text and run `knolo-box build --config <file>` before restarting.
 
 Box orders source paths by UTF-8 bytes when computing the source digest. The same order breaks ties between sessions with equal timestamps at the 2,000-session limit. Changing the host locale leaves these choices unchanged. If a previous version used a different order, `knolo-box verify --strict` may report stale sources after upgrading. Run `knolo-box build` once with the same config to refresh the pins.
 
