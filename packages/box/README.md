@@ -44,6 +44,8 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 - `knolo-mcp.json` for the configured agent, default `box`, including private mounts, when at least one image was built
 - `knolo-mcp-shared.json` when at least one shared mount remains, without memory and transcripts
 
+An empty scope has no pin. If a requested scope is unpinned, export lists the pinned public alternatives. If neither `skills` nor `files` is pinned, check the configured roots for indexable text and run `knolo-box build` before exporting again.
+
 A later build removes a config that would have no mounts. `knolo-box mcp` stops before starting the server when `knolo-mcp.json` is missing or has no mounts.
 
 - `audit/` beside the images, capped at 10,000 records and 256 MiB

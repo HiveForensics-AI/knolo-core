@@ -69,7 +69,14 @@ export async function exportBox(input: {
   for (const scope of selected) {
     const pin = readScopePin(pins, scope);
     if (!pin) {
-      throw new BoxError('BOX_EXPORT', `Scope ${scope} is not pinned.`);
+      const available = pinnedPublicScopes(pins);
+      const hint = available.length
+        ? `Available public scopes: ${available.map((name) => `--scope ${name}`).join(', ')}.`
+        : 'Check the skills and files roots and run knolo-box build.';
+      throw new BoxError(
+        'BOX_EXPORT',
+        `Scope ${scope} is not pinned. ${hint} Nothing was written.`
+      );
     }
     const imagePath = path.join(input.config.output, `${scope}.v5`);
     const bytes = await readScopeImage(imagePath, scope);
@@ -147,6 +154,13 @@ export async function exportBox(input: {
   return report;
 }
 
+function pinnedPublicScopes(pins: BoxPins): BoxScopeName[] {
+  return SHAREABLE_SCOPES.filter(
+    (name) =>
+      Object.hasOwn(pins.scopes, name) && pins.scopes[name] !== undefined
+  );
+}
+
 function selectScopes(
   requested: readonly string[],
   pins: BoxPins
@@ -159,15 +173,11 @@ function selectScopes(
           }
           return name;
         })
-      : SHAREABLE_SCOPES.filter(
-          (name) =>
-            Object.prototype.hasOwnProperty.call(pins.scopes, name) &&
-            pins.scopes[name] !== undefined
-        );
+      : pinnedPublicScopes(pins);
   if (names.length === 0) {
     throw new BoxError(
       'BOX_EXPORT',
-      'No skills or files image is pinned. Pass --scope to name one.'
+      'No skills or files image is pinned. Check the skills and files roots and run knolo-box build. Nothing was written.'
     );
   }
   return [...new Set(names)];
