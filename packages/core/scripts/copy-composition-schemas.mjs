@@ -1,14 +1,48 @@
-import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const source = path.resolve(here, '../../../schemas/experimental/composition');
-const target = path.resolve(here, '../dist/schemas/composition');
-mkdirSync(target, { recursive: true });
-const names = readdirSync(source)
-  .filter((name) => name.endsWith('.schema.json'))
-  .sort();
-for (const name of names)
-  copyFileSync(path.join(source, name), path.join(target, name));
-console.log(`Copied ${names.length} composition schemas into dist/schemas/composition.`);
+const defaultSource = path.resolve(
+  here,
+  '../../../schemas/experimental/composition'
+);
+const defaultTarget = path.resolve(here, '../dist/schemas/composition');
+
+export function copyCompositionSchemas({
+  source = defaultSource,
+  target = defaultTarget,
+} = {}) {
+  const names = readdirSync(source, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.schema.json'))
+    .map((entry) => entry.name)
+    .sort();
+  if (names.length === 0) {
+    throw new Error(`No composition schemas found in ${source}.`);
+  }
+  mkdirSync(target, { recursive: true });
+  const keep = new Set(names);
+  for (const entry of readdirSync(target, { withFileTypes: true })) {
+    if (
+      entry.isFile() &&
+      entry.name.endsWith('.schema.json') &&
+      !keep.has(entry.name)
+    ) {
+      rmSync(path.join(target, entry.name), { force: true });
+    }
+  }
+  for (const name of names) {
+    copyFileSync(path.join(source, name), path.join(target, name));
+  }
+  return names;
+}
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  const names = copyCompositionSchemas();
+  console.log(
+    `Copied ${names.length} composition schemas into dist/schemas/composition.`
+  );
+}
