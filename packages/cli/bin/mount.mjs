@@ -546,6 +546,9 @@ function assertId(value, label) {
   if (!ID_PATTERN.test(value)) {
     throw new Error(`${label} must match ${ID_PATTERN}. Nothing was written.`);
   }
+  if (value === '.' || value === '..') {
+    throw new Error(`${label} must not be "." or "..". Nothing was written.`);
+  }
 }
 
 function unique(values) {
