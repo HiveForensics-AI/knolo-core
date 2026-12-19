@@ -80,7 +80,9 @@ itself is private, do not share the receipt.
 
 A redacted query bundle still replays `queryResult` and `authorization`. The
 original `recordDigest` covered `caller`, so the redacted copy drops the
-digest instead of inventing a new one.
+digest instead of inventing a new one. When comparing the displayed query
+with `textQuery` terms, verification ignores case and collapses whitespace
+on both sides. The stored plan and its roots stay unchanged.
 
 ## Evidence receipts
 

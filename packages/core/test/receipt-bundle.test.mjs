@@ -529,6 +529,25 @@ test('query text may carry words the search drops, quotes, escapes and case', ()
   );
 });
 
+test('query terms with mixed case and line breaks replay as whole phrases', () => {
+  const image = imageWith('Café noir is ready.');
+  for (const text of ['Café NOIR', 'café\nnoir', 'Café\r\n\tNOIR']) {
+    const bundle = textQueryBundle(image, '"café noir"', [
+      { text, phrase: true },
+    ]);
+    assert.equal(bundle.receipt.hitCount, 1);
+    const before = structuredClone(bundle);
+    assert.equal(verifyKnoloReceiptBundleV1(bundle, image.bytes).ok, true);
+    assert.deepEqual(bundle, before);
+
+    bundle.receipt.query = '"café latte"';
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(bundle, image.bytes),
+      /query text does not match its plan/
+    );
+  }
+});
+
 test('match must agree with the replayed result', () => {
   const image = imageWith('billing note');
   const found = textQueryBundle(image, 'billing', billing);
