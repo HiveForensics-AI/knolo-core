@@ -25,25 +25,23 @@ export async function httpsJson(
     range?: string;
   }
 ): Promise<HttpResult> {
-  if (
-    typeof url !== 'string' ||
-    !url ||
-    /[\u0000-\u001f\u007f\s#]/.test(url)
-  ) {
+  if (typeof url !== 'string' || !url || /[\u0000-\u001f\u007f\s#]/.test(url)) {
     throw new Error('V5 exchange URL must be a valid https URL.');
   }
   const target = new URL(url);
-  const schemeEnd = url.indexOf('://');
-  const rest = schemeEnd >= 0 ? url.slice(schemeEnd + 3) : '';
+  const hasHttpsAuthority = /^https:\/\/(?![/\\])/i.test(url);
+  const rest = hasHttpsAuthority ? url.slice('https://'.length) : '';
   const authorityEnd = rest.search(/[/?#]/);
   const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
   if (
     target.protocol !== 'https:' ||
+    !hasHttpsAuthority ||
     !target.hostname ||
     target.username ||
     target.password ||
     target.hash ||
-    authority.includes('@')
+    authority.includes('@') ||
+    authority.includes('\\')
   ) {
     throw new Error(
       'V5 exchange URL must use https without embedded credentials.'
@@ -146,9 +144,7 @@ export function readLimitedBody(
   onLimit?: () => void
 ): Promise<Uint8Array> {
   if (!response || typeof response.on !== 'function') {
-    return Promise.reject(
-      new Error('V5 exchange response stream is invalid.')
-    );
+    return Promise.reject(new Error('V5 exchange response stream is invalid.'));
   }
   if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1) {
     return Promise.reject(
@@ -169,7 +165,8 @@ export function readLimitedBody(
     };
     response.on('data', (chunk: Buffer | string) => {
       if (settled) return;
-      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      const buf =
+        typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       size += buf.length;
       if (size > limit) {
         onLimit?.();
