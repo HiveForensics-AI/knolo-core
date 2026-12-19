@@ -1097,6 +1097,69 @@ test('strict verification survives a locale change but still detects source edit
   assert.equal(scope.stale, true);
 });
 
+test('an unreadable subdirectory is skipped while the rest of the root builds', async (t) => {
+  const home = await tempHome();
+  const notes = path.join(home, 'notes');
+  const locked = path.join(notes, 'locked');
+  await mkdir(locked, { recursive: true });
+  await writeFile(path.join(locked, 'hidden.md'), 'BOX_LOCKED_NOTE\n');
+  await writeFile(path.join(notes, 'ok.md'), 'BOX_READABLE_NOTE\n');
+  const user = `${process.env.USERDOMAIN ?? ''}\\${process.env.USERNAME ?? ''}`;
+  if (process.platform === 'win32') {
+    spawnSync('icacls', [locked, '/deny', `${user}:(RD)`]);
+  } else {
+    await chmod(locked, 0o000);
+  }
+  t.after(async () => {
+    if (process.platform === 'win32') {
+      spawnSync('icacls', [locked, '/remove:d', user]);
+    } else {
+      await chmod(locked, 0o700).catch(() => undefined);
+    }
+    await rm(home, { recursive: true, force: true });
+  });
+  try {
+    await readdir(locked);
+    t.skip('this account can still list a locked directory');
+    return;
+  } catch {
+    // Locked as intended.
+  }
+  const config = {
+    output: path.join(home, 'out'),
+    grokHome: path.join(home, 'grok'),
+    agents: ['box'],
+    scopes: {
+      files: { roots: [notes] },
+      skills: { roots: [] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  const pins = await buildBox(config);
+  const text = await indexedText(config.output);
+  assert.match(text, /BOX_READABLE_NOTE/);
+  assert.doesNotMatch(text, /BOX_LOCKED_NOTE/);
+  const digest = await box.digestScopeSources({
+    scope: 'files',
+    roots: [notes],
+    grokHome: config.grokHome,
+  });
+  assert.equal(digest.sourceDigest, pins.scopes.files.sourceDigest);
+  const report = await box.verifyBox(config, { strict: true });
+  assert.equal(report.ok, true, report.reason);
+
+  // A root that cannot be listed still fails the build.
+  await assert.rejects(
+    buildBox({
+      ...config,
+      output: path.join(home, 'out-locked'),
+      scopes: { ...config.scopes, files: { roots: [locked] } },
+    }),
+    (error) => error.code === 'EACCES' || error.code === 'EPERM'
+  );
+});
+
 test('session and turn caps stay inside the exported limits', () => {
   assert.equal(SESSION_COUNT_CAP, 2000);
   assert.equal(turnTooLarge('a'.repeat(8192)), false);
