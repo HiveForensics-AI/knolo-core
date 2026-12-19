@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   bindingKey,
   finish,
@@ -151,7 +153,7 @@ test('ratio, round, score, finish, and scenario reject invalid numbers, out-of-b
   assert.throws(() => scenario({}, -0), RangeError);
 });
 
-test('parseBenchProducersArgs validates CLI flags and runProducersBenchmark runs on 1 scenario', () => {
+test('parseBenchProducersArgs validates CLI flags and runProducersBenchmark runs all 4 domains over 15 scenarios', () => {
   const defaults = parseBenchProducersArgs([]);
   assert.equal(defaults.scenarios, 100);
   assert.deepEqual(defaults.domains, [
@@ -191,14 +193,231 @@ test('parseBenchProducersArgs validates CLI flags and runProducersBenchmark runs
   try {
     const outFile = path.join(tmpDir, 'nested', 'producer-benchmarks.json');
     const report = runProducersBenchmark({
-      scenarios: 1,
-      domains: ['generic'],
+      scenarios: 15,
+      domains: ['contracts', 'policy', 'operations', 'generic'],
       output: outFile,
       silent: true,
     });
-    assert.equal(report.scenariosPerDomain, 1);
-    assert.equal(report.producers.length, 3);
+    assert.equal(report.scenariosPerDomain, 15);
+    assert.equal(report.producers.length, 6);
+    for (const domainId of ['contracts', 'policy', 'operations', 'generic']) {
+      const row = report.producers.find((p) => p.domain === domainId);
+      assert.ok(row, `missing producer row for ${domainId}`);
+      assert.equal(row.scenarios, 15);
+      assert.equal(row.relation.microPrecision, 1);
+      assert.equal(row.relation.microRecall, 1);
+      assert.equal(row.kar.statusAgreement, 1);
+    }
     assert.equal(fs.existsSync(outFile), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v2 hardening: referenceOf tuple/binding validation & no-aliasing, finish bounds, round overflow, readStrictArray, options, and scenario spec', () => {
+  // referenceOf: validate relations tuples and binding objects, clone requirements without aliasing
+  const bySource = new Map([['support.md', 'obj-1']]);
+  assert.throws(
+    () =>
+      referenceOf(
+        { concepts: ['a'], relations: [['a', 'b']], bindings: [] },
+        bySource
+      ),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      referenceOf(
+        { concepts: ['a'], relations: [['a', 123, 'b']], bindings: [] },
+        bySource
+      ),
+    TypeError
+  );
+  assert.throws(
+    () =>
+      referenceOf(
+        { concepts: ['a'], relations: [], bindings: [null] },
+        bySource
+      ),
+    TypeError
+  );
+  assert.throws(
+    () =>
+      referenceOf({ concepts: ['a'], relations: [], bindings: [[]] }, bySource),
+    TypeError
+  );
+  assert.throws(
+    () =>
+      referenceOf(
+        {
+          concepts: ['a'],
+          relations: [],
+          bindings: [
+            { concept: 1, source: 'support.md', requirements: ['r1'] },
+          ],
+        },
+        bySource
+      ),
+    TypeError
+  );
+  const origReqs = ['req-a'];
+  const ref = referenceOf(
+    {
+      concepts: ['a'],
+      relations: [['a', 'permits', 'b']],
+      bindings: [
+        { concept: 'a', source: 'support.md', requirements: origReqs },
+      ],
+    },
+    bySource
+  );
+  origReqs.push('mutated');
+  assert.deepEqual(ref.bindings[0].requirements, ['req-a']);
+  assert.deepEqual(ref.requirements, ['req-a']);
+
+  // finish() bounds on precision/recall and -0 rejection
+  assert.throws(
+    () =>
+      finish(
+        { precision: -0.1, recall: 1, proposed: 1, reference: 1, hit: 1 },
+        2
+      ),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      finish(
+        { precision: 2.1, recall: 1, proposed: 1, reference: 1, hit: 1 },
+        2
+      ),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      finish(
+        { precision: -0, recall: 1, proposed: 1, reference: 1, hit: 1 },
+        2
+      ),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      finish({ precision: 1, recall: 3, proposed: 1, reference: 1, hit: 1 }, 2),
+    RangeError
+  );
+  assert.throws(
+    () =>
+      finish(
+        { precision: 1, recall: -0, proposed: 1, reference: 1, hit: 1 },
+        2
+      ),
+    RangeError
+  );
+
+  // round() overflow safety for large finite numbers
+  assert.equal(round(Number.MAX_VALUE), Number.MAX_VALUE);
+  assert.equal(round(-Number.MAX_VALUE), -Number.MAX_VALUE);
+  assert.equal(round(1e20), 1e20);
+
+  // readStrictArray setter-only accessor must not leak Object.prototype.get
+  const setterArr = [];
+  Object.defineProperty(setterArr, 0, {
+    set() {},
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(Object.prototype, 'get', {
+    value: () => 'polluted',
+    configurable: true,
+    writable: true,
+  });
+  try {
+    assert.throws(
+      () => score({ proposed: setterArr, reference: [] }),
+      RangeError
+    );
+  } finally {
+    delete Object.prototype.get;
+  }
+
+  // assertObject rejects arrays
+  assert.throws(() => score([]), TypeError);
+  assert.throws(() => finish([], 1), TypeError);
+  assert.throws(() => referenceOf([], new Map()), TypeError);
+  assert.throws(() => scenario([], 0), TypeError);
+  assert.throws(() => runProducersBenchmark([]), TypeError);
+
+  // scenario() validates spec structure
+  assert.throws(() => scenario({}, 0), TypeError);
+  assert.throws(
+    () =>
+      scenario(
+        {
+          meta: {},
+          support: { text: 'x', relation: ['a', 'b'], binding: ['a', 'b'] },
+          incomplete: '',
+          dateLine: '',
+          plans: { support: 's' },
+        },
+        0
+      ),
+    RangeError
+  );
+
+  // Duplicate domains, output whitespace/single-dash, scenarios max bound, options hardening
+  assert.throws(
+    () => runProducersBenchmark({ domains: ['generic', 'generic'] }),
+    RangeError
+  );
+  assert.throws(
+    () => parseBenchProducersArgs(['--output', '  --domains']),
+    RangeError
+  );
+  assert.throws(() => parseBenchProducersArgs(['--output', '-h']), RangeError);
+  assert.throws(
+    () => parseBenchProducersArgs(['--scenarios', '100001']),
+    RangeError
+  );
+  assert.throws(
+    () => runProducersBenchmark({ scenarios: 100_001 }),
+    RangeError
+  );
+  const revokedOpts = Proxy.revocable({}, {});
+  revokedOpts.revoke();
+  assert.throws(() => runProducersBenchmark(revokedOpts.proxy), TypeError);
+  assert.throws(
+    () => runProducersBenchmark({ domains: ['generic'], silent: 1 }),
+    TypeError
+  );
+});
+
+test('CLI subprocess smoke test executes bench-producers.mjs via isMainModule()', () => {
+  const scriptPath = fileURLToPath(
+    new URL('../scripts/bench-producers.mjs', import.meta.url)
+  );
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'knolo-bench-producers-cli-')
+  );
+  try {
+    const outFile = path.join(tmpDir, 'cli-producers.json');
+    const res = spawnSync(
+      process.execPath,
+      [
+        scriptPath,
+        '--scenarios',
+        '1',
+        '--domains',
+        'generic',
+        '--output',
+        outFile,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.equal(fs.existsSync(outFile), true);
+    const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+    assert.equal(written.scenariosPerDomain, 1);
+    assert.equal(written.producers.length, 3);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

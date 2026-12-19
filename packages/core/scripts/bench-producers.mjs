@@ -3,7 +3,7 @@
  * Reference labels are declared by the scenario generator.
  * The producer is scored after it runs.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5 } from '../dist/index.js';
@@ -20,6 +20,7 @@ const repo = path.resolve(
 );
 const encoder = new TextEncoder();
 const DEFAULT_SCENARIOS = 100;
+const MAX_SCENARIOS = 100_000;
 const allowedOptions = new Set(['--scenarios', '--domains', '--output']);
 
 const DOMAINS = {
@@ -89,16 +90,16 @@ const DOMAINS = {
       binding: ['step', 'required-step'],
     },
     opposition: {
-      text: 'The operator must not complete the step during maintenance.\n',
+      text: 'The operator must not complete the step.\n',
       relation: ['procedure', 'prohibits', 'step'],
-      binding: ['step', 'prohibited-step'],
+      binding: ['step', 'prohibited-state'],
     },
     qualification: {
-      text: 'An exception applies when the supervisor signs off.\n',
+      text: 'Continue unless authorized by the lead.\n',
       relation: ['procedure', 'qualifies', 'exception'],
       binding: ['exception', 'stated-exception'],
     },
-    incomplete: 'The operator is subject to the former limit.\n',
+    incomplete: 'The step is subject to the former limit.\n',
     dateLine: 'The procedure is effective 2026-01-01 until 2027-01-01.\n',
     plans: {
       both: 'procedure-review',
@@ -143,15 +144,18 @@ function defineOwnDataProperty(target, key, value) {
   Object.defineProperty(target, key, descriptor);
 }
 
-function validateSafeInt(value, label, min = 0) {
+function validateSafeInt(value, label, min = 0, max = Number.MAX_SAFE_INTEGER) {
   if (
     typeof value !== 'number' ||
     !Number.isSafeInteger(value) ||
     Object.is(value, -0) ||
-    value < min
+    value < min ||
+    value > max
   ) {
+    const bounds =
+      max < Number.MAX_SAFE_INTEGER ? `in [${min}, ${max}]` : `>= ${min}`;
     throw new RangeError(
-      `Invalid ${label}: expected a safe integer >= ${min}.`
+      `Invalid ${label}: expected a safe integer ${bounds}.`
     );
   }
   return value;
@@ -161,12 +165,25 @@ function assertObject(value, label) {
   if (!value || typeof value !== 'object') {
     throw new TypeError(`${label} must be an object.`);
   }
+  let isArr = false;
   try {
+    isArr = Array.isArray(value);
     Object.getPrototypeOf(value);
   } catch {
     throw new TypeError(`${label} is not a readable object.`);
   }
+  if (isArr) {
+    throw new TypeError(`${label} must be an object, not an array.`);
+  }
   return value;
+}
+
+function readProp(obj, key, label) {
+  try {
+    return obj[key];
+  } catch {
+    throw new TypeError(`${label}.${key} could not be read.`);
+  }
 }
 
 function readStrictArray(value, label) {
@@ -200,7 +217,10 @@ function readStrictArray(value, label) {
     let item;
     if (Object.prototype.hasOwnProperty.call(desc, 'value')) {
       item = desc.value;
-    } else if (typeof desc.get === 'function') {
+    } else if (
+      Object.prototype.hasOwnProperty.call(desc, 'get') &&
+      typeof desc.get === 'function'
+    ) {
       try {
         item = desc.get.call(value);
       } catch {
@@ -224,15 +244,80 @@ function readStringArray(value, label) {
   return items;
 }
 
+function readClauseSpec(clause, label) {
+  assertObject(clause, label);
+  const text = readProp(clause, 'text', label);
+  if (typeof text !== 'string') {
+    throw new TypeError(`${label}.text must be a string.`);
+  }
+  const relation = readStringArray(
+    readProp(clause, 'relation', label),
+    `${label}.relation`
+  );
+  if (relation.length !== 3) {
+    throw new RangeError(`${label}.relation must be a 3-string tuple.`);
+  }
+  const binding = readStringArray(
+    readProp(clause, 'binding', label),
+    `${label}.binding`
+  );
+  if (binding.length !== 2) {
+    throw new RangeError(`${label}.binding must be a 2-string tuple.`);
+  }
+  return { text, relation, binding };
+}
+
 export function scenario(spec, index) {
   assertObject(spec, 'spec');
   validateSafeInt(index, 'index', 0);
+  const meta = assertObject(readProp(spec, 'meta', 'spec'), 'spec.meta');
+  const supportSpec = readClauseSpec(
+    readProp(spec, 'support', 'spec'),
+    'spec.support'
+  );
+  const rawOpposition = readProp(spec, 'opposition', 'spec');
+  const oppositionSpec =
+    rawOpposition !== null && rawOpposition !== undefined
+      ? readClauseSpec(rawOpposition, 'spec.opposition')
+      : null;
+  const rawQualification = readProp(spec, 'qualification', 'spec');
+  const qualificationSpec =
+    rawQualification !== null && rawQualification !== undefined
+      ? readClauseSpec(rawQualification, 'spec.qualification')
+      : null;
+  const incompleteText = readProp(spec, 'incomplete', 'spec');
+  if (typeof incompleteText !== 'string') {
+    throw new TypeError('spec.incomplete must be a string.');
+  }
+  const dateLine = readProp(spec, 'dateLine', 'spec');
+  if (typeof dateLine !== 'string') {
+    throw new TypeError('spec.dateLine must be a string.');
+  }
+  const plans = assertObject(readProp(spec, 'plans', 'spec'), 'spec.plans');
+  const planSupport = readProp(plans, 'support', 'spec.plans');
+  if (typeof planSupport !== 'string') {
+    throw new TypeError('spec.plans.support must be a string.');
+  }
+  const planOpposition = readProp(plans, 'opposition', 'spec.plans');
+  if (oppositionSpec && typeof planOpposition !== 'string') {
+    throw new TypeError('spec.plans.opposition must be a string.');
+  }
+  const planQualification = readProp(plans, 'qualification', 'spec.plans');
+  if (qualificationSpec && typeof planQualification !== 'string') {
+    throw new TypeError('spec.plans.qualification must be a string.');
+  }
+  const planBoth = readProp(plans, 'both', 'spec.plans');
+  if (planBoth !== undefined && typeof planBoth !== 'string') {
+    throw new TypeError('spec.plans.both must be a string.');
+  }
+  const authorityRule = readProp(spec, 'authorityRule', 'spec');
+
   const support = index % 13 !== 0;
-  const opposition = Boolean(spec.opposition) && index % 5 === 0;
-  const qualification = Boolean(spec.qualification) && index % 7 === 0;
+  const opposition = Boolean(oppositionSpec) && index % 5 === 0;
+  const qualification = Boolean(qualificationSpec) && index % 7 === 0;
   const incomplete = index % 11 === 0;
-  const dates = spec.dateLine.length > 0 && index % 4 === 0;
-  const authority = spec.authorityRule === true && index % 3 === 0;
+  const dates = dateLine.length > 0 && index % 4 === 0;
+  const authority = authorityRule === true && index % 3 === 0;
   const documents = [];
   const relations = [];
   const bindings = [];
@@ -240,68 +325,67 @@ export function scenario(spec, index) {
   if (support) {
     documents.push({
       source: 'support.md',
-      text: `${spec.support.text}${dates ? spec.dateLine : ''}The room probably means lodging.\n`,
-      meta: { ...spec.meta, ...(authority ? { authority: '80' } : {}) },
+      text: `${supportSpec.text}${dates ? dateLine : ''}The room probably means lodging.\n`,
+      meta: { ...meta, ...(authority ? { authority: '80' } : {}) },
     });
-    relations.push(spec.support.relation);
+    relations.push([...supportSpec.relation]);
     bindings.push({
-      concept: spec.support.binding[0],
+      concept: supportSpec.binding[0],
       source: 'support.md',
-      requirements: [spec.support.binding[1]],
+      requirements: [supportSpec.binding[1]],
       ...(dates ? { validFrom: '2026-01-01', validUntil: '2027-01-01' } : {}),
       ...(authority ? { authority: 80 } : {}),
     });
-    concepts.add(spec.support.relation[0]);
-    concepts.add(spec.support.relation[2]);
+    concepts.add(supportSpec.relation[0]);
+    concepts.add(supportSpec.relation[2]);
   } else {
     documents.push({
       source: 'support.md',
       text: 'The room probably means lodging.\n',
-      meta: { ...spec.meta },
+      meta: { ...meta },
     });
-    concepts.add(spec.support.relation[0]);
+    concepts.add(supportSpec.relation[0]);
   }
   if (opposition) {
     documents.push({
       source: 'oppose.md',
-      text: spec.opposition.text,
-      meta: { ...spec.meta },
+      text: oppositionSpec.text,
+      meta: { ...meta },
     });
-    relations.push(spec.opposition.relation);
+    relations.push([...oppositionSpec.relation]);
     bindings.push({
-      concept: spec.opposition.binding[0],
+      concept: oppositionSpec.binding[0],
       source: 'oppose.md',
-      requirements: [spec.opposition.binding[1]],
+      requirements: [oppositionSpec.binding[1]],
     });
-    concepts.add(spec.opposition.relation[2]);
+    concepts.add(oppositionSpec.relation[2]);
   }
   if (qualification) {
     documents.push({
       source: 'qualify.md',
-      text: spec.qualification.text,
-      meta: { ...spec.meta },
+      text: qualificationSpec.text,
+      meta: { ...meta },
     });
-    relations.push(spec.qualification.relation);
+    relations.push([...qualificationSpec.relation]);
     bindings.push({
-      concept: spec.qualification.binding[0],
+      concept: qualificationSpec.binding[0],
       source: 'qualify.md',
-      requirements: [spec.qualification.binding[1]],
+      requirements: [qualificationSpec.binding[1]],
     });
-    concepts.add(spec.qualification.relation[2]);
+    concepts.add(qualificationSpec.relation[2]);
   }
   if (incomplete) {
     documents.push({
       source: 'gap.md',
-      text: spec.incomplete,
-      meta: { ...spec.meta },
+      text: incompleteText,
+      meta: { ...meta },
     });
   }
-  let template = spec.plans.support;
-  if (opposition && qualification && spec.plans.both)
-    template = spec.plans.both;
-  else if (opposition) template = spec.plans.opposition;
-  else if (qualification) template = spec.plans.qualification;
-  if (!support) template = spec.plans.support;
+  let template = planSupport;
+  if (opposition && qualification && planBoth) template = planBoth;
+  else if (opposition) template = planOpposition;
+  else if (qualification) template = planQualification;
+  if (!support) template = planSupport;
   return {
     documents,
     relations,
@@ -342,7 +426,9 @@ export function score(pairs) {
 }
 
 export function relationKey(relation) {
-  assertObject(relation, 'relation');
+  if (!relation || typeof relation !== 'object') {
+    throw new TypeError('relation must be an object or 3-string tuple.');
+  }
   let isArr = false;
   try {
     isArr = Array.isArray(relation);
@@ -436,7 +522,7 @@ function evaluate(pack, image, source, template) {
 }
 
 function measure(id, spec, scenarios) {
-  validateSafeInt(scenarios, 'scenarios', 1);
+  validateSafeInt(scenarios, 'scenarios', 1, MAX_SCENARIOS);
   const loaded = loadDomainDirectory(authoring, path.join(repo, 'domains', id));
   if (!loaded.ok) throw new Error(`domain ${id} failed to load`);
   const totals = {
@@ -655,24 +741,56 @@ export function referenceOf(expected, bySource) {
     defineOwnDataProperty(entry, 'objectId', objectId);
     defineOwnDataProperty(evidence, objectId, entry);
   }
-  const relations = relationList.map(([from, type, to]) => ({
-    from,
-    type,
-    to,
-  }));
-  const bindings = bindingList.map((binding) => ({
-    concept: binding.concept,
-    evidence: bySource.get(binding.source),
-    requirements: binding.requirements,
-    ...(binding.authority !== undefined
-      ? { authority: binding.authority }
-      : {}),
-    ...(binding.validFrom ? { validFrom: binding.validFrom } : {}),
-    ...(binding.validUntil ? { validUntil: binding.validUntil } : {}),
-  }));
-  const requirements = [
-    ...new Set(bindingList.flatMap((binding) => binding.requirements)),
-  ];
+  const relations = relationList.map((rel, i) => {
+    const tuple = readStringArray(rel, `expected.relations[${i}]`);
+    if (tuple.length !== 3) {
+      throw new RangeError(
+        `expected.relations[${i}] must be a 3-string tuple.`
+      );
+    }
+    return { from: tuple[0], type: tuple[1], to: tuple[2] };
+  });
+  const requirementSet = new Set();
+  const bindings = bindingList.map((binding, i) => {
+    const label = `expected.bindings[${i}]`;
+    assertObject(binding, label);
+    const concept = readProp(binding, 'concept', label);
+    const source = readProp(binding, 'source', label);
+    const requirementsRaw = readProp(binding, 'requirements', label);
+    const authority = readProp(binding, 'authority', label);
+    const validFrom = readProp(binding, 'validFrom', label);
+    const validUntil = readProp(binding, 'validUntil', label);
+    if (typeof concept !== 'string' || typeof source !== 'string') {
+      throw new TypeError(
+        `${label}.concept and ${label}.source must be strings.`
+      );
+    }
+    const reqs = readStringArray(requirementsRaw, `${label}.requirements`);
+    if (
+      authority !== undefined &&
+      (typeof authority !== 'number' || !Number.isFinite(authority))
+    ) {
+      throw new RangeError(`${label}.authority must be a finite number.`);
+    }
+    if (validFrom !== undefined && typeof validFrom !== 'string') {
+      throw new TypeError(`${label}.validFrom must be a string.`);
+    }
+    if (validUntil !== undefined && typeof validUntil !== 'string') {
+      throw new TypeError(`${label}.validUntil must be a string.`);
+    }
+    for (const req of reqs) {
+      requirementSet.add(req);
+    }
+    return {
+      concept,
+      evidence: bySource.get(source),
+      requirements: reqs,
+      ...(authority !== undefined ? { authority } : {}),
+      ...(validFrom ? { validFrom } : {}),
+      ...(validUntil ? { validUntil } : {}),
+    };
+  });
+  const requirements = [...requirementSet];
   return {
     format: 'ceg-source-1',
     concepts,
@@ -705,42 +823,62 @@ export function round(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new RangeError('round expects a finite number.');
   }
+  if (Math.abs(value) >= 1e15) {
+    return normalizeZero(value);
+  }
   return normalizeZero(Math.round(value * 10000) / 10000);
 }
 
 export function finish(total, scenarios = DEFAULT_SCENARIOS) {
   assertObject(total, 'total');
-  validateSafeInt(scenarios, 'scenarios', 1);
+  validateSafeInt(scenarios, 'scenarios', 1, MAX_SCENARIOS);
+  const precision = readProp(total, 'precision', 'total');
+  const recall = readProp(total, 'recall', 'total');
+  const proposed = readProp(total, 'proposed', 'total');
+  const reference = readProp(total, 'reference', 'total');
+  const hit = readProp(total, 'hit', 'total');
   if (
-    typeof total.precision !== 'number' ||
-    !Number.isFinite(total.precision) ||
-    typeof total.recall !== 'number' ||
-    !Number.isFinite(total.recall)
+    typeof precision !== 'number' ||
+    !Number.isFinite(precision) ||
+    Object.is(precision, -0) ||
+    precision < 0 ||
+    precision > scenarios
   ) {
-    throw new RangeError('total.precision and total.recall must be finite.');
+    throw new RangeError(
+      'total.precision must be a finite number in [0, scenarios].'
+    );
   }
-  validateSafeInt(total.proposed, 'total.proposed', 0);
-  validateSafeInt(total.reference, 'total.reference', 0);
-  validateSafeInt(total.hit, 'total.hit', 0);
-  if (total.hit > total.proposed || total.hit > total.reference) {
+  if (
+    typeof recall !== 'number' ||
+    !Number.isFinite(recall) ||
+    Object.is(recall, -0) ||
+    recall < 0 ||
+    recall > scenarios
+  ) {
+    throw new RangeError(
+      'total.recall must be a finite number in [0, scenarios].'
+    );
+  }
+  validateSafeInt(proposed, 'total.proposed', 0);
+  validateSafeInt(reference, 'total.reference', 0);
+  validateSafeInt(hit, 'total.hit', 0);
+  if (hit > proposed || hit > reference) {
     throw new RangeError(
       'total.hit cannot exceed total.proposed or total.reference.'
     );
   }
   return {
-    precision: round(total.precision / scenarios),
-    recall: round(total.recall / scenarios),
-    microPrecision: round(
-      total.proposed === 0 ? 1 : total.hit / total.proposed
-    ),
-    microRecall: round(total.reference === 0 ? 1 : total.hit / total.reference),
-    proposed: total.proposed,
-    reference: total.reference,
+    precision: round(precision / scenarios),
+    recall: round(recall / scenarios),
+    microPrecision: round(proposed === 0 ? 1 : hit / proposed),
+    microRecall: round(reference === 0 ? 1 : hit / reference),
+    proposed,
+    reference,
   };
 }
 
 function ontologyBench(scenarios) {
-  validateSafeInt(scenarios, 'scenarios', 1);
+  validateSafeInt(scenarios, 'scenarios', 1, MAX_SCENARIOS);
   let grounded = 0;
   let relations = 0;
   for (let index = 0; index < scenarios; index += 1) {
@@ -776,11 +914,11 @@ function ontologyBench(scenarios) {
   };
 }
 
-function parseIntToken(raw, label, min) {
+function parseIntToken(raw, label, min, max = Number.MAX_SAFE_INTEGER) {
   if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
     throw new RangeError(`Invalid ${label} value.`);
   }
-  return validateSafeInt(Number(raw), label, min);
+  return validateSafeInt(Number(raw), label, min, max);
 }
 
 function validateOutputPath(value) {
@@ -788,7 +926,7 @@ function validateOutputPath(value) {
     typeof value !== 'string' ||
     value.trim().length === 0 ||
     value.includes('\0') ||
-    value.startsWith('--')
+    value.trim().startsWith('-')
   ) {
     throw new RangeError('Invalid --output value.');
   }
@@ -817,12 +955,9 @@ export function parseBenchProducersArgs(argv) {
     const val = args[i + 1];
     i += 1;
     if (flag === '--scenarios') {
-      scenarios = parseIntToken(val, '--scenarios', 1);
+      scenarios = parseIntToken(val, '--scenarios', 1, MAX_SCENARIOS);
     } else if (flag === '--domains') {
       const parts = val.split(',');
-      if (parts.length === 0) {
-        throw new RangeError('Invalid --domains value.');
-      }
       const selected = [];
       const seenDomains = new Set();
       for (const name of parts) {
@@ -846,27 +981,39 @@ export function parseBenchProducersArgs(argv) {
 
 export function runProducersBenchmark(options = {}) {
   assertObject(options, 'options');
+  const rawScenarios = readProp(options, 'scenarios', 'options');
   const scenarios =
-    options.scenarios !== undefined
-      ? validateSafeInt(options.scenarios, 'scenarios', 1)
+    rawScenarios !== undefined
+      ? validateSafeInt(rawScenarios, 'scenarios', 1, MAX_SCENARIOS)
       : DEFAULT_SCENARIOS;
+  const rawDomains = readProp(options, 'domains', 'options');
   const domainNames =
-    options.domains !== undefined
-      ? readStringArray(options.domains, 'domains')
+    rawDomains !== undefined
+      ? readStringArray(rawDomains, 'domains')
       : Object.keys(DOMAINS);
   if (domainNames.length === 0) {
     throw new RangeError('domains must be non-empty.');
   }
+  const seenDomains = new Set();
   for (const name of domainNames) {
     if (!Object.prototype.hasOwnProperty.call(DOMAINS, name)) {
       throw new RangeError(`Unknown domain: ${name}`);
     }
+    if (seenDomains.has(name)) {
+      throw new RangeError(`Duplicate domain: ${name}`);
+    }
+    seenDomains.add(name);
   }
+  const rawOutput = readProp(options, 'output', 'options');
   const output =
-    options.output !== undefined
-      ? validateOutputPath(options.output)
+    rawOutput !== undefined
+      ? validateOutputPath(rawOutput)
       : path.join(repo, 'docs/kar/producer-benchmarks.json');
-  const silent = options.silent === true;
+  const rawSilent = readProp(options, 'silent', 'options');
+  if (rawSilent !== undefined && typeof rawSilent !== 'boolean') {
+    throw new TypeError('options.silent must be a boolean.');
+  }
+  const silent = rawSilent === true;
 
   const rows = domainNames.map((id) => measure(id, DOMAINS[id], scenarios));
   rows.push(ontologyBench(scenarios));
@@ -900,12 +1047,27 @@ export function runProducersBenchmark(options = {}) {
   return report;
 }
 
+function canonicalizePath(filePath) {
+  const resolved = path.resolve(filePath);
+  try {
+    const realpath = realpathSync.native ?? realpathSync;
+    return realpath(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 function isMainModule() {
   try {
     if (typeof process.argv[1] !== 'string' || process.argv[1].length === 0) {
       return false;
     }
-    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+    const entry = canonicalizePath(process.argv[1]);
+    const self = canonicalizePath(fileURLToPath(import.meta.url));
+    if (process.platform === 'win32') {
+      return entry.toLowerCase() === self.toLowerCase();
+    }
+    return entry === self;
   } catch {
     return false;
   }
