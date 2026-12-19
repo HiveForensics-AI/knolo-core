@@ -110,14 +110,37 @@ const rustPackages = [
   },
 ];
 
-function checkNpmPackage({ name, directory, expected }) {
-  const packageRoot = path.join(root, 'packages', directory);
+export function hasForbiddenV6Files(files) {
+  if (!Array.isArray(files)) return false;
+  return files.some((entry) => {
+    if (typeof entry !== 'string') return false;
+    const normalized = entry
+      .trim()
+      .replaceAll('\\', '/')
+      .replace(/^(\.\/)+/u, '')
+      .replace(/^\/+/u, '')
+      .replace(/\/+$/u, '');
+    return (
+      normalized === 'docs' ||
+      normalized === 'docs/v6' ||
+      normalized.startsWith('docs/v6/')
+    );
+  });
+}
+
+export function checkNpmPackage({ name, directory, expected }, rootDir = root) {
+  const packageRoot = path.join(rootDir, 'packages', directory);
   const manifest = JSON.parse(
     readFileSync(path.join(packageRoot, 'package.json'), 'utf8')
   );
-  assert.notEqual(
-    manifest.private,
-    true,
+  assert.equal(
+    manifest.name,
+    name,
+    `${name}: package manifest name mismatch (${manifest.name}).`
+  );
+  assert.equal(
+    manifest.private === true || manifest.private === 'true',
+    false,
     `${name}: package must be publishable.`
   );
   for (const filePath of expected) {
@@ -128,15 +151,15 @@ function checkNpmPackage({ name, directory, expected }) {
     );
   }
   assert.equal(
-    (manifest.files ?? []).some((filePath) => filePath.startsWith('docs/v6/')),
+    hasForbiddenV6Files(manifest.files ?? []),
     false,
     `${name}: local V6 materials must not be published.`
   );
   console.log(`Package publication source check passed: ${name}.`);
 }
 
-function checkRustPackage({ manifest, expected }) {
-  const packageRoot = path.dirname(path.join(root, manifest));
+export function checkRustPackage({ manifest, expected }, rootDir = root) {
+  const packageRoot = path.dirname(path.join(rootDir, manifest));
   for (const filePath of expected) {
     assert.equal(
       existsSync(path.join(packageRoot, filePath)),
@@ -147,10 +170,15 @@ function checkRustPackage({ manifest, expected }) {
   console.log(`Crate publication source check passed: ${manifest}.`);
 }
 
-for (const packageInfo of npmPackages) {
-  checkNpmPackage(packageInfo);
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
+  for (const packageInfo of npmPackages) {
+    checkNpmPackage(packageInfo);
+  }
+
+  for (const packageInfo of rustPackages) checkRustPackage(packageInfo);
+
+  console.log('Package publication checks passed.');
 }
-
-for (const packageInfo of rustPackages) checkRustPackage(packageInfo);
-
-console.log('Package publication checks passed.');
