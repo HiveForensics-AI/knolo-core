@@ -81,8 +81,12 @@ class BoundInputs:
 
 
 def evaluate_bound(inputs: BoundInputs) -> KarResult:
-    query_root = digest_json(Json.string(inputs.query))
-    plan_root = digest_json(inputs.plan_input)
+    query_is_str = isinstance(inputs.query, str)
+    query_root = digest_json(Json.string(inputs.query) if query_is_str else Json.null())
+    plan_input = inputs.plan_input if inputs.plan_input is not None else Json.null()
+    image_input = inputs.image_input if inputs.image_input is not None else Json.null()
+    graph_input = inputs.graph_input if inputs.graph_input is not None else Json.null()
+    plan_root = digest_json(plan_input)
     if inputs.knowledge_root is not None:
         knowledge_root = inputs.knowledge_root
     elif inputs.prepared is not None:
@@ -90,7 +94,7 @@ def evaluate_bound(inputs: BoundInputs) -> KarResult:
     else:
         knowledge_root = digest_json(
             Json.object(
-                [("image", inputs.image_input), ("invalidImage", Json.bool(True))]
+                [("image", image_input), ("invalidImage", Json.bool(True))]
             )
         )
     if inputs.semantic_root is not None:
@@ -99,9 +103,9 @@ def evaluate_bound(inputs: BoundInputs) -> KarResult:
         semantic_root = semantic_root_of(inputs.graph)
     else:
         semantic_root = digest_json(
-            Json.object([("graph", inputs.graph_input), ("invalid", Json.bool(True))])
+            Json.object([("graph", graph_input), ("invalid", Json.bool(True))])
         )
-    plan = validate_plan(inputs.plan_input)
+    plan = validate_plan(plan_input)
     fallback_profile = plan.profile if plan is not None else ""
     fallback_coverage = _required_coverage(plan) if plan is not None else _zero_coverage()
 
@@ -158,7 +162,7 @@ def evaluate_bound(inputs: BoundInputs) -> KarResult:
             ),
         )
 
-    if plan is None:
+    if plan is None or not query_is_str:
         return emit("PLAN_INVALID", [], empty_frontiers(), [], [], None, AnchorCommitment.empty())
     if inputs.prepared is None or inputs.graph is None:
         return emit("GRAPH_INVALID", [], empty_frontiers(), [], [], None, AnchorCommitment.empty())
