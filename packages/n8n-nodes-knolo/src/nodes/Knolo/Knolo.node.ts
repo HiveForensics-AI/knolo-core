@@ -45,6 +45,8 @@ const operations = [
 ] as const;
 
 const MAX_KAR_PLAN_BYTES = 65536;
+const MAX_JSON_INPUT_BYTES = 4 * 1024 * 1024;
+const MAX_JSON_DEPTH = 64;
 const KAR_SATISFIED_STATEMENT =
   'SATISFIED means evidence requirements were met. It does not mean a claim is proven.';
 const CORTEX_VERIFY_STATEMENT =
@@ -635,7 +637,7 @@ async function evaluateKarOperation(
   index: number
 ): Promise<IDataObject> {
   const proposition = requiredText(tools, index, 'proposition');
-  const plan = requirePlan(jsonInput(tools, index, 'plan'));
+  const plan = requirePlan(jsonInput(tools, index, 'plan', MAX_KAR_PLAN_BYTES));
   const graph = requirePinned(pinned, settings.mountId);
   const mount = service.readAuthorizedMount(settings.mountId, caller);
   let evaluation: KarEvaluation;
@@ -678,7 +680,7 @@ async function verifyKarOperation(
   index: number
 ): Promise<IDataObject> {
   const proposition = requiredText(tools, index, 'proposition');
-  const plan = requirePlan(jsonInput(tools, index, 'plan'));
+  const plan = requirePlan(jsonInput(tools, index, 'plan', MAX_KAR_PLAN_BYTES));
   const result = jsonInput(tools, index, 'result');
   const dossier = dossierInput(jsonInput(tools, index, 'dossier'));
   if ((result === undefined) === (dossier === undefined)) {
@@ -934,21 +936,31 @@ function textInput(
   name: string
 ): string {
   const raw = tools.getNodeParameter(name, index);
-  if (typeof raw === 'string' && raw.trim() !== '') return raw.trim();
+  if (raw !== undefined && raw !== null) {
+    if (typeof raw !== 'string') {
+      throw new KnoloPluginError('QUERY_INVALID', `${name} must be a string.`);
+    }
+    if (raw.trim() !== '') return raw.trim();
+  }
   const value = itemValue(tools, index, name);
-  return typeof value === 'string' ? value.trim() : '';
+  if (value === undefined || value === null) return '';
+  if (typeof value !== 'string') {
+    throw new KnoloPluginError('QUERY_INVALID', `${name} must be a string.`);
+  }
+  return value.trim();
 }
 
 function jsonInput(
   tools: IExecuteFunctions,
   index: number,
-  name: string
+  name: string,
+  maxBytes = MAX_JSON_INPUT_BYTES
 ): unknown {
   const raw = tools.getNodeParameter(name, index);
-  if (isProvided(raw)) return parseJson(raw, name);
+  if (isProvided(raw)) return parseJson(raw, name, maxBytes);
   const value = itemValue(tools, index, name);
   if (value === undefined || !isProvided(value)) return undefined;
-  return parseJson(value, name);
+  return parseJson(value, name, maxBytes);
 }
 
 function itemValue(
@@ -968,13 +980,155 @@ function isProvided(value: unknown): boolean {
   return true;
 }
 
-function parseJson(value: unknown, name: string): unknown {
-  if (typeof value !== 'string') return value;
-  try {
-    return JSON.parse(value) as unknown;
-  } catch {
-    throw new KnoloPluginError('QUERY_INVALID', `${name} must be JSON.`);
+function parseJson(
+  value: unknown,
+  name: string,
+  maxBytes = MAX_JSON_INPUT_BYTES
+): unknown {
+  let parsed: unknown = value;
+  if (typeof value === 'string') {
+    if (Buffer.byteLength(value, 'utf8') > maxBytes) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        name === 'plan'
+          ? `KAR plan exceeds ${maxBytes} UTF-8 bytes.`
+          : `${name} exceeds ${maxBytes} UTF-8 bytes.`
+      );
+    }
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      throw new KnoloPluginError('QUERY_INVALID', `${name} must be JSON.`);
+    }
   }
+  return snapshotJsonValue(parsed, name);
+}
+
+function snapshotJsonValue(root: unknown, name: string): unknown {
+  let result: unknown;
+  const ancestors = new Set<object>();
+  const stack: Array<
+    | {
+        kind: 'enter';
+        value: unknown;
+        depth: number;
+        assign: (val: unknown) => void;
+      }
+    | { kind: 'exit'; source: object }
+  > = [{ kind: 'enter', value: root, depth: 0, assign: (v) => (result = v) }];
+
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.kind === 'exit') {
+      ancestors.delete(frame.source);
+      continue;
+    }
+    const { value, depth, assign } = frame;
+    if (
+      value === null ||
+      typeof value === 'string' ||
+      typeof value === 'boolean'
+    ) {
+      assign(value);
+      continue;
+    }
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          `${name} must contain only finite JSON numbers.`
+        );
+      }
+      assign(value);
+      continue;
+    }
+    if (typeof value !== 'object') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${name} must contain only plain JSON values.`
+      );
+    }
+    if (depth > MAX_JSON_DEPTH) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${name} exceeds maximum JSON nesting depth of ${MAX_JSON_DEPTH}.`
+      );
+    }
+    if (ancestors.has(value)) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${name} must not contain circular references.`
+      );
+    }
+    if (Array.isArray(value)) {
+      const out: unknown[] = new Array(value.length);
+      assign(out);
+      ancestors.add(value);
+      stack.push({ kind: 'exit', source: value });
+      for (let i = value.length - 1; i >= 0; i -= 1) {
+        if (!Object.hasOwn(value, i)) {
+          throw new KnoloPluginError(
+            'QUERY_INVALID',
+            `${name} must not contain sparse arrays.`
+          );
+        }
+        const child = value[i];
+        stack.push({
+          kind: 'enter',
+          value: child,
+          depth: depth + 1,
+          assign: (v) => {
+            out[i] = v;
+          },
+        });
+      }
+      continue;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${name} must contain only plain JSON values.`
+      );
+    }
+    if (Object.hasOwn(value, '__proto__')) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `${name} must not contain __proto__ keys.`
+      );
+    }
+    const source = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    assign(out);
+    ancestors.add(value);
+    stack.push({ kind: 'exit', source: value });
+    const keys = Object.keys(source);
+    for (let i = keys.length - 1; i >= 0; i -= 1) {
+      const key = keys[i]!;
+      if (key === '__proto__') {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          `${name} must not contain __proto__ keys.`
+        );
+      }
+      const child = source[key];
+      if (child === undefined) continue;
+      stack.push({
+        kind: 'enter',
+        value: child,
+        depth: depth + 1,
+        assign: (v) => {
+          Object.defineProperty(out, key, {
+            value: v,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        },
+      });
+    }
+  }
+  return result;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1066,11 +1220,16 @@ function packageEntry(packageName: string, subpath = '.'): string {
     exports?: Record<string, { import?: string } | string | undefined>;
   };
   const key = subpath === '.' ? '.' : `./${subpath.replace(/^\.\//u, '')}`;
-  const exported = manifest.exports?.[key];
+  const exported =
+    isRecord(manifest.exports) && Object.hasOwn(manifest.exports, key)
+      ? manifest.exports[key]
+      : undefined;
   const relative =
     typeof exported === 'string'
       ? exported
-      : exported && typeof exported.import === 'string'
+      : isRecord(exported) &&
+          Object.hasOwn(exported, 'import') &&
+          typeof exported.import === 'string'
         ? exported.import
         : '';
   if (relative.length === 0) {
