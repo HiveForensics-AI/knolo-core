@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 import { anchorRoot, resolveAnchor, type AnchorCommitment } from './anchor.js';
 import { digest } from './canonicalize.js';
 import {
@@ -70,6 +71,9 @@ function snapshotUntrustedInner(
 
   const obj = value as object;
   if (seen.has(obj)) return { ok: false };
+
+  if (types.isProxy(obj)) return { ok: false };
+  if (types.isStringObject(obj)) return { ok: false };
 
   let isArray: boolean;
   try {
@@ -144,6 +148,17 @@ function snapshotUntrustedInner(
       } catch {
         return { ok: false };
       }
+      if (prop === undefined) {
+        if (state.remaining <= 0) return { ok: false };
+        state.remaining -= 1;
+        Object.defineProperty(out, key, {
+          value: undefined,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        continue;
+      }
       const snapped = snapshotUntrustedInner(prop, seen, depth + 1, state);
       if (!snapped.ok) return { ok: false };
       Object.defineProperty(out, key, {
@@ -165,38 +180,32 @@ function snapshotUntrustedJson(value: unknown): SnapshotResult {
   });
 }
 
+function snapshotNullableUntrusted(value: unknown): SnapshotResult {
+  if (value === null || value === undefined) {
+    return { ok: true, value: null };
+  }
+  return snapshotUntrustedJson(value);
+}
+
 function unserializableDigest(inputRole: 'plan' | 'image' | 'graph'): string {
   return `sha256-${createHash('sha256').update(`kar-1:unserializable:${inputRole}`).digest('hex')}`;
 }
 
-function safeDigestUntrusted(
-  value: unknown,
+function safeDigestSnapshot(
+  snapshot: unknown,
   inputRole: 'plan' | 'image' | 'graph',
   wrap?: (snapped: unknown) => unknown
-): { ok: boolean; root: string; snapshot: unknown } {
-  const snapped =
-    value === null || value === undefined
-      ? ({ ok: true, value: null } as const)
-      : snapshotUntrustedJson(value);
-  if (!snapped.ok) {
-    return {
-      ok: false,
-      root: unserializableDigest(inputRole),
-      snapshot: null,
-    };
-  }
+): { ok: boolean; root: string } {
   try {
-    const payload = wrap ? wrap(snapped.value) : snapped.value;
+    const payload = wrap ? wrap(snapshot) : snapshot;
     return {
       ok: true,
       root: digest(payload),
-      snapshot: snapped.value,
     };
   } catch {
     return {
       ok: false,
       root: unserializableDigest(inputRole),
-      snapshot: null,
     };
   }
 }
@@ -236,23 +245,36 @@ export function evaluate(
   planInput: unknown
 ): KarResult {
   const queryRoot = digest(typeof query === 'string' ? query : null);
-  const planDigest = safeDigestUntrusted(planInput, 'plan');
+
+  const planSnap = snapshotNullableUntrusted(planInput);
+  const planDigest = planSnap.ok
+    ? safeDigestSnapshot(planSnap.value, 'plan')
+    : { ok: false, root: unserializableDigest('plan') };
   const planRoot = planDigest.root;
-  const plan = planDigest.ok ? safeValidatePlan(planDigest.snapshot) : null;
-  const preparedImage = safePrepareImage(imageInput);
+  const plan =
+    planSnap.ok && planDigest.ok ? safeValidatePlan(planSnap.value) : null;
+
+  const imageSnap = snapshotNullableUntrusted(imageInput);
+  const preparedImage = imageSnap.ok ? safePrepareImage(imageSnap.value) : null;
   const knowledgeRoot = preparedImage
     ? preparedImage.knowledgeRoot
-    : safeDigestUntrusted(imageInput, 'image', (image) => ({
-        invalidImage: true,
-        image,
-      })).root;
-  const graph = safePrepareGraph(graphInput);
+    : imageSnap.ok
+      ? safeDigestSnapshot(imageSnap.value, 'image', (image) => ({
+          invalidImage: true,
+          image,
+        })).root
+      : unserializableDigest('image');
+
+  const graphSnap = snapshotNullableUntrusted(graphInput);
+  const graph = graphSnap.ok ? safePrepareGraph(graphSnap.value) : null;
   const semanticRoot = graph
     ? semanticRootOf(graph)
-    : safeDigestUntrusted(graphInput, 'graph', (rawGraph) => ({
-        invalid: true,
-        graph: rawGraph,
-      })).root;
+    : graphSnap.ok
+      ? safeDigestSnapshot(graphSnap.value, 'graph', (rawGraph) => ({
+          invalid: true,
+          graph: rawGraph,
+        })).root
+      : unserializableDigest('graph');
 
   const emit = (
     status: Status,

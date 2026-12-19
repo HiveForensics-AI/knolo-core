@@ -50,7 +50,7 @@ function assertAllRootsValid(result) {
   }
 }
 
-test('evaluate fails closed with PLAN_INVALID on circular, BigInt, non-JSON, sparse/huge arrays, hostile-getter, and revoked Proxy plans', () => {
+test('evaluate fails closed with PLAN_INVALID on circular, BigInt, non-JSON, sparse/huge arrays, DAG, depth >128, TypedArray/String, hostile-getter, and Proxy plans', () => {
   const circular = {};
   circular.self = circular;
 
@@ -81,6 +81,18 @@ test('evaluate fails closed with PLAN_INVALID on circular, BigInt, non-JSON, spa
     },
   });
 
+  let binaryDag = { v: 1 };
+  for (let i = 0; i < 40; i += 1) {
+    binaryDag = { l: binaryDag, r: binaryDag };
+  }
+
+  const bigSabView = new Uint8Array(new SharedArrayBuffer(50_000_000));
+  const proxiedSabView = new Proxy(
+    new Uint8Array(new SharedArrayBuffer(50_000_000)),
+    {}
+  );
+  const bigBoxedString = new String('a'.repeat(50_000_000));
+
   for (const badPlan of [
     circular,
     1n,
@@ -93,15 +105,33 @@ test('evaluate fails closed with PLAN_INVALID on circular, BigInt, non-JSON, spa
     hostile,
     hugeSparse,
     maxSafeProxy,
+    binaryDag,
+    bigSabView,
+    proxiedSabView,
+    bigBoxedString,
   ]) {
     const result = evaluate(null, null, 'q', badPlan);
     assert.equal(result.status, 'PLAN_INVALID');
     assert.deepEqual(result.evidenceIds, []);
     assertAllRootsValid(result);
   }
+
+  // Exact depth boundary: depth 128 snapshots and digests normally; depth 129 falls back to unserializable digest
+  let depth128 = {};
+  for (let i = 0; i < 128; i += 1) {
+    depth128 = { n: depth128 };
+  }
+  const depth129 = { n: depth128 };
+  const rDepth128 = evaluate(null, null, 'q', depth128);
+  const rDepth129 = evaluate(null, null, 'q', depth129);
+  const rUnserializable = evaluate(null, null, 'q', 1n);
+  assert.equal(rDepth128.status, 'PLAN_INVALID');
+  assert.equal(rDepth129.status, 'PLAN_INVALID');
+  assert.equal(rDepth128.roots.planRoot, digest(depth128));
+  assert.equal(rDepth129.roots.planRoot, rUnserializable.roots.planRoot);
 });
 
-test('evaluate eliminates planInput TOCTOU double-read, refuses sentinel planRoot execution, and domain-separates unserializable fallback', () => {
+test('evaluate eliminates TOCTOU double-read on plan/image/graph, preserves optional undefined properties, and domain-separates unserializable fallback', () => {
   // 1. Domain separation: { unserializable: true, input: 'plan' } must not collide with unserializable 1n
   const forged = evaluate(null, null, 'q', {
     unserializable: true,
@@ -157,6 +187,47 @@ test('evaluate eliminates planInput TOCTOU double-read, refuses sentinel planRoo
     rFlip.roots.planRoot,
     digest(validPlan({ cardinalityBound: 1 }))
   );
+
+  // 5. TOCTOU reproducer D: stateful getter on invalid imageInput and invalid graphInput is read only once
+  let imgReads = 0;
+  const statefulInvalidImg = { version: 2 };
+  Object.defineProperty(statefulInvalidImg, 'evidence', {
+    enumerable: true,
+    get() {
+      imgReads += 1;
+      return imgReads === 1 ? [] : [{ id: 'tampered', text: 'x' }];
+    },
+  });
+  let graphReads = 0;
+  const statefulInvalidGraph = { version: 2 };
+  Object.defineProperty(statefulInvalidGraph, 'nodes', {
+    enumerable: true,
+    get() {
+      graphReads += 1;
+      return graphReads === 1 ? [] : [{ id: 'tampered' }];
+    },
+  });
+  const rSinglePass = evaluate(
+    statefulInvalidImg,
+    statefulInvalidGraph,
+    'n1',
+    validPlan()
+  );
+  assert.equal(imgReads, 1);
+  assert.equal(graphReads, 1);
+  assert.equal(rSinglePass.status, 'GRAPH_INVALID');
+  assertAllRootsValid(rSinglePass);
+
+  // 6. Optional object properties with explicit undefined preserve origin/main validity
+  const planWithUndefinedOptional = validPlan({
+    anchor: {
+      mode: 'supplied',
+      witness: [{ nodeId: 'n1', queryTerm: undefined }],
+    },
+  });
+  const rUndefinedOpt = evaluate(null, null, 'n1', planWithUndefinedOptional);
+  assert.equal(rUndefinedOpt.status, 'GRAPH_INVALID');
+  assert.equal(rUndefinedOpt.roots.planRoot, digest(planWithUndefinedOptional));
 });
 
 test('evaluate fails closed with GRAPH_INVALID on adversarial and nested hostile imageInput/graphInput', () => {
@@ -182,9 +253,31 @@ test('evaluate fails closed with GRAPH_INVALID on adversarial and nested hostile
     },
   });
 
+  const maxSafeProxy = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return Number.MAX_SAFE_INTEGER;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
   const nestedHostile = { version: 1, evidence: [revokedObj] };
+  const nestedProxyEvidence = { version: 1, evidence: maxSafeProxy };
+  const nestedProxyGraphNodes = {
+    version: 1,
+    knowledgeRoot: `sha256-${'0'.repeat(64)}`,
+    provenance: { producer: 'test' },
+    nodes: maxSafeProxy,
+    relations: [],
+    bindings: [],
+  };
   const hugeSparse = [];
   hugeSparse[50_000_000] = 1;
+  const bigSabView = new Uint8Array(new SharedArrayBuffer(50_000_000));
+  const proxiedSabView = new Proxy(
+    new Uint8Array(new SharedArrayBuffer(50_000_000)),
+    {}
+  );
+  const bigBoxedString = new String('a'.repeat(50_000_000));
 
   for (const bad of [
     circular,
@@ -195,7 +288,12 @@ test('evaluate fails closed with GRAPH_INVALID on adversarial and nested hostile
     revokedFn,
     hostile,
     nestedHostile,
+    nestedProxyEvidence,
+    nestedProxyGraphNodes,
     hugeSparse,
+    bigSabView,
+    proxiedSabView,
+    bigBoxedString,
   ]) {
     const rImg = evaluate(bad, null, 'n1', plan);
     assert.equal(rImg.status, 'GRAPH_INVALID');
