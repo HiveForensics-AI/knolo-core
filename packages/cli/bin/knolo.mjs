@@ -2088,6 +2088,10 @@ async function runDirectMode(core, firstArg, restArgs) {
   const inFile = positional[0];
   const outFile = positional[1] || 'knowledge.knolo';
   if (!inFile) throw createError('Usage: knolo <input.json> [output.knolo]');
+  if (positional.length > 2)
+    throw createError(
+      'Unexpected positional argument. Usage: knolo <input.json> [output.knolo]'
+    );
 
   const docs = JSON.parse(
     readFileSync(path.resolve(process.cwd(), inFile), 'utf8')
