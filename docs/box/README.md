@@ -44,7 +44,7 @@ node packages/box/bin/knolo-box.mjs build --config box.config.json
 
 Memory candidates are `memory-v2`, `agent-data/memory-v2`, and `sand-data/memory-v2`. Transcript candidates are `sessions`, `agent-data/sessions`, and `sand-data/sessions`. One real directory is written. Zero directories leaves that scope empty and prints that none was found. Two or more leaves that scope empty and prints that more than one was found. Those reports do not list every path that was checked. A denied path is not written. `files` stays empty unless `--files` is passed. A scope with an empty root list is not indexed. A root that was already missing when the image was built does not, by itself, mark that scope stale. A root that contributed files and then disappears still does.
 
-`--skills` or `KNOLO_BOX_SKILLS` sets the workflows directory and skips detection for that role. `--managed-skills` or `KNOLO_BOX_MANAGED_SKILLS` does the same for managed skills. `--memory`, `--transcripts`, and `--files` skip detection for those roles. `init` writes `agents` as `["box"]`. It does not build an image.
+`--skills` or `KNOLO_BOX_SKILLS` sets the workflows directory and skips detection for that role. `--managed-skills` or `KNOLO_BOX_MANAGED_SKILLS` does the same for managed skills. `init` preserves spaces in directory names supplied through environment variables and ignores whitespace-only values. `--memory`, `--transcripts`, and `--files` skip detection for those roles. `init` writes `agents` as `["box"]`. It does not build an image.
 
 ```json
 {
