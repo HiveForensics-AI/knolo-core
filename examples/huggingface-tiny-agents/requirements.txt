@@ -1,0 +1,2 @@
+huggingface_hub[mcp]==2.7.0
+mcp==1.26.0
