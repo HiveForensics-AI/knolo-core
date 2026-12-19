@@ -1328,6 +1328,12 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
       'IMAGE_INVALID',
       'Knolo configuration requires at least one mount.'
     );
+  // Reopening a mount must not depend on later changes to the host's cwd.
+  for (const mount of mounts) {
+    if (!path.isAbsolute(mount.path)) mount.path = path.resolve(mount.path);
+    if (!path.isAbsolute(mount.policyPath))
+      mount.policyPath = path.resolve(mount.policyPath);
+  }
   return {
     mounts,
     ...(typeof config.grokHome === 'string' && path.isAbsolute(config.grokHome)
