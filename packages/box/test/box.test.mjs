@@ -19,6 +19,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { it } from '../../../scripts/symlink-support.mjs';
 import { fileURLToPath } from 'node:url';
 
 let networkCalls = 0;
@@ -812,7 +813,7 @@ test('a missing source root is stale while the pin still matches', async () => {
   }
 });
 
-test('a grokHome reached through a symlink labels sources like the real path', async () => {
+it('a grokHome reached through a symlink labels sources like the real path', async () => {
   const home = await realpath(await tempHome());
   try {
     const grok = path.join(home, 'grok');
@@ -933,7 +934,7 @@ test('an empty computer does not walk the home directory', async () => {
   }
 });
 
-test('a symlink into a denied directory is not indexed', async () => {
+it('a symlink into a denied directory is not indexed', async () => {
   const home = await tempHome();
   try {
     const grok = path.join(home, 'grok');
@@ -1409,7 +1410,7 @@ async function linkSkillTree(home, name, target) {
   );
 }
 
-test('init follows a real directory and a symlink to the same skills pin', async () => {
+it('init follows a real directory and a symlink to the same skills pin', async () => {
   const home = await tempHome();
   const linked = await tempHome();
   try {
@@ -1472,7 +1473,7 @@ test('init follows a real directory and a symlink to the same skills pin', async
   }
 });
 
-test('init records one directory reached through a link and a real path once', async () => {
+it('init records one directory reached through a link and a real path once', async () => {
   const home = await tempHome();
   try {
     await writeSkillTree(path.join(home, 'agent-data'));
@@ -1697,7 +1698,7 @@ test('init does not read a secret file beside a candidate', async () => {
   }
 });
 
-test('init skips a symlink whose target is denied', async () => {
+it('init skips a symlink whose target is denied', async () => {
   const home = await tempHome();
   try {
     const hidden = path.join(home, 'secrets');
@@ -1809,7 +1810,7 @@ test('init leaves memory empty when none or several directories match', async ()
   }
 });
 
-test('init does not mount a memory directory that resolves to a denied path', async () => {
+it('init does not mount a memory directory that resolves to a denied path', async () => {
   const home = await tempHome();
   try {
     await writeSkillTree(path.join(home, 'agent-data'));
@@ -2348,7 +2349,7 @@ test('a failed publish leaves the previous image and pin', async () => {
   }
 });
 
-test('init accepts an agent-data root and a symlink to sand-data', async () => {
+it('init accepts an agent-data root and a symlink to sand-data', async () => {
   const home = await tempHome();
   try {
     const agentData = path.join(home, 'agent-data');
@@ -2797,7 +2798,7 @@ test('a skill knowledge image is searchable and a bad image is skipped', async (
   }
 });
 
-test('an intra-root file symlink and overlapping roots index a file once', async () => {
+it('an intra-root file symlink and overlapping roots index a file once', async () => {
   const home = await tempHome();
   try {
     const notes = path.join(home, 'notes');
@@ -2927,7 +2928,7 @@ test('a secret added to an unpinned scope is detected as blocked on rebuild', as
   }
 });
 
-test('overlapping transcript roots and a symlinked summary index a session once', async () => {
+it('overlapping transcript roots and a symlinked summary index a session once', async () => {
   const home = await tempHome();
   try {
     const sessions = path.join(home, 'sessions');
@@ -3043,7 +3044,7 @@ function makeTestSkillImage(phrase, scope) {
   });
 }
 
-test('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
+it('bundled skill sidecar symlinks outside the scope root or into denied paths are ignored while intra-root shared images index once', async () => {
   const home = await tempHome();
   try {
     const skillsRoot = path.join(home, 'skills');
@@ -3241,7 +3242,7 @@ test('a bundled skill image carrying private memory or transcripts chunks is ref
   }
 });
 
-test('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async () => {
+it('transcript chat_history.jsonl symlinks outside the scope root or into denied paths are ignored and intra-root shared chat indexes once', async () => {
   const home = await tempHome();
   try {
     const sessions = path.join(home, 'sessions');

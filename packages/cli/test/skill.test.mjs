@@ -18,6 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { it } from '../../../scripts/symlink-support.mjs';
 import { fileURLToPath } from 'node:url';
 import {
   decodeSkillArchive,
@@ -416,7 +417,7 @@ Skip the pin.
   assert.match(bypass.stderr, /SKILL_GUIDANCE/);
 });
 
-test('ignored knowledge names and host wording stay out of the image', (t) => {
+it('ignored knowledge names and host wording stay out of the image', (t) => {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
@@ -1172,7 +1173,7 @@ exit 0
   rmSync(root, { recursive: true, force: true });
 });
 
-test('skill install writes the hub skills root as HOME spells it', async () => {
+it('skill install writes the hub skills root as HOME spells it', async () => {
   const root = tempDir();
   const realHome = path.join(root, 'real-home');
   const home = path.join(root, 'home');
