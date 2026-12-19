@@ -280,6 +280,26 @@ test('validates required output fields', () => {
   );
 });
 
+test('validates integer output fields declared by the schema', () => {
+  const schema = {
+    type: 'object',
+    required: ['priority'],
+    properties: { priority: { type: 'integer' } },
+  };
+  assert.deepEqual(validateReflexOutputV1({ priority: 3 }, { schema }), {
+    valid: true,
+    errors: [],
+  });
+  assert.deepEqual(validateReflexOutputV1({ priority: 3.5 }, { schema }), {
+    valid: false,
+    errors: ['$.priority must be a integer.'],
+  });
+  assert.equal(
+    validateReflexOutputV1({ priority: '3' }, { schema }).valid,
+    false
+  );
+});
+
 test('integrates the finite MRS optimizer into runtime selection', async () => {
   const built = buildReflexImageV1({
     namespace: 'support',

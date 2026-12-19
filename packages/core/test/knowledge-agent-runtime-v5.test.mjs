@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  checkpointKnowledgeRunV1,
   createKnowledgeImageV5,
   createKnowledgeRunV1,
   executeKnowledgeAgentRunV1,
+  resumeKnowledgeRunV1,
+  startKnowledgeRunV1,
   verifyKnowledgeRunV1,
 } from '../dist/index.js';
 import { DurableKnowledgeRunStoreV5 } from '../dist/node.js';
@@ -84,4 +87,119 @@ test('V5 agent runtime persists through the Node durable run store', async () =>
     assert.equal(store.snapshot().status, 'completed');
     store.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('V5 agent runtime verifies running runs before executing steps or tools and isolates checkpoint state', async () => {
+  const started = startKnowledgeRunV1(run(), 2);
+  let stepCalled = false;
+  let toolCalled = false;
+  const tamperedRunning = {
+    ...started,
+    runRoot: `sha256-${'0'.repeat(64)}`,
+    checkpoint: {
+      sequence: 1,
+      stateRoot: `sha256-${'0'.repeat(64)}`,
+      state: { injected: true },
+    },
+  };
+  await assert.rejects(
+    () => executeKnowledgeAgentRunV1({
+      run: tamperedRunning,
+      input: { task: 'lookup' },
+      now: () => 5,
+      executeStep: () => {
+        stepCalled = true;
+        return { kind: 'tool', call: { type: 'tool_call', callId: 'call-1', tool: 'search', args: {} } };
+      },
+      executeTool: (call) => {
+        toolCalled = true;
+        return { type: 'tool_result', callId: call.callId, tool: call.tool, ok: true };
+      },
+    }),
+    /checkpoint|root|malformed/i,
+  );
+  assert.equal(stepCalled, false);
+  assert.equal(toolCalled, false);
+
+  // Resuming a valid running run with an existing checkpoint isolates in-place step state mutations from run.checkpoint.state.
+  const paused = checkpointKnowledgeRunV1(started, { nested: { count: 1 } }, 3);
+  const running = resumeKnowledgeRunV1(paused, 4);
+  const finished = await executeKnowledgeAgentRunV1({
+    run: running,
+    input: { task: 'lookup' },
+    now: () => 5,
+    executeStep: ({ state }) => {
+      state.nested.count = 2;
+      return { kind: 'complete', result: { count: state.nested.count } };
+    },
+  });
+  assert.equal(finished.status, 'completed');
+  verifyKnowledgeRunV1(finished.run);
+  assert.equal(finished.run.checkpoint.state.nested.count, 1);
+  assert.equal(finished.run.events.at(-1).payload.count, 2);
+});
+
+test('V5 agent runtime fails closed on malformed options, inherited step fields, and post-terminal persist errors', async () => {
+  // Falsy malformed agent must fail closed instead of silently bypassing tool policy checks.
+  for (const badAgent of [null, false, '', 0, []]) {
+    await assert.rejects(
+      () => executeKnowledgeAgentRunV1({
+        run: run(),
+        input: { task: 'lookup' },
+        agent: badAgent,
+        executeStep: () => ({ kind: 'complete' }),
+      }),
+      /AgentDefinitionV1/i,
+    );
+  }
+
+  // Non-function clock, executeTool, or persist options fail cleanly before starting the run.
+  await assert.rejects(
+    () => executeKnowledgeAgentRunV1({ run: run(), input: { task: 'lookup' }, now: 123, executeStep: () => ({ kind: 'complete' }) }),
+    /clock must be a function/i,
+  );
+  await assert.rejects(
+    () => executeKnowledgeAgentRunV1({ run: run(), input: { task: 'lookup' }, executeTool: 'bad', executeStep: () => ({ kind: 'complete' }) }),
+    /executeTool must be a function/i,
+  );
+  await assert.rejects(
+    () => executeKnowledgeAgentRunV1({ run: run(), input: { task: 'lookup' }, persist: 'bad', executeStep: () => ({ kind: 'complete' }) }),
+    /persist must be a function/i,
+  );
+
+  // Prototype-inherited step fields must be rejected instead of accepted as valid steps.
+  const inheritedComplete = await executeKnowledgeAgentRunV1({
+    run: run(),
+    input: { task: 'lookup' },
+    now: () => 5,
+    executeStep: () => Object.create({ kind: 'complete', result: { ok: true } }),
+  });
+  assert.equal(inheritedComplete.status, 'failed');
+  assert.match(inheritedComplete.run.events.at(-1).payload.error, /invalid step/i);
+
+  const inheritedCheckpoint = await executeKnowledgeAgentRunV1({
+    run: run(),
+    input: { task: 'lookup' },
+    now: () => 5,
+    executeStep: () => Object.assign(Object.create({ state: { leaked: true } }), { kind: 'checkpoint' }),
+  });
+  assert.equal(inheritedCheckpoint.status, 'failed');
+  assert.match(inheritedCheckpoint.run.events.at(-1).payload.error, /invalid checkpoint step/i);
+
+  // Persistence failures when saving a completed/checkpointed run must surface directly without rewriting the run to failed.
+  const persistedStatuses = [];
+  await assert.rejects(
+    () => executeKnowledgeAgentRunV1({
+      run: run(),
+      input: { task: 'lookup' },
+      now: () => 5,
+      persist: (next) => {
+        persistedStatuses.push(next.status);
+        if (next.status === 'completed') throw new Error('disk full');
+      },
+      executeStep: () => ({ kind: 'complete', result: { answer: 'ok' } }),
+    }),
+    /disk full/i,
+  );
+  assert.deepEqual(persistedStatuses, ['running', 'completed']);
 });

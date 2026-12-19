@@ -1,4 +1,4 @@
-import {
+﻿import {
   buildPack,
   canonicalCbor,
   decodeCanonicalCbor,
@@ -129,36 +129,78 @@ export type ReflexSessionV1 = {
     >;
 };
 
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 export async function openReflexSessionV1(
   imageBytes: Uint8Array,
   config: ReflexRuntimeConfig
 ): Promise<ReflexSessionV1> {
   if (
     !config ||
+    typeof config !== 'object' ||
+    Array.isArray(config) ||
+    !own(config, 'namespace') ||
     typeof config.namespace !== 'string' ||
     !config.namespace.trim()
   )
     throw new Error('Reflex runtime namespace is required.');
-  if (config.countTokens !== undefined) {
-    if (typeof config.countTokens !== 'function')
+  const countTokens = own(config, 'countTokens')
+    ? config.countTokens
+    : undefined;
+  const tokenizerId = own(config, 'tokenizerId')
+    ? config.tokenizerId
+    : undefined;
+  if (countTokens !== undefined) {
+    if (typeof countTokens !== 'function')
       throw new Error('Reflex runtime countTokens must be a function.');
-    if (typeof config.tokenizerId !== 'string' || !config.tokenizerId.trim())
+    if (typeof tokenizerId !== 'string' || !tokenizerId.trim())
       throw new Error(
         'Reflex runtime tokenizerId is required with a custom countTokens function.'
       );
   }
   for (const [name, value] of [
-    ['topK', config.topK],
-    ['maxContextAtoms', config.maxContextAtoms],
-    ['maxInputTokens', config.maxInputTokens],
+    ['topK', own(config, 'topK') ? config.topK : undefined],
+    [
+      'maxContextAtoms',
+      own(config, 'maxContextAtoms') ? config.maxContextAtoms : undefined,
+    ],
+    [
+      'maxInputTokens',
+      own(config, 'maxInputTokens') ? config.maxInputTokens : undefined,
+    ],
   ] as const) {
-    if (value !== undefined && (!Number.isInteger(value) || value < 0))
+    if (
+      value !== undefined &&
+      (typeof value !== 'number' ||
+        !Number.isSafeInteger(value) ||
+        value < 0 ||
+        Object.is(value, -0))
+    )
       throw new Error(`Reflex runtime ${name} must be a non-negative integer.`);
   }
-  if (config.mrsFrontier !== undefined) {
-    if (!config.mrs)
+  const availableInputs = own(config, 'availableInputs')
+    ? config.availableInputs
+    : undefined;
+  if (availableInputs !== undefined) {
+    if (!Array.isArray(availableInputs))
+      throw new Error('Reflex runtime availableInputs must be a string array.');
+    for (let i = 0; i < availableInputs.length; i += 1) {
+      if (!own(availableInputs, i) || typeof availableInputs[i] !== 'string')
+        throw new Error(
+          'Reflex runtime availableInputs must be a string array.'
+        );
+    }
+  }
+  const mrsFrontier = own(config, 'mrsFrontier')
+    ? config.mrsFrontier
+    : undefined;
+  const mrs = own(config, 'mrs') ? config.mrs : undefined;
+  if (mrsFrontier !== undefined) {
+    if (!mrs)
       throw new Error('Reflex runtime mrs is required with mrsFrontier.');
-    validateReflexMRSFrontierV1(config.mrsFrontier);
+    validateReflexMRSFrontierV1(mrsFrontier);
   }
 
   // Verify the behavior root before any untrusted object is used to construct
@@ -688,7 +730,10 @@ function validateAgainstSchema(
     !schema.enum.some((item) => Object.is(item, value))
   )
     errors.push(`${path} must match one of the declared values.`);
-  if ('const' in schema && !Object.is(schema.const, value))
+  if (
+    Object.prototype.hasOwnProperty.call(schema, 'const') &&
+    !Object.is(schema.const, value)
+  )
     errors.push(`${path} must match the declared constant.`);
   if (typeof schema.type === 'string' && !matchesType(value, schema.type)) {
     errors.push(`${path} must be a ${schema.type}.`);
@@ -697,12 +742,18 @@ function validateAgainstSchema(
   if (schema.type === 'object' && isRecord(value)) {
     const required = Array.isArray(schema.required) ? schema.required : [];
     for (const field of required) {
-      if (typeof field === 'string' && !(field in value))
+      if (
+        typeof field === 'string' &&
+        !Object.prototype.hasOwnProperty.call(value, field)
+      )
         errors.push(`${path}.${field} is required.`);
     }
     const properties = isRecord(schema.properties) ? schema.properties : {};
     for (const [key, childSchema] of Object.entries(properties)) {
-      if (key in value && isRecord(childSchema))
+      if (
+        Object.prototype.hasOwnProperty.call(value, key) &&
+        isRecord(childSchema)
+      )
         validateAgainstSchema(
           value[key],
           childSchema,
@@ -712,7 +763,8 @@ function validateAgainstSchema(
     }
     if (schema.additionalProperties === false) {
       for (const key of Object.keys(value)) {
-        if (!(key in properties)) errors.push(`${path}.${key} is not allowed.`);
+        if (!Object.prototype.hasOwnProperty.call(properties, key))
+          errors.push(`${path}.${key} is not allowed.`);
       }
     }
   }
@@ -736,6 +788,7 @@ function matchesType(value: unknown, type: string): boolean {
   if (type === 'object') return isRecord(value);
   if (type === 'array') return Array.isArray(value);
   if (type === 'null') return value === null;
+  if (type === 'integer') return Number.isInteger(value);
   return typeof value === type;
 }
 

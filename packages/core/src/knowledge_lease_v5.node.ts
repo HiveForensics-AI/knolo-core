@@ -270,6 +270,11 @@ function createLeaseFile(
   const recordPath = resolve(
     `${leasePath}.${process.pid}.${record.token}.record`
   );
+  if (dirname(recordPath) !== resolve(dirname(leasePath))) {
+    throw new Error(
+      'V5 writer lease token must stay within the lease directory.'
+    );
+  }
   const recordFd = openSync(recordPath, 'wx');
   try {
     writeLeaseRecord(recordFd, record);
@@ -455,15 +460,38 @@ function readLeaseRecord(
 }
 
 function validateOptions(options: DurableKnowledgeWriterLeaseOptionsV1): void {
-  if (!options || typeof options !== 'object') {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('V5 writer lease options are required.');
   }
   validateTtl(options.ttlMs);
-  if (options.ownerId !== undefined && !options.ownerId) {
-    throw new Error('V5 writer lease owner ID must not be empty.');
+  if (
+    options.ownerId !== undefined &&
+    (typeof options.ownerId !== 'string' || !options.ownerId)
+  ) {
+    throw new Error('V5 writer lease owner ID must be a non-empty string.');
   }
-  if (options.token !== undefined && !options.token) {
-    throw new Error('V5 writer lease token must not be empty.');
+  if (options.now !== undefined && typeof options.now !== 'function') {
+    throw new Error('V5 writer lease clock must be a function.');
+  }
+  if (
+    options.publication !== undefined &&
+    options.publication !== 'auto' &&
+    options.publication !== 'symlink' &&
+    options.publication !== 'hardlink'
+  ) {
+    throw new Error(
+      'V5 writer lease publication must be auto, symlink, or hardlink.'
+    );
+  }
+  if (
+    options.token !== undefined &&
+    (typeof options.token !== 'string' ||
+      options.token.length === 0 ||
+      /[\\/\0]/.test(options.token))
+  ) {
+    throw new Error(
+      'V5 writer lease token must be a non-empty filename-safe string.'
+    );
   }
 }
 
@@ -474,7 +502,7 @@ function validateTtl(ttlMs: number): void {
 }
 
 function validateNow(now: number): number {
-  if (!Number.isSafeInteger(now) || now < 0) {
+  if (!Number.isSafeInteger(now) || Object.is(now, -0) || now < 0) {
     throw new Error(
       'V5 writer lease clock must return a non-negative safe integer.'
     );

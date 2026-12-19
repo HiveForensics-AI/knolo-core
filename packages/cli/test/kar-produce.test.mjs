@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createKnowledgeImageV5 } from '../../core/dist/index.js';
 import { openEvidenceCatalog } from '../../core/dist/experimental/kar/authoring/catalog.js';
+import { readBounded, resolveUserPath } from '../bin/kar-limits.mjs';
 
 const repo = path.resolve(process.cwd(), '../..');
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
@@ -91,4 +92,17 @@ test('produce rules, review, and apply do not overwrite or auto-accept a model',
   assert.equal(modelApplied.status, 0, modelApplied.stderr || modelApplied.stdout);
   assert.equal(readFileSync(modelSource, 'utf8').includes('lodging'), false);
   assert.equal(readFileSync(modelSource, 'utf8').includes('permits'), false);
+});
+
+test('kar-limits resolveUserPath and readBounded reject empty, blank, NUL, and non-string paths', () => {
+  for (const bad of ['', '   ', '\t\n', 'file\0.txt', null, undefined, 123, {}]) {
+    assert.throws(
+      () => resolveUserPath(bad),
+      /KAR_INPUT_PATH_INVALID/
+    );
+    assert.throws(
+      () => readBounded(bad, 1024),
+      /KAR_INPUT_PATH_INVALID/
+    );
+  }
 });

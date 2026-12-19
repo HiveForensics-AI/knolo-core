@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import {
   access,
   mkdtemp,
   mkdir,
   readFile,
+  readdir,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -134,6 +137,173 @@ async function layout() {
   const home = await mkdtemp(path.join(tmpdir(), 'knolo-receipt-home-'));
   return { cwd, home };
 }
+
+async function outputFixture() {
+  const { cwd, home } = await layout();
+  const image = imageWith();
+  const receipt = queryReceipt(image);
+  await mkdir(path.join(cwd, 'audit'));
+  await writeFile(
+    path.join(cwd, 'audit', `${receipt.receiptId}.json`),
+    JSON.stringify(receipt)
+  );
+  await writeFile(path.join(cwd, 'policy.json'), JSON.stringify(policy));
+  await writeFile(path.join(cwd, 'skills.v5'), image.bytes);
+  const exportArgs = [
+    'export',
+    receipt.receiptId,
+    '--audit-dir',
+    'audit',
+    '--policy',
+    'policy.json',
+  ];
+  const run = (args) =>
+    runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
+  return { cwd, home, exportArgs, run };
+}
+
+test('receipt hard-link failures give a safe alternative without publishing', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  const original = fsPromises.link;
+  try {
+    let code = 'EPERM';
+    fsPromises.link = async () => {
+      throw Object.assign(new Error('link failed'), { code, syscall: 'link' });
+    };
+    syncBuiltinESMExports();
+    const before = (await readdir(cwd)).sort();
+    const args = [...exportArgs, '--out', 'result.json'];
+    await assert.rejects(
+      () => run(args),
+      /EPERM.*hard links.*omit --out.*stdout/
+    );
+    code = 'ENOTSUP';
+    await assert.rejects(
+      () =>
+        run(['export', '--all', ...exportArgs.slice(2), '--out', 'results']),
+      (error) => {
+        assert.match(error.message, /ENOTSUP.*hard links/);
+        assert.doesNotMatch(error.message, /omit --out/);
+        return true;
+      }
+    );
+    code = 'ENOSPC';
+    await assert.rejects(() => run(args), { code: 'ENOSPC' });
+    assert.deepEqual((await readdir(cwd)).sort(), before);
+    let output;
+    await runReceiptCli(exportArgs, {
+      core,
+      cwd,
+      homeDir: home,
+      print: (text) => {
+        output = text;
+      },
+    });
+    assert.equal(JSON.parse(output).receipt.receiptId, exportArgs[1]);
+    await writeFile(path.join(cwd, 'bundle.json'), output);
+    code = 'EACCES';
+    const cite = ['cite', 'bundle.json', '--pack', 'skills.v5'];
+    await assert.rejects(
+      () => run([...cite, '--out', 'citation.json']),
+      /EACCES.*omit --out/
+    );
+    await run(cite);
+  } finally {
+    fsPromises.link = original;
+    syncBuiltinESMExports();
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+for (const action of ['export', 'cite', 'batch']) {
+  test(`${action} preserves a competing output created at publication`, async () => {
+    const { cwd, home, exportArgs, run } = await outputFixture();
+    const original = { rename: fsPromises.rename, link: fsPromises.link };
+    const target = path.join(
+      cwd,
+      action === 'batch' ? 'results/manifest.json' : 'result.json'
+    );
+    const winner = 'a concurrent export owns this output\n';
+    let injected = false;
+    try {
+      let args = [...exportArgs, '--out', 'result.json'];
+      if (action === 'cite') {
+        await run([...exportArgs, '--out', 'bundle.json']);
+        args = [
+          'cite',
+          'bundle.json',
+          '--pack',
+          'skills.v5',
+          '--out',
+          'result.json',
+        ];
+      } else if (action === 'batch') {
+        args = [
+          'export',
+          '--all',
+          '--audit-dir',
+          'audit',
+          '--policy',
+          'policy.json',
+          '--out',
+          'results',
+        ];
+      }
+      for (const operation of ['rename', 'link']) {
+        fsPromises[operation] = async (source, destination) => {
+          if (destination === target && !injected) {
+            injected = true;
+            await writeFile(target, winner, { flag: 'wx' });
+          }
+          return original[operation](source, destination);
+        };
+      }
+      syncBuiltinESMExports();
+      await assert.rejects(() => run(args), /Refusing to overwrite/);
+      assert.equal(injected, true);
+      assert.equal(await readFile(target, 'utf8'), winner);
+      const remaining = await readdir(path.dirname(target));
+      assert.equal(
+        remaining.some((name) => name.endsWith('.next')),
+        false
+      );
+      if (action === 'batch') assert.deepEqual(remaining, ['manifest.json']);
+    } finally {
+      Object.assign(fsPromises, original);
+      syncBuiltinESMExports();
+      await rm(cwd, { recursive: true, force: true });
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
+test('concurrent exports in one process publish exactly one complete bundle', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    const args = [...exportArgs, '--out', 'result.json'];
+    const results = await Promise.allSettled([run(args), run(args)]);
+    assert.equal(
+      results.filter((result) => result.status === 'fulfilled').length,
+      1
+    );
+    assert.equal(
+      results.filter((result) => result.status === 'rejected').length,
+      1
+    );
+    assert.equal(
+      (await run(['verify', 'result.json', '--pack', 'skills.v5'])).ok,
+      true
+    );
+    assert.equal(
+      (await readdir(cwd)).some((name) => name.endsWith('.next')),
+      false
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test('export writes a bundle that verifies against the image file', async () => {
   const { cwd, home } = await layout();
@@ -450,7 +620,7 @@ test('config mismatch and a missing evidence principal write nothing', async () 
   }
 });
 
-test('verify reads publisher/slug@version from the lockfile cache', async () => {
+test('verify and cite each read the lockfile cache once', async (t) => {
   const { cwd, home } = await layout();
   try {
     const image = imageWith();
@@ -495,16 +665,29 @@ test('verify reads publisher/slug@version from the lockfile cache', async () => 
       ],
       { core, cwd, homeDir: home, print: () => {} }
     );
-    const report = await runReceiptCli(
-      [
-        'verify',
-        'refund.receipt.json',
-        '--pack',
-        'hiveforensicsai/refund-notes@1.0.0',
-      ],
-      { core, cwd, homeDir: home, print: () => {} }
-    );
-    assert.equal(report.byteSha256, digest);
+    const { default: fs } = await import('node:fs/promises');
+    const { syncBuiltinESMExports } = await import('node:module');
+    const reader = t.mock.method(fs, 'readFile');
+    syncBuiltinESMExports();
+    try {
+      const reads = [];
+      const ref = 'hiveforensicsai/refund-notes@1.0.0';
+      for (const action of ['verify', 'cite']) {
+        reader.mock.resetCalls();
+        const report = await runReceiptCli(
+          [action, 'refund.receipt.json', '--pack', ref],
+          { core, cwd, homeDir: home, print: () => {} }
+        );
+        assert.equal((report.pack ?? report).byteSha256, digest);
+        reads.push(
+          reader.mock.calls.filter((call) => call.arguments[0] === cached).length
+        );
+      }
+      assert.deepEqual(reads, [1, 1]);
+    } finally {
+      reader.mock.restore();
+      syncBuiltinESMExports();
+    }
     await assert.rejects(
       () =>
         runReceiptCli(
@@ -570,6 +753,50 @@ async function exportQuery(cwd, home, { packRef = true } = {}) {
   await runReceiptCli(args, { core, cwd, homeDir: home, print: () => {} });
   return image;
 }
+
+test('verify and cite check the reference before opening the cached image', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = await exportQuery(cwd, home);
+    const entry = {
+      version: '1.0.0',
+      sha256: sha256(image.bytes),
+      stateRoot: image.stateRoot,
+    };
+    const packs = {
+      'hiveforensicsai/refund-notes': entry,
+      'hiveforensicsai/other': entry,
+    };
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      JSON.stringify({ packs })
+    );
+    const run = (action, pack) =>
+      runReceiptCli([action, 'refund.receipt.json', '--pack', pack], {
+        core,
+        cwd,
+        homeDir: home,
+        print: () => {},
+      });
+    const ref = 'hiveforensicsai/refund-notes@1.0.0';
+    for (const action of ['verify', 'cite']) {
+      await assert.rejects(
+        run(action, 'hiveforensicsai/other@1.0.0'),
+        /pack reference does not match --pack/
+      );
+      await assert.rejects(
+        run(action, ref),
+        new RegExp(
+          `not in the local cache[.] Receipt ${action} does not contact a registry`
+        )
+      );
+      await assert.rejects(run(action, './missing.v5'), { code: 'ENOENT' });
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
 
 test('cite prints a verified answer and leaves the bundle unchanged', async () => {
   const { cwd, home } = await layout();
@@ -1038,6 +1265,79 @@ test('batch export (--all) enforces --out, --principal, and non-file target chec
       /does not match --principal/
     );
     await assert.rejects(access(path.join(cwd, 'principal-mismatch')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashing exact bytes', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith();
+    const receipt = queryReceipt(image);
+    const digestHex = sha256(image.bytes);
+    const cached = cachePath(home, digestHex);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    await writeFile(
+      path.join(cwd, 'knolo.lock.json'),
+      `\uFEFF${JSON.stringify({
+        packs: {
+          'hiveforensicsai/billing': {
+            version: '1.0.0',
+            sha256: digestHex,
+            stateRoot: image.stateRoot,
+          },
+        },
+      })}\n`
+    );
+    const bundle = {
+      version: 'knolo-receipt-bundle-v1',
+      type: 'openclaw-knolo-query-v1',
+      pack: {
+        byteSha256: digestHex,
+        stateRoot: image.stateRoot,
+        reference: 'hiveforensicsai/billing@1.0.0',
+      },
+      principal: 'box:reader',
+      policy,
+      redacted: null,
+      receipt,
+    };
+    const rawBundle = Buffer.from(
+      `\uFEFF${JSON.stringify(bundle, null, 2)}\n`,
+      'utf8'
+    );
+    const bundleFile = path.join(cwd, 'bom.receipt.json');
+    await writeFile(bundleFile, rawBundle);
+
+    const verified = await runReceiptCli(
+      ['verify', bundleFile, '--pack', 'hiveforensicsai/billing@1.0.0'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(verified.ok, true);
+
+    const cited = await runReceiptCli(
+      ['cite', bundleFile, '--pack', 'hiveforensicsai/billing@1.0.0'],
+      { core, cwd, homeDir: home, print: () => {} }
+    );
+    assert.equal(cited.bundleSha256, `sha256-${sha256(rawBundle)}`);
+    assert.equal(cited.pack.reference, 'hiveforensicsai/billing@1.0.0');
+
+    await assert.rejects(
+      () =>
+        runReceiptCli(
+          [
+            'cite',
+            path.join(cwd, 'missing.receipt.json'),
+            '--pack',
+            'hiveforensicsai/billing@1.0.0',
+          ],
+          { core, cwd, homeDir: home, print: () => {} }
+        ),
+      /Receipt bundle was not found/
+    );
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });

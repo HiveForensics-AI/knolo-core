@@ -5,6 +5,7 @@ import {
   mkdirSync,
   existsSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -52,7 +53,11 @@ function npmPack(workdir, destination) {
     );
     throw error;
   }
-  const [result] = JSON.parse(out);
+  // npm 12 keys pack results by package name; earlier releases emit an array.
+  const parsed = JSON.parse(out);
+  const results = Array.isArray(parsed) ? parsed : Object.values(parsed);
+  assert.equal(results.length, 1, 'expected exactly one packed package');
+  const [result] = results;
   return path.join(destination, result.filename);
 }
 
@@ -116,6 +121,12 @@ test(
     );
 
     const target = path.join(cwd, 'my-kb-chat');
+    const ignore = readFileSync(path.join(target, '.gitignore'), 'utf8');
+    const rules = ignore.split(/\r?\n/);
+    for (const rule of ['node_modules/', '.next/', 'dist/', '.env*.local']) {
+      assert.ok(rules.includes(rule), `missing ignore rule: ${rule}`);
+    }
+    assert.equal(existsSync(path.join(target, 'gitignore')), false);
     assert.ok(existsSync(path.join(target, 'knolo.config.json')));
     assert.ok(existsSync(path.join(target, 'docs', 'getting-started.md')));
     assert.ok(existsSync(path.join(target, 'docs', 'citations.md')));
@@ -208,7 +219,71 @@ test('scaffolded chat route answers from a pack on disk', async () => {
     const payload = await response.json();
     assert.ok(payload.hits.length > 0);
     assert.match(payload.hits[0].snippet, /Citations/);
+
+    for (const rawBody of ['null', '[]', '"hello"', '42']) {
+      const bad = await POST(
+        new Request('http://localhost/api/chat', {
+          method: 'POST',
+          body: rawBody,
+        })
+      );
+      assert.equal(bad.status, 400);
+      assert.deepEqual(await bad.json(), { error: 'message is required' });
+    }
   } finally {
     process.chdir(previousCwd);
+  }
+});
+
+test('scaffolded chat route keeps surrogate pairs intact when truncating snippets', async () => {
+  const { buildPack } = await import('@knolo/core');
+  const cwd = mkdtempSync(path.join(tmpdir(), 'create-knolo-surrogate-'));
+  mkdirSync(path.join(cwd, 'dist'));
+  const splitBoundary = `boundary\n\t  ${'a'.repeat(210)}🚀 tail`;
+  const fitBoundary = `intact ${'b'.repeat(211)}𠮷 tail`;
+  const bytes = await buildPack([
+    { id: 'split.md', text: splitBoundary },
+    { id: 'fit.md', text: fitBoundary },
+  ]);
+  writeFileSync(path.join(cwd, 'dist', 'knowledge.knolo'), bytes);
+
+  const routeUrl = `${
+    pathToFileURL(
+      path.resolve(
+        path.dirname(fileURLToPath(import.meta.url)),
+        '../template/app/api/chat/route.js'
+      )
+    ).href
+  }?surrogate-test=1`;
+  const previousCwd = process.cwd();
+  process.chdir(cwd);
+  try {
+    const { POST } = await import(routeUrl);
+    const splitRes = await POST(
+      new Request('http://localhost/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ message: 'boundary' }),
+      })
+    );
+    assert.equal(splitRes.status, 200);
+    const splitPayload = await splitRes.json();
+    assert.equal(splitPayload.hits[0].snippet, `boundary ${'a'.repeat(210)}`);
+    assert.equal(splitPayload.hits[0].snippet.isWellFormed(), true);
+    assert.equal(splitPayload.answer.isWellFormed(), true);
+
+    const fitRes = await POST(
+      new Request('http://localhost/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({ message: 'intact' }),
+      })
+    );
+    assert.equal(fitRes.status, 200);
+    const fitPayload = await fitRes.json();
+    assert.equal(fitPayload.hits[0].snippet.length, 220);
+    assert.equal(fitPayload.hits[0].snippet.endsWith('𠮷'), true);
+    assert.equal(fitPayload.hits[0].snippet.isWellFormed(), true);
+  } finally {
+    process.chdir(previousCwd);
+    rmSync(cwd, { recursive: true, force: true });
   }
 });

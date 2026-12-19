@@ -120,6 +120,8 @@ export const KNOLO_SEARCH_STOPWORDS = [
 ] as const;
 const SEARCH_STOPWORDS = new Set<string>(KNOLO_SEARCH_STOPWORDS);
 const MIN_SEARCH_TERM_LENGTH = 3;
+const SEARCH_LEADING_PUNCTUATION = /^[(\[{'\u2018\u201c]+/u;
+const SEARCH_TRAILING_PUNCTUATION = /[)\]}'\u2019\u201d?!.,;:]+$/u;
 
 export type KnoloSearchMatch = 'all' | 'any' | 'partial' | 'none';
 const SEARCH_MATCHES = new Set<unknown>(['all', 'any', 'partial', 'none']);
@@ -369,6 +371,15 @@ const EVIDENCE_TOOLS = new Set<KnoloEvidenceTool>([
 const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
+
+function isSafeIdentifier(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    ID_PATTERN.test(value) &&
+    value !== '.' &&
+    value !== '..'
+  );
+}
 // A byte range can start at an in-band U+FEFF, which is part of the evidence.
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
@@ -544,16 +555,19 @@ export class KnoloOpenClawService {
         `Knolo policy denies read access to image ${mount.config.id}.`
       );
     }
+    if (
+      typeof request.stateRoot !== 'string' ||
+      !ROOT_PATTERN.test(request.stateRoot)
+    ) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'stateRoot must be a V5 SHA-256 root.'
+      );
+    }
     if (request.stateRoot !== mount.image.stateRoot) {
       throw new KnoloPluginError(
         'STATE_ROOT_MISMATCH',
         `Image ${request.imageId} is no longer mounted at the requested state root.`
-      );
-    }
-    if (!ROOT_PATTERN.test(request.stateRoot)) {
-      throw new KnoloPluginError(
-        'QUERY_INVALID',
-        'stateRoot must be a V5 SHA-256 root.'
       );
     }
     const result = queryKnowledgeImageV5(
@@ -679,6 +693,20 @@ export class KnoloOpenClawService {
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
     }
+    if (
+      !receipt ||
+      typeof receipt !== 'object' ||
+      Array.isArray(receipt) ||
+      receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION ||
+      receipt.receiptId !== receiptId ||
+      typeof receipt.createdAt !== 'string' ||
+      !receipt.createdAt.trim()
+    ) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt envelope is invalid.'
+      );
+    }
     const configuredMount = this.#mounts.get(receipt.imageId);
     if (!configuredMount) {
       throw new KnoloPluginError(
@@ -758,7 +786,25 @@ export class KnoloOpenClawService {
         'Knolo receipt duration is invalid.'
       );
     }
+    if (!Array.isArray(receipt.returned)) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt returned entries are invalid.'
+      );
+    }
     for (const entry of receipt.returned) {
+      if (
+        !entry ||
+        typeof entry !== 'object' ||
+        typeof entry.objectId !== 'string' ||
+        !Number.isSafeInteger(entry.start) ||
+        !Number.isSafeInteger(entry.end)
+      ) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Knolo receipt contains an invalid evidence range.'
+        );
+      }
       if (
         !authorization.allowedHits.some(
           (hit) => hit.objectId === entry.objectId
@@ -1037,7 +1083,7 @@ export class KnoloOpenClawService {
       throw new KnoloPluginError('QUERY_INVALID', 'Unknown evidence tool.');
     }
     if (
-      !ID_PATTERN.test(input.imageId) ||
+      !isSafeIdentifier(input.imageId) ||
       !SHA256_PATTERN.test(input.byteSha256) ||
       !ROOT_PATTERN.test(input.stateRoot)
     ) {
@@ -1205,7 +1251,7 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
   }
   const ids = new Set<string>();
   const mounts = config.mounts.map((mount) => {
-    if (!mount || !ID_PATTERN.test(mount.id) || ids.has(mount.id)) {
+    if (!mount || !isSafeIdentifier(mount.id) || ids.has(mount.id)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo mount IDs must be unique and safe.'
@@ -1649,8 +1695,9 @@ function searchMatch(
 // implies. Dropped words, stopwords and OR may be absent from the plan.
 function receiptQueryTextMatchesPlan(receipt: KnoloQueryReceiptV1): boolean {
   const query: unknown = receipt.query;
+  if (typeof query !== 'string' || !query.trim()) return false;
   const terms = receipt.queryResult.plan.textQuery?.terms;
-  if (typeof query !== 'string' || terms === undefined) return true;
+  if (terms === undefined) return true;
   const raw = foldQueryText(query);
   const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
   return terms.every(
@@ -1704,7 +1751,13 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
   let cursor = 0;
   let word = '';
   const pushWord = (): void => {
-    const text = word.replace(/\s+/gu, ' ').trim();
+    // Sentence punctuation around an unquoted word is not part of the term:
+    // `ledger?` searches for `ledger`. Inner marks stay (`node.js`, `c++`).
+    const text = word
+      .replace(/\s+/gu, ' ')
+      .trim()
+      .replace(SEARCH_LEADING_PUNCTUATION, '')
+      .replace(SEARCH_TRAILING_PUNCTUATION, '');
     word = '';
     if (text) tokens.push({ text, phrase: false });
   };

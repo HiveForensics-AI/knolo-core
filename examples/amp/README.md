@@ -24,7 +24,7 @@ The sample is [`settings.json`](settings.json):
   "amp.mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.4", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
@@ -39,17 +39,17 @@ You can also register the same pinned stdio entry with the Amp CLI:
 
 ```bash
 # Workspace (.amp/settings.json)
-amp mcp add --workspace knolo -- npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+amp mcp add --workspace knolo -- npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json
 
 # User settings (~/.config/amp/settings.json)
-amp mcp add knolo -- npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+amp mcp add knolo -- npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json
 ```
 
 If Amp will run without network access, warm the same npm cache Amp uses
 beforehand:
 
 ```bash
-npx -y @knolo/mcp@0.2.4 --help
+npx -y @knolo/mcp@0.2.5 --help
 ```
 
 ## Tools

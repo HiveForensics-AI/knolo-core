@@ -13,6 +13,7 @@ import {
   applyKnowledgeKeyRotationV5,
   signKnowledgeKeyRotationWithEd25519,
   verifyKnowledgeKeyRotationV5,
+  verifyKnowledgeKeyRotationV5Async,
   verifyKnowledgeKeyRotationWithEd25519,
 } from '../dist/index.js';
 import { DurableAuthorityKeyringStoreV5 } from '../dist/node.js';
@@ -225,4 +226,257 @@ test('V5 key rotation rejects revoked or expired issuer keys at verification tim
     () => applyKnowledgeKeyRotationWithEd25519(expiredKeyring, backdatedFromExpired, 150, webcrypto),
     /issuer key is unavailable/i
   );
+});
+
+test('V5 key rotation binds resolved issuer key, rejects duplicate rotations, self-rotation, existing keyId, and negative timestamps', async () => {
+  const issuer = await keyPair();
+  const attacker = await keyPair();
+  const next = await keyPair();
+  const keyring = { version: 1, sequence: 0, keys: [initialKey(issuer.publicKey)], rotations: [] };
+  const record = await signKnowledgeKeyRotationWithEd25519({
+    version: 1,
+    kind: 'key-rotation',
+    issuer: 'root',
+    issuerKeyId: 'root-old',
+    principal: 'root',
+    previousKeyId: 'root-old',
+    keyId: 'root-next',
+    algorithm: 'Ed25519',
+    publicKey: next.publicKey,
+    notBefore: 100,
+    issuedAt: 100,
+    expiresAt: 500,
+  }, issuer.pair.privateKey, webcrypto);
+
+  // 1. Resolved key bytes must match the issuer key committed in keyring.
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, record, {
+      now: 150,
+      resolveKey: () => attacker.publicKey,
+      verifySignature: () => true,
+    }),
+    /signature verification failed/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeKeyRotationV5Async(keyring, record, {
+      now: 150,
+      resolveKey: () => attacker.publicKey,
+      verifySignature: async () => true,
+    }),
+    /signature verification failed/i
+  );
+  // Matching issuer key still passes both sync and async.
+  verifyKnowledgeKeyRotationV5(keyring, record, {
+    now: 150,
+    resolveKey: () => issuer.publicKey,
+    verifySignature: () => true,
+  });
+  await verifyKnowledgeKeyRotationV5Async(keyring, record, {
+    now: 150,
+    resolveKey: () => issuer.publicKey,
+    verifySignature: async () => true,
+  });
+
+  // 2. Self-rotation and already-existing keyId fail closed during verification.
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, { ...record, previousKeyId: 'root-next' }, {
+      now: 150,
+      resolveKey: () => issuer.publicKey,
+      verifySignature: () => true,
+    }),
+    /predecessor/i
+  );
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, { ...record, previousKeyId: undefined, keyId: 'root-old' }, {
+      now: 150,
+      resolveKey: () => issuer.publicKey,
+      verifySignature: () => true,
+    }),
+    /key ID already exists/i
+  );
+  await assert.rejects(
+    () => verifyKnowledgeKeyRotationV5Async(keyring, { ...record, previousKeyId: undefined, keyId: 'root-old' }, {
+      now: 150,
+      resolveKey: () => issuer.publicKey,
+      verifySignature: async () => true,
+    }),
+    /key ID already exists/i
+  );
+
+  // 3. Duplicate rotations inside a keyring fail closed on root/serialization/deserialization.
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 2, keys: keyring.keys, rotations: [record, record] }),
+    /duplicate V5 key rotation/i
+  );
+  assert.throws(
+    () => serializeAuthorityKeyringV1({ version: 1, sequence: 2, keys: keyring.keys, rotations: [record, record] }),
+    /duplicate V5 key rotation/i
+  );
+
+  // 4. Negative timestamps fail closed on keys, rotations, and verification clocks.
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 0, keys: [{ ...initialKey(issuer.publicKey), notBefore: -1 }], rotations: [] }),
+    /notBefore/i
+  );
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: 0, keys: [{ ...initialKey(issuer.publicKey), revokedAt: -1 }], rotations: [] }),
+    /revokedAt/i
+  );
+  assert.throws(
+    () => keyRotationRootV1({ ...record, issuedAt: -10, notBefore: -5, expiresAt: -1 }),
+    /rotation time/i
+  );
+  assert.throws(
+    () => verifyKnowledgeKeyRotationV5(keyring, record, {
+      now: -1,
+      resolveKey: () => issuer.publicKey,
+      verifySignature: () => true,
+    }),
+    /validity window/i
+  );
+});
+
+test('V5 key rotation verification requires strict boolean true from verifySignature and rejects -0 sequence', async () => {
+  const issuer = await keyPair();
+  const next = await keyPair();
+  const keyring = { version: 1, sequence: 0, keys: [initialKey(issuer.publicKey)], rotations: [] };
+  const record = await signKnowledgeKeyRotationWithEd25519({
+    version: 1,
+    kind: 'key-rotation',
+    issuer: 'root',
+    issuerKeyId: 'root-old',
+    principal: 'root',
+    previousKeyId: 'root-old',
+    keyId: 'root-strict',
+    algorithm: 'Ed25519',
+    publicKey: next.publicKey,
+    notBefore: 100,
+    issuedAt: 100,
+    expiresAt: 500,
+  }, issuer.pair.privateKey, webcrypto);
+
+  // Sync verifier must reject an async callback (Promise is truthy) and truthy non-booleans.
+  for (const verifySignature of [async () => false, async () => true, () => 'false', () => 1, () => ({})]) {
+    assert.throws(
+      () => verifyKnowledgeKeyRotationV5(keyring, record, {
+        now: 150,
+        resolveKey: () => issuer.publicKey,
+        verifySignature,
+      }),
+      /signature verification failed/i
+    );
+  }
+
+  // Async verifier must reject truthy non-boolean resolved values.
+  for (const verifySignature of [async () => 'false', async () => 1, async () => ({}), () => 'true']) {
+    await assert.rejects(
+      () => verifyKnowledgeKeyRotationV5Async(keyring, record, {
+        now: 150,
+        resolveKey: () => issuer.publicKey,
+        verifySignature,
+      }),
+      /signature verification failed/i
+    );
+  }
+
+  // Negative-zero sequence is rejected.
+  assert.throws(
+    () => authorityKeyringRootV1({ version: 1, sequence: -0, keys: [], rotations: [] }),
+    /malformed V5 authority keyring/i
+  );
+
+  // Strict boolean true still passes both sync and async.
+  verifyKnowledgeKeyRotationV5(keyring, record, {
+    now: 150,
+    resolveKey: () => issuer.publicKey,
+    verifySignature: () => true,
+  });
+  await verifyKnowledgeKeyRotationV5Async(keyring, record, {
+    now: 150,
+    resolveKey: () => issuer.publicKey,
+    verifySignature: async () => true,
+  });
+});
+
+test('DurableAuthorityKeyringStoreV5.appendRotationAsync refuses to persist after close() or concurrent sequence change', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'knolo-keyring-closed-'));
+  const filePath = join(dir, 'keyring.cbor');
+  try {
+    const old = await keyPair();
+    const next = await keyPair();
+    const second = await keyPair();
+    const initial = { version: 1, sequence: 0, keys: [initialKey(old.publicKey)], rotations: [] };
+    const record = await signKnowledgeKeyRotationWithEd25519({
+      version: 1,
+      kind: 'key-rotation',
+      issuer: 'root',
+      issuerKeyId: 'root-old',
+      principal: 'root',
+      previousKeyId: 'root-old',
+      keyId: 'root-2027',
+      algorithm: 'Ed25519',
+      publicKey: next.publicKey,
+      notBefore: 100,
+      issuedAt: 100,
+      expiresAt: 500,
+    }, old.pair.privateKey, webcrypto);
+    const secondRecord = await signKnowledgeKeyRotationWithEd25519({
+      version: 1,
+      kind: 'key-rotation',
+      issuer: 'root',
+      issuerKeyId: 'root-old',
+      principal: 'root',
+      keyId: 'root-2028',
+      algorithm: 'Ed25519',
+      publicKey: second.publicKey,
+      notBefore: 100,
+      issuedAt: 100,
+      expiresAt: 500,
+    }, old.pair.privateKey, webcrypto);
+
+    const store = DurableAuthorityKeyringStoreV5.open(filePath, initial);
+    const beforeBytes = readFileSync(filePath);
+    await assert.rejects(
+      () => store.appendRotationAsync(record, {
+        now: 150,
+        resolveKey: () => old.publicKey,
+        verifySignature: async () => {
+          store.close();
+          return true;
+        },
+      }),
+      /closed/i
+    );
+    assert.deepEqual(readFileSync(filePath), beforeBytes);
+
+    const concurrentStore = DurableAuthorityKeyringStoreV5.open(filePath, initial);
+    try {
+      let releaseFirst;
+      const firstGate = new Promise((resolve) => {
+        releaseFirst = resolve;
+      });
+      const firstPromise = concurrentStore.appendRotationAsync(record, {
+        now: 150,
+        resolveKey: () => old.publicKey,
+        verifySignature: async () => {
+          await firstGate;
+          return true;
+        },
+      });
+      const winner = concurrentStore.appendRotation(secondRecord, {
+        now: 150,
+        resolveKey: () => old.publicKey,
+        verifySignature: () => true,
+      });
+      const winnerBytes = readFileSync(filePath);
+      releaseFirst();
+      await assert.rejects(() => firstPromise, /changed while rotation verification was pending/i);
+      assert.equal(concurrentStore.snapshot().sequence, winner.sequence);
+      assert.deepEqual(readFileSync(filePath), winnerBytes);
+    } finally {
+      concurrentStore.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

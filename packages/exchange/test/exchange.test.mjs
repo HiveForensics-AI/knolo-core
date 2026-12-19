@@ -16,11 +16,16 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  createKnowledgeExchangeDecisionV1,
   createKnowledgeImageV5,
+  decodeKnowledgeExchangeOfferV1,
   decodeKnowledgeExchangeReceiptV1,
   describeKnowledgeExchangeArtifactV1,
+  encodeKnowledgeExchangeDecisionV1,
   encodeKnowledgeExchangeReceiptV1,
+  signKnowledgeExchangeDecisionWithEd25519,
 } from '@knolo/core';
+import { loadExchangeIdentity } from '../dist/identity.js';
 import { httpsJson, requestHostname } from '../dist/http.js';
 import {
   adoptExchangeReceipt,
@@ -30,6 +35,7 @@ import {
   importExchangeDirectory,
   inspectExchangeReceipt,
   loadExchangeConfig,
+  peerByName,
   loadRelayConfig,
   publishExchangeOffer,
   pullExchangeOffer,
@@ -1131,6 +1137,183 @@ test('the retention sweep drops an expired offer and an unreferenced blob', asyn
   }
 });
 
+test('a relay refuses decisions and blob downloads for expired offers and decisions during retention', async () => {
+  const dir = path.join(fixture.root, 'relay-expired-refusal');
+  mkdirSync(dir, { recursive: true });
+  const sender = writeAgent(dir, 'sender', 'agent-a', 'agent-b');
+  const recipient = writeAgent(dir, 'recipient', 'agent-b', 'agent-a');
+  let now = NOW;
+  const relay = await startRelay(dir, 'relay', ['agent-a-1'], {
+    retentionMs: 60_000,
+    now: () => now,
+  });
+  try {
+    const bytes = imageBytes('relay-expired-refusal');
+    const imagePath = path.join(dir, 'image.knolo');
+    writeFileSync(imagePath, bytes);
+    const described = describeKnowledgeExchangeArtifactV1(bytes);
+    const published = await publishExchangeOffer(sender.config, {
+      imagePath,
+      to: 'agent-b',
+      now: NOW,
+      ttlMs: 20_000,
+      via: relay.url,
+    });
+    const home = path.join(dir, 'home');
+    mkdirSync(home, { recursive: true });
+    await pullExchangeOffer(recipient.config, {
+      offerId: published.offerId,
+      from: relay.url,
+      now: NOW,
+      ttlMs: 5_000,
+      homeDir: home,
+    });
+    const decisionName = readdirSync(path.join(relay.store, 'decisions'))[0];
+    const shortDecisionBytes = readFileSync(
+      path.join(relay.store, 'decisions', decisionName)
+    );
+
+    // 1. Expired decision while the offer itself is still valid.
+    now = NOW + 5_000;
+    const postExpiredDecision = await httpsJson(
+      `${relay.url}/v1/offers/${published.offerId}/decision`,
+      {
+        method: 'POST',
+        body: shortDecisionBytes,
+        headers: { 'content-type': 'application/cbor' },
+        caPath: fixture.cert,
+      }
+    );
+    assert.equal(postExpiredDecision.status, 410);
+    assert.equal(
+      JSON.parse(Buffer.from(postExpiredDecision.body).toString('utf8')).code,
+      'expired'
+    );
+
+    const getBlobExpiredDecision = await httpsGet(
+      `${relay.url}/v1/blobs/${described.sha256}`,
+      {
+        ca: readFileSync(fixture.cert),
+        headers: {
+          'knolo-decision': shortDecisionBytes.toString('base64url'),
+        },
+      }
+    );
+    assert.equal(getBlobExpiredDecision.status, 410);
+    assert.equal(
+      JSON.parse(getBlobExpiredDecision.body.toString('utf8')).code,
+      'expired'
+    );
+
+    // 2. Expired offer (still within retentionMs) even with a longer-lived decision.
+    const storedOffer = decodeKnowledgeExchangeOfferV1(
+      new Uint8Array(
+        readFileSync(
+          path.join(relay.store, 'offers', `${published.offerId}.cbor`)
+        )
+      )
+    );
+    const recipientIdentity = await loadExchangeIdentity(recipient.config);
+    const longDecision = await signKnowledgeExchangeDecisionWithEd25519(
+      createKnowledgeExchangeDecisionV1({
+        offer: storedOffer,
+        decision: 'accept',
+        algorithm: 'Ed25519',
+        keyId: recipient.config.identity.keyId,
+        keyringRoot: KEYRING_ROOT,
+        nonce: new Uint8Array(16).fill(7),
+        issuedAt: NOW,
+        expiresAt: NOW + 40_000,
+      }),
+      recipientIdentity.privateKey,
+      globalThis.crypto
+    );
+    const longDecisionBytes = Buffer.from(
+      encodeKnowledgeExchangeDecisionV1(longDecision)
+    );
+    now = NOW + 20_000;
+    const postExpiredOffer = await httpsJson(
+      `${relay.url}/v1/offers/${published.offerId}/decision`,
+      {
+        method: 'POST',
+        body: longDecisionBytes,
+        headers: { 'content-type': 'application/cbor' },
+        caPath: fixture.cert,
+      }
+    );
+    assert.equal(postExpiredOffer.status, 410);
+    assert.equal(
+      JSON.parse(Buffer.from(postExpiredOffer.body).toString('utf8')).code,
+      'expired'
+    );
+
+    const getBlobExpiredOffer = await httpsGet(
+      `${relay.url}/v1/blobs/${described.sha256}`,
+      {
+        ca: readFileSync(fixture.cert),
+        headers: {
+          'knolo-decision': longDecisionBytes.toString('base64url'),
+        },
+      }
+    );
+    assert.equal(getBlobExpiredOffer.status, 410);
+    assert.equal(
+      JSON.parse(getBlobExpiredOffer.body.toString('utf8')).code,
+      'expired'
+    );
+  } finally {
+    await relay.close();
+  }
+});
+
+test('a relay sweeps unreferenced blobs using the injected clock', async () => {
+  const dir = path.join(fixture.root, 'relay-injected-clock');
+  mkdirSync(dir, { recursive: true });
+  // Start ahead of wall-clock mtime so retentionMs alone would sweep the blob
+  // immediately unless storeBlob() and sweepRelay() both use the injected clock.
+  const base = Date.now() + 60_000;
+  let now = base;
+  const relay = await startRelay(dir, 'relay', ['agent-a-1'], {
+    retentionMs: 1_000,
+    now: () => now,
+  });
+  try {
+    const bytes = imageBytes('relay-orphan-clock');
+    const described = describeKnowledgeExchangeArtifactV1(bytes);
+    const put = await httpsJson(`${relay.url}/v1/blobs/${described.sha256}`, {
+      method: 'PUT',
+      body: bytes,
+      headers: { 'content-type': 'application/octet-stream' },
+      caPath: fixture.cert,
+    });
+    assert.equal(put.status, 201);
+    const blobFile = path.join(
+      relay.store,
+      'blobs',
+      `${described.sha256}.knolo`
+    );
+    assert.equal(existsSync(blobFile), true);
+
+    // Inside UPLOAD_GRACE_MS (30s) on the injected clock: blob must survive.
+    now = base + 10_000;
+    await httpsJson(`${relay.url}/v1/offers/${'sha256-' + '00'.repeat(32)}`, {
+      method: 'GET',
+      caPath: fixture.cert,
+    });
+    assert.equal(existsSync(blobFile), true);
+
+    // Past UPLOAD_GRACE_MS (30s) on the injected clock: blob must be swept.
+    now = base + 35_000;
+    await httpsJson(`${relay.url}/v1/offers/${'sha256-' + '00'.repeat(32)}`, {
+      method: 'GET',
+      caPath: fixture.cert,
+    });
+    assert.equal(existsSync(blobFile), false);
+  } finally {
+    await relay.close();
+  }
+});
+
 test('a sender key outside the relay allow-list cannot upload', async () => {
   const dir = path.join(fixture.root, 'relay-deny');
   mkdirSync(dir, { recursive: true });
@@ -1722,4 +1905,84 @@ test('inspect and adopt verify receipt signatures, ids, policy, and reject malfo
       ),
     /revokedAt is malformed/
   );
+});
+
+test('peerByName ignores Object.prototype, parsePeers validates HTTPS URLs, config tolerates BOM, and receive policy rejects invalid sizes', () => {
+  const dir = path.join(fixture.root, 'config-policy-hardening');
+  mkdirSync(dir, { recursive: true });
+  const baseCfg = configDocument(dir, {
+    policy: {
+      receive: {
+        senders: ['alice'],
+        kinds: ['knowledge-image'],
+        maxBytes: 1024,
+        namespaces: ['contracts'],
+      },
+      adopt: 'deny',
+    },
+  });
+
+  // 1. UTF-8 BOM config loads cleanly and peerByName ignores inherited Object.prototype keys.
+  const bomFile = path.join(dir, 'bom-config.json');
+  writeFileSync(bomFile, `\uFEFF${JSON.stringify(baseCfg)}`, 'utf8');
+  const loaded = loadExchangeConfig(bomFile);
+  assert.throws(() => peerByName(loaded, 'toString'), /was not configured/);
+  assert.throws(() => peerByName(loaded, 'constructor'), /was not configured/);
+  assert.throws(() => peerByName(loaded, '__proto__'), /was not configured/);
+
+  // 2. Malformed https:// peer URLs and blank namespace entries fail closed.
+  const badUrlFile = path.join(dir, 'bad-url.json');
+  writeFileSync(
+    badUrlFile,
+    JSON.stringify({
+      ...baseCfg,
+      peers: {
+        alice: { principal: 'alice', keyId: 'k1', url: 'https://' },
+      },
+    })
+  );
+  assert.throws(() => loadExchangeConfig(badUrlFile), /url must be https/);
+
+  const badNsFile = path.join(dir, 'bad-ns.json');
+  writeFileSync(
+    badNsFile,
+    JSON.stringify({
+      ...baseCfg,
+      policy: {
+        ...baseCfg.policy,
+        receive: { ...baseCfg.policy.receive, namespaces: ['   '] },
+      },
+    })
+  );
+  assert.throws(() => loadExchangeConfig(badNsFile), /namespaces/i);
+
+  // 3. Receive policy fails closed on NaN, negative, float, Infinity sizeBytes or invalid maxBytes.
+  const validOffer = {
+    sender: 'alice',
+    artifactKind: 'knowledge-image',
+    sizeBytes: 64,
+    namespace: 'contracts',
+  };
+  assert.equal(
+    evaluateReceivePolicy(loaded.policy.receive, validOffer).ok,
+    true
+  );
+  for (const badSize of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+    assert.equal(
+      evaluateReceivePolicy(loaded.policy.receive, {
+        ...validOffer,
+        sizeBytes: badSize,
+      }).ok,
+      false
+    );
+  }
+  for (const badMax of [Number.NaN, 0, -10, Number.POSITIVE_INFINITY]) {
+    assert.equal(
+      evaluateReceivePolicy(
+        { ...loaded.policy.receive, maxBytes: badMax },
+        validOffer
+      ).ok,
+      false
+    );
+  }
 });

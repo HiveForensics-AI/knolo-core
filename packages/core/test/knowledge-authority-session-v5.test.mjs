@@ -43,4 +43,30 @@ test('V5 authority session selects the requested keyring root and binds all root
   assert.equal(result.authority.authorizationRoot, result.authorization.authorizationRoot);
   assert.match(result.sessionRoot, /^sha256-[0-9a-f]{64}$/);
   await assert.rejects(() => verifyKnowledgeAuthoritySessionWithEd25519({ image, expression: queryExpression, policy, envelope, now: 150 }, () => undefined, webcrypto), /keyring root is unavailable/i);
+
+  // Omitting envelope.keyringRoot must fail closed when the resolved keyring pins a keyringRoot.
+  const unpinnedEnvelope = {
+    version: 1,
+    issuer: 'root',
+    subject: 'alice',
+    authorizationRoot: envelope.authorizationRoot,
+    issuedAt: 100,
+    expiresAt: 300,
+    algorithm: 'Ed25519',
+    keyId: 'root-2026',
+    delegations: [],
+    signature: new Uint8Array(),
+  };
+  unpinnedEnvelope.signature = new Uint8Array(
+    await webcrypto.subtle.sign({ name: 'Ed25519' }, pair.privateKey, authorityEnvelopePayloadV1(unpinnedEnvelope))
+  );
+  await assert.rejects(
+    () =>
+      verifyKnowledgeAuthoritySessionWithEd25519(
+        { image, expression: queryExpression, policy, envelope: unpinnedEnvelope, now: 150 },
+        () => ({ keyringRoot, keys: [{ principal: 'root', keyId: 'root-2026', publicKey, notBefore: 0 }] }),
+        webcrypto
+      ),
+    /keyring root mismatch/i
+  );
 });

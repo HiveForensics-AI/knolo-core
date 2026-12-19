@@ -74,12 +74,48 @@ List prints every publisher/name from the pages that were read. It does not
 send a token.
 The hub stores packs. It does not answer questions.`;
 
+const SKILL_VALUE_FLAGS = new Set([
+  'dir',
+  'query',
+  'out',
+  'category',
+  'registry',
+  'hub',
+  'pack',
+]);
+
+const SKILL_SUBCOMMAND_FLAGS = new Map([
+  ['init', new Set(['--dir', '--json'])],
+  ['check', new Set(['--query', '--json'])],
+  ['pack', new Set(['--out', '--query', '--json'])],
+  ['publish', new Set(['--category', '--registry', '--hub', '--json'])],
+  ['install', new Set(['--dir', '--registry', '--hub', '--pack', '--json'])],
+  ['search', new Set(['--registry', '--json'])],
+  ['info', new Set(['--registry', '--json'])],
+  ['list', new Set(['--registry', '--json'])],
+]);
+
 export async function runSkillCli(argv) {
-  const { positionals, flags } = parseArgs(argv);
+  const { positionals, flags, seenFlags } = parseArgs(argv);
   const sub = positionals[0] ?? '';
   if (!sub || sub === 'help' || flags.help) {
     console.log(USAGE);
     return;
+  }
+  const allowed = SKILL_SUBCOMMAND_FLAGS.get(sub);
+  if (!allowed) {
+    throw new Error(`Unknown skill command "${sub}".\n${USAGE}`);
+  }
+  for (const flag of seenFlags) {
+    if (!allowed.has(flag)) {
+      throw new Error(`Unknown skill option "${flag}" for ${sub}.\n${USAGE}`);
+    }
+  }
+  if (sub === 'list' && positionals.length > 1) {
+    throw new Error(`Unexpected skill argument "${positionals[1]}".\n${USAGE}`);
+  }
+  if (sub !== 'search' && sub !== 'list' && positionals.length > 2) {
+    throw new Error(`Unexpected skill argument "${positionals[2]}".\n${USAGE}`);
   }
   if (sub === 'init') return initSkill(positionals[1], flags);
   if (sub === 'check') return checkSkill(positionals[1], flags);
@@ -88,8 +124,7 @@ export async function runSkillCli(argv) {
   if (sub === 'install') return installSkill(positionals[1], flags);
   if (sub === 'search') return searchSkills(positionals.slice(1).join(' '), flags);
   if (sub === 'info') return infoSkill(positionals[1], flags);
-  if (sub === 'list') return listSkills(flags);
-  throw new Error(`Unknown skill command "${sub}".\n${USAGE}`);
+  return listSkills(flags);
 }
 
 export function skillNameError(name) {
@@ -509,7 +544,10 @@ async function loadSkillDir(dirArg) {
   return { dir, raw, parsed };
 }
 
-function parseSkill(text) {
+function parseSkill(source) {
+  // A SKILL.md saved on Windows (or checked out with core.autocrlf) has CRLF
+  // line endings. The pin still covers the raw bytes; only parsing normalizes.
+  const text = source.replace(/\r\n/g, '\n');
   if (!text.startsWith('---\n')) {
     throw new Error(
       'SKILL_FRONTMATTER: SKILL.md must start with a frontmatter block.'
@@ -1439,10 +1477,13 @@ function catalogSkill(skill) {
 function parseArgs(argv) {
   const flags = {};
   const positionals = [];
+  const seenFlags = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--json') flags.json = true;
-    else if (arg === '--help' || arg === '-h') flags.help = true;
+    if (arg === '--json') {
+      flags.json = true;
+      seenFlags.push('--json');
+    } else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (arg === '--category') {
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) {
@@ -1450,16 +1491,21 @@ function parseArgs(argv) {
       }
       const current = Array.isArray(flags.category) ? flags.category : [];
       flags.category = [...current, value];
+      seenFlags.push('--category');
       index += 1;
     } else if (arg.startsWith('--')) {
       const key = arg.slice(2);
+      if (!SKILL_VALUE_FLAGS.has(key)) {
+        throw new Error(`Unknown skill option "${arg}".\n${USAGE}`);
+      }
       const value = argv[index + 1];
       if (value === undefined || value.startsWith('--')) {
         throw new Error(`Missing value for --${key}`);
       }
       flags[key] = value;
+      seenFlags.push(arg);
       index += 1;
     } else positionals.push(arg);
   }
-  return { positionals, flags };
+  return { positionals, flags, seenFlags };
 }
