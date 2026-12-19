@@ -296,6 +296,18 @@ export async function executeKnowledgeAgentRunV1(
   return { run, status: 'failed', steps, toolCalls, toolResults };
 }
 
+// Upper bound on array lengths accepted from untrusted inputs (uint32 max).
+const MAX_ARRAY_LENGTH = 0xffffffff;
+
+function isValidArrayLength(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= MAX_ARRAY_LENGTH
+  );
+}
+
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -496,9 +508,16 @@ function snapshotAgent(raw: Record<string, unknown>): AgentDefinitionV1 {
       );
     }
     let len: number;
+    let lenOk = false;
     try {
-      len = tools.length;
+      const rawLen: unknown = tools.length;
+      lenOk = isValidArrayLength(rawLen);
+      len = lenOk ? (rawLen as number) : 0;
     } catch {
+      lenOk = false;
+      len = 0;
+    }
+    if (!lenOk) {
       throw new Error(
         'V5 agent execution agent toolPolicy.tools must be a dense non-empty string array.'
       );
@@ -600,12 +619,19 @@ function cloneValue(
   try {
     if (safeIsArray(value)) {
       let len: number;
+      let lenOk = false;
       try {
-        len = value.length;
+        const rawLen: unknown = value.length;
+        lenOk = isValidArrayLength(rawLen);
+        len = lenOk ? (rawLen as number) : 0;
       } catch {
-        throw new Error(`${label} array could not be read.`);
+        lenOk = false;
+        len = 0;
       }
-      const out = new Array<unknown>(len);
+      if (!lenOk) {
+        throw new Error(`${label} array length is invalid.`);
+      }
+      const out: unknown[] = [];
       for (let i = 0; i < len; i += 1) {
         let item: unknown;
         try {
@@ -622,7 +648,7 @@ function cloneValue(
           }
           throw new Error(`${label} array could not be read.`);
         }
-        out[i] = cloneValue(item, allowUndefined, label, depth + 1, seen);
+        out.push(cloneValue(item, allowUndefined, label, depth + 1, seen));
       }
       try {
         if (value.length !== len) {

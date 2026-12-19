@@ -273,3 +273,70 @@ test('executeKnowledgeAgentRunV1 fails closed on revoked Proxy options, agent, a
   });
   assert.equal(res.status, 'failed');
 });
+
+test('V5 agent runtime rejects fabricated or invalid array lengths without O(length) allocation (input and toolPolicy.tools)', async () => {
+  const run = makeRun({ task: 'len' });
+  const lengthProxy = (len) =>
+    new Proxy([], {
+      get(t, prop, receiver) {
+        if (prop === 'length') return len;
+        return Reflect.get(t, prop, receiver);
+      },
+    });
+  const badLengths = [-1, 1.5, 2 ** 32, '0', 'evil', NaN, Symbol('len')];
+  for (const len of badLengths) {
+    await assert.rejects(
+      () =>
+        executeKnowledgeAgentRunV1({
+          run,
+          input: { list: lengthProxy(len) },
+          now: () => 10,
+          executeStep: () => ({ kind: 'complete' }),
+        }),
+      /V5 agent execution state/
+    );
+  }
+  // Huge sparse array must fail fast at index 0 instead of allocating.
+  await assert.rejects(
+    () =>
+      executeKnowledgeAgentRunV1({
+        run,
+        input: { list: new Array(1e8) },
+        now: () => 10,
+        executeStep: () => ({ kind: 'complete' }),
+      }),
+    /V5 agent execution state/
+  );
+
+  const policyRun = makeRun({ task: 'policy' });
+  for (const len of [-1, '0', 1.5, 2 ** 32, Symbol('len')]) {
+    const tools = new Proxy(['exec_shell'], {
+      get(t, prop, receiver) {
+        if (prop === 'length') return len;
+        return Reflect.get(t, prop, receiver);
+      },
+    });
+    let executed = false;
+    await assert.rejects(
+      () =>
+        executeKnowledgeAgentRunV1({
+          run: policyRun,
+          input: { task: 'policy' },
+          agent: {
+            id: 'universal-agent',
+            version: 1,
+            systemPrompt: ['Allowed tools only.'],
+            retrievalDefaults: { namespace: ['default'] },
+            toolPolicy: { mode: 'deny', tools },
+          },
+          now: () => 10,
+          executeStep: () => {
+            executed = true;
+            return { kind: 'complete' };
+          },
+        }),
+      /toolPolicy.tools/
+    );
+    assert.equal(executed, false);
+  }
+});
