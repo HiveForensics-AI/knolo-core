@@ -20,7 +20,8 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
-`search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
+`search` parses `knolo_search` text into a V5 plan with `textQuery`.
+`"cash or card"` and `“cash or card”` both keep `or` as text. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
 searches for `ledger`, while `node.js` and `c++` stay whole. Unquoted

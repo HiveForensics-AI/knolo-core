@@ -1763,7 +1763,10 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
   };
   while (cursor < query.length) {
     const char = query[cursor] ?? '';
-    if (char === '"') {
+    // A lone “ stays punctuation, even if another “ starts a later pair.
+    const curly = char === '“' && /^[^“”]*”/u.test(query.slice(cursor + 1));
+    if (char === '"' || curly) {
+      const closingQuote = curly ? '”' : '"';
       pushWord();
       cursor += 1;
       let phrase = '';
@@ -1771,7 +1774,7 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
       while (cursor < query.length) {
         const next = query[cursor] ?? '';
         cursor += 1;
-        if (next === '"') {
+        if (next === closingQuote) {
           closed = true;
           break;
         }

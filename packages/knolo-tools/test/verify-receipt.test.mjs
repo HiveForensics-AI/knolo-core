@@ -228,3 +228,27 @@ test('verifyReceipt rejects mismatched receiptId, forged version, non-string que
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('search keeps OR literal inside paired curly double quotes', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Refunds and payroll occur in different chunks. Neither has the phrase.
+  for (const [query, control, match, hits] of [
+    ['“refunds or payroll”', '"refunds or payroll"', 'none', 0],
+    ['“enterprise refunds”?', '"enterprise refunds"?', 'all', 1],
+    ['“are”', '"are"', 'all', 2],
+    ['“30” OR payroll', '"30" OR payroll', 'any', 2],
+    ['“missing “payroll exports”', 'missing "payroll exports"', 'partial', 1],
+    ['“say "or"”', '"say \\"or\\""', 'none', 0],
+    ['“enterprise', 'enterprise', 'all', 1],
+    ['payroll”', 'payroll', 'all', 1],
+  ]) {
+    const { receipt, receiptId } = await searchAndRead(root, service, query);
+    const { receipt: expected } = await searchAndRead(root, service, control);
+    assert.equal(receipt.query, query);
+    assert.equal(receipt.match, match, query);
+    assert.equal(receipt.hitCount, hits, query);
+    assert.deepEqual(receipt.queryResult, expected.queryResult, query);
+    await service.verifyReceipt(receiptId);
+  }
+});
