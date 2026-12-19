@@ -5,7 +5,10 @@ import {
   type KnoloKiteRequest,
   type KnoloOpenClawService,
 } from '@knolo/tools';
-import { type McpServer } from '@modelcontextprotocol/server';
+import {
+  type McpServer,
+  type RegisteredTool,
+} from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { callerFrom, failure, success } from './tool-response.js';
 
@@ -111,7 +114,7 @@ export function registerKiteTools(
     sessionId?: string;
     prepare: () => Promise<void>;
   }
-): void {
+): RegisteredTool[] {
   if (
     !server ||
     typeof server !== 'object' ||
@@ -173,7 +176,7 @@ export function registerKiteTools(
     asOf: nonBlankString.nullish(),
   };
 
-  server.registerTool(
+  const evaluate = server.registerTool(
     'knolo_kite_evaluate',
     {
       description: KNOLO_KITE_EVALUATE_DESCRIPTION,
@@ -195,7 +198,7 @@ export function registerKiteTools(
     }
   );
 
-  server.registerTool(
+  const verify = server.registerTool(
     'knolo_kite_verify',
     {
       description: KNOLO_KITE_VERIFY_DESCRIPTION,
@@ -216,4 +219,5 @@ export function registerKiteTools(
       }
     }
   );
+  return [evaluate, verify];
 }

@@ -3,7 +3,10 @@ import {
   KnoloPluginError,
   type KnoloOpenClawService,
 } from '@knolo/tools';
-import { type McpServer } from '@modelcontextprotocol/server';
+import {
+  type McpServer,
+  type RegisteredTool,
+} from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import type { PinnedKarGraph } from './graphs.js';
 import { registerKarTools } from './kar-tools.js';
@@ -36,7 +39,7 @@ export function registerKnoloTools(
     refresh?: ImageRefresh;
     beforeRead?: () => Promise<void>;
   }
-): void {
+): (hasKite: boolean) => void {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
@@ -216,21 +219,32 @@ export function registerKnoloTools(
     }
   );
 
-  if (graphs.size > 0) {
-    registerKarTools(server, {
-      service,
-      agentId,
-      ...(sessionId === undefined ? {} : { sessionId }),
-      graphs,
-      refresh,
-    });
-  }
-  if (hasKite ?? service.hasKiteMount()) {
-    registerKiteTools(server, {
-      service,
-      agentId,
-      ...(sessionId === undefined ? {} : { sessionId }),
-      prepare,
-    });
-  }
+  const caller = {
+    service,
+    agentId,
+    ...(sessionId === undefined ? {} : { sessionId }),
+  };
+  const setKar = optionalTools(() =>
+    registerKarTools(server, { ...caller, graphs, refresh })
+  );
+  const setKite = optionalTools(() =>
+    registerKiteTools(server, { ...caller, prepare })
+  );
+  const sync = (kite: boolean) => {
+    setKar(graphs.size > 0);
+    setKite(kite);
+  };
+  sync(hasKite ?? service.hasKiteMount());
+  return sync;
+}
+
+function optionalTools(register: () => RegisteredTool[]) {
+  let tools: RegisteredTool[] = [];
+  return (enabled: boolean) => {
+    if (enabled && !tools.length) tools = register();
+    if (!enabled && tools.length) {
+      for (const tool of tools) tool.remove();
+      tools = [];
+    }
+  };
 }
