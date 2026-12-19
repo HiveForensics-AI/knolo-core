@@ -3103,6 +3103,71 @@ test('icp clear shells out to clear_pack', { skip: dfxShimSkip }, () => {
   );
 });
 
+test('direct mode embeds the same agent registry across locales', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-agent-order-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ namespace: 'support', text: 'Support hours.' }])
+  );
+  mkdirSync(path.join(cwd, 'agents'));
+  // Czech sorts "ch" after "h". Windows Node can ignore LANG and LC_ALL,
+  // so also check punctuation order against the expected ASCII sequence.
+  const ids = ['a-b', 'a.b', 'a_b', 'ch', 'h'];
+  for (const [index, id] of [...ids].reverse().entries()) {
+    writeFileSync(
+      path.join(cwd, 'agents', `${index}.json`),
+      JSON.stringify({
+        version: 1,
+        id,
+        systemPrompt: ['Answer support questions.'],
+        retrievalDefaults: { namespace: ['support'] },
+      })
+    );
+  }
+  const build = (locale) => {
+    runCli(['docs.json', 'out.knolo', '--agents', 'agents'], cwd, {
+      LANG: locale,
+      LC_ALL: locale,
+    });
+    return Uint8Array.from(readFileSync(path.join(cwd, 'out.knolo')));
+  };
+  const english = build('en_US.UTF-8');
+  const czech = build('cs_CZ.UTF-8');
+  const readIds = async (src) =>
+    (await core.mountPack({ src })).meta.agents.agents.map((agent) => agent.id);
+  assert.deepEqual(await readIds(czech), await readIds(english));
+  assert.deepEqual(await readIds(english), ids);
+  assert.deepEqual(english, czech);
+});
+
+test('direct mode lists duplicate agent filenames in UTF-8 byte order', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-agent-duplicates-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ namespace: 'support', text: 'Support hours.' }])
+  );
+  mkdirSync(path.join(cwd, 'agents'));
+  const agent = JSON.stringify({
+    version: 1,
+    id: 'support',
+    systemPrompt: ['Answer support questions.'],
+    retrievalDefaults: { namespace: ['support'] },
+  });
+  // U+10000 sorts before U+E000 in UTF-16, but after it in UTF-8.
+  for (const name of ['\u{10000}.json', '\uE000.json']) {
+    writeFileSync(path.join(cwd, 'agents', name), agent);
+  }
+  assert.throws(
+    () => runCli(['docs.json', 'out.knolo', '--agents', 'agents'], cwd),
+    /Duplicate agent id "support" found in files: \uE000\.json, \u{10000}\.json/u
+  );
+});
+
 test('direct mode embeds a YAML agent that uses a block scalar prompt', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-yaml-'));
   writeFileSync(
