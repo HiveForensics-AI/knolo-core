@@ -1,5 +1,5 @@
 import { createPackFingerprint } from './semantic/sidecar.js';
-import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
+import { getTextEncoder } from './utils/utf8.js';
 import type { BuildInputDoc } from './builder.js';
 import type { Pack } from './pack.runtime.js';
 import { createLivePack, type LivePack } from './live.js';
@@ -67,9 +67,13 @@ export function serializePatchPack(pack: PatchPack): Uint8Array {
 }
 
 export function deserializePatchPack(data: Uint8Array): PatchPack {
+  if (!(data instanceof Uint8Array)) {
+    throw new Error('Invalid patch pack payload.');
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(getTextDecoder().decode(data));
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    parsed = JSON.parse(text);
   } catch {
     throw new Error('Invalid patch pack payload.');
   }
@@ -147,7 +151,17 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
 }
 
 function comparePatchOps(a: PatchOpV1, b: PatchOpV1): number {
-  return a.ts - b.ts || a.actor.localeCompare(b.actor) || a.id.localeCompare(b.id) || a.op.localeCompare(b.op) || stableOp(a).localeCompare(stableOp(b));
+  return (
+    a.ts - b.ts ||
+    compareText(a.actor, b.actor) ||
+    compareText(a.id, b.id) ||
+    compareText(a.op, b.op) ||
+    compareText(stableOp(a), stableOp(b))
+  );
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function stableOp(op: PatchOpV1): string {

@@ -51,3 +51,28 @@ test('LivePack exports its append-only mutations and rejects another base', asyn
   const other = await mountPack({ src: await buildPack([{ id: 'other', text: 'other' }]) });
   await assert.rejects(applyPatchPack(other, patch), /fingerprint mismatch/i);
 });
+
+test('deserializePatchPack rejects invalid UTF-8 bytes and comparePatchOps uses locale-independent code-unit order', async () => {
+  const { buildPack } = await import('../dist/index.js');
+  const base = await mountPack({ src: await buildPack([{ id: 'doc', text: 'seed' }]) });
+  const valid = createPatchPack(base, [
+    { op: 'remove', id: 'z', ts: 1, actor: 'a' },
+    { op: 'remove', id: 'z', ts: 1, actor: 'B' },
+  ]);
+
+  // Code-unit order places uppercase 'B' (0x42) before lowercase 'a' (0x61),
+  // unlike en-US localeCompare which places 'a' before 'B'.
+  assert.deepEqual(valid.ops.map((op) => op.actor), ['B', 'a']);
+
+  // Valid JSON bytes containing an invalid UTF-8 byte (0xff) inside a string must fail closed.
+  const encoded = serializePatchPack(valid);
+  const needle = Buffer.from('"B"');
+  const idx = Buffer.from(encoded).indexOf(needle);
+  assert.ok(idx >= 0);
+  const corrupt = encoded.slice();
+  corrupt[idx + 1] = 0xff;
+  assert.throws(() => deserializePatchPack(corrupt), /invalid patch pack payload/i);
+
+  // Non-Uint8Array input must also fail closed.
+  assert.throws(() => deserializePatchPack('{"version":1}'), /invalid patch pack payload/i);
+});
