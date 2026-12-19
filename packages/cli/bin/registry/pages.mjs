@@ -11,6 +11,7 @@ export const REGISTRY_LIST_MAX_PAGES = 100;
 
 const PARTIAL_REFUSAL = 'Refusing to return a partial list.';
 const INVALID_SEGMENT_CHARS = /[\\/?#\u0000-\u001f\u007f]/;
+const ENCODED_DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i;
 
 function ownProp(record, key) {
   return Object.prototype.hasOwnProperty.call(record, key)
@@ -18,12 +19,19 @@ function ownProp(record, key) {
     : undefined;
 }
 
+function isInvalidSegment(segment) {
+  return (
+    typeof segment !== 'string' ||
+    segment.trim().length === 0 ||
+    segment === '.' ||
+    segment === '..' ||
+    ENCODED_DOT_SEGMENT.test(segment) ||
+    INVALID_SEGMENT_CHARS.test(segment)
+  );
+}
+
 export function describeRegistryListPages(collection) {
-  if (
-    typeof collection !== 'string' ||
-    collection.trim().length === 0 ||
-    /[\r\n\0]/.test(collection)
-  ) {
+  if (isInvalidSegment(collection)) {
     throw new Error('Registry list collection must be a non-empty string.');
   }
   return [
@@ -60,33 +68,36 @@ export async function collectRegistryList(options) {
   if (!Array.isArray(rawSegments) || rawSegments.length === 0) {
     throw new Error('Registry list segments must be a non-empty array.');
   }
+  const segLen = rawSegments.length;
   const segments = [];
-  for (let i = 0; i < rawSegments.length; i += 1) {
+  for (let i = 0; i < segLen; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(rawSegments, i)) {
       throw new Error('Registry list segments must not be sparse.');
     }
     const seg = rawSegments[i];
-    if (
-      typeof seg !== 'string' ||
-      seg.trim().length === 0 ||
-      seg === '.' ||
-      seg === '..' ||
-      INVALID_SEGMENT_CHARS.test(seg)
-    ) {
+    if (isInvalidSegment(seg)) {
       throw new Error('Registry list path segment is invalid.');
     }
     segments.push(seg);
   }
+  if (rawSegments.length !== segLen) {
+    throw new Error(
+      'Registry list segments must not change length while iterating.'
+    );
+  }
   if (typeof itemKey !== 'string' || itemKey.trim().length === 0) {
     throw new Error('Registry list itemKey must be a non-empty string.');
   }
+  if (fetchImpl !== undefined && typeof fetchImpl !== 'function') {
+    throw new Error('Registry list fetchImpl must be a function.');
+  }
   if (
     invalidMessage !== undefined &&
-    (typeof invalidMessage !== 'string' || invalidMessage.length === 0)
+    (typeof invalidMessage !== 'string' || invalidMessage.trim().length === 0)
   ) {
     throw new Error('Registry list invalidMessage must be a non-empty string.');
   }
-  if (rawSearchParams !== undefined && !isRecord(rawSearchParams)) {
+  if (rawSearchParams !== undefined && !isPlainRecord(rawSearchParams)) {
     throw new Error('Registry list searchParams must be an object.');
   }
   const baseParams = {};
@@ -96,7 +107,12 @@ export async function collectRegistryList(options) {
     }
     for (const [key, value] of Object.entries(rawSearchParams)) {
       if (key === 'cursor' || key === 'limit') continue;
-      baseParams[key] = value;
+      Object.defineProperty(baseParams, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
   }
   if (
@@ -181,6 +197,12 @@ export async function collectRegistryList(options) {
 
 function isRecord(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isPlainRecord(value) {
+  if (!isRecord(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 function isInvalidCursor(error) {
