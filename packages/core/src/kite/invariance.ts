@@ -194,16 +194,9 @@ function assertDenseArray(
       path
     );
   }
+  budget.remaining -= length;
   const snapshot: unknown[] = [];
   for (let i = 0; i < length; i += 1) {
-    budget.remaining -= 1;
-    if (budget.remaining < 0) {
-      throw new KiteError(
-        'KITE_GRAPH_INVALID',
-        `${path} exceeds maximum allowed element count.`,
-        path
-      );
-    }
     const elemPath = `${path}.${i}`;
     if (!hasOwnSafe(arr, i, elemPath)) {
       throw new KiteError(
