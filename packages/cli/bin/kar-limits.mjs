@@ -17,7 +17,11 @@ export const KAR_CLI_MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const CHUNK_BYTES = 65536;
 
 export function resolveUserPath(file) {
-  if (typeof file !== 'string' || file.trim().length === 0 || file.includes('\0')) {
+  if (
+    typeof file !== 'string' ||
+    file.trim().length === 0 ||
+    file.includes('\0')
+  ) {
     throw new Error(
       'KAR_INPUT_PATH_INVALID: file path must be a non-empty string without NUL bytes.'
     );
@@ -48,7 +52,10 @@ export function readBounded(file, maxBytes) {
       `KAR_INPUT_TOO_LARGE: ${file} is ${preStat.size} bytes; limit is ${maxBytes}.`
     );
   }
-  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  const openFlags =
+    fsConstants.O_RDONLY |
+    (fsConstants.O_NONBLOCK ?? 0) |
+    (fsConstants.O_NOCTTY ?? 0);
   const fd = openSync(resolved, openFlags);
   try {
     const stat = fstatSync(fd);
@@ -96,6 +103,30 @@ export function readBoundedText(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
   }
 }
 
+function assertNoOwnProto(root, file) {
+  const stack = [root];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) continue;
+    if (Array.isArray(current)) {
+      for (let i = 0; i < current.length; i += 1) {
+        stack.push(current[i]);
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+      throw new Error(
+        `KAR_INPUT_JSON_INVALID: ${file} must not contain an own __proto__ property.`
+      );
+    }
+    for (const key of Object.keys(current)) {
+      stack.push(current[key]);
+    }
+  }
+}
+
 export function readBoundedJson(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
-  return JSON.parse(readBoundedText(file, maxBytes));
+  const parsed = JSON.parse(readBoundedText(file, maxBytes));
+  assertNoOwnProto(parsed, file);
+  return parsed;
 }

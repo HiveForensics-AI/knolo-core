@@ -138,3 +138,53 @@ test('knolo kar graph review refuses a CEG source with an invalid UTF-8 byte', (
     /KAR_INPUT_NOT_UTF8: knowledge\.ceg\.yaml is not valid UTF-8\./
   );
 });
+
+test('readBoundedJson rejects top-level, nested, and unicode-escaped own __proto__ keys iteratively', (t) => {
+  const dir = scratch(t);
+  const cases = [
+    ['top-level', '{"__proto__":{"polluted":true},"ok":1}'],
+    [
+      'unicode-escaped',
+      '{"\\u005f\\u005fproto\\u005f\\u005f":{"polluted":true}}',
+    ],
+    [
+      'nested-array-object',
+      '{"items":[{"meta":{"\\u005f\\u005fproto\\u005f\\u005f":null}}]}',
+    ],
+    ['bom-proto', '\ufeff{"nested":{"__proto__":{"x":1}}}'],
+  ];
+  for (const [name, content] of cases) {
+    const file = path.join(dir, `${name}.json`);
+    writeFileSync(file, content);
+    assert.throws(
+      () => readBoundedJson(file),
+      (error) =>
+        error.message ===
+        `KAR_INPUT_JSON_INVALID: ${file} must not contain an own __proto__ property.`,
+      name
+    );
+  }
+
+  // Deep nesting (1,500 levels) is walked iteratively without call-stack overflow.
+  const depth = 1500;
+  const deepBadFile = path.join(dir, 'deep-bad.json');
+  writeFileSync(
+    deepBadFile,
+    `${'['.repeat(depth)}{"__proto__":{}}${']'.repeat(depth)}`
+  );
+  assert.throws(
+    () => readBoundedJson(deepBadFile),
+    (error) =>
+      error.message ===
+      `KAR_INPUT_JSON_INVALID: ${deepBadFile} must not contain an own __proto__ property.`
+  );
+
+  const deepGoodFile = path.join(dir, 'deep-good.json');
+  writeFileSync(
+    deepGoodFile,
+    `${'['.repeat(depth)}{"value":"__proto__"}${']'.repeat(depth)}`
+  );
+  let cursor = readBoundedJson(deepGoodFile);
+  for (let i = 0; i < depth; i += 1) cursor = cursor[0];
+  assert.deepEqual(cursor, { value: '__proto__' });
+});
