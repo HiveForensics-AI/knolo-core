@@ -133,6 +133,57 @@ test('kar graph and package commands round-trip the manual example', () => {
   rmSync(path.join(manual, 'dist-bundle'), { recursive: true, force: true });
 });
 
+function inspectCoverage(...args) {
+  const result = run(['kar', 'graph', 'inspect', 'knowledge.kar.json', ...args], path.join(repo, 'examples/kar-coverage'));
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return result.stdout;
+}
+
+test('kar graph inspect --plan warns about missing-permit only for the gap plan', () => {
+  const met = inspectCoverage('--plan', 'met.json');
+  const gap = inspectCoverage('--plan', 'gap.json', '--image', 'knowledge.knolo');
+  assert.match(gap, /^image binding\s+bound$/m);
+  assert.doesNotMatch(met, /CEG_PLAN_REQUIREMENT_UNBOUND|missing-permit/);
+  assert.match(gap, /^warning\s+CEG_PLAN_REQUIREMENT_UNBOUND\s+plans\[0\]\.F_S\.missing-permit\s+Requirement "missing-permit" is never bound\.$/m);
+  for (const output of [met, gap]) {
+    assert.match(output, /^mapped relations\s+requires$/m);
+    assert.match(output, /^unmapped relations\s+\(none\)$/m);
+  }
+
+  const stale = run([
+    'kar', 'graph', 'inspect', 'knowledge.kar.json',
+    '--plan', 'gap.json', '--image', path.join(manual, 'knowledge.knolo'),
+  ], path.join(repo, 'examples/kar-coverage'));
+  assert.equal(stale.status, 1, stale.stderr || stale.stdout);
+  assert.match(stale.stdout, /^image binding\s+CEG_STALE_IMAGE$/m);
+  assert.match(stale.stdout, /CEG_PLAN_REQUIREMENT_UNBOUND.*missing-permit/);
+});
+
+test('kar graph inspect lists unmapped relations only when a plan is supplied', () => {
+  assert.doesNotMatch(inspectCoverage(), /mapped relations|CEG_PLAN_/);
+  const output = inspectCoverage('--plan', path.join(manual, 'plan.json'));
+  assert.match(output, /^mapped relations\s+\(none\)$/m);
+  assert.match(output, /^unmapped relations\s+requires$/m);
+  assert.match(output, /^warning\s+CEG_PLAN_EMPTY_FRONTIER\s+plans\[0\]\.F_S\s/m);
+  assert.match(output, /^warning\s+CEG_PLAN_UNMAPPED_RELATION\s+requires\s/m);
+});
+
+test('kar graph inspect --plan preserves the JSON readiness report', () => {
+  const base = JSON.parse(inspectCoverage('--json'));
+  assert.equal(base.readiness, null);
+  const readiness = { mappedRelations: ['requires'], unmappedRelations: [], diagnostics: [] };
+  assert.deepEqual(JSON.parse(inspectCoverage('--plan', 'met.json', '--json')), { ...base, readiness });
+  const diagnostics = [{
+    severity: 'warning',
+    code: 'CEG_PLAN_REQUIREMENT_UNBOUND',
+    path: 'plans[0].F_S.missing-permit',
+    message: 'Requirement "missing-permit" is never bound.',
+  }];
+  assert.deepEqual(JSON.parse(inspectCoverage('--plan', 'gap.json', '--json')), {
+    ...base, readiness: { ...readiness, diagnostics },
+  });
+});
+
 test('kar graph rejects a missing evidence reference at build time', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ceg-missing-'));
   const encoder = new TextEncoder();

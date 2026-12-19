@@ -249,9 +249,17 @@ async function inspectCommand(authoring, positionals, flags) {
     if (freshness) {
       lines.push(`image binding        ${freshness.ok ? 'bound' : freshness.diagnostics.map((item) => item.code).join(', ')}`);
     }
+    if (readiness?.ok) {
+      lines.push(`mapped relations     ${report.readiness.mappedRelations.join(', ') || '(none)'}`);
+      lines.push(`unmapped relations   ${report.readiness.unmappedRelations.join(', ') || '(none)'}`);
+    }
     console.log(lines.join('\n'));
+    if (report.readiness?.diagnostics.length > 0) {
+      console.log('');
+      printDiagnostics(report.readiness.diagnostics);
+    }
   }
-  if (freshness && !freshness.ok) process.exitCode = 1;
+  if (freshness?.ok === false || readiness?.ok === false) process.exitCode = 1;
 }
 
 function diffCommand(authoring, positionals, flags) {
