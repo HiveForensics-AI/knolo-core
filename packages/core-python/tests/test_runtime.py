@@ -4,6 +4,7 @@ import importlib.util
 import json
 import struct
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from knolo import (
     mount_pack_from_bytes,
     query,
 )
+from knolo.runtime import _scan_postings
 
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "simple.knolo"
@@ -79,6 +81,45 @@ def test_query_supports_namespace_and_source_filters(fixture_pack):
 
     source_hits = query(fixture_pack, "alpha", source="other.md", top_k=5)
     assert [hit.source for hit in source_hits] == ["other.md"]
+
+
+def test_filtered_scan_keeps_only_selected_blocks_but_counts_the_pack(fixture_pack):
+    alpha = fixture_pack.lexicon["alpha"]
+    beta = fixture_pack.lexicon["beta"]
+    candidates, dfs = _scan_postings(
+        fixture_pack,
+        {alpha, beta},
+        namespace=" Docs.Alpha ",
+        source=["RUNTIME.md", "other.md"],
+    )
+
+    # Namespace alone allows blocks 0 and 2, source alone allows 1 and 2.
+    assert candidates == {2: {alpha: 1, beta: 1}}
+    assert dfs == {alpha: 2, beta: 3}
+
+
+def test_filters_keep_scores_and_apply_before_top_k(fixture_pack):
+    unfiltered = query(fixture_pack, "alpha beta")
+    expected = next(hit for hit in unfiltered if hit.source == "other.md")
+    options = QueryOptions(namespace="docs.alpha", source="other.md", top_k=1)
+
+    assert query(fixture_pack, "alpha beta", options) == [expected]
+    assert query(fixture_pack, "alpha beta", options, min_score=expected.score + 1e-6) == []
+    assert query(fixture_pack, "alpha beta", options, source="runtime.md") == []
+
+
+def test_empty_postings_do_not_consume_filter_iterators(fixture_pack):
+    pack = replace(fixture_pack, postings=())
+    source = iter(["other.md"])
+    assert query(pack, "alpha", source=source) == []
+    assert list(source) == ["other.md"]
+
+
+def test_filtered_score_without_stored_average(fixture_pack):
+    expected = query(fixture_pack, "beta", source="runtime.md")
+    stats = replace(fixture_pack.meta.stats, avg_block_len=None)
+    pack = replace(fixture_pack, meta=replace(fixture_pack.meta, stats=stats))
+    assert query(pack, "beta", source="runtime.md") == expected
 
 
 def test_blank_query_returns_empty_list(fixture_pack):
