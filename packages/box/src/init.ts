@@ -7,7 +7,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
+import { boxConfigDefaults, expandPath, type BoxConfig } from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
 
@@ -78,7 +78,14 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
       `No config to merge at ${request.configPath}.`
     );
   }
-  const base = defaultBoxConfig(request.env ?? process.env, request.home);
+  const identityRecord = existing ? { ...existing } : {};
+  if (request.agentId !== undefined) identityRecord.agentId = request.agentId;
+  if (request.autoRebuild === true) identityRecord.autoRebuild = true;
+  const base = boxConfigDefaults(
+    request.env ?? process.env,
+    request.home,
+    identityRecord
+  );
   const scanRoots = [
     ...new Set([
       ...request.roots.map((root) => path.resolve(root)),

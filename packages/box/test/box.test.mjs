@@ -2036,6 +2036,123 @@ test('caller identity comes from the box config, then the environment', async ()
   }
 });
 
+test('explicit Box settings ignore invalid environment fallbacks per field', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, 'box.json');
+  const stored = { agentId: 'box', sessionId: 'tram', autoRebuild: false };
+  const env = {
+    KNOLO_BOX_AGENT_ID: 'bad id',
+    KNOLO_BOX_SESSION_ID: 'x'.repeat(257),
+    KNOLO_BOX_AUTO_REBUILD: 'off',
+  };
+  await writeFile(file, JSON.stringify(stored));
+  const config = await loadBoxConfig(file, env, home);
+  assert.equal(config.agentId, 'box');
+  assert.equal(config.sessionId, 'tram');
+  assert.equal(config.autoRebuild, false);
+  await writeFile(file, JSON.stringify({ autoRebuild: true }));
+  const partialConfig = await loadBoxConfig(
+    file,
+    {
+      KNOLO_BOX_AGENT_ID: 'reader',
+      KNOLO_BOX_SESSION_ID: 'bus',
+      get KNOLO_BOX_AUTO_REBUILD() {
+        assert.fail('the file already supplied autoRebuild');
+      },
+    },
+    home
+  );
+  assert.equal(partialConfig.autoRebuild, true);
+  assert.equal(partialConfig.agentId, 'reader');
+  assert.equal(partialConfig.sessionId, 'bus');
+
+  for (const [key, name] of [
+    ['agentId', 'KNOLO_BOX_AGENT_ID'],
+    ['sessionId', 'KNOLO_BOX_SESSION_ID'],
+    ['autoRebuild', 'KNOLO_BOX_AUTO_REBUILD'],
+  ]) {
+    const partial = { ...stored };
+    delete partial[key];
+    await writeFile(file, JSON.stringify(partial));
+    const invalid = (error) =>
+      error.code === 'BOX_CONFIG' && error.message.includes(name);
+    await assert.rejects(loadBoxConfig(file, env, home), invalid);
+    await assert.rejects(
+      loadBoxConfig(undefined, { [name]: env[name] }, home),
+      invalid
+    );
+  }
+});
+
+test('init merge honors stored Box settings without reading shadowed fallbacks', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const configPath = path.join(home, 'box.json');
+  const stored = { agentId: 'box', sessionId: 'tram', autoRebuild: false };
+  const env = {
+    GROK_HOME: path.join(home, 'public'),
+    KNOLO_BOX_AGENT_ID: 'bad id',
+    KNOLO_BOX_SESSION_ID: 'x'.repeat(257),
+    KNOLO_BOX_AUTO_REBUILD: 'off',
+  };
+  const request = {
+    home,
+    configPath,
+    env,
+    roots: [],
+    tolerant: true,
+    merge: true,
+  };
+  await writeFile(configPath, JSON.stringify(stored));
+  await initBox(request);
+  const merged = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.equal(merged.grokHome, env.GROK_HOME);
+  for (const [key, value] of Object.entries(stored)) {
+    assert.equal(merged[key], value);
+  }
+
+  delete merged.autoRebuild;
+  const before = JSON.stringify(merged);
+  await writeFile(configPath, before);
+  await assert.rejects(initBox(request), /KNOLO_BOX_AUTO_REBUILD/);
+  assert.equal(await readFile(configPath, 'utf8'), before);
+});
+
+test('explicit autoRebuild false lets status run with an invalid environment fallback', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, 'box.json');
+  await writeFile(
+    file,
+    JSON.stringify({
+      grokHome: './public',
+      output: './out',
+      autoRebuild: false,
+    })
+  );
+  const status = spawnSync(
+    process.execPath,
+    [binPath, 'status', '--config', file],
+    {
+      env: {
+        ...process.env,
+        KNOLO_BOX_AGENT_ID: 'box',
+        KNOLO_BOX_SESSION_ID: 'tram',
+        KNOLO_BOX_AUTO_REBUILD: 'off',
+      },
+      encoding: 'utf8',
+    }
+  );
+  assert.equal(status.status, 0, status.stderr);
+  assert.deepEqual(JSON.parse(status.stdout), []);
+  await writeFile(file, JSON.stringify({ autoRebuild: 'false' }));
+  await assert.rejects(
+    loadBoxConfig(file, { KNOLO_BOX_AUTO_REBUILD: '1' }, home),
+    /autoRebuild must be true or false/
+  );
+});
+
 test('autoRebuild is off unless the config asks, and then status rebuilds once', async () => {
   const home = await tempHome();
   try {
