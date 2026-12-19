@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
+import { types } from 'node:util';
 
 const MAX_CANONICAL_DEPTH = 128;
 const MAX_CANONICAL_NODES = 100_000;
+
+const TYPED_ARRAY_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'length'
+)?.get;
 
 interface CanonicalizeBudget {
   remaining: number;
@@ -89,20 +95,37 @@ function canonicalizeInner(
       return `[${parts.join(',')}]`;
     }
 
+    if (types.isProxy(obj)) {
+      throw new TypeError('Cannot canonicalize non-array Proxy object');
+    }
+
+    if (types.isStringObject(obj)) {
+      let strLen: number;
+      try {
+        strLen = String.prototype.valueOf.call(obj).length;
+      } catch {
+        throw new TypeError('Cannot canonicalize inaccessible String object');
+      }
+      if (strLen > state.remaining) {
+        throw new TypeError(
+          `Cannot canonicalize value exceeding max node budget of ${MAX_CANONICAL_NODES}`
+        );
+      }
+    }
+
     let isView = false;
     try {
       isView = ArrayBuffer.isView(obj);
     } catch {
       throw new TypeError('Cannot canonicalize revoked or inaccessible object');
     }
-    if (isView) {
+    if (isView && !types.isDataView(obj)) {
       let viewLen: number;
       try {
-        const maybeLen = (obj as { length?: unknown }).length;
-        viewLen =
-          typeof maybeLen === 'number'
-            ? maybeLen
-            : (obj as ArrayBufferView).byteLength;
+        if (typeof TYPED_ARRAY_LENGTH_GETTER !== 'function') {
+          throw new TypeError('TypedArray length getter unavailable');
+        }
+        viewLen = TYPED_ARRAY_LENGTH_GETTER.call(obj) as number;
       } catch {
         throw new TypeError(
           'Cannot canonicalize inaccessible ArrayBuffer view'

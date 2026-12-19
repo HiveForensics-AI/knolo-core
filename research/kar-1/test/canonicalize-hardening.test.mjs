@@ -35,11 +35,16 @@ test('canonicalize emits valid JSON for sparse arrays, non-finite numbers, -0, a
   assert.deepEqual(JSON.parse(objJson), { a: null, b: null, c: null, d: 1 });
 });
 
-test('canonicalize rejects circular references, exact depth boundary (>128), and node-budget DoS vectors (sparse, Proxy, DAG, SharedArrayBuffer)', () => {
+test('canonicalize rejects circular references, exact depth boundary (>128), and node-budget DoS vectors (sparse, Proxy, DAG, SharedArrayBuffer, String, DataView)', () => {
   // Small shared non-circular DAG reference remains valid and deterministic
   const shared = { k: 'v' };
   const smallDag = { left: shared, right: shared };
   assert.equal(canonicalize(smallDag), '{"left":{"k":"v"},"right":{"k":"v"}}');
+
+  // Small valid TypedArray, small boxed String, and large DataView preserve origin/main behavior
+  assert.equal(canonicalize(new Uint8Array([1, 2, 3])), '{"0":1,"1":2,"2":3}');
+  assert.equal(canonicalize(new String('ab')), '{"0":"a","1":"b"}');
+  assert.equal(canonicalize(new DataView(new ArrayBuffer(200_000))), '{}');
 
   // Exact depth boundary: 128 nested objects allowed, 129 rejected
   let depth128 = {};
@@ -87,10 +92,30 @@ test('canonicalize rejects circular references, exact depth boundary (>128), and
     (err) => err instanceof TypeError && /budget/i.test(err.message)
   );
 
-  // Large SharedArrayBuffer-backed TypedArray must fail in O(1) before Object.keys
+  // Large SharedArrayBuffer-backed TypedArray (plain, shadowed length: 0, and Proxy-wrapped) must fail in O(1)
   const bigSabView = new Uint8Array(new SharedArrayBuffer(50_000_000));
   assert.throws(
     () => canonicalize(bigSabView),
+    (err) => err instanceof TypeError && /budget/i.test(err.message)
+  );
+
+  const shadowedSabView = new Uint8Array(new SharedArrayBuffer(50_000_000));
+  Object.defineProperty(shadowedSabView, 'length', { value: 0 });
+  assert.throws(
+    () => canonicalize(shadowedSabView),
+    (err) => err instanceof TypeError && /budget/i.test(err.message)
+  );
+
+  const proxiedSabView = new Proxy(
+    new Uint8Array(new SharedArrayBuffer(50_000_000)),
+    {}
+  );
+  assert.throws(() => canonicalize(proxiedSabView), TypeError);
+
+  // Giant boxed String object must fail in O(1) before Object.keys
+  const bigBoxedString = new String('a'.repeat(50_000_000));
+  assert.throws(
+    () => canonicalize(bigBoxedString),
     (err) => err instanceof TypeError && /budget/i.test(err.message)
   );
 });
