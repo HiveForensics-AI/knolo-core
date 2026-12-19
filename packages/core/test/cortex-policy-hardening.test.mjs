@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import v8 from 'node:v8';
 import vm from 'node:vm';
 import { CortexError } from '../dist/cortex/errors.js';
 import {
@@ -339,17 +340,51 @@ test('resolveCortexPolicy and validateCortexPolicy reject non-enumerable allowed
     delete Object.prototype.enumerable;
   }
 
-  // Proxy whose ownKeys returns [] cannot hide an allowed key and fall back to defaults
-  const hidingProxy = new Proxy(
-    { maxRounds: 999 },
+  // Proxy whose ownKeys omits an allowed key: use otherwise-valid fixtures so
+  // the error unambiguously proves ownKeys/descriptor discrepancy detection.
+  let partialDescReads = 0;
+  const hidingPartialProxy = new Proxy(
+    { maxRounds: 3 },
     {
       ownKeys() {
         return [];
       },
+      getOwnPropertyDescriptor(target, prop) {
+        partialDescReads += 1;
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
     }
   );
-  assert.throws(() => resolveCortexPolicy(hidingProxy), isPolicyInvalid);
-  assert.throws(() => validateCortexPolicy(hidingProxy), isPolicyInvalid);
+  assert.throws(
+    () => resolveCortexPolicy(hidingPartialProxy),
+    (err) =>
+      isPolicyInvalid(err) &&
+      err.path === 'maxRounds' &&
+      err.message === 'Hidden policy field: maxRounds.'
+  );
+  assert.ok(partialDescReads >= 1);
+
+  let fullDescReads = 0;
+  const hidingFullProxy = new Proxy(
+    { ...CORTEX_DEFAULT_POLICY, maxRounds: 3 },
+    {
+      ownKeys(target) {
+        return Reflect.ownKeys(target).filter((k) => k !== 'maxRounds');
+      },
+      getOwnPropertyDescriptor(target, prop) {
+        fullDescReads += 1;
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
+    }
+  );
+  assert.throws(
+    () => validateCortexPolicy(hidingFullProxy),
+    (err) =>
+      isPolicyInvalid(err) &&
+      err.path === 'maxRounds' &&
+      err.message === 'Hidden policy field: maxRounds.'
+  );
+  assert.ok(fullDescReads >= 1);
 
   // Proxy whose getOwnPropertyDescriptor throws on an allowed key hidden from ownKeys
   const throwingProxy = new Proxy(
@@ -449,12 +484,20 @@ test('resolveCortexPolicy and validateCortexPolicy never invoke Symbol.toStringT
 });
 
 test('normalizeCortexQuestion resists RegExp.prototype[Symbol.replace] pollution and reports raw char limit on overflow', () => {
+  // Exact raw boundary pair: 65,536 accepted vs 65,537 rejected
+  assert.equal(normalizeCortexQuestion(' '.repeat(65_535) + 'a'), 'a');
   assert.throws(
-    () => normalizeCortexQuestion(' '.repeat(70_000) + 'a'),
+    () => normalizeCortexQuestion(' '.repeat(65_536) + 'a'),
     (err) =>
       isPolicyInvalid(err) &&
       err.path === 'question' &&
       /65536/.test(err.message)
+  );
+  // Exact normalized boundary pair: 4,000 accepted vs 4,001 rejected
+  assert.equal(normalizeCortexQuestion('a'.repeat(4000)), 'a'.repeat(4000));
+  assert.throws(
+    () => normalizeCortexQuestion('a'.repeat(4001)),
+    (err) => isPolicyInvalid(err) && err.path === 'question'
   );
 
   const origSymReplace = RegExp.prototype[Symbol.replace];
@@ -472,55 +515,41 @@ test('normalizeCortexQuestion resists RegExp.prototype[Symbol.replace] pollution
   }
 });
 
-test('Promise re-prototyped with { constructor: 123 } is rejected', () => {
-  const p = Promise.resolve(1);
-  Object.setPrototypeOf(p, { constructor: 123 });
-  assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
-  assert.throws(() => validateCortexPolicy(p), isPolicyInvalid);
-});
+test('Promises (same-realm, rejected, subclass, cross-realm) are rejected without creating derived promises or invoking Symbol.species', () => {
+  const sameRealm = Promise.resolve(1);
+  const rejected = Promise.reject(new Error('boom'));
+  rejected.catch(() => {});
 
-test('Promise with hostile constructor getter is rejected without running the getter', () => {
-  let calls = 0;
-  const p = Promise.resolve(1);
-  Object.setPrototypeOf(p, {
-    get constructor() {
-      calls += 1;
-      return Promise;
-    },
-  });
-  assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
-  assert.equal(calls, 0);
-});
-
-test('Promise with hostile Symbol.species constructor never runs user code', () => {
-  let calls = 0;
-  class Evil {
-    constructor() {
-      calls += 1;
+  let speciesCalls = 0;
+  class SubPromise extends Promise {
+    static get [Symbol.species]() {
+      speciesCalls += 1;
+      return SubPromise;
     }
   }
-  Object.defineProperty(Evil, Symbol.species, {
-    get() {
-      calls += 1;
-      return Evil;
-    },
+  const subPromise = SubPromise.resolve(1);
+  const crossRealm = vm.runInNewContext('Promise.resolve(1)');
+
+  let derivedPromises = 0;
+  const stopHook = v8.promiseHooks.onInit(() => {
+    derivedPromises += 1;
   });
-  const p = Promise.resolve(1);
-  Object.setPrototypeOf(p, { constructor: Evil });
-  assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
-  assert.equal(calls, 0);
-});
-
-test('Promise with null prototype is rejected', () => {
-  const p = Promise.resolve(1);
-  Object.setPrototypeOf(p, null);
-  assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
-});
-
-test('same-realm Promise.reject is rejected by prototype identity', () => {
-  const p = Promise.reject(new Error('boom'));
-  p.catch(() => {});
-  assert.throws(() => resolveCortexPolicy(p), isPolicyInvalid);
+  try {
+    for (const p of [sameRealm, rejected, subPromise, crossRealm]) {
+      assert.throws(
+        () => resolveCortexPolicy(p),
+        (err) => isPolicyInvalid(err) && err.path === 'policy'
+      );
+      assert.throws(
+        () => validateCortexPolicy(p),
+        (err) => isPolicyInvalid(err) && err.path === 'policy'
+      );
+    }
+  } finally {
+    stopHook();
+  }
+  assert.equal(derivedPromises, 0);
+  assert.equal(speciesCalls, 0);
 });
 
 test('polluted Symbol.hasInstance on Error and CortexError does not break fail-closed', () => {
@@ -582,15 +611,44 @@ test('built-ins with own keys report path policy', () => {
   }
 });
 
-test('plain, null-prototype and class-instance policies still accepted', () => {
+test('plain, null-prototype, and class-instance policies (with or without static Symbol.species) are accepted without running static getters', () => {
   const nullProto = Object.assign(Object.create(null), { maxRounds: 3 });
   assert.equal(resolveCortexPolicy(nullProto).maxRounds, 3);
-  class P {
+
+  class PlainClass {
     constructor() {
-      this.maxRounds = 5;
+      this.maxRounds = 2;
     }
   }
-  assert.equal(resolveCortexPolicy(new P()).maxRounds, 5);
+  let speciesGetterCalls = 0;
+  class ClassWithSpecies {
+    constructor() {
+      this.maxRounds = 2;
+    }
+    static get [Symbol.species]() {
+      speciesGetterCalls += 1;
+      return ClassWithSpecies;
+    }
+  }
+
+  const fromPlain = resolveCortexPolicy(new PlainClass());
+  const fromSpecies = resolveCortexPolicy(new ClassWithSpecies());
+  assert.deepEqual(fromSpecies, fromPlain);
+  assert.equal(fromSpecies.maxRounds, 2);
+  assert.equal(speciesGetterCalls, 0);
+
+  class FullClassWithSpecies {
+    constructor() {
+      Object.assign(this, CORTEX_DEFAULT_POLICY, { maxRounds: 5 });
+    }
+    static get [Symbol.species]() {
+      speciesGetterCalls += 1;
+      return FullClassWithSpecies;
+    }
+  }
+  assert.equal(validateCortexPolicy(new FullClassWithSpecies()).maxRounds, 5);
+  assert.equal(speciesGetterCalls, 0);
+
   assert.equal(
     resolveCortexPolicy({}).maxRounds,
     CORTEX_DEFAULT_POLICY.maxRounds
@@ -642,47 +700,6 @@ test('Proxy with non-deterministic getPrototypeOf terminates without infinite lo
     CORTEX_DEFAULT_POLICY
   );
   assert.equal(validateCallsNoCtor, 1);
-});
-
-test('Promise with inconsistent Proxy constructor throwing custom error fails closed', () => {
-  const p = Promise.resolve(1);
-  const proxyCtor = new Proxy(function FakeCtor() {}, {
-    getOwnPropertyDescriptor(target, prop) {
-      if (prop === Symbol.species) {
-        return undefined;
-      }
-      return Reflect.getOwnPropertyDescriptor(target, prop);
-    },
-    get(target, prop, receiver) {
-      if (prop === Symbol.species) {
-        throw new Error('custom proxy species error');
-      }
-      return Reflect.get(target, prop, receiver);
-    },
-  });
-  Object.setPrototypeOf(p, { constructor: proxyCtor });
-  assert.throws(
-    () => resolveCortexPolicy(p),
-    (err) => isPolicyInvalid(err) && err.path === 'policy'
-  );
-  assert.throws(
-    () => validateCortexPolicy(p),
-    (err) => isPolicyInvalid(err) && err.path === 'policy'
-  );
-});
-
-test('cross-realm Promise re-prototyped with { constructor: 123 } is rejected with path policy', () => {
-  const p = vm.runInNewContext(
-    '(() => { const pr = Promise.resolve(1); Object.setPrototypeOf(pr, { constructor: 123 }); return pr; })()'
-  );
-  assert.throws(
-    () => resolveCortexPolicy(p),
-    (err) => isPolicyInvalid(err) && err.path === 'policy'
-  );
-  assert.throws(
-    () => validateCortexPolicy(p),
-    (err) => isPolicyInvalid(err) && err.path === 'policy'
-  );
 });
 
 test('Error fallback rejects cross-realm and null-prototype Errors when Error.isError is absent', async () => {
@@ -770,30 +787,28 @@ test('Error fallback rejects cross-realm and null-prototype Errors when Error.is
   assert.equal(fallbackPolicy.resolveCortexPolicy(fbEvilNoCtor).maxRounds, 2);
   assert.equal(fbCallsNoCtor, 1);
 
-  // Inconsistent Proxy constructor throwing fake Object.create(TypeError.prototype)
-  // fails closed even when Error.isError is absent
-  const fakeTypeErrorPromise = Promise.resolve(1);
-  const fakeTypeErrorCtor = new Proxy(function FakeCtor() {}, {
-    getOwnPropertyDescriptor(target, prop) {
-      if (prop === Symbol.species) {
-        return undefined;
-      }
-      return Reflect.getOwnPropertyDescriptor(target, prop);
-    },
-    get(target, prop, receiver) {
-      if (prop === Symbol.species) {
-        throw Object.create(TypeError.prototype);
-      }
-      return Reflect.get(target, prop, receiver);
-    },
-  });
-  Object.setPrototypeOf(fakeTypeErrorPromise, {
-    constructor: fakeTypeErrorCtor,
-  });
-  assert.throws(
-    () => fallbackPolicy.resolveCortexPolicy(fakeTypeErrorPromise),
-    (err) => isPolicyInvalid(err) && err.path === 'policy'
-  );
+  // Verify equal error code and path between native and fallback runtimes for documented Error cases
+  for (const errInput of [
+    new Error('same-realm'),
+    vm.runInNewContext('new Error("cross-realm-parity")'),
+  ]) {
+    let nativeErr;
+    let fallbackErr;
+    try {
+      resolveCortexPolicy(errInput);
+    } catch (e) {
+      nativeErr = e;
+    }
+    try {
+      fallbackPolicy.resolveCortexPolicy(errInput);
+    } catch (e) {
+      fallbackErr = e;
+    }
+    assert.equal(nativeErr?.code, 'CORTEX_POLICY_INVALID');
+    assert.equal(fallbackErr?.code, 'CORTEX_POLICY_INVALID');
+    assert.equal(nativeErr?.path, 'policy');
+    assert.equal(fallbackErr?.path, 'policy');
+  }
 
   // Polluting Object.prototype[Symbol.toStringTag] does not DoS valid policies
   // even when Error.isError is absent

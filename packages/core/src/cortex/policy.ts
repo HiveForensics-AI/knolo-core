@@ -15,6 +15,7 @@ const reflectOwnKeys = Reflect.ownKeys;
 const getOwnPropertyDescriptor = Reflect.getOwnPropertyDescriptor;
 const isSafeInteger = Number.isSafeInteger;
 const objectIs = Object.is;
+const symbolToStringTag = Symbol.toStringTag;
 
 const dateGetTime = Date.prototype.getTime;
 const regExpDotAllGet = getOwnPropertyDescriptor(
@@ -25,15 +26,6 @@ const mapSizeGet = getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const setSizeGet = getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakSetHas = WeakSet.prototype.has;
-const promiseThen = Promise.prototype.then;
-const promiseCtor = Promise;
-const promiseSpeciesGet = getOwnPropertyDescriptor(
-  Promise,
-  Symbol.species
-)?.get;
-const symbolSpecies = Symbol.species;
-const symbolToStringTag = Symbol.toStringTag;
-const typeErrorPrototype = TypeError.prototype;
 const arrayBufferByteLengthGet = getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
@@ -63,7 +55,6 @@ const errorIsError: ((value: unknown) => boolean) | undefined =
     : undefined;
 
 const BRAND_PROBE = Object.freeze({});
-const NOOP = (): void => {};
 
 const BUILTIN_PROTOTYPES: readonly object[] = Object.freeze(
   [
@@ -94,6 +85,33 @@ const BUILTIN_PROTOTYPES: readonly object[] = Object.freeze(
     (proto): proto is object => proto !== null && typeof proto === 'object'
   )
 );
+
+const BUILTIN_PROTO_TAGS: Record<string, true> = objectCreate(null);
+for (const tag of [
+  'Promise',
+  'Map',
+  'Set',
+  'WeakMap',
+  'WeakSet',
+  'ArrayBuffer',
+  'SharedArrayBuffer',
+  'DataView',
+  'BigInt',
+  'Symbol',
+  'WeakRef',
+  'URL',
+  'URLSearchParams',
+  'Module',
+  'Generator',
+  'AsyncGenerator',
+  'Map Iterator',
+  'Set Iterator',
+  'Array Iterator',
+  'String Iterator',
+  'RegExp String Iterator',
+]) {
+  BUILTIN_PROTO_TAGS[tag] = true;
+}
 
 const MAX_PROTO_CHAIN_DEPTH = 32;
 const MAX_RAW_QUESTION_CHARS = 65_536;
@@ -143,169 +161,7 @@ function probeBrand(fn: (() => unknown) | undefined, value: object): boolean {
   }
 }
 
-function findOwnDescriptor(
-  start: object,
-  key: string | symbol
-): {
-  found: boolean;
-  desc: PropertyDescriptor | undefined;
-  owner: object | null;
-} {
-  let current: object | null = start;
-  let depth = 0;
-  while (current !== null) {
-    if (depth > MAX_PROTO_CHAIN_DEPTH) {
-      throw new TypeError('prototype chain too deep');
-    }
-    const desc = getOwnPropertyDescriptor(current, key);
-    if (desc !== undefined) {
-      return { found: true, desc, owner: current };
-    }
-    current = getPrototypeOf(current) as object | null;
-    depth += 1;
-  }
-  return { found: false, desc: undefined, owner: null };
-}
-
-function findOwnDescriptorInChain(
-  lookupChain: readonly object[],
-  startIndex: number,
-  key: string | symbol
-): {
-  found: boolean;
-  desc: PropertyDescriptor | undefined;
-  owner: object | null;
-} {
-  for (let i = startIndex; i < lookupChain.length; i += 1) {
-    const current = lookupChain[i];
-    const desc = getOwnPropertyDescriptor(current, key);
-    if (desc !== undefined) {
-      return { found: true, desc, owner: current };
-    }
-  }
-  return { found: false, desc: undefined, owner: null };
-}
-
-function isErrorBrand(
-  value: object,
-  lookupChain?: readonly object[],
-  startIndex = 0
-): boolean {
-  if (errorIsError) {
-    return errorIsError(value);
-  }
-  const tagLookup = lookupChain
-    ? findOwnDescriptorInChain(lookupChain, startIndex, symbolToStringTag)
-    : findOwnDescriptor(value, symbolToStringTag);
-  const safeToCallToString =
-    !tagLookup.found ||
-    (tagLookup.desc !== undefined &&
-      reflectApply(hasOwn, tagLookup.desc, ['value']) &&
-      typeof tagLookup.desc.value !== 'string');
-  return (
-    safeToCallToString &&
-    reflectApply(objectToString, value, []) === '[object Error]'
-  );
-}
-
-function isGenuineRealmTypeError(err: unknown): boolean {
-  if (err === null || typeof err !== 'object') {
-    return false;
-  }
-  if (getPrototypeOf(err) !== typeErrorPrototype) {
-    return false;
-  }
-  if (isErrorBrand(err)) {
-    return true;
-  }
-  // When Error.isError is absent and Object.prototype[Symbol.toStringTag] is
-  // polluted with a string, Object.prototype.toString returns '[object <tag>]'
-  // even for a genuine TypeError. Avoid DoS on valid policies while still
-  // rejecting bare Object.create(TypeError.prototype) objects.
-  if (errorIsError === undefined) {
-    const tagLookup = findOwnDescriptor(err, symbolToStringTag);
-    if (
-      tagLookup.found &&
-      tagLookup.owner === objectPrototype &&
-      tagLookup.desc !== undefined &&
-      reflectApply(hasOwn, tagLookup.desc, ['value']) &&
-      typeof tagLookup.desc.value === 'string'
-    ) {
-      const msgDesc = getOwnPropertyDescriptor(err, 'message');
-      return (
-        msgDesc !== undefined &&
-        reflectApply(hasOwn, msgDesc, ['value']) &&
-        typeof msgDesc.value === 'string'
-      );
-    }
-  }
-  return false;
-}
-
-/**
- * Returns true only when SpeciesConstructor(value, %Promise%) is guaranteed to
- * resolve to %Promise% without running user code, by inspecting descriptors
- * (never invoking a getter) along the already-captured prototype chain of value
- * and along the prototype chain of its resolved constructor.
- */
-function isPromiseThenSpeciesSafe(
-  lookupChain: readonly object[],
-  startIndex: number
-): boolean {
-  try {
-    const ctorLookup = findOwnDescriptorInChain(
-      lookupChain,
-      startIndex,
-      'constructor'
-    );
-    if (!ctorLookup.found) {
-      return true;
-    }
-    const ctorDesc = ctorLookup.desc as PropertyDescriptor;
-    if (!reflectApply(hasOwn, ctorDesc, ['value'])) {
-      return false;
-    }
-    const ctor: unknown = ctorDesc.value;
-    if (ctor === undefined) {
-      return true;
-    }
-    if (typeof ctor !== 'function') {
-      return false;
-    }
-    const speciesLookup = findOwnDescriptor(ctor, symbolSpecies);
-    if (!speciesLookup.found) {
-      return true;
-    }
-    const speciesDesc = speciesLookup.desc as PropertyDescriptor;
-    if (reflectApply(hasOwn, speciesDesc, ['value'])) {
-      return speciesDesc.value === undefined || speciesDesc.value === null;
-    }
-    return (
-      ctor === promiseCtor &&
-      speciesLookup.owner === promiseCtor &&
-      promiseSpeciesGet !== undefined &&
-      speciesDesc.get === promiseSpeciesGet
-    );
-  } catch {
-    return false;
-  }
-}
-
-function hasBuiltInBrand(
-  lookupChain: readonly object[],
-  index: number
-): boolean {
-  const value = lookupChain[index];
-  if (arrayIsArray(value) || arrayBufferIsView(value)) {
-    return true;
-  }
-  try {
-    if (isErrorBrand(value, lookupChain, index)) {
-      return true;
-    }
-  } catch {
-    return true;
-  }
+function hasReadOnlySlotBrand(value: object): boolean {
   if (
     probeBrand(dateGetTime, value) ||
     probeBrand(mapSizeGet, value) ||
@@ -343,24 +199,6 @@ function hasBuiltInBrand(
   } catch {
     // Not a WeakSet
   }
-  if (!isPromiseThenSpeciesSafe(lookupChain, index)) {
-    // A user-controlled constructor/species could run during
-    // Promise.prototype.then; fail closed without invoking any getter.
-    return true;
-  }
-  try {
-    reflectApply(promiseThen, value, [NOOP, NOOP]);
-    return true;
-  } catch (err) {
-    try {
-      if (!isGenuineRealmTypeError(err)) {
-        return true;
-      }
-    } catch {
-      return true;
-    }
-    // Not a Promise
-  }
   if (urlSearchParamsHas) {
     try {
       reflectApply(urlSearchParamsHas, value, ['']);
@@ -370,6 +208,96 @@ function hasBuiltInBrand(
     }
   }
   return false;
+}
+
+function findOwnDescriptorInChain(
+  lookupChain: readonly object[],
+  startIndex: number,
+  key: string | symbol
+): {
+  found: boolean;
+  desc: PropertyDescriptor | undefined;
+  owner: object | null;
+} {
+  for (let i = startIndex; i < lookupChain.length; i += 1) {
+    const current = lookupChain[i];
+    const desc = getOwnPropertyDescriptor(current, key);
+    if (desc !== undefined) {
+      return { found: true, desc, owner: current };
+    }
+  }
+  return { found: false, desc: undefined, owner: null };
+}
+
+/**
+ * Side-effect-free built-in brand check using only the already-captured
+ * prototype chain (never invokes Symbol.toStringTag getters, never invokes
+ * Promise.prototype.then or Symbol.species, and avoids exception-driven probes
+ * on ordinary same-realm plain objects).
+ *
+ * Fast path (ordinary plain object with Object.prototype and no
+ * Symbol.toStringTag): zero exceptions thrown.
+ * Slow path (non-Object.prototype objects such as cross-realm built-ins or
+ * forged-tag prototypes): read-only internal-slot checks for non-Promise
+ * built-ins.
+ *
+ * Note: Core is runtime-agnostic (no node:* imports). Prototype-stripped
+ * Promises have no side-effect-free pure-JS brand predicate and require a
+ * host-side predicate where exact identification is needed. When Error.isError
+ * is absent and Object.prototype[Symbol.toStringTag] is polluted with a string,
+ * Object.prototype.toString is inconclusive and skipped to avoid DoS on valid
+ * policies.
+ */
+function hasPassiveBuiltInBrand(
+  lookupChain: readonly object[],
+  index: number,
+  isPlainObjectProto: boolean
+): boolean {
+  const value = lookupChain[index];
+  if (arrayIsArray(value) || arrayBufferIsView(value)) {
+    return true;
+  }
+  if (errorIsError && errorIsError(value)) {
+    return true;
+  }
+  const tagLookup = findOwnDescriptorInChain(
+    lookupChain,
+    index,
+    symbolToStringTag
+  );
+  if (!tagLookup.found) {
+    if (reflectApply(objectToString, value, []) !== '[object Object]') {
+      return true;
+    }
+    // Ordinary same-realm plain object ({ ... }) with no Symbol.toStringTag:
+    // skip exception-driven slow-path slot probes for fast common-case resolution.
+    if (isPlainObjectProto) {
+      return false;
+    }
+    return hasReadOnlySlotBrand(value);
+  }
+  const desc = tagLookup.desc;
+  if (desc === undefined || !reflectApply(hasOwn, desc, ['value'])) {
+    // Accessor Symbol.toStringTag: never invoke it.
+    return isPlainObjectProto ? false : hasReadOnlySlotBrand(value);
+  }
+  if (typeof desc.value !== 'string') {
+    if (reflectApply(objectToString, value, []) !== '[object Object]') {
+      return true;
+    }
+    return isPlainObjectProto ? false : hasReadOnlySlotBrand(value);
+  }
+  if (
+    tagLookup.owner !== value &&
+    tagLookup.owner !== objectPrototype &&
+    BUILTIN_PROTO_TAGS[desc.value] === true
+  ) {
+    return true;
+  }
+  if (isPlainObjectProto) {
+    return false;
+  }
+  return hasReadOnlySlotBrand(value);
 }
 
 function isKnownBuiltInPrototype(proto: object): boolean {
@@ -389,6 +317,7 @@ function isBuiltInNonRecord(value: object): boolean {
   }
   const lookupChain: object[] = [value];
   let proto = getPrototypeOf(value) as object | null;
+  const isPlainObjectProto = proto === objectPrototype;
   while (proto !== null && proto !== objectPrototype) {
     if (
       lookupChain.length > MAX_PROTO_CHAIN_DEPTH ||
@@ -403,10 +332,9 @@ function isBuiltInNonRecord(value: object): boolean {
   if (proto === objectPrototype) {
     lookupChain[lookupChain.length] = objectPrototype;
   }
-  // Pass 2: internal-slot brand checks (covers cross-realm built-ins) using
-  // only the already-captured prototype chain.
+  // Pass 2: passive brand checks using only the already-captured prototype chain.
   for (let i = 0; i < brandCheckCount; i += 1) {
-    if (hasBuiltInBrand(lookupChain, i)) {
+    if (hasPassiveBuiltInBrand(lookupChain, i, isPlainObjectProto && i === 0)) {
       return true;
     }
   }
