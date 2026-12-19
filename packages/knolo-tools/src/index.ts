@@ -9,6 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import * as path from 'node:path';
+import { AuditLockTimeoutError, withAuditDirectoryLock } from './audit-lock.js';
 import {
   canonicalCbor,
   digestDomain,
@@ -326,6 +327,7 @@ export class KnoloPluginError extends Error {
     readonly code:
       | 'ACCESS_DENIED'
       | 'AUDIT_UNAVAILABLE'
+      | 'AUDIT_LOCK_TIMEOUT'
       | 'IMAGE_INVALID'
       | 'IMAGE_UNAVAILABLE'
       | 'NOT_FOUND'
@@ -386,7 +388,6 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 export class KnoloOpenClawService {
   #config: NormalizedConfig;
   #mounts = new Map<string, MountSnapshot>();
-  #auditWriteTail: Promise<void> = Promise.resolve();
 
   private constructor(config: NormalizedConfig) {
     this.#config = config;
@@ -1098,33 +1099,10 @@ export class KnoloOpenClawService {
         'Evidence receipt graph hash is invalid.'
       );
     }
-    return this.enqueueAudit(() =>
-      this.writeEvidenceReceiptUnlocked(input, assertCurrent)
-    );
-  }
-
-  private enqueueAudit<T>(work: () => Promise<T>): Promise<T> {
-    const operation = this.#auditWriteTail.then(work);
-    this.#auditWriteTail = operation.then(
-      () => undefined,
-      () => undefined
-    );
-    return operation;
+    return this.persistEvidenceReceipt(input, assertCurrent);
   }
 
   private async writeReceipt(
-    input: Omit<
-      KnoloQueryReceiptV1,
-      'version' | 'receiptId' | 'recordDigest' | 'createdAt'
-    >,
-    assertCurrent?: () => void
-  ): Promise<KnoloQueryReceiptV1> {
-    return this.enqueueAudit(() =>
-      this.writeReceiptUnlocked(input, assertCurrent)
-    );
-  }
-
-  private async writeReceiptUnlocked(
     input: Omit<
       KnoloQueryReceiptV1,
       'version' | 'receiptId' | 'recordDigest' | 'createdAt'
@@ -1140,42 +1118,11 @@ export class KnoloOpenClawService {
       ...input,
     } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
     const receipt = { ...body, recordDigest: receiptDigest(body) };
-    let temporary: string | undefined;
-    try {
-      assertCurrent?.();
-      await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
-      const serialized = `${JSON.stringify(receipt)}\n`;
-      await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
-        assertCurrent
-      );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
-      );
-      assertCurrent?.();
-      await writeFile(temporary, serialized, {
-        mode: 0o600,
-      });
-      assertCurrent?.();
-      await rename(temporary, target);
-      temporary = undefined;
-    } catch (error) {
-      throw new KnoloPluginError(
-        'AUDIT_UNAVAILABLE',
-        `Could not persist the Knolo query record: ${safeErrorMessage(error)}`
-      );
-    } finally {
-      if (temporary) await unlink(temporary).catch(() => {});
-    }
+    await this.persistReceipt(receipt, assertCurrent);
     return receipt;
   }
 
-  private async writeEvidenceReceiptUnlocked(
+  private async persistEvidenceReceipt(
     input: {
       imageId: string;
       byteSha256: string;
@@ -1202,37 +1149,60 @@ export class KnoloOpenClawService {
       outcome: input.outcome,
     } satisfies Omit<KnoloEvidenceReceiptV1, 'recordDigest'>;
     const receipt = { ...body, recordDigest: evidenceReceiptDigest(body) };
+    await this.persistReceipt(receipt, assertCurrent);
+    return receipt;
+  }
+
+  private async persistReceipt(
+    receipt: KnoloQueryReceiptV1 | KnoloEvidenceReceiptV1,
+    assertCurrent?: () => void
+  ): Promise<void> {
+    // A reload replaces #config. Keep lock ownership, retention limits and
+    // publication on one captured directory throughout this transaction.
+    const config = this.#config;
+    const kind =
+      receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION ? 'query' : 'evidence';
     let temporary: string | undefined;
     try {
       assertCurrent?.();
-      await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
+      await mkdir(config.auditDir, { recursive: true, mode: 0o700 });
       const serialized = `${JSON.stringify(receipt)}\n`;
-      await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
-        assertCurrent
-      );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
+      const incomingBytes = Buffer.byteLength(serialized);
+      if (incomingBytes > config.maxAuditBytes)
+        throw new Error('receipt exceeds configured maxAuditBytes');
+      const target = path.join(config.auditDir, `${receipt.receiptId}.json`);
       temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
+        config.auditDir,
+        `.${receipt.receiptId}.${randomUUID()}.tmp`
       );
       assertCurrent?.();
-      await writeFile(temporary, serialized, { mode: 0o600 });
-      assertCurrent?.();
-      await rename(temporary, target);
-      temporary = undefined;
+      await writeFile(temporary, serialized, { flag: 'wx', mode: 0o600 });
+      await withAuditDirectoryLock(config.auditDir, async () => {
+        assertCurrent?.();
+        const prune = await planAuditPrune(
+          config.auditDir,
+          config.maxAuditRecords,
+          config.maxAuditBytes,
+          incomingBytes
+        );
+        assertCurrent?.();
+        await rename(temporary!, target);
+        temporary = undefined;
+        // Publication is the commit point. Prune the selected older records
+        // before releasing the directory lock. A partial pruning I/O failure
+        // is reported and is not rolled back by this coordination change.
+        for (const file of prune) await unlink(file);
+      });
     } catch (error) {
       throw new KnoloPluginError(
-        'AUDIT_UNAVAILABLE',
-        `Could not persist the Knolo evidence record: ${safeErrorMessage(error)}`
+        error instanceof AuditLockTimeoutError
+          ? 'AUDIT_LOCK_TIMEOUT'
+          : 'AUDIT_UNAVAILABLE',
+        `Could not persist the Knolo ${kind} record: ${safeErrorMessage(error)}`
       );
     } finally {
       if (temporary) await unlink(temporary).catch(() => {});
     }
-    return receipt;
   }
 }
 
@@ -1540,13 +1510,12 @@ function incompleteUtf8SuffixLength(bytes: Uint8Array): number {
   return continuations < expectedContinuations ? continuations + 1 : 0;
 }
 
-async function makeAuditSpace(
+async function planAuditPrune(
   auditDir: string,
   maxRecords: number,
   maxBytes: number,
-  incomingBytes: number,
-  assertCurrent?: () => void
-): Promise<void> {
+  incomingBytes: number
+): Promise<string[]> {
   if (incomingBytes > maxBytes) {
     throw new Error('receipt exceeds configured maxAuditBytes');
   }
@@ -1571,19 +1540,20 @@ async function makeAuditSpace(
       left.modified - right.modified || left.name.localeCompare(right.name)
   );
   let totalBytes = receipts.reduce((total, receipt) => total + receipt.size, 0);
+  const prune: string[] = [];
   while (
     receipts.length >= maxRecords ||
     totalBytes + incomingBytes > maxBytes
   ) {
     const oldest = receipts.shift();
     if (!oldest) break;
-    assertCurrent?.();
-    await unlink(path.join(auditDir, oldest.name));
+    prune.push(path.join(auditDir, oldest.name));
     totalBytes -= oldest.size;
   }
   if (receipts.length >= maxRecords || totalBytes + incomingBytes > maxBytes) {
     throw new Error('configured audit retention cannot make space for receipt');
   }
+  return prune;
 }
 
 function positiveInteger(

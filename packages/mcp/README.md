@@ -314,14 +314,24 @@ An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
 call that reloads it returns `IMAGE_UNAVAILABLE`.
 
-Receipt retention deletes receipts. Before each receipt is written, the
-server removes the oldest receipt files in `auditDir`, by modification time,
-until the new one fits under both `maxAuditRecords` and `maxAuditBytes`.
+Receipt retention deletes receipts. Writers coordinate across service instances
+and processes sharing a local `auditDir`. Under the directory lock, the server
+plans retention, publishes the fully staged new receipt, and removes selected
+older receipt files by modification time. A successful transaction leaves the
+directory within both `maxAuditRecords` and `maxAuditBytes`.
 Query receipts (`qr_`) and KAR, Cortex, and KITE evidence receipts (`er_`)
 share that one budget. A removed receipt can no longer be verified and
 returns `NOT_FOUND`. Copy receipts out of `auditDir` before they age out if
 they must stay verifiable. A single receipt larger than `maxAuditBytes`
 returns `AUDIT_UNAVAILABLE` and no result.
+
+Lock contention waits at most 10 seconds, then returns `AUDIT_LOCK_TIMEOUT`.
+Storage errors remain `AUDIT_UNAVAILABLE`. Dead local owners are recovered
+without expiring a live writer's lock. All cooperating writers must use
+consistent limits and the same host/PID namespace. See the
+[coordination and recovery contract](../knolo-tools/README.md#concurrent-receipt-retention)
+for filesystem requirements, conservative PID-reuse handling, temporary
+overlap visible to unlocked readers, and partial pruning failures.
 
 Start it with `knolo-mcp --config /absolute/knolo-mcp.json` or
 `KNOLO_MCP_CONFIG`. Logs go to stderr. Stdout is JSON-RPC only.
