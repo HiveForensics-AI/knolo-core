@@ -70,6 +70,57 @@ function readOwn(
   }
 }
 
+function readOwnString(
+  record: Record<string, unknown>,
+  key: string,
+  label: string
+): string {
+  const value = readOwn(record, key, label);
+  if (typeof value !== 'string') {
+    throw new TypeError(`${label} must be a string.`);
+  }
+  return value;
+}
+
+function snapshotNodes(value: unknown): Graph['nodes'] {
+  const items = snapshotDenseArray<unknown>(value, 'graph.nodes', MAX_ARRAY_LEN);
+  const out: Graph['nodes'] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (!isPlainObject(item)) {
+      throw new TypeError(`graph.nodes[${i}] must be a plain object.`);
+    }
+    out.push({ id: readOwnString(item, 'id', `graph.nodes[${i}].id`) });
+  }
+  return out;
+}
+
+function snapshotRelations(value: unknown): Graph['relations'] {
+  const items = snapshotDenseArray<unknown>(
+    value,
+    'graph.relations',
+    MAX_ARRAY_LEN
+  );
+  const out: Graph['relations'] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    if (!isPlainObject(item)) {
+      throw new TypeError(`graph.relations[${i}] must be a plain object.`);
+    }
+    out.push({
+      id: readOwnString(item, 'id', `graph.relations[${i}].id`),
+      from: readOwnString(item, 'from', `graph.relations[${i}].from`),
+      relation: readOwnString(
+        item,
+        'relation',
+        `graph.relations[${i}].relation`
+      ),
+      to: readOwnString(item, 'to', `graph.relations[${i}].to`),
+    });
+  }
+  return out;
+}
+
 function readNonNegativeSafeInt(value: unknown, label: string): number {
   if (
     typeof value !== 'number' ||
@@ -491,6 +542,12 @@ export function closeFrontiers(
     byNode = nodeMap as KarIndexes['bindingsByNode'];
     byEvidence = evMap as KarIndexes['bindingsByEvidence'];
   } else {
+    const nodesSnapshot = snapshotNodes(
+      readOwn(graph, 'nodes', 'graph.nodes')
+    );
+    const relationsSnapshot = snapshotRelations(
+      readOwn(graph, 'relations', 'graph.relations')
+    );
     const graphSnapshot: Graph = {
       version: readOwn(graph, 'version', 'graph.version') as Graph['version'],
       knowledgeRoot: readOwn(
@@ -503,12 +560,8 @@ export function closeFrontiers(
         'provenance',
         'graph.provenance'
       ) as Graph['provenance'],
-      nodes: readOwn(graph, 'nodes', 'graph.nodes') as Graph['nodes'],
-      relations: readOwn(
-        graph,
-        'relations',
-        'graph.relations'
-      ) as Graph['relations'],
+      nodes: nodesSnapshot,
+      relations: relationsSnapshot,
       bindings: bindingsSnapshot,
     };
     const resolved = buildKarIndexes(graphSnapshot, new Map());
