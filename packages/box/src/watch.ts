@@ -1,5 +1,5 @@
 import { watch, type FSWatcher } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { SCOPE_NAMES, type BoxConfig } from './config.js';
 import { rebuildChanged, type BoxRebuild } from './build.js';
@@ -43,31 +43,74 @@ export async function watchBox(
   config: BoxConfig,
   options: BoxWatchOptions = {}
 ): Promise<void> {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new BoxError('BOX_CONFIG', 'watchBox options must be an object.');
+  }
+  const optRecord = options as Record<string, unknown>;
+  const rawDebounce = ownField(optRecord, 'debounceMs');
+  const rawInterval = ownField(optRecord, 'intervalMs');
+  const rawSignal = ownField(optRecord, 'signal');
+  const rawOnRebuild = ownField(optRecord, 'onRebuild');
+  const rawOnLog = ownField(optRecord, 'onLog');
+  const rawNow = ownField(optRecord, 'now');
+
   const debounceMs = checkedMs(
-    options.debounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS,
+    rawDebounce === undefined ? DEFAULT_WATCH_DEBOUNCE_MS : rawDebounce,
     'debounce'
   );
   const intervalMs = checkedMs(
-    options.intervalMs ?? DEFAULT_WATCH_INTERVAL_MS,
+    rawInterval === undefined ? DEFAULT_WATCH_INTERVAL_MS : rawInterval,
     'interval'
   );
-  const signal = options.signal;
+  if (rawSignal !== undefined && !isAbortSignalLike(rawSignal)) {
+    throw new BoxError('BOX_CONFIG', 'watchBox signal must be an AbortSignal.');
+  }
+  if (rawOnRebuild !== undefined && typeof rawOnRebuild !== 'function') {
+    throw new BoxError('BOX_CONFIG', 'watchBox onRebuild must be a function.');
+  }
+  if (rawOnLog !== undefined && typeof rawOnLog !== 'function') {
+    throw new BoxError('BOX_CONFIG', 'watchBox onLog must be a function.');
+  }
+  if (rawNow !== undefined && typeof rawNow !== 'function') {
+    throw new BoxError('BOX_CONFIG', 'watchBox now must be a function.');
+  }
+
+  const { watchedConfig, output, roots } = snapshotWatchConfig(config);
+  const signal = rawSignal as AbortSignal | undefined;
   if (signal?.aborted) return;
 
-  const log = options.onLog ?? (() => undefined);
-  const now = options.now ?? (() => new Date());
-  const output = path.resolve(config.output);
-  const roots = watchRoots(config);
-  type WatchedDirectory = { watcher: FSWatcher; dev: number; ino: number };
+  const logFn =
+    (rawOnLog as ((line: string) => void) | undefined) ?? (() => undefined);
+  const onRebuildFn = rawOnRebuild as ((event: BoxRebuild) => void) | undefined;
+  const now = (rawNow as (() => Date) | undefined) ?? (() => new Date());
+  const safeLog = (line: string): void => {
+    try {
+      logFn(line);
+    } catch {
+      // Never let a logging callback terminate background watching.
+    }
+  };
+  const safeOnRebuild = (event: BoxRebuild): void => {
+    if (!onRebuildFn) return;
+    try {
+      onRebuildFn(event);
+    } catch {
+      // Isolate callback failures from the watch loop.
+    }
+  };
+
+  type WatchedDirectory = { watcher: FSWatcher; dev: bigint; ino: bigint };
   const watchers = new Map<string, WatchedDirectory>();
   const parentWatchers = new Map<string, WatchedDirectory>();
   const parentNames = new Map<string, Set<string>>();
   for (const root of roots) {
     const parent = path.dirname(root);
+    if (parent === root) continue;
     const names = parentNames.get(parent) ?? new Set<string>();
     names.add(path.basename(root));
     parentNames.set(parent, names);
   }
+  let canonicalOutput = output;
   let recursiveUnsupported = false;
   let debounce: NodeJS.Timeout | undefined;
   let interval: NodeJS.Timeout | undefined;
@@ -108,17 +151,17 @@ export async function watchBox(
         await attachMissing();
         if (closed) break;
         try {
-          const result = await rebuildChanged(config, now());
+          const result = await rebuildChanged(watchedConfig, now());
           if (result) {
-            log(
+            safeLog(
               result.ok
                 ? `rebuilt ${result.scopes.join(', ')}`
                 : `rebuild of ${result.scopes.join(', ')} failed: ${result.reason}`
             );
-            options.onRebuild?.(result);
+            safeOnRebuild(result);
           }
         } catch (error) {
-          log(
+          safeLog(
             `check failed: ${error instanceof Error ? error.message : 'unknown error'}`
           );
           // Keep a contended check pending even when interval polling is off.
@@ -147,7 +190,7 @@ export async function watchBox(
     const previous = handles.get(root);
     let info;
     try {
-      info = await stat(root);
+      info = await stat(root, { bigint: true });
       if (!info.isDirectory()) throw new Error('not a directory');
     } catch {
       previous?.watcher.close();
@@ -156,10 +199,20 @@ export async function watchBox(
     }
     if (closed || (!names && recursiveUnsupported)) return;
     // fs.watch follows the old directory after a rename on inode-based hosts.
-    // Reattach when the configured path now identifies a different directory.
-    if (previous?.dev === info.dev && previous.ino === info.ino) return;
+    // Reattach when the configured path now identifies a different directory,
+    // or if the previous watcher detached while stat() was in flight.
+    if (
+      previous &&
+      handles.get(root) === previous &&
+      previous.dev === info.dev &&
+      previous.ino === info.ino
+    ) {
+      return;
+    }
+    const realRoot = !names ? await realpath(root).catch(() => root) : root;
+    if (closed || (!names && recursiveUnsupported)) return;
     previous?.watcher.close();
-    handles.delete(root);
+    if (handles.get(root) === previous) handles.delete(root);
     let watcher: FSWatcher;
     try {
       watcher = watch(root, { recursive: !names, persistent: true });
@@ -172,10 +225,12 @@ export async function watchBox(
         error.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM'
       ) {
         recursiveUnsupported = true;
-        log('recursive watch is not available here; using the interval only');
+        safeLog(
+          'recursive watch is not available here; using the interval only'
+        );
         return;
       }
-      log(`cannot watch ${root}`);
+      safeLog(`cannot watch ${root}`);
       return;
     }
     if (closed) {
@@ -184,7 +239,10 @@ export async function watchBox(
     }
     const entry = { watcher, dev: info.dev, ino: info.ino };
     handles.set(root, entry);
+    let detached = false;
     const detach = (): void => {
+      if (detached) return;
+      detached = true;
       watcher.close();
       if (handles.get(root) === entry) handles.delete(root);
       schedule();
@@ -208,8 +266,14 @@ export async function watchBox(
         if (!name || matchesWatchedName(names, String(name))) schedule();
         return;
       }
-      if (name && insideOutput(path.resolve(root, String(name)), output)) {
-        return;
+      if (name) {
+        const eventName = String(name);
+        if (
+          insideOutput(path.resolve(root, eventName), output) ||
+          insideOutput(path.resolve(realRoot, eventName), canonicalOutput)
+        ) {
+          return;
+        }
       }
       schedule();
     });
@@ -221,6 +285,7 @@ export async function watchBox(
   };
 
   const attachMissing = async (): Promise<void> => {
+    canonicalOutput = await canonicalPath(output);
     for (const [parent, names] of parentNames) {
       if (closed) return;
       await attach(parent, names);
@@ -237,12 +302,12 @@ export async function watchBox(
       closeWatchers();
       return;
     }
-    log(
+    safeLog(
       `watching ${watchers.size} of ${roots.length} root${roots.length === 1 ? '' : 's'}` +
         (intervalMs > 0 ? `, checking every ${intervalMs} ms` : '')
     );
     if (roots.length === 0) {
-      log('no scope has a root; add roots to the box config');
+      safeLog('no scope has a root; add roots to the box config');
     }
 
     // The first check catches changes made while nothing was watching.
@@ -263,17 +328,136 @@ export async function watchBox(
 }
 
 export function watchRoots(config: BoxConfig): string[] {
-  const roots = new Set<string>();
+  return snapshotWatchScopes(config).roots;
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+function isValidPathString(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    !value.includes('\0')
+  );
+}
+
+function isAbortSignalLike(value: unknown): value is AbortSignal {
+  if (!value || typeof value !== 'object') return false;
+  const sig = value as Partial<AbortSignal>;
+  return (
+    typeof sig.aborted === 'boolean' &&
+    typeof sig.addEventListener === 'function' &&
+    typeof sig.removeEventListener === 'function'
+  );
+}
+
+function snapshotWatchScopes(config: unknown): {
+  scopes: BoxConfig['scopes'];
+  roots: string[];
+} {
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new BoxError('BOX_CONFIG', 'Box config must be an object.');
+  }
+  const cfg = config as Record<string, unknown>;
+  const rawScopes = ownField(cfg, 'scopes');
+  if (!rawScopes || typeof rawScopes !== 'object' || Array.isArray(rawScopes)) {
+    throw new BoxError('BOX_CONFIG', 'Box config scopes must be an object.');
+  }
+  const scopesRec = rawScopes as Record<string, unknown>;
+  const copiedScopes = {} as BoxConfig['scopes'];
+  const uniqueRoots = new Set<string>();
   for (const name of SCOPE_NAMES) {
-    for (const root of config.scopes[name].roots) {
-      roots.add(path.resolve(root));
+    const entry = ownField(scopesRec, name);
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config scope ${name} must be an object.`
+      );
+    }
+    const rawRoots = ownField(entry as Record<string, unknown>, 'roots');
+    if (!Array.isArray(rawRoots)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config scope ${name}.roots must be an array.`
+      );
+    }
+    const copiedRoots: string[] = [];
+    for (let i = 0; i < rawRoots.length; i += 1) {
+      if (!Object.hasOwn(rawRoots, i) || !isValidPathString(rawRoots[i])) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box config scope ${name}.roots must contain non-empty paths.`
+        );
+      }
+      copiedRoots.push(rawRoots[i]);
+      uniqueRoots.add(path.resolve(rawRoots[i]));
+    }
+    copiedScopes[name] = { roots: copiedRoots };
+  }
+  return { scopes: copiedScopes, roots: [...uniqueRoots].sort() };
+}
+
+function snapshotWatchConfig(config: BoxConfig): {
+  watchedConfig: BoxConfig;
+  output: string;
+  roots: string[];
+} {
+  const { scopes, roots } = snapshotWatchScopes(config);
+  const cfg = config as unknown as Record<string, unknown>;
+  const rawOutput = ownField(cfg, 'output');
+  if (!isValidPathString(rawOutput)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'Box config output must be a non-empty path.'
+    );
+  }
+  const watchedConfig: BoxConfig = {
+    ...config,
+    output: rawOutput,
+    scopes,
+  };
+  return {
+    watchedConfig,
+    output: path.resolve(rawOutput),
+    roots,
+  };
+}
+
+async function canonicalPath(target: string): Promise<string> {
+  let current = path.resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const real = await realpath(current);
+      return tail.length > 0 ? path.join(real, ...tail.reverse()) : real;
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? (error as NodeJS.ErrnoException).code
+          : undefined;
+      if (code !== 'ENOENT') {
+        return path.resolve(target);
+      }
+      const parent = path.dirname(current);
+      if (parent === current) {
+        return tail.length > 0
+          ? path.join(current, ...tail.reverse())
+          : current;
+      }
+      tail.push(path.basename(current));
+      current = parent;
     }
   }
-  return [...roots].sort();
 }
 
 function insideOutput(target: string, output: string): boolean {
-  const relative = path.relative(output, target);
+  const caseInsensitive =
+    process.platform === 'win32' || process.platform === 'darwin';
+  const left = caseInsensitive ? output.toLowerCase() : output;
+  const right = caseInsensitive ? target.toLowerCase() : target;
+  const relative = path.relative(left, right);
   return (
     relative === '' ||
     (!relative.startsWith(`..${path.sep}`) &&
@@ -282,8 +466,14 @@ function insideOutput(target: string, output: string): boolean {
   );
 }
 
-function checkedMs(value: number, label: string): number {
-  if (!Number.isInteger(value) || value < 0 || value > MAX_WATCH_MS) {
+function checkedMs(value: unknown, label: string): number {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    Object.is(value, -0) ||
+    value < 0 ||
+    value > MAX_WATCH_MS
+  ) {
     throw new BoxError(
       'BOX_CONFIG',
       `--${label} must be a whole number of milliseconds from 0 to ${MAX_WATCH_MS}.`
