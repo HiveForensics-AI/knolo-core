@@ -3520,3 +3520,122 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     await rm(home, { recursive: true, force: true });
   }
 });
+
+// wantedFile accepts a file extension in any case, so the chunk mode must not
+// depend on how the extension is spelled. Before this check, the mode came
+// from a case-preserving `endsWith('.txt')`, so NOTES.TXT split at headings
+// while notes.txt did not, and the same bytes indexed differently.
+let indexOneFileSequence = 0;
+
+async function indexOneFile(home, fileName, text) {
+  // Each call needs its own directory: notes.txt and notes.TXT would name the
+  // same path on a case-insensitive filesystem.
+  indexOneFileSequence += 1;
+  const key = `file-${indexOneFileSequence}`;
+  const root = path.join(home, `${key}-root`);
+  await mkdir(root, { recursive: true });
+  await writeFile(path.join(root, fileName), text);
+  const config = {
+    output: path.join(home, `${key}-out`),
+    grokHome: path.join(home, 'grok'),
+    agents: ['box'],
+    scopes: {
+      files: { roots: [root] },
+      skills: { roots: [] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  await buildBox(config);
+  const bytes = await readFile(path.join(config.output, 'files.v5'));
+  const image = mountKnowledgeImageV5(bytes);
+  return (
+    image.objects
+      .filter((object) => object.kind === 'chunk')
+      .map((object) => {
+        const body = Buffer.from(object.bytes).toString('utf8');
+        return {
+          path: object.meta.path,
+          locator: object.meta.locator,
+          body: body.slice(body.indexOf('\n\n') + 2),
+        };
+      })
+      // Image object order is id order, not document order. Sort by the first
+      // line of each locator so comparisons are positional.
+      .sort(
+        (left, right) =>
+          Number(/(\d+)/u.exec(left.locator)?.[1] ?? 0) -
+          Number(/(\d+)/u.exec(right.locator)?.[1] ?? 0)
+      )
+  );
+}
+
+test('a file extension in any case selects the same chunk mode', async () => {
+  const home = await tempHome();
+  try {
+    // Heading lines are the only thing that changes how text is split.
+    const text = [
+      '# Heading One',
+      'alpha line',
+      '## Heading Two',
+      '- item one',
+      '- item two',
+      '### Heading Three',
+      'beta line',
+      '',
+    ].join('\n');
+
+    const plainLower = await indexOneFile(home, 'notes.txt', text);
+    const plainUpper = await indexOneFile(home, 'notes.TXT', text);
+    const plainMixed = await indexOneFile(home, 'notes.Txt', text);
+
+    // Plain text never splits at a heading, so every line stays in one window.
+    assert.equal(plainLower.length, 1);
+    assert.deepEqual(
+      plainLower.map((chunk) => chunk.locator),
+      ['lines 1-8']
+    );
+    assert.equal(plainLower[0].body.includes('## Heading Two'), true);
+
+    // The same bytes must index identically whatever the extension casing is.
+    for (const variant of [plainUpper, plainMixed]) {
+      assert.deepEqual(
+        variant.map(({ path: _path, ...rest }) => rest),
+        plainLower.map(({ path: _path, ...rest }) => rest)
+      );
+    }
+
+    const markdownLower = await indexOneFile(home, 'guide.md', text);
+    const markdownUpper = await indexOneFile(home, 'guide.MD', text);
+    const markdownMixed = await indexOneFile(home, 'guide.Md', text);
+
+    // Markdown splits at each heading, so lower and upper cases agree.
+    assert.equal(markdownLower.length, 3);
+    assert.deepEqual(
+      markdownLower.map((chunk) => chunk.locator),
+      ['lines 1-2', 'lines 3-5', 'lines 6-8']
+    );
+    for (const variant of [markdownUpper, markdownMixed]) {
+      assert.deepEqual(
+        variant.map(({ path: _path, ...rest }) => rest),
+        markdownLower.map(({ path: _path, ...rest }) => rest)
+      );
+    }
+
+    // A plain-text file must not be split like Markdown, and vice versa.
+    assert.notDeepEqual(plainLower, markdownLower);
+
+    // The other Markdown extensions follow the same rule in any case.
+    for (const fileName of [
+      'doc.mdx',
+      'doc.MDX',
+      'doc.markdown',
+      'doc.MARKDOWN',
+    ]) {
+      const chunks = await indexOneFile(home, fileName, text);
+      assert.equal(chunks.length, 3, fileName);
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
