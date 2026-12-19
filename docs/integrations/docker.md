@@ -26,6 +26,12 @@ Mount the config and the Knowledge Image read-only. Mount the audit directory
 writable. `KNOLO_MCP_CONFIG` is the absolute path of the config inside the
 container. The paths in that file are container paths.
 
+For Box source freshness, also mount the source directories read-only. Use
+container paths for `grokHome` and `sourceRoots`, preserving the relative layout
+used at build time. With `builtAt` and `sourceDigest` on the mount,
+`knolo_status` and `knolo_verify` report `stale` independently of whether
+the pinned image bytes still verify.
+
 ```bash
 docker run -i --rm \
   -e KNOLO_MCP_CONFIG=/config/knolo-mcp.json \
