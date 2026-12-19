@@ -144,6 +144,26 @@ jobs:
           export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
           node --experimental-strip-types examples/openai_agents_js/smoke.ts
 
+  mcporter-smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build the local MCP server
+        run: |
+          npm run build --workspace @knolo/core
+          npm run build --workspace @knolo/mcp
+      - name: Install the MCPorter example
+        run: npm ci --prefix examples/mcporter
+      - name: Search and replay a fixture image through MCPorter
+        run: node examples/mcporter/smoke.mjs
+
   openai-agents-python-smoke:
     runs-on: ubuntu-latest
     permissions:
