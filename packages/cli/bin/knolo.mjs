@@ -277,7 +277,7 @@ function printCommandHelp(command) {
     init: 'Usage: knolo init',
     add: 'Usage: knolo add <name> <path> | <publisher>/<slug>[@<version>] [--out <path>] [--force] [--json] [--registry <url>]',
     mount:
-      'Usage: knolo mount add <publisher/slug@version | sha256:hex> --config <knolo-mcp.json> --policy <policy.json> [--path <image>] [--id <id>] [--agent <id>] [--audit-dir <dir>]\n       knolo mount list --config <knolo-mcp.json>\n       knolo mount remove <id> --config <knolo-mcp.json>\n\nAdds one mount beside the mounts already in the config. A digest is read from --path or the local cache and does not contact a registry. A missing publisher/slug@version runs knolo add. Bytes that do not match the pin are not written. The principal is one the policy allows for query and read. A box image uses box:reader. The image is not rebuilt.',
+      'Usage: knolo mount add <publisher/slug@version | sha256:hex> --config <knolo-mcp.json> --policy <policy.json> [--path <image>] [--id <id>] [--agent <id>] [--audit-dir <dir>]\n       knolo mount check --config <knolo-mcp.json>\n       knolo mount list --config <knolo-mcp.json>\n       knolo mount remove <id> --config <knolo-mcp.json>\n\nCheck verifies local image and policy pins without writing files. It reports all mounts and exits 1 on drift.\n\nAdd places one mount beside the mounts already in the config. A digest is read from --path or the local cache and does not contact a registry. A missing publisher/slug@version runs knolo add. Bytes that do not match the pin are not written. The principal is one the policy allows for query and read. A box image uses box:reader. The image is not rebuilt.',
     search: `Usage: knolo search <query> [--format V4|V5] [--license <id>] [--official] [--agents] [--research] [--json] [--registry <url>]
 
 ${describeRegistryListPages('packs')}
@@ -2185,7 +2185,9 @@ async function main() {
       if (command === 'mount') {
         const core = await loadCore();
         const { runMountCli } = await import('./mount.mjs');
-        return await runMountCli(commandArgs, { core });
+        const report = await runMountCli(commandArgs, { core });
+        if (report.ok === false) process.exitCode = 1;
+        return report;
       }
       if (command === 'receipt') {
         const core = await loadCore();
