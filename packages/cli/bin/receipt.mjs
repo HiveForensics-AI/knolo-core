@@ -159,7 +159,14 @@ async function exportAllReceipts(flags, options) {
       continue;
     }
     if (record.version !== QUERY_VERSION) {
-      if (looksLikeQueryFile) {
+      const isQueryBundle =
+        record.version === BUNDLE_VERSION &&
+        record.type === QUERY_VERSION &&
+        record.receipt?.version === QUERY_VERSION &&
+        typeof record.receipt.receiptId === 'string' &&
+        QUERY_ID.test(record.receipt.receiptId) &&
+        stem === `${record.receipt.receiptId}.receipt`;
+      if (looksLikeQueryFile && !isQueryBundle) {
         throw new Error(
           `Unsupported receipt version in ${entry.name}. Nothing was written.`
         );

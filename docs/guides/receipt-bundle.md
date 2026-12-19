@@ -59,6 +59,10 @@ and subdirectories) and lists them under `skipped` in `manifest.json`. If any
 qualifying query receipt fails validation or replay verification, the batch
 fails closed and writes nothing.
 
+You can keep an earlier `<query-id>.receipt.json` bundle beside the original
+`<query-id>.json` in the audit directory. Batch export lists the matching
+bundle under `skipped` and exports the original query once.
+
 ## Verify
 
 ```bash
