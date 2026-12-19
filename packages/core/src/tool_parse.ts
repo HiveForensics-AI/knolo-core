@@ -56,7 +56,7 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
       }
     }
   }
-  const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  const fencedRegex = /```(?:json)?([\s\S]*?)```/gi;
   let match: RegExpExecArray | null;
   while ((match = fencedRegex.exec(text)) !== null) {
     const parsed = parseToolCallCandidate(match[1].trim());
@@ -222,6 +222,74 @@ function buildBraceMatchEnd(text: string): Int32Array {
   return matchEnd;
 }
 
+// Same brace matching as buildBraceMatchEnd, but brace and string state are
+// reset right after every `TOOL_CALL:` marker that is followed by `{`. An
+// unclosed `{` or stray `"` earlier in prose (on the same line or not) can
+// then no longer hide the marker's own JSON object, including multiline ones.
+// Because the stack is cleared at each such marker, every object matched here
+// ends before the next resetting marker, so the candidate spans are disjoint
+// and parsing them costs O(N) in total.
+function buildMarkerResetBraceMatchEnd(text: string): Int32Array {
+  const matchEnd = new Int32Array(text.length).fill(-1);
+  const resetAt = new Uint8Array(text.length + 1);
+  const marker = 'TOOL_CALL:';
+  let m = text.indexOf(marker, 0);
+  while (m !== -1) {
+    const after = m + marker.length;
+    const next = skipWhitespace(text, after);
+    if (next < text.length && text[next] === '{') resetAt[after] = 1;
+    m = text.indexOf(marker, after);
+  }
+  const stack: number[] = [];
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    if (resetAt[i] === 1) {
+      stack.length = 0;
+      inString = false;
+      escaped = false;
+    }
+    const char = text[i];
+    if (inString) {
+      if (char === '\n' || char === '\r') {
+        inString = false;
+        escaped = false;
+        continue;
+      }
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (stack.length === 0) {
+      if (char === '{') stack.push(i);
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === '{') {
+      stack.push(i);
+      continue;
+    }
+    if (char === '}') {
+      const start = stack.pop()!;
+      matchEnd[start] = i + 1;
+    }
+  }
+  return matchEnd;
+}
+
 function buildLineBraceMatchEnd(
   text: string,
   lineStart: number,
@@ -281,6 +349,7 @@ function parseFromMarkerLine(text: string): ToolCallV1 | null {
   if (markerIndex === -1) return null;
 
   const matchEnd = buildBraceMatchEnd(text);
+  const resetMatchEnd = buildMarkerResetBraceMatchEnd(text);
   const visitedObjectStarts = new Set<number>();
   let lastScannedLineEnd = -1;
   let cachedLineEnd = -1;
@@ -363,10 +432,18 @@ function parseFromMarkerLine(text: string): ToolCallV1 | null {
       !visitedObjectStarts.has(pos)
     ) {
       visitedObjectStarts.add(pos);
-      const objectEnd = matchEnd[pos];
+      const primaryEnd = matchEnd[pos];
+      const resetEnd = resetMatchEnd[pos];
+      if (primaryEnd !== -1) {
+        const parsed = parseToolCallCandidate(text.slice(pos, primaryEnd));
+        if (parsed) return parsed;
+      }
+      if (resetEnd !== -1 && resetEnd !== primaryEnd) {
+        const parsed = parseToolCallCandidate(text.slice(pos, resetEnd));
+        if (parsed) return parsed;
+      }
+      const objectEnd = primaryEnd !== -1 ? primaryEnd : resetEnd;
       if (objectEnd === -1) break;
-      const parsed = parseToolCallCandidate(text.slice(pos, objectEnd));
-      if (parsed) return parsed;
       pos = skipWhitespace(text, objectEnd);
     }
 

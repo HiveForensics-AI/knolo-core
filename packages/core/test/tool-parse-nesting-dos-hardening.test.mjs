@@ -176,3 +176,44 @@ test('parseToolCallV1FromText rejects non-string inputs including revoked object
     assert.equal(parseToolCallV1FromText(input), null);
   }
 });
+
+test('parseFromFencedBlock fallback regex stays linear on an unclosed fence followed by whitespace', () => {
+  const input = '```' + ' '.repeat(50_000);
+  const t0 = performance.now();
+  assert.equal(parseToolCallV1FromText(input), null);
+  assert.ok(performance.now() - t0 < 500);
+  const tabs = 'x ```' + ' \t'.repeat(25_000) + '\n'.repeat(1000);
+  const t1 = performance.now();
+  assert.equal(parseToolCallV1FromText(tabs), null);
+  assert.ok(performance.now() - t1 < 500);
+});
+
+test('parseToolCallV1FromText recovers multiline JSON after TOOL_CALL: following an unclosed brace and stray quote', () => {
+  const input = 'Note { broken " TOOL_CALL: {\n "type": "tool_call",\n "callId": "c1",\n "tool": "search",\n "args": { "q": "ok" }\n}';
+  const parsed = parseToolCallV1FromText(input);
+  assert.equal(parsed?.callId, 'c1');
+  assert.deepEqual(parsed?.args, { q: 'ok' });
+});
+
+test('parseToolCallV1FromText recovers same-line JSON after an escaped quote before a second TOOL_CALL: marker', () => {
+  const input = 'TOOL_CALL: { broken \\" TOOL_CALL: {"type":"tool_call","callId":"c1","tool":"search","args":{"q":"TOOL_CALL: x"}}';
+  const parsed = parseToolCallV1FromText(input);
+  assert.equal(parsed?.callId, 'c1');
+  assert.deepEqual(parsed?.args, { q: 'TOOL_CALL: x' });
+});
+
+test('parseToolCallV1FromText stays linear with thousands of TOOL_CALL: markers after unclosed braces and quotes', () => {
+  const n = 20_000;
+  const sameLine = 'Note { broken " ' + 'TOOL_CALL: { \\" '.repeat(n);
+  const multi = 'Note { " ' + 'TOOL_CALL: {\n "a": 1,\n'.repeat(n);
+  const mixed = '{ " ' + 'TOOL_CALL: {"type":"tool_call" '.repeat(n) + '\n}';
+  for (const input of [sameLine, multi, mixed]) {
+    const t0 = performance.now();
+    assert.equal(parseToolCallV1FromText(input), null);
+    assert.ok(performance.now() - t0 < 2000, 'took ' + (performance.now() - t0));
+  }
+  const tail = 'Note { " ' + 'TOOL_CALL: {\n "a": 1,\n'.repeat(5_000) + 'TOOL_CALL: {"type":"tool_call","callId":"c-last","tool":"search","args":{}}';
+  const t1 = performance.now();
+  assert.equal(parseToolCallV1FromText(tail)?.callId, 'c-last');
+  assert.ok(performance.now() - t1 < 2000);
+});
