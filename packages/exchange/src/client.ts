@@ -609,7 +609,7 @@ async function acquireOfferLock(lockPath: string) {
 
 async function lockIsStale(lockPath: string): Promise<boolean> {
   try {
-    const pid = Number((await readFile(lockPath, 'utf8')).trim());
+    const pid = Number(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(lockPath)).trim());
     if (Number.isInteger(pid) && pid > 0) return !pidAlive(pid);
     const info = await stat(lockPath);
     return Date.now() - info.mtimeMs > OFFER_INDEX_LOCK_STALE_MS;
@@ -620,7 +620,7 @@ async function lockIsStale(lockPath: string): Promise<boolean> {
 
 async function claimIsLive(claim: string): Promise<boolean> {
   try {
-    const pid = Number((await readFile(claim, 'utf8')).trim());
+    const pid = Number(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(claim)).trim());
     return Number.isInteger(pid) && pid > 0 && pidAlive(pid);
   } catch (error) {
     if (isNotFound(error)) return false;
@@ -632,7 +632,7 @@ async function readOfferIndex(
   homeDir: string
 ): Promise<Record<string, string>> {
   try {
-    return JSON.parse(await readFile(indexPath(homeDir), 'utf8')) as Record<
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(indexPath(homeDir)))) as Record<
       string,
       string
     >;
