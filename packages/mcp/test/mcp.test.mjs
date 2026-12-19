@@ -166,6 +166,10 @@ async function connected(config) {
 async function serveFile(config, root) {
   const configPath = path.join(root, 'knolo-mcp.json');
   await writeFile(configPath, `${JSON.stringify(config)}\n`);
+  return connectFile(configPath);
+}
+
+async function connectFile(configPath) {
   const opened = await openKnoloMcp(configPath);
   const client = new Client({ name: 'knolo-mcp-test', version: '0.0.0' });
   const [clientTransport, serverTransport] =
@@ -2551,6 +2555,43 @@ test('an absent sibling root stays fresh until a real source changes', async () 
     }
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('search runs the Box rebuild hook and serves the new files pin', async (t) => {
+  const { buildBox, defaultBoxConfig } =
+    await import('../../box/dist/index.js');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-box-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const docs = path.join(root, 'public notes');
+  await mkdir(docs);
+  const note = path.join(docs, 'tram.md');
+  await writeFile(note, 'Northbound trams run daily.');
+  const config = defaultBoxConfig({}, root);
+  config.scopes.files.roots = [docs];
+  config.autoRebuild = true;
+  const configPath = path.join(root, 'box.config.json');
+  await writeFile(configPath, JSON.stringify(config));
+  const before = await buildBox({ ...config, configPath });
+  const { client, service } = await connectFile(
+    path.join(config.output, 'knolo-mcp.json')
+  );
+  try {
+    await writeFile(note, 'Southbound trams run on weekends.');
+    const search = await call(client, 'knolo_search', { query: 'southbound' });
+    assert.notEqual(search.isError, true, textOf(search));
+    assert.equal(search.structuredContent.hits.length, 1);
+    const [hit] = search.structuredContent.hits;
+    assert.equal(hit.imageId, 'files');
+    assert.match(hit.excerpt, /Southbound trams/);
+    const pins = JSON.parse(
+      await readFile(path.join(config.output, 'pins.json'), 'utf8')
+    );
+    assert.notEqual(hit.stateRoot, before.scopes.files.stateRoot);
+    assert.equal(hit.stateRoot, pins.scopes.files.stateRoot);
+    await service.verifyReceipt(hit.receiptId);
+  } finally {
+    await client.close();
   }
 });
 
