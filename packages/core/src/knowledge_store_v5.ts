@@ -84,6 +84,10 @@ export class KnowledgeImageStoreV5 {
       baseImage: this.current,
       objects: transaction.objects,
       actor: transaction.actor,
+      commitOverrides: {
+        schemaRoot: this.current.commit.schemaRoot,
+        runtimeContract: this.current.commit.runtimeContract,
+      },
     });
     persist?.(next);
     this.current = next;
