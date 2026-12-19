@@ -858,7 +858,9 @@ test('resolveCortexPolicy rejects built-in and host objects with non-Object prot
       Object.defineProperty(Error, 'isError', prevDesc);
     }
   }
-  const crossRealmDomException = vm.runInNewContext(
+  // Host DOMException constructor invoked inside a vm context: the instance
+  // carries the host-realm DOMException.prototype (not a true foreign realm).
+  const hostDomExceptionViaVm = vm.runInNewContext(
     'new DOMException("x", "AbortError")',
     { DOMException }
   );
@@ -866,7 +868,7 @@ test('resolveCortexPolicy rejects built-in and host objects with non-Object prot
   const syntheticCrossRealmDom = vm.runInNewContext(
     'Object.create({ [Symbol.toStringTag]: "DOMException" })'
   );
-  for (const input of [crossRealmDomException, syntheticCrossRealmDom]) {
+  for (const input of [hostDomExceptionViaVm, syntheticCrossRealmDom]) {
     for (const fn of [
       resolveCortexPolicy,
       fallbackPolicy.resolveCortexPolicy,
@@ -946,4 +948,57 @@ test('resolveCortexPolicy still rejects Object.prototype-reassigned built-ins un
   } finally {
     delete Object.prototype[Symbol.toStringTag];
   }
+});
+
+test('resolveCortexPolicy rejects subclasses that mask an inherited built-in Symbol.toStringTag (same-realm and cross-realm)', () => {
+  class MaskedNF extends Intl.NumberFormat {}
+  Object.defineProperty(MaskedNF.prototype, Symbol.toStringTag, {
+    value: 'Object',
+  });
+  class MaskedEnc extends TextEncoder {}
+  Object.defineProperty(MaskedEnc.prototype, Symbol.toStringTag, { value: 42 });
+  class MaskedDTF extends Intl.DateTimeFormat {}
+  let getterCalls = 0;
+  Object.defineProperty(MaskedDTF.prototype, Symbol.toStringTag, {
+    get() {
+      getterCalls += 1;
+      return 'Object';
+    },
+  });
+  class MaskedPromise extends Promise {}
+  Object.defineProperty(MaskedPromise.prototype, Symbol.toStringTag, {
+    value: 'Object',
+  });
+  const crossPromise = vm.runInNewContext(
+    'class P extends Promise {}; Object.defineProperty(P.prototype, Symbol.toStringTag, { value: "Object" }); P.resolve(1)'
+  );
+  const crossFR = vm.runInNewContext(
+    'class FR extends FinalizationRegistry {}; Object.defineProperty(FR.prototype, Symbol.toStringTag, { value: "Object" }); new FR(() => {})'
+  );
+  const crossNF = vm.runInNewContext(
+    'class N extends Intl.NumberFormat {}; Object.defineProperty(N.prototype, Symbol.toStringTag, { value: "Object" }); new N()'
+  );
+  const inputs = [
+    new MaskedNF(),
+    new MaskedEnc(),
+    new MaskedDTF(),
+    MaskedPromise.resolve(1),
+    crossPromise,
+    crossFR,
+    crossNF,
+  ];
+  for (const input of inputs) {
+    assert.throws(
+      () => resolveCortexPolicy(input),
+      (err) => isPolicyInvalid(err) && err.path === 'policy'
+    );
+  }
+  assert.equal(getterCalls, 0);
+  // Plain user classes masking with 'Object' remain accepted as records.
+  class Plain {}
+  Object.defineProperty(Plain.prototype, Symbol.toStringTag, {
+    value: 'Object',
+  });
+  assert.doesNotThrow(() => resolveCortexPolicy(new Plain()));
+  assert.doesNotThrow(() => resolveCortexPolicy(vm.runInNewContext('({})')));
 });

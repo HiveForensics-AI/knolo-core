@@ -236,6 +236,38 @@ function findOwnDescriptorInChain(
  * policies, while read-only slot probes still reject Date, RegExp, Map, Set,
  * and boxed primitives.
  */
+/**
+ * Scans every prototype in the captured chain (not only the first owner of
+ * Symbol.toStringTag) for an own string data Symbol.toStringTag other than
+ * 'Object'. This prevents a subclass or intermediate prototype from shadowing
+ * an inherited built-in brand (for example `class X extends Intl.NumberFormat`
+ * with `X.prototype[Symbol.toStringTag] = 'Object'`, same-realm or
+ * cross-realm). Own tags on the inspected instance itself and on the
+ * same-realm Object.prototype are ignored. Accessors are never invoked.
+ */
+function hasMaskedInheritedBuiltInTag(
+  lookupChain: readonly object[],
+  index: number
+): boolean {
+  const start = lookupChain[0];
+  for (let i = index; i < lookupChain.length; i += 1) {
+    const current = lookupChain[i];
+    if (current === start || current === objectPrototype) {
+      continue;
+    }
+    const desc = getOwnPropertyDescriptor(current, symbolToStringTag);
+    if (
+      desc !== undefined &&
+      reflectApply(hasOwn, desc, ['value']) &&
+      typeof desc.value === 'string' &&
+      desc.value !== 'Object'
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function hasPassiveBuiltInBrand(
   lookupChain: readonly object[],
   index: number,
@@ -246,6 +278,9 @@ function hasPassiveBuiltInBrand(
     return true;
   }
   if (errorIsError && errorIsError(value)) {
+    return true;
+  }
+  if (hasMaskedInheritedBuiltInTag(lookupChain, index)) {
     return true;
   }
   const tagLookup = findOwnDescriptorInChain(
