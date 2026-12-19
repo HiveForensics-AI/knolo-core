@@ -127,6 +127,8 @@ the command exits before the network call. `--evidence` prints skills first,
 then excerpts, and does not call a model. A `402` plan limit does not call
 the model. With no remaining evidence the command exits 1 and does not call
 the model. If only a skill remains, the model still runs with that skill text.
+If the model is unavailable or returns no answer, `ask` writes the verified
+excerpts to stdout and exits 2, including when stdout is piped.
 
 `knolo publish` and `knolo skill publish` take the same repeatable
 `--category`. A new pack and every skill publish use 1 to 3 of `coding`,
@@ -203,7 +205,9 @@ Successful installs are cached by SHA-256 and recorded in
 
 `knolo outdated` compares those pins with the registry and reports a newer
 version. It uses the registry recorded in the lockfile. It does not download
-bytes or change the lockfile.
+bytes or change the lockfile. With `--json`, a completed comparison prints
+all rows, including current pins. Exit status 0 means all pins are current.
+If any pin differs, the command finishes writing the report and exits 1.
 
 ```bash
 knolo outdated

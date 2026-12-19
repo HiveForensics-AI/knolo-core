@@ -169,6 +169,31 @@ test('a refused model connection prints the excerpts and exits 2', async () => {
   assert.match(printed.join('\n'), /hive\/refunds@1\.0\.0 chunk-1/);
 });
 
+test('ask flushes piped evidence before returning the model failure status', async () => {
+  const excerpt = 'Start a return from the order page.';
+  const script = `
+    globalThis.fetch = async url => {
+      if (String(url).includes('knowledge/query')) return Response.json(${JSON.stringify({ hits: [hit(excerpt)] })});
+      throw new Error('Model unavailable');
+    };
+    process.stdout.cork();
+    await import(${JSON.stringify(pathToFileURL(cliPath).href)});
+    process.stdout.uncork();
+  `;
+  await assert.rejects(
+    execFileAsync(process.execPath, ['--input-type=module', '-e', script, cliPath, 'ask', 'returns', '--all', '--model', 'local'], {
+      env: { ...process.env, KNOLO_HUB_URL: 'https://fixture.example' },
+    }),
+    (error) => {
+      assert.equal(error.code, 2);
+      assert.match(error.stderr, /Excerpts follow/);
+      assert.ok(error.stdout.includes(excerpt));
+      assert.ok(error.stdout.includes(digest(excerpt)));
+      return true;
+    }
+  );
+});
+
 test('a logged-in user sends the stored token only to Hub', async () => {
   const { runHubAsk } = await loadAsk();
   const { saveCredentials } = await import(credentialsUrl);
