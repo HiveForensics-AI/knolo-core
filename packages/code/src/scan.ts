@@ -2,11 +2,15 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import { CodeImageError } from './errors.js';
+import { verilogModules } from './verilog.js';
 
 export const MAX_FILE_BYTES = 256 * 1024;
 export const MAX_CHUNKS_PER_FILE = 200;
 export const MAX_DOCS = 10_000;
 export const PYTHON_CHUNKER = 'python-scan-v1';
+export const RTL_CHUNKER = 'verilog-modules-v1';
+export type ScanOptions = { rtl?: boolean };
+const RTL_EXTENSIONS = new Set(['.v', '.sv']);
 
 const SOURCE_EXTENSIONS = new Set([
   '.ts',
@@ -31,6 +35,7 @@ const KIND_ORDER = {
   method: 2,
   function: 3,
   export: 4,
+  module: 5,
 } as const;
 
 export type CodeKind = keyof typeof KIND_ORDER;
@@ -50,14 +55,19 @@ export function typescriptChunkerId(): string {
   return `typescript-sourcefile/${ts.version}`;
 }
 
-export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
+export async function scanWorkspace(
+  root: string,
+  options: ScanOptions = {}
+): Promise<CodeChunk[]> {
   const resolved = path.resolve(root);
   const realRoot = await realpath(resolved);
-  const files = await collectFiles(resolved, realRoot);
+  const files = await collectFiles(resolved, realRoot, options.rtl === true);
   if (files.length === 0) {
     throw new CodeImageError(
       'CODE_NO_SOURCES',
-      'No TypeScript, JavaScript, or Python files were found.'
+      options.rtl === true
+        ? 'No TypeScript, JavaScript, Python, or RTL files were found.'
+        : 'No TypeScript, JavaScript, or Python files were found.'
     );
   }
   const chunks: CodeChunk[] = [];
@@ -87,8 +97,10 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
-    const extracted =
-      path.extname(file) === '.py'
+    const extension = path.extname(file);
+    const extracted = RTL_EXTENSIONS.has(extension)
+      ? scanVerilog(relative, text)
+      : extension === '.py'
         ? scanPython(relative, text)
         : scanTypeScript(relative, text);
     if (extracted.length > MAX_CHUNKS_PER_FILE) {
@@ -111,9 +123,13 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
   return chunks;
 }
 
-async function collectFiles(root: string, realRoot: string): Promise<string[]> {
+async function collectFiles(
+  root: string,
+  realRoot: string,
+  rtl: boolean
+): Promise<string[]> {
   const found: string[] = [];
-  await walk(root, realRoot, root, found);
+  await walk(root, realRoot, root, found, rtl);
   found.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   return found;
 }
@@ -122,7 +138,8 @@ async function walk(
   root: string,
   realRoot: string,
   directory: string,
-  found: string[]
+  found: string[],
+  rtl: boolean
 ): Promise<void> {
   const entries = await readdir(directory, { withFileTypes: true });
   entries.sort((left, right) =>
@@ -153,11 +170,11 @@ async function walk(
       if (SKIP_DIRECTORIES.has(entry.name) || entry.name.startsWith('.')) {
         continue;
       }
-      await walk(root, realRoot, full, found);
+      await walk(root, realRoot, full, found, rtl);
       continue;
     }
     if (!entry.isFile()) continue;
-    if (!isSourceFile(entry.name)) continue;
+    if (!isSourceFile(entry.name, rtl)) continue;
     const relative = path.relative(root, full);
     if (escapesRoot(relative)) {
       throw new CodeImageError(
@@ -177,9 +194,26 @@ function escapesRoot(relative: string): boolean {
   );
 }
 
-function isSourceFile(name: string): boolean {
+function isSourceFile(name: string, rtl: boolean): boolean {
   if (name.endsWith('.d.ts') || name.endsWith('.min.js')) return false;
-  return SOURCE_EXTENSIONS.has(path.extname(name));
+  const ext = path.extname(name);
+  return SOURCE_EXTENSIONS.has(ext) || (rtl && RTL_EXTENSIONS.has(ext));
+}
+
+function scanVerilog(filePath: string, source: string): CodeChunk[] {
+  return verilogModules(source).map((entry) => {
+    // Leading underscores distinguish legal names such as _fifo and fifo.
+    const name = entry.name.startsWith('\\')
+      ? sanitizeName(entry.name)
+      : entry.name;
+    return {
+      ...entry,
+      id: chunkId(filePath, entry.start, entry.end, 'module', name),
+      path: filePath,
+      kind: 'module',
+      name,
+    };
+  });
 }
 
 function scanTypeScript(filePath: string, text: string): CodeChunk[] {
