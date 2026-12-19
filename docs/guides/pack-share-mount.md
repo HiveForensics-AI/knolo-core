@@ -158,6 +158,11 @@ and the principal the policy allows. For this image that principal is
 command. It does not rebuild the image. The publisher's `knolo-mcp.json`
 stays on the publisher machine because its paths are absolute there.
 
+With `knolo mount add publisher/slug@latest`, the first install records the
+resolved version in `knolo.lock.json`. Subsequent mounts use that pin, even
+when the cache needs to be refilled. Use `knolo outdated` to check for a
+newer version. Share the exact version or digest with another project.
+
 ```bash
 export HOME="$KNOLO_PACK_RECEIVER"
 mkdir -p "$HOME/image" "$HOME/audit"
