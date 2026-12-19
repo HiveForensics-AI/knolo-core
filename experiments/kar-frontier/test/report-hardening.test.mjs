@@ -123,3 +123,29 @@ test('renders real results/summary.json cleanly without NaN or undefined', () =>
   assert.equal(report.includes('NaN'), false);
   assert.equal(report.includes('undefined'), false);
 });
+
+test('rejects boxed primitives, guards percent scaling overflow, and snapshots scenario rows once', () => {
+  assert.throws(() => renderReport(new String('a'.repeat(50_000))), TypeError);
+  let baselineReads = 0;
+  const rowA = {};
+  Object.defineProperty(rowA, 'baseline', {
+    enumerable: true,
+    get() {
+      baselineReads += 1;
+      return { mean: 0.2, n: 10 };
+    },
+  });
+  Object.defineProperty(rowA, 'union', {
+    enumerable: true,
+    value: { mean: 0.8, n: 10 },
+  });
+  const report = renderReport({
+    methods: { baseline: { opposition: { mean: 1e308, n: 1 } } },
+    byScenario: { A: rowA },
+    harvestLeaders: [],
+    graph: new String('b'.repeat(50_000)),
+  });
+  assert.equal(report.includes('Infinity'), false);
+  // reading() snapshots rowA.baseline once; scenario table reads once
+  assert.ok(baselineReads <= 2, `expected <=2 reads, got ${baselineReads}`);
+});

@@ -1,10 +1,18 @@
+import { types } from 'node:util';
+
 const MAX_ENTRIES = 10_000;
 const hasOwnProp = Object.prototype.hasOwnProperty;
 
 function isPlainObjectLike(value) {
   if (value === null || typeof value !== 'object') return false;
   try {
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    if (
+      Array.isArray(value) ||
+      ArrayBuffer.isView(value) ||
+      types.isBoxedPrimitive(value)
+    ) {
+      return false;
+    }
     hasOwnProp.call(value, '__probe__');
     return true;
   } catch {
@@ -109,7 +117,9 @@ function sanitizeCell(value) {
 
 function pct(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a';
-  return `${formatFixed(value * 100, 1)}%`;
+  const scaled = value * 100;
+  if (!Number.isFinite(scaled)) return 'n/a';
+  return `${formatFixed(scaled, 1)}%`;
 }
 
 function readCi95(stat) {
@@ -155,26 +165,26 @@ function finiteMean(stat) {
 }
 
 function reading(summary, methods, byScenario, graph, harvestLeaders) {
-  const rows = ownEntries(byScenario).filter(([scenario]) => scenario !== 'N');
-  const moved = rows.filter(
-    ([, row]) =>
-      finiteMean(readOwn(row, 'baseline')) !== finiteMean(readOwn(row, 'union'))
-  );
+  const rows = ownEntries(byScenario)
+    .filter(([scenario]) => scenario !== 'N')
+    .map(([scenario, row]) => ({
+      scenario,
+      baseline: finiteMean(readOwn(row, 'baseline')),
+      union: finiteMean(readOwn(row, 'union')),
+      graph: finiteMean(readOwn(row, 'graph')),
+    }));
+  const moved = rows.filter((row) => row.baseline !== row.union);
   const movedText = moved.length
     ? moved
         .map(
-          ([scenario, row]) =>
-            `${sanitizeCell(scenario)} from ${pct(finiteMean(readOwn(row, 'baseline')))} to ${pct(finiteMean(readOwn(row, 'union')))}`
+          (row) =>
+            `${sanitizeCell(row.scenario)} from ${pct(row.baseline)} to ${pct(row.union)}`
         )
         .join('; ')
     : 'no adversarial scenario';
   const unchanged = rows
-    .filter(
-      ([, row]) =>
-        finiteMean(readOwn(row, 'baseline')) ===
-        finiteMean(readOwn(row, 'union'))
-    )
-    .map(([scenario]) => sanitizeCell(scenario));
+    .filter((row) => row.baseline === row.union)
+    .map((row) => sanitizeCell(row.scenario));
   const b = readOwnObject(byScenario, 'B');
   const d = readOwnObject(byScenario, 'D');
   const h = readOwnObject(byScenario, 'H');
@@ -182,10 +192,7 @@ function reading(summary, methods, byScenario, graph, harvestLeaders) {
   const bRaised = ['morphology', 'cues', 'cue-harvest', 'union'].every(
     (name) => finiteMean(readOwn(b, name)) === bUnionMean
   );
-  const graphSame = rows.every(
-    ([, row]) =>
-      finiteMean(readOwn(row, 'graph')) === finiteMean(readOwn(row, 'baseline'))
-  );
+  const graphSame = rows.every((row) => row.graph === row.baseline);
   const baselineMethod = readOwnObject(methods, 'baseline');
   const unionMethod = readOwnObject(methods, 'union');
   const baselineQualMean = finiteMean(readOwn(baselineMethod, 'qualifier'));
