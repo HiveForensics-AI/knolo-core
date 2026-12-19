@@ -375,10 +375,14 @@ test('validateSynthesis rejects invalid policy.requireCitations and statusForHit
   const evidence = [makeEvidence('e1', 'fact')];
   const validOutput = {
     text: 'Answer',
-    claims: [{ statement: 'Claim', evidenceIds: ['e1'] }],
+    claims: [{ text: 'Claim', evidenceIds: ['e1'] }],
     citations: [{ evidenceId: 'e1', excerpt: 'fact' }],
     gaps: [],
   };
+
+  assert.doesNotThrow(() =>
+    validateSynthesis(validOutput, evidence, CORTEX_DEFAULT_POLICY)
+  );
 
   assert.throws(
     () =>
@@ -386,7 +390,7 @@ test('validateSynthesis rejects invalid policy.requireCitations and statusForHit
         ...CORTEX_DEFAULT_POLICY,
         requireCitations: 'yes',
       }),
-    CortexError
+    (err) => err instanceof CortexError && err.code === 'CORTEX_POLICY_INVALID'
   );
   assert.throws(
     () =>
@@ -394,7 +398,7 @@ test('validateSynthesis rejects invalid policy.requireCitations and statusForHit
         ...CORTEX_DEFAULT_POLICY,
         requireCitations: 1,
       }),
-    CortexError
+    (err) => err instanceof CortexError && err.code === 'CORTEX_POLICY_INVALID'
   );
   assert.throws(
     () =>
@@ -404,7 +408,7 @@ test('validateSynthesis rejects invalid policy.requireCitations and statusForHit
           throw new Error('boom');
         },
       }),
-    CortexError
+    (err) => err instanceof CortexError && err.code === 'CORTEX_POLICY_INVALID'
   );
 
   assert.throws(() => statusForHits(1.5), CortexError);
