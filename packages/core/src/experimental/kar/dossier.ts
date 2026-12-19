@@ -83,19 +83,73 @@ export function karDossierStatusStatement(status: Status): string {
  * Build one dossier for one proposition.
  * Uses the frozen session, evaluation, explanation, and certificate only.
  */
+function createDossierFromSnapshot(input: {
+  image: KarImageInput;
+  graph: unknown;
+  plan: unknown;
+  proposition: string;
+}): KarDossier {
+  const session = createKarSession({ image: input.image, graph: input.graph });
+  const evaluation = evaluateKar(session, {
+    proposition: input.proposition,
+    plan: input.plan,
+  });
+  return dossierFromEvaluation(session, evaluation);
+}
+
 export function createKarDossier(input: {
   image: KarImageInput;
   graph: unknown;
   plan: unknown;
   proposition: string;
 }): KarDossier {
-  const snapshottedPlan = snapshotDossierPlan(input.plan);
-  const session = createKarSession({ image: input.image, graph: input.graph });
-  const evaluation = evaluateKar(session, {
-    proposition: input.proposition,
+  const budget: SnapshotBudget = {
+    visited: 0,
+    descriptors: 0,
+    textChars: 0,
+    cache: new Map(),
+  };
+  let snapshottedImage: Uint8Array | ArrayBuffer;
+  try {
+    snapshottedImage = snapshotDossierImage(input.image, budget);
+  } catch (error) {
+    if (error instanceof DossierInputError) {
+      throw new KarError(error.code, error.message);
+    }
+    throw new KarError(
+      'KAR_IMAGE_REJECTED',
+      'KAR image input must be V5 bytes or a mounted V5 image.'
+    );
+  }
+  const initialSeen = new Set<object>();
+  if (input && typeof input === 'object') initialSeen.add(input);
+  if (input.image && typeof input.image === 'object')
+    initialSeen.add(input.image);
+  const state: StrictSnapshotState = { seen: initialSeen, budget };
+  let snapshottedGraph: unknown;
+  try {
+    snapshottedGraph = snapshotDossierGraphValue(input.graph, state, 0);
+  } catch (error) {
+    if (error instanceof DossierInputError) {
+      throw new KarError('KAR_GRAPH_INVALID', error.message);
+    }
+    throw new KarError('KAR_GRAPH_INVALID', 'KAR graph is not a valid graph.');
+  }
+  let snapshottedPlan: unknown;
+  try {
+    snapshottedPlan = snapshotDossierGraphValue(input.plan, state, 0);
+  } catch (error) {
+    if (error instanceof DossierInputError) {
+      throw new KarError('KAR_PLAN_INVALID', error.message);
+    }
+    throw new KarError('KAR_PLAN_INVALID', 'KAR plan is not a valid plan.');
+  }
+  return createDossierFromSnapshot({
+    image: snapshottedImage,
+    graph: snapshottedGraph,
     plan: snapshottedPlan,
+    proposition: input.proposition,
   });
-  return dossierFromEvaluation(session, evaluation);
 }
 
 export function renderKarDossier(dossier: KarDossier): string {
@@ -305,6 +359,15 @@ function defineDossierValue(
   Object.defineProperty(target, key, desc);
 }
 
+function appendArrayValue<T>(target: T[], value: T): void {
+  const desc = Object.create(null) as PropertyDescriptor;
+  desc.value = value;
+  desc.enumerable = true;
+  desc.writable = true;
+  desc.configurable = true;
+  Object.defineProperty(target, target.length, desc);
+}
+
 function defineDossierFields<T extends object>(
   target: T,
   fields: Record<string, unknown>
@@ -318,35 +381,12 @@ function defineDossierFields<T extends object>(
   return target;
 }
 
-function snapshotDossierPlan(plan: unknown): unknown {
-  const budget: SnapshotBudget = {
-    visited: 0,
-    descriptors: 0,
-    textChars: 0,
-    cache: new Map(),
-  };
-  const state: StrictSnapshotState = { seen: new Set(), budget };
-  try {
-    return snapshotDossierGraphValue(plan, state, 0);
-  } catch (error) {
-    if (error instanceof DossierInputError) {
-      throw new KarError('KAR_PLAN_INVALID', error.message);
-    }
-    throw new KarError('KAR_PLAN_INVALID', 'KAR plan is not a valid plan.');
-  }
-}
-
 function realArrayBufferByteLength(buffer: unknown): number | null {
   if (!buffer || typeof buffer !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH)
     return null;
   try {
     const byteLength = reflectApply(ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
-    if (
-      typeof byteLength !== 'number' ||
-      byteLength < 0 ||
-      byteLength > MAX_DOSSIER_IMAGE_BYTES
-    )
-      return null;
+    if (typeof byteLength !== 'number' || byteLength < 0) return null;
     if (
       ARRAY_BUFFER_DETACHED &&
       reflectApply(ARRAY_BUFFER_DETACHED, buffer, []) === true
@@ -400,7 +440,7 @@ function cloneRealUint8Array(value: unknown): Uint8Array | null {
 
 function cloneRealArrayBuffer(value: unknown): ArrayBuffer | null {
   const byteLength = realArrayBufferByteLength(value);
-  if (byteLength === null) return null;
+  if (byteLength === null || byteLength > MAX_DOSSIER_IMAGE_BYTES) return null;
   try {
     const copy = new Uint8Array(byteLength);
     reflectApply(UINT8_SET, copy, [new Uint8Array(value as ArrayBuffer)]);
@@ -516,7 +556,10 @@ function captureArrayOnce(
   } catch {
     rejectDossierInput(path + ' could not be inspected.');
   }
-  budget.descriptors += keys.length;
+  const elementKeyCount = keys.includes('length')
+    ? keys.length - 1
+    : keys.length;
+  budget.descriptors += elementKeyCount;
   if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
     rejectDossierInput(path + ' exceeds maximum descriptor lookup budget.');
   }
@@ -560,7 +603,10 @@ function captureArrayOnce(
     const descriptor = arrayDescriptors.get(index);
     if (!descriptor)
       rejectDossierInput(path + '[' + index + '] is a sparse array hole.');
-    items.push(readOwnDossierField(array, String(index), descriptor).value);
+    appendArrayValue(
+      items,
+      readOwnDossierField(array, String(index), descriptor).value
+    );
   }
   const captured: CapturedArray = { kind: 'array', length, items };
   budget.cache.set(array, captured);
@@ -605,12 +651,12 @@ function captureRecordOnce(
     }
     if (!descriptor)
       rejectDossierInput(path + '.' + key + ' descriptor is missing.');
-    descriptors.push([key, descriptor]);
+    appendArrayValue(descriptors, [key, descriptor]);
   }
   const entries: { key: string; enumerable: boolean; value: unknown }[] = [];
   for (const [key, descriptor] of descriptors) {
     const read = readOwnDossierField(record, key, descriptor);
-    entries.push({
+    appendArrayValue(entries, {
       key,
       enumerable: descriptor.enumerable === true,
       value: read.value,
@@ -672,7 +718,8 @@ function snapshotDossierJson(
       const captured = captureArrayOnce(object, path, state.budget);
       const out: unknown[] = [];
       for (let index = 0; index < captured.length; index += 1) {
-        out.push(
+        appendArrayValue(
+          out,
           snapshotDossierJson(
             captured.items[index],
             path + '[' + index + ']',
@@ -751,7 +798,8 @@ function snapshotDossierGraphValue(
       const captured = captureArrayOnce(object, 'graph/plan', state.budget);
       const out: unknown[] = [];
       for (let index = 0; index < captured.length; index += 1) {
-        out.push(
+        appendArrayValue(
+          out,
           snapshotDossierGraphValue(captured.items[index], state, depth + 1)
         );
       }
@@ -774,7 +822,10 @@ function snapshotDossierGraphValue(
 }
 
 /** Pin the image to a fresh copy of the bytes a mounted image would be remounted from. */
-function snapshotDossierImage(image: unknown): Uint8Array | ArrayBuffer {
+function snapshotDossierImage(
+  image: unknown,
+  budget?: SnapshotBudget
+): Uint8Array | ArrayBuffer {
   const realU8 = cloneRealUint8Array(image);
   if (realU8) return realU8;
   const realBuf = cloneRealArrayBuffer(image);
@@ -791,6 +842,14 @@ function snapshotDossierImage(image: unknown): Uint8Array | ArrayBuffer {
       (typeof mountedKeys)[number],
       PropertyDescriptor | undefined
     >();
+    if (budget) {
+      budget.descriptors += mountedKeys.length;
+      if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
+        rejectDossierInput(
+          'Mounted image exceeds maximum descriptor lookup budget.'
+        );
+      }
+    }
     for (const key of mountedKeys) {
       try {
         descriptors.set(key, Object.getOwnPropertyDescriptor(image, key));
@@ -833,7 +892,7 @@ function snapshotDossierImage(image: unknown): Uint8Array | ArrayBuffer {
   );
 }
 
-function snapshotDossierInput(input: unknown): DossierVerificationInput {
+export function snapshotDossierInput(input: unknown): DossierVerificationInput {
   if (!isPlainDossierRecord(input))
     rejectDossierInput('Dossier verification input must be a plain object.');
   let keys: (string | symbol)[];
@@ -852,8 +911,20 @@ function snapshotDossierInput(input: unknown): DossierVerificationInput {
       );
     ownKeySet.add(key);
   }
+  const budget: SnapshotBudget = {
+    visited: 0,
+    descriptors: 0,
+    textChars: 0,
+    cache: new Map(),
+  };
   // Inspect every known top-level key independently of Reflect.ownKeys before
   // invoking any getter, rejecting any Proxy that hides a present field.
+  budget.descriptors += DOSSIER_INPUT_KEYS.size;
+  if (budget.descriptors > MAX_DOSSIER_DESCRIPTORS) {
+    rejectDossierInput(
+      'Dossier verification input exceeds maximum descriptor lookup budget.'
+    );
+  }
   const descriptors: [string, PropertyDescriptor][] = [];
   for (const key of DOSSIER_INPUT_KEYS) {
     let descriptor: PropertyDescriptor | undefined;
@@ -881,7 +952,7 @@ function snapshotDossierInput(input: unknown): DossierVerificationInput {
           'Dossier verification input.' + key + ' is not enumerable.'
         );
       }
-      descriptors.push([key, descriptor]);
+      appendArrayValue(descriptors, [key, descriptor]);
     }
   }
   const fields = new Map<string, SnapshotField>();
@@ -896,12 +967,6 @@ function snapshotDossierInput(input: unknown): DossierVerificationInput {
       'Dossier verification input.proposition must be a string.'
     );
   }
-  const budget: SnapshotBudget = {
-    visited: 0,
-    descriptors: 0,
-    textChars: 0,
-    cache: new Map(),
-  };
   chargeText(proposition, 'proposition', budget);
   const rawImage = field('image').value;
   const initialSeen = new Set<object>([input]);
@@ -912,7 +977,7 @@ function snapshotDossierInput(input: unknown): DossierVerificationInput {
   const snapshot = defineDossierFields(
     Object.create(null) as Record<string, unknown>,
     {
-      image: snapshotDossierImage(rawImage),
+      image: snapshotDossierImage(rawImage, budget),
       graph: snapshotDossierGraphValue(field('graph').value, state, 0),
       plan: snapshotDossierGraphValue(field('plan').value, state, 0),
       proposition,
@@ -958,7 +1023,7 @@ function snapshotDossierInput(input: unknown): DossierVerificationInput {
   return snapshot;
 }
 
-function dossierFailure(
+export function dossierFailure(
   error: unknown,
   defaultCode = 'KAR_RESULT_INVALID',
   defaultReason = 'Dossier verification failed.'
@@ -990,18 +1055,20 @@ function dossierFailure(
   }
 }
 
-function normalizeFailureVerdict(verdict: KarVerification): KarVerification {
+export function normalizeFailureVerdict(
+  verdict: KarVerification
+): KarVerification {
+  const rawCode = verdict.code;
+  const rawReason = verdict.reason;
+  const rawStatus = verdict.status;
   const code =
-    typeof verdict.code === 'string' &&
-    ALLOWED_KAR_FAILURE_CODES.has(verdict.code)
-      ? verdict.code
+    typeof rawCode === 'string' && ALLOWED_KAR_FAILURE_CODES.has(rawCode)
+      ? rawCode
       : 'KAR_RESULT_INVALID';
   const reason =
-    typeof verdict.reason === 'string'
-      ? verdict.reason
-      : 'Dossier verification failed.';
-  return verdict.status !== undefined
-    ? { ok: false, code, reason, status: verdict.status }
+    typeof rawReason === 'string' ? rawReason : 'Dossier verification failed.';
+  return rawStatus !== undefined
+    ? { ok: false, code, reason, status: rawStatus }
     : { ok: false, code, reason };
 }
 
@@ -1040,7 +1107,7 @@ function verifyDossierSnapshot(
   if (!verdict.ok) return normalizeFailureVerdict(verdict);
   let actual: KarDossier;
   try {
-    actual = createKarDossier(input);
+    actual = createDossierFromSnapshot(input);
   } catch (error) {
     return dossierFailure(
       error,
@@ -1048,6 +1115,13 @@ function verifyDossierSnapshot(
       'Dossier recomputation failed.'
     );
   }
+  return compareDossierToActual(input, actual);
+}
+
+export function compareDossierToActual(
+  input: DossierVerificationInput,
+  actual: KarDossier
+): KarVerification {
   if (canonicalize(input.manifest) !== canonicalize(actual.manifest)) {
     return {
       ok: false,

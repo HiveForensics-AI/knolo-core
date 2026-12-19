@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
+import {
+  compareDossierToActual,
+  dossierFailure,
+  normalizeFailureVerdict,
+  snapshotDossierInput,
+} from '../dist/experimental/kar/dossier.js';
 import { createKnowledgeImageV5 } from '../dist/index.js';
 import { digest } from '../dist/experimental/kar/canonicalize.js';
 import {
@@ -1246,7 +1252,7 @@ test('K4: user Symbol.iterator and functions in graph/plan are rejected and neve
   assert.equal(v2.code, 'KAR_RESULT_INVALID');
 });
 
-test('K5: failure normalization allows only known KAR codes and reads error message at most once', () => {
+test('K5: getter error wrapping never reads caller message and normalization helpers read each field once', () => {
   const x = baseInput();
   let msgReads = 0;
   const badErr = new Error('ignored');
@@ -1274,7 +1280,64 @@ test('K5: failure normalization allows only known KAR codes and reads error mess
   assert.equal(v.ok, false);
   assert.equal(v.code, 'KAR_RESULT_INVALID');
   assert.equal(typeof v.reason, 'string');
-  assert.ok(msgReads <= 1);
+  // Getter exceptions are replaced by readOwnDossierField before reading badErr.message.
+  assert.equal(msgReads, 0);
+
+  // Direct test of dossierFailure with flipping Error.message getter (read exactly once).
+  let errMsgReads = 0;
+  const flippingErr = new Error('ignored');
+  Object.defineProperty(flippingErr, 'message', {
+    configurable: true,
+    get() {
+      errMsgReads += 1;
+      return errMsgReads === 1 ? 'single-read-error' : 999;
+    },
+  });
+  const f1 = dossierFailure(flippingErr);
+  assert.equal(f1.ok, false);
+  assert.equal(f1.code, 'KAR_RESULT_INVALID');
+  assert.equal(f1.reason, 'single-read-error');
+  assert.equal(errMsgReads, 1);
+
+  // Direct test of normalizeFailureVerdict with flipping code, reason, and status getters.
+  let vCodeReads = 0;
+  let vReasonReads = 0;
+  let vStatusReads = 0;
+  const flippingVerdict = {
+    ok: false,
+    get code() {
+      vCodeReads += 1;
+      return vCodeReads === 1 ? 'KAR_PLAN_INVALID' : 'SPOOFED';
+    },
+    get reason() {
+      vReasonReads += 1;
+      return vReasonReads === 1 ? 'bad plan' : 42;
+    },
+    get status() {
+      vStatusReads += 1;
+      return vStatusReads === 1
+        ? 'UNSATISFIED_EVIDENCE_REQUIREMENTS'
+        : undefined;
+    },
+  };
+  const nv = normalizeFailureVerdict(flippingVerdict);
+  assert.equal(nv.ok, false);
+  assert.equal(nv.code, 'KAR_PLAN_INVALID');
+  assert.equal(nv.reason, 'bad plan');
+  assert.equal(nv.status, 'UNSATISFIED_EVIDENCE_REQUIREMENTS');
+  assert.equal(vCodeReads, 1);
+  assert.equal(vReasonReads, 1);
+  assert.equal(vStatusReads, 1);
+
+  // Disallowed code is normalized to KAR_RESULT_INVALID.
+  const nvBad = normalizeFailureVerdict({
+    ok: false,
+    code: 'NOT_A_KAR_CODE',
+    reason: 'unknown',
+  });
+  assert.equal(nvBad.ok, false);
+  assert.equal(nvBad.code, 'KAR_RESULT_INVALID');
+  assert.equal(nvBad.reason, 'unknown');
 });
 
 test('K6: Object.prototype pollution of sidecar roots, descriptor get/set, and hasOwnProperty fails closed', () => {
@@ -1294,7 +1357,17 @@ test('K6: Object.prototype pollution of sidecar roots, descriptor get/set, and h
     delete Object.prototype.stateRoot;
   }
 
-  // Inherited 'get' on Object.prototype must never be invoked by readOwnDossierField.
+  // Valid control verifies cleanly before pollution.
+  const validControl = verifyNoThrow(baseInput());
+  assert.equal(
+    validControl.ok,
+    true,
+    validControl.code + ': ' + validControl.reason
+  );
+  assert.equal(validControl.code, 'VERIFIED');
+
+  // Inherited 'get' on Object.prototype must never be invoked by readOwnDossierField
+  // or break snapshotDossierInput (which uses null-prototype descriptors).
   const validInput = baseInput();
   let hijackedCalls = 0;
   try {
@@ -1306,21 +1379,32 @@ test('K6: Object.prototype pollution of sidecar roots, descriptor get/set, and h
       configurable: true,
       writable: true,
     });
-    verifyNoThrow(validInput);
+    const snap = snapshotDossierInput(validInput);
+    assert.equal(snap.proposition, validInput.proposition);
     assert.equal(hijackedCalls, 0);
   } finally {
     delete Object.prototype.get;
   }
 
-  // Mutating Object.prototype.hasOwnProperty must not bypass optional field comparison.
+  // End-to-end rendering mismatch produces exact KAR_RESULT_MISMATCH / dossier rendering mismatch.
   const tamperedMd = baseInput();
   tamperedMd.evidenceMarkdown = 'tampered';
+  const v3Full = verifyNoThrow(tamperedMd);
+  assert.equal(v3Full.ok, false);
+  assert.equal(v3Full.code, 'KAR_RESULT_MISMATCH');
+  assert.equal(v3Full.reason, 'dossier rendering mismatch');
+
+  // Isolated comparison test: mutating Object.prototype.hasOwnProperty must not
+  // bypass optional evidenceMarkdown comparison in compareDossierToActual.
+  const actualDossier = createKarDossier(baseInput());
+  const snappedTampered = snapshotDossierInput(tamperedMd);
   const origHasOwnProp = Object.prototype.hasOwnProperty;
   try {
     Object.prototype.hasOwnProperty = () => false;
-    const v3 = verifyNoThrow(tamperedMd);
-    assert.equal(v3.ok, false);
-    assert.notEqual(v3.code, 'VERIFIED');
+    const v3Isolated = compareDossierToActual(snappedTampered, actualDossier);
+    assert.equal(v3Isolated.ok, false);
+    assert.equal(v3Isolated.code, 'KAR_RESULT_MISMATCH');
+    assert.equal(v3Isolated.reason, 'dossier rendering mismatch');
   } finally {
     Object.prototype.hasOwnProperty = origHasOwnProp;
   }
@@ -1421,30 +1505,43 @@ test('K12: createKarDossier rejects depth-40 binary DAG in plan without exponent
   const elapsedMs = performance.now() - start;
   assert.ok(
     elapsedMs < 2000,
-    'expected rapid rejection of depth-40 DAG, took ' + elapsedMs.toFixed(1) + 'ms'
+    'expected rapid rejection of depth-40 DAG, took ' +
+      elapsedMs.toFixed(1) +
+      'ms'
   );
 });
 
-test('K13: createKarDossier rejects oversized arrays with -0, sparse arrays with Object.prototype[i], and TOCTOU minAuthority getter', () => {
+test('K13: createKarDossier enforces node budget, sparse-array rejection, -0 rejection, and single-read minAuthority independently', () => {
   const x = baseInput();
 
-  // 1) Array length > MAX_DOSSIER_NODES with -0 at index 0
-  const hugeWithNegZero = new Array(50_005);
-  hugeWithNegZero[0] = -0;
-  const planHuge = { ...structuredClone(x.plan), extra: hugeWithNegZero };
+  // 0) Valid control succeeds.
+  const control = createKarDossier({
+    image: x.image,
+    graph: x.graph,
+    plan: structuredClone(x.plan),
+    proposition: x.proposition,
+  });
+  assert.equal(control.status, 'SATISFIED');
+
+  // 1) Over-budget dense array (> 100,000 nodes) fails on node budget.
+  const overBudgetDense = new Array(100_001).fill(0);
+  const planOverBudget = { ...structuredClone(x.plan), extra: overBudgetDense };
   assert.throws(
     () =>
       createKarDossier({
         image: x.image,
         graph: x.graph,
-        plan: planHuge,
+        plan: planOverBudget,
         proposition: x.proposition,
       }),
-    (err) => err && err.code === 'KAR_PLAN_INVALID'
+    (err) =>
+      err &&
+      err.code === 'KAR_PLAN_INVALID' &&
+      /snapshot node budget/i.test(err.message)
   );
 
-  // 2) Sparse array in plan with Object.prototype[0] polluted
-  const sparse = new Array(100_000);
+  // 2) In-budget sparse array fails on sparsity without reading Object.prototype[0].
+  const sparse = new Array(10);
   const planSparse = { ...structuredClone(x.plan), extra: sparse };
   let protoReads = 0;
   Object.defineProperty(Object.prototype, '0', {
@@ -1463,14 +1560,37 @@ test('K13: createKarDossier rejects oversized arrays with -0, sparse arrays with
           plan: planSparse,
           proposition: x.proposition,
         }),
-      (err) => err && err.code === 'KAR_PLAN_INVALID'
+      (err) =>
+        err &&
+        err.code === 'KAR_PLAN_INVALID' &&
+        /sparse array/i.test(err.message)
     );
-    assert.equal(protoReads, 0, 'sparse array scan must never read Object.prototype[0]');
+    assert.equal(
+      protoReads,
+      0,
+      'sparse array scan must never read Object.prototype[0]'
+    );
   } finally {
     delete Object.prototype['0'];
   }
 
-  // 3) TOCTOU getter on plan.minAuthority returning 0 then -0 is read once only
+  // 3) Otherwise valid plan with -0 fails specifically on negative zero.
+  const planNegZero = { ...structuredClone(x.plan), minAuthority: -0 };
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: x.image,
+        graph: x.graph,
+        plan: planNegZero,
+        proposition: x.proposition,
+      }),
+    (err) =>
+      err &&
+      err.code === 'KAR_PLAN_INVALID' &&
+      /-0|negative zero/i.test(err.message)
+  );
+
+  // 4) TOCTOU getter on plan.minAuthority returning 0 then -0 is read once only.
   let minAuthReads = 0;
   const planToctou = structuredClone(x.plan);
   Object.defineProperty(planToctou, 'minAuthority', {
@@ -1487,7 +1607,11 @@ test('K13: createKarDossier rejects oversized arrays with -0, sparse arrays with
     plan: planToctou,
     proposition: x.proposition,
   });
-  assert.equal(minAuthReads, 1, 'plan.minAuthority getter must be read at most once');
+  assert.equal(
+    minAuthReads,
+    1,
+    'plan.minAuthority getter must be read at most once'
+  );
   assert.equal(Object.is(created.evaluation.plan.minAuthority, 0), true);
 });
 
@@ -1507,7 +1631,11 @@ test('K14: cyclic input.graph.extra = input reads top-level getters at most once
   const v = verifyNoThrow(x);
   assert.equal(v.ok, false);
   assert.equal(v.code, 'KAR_RESULT_INVALID');
-  assert.equal(propReads, 1, 'top-level getter must not be re-invoked via cycle');
+  assert.equal(
+    propReads,
+    1,
+    'top-level getter must not be re-invoked via cycle'
+  );
 });
 
 test('K15: snapshotDossierImage pre-captures mounted image descriptors before invoking getters', () => {
@@ -1547,4 +1675,200 @@ test('K15: snapshotDossierImage pre-captures mounted image descriptors before in
   assert.equal(v.ok, true, v.code + ': ' + v.reason);
   assert.equal(bytesReads, 1);
   assert.equal(stateRootReads, 1);
+});
+
+test('K16: small Uint8Array view into an oversized (>64 MiB) backing ArrayBuffer at nonzero offset has parity with standalone bytes', () => {
+  const x = baseInput();
+  const srcBytes = x.image instanceof Uint8Array ? x.image : x.image.bytes;
+  const baseline = createKarDossier({
+    image: srcBytes,
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  });
+  assert.equal(baseline.status, 'SATISFIED');
+
+  // 64 MiB + 1 byte backing store, valid image placed at nonzero offset 1024.
+  const hugeBacking = new ArrayBuffer(64 * 1024 * 1024 + 1);
+  const offset = 1024;
+  const slicedView = new Uint8Array(hugeBacking, offset, srcBytes.byteLength);
+  slicedView.set(srcBytes);
+
+  const fromView = createKarDossier({
+    image: slicedView,
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  });
+  assert.equal(fromView.status, 'SATISFIED');
+  assert.deepStrictEqual(fromView.roots, baseline.roots);
+
+  const verified = verifyNoThrow({ ...x, image: slicedView });
+  assert.equal(verified.ok, true, verified.code + ': ' + verified.reason);
+  assert.equal(verified.code, 'VERIFIED');
+
+  // Supplying the oversized whole ArrayBuffer directly is still rejected at both entry points.
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: hugeBacking,
+        graph: x.graph,
+        plan: x.plan,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.code === 'KAR_IMAGE_REJECTED'
+  );
+  const rejectedWhole = verifyNoThrow({ ...x, image: hugeBacking });
+  assert.equal(rejectedWhole.ok, false);
+  assert.equal(rejectedWhole.code, 'KAR_IMAGE_REJECTED');
+});
+
+test('K17: createKarDossier and verifyKarDossier share the same input normalization policy across sidecars, foreign views/buffers, detached buffers, and SharedArrayBuffer', () => {
+  const x = baseInput();
+  const srcBytes = x.image instanceof Uint8Array ? x.image : x.image.bytes;
+  const baseline = createKarDossier({
+    image: srcBytes,
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  });
+
+  // 1) Class-backed sidecar rejected consistently at BOTH creation and verification.
+  class Sidecar {}
+  const classGraph = Object.assign(new Sidecar(), structuredClone(x.graph));
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: srcBytes,
+        graph: classGraph,
+        plan: x.plan,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.code === 'KAR_GRAPH_INVALID'
+  );
+  const vClass = verifyNoThrow({ ...x, graph: classGraph });
+  assert.equal(vClass.ok, false);
+  assert.equal(vClass.code, 'KAR_RESULT_INVALID');
+
+  // 2) Genuinely foreign Uint8Array succeeds at BOTH creation and verification.
+  const foreignU8 = vm.runInNewContext('new Uint8Array(src)', {
+    src: Array.from(srcBytes),
+  });
+  assert.equal(foreignU8 instanceof Uint8Array, false);
+  const createdForeignU8 = createKarDossier({
+    image: foreignU8,
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  });
+  assert.deepStrictEqual(createdForeignU8.roots, baseline.roots);
+  const verifiedForeignU8 = verifyNoThrow({ ...x, image: foreignU8 });
+  assert.equal(
+    verifiedForeignU8.ok,
+    true,
+    verifiedForeignU8.code + ': ' + verifiedForeignU8.reason
+  );
+
+  // 3) Genuinely foreign ArrayBuffer succeeds at BOTH creation and verification.
+  const foreignAb = vm.runInNewContext(
+    '(() => { const u = new Uint8Array(src); return u.buffer; })()',
+    { src: Array.from(srcBytes) }
+  );
+  assert.equal(foreignAb instanceof ArrayBuffer, false);
+  const createdForeignAb = createKarDossier({
+    image: foreignAb,
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  });
+  assert.deepStrictEqual(createdForeignAb.roots, baseline.roots);
+  const verifiedForeignAb = verifyNoThrow({ ...x, image: foreignAb });
+  assert.equal(
+    verifiedForeignAb.ok,
+    true,
+    verifiedForeignAb.code + ': ' + verifiedForeignAb.reason
+  );
+
+  // 4) Local Uint8Array backed by foreign ArrayBuffer succeeds at BOTH creation and verification.
+  const localOverForeign = new Uint8Array(foreignAb);
+  const createdLocalOverForeign = createKarDossier({
+    image: localOverForeign,
+    graph: x.graph,
+    plan: x.plan,
+    proposition: x.proposition,
+  });
+  assert.deepStrictEqual(createdLocalOverForeign.roots, baseline.roots);
+  const verifiedLocalOverForeign = verifyNoThrow({
+    ...x,
+    image: localOverForeign,
+  });
+  assert.equal(verifiedLocalOverForeign.ok, true);
+
+  // 5) Detached ArrayBuffer rejected consistently at BOTH creation and verification.
+  const detachedBuf = new ArrayBuffer(srcBytes.byteLength);
+  new Uint8Array(detachedBuf).set(srcBytes);
+  structuredClone(detachedBuf, { transfer: [detachedBuf] });
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: detachedBuf,
+        graph: x.graph,
+        plan: x.plan,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.code === 'KAR_IMAGE_REJECTED'
+  );
+  const verifiedDetached = verifyNoThrow({ ...x, image: detachedBuf });
+  assert.equal(verifiedDetached.ok, false);
+  assert.equal(verifiedDetached.code, 'KAR_IMAGE_REJECTED');
+
+  // 6) Uint8Array backed by SharedArrayBuffer rejected consistently at BOTH creation and verification.
+  const sab = new SharedArrayBuffer(srcBytes.byteLength);
+  const sabView = new Uint8Array(sab);
+  sabView.set(srcBytes);
+  assert.throws(
+    () =>
+      createKarDossier({
+        image: sabView,
+        graph: x.graph,
+        plan: x.plan,
+        proposition: x.proposition,
+      }),
+    (err) => err && err.code === 'KAR_IMAGE_REJECTED'
+  );
+  const verifiedSab = verifyNoThrow({ ...x, image: sabView });
+  assert.equal(verifiedSab.ok, false);
+  assert.equal(verifiedSab.code, 'KAR_IMAGE_REJECTED');
+});
+
+test('K18: descriptor lookup accounting counts actual descriptor reads without double-counting array length', () => {
+  const x = baseInput();
+  // Create a nested array whose total descriptor lookups exceed MAX_DOSSIER_DESCRIPTORS (100,000)
+  // only on the final layer, verifying that lookup accounting rejects before exceeding 100,000 actual calls.
+  let actualDescCalls = 0;
+  function makeTrackedArray(len, child) {
+    const arr = new Array(len).fill(0);
+    if (child !== undefined) arr[0] = child;
+    return new Proxy(arr, {
+      getOwnPropertyDescriptor(target, prop) {
+        actualDescCalls += 1;
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
+    });
+  }
+  // 10 arrays of length 10,000 -> each costs 1 (length) + 10,000 (elements) = 10,001 descriptors;
+  // 10th layer crosses 100,000 before reading its element descriptors.
+  let nested = makeTrackedArray(10_000);
+  for (let i = 0; i < 9; i += 1) {
+    nested = makeTrackedArray(10_000, nested);
+  }
+  x.graph.extra = nested;
+  const v = verifyNoThrow(x);
+  assert.equal(v.ok, false);
+  assert.equal(v.code, 'KAR_RESULT_INVALID');
+  assert.match(v.reason, /descriptor lookup budget/i);
+  assert.ok(
+    actualDescCalls <= 100_000,
+    'expected <= 100,000 actual descriptor calls, got ' + actualDescCalls
+  );
 });
