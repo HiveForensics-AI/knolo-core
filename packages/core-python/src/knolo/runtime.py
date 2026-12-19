@@ -362,7 +362,11 @@ def _parse_blocks(payload: Any) -> tuple[tuple[str, ...], tuple[str | None, ...]
             heading = _optional_str(item.get("heading"))
             doc_id = _optional_str(item.get("docId"))
             namespace = _optional_str(item.get("namespace"))
-            length = _optional_int(item.get("len"), minimum=0)
+            # A block's token count must fit in a sane range. An untrusted
+            # pack can carry an arbitrary-precision int here; values beyond
+            # 2^31-1 later overflow float conversion in BM25 scoring. Treat
+            # them as absent and fall back to the real tokenized length.
+            length = _optional_int(item.get("len"), minimum=0, maximum=(1 << 31) - 1)
         else:
             text = "" if item is None else str(item)
             heading = None
@@ -433,10 +437,17 @@ def _optional_str(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def _optional_int(value: Any, *, minimum: int | None = None) -> int | None:
+def _optional_int(
+    value: Any,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int | None:
     if not _is_int(value):
         return None
     if minimum is not None and value < minimum:
+        return None
+    if maximum is not None and value > maximum:
         return None
     return value
 
