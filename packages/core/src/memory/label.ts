@@ -3,7 +3,11 @@ import { normalize } from '../tokenize.js';
 export function normalizeMemoryLabel(label: string): string {
   if (typeof label !== 'string') return '';
 
-  const lowered = label.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().trim();
+  const lowered = label
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .trim();
   if (!lowered) return '';
 
   const dotted = lowered
@@ -32,11 +36,19 @@ export function validateMemoryLabels(
 ): string[] {
   if (labels === undefined || labels === null) return [];
 
-  const values = typeof labels === 'string' ? [labels] : labels;
+  if (typeof labels !== 'string' && !Array.isArray(labels)) {
+    throw new Error('Memory labels must be a string or an array of strings.');
+  }
+  const values: readonly unknown[] =
+    typeof labels === 'string' ? [labels] : labels;
   const seen = new Set<string>();
   const out: string[] = [];
 
-  for (const label of values) {
+  for (let i = 0; i < values.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(values, i)) {
+      throw new Error('Memory labels must be strings.');
+    }
+    const label = values[i];
     if (typeof label !== 'string') {
       throw new Error('Memory labels must be strings.');
     }
