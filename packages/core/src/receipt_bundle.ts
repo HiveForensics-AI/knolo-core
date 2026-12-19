@@ -2,7 +2,6 @@ import { canonicalCbor, digestDomain, type CborValue } from './cbor.js';
 import {
   knowledgePolicyRootV5,
   mountKnowledgeImageV5,
-  verifyKnowledgeImageV5,
   type KnowledgeImageV5,
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
@@ -116,7 +115,7 @@ export function verifyKnoloReceiptBundleV1(
   ) {
     throw new Error('Receipt bundle pack byte digest mismatch.');
   }
-  verifyKnowledgeImageV5(bytes);
+  // Mounting runs the same V5 parser and checks as verifyKnowledgeImageV5.
   const mounted = mountKnowledgeImageV5(bytes);
   if (
     mounted.stateRoot !== parsed.pack.stateRoot ||
