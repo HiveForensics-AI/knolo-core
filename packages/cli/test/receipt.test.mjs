@@ -1354,12 +1354,17 @@ test('verify and cite can require an exact recorded query', async () => {
     assert.equal(report.ok, true);
     const answer = await run(['cite', ...args, query]);
     assert.equal(answer.version, 'knolo-verified-answer-v1');
-    await assert.rejects(run(['verify', ...args, query + ' ']), /does not match/);
+    await assert.rejects(
+      run(['verify', ...args, query + ' ']),
+      /does not match/
+    );
     await assert.rejects(
       run(['cite', ...args, 'billing', '--out', 'wrong.json']),
       /does not match.*Nothing was written/
     );
-    await assert.rejects(access(path.join(cwd, 'wrong.json')), { code: 'ENOENT' });
+    await assert.rejects(access(path.join(cwd, 'wrong.json')), {
+      code: 'ENOENT',
+    });
     await assert.rejects(run(['verify', ...args]), /requires a value/);
     await assert.rejects(
       run(['verify', ...args, query, '--expect-query', query]),
