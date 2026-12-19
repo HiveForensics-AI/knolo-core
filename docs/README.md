@@ -127,6 +127,10 @@ operational guides for Knolo.
   published `@knolo/mcp@0.2.5` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
   were met.
+- [LiveKit Agents](integrations/livekit-agents.md) — a Python smoke that calls
+  published `@knolo/mcp@0.2.5` over stdio through LiveKit `MCPServerStdio`.
+  Knolo does not call a model. A search returns a query receipt. `SATISFIED`
+  means evidence requirements were met.
 - [AgentScope](integrations/agentscope.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.5` over stdio through AgentScope `MCPClient`.
   Knolo does not call a model. A search returns a query receipt.
