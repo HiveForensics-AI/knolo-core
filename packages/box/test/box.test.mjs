@@ -2927,6 +2927,71 @@ test('a secret added to an unpinned scope is detected as blocked on rebuild', as
   }
 });
 
+test('native transcript arrays retain only direct text blocks and reuse equivalent pins', async () => {
+  const home = await tempHome();
+  try {
+    const sessions = path.join(home, 'sessions');
+    const session = path.join(sessions, 'demo');
+    await mkdir(session, { recursive: true });
+    await writeFile(path.join(session, 'summary.json'), '{}');
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: home,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [sessions] },
+      },
+    };
+    const block = (text) => ({ type: 'text', text });
+    const writeChat = async (content) => {
+      const turns = [
+        { type: 'system', content: [block('excluded system')] },
+        { type: 'user', content: [block('excluded size' + 'x'.repeat(8192))] },
+        { type: 'assistant', content },
+        { type: 'user', content: [block('next question')] },
+      ];
+      await writeFile(
+        path.join(session, 'chat_history.jsonl'),
+        turns.map((turn) => JSON.stringify(turn)).join('\n')
+      );
+    };
+    await writeChat([
+      block('first line'),
+      { type: 'tool_result', content: [block('excluded nested')] },
+      { type: 'reasoning', text: 'excluded reasoning' },
+      { type: 'tool_use', text: 'excluded tool' },
+      { text: 'excluded untyped' },
+      block({ text: 'excluded object' }),
+      null,
+      'excluded bare string',
+      block('second line'),
+    ]);
+    const initial = await buildBox(config);
+    const text = await indexedText(config.output);
+    assert.match(text, /locator: turn 2\n\nfirst line\nsecond line/u);
+    assert.match(text, /locator: turn 3\n\nnext question/u);
+    assert.doesNotMatch(text, /excluded/u);
+
+    await writeChat(
+      JSON.stringify([block('first line'), block('second line')])
+    );
+    const equivalent = await buildBox(config);
+    assert.deepEqual(equivalent.scopes.transcripts, initial.scopes.transcripts);
+    await writeChat([block('revised text')]);
+    const changed = await buildBox(config);
+    assert.notEqual(
+      changed.scopes.transcripts.stateRoot,
+      initial.scopes.transcripts.stateRoot
+    );
+    assert.match(await indexedText(config.output), /revised text/u);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('overlapping transcript roots and a symlinked summary index a session once', async () => {
   const home = await tempHome();
   try {
