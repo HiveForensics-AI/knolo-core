@@ -1858,20 +1858,45 @@ function parseScalar(value) {
     ((value.startsWith('"') && value.endsWith('"')) ||
       (value.startsWith("'") && value.endsWith("'")))
   ) {
-    const quote = value[0];
-    const body = value.slice(1, -1);
-    return quote === '"'
-      ? body.replace(/\\([\\"])/g, '$1')
-      : body.replace(/''/g, "'");
+    if (value[0] === '"') return JSON.parse(value);
+    return value.slice(1, -1).replace(/''/g, "'");
   }
   return value;
+}
+
+function stripYamlComment(line) {
+  let quote;
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (quote === '"') {
+      if (char === '\\') i += 1;
+      else if (char === '"') quote = undefined;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'" && line[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      if (char === "'") quote = undefined;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      continue;
+    }
+    if (char === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i).trimEnd();
+    }
+  }
+  return line;
 }
 
 function parseSimpleYaml(content) {
   const rawLines = content
     .split(/\n/)
     .map((line) => line.replace(/\r$/, '').replace(/\t/g, '  '));
-  const lines = rawLines.map((line) => line.replace(/\s+#.*$/, ''));
+  const lines = rawLines.map(stripYamlComment);
 
   const root = {};
   const stack = [{ indent: -1, value: root }];

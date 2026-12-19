@@ -1600,7 +1600,7 @@ async function testCliEmbedsAgentsFromDirectory() {
       [
         'id: mobile.agent',
         'version: 1',
-        'name: Mobile Agent',
+        'name: "Mobile # Agent"',
         'systemPrompt:',
         '  - Mobile helper line one',
         '  - Mobile helper line two',
