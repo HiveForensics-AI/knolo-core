@@ -2,6 +2,22 @@ import { floorMicros } from './cover.js';
 import { isFrontier } from './graph.js';
 import { FRONTIERS, PROFILES, type Bounds, type Frontier, type Plan, type WitnessRecord } from './types.js';
 
+const reflectApplyPlan: typeof Reflect.apply = Reflect.apply;
+const objectHasOwnPropertyPlan = Object.prototype.hasOwnProperty;
+function hasOwnPlanField(target: object, key: PropertyKey): boolean {
+  return reflectApplyPlan(objectHasOwnPropertyPlan, target, [key]) as boolean;
+}
+
+function definePlanValue(target: object, key: PropertyKey, value: unknown): void {
+  // Null-prototype descriptor so polluted Object.prototype.get/set cannot invalidate it.
+  const descriptor = Object.create(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.enumerable = true;
+  descriptor.writable = true;
+  descriptor.configurable = true;
+  Object.defineProperty(target, key, descriptor);
+}
+
 function onlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
@@ -94,10 +110,11 @@ function validateAnchor(input: unknown): Plan['anchor'] | null {
     for (const item of input.witness) {
       if (!isRecord(item) || !onlyKeys(item, ['nodeId', 'queryTerm'])) return null;
       if (typeof item.nodeId !== 'string' || item.nodeId.length === 0) return null;
-      const record: WitnessRecord = { nodeId: item.nodeId };
-      if (item.queryTerm !== undefined) {
+      const record = Object.create(null) as WitnessRecord;
+      definePlanValue(record, 'nodeId', item.nodeId);
+      if (hasOwnPlanField(item, 'queryTerm') && item.queryTerm !== undefined) {
         if (typeof item.queryTerm !== 'string') return null;
-        record.queryTerm = item.queryTerm;
+        definePlanValue(record, 'queryTerm', item.queryTerm);
       }
       witness.push(record);
     }
@@ -111,7 +128,7 @@ function validateFrontierMap(input: unknown): Record<string, Frontier> | null {
   const map: Record<string, Frontier> = {};
   for (const [symbol, label] of Object.entries(input)) {
     if (symbol.length === 0 || !isFrontier(label)) return null;
-    map[symbol] = label;
+    definePlanValue(map, symbol, label);
   }
   return map;
 }
@@ -120,10 +137,10 @@ function validateFrontierRecord<T>(input: unknown, parse: (value: unknown) => T 
   if (!isRecord(input) || !onlyKeys(input, FRONTIERS)) return null;
   const out = {} as Record<Frontier, T>;
   for (const frontier of FRONTIERS) {
-    if (!(frontier in input)) return null;
+    if (!hasOwnPlanField(input, frontier)) return null;
     const parsed = parse(input[frontier]);
     if (parsed === null) return null;
-    out[frontier] = parsed;
+    definePlanValue(out, frontier, parsed);
   }
   return out;
 }
@@ -145,7 +162,7 @@ function validateBounds(input: unknown): Bounds | null {
   const bounds = {} as Bounds;
   for (const name of names) {
     if (!integer(input[name]) || (input[name] as number) < 0) return null;
-    bounds[name] = input[name] as number;
+    definePlanValue(bounds, name, input[name] as number);
   }
   return bounds;
 }
