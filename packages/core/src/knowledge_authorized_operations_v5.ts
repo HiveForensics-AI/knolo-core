@@ -45,57 +45,110 @@ export function executeKnowledgeAuthorizedOperationV5<T>(
   if (typeof mutation !== 'function') {
     throw new Error('V5 authorized operation mutation is required.');
   }
-  validateRequest(request);
+  const snapshot = validateAndSnapshotRequest(request);
   const allowed =
     boundary.authorize({
-      ...request,
-      details: copyDetails(request.details),
+      ...snapshot,
+      details: copyDetails(snapshot.details),
     }) === true;
   boundary.audit({
-    ...request,
-    details: copyDetails(request.details),
+    ...snapshot,
+    details: copyDetails(snapshot.details),
     allowed,
   });
   if (!allowed) {
-    throw new Error(`V5 ${request.operation} operation authorization denied.`);
+    throw new Error(`V5 ${snapshot.operation} operation authorization denied.`);
   }
   return mutation();
 }
 
-function validateRequest(request: KnowledgeAuthorizedOperationRequestV1): void {
-  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownProperty(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function validateAndSnapshotRequest(
+  request: KnowledgeAuthorizedOperationRequestV1
+): KnowledgeAuthorizedOperationRequestV1 {
+  if (!isPlainRecord(request)) {
     throw new Error('V5 authorized operation request is required.');
   }
-  if (!request.actor || typeof request.actor !== 'string') {
+  const actor = ownProperty(request, 'actor');
+  if (typeof actor !== 'string' || !actor.trim()) {
     throw new Error('V5 authorized operation actor is required.');
   }
+  const operation = ownProperty(request, 'operation');
   if (
-    !['commit', 'merge', 'policy', 'authority', 'sync'].includes(
-      request.operation
-    )
+    typeof operation !== 'string' ||
+    !['commit', 'merge', 'policy', 'authority', 'sync'].includes(operation)
   ) {
     throw new Error('V5 authorized operation kind is invalid.');
   }
-  if (request.details !== undefined) {
-    if (
-      typeof request.details !== 'object' ||
-      request.details === null ||
-      Array.isArray(request.details)
-    ) {
+  const stateRoot = ownProperty(request, 'stateRoot');
+  if (
+    stateRoot !== undefined &&
+    (typeof stateRoot !== 'string' || !stateRoot.trim())
+  ) {
+    throw new Error('V5 authorized operation stateRoot must be a string.');
+  }
+  const planRoot = ownProperty(request, 'planRoot');
+  if (
+    planRoot !== undefined &&
+    (typeof planRoot !== 'string' || !planRoot.trim())
+  ) {
+    throw new Error('V5 authorized operation planRoot must be a string.');
+  }
+  const details = ownProperty(request, 'details');
+  let snapshotDetails: Readonly<Record<string, string>> | undefined;
+  if (details !== undefined) {
+    if (!isPlainRecord(details)) {
       throw new Error('V5 authorized operation details must be a record.');
     }
-    for (const [key, value] of Object.entries(request.details)) {
+    const copied: Record<string, string> = {};
+    for (const [key, value] of Object.entries(details)) {
       if (!key || typeof value !== 'string') {
         throw new Error(
           'V5 authorized operation details must contain string values.'
         );
       }
+      Object.defineProperty(copied, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
+    snapshotDetails = copied;
   }
+  const snapshot: KnowledgeAuthorizedOperationRequestV1 = {
+    operation: operation as KnowledgeAuthorizedOperationV1,
+    actor,
+  };
+  if (stateRoot !== undefined) snapshot.stateRoot = stateRoot as Digest;
+  if (planRoot !== undefined) snapshot.planRoot = planRoot as Digest;
+  if (snapshotDetails !== undefined) snapshot.details = snapshotDetails;
+  return snapshot;
 }
 
 function copyDetails(
   details: Readonly<Record<string, string>> | undefined
 ): Readonly<Record<string, string>> | undefined {
-  return details === undefined ? undefined : { ...details };
+  if (details === undefined) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(details)) {
+    Object.defineProperty(out, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
 }
