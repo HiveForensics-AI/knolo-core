@@ -64,8 +64,18 @@ export function requireToken(value: unknown, path: string, reserved?: string): s
 }
 
 export function validRelativePath(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length === 0 || value.length > COMPOSITION_MAX_PATH_LENGTH) return false;
-  if (value.startsWith('/') || value.includes('\\') || value.includes('\0')) return false;
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > COMPOSITION_MAX_PATH_LENGTH
+  )
+    return false;
+  if (
+    value.startsWith('/') ||
+    value.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(value)
+  )
+    return false;
   const parts = value.split('/');
   return parts.every((part) => part.length > 0 && part !== '.' && part !== '..');
 }
@@ -85,8 +95,15 @@ export function encodeBase64(bytes: Uint8Array): string {
   return btoa(text);
 }
 
+const CANONICAL_BASE64 =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 export function decodeBase64(value: unknown, path: string): Uint8Array {
-  if (typeof value !== 'string' || value.length === 0 || /\s/u.test(value)) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    !CANONICAL_BASE64.test(value)
+  ) {
     throw new CompositionError('ATTESTATION_INVALID', `${path} must be base64.`, path);
   }
   let binary: string;
@@ -97,6 +114,9 @@ export function decodeBase64(value: unknown, path: string): Uint8Array {
   }
   const out = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) out[index] = binary.charCodeAt(index);
+  if (encodeBase64(out) !== value) {
+    throw new CompositionError('ATTESTATION_INVALID', `${path} must be canonical base64.`, path);
+  }
   return out;
 }
 
