@@ -156,3 +156,40 @@ test('KnoLoRetriever rejects invalid topK on construction and mutation', async (
     await assert.rejects(() => retriever.retrieve('adapter'), RangeError);
   }
 });
+
+test('KnoLoRetriever rejects non-string query text before loading sources', async () => {
+  const bytes = await buildPack(
+    [{ id: 'policy', namespace: 'support', text: 'The refund window is 30 days.' }],
+    { format: 4 }
+  );
+  const pack = await mountPack({ src: bytes });
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('V5 adapter evidence'),
+        meta: {},
+      },
+    ],
+  });
+  const retrievers = [
+    ['pack', new KnoLoRetriever({ pack, topK: 1 })],
+    ['image', new KnoLoRetriever({ image, topK: 1 })],
+    [
+      'unloadable packPath',
+      new KnoLoRetriever({ packPath: path.join(tmpdir(), 'knolo-missing.knolo') }),
+    ],
+  ];
+  const invalidQueries = [undefined, null, 42, true, {}, [], new String('refund')];
+  for (const [name, retriever] of retrievers) {
+    for (const invalid of invalidQueries) {
+      await assert.rejects(
+        () => retriever.retrieve(invalid),
+        (error) =>
+          error instanceof TypeError &&
+          error.message === 'KnoLoRetriever query text must be a string.',
+        `${name} should reject ${String(invalid)} with a TypeError before any I/O`
+      );
+    }
+  }
+});

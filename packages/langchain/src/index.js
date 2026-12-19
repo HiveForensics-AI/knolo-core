@@ -58,10 +58,11 @@ export class KnoLoRetriever {
   }
 
   async getRelevantDocuments(queryText) {
+    const text = validateQueryText(queryText);
     const topK = validateTopK(this.topK);
-    if (this.image || this.imagePath) return this._getV5Documents(queryText);
+    if (this.image || this.imagePath) return this._getV5Documents(text);
     const pack = await this._getPack();
-    const hits = query(pack, queryText, { topK });
+    const hits = query(pack, text, { topK });
     return hits.map(
       (hit) =>
         new Document({
@@ -108,8 +109,14 @@ export class KnoLoRetriever {
   }
 }
 
-function validateTopK(topK) {
-  if (typeof topK !== 'number' || !Number.isSafeInteger(topK) || topK < 1) {
+function validateQueryText(queryText) {
+  if (typeof queryText !== 'string') {
+    throw new TypeError('KnoLoRetriever query text must be a string.');
+  }
+  return queryText;
+}
+
+function validateTopK(topK) {  if (typeof topK !== 'number' || !Number.isSafeInteger(topK) || topK < 1) {
     throw new RangeError('KnoLoRetriever topK must be a positive safe integer.');
   }
   return topK;
