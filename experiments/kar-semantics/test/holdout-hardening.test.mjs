@@ -127,3 +127,9 @@ test('generateHoldout and generateNegative respect Proxy get traps and return is
   const holdout2 = generateHoldout(simpleTokenize);
   assert.ok(!holdout2[0].passages[0].facts.includes('mutated'));
 });
+
+test('rejects tokenizer output exceeding cumulative character budget', () => {
+  const hugeTokenize = () => [{ term: 'a'.repeat(100_001) }];
+  assert.throws(() => generateHoldout(hugeTokenize), RangeError);
+  assert.throws(() => generateNegative(hugeTokenize), RangeError);
+});

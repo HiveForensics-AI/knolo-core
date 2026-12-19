@@ -194,6 +194,7 @@ const QUERY_C = [
 ];
 
 const MAX_TOKENS_PER_TEXT = 10_000;
+const MAX_TOTAL_TOKEN_CHARS = 100_000;
 
 function assertTokenizer(tokenize) {
   if (typeof tokenize !== 'function') {
@@ -233,6 +234,7 @@ function extractTerms(text, tokenize) {
     );
   }
   const out = [];
+  let totalChars = 0;
   for (let i = 0; i < len; i += 1) {
     let hasIdx = false;
     let entry;
@@ -265,6 +267,12 @@ function extractTerms(text, tokenize) {
     if (!hasTerm || typeof term !== 'string') {
       throw new TypeError(
         `tokenize token at index ${i} must have an own string term`
+      );
+    }
+    totalChars += term.length;
+    if (totalChars > MAX_TOTAL_TOKEN_CHARS) {
+      throw new RangeError(
+        `tokenize total term characters exceeds maximum of ${MAX_TOTAL_TOKEN_CHARS}`
       );
     }
     out.push(term);
