@@ -208,6 +208,8 @@ export type KnoloGetResult = {
   content: string;
   start: number;
   end: number;
+  /** Resume at this byte, or null when the requested interval is complete. */
+  nextStart?: number | null;
   stateRoot: string;
 };
 
@@ -605,10 +607,12 @@ export class KnoloOpenClawService {
         'Verified image object lookup failed.'
       );
     }
+    const start = request.start;
+    const end = request.end;
     const excerpt = readExcerpt(
       object.bytes,
-      request.start,
-      request.end,
+      start,
+      end,
       this.#config.maxExcerptBytes
     );
     return {
@@ -618,6 +622,8 @@ export class KnoloOpenClawService {
       content: excerpt.text,
       start: excerpt.start,
       end: excerpt.end,
+      nextStart:
+        excerpt.end < (end ?? object.bytes.length) ? excerpt.end : null,
       stateRoot: mount.image.stateRoot,
     };
   }
