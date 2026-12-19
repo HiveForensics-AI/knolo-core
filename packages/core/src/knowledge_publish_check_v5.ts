@@ -198,7 +198,7 @@ export function checkKnowledgePublishV5(
     const chunkText = getTextDecoder().decode(chunk.bytes);
     const header = citationHeader(chunkText);
     const source = header
-      ?.split('\n')
+      ?.split(/\r?\n/u)
       .find((line) => line.startsWith('source: '))
       ?.slice('source: '.length);
     const located = safeReportValue(chunkPath ?? source);
