@@ -34,5 +34,15 @@ jobs:
         run: npm run test --workspace @knolo/mcp
       - name: Test @knolo/box
         run: npm run test --workspace @knolo/box
+      - name: Test @knolo/tools
+        run: npm run test --workspace @knolo/tools
+      - name: Test @knolo/code
+        run: npm run test --workspace @knolo/code
+      - name: Test @knolo/evidence-gate
+        run: npm run test --workspace @knolo/evidence-gate
+      - name: Test @knolo/reflex
+        run: npm run test --workspace @knolo/reflex
+      - name: Test @knolo/exchange
+        run: npm run test --workspace @knolo/exchange
       - name: Verify the cross-platform workflow contract
         run: node --test .github/workflows/test/node-platform-unit-tests.test.mjs
