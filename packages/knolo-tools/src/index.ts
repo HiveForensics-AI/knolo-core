@@ -476,9 +476,14 @@ export class KnoloOpenClawService {
             `Verified result references missing object ${hit.objectId}.`
           );
         }
+        const start = searchExcerptStart(
+          object.bytes,
+          plan.textQuery?.terms ?? [],
+          this.#config.maxExcerptBytes
+        );
         const excerpt = readExcerpt(
           object.bytes,
-          0,
+          start,
           undefined,
           this.#config.maxExcerptBytes
         );
@@ -1458,6 +1463,54 @@ function normalizeLimit(limit: number | undefined, maximum: number): number {
     );
   }
   return value;
+}
+
+function searchExcerptStart(
+  bytes: Uint8Array,
+  terms: KnowledgeTextQueryTermV1[],
+  maximum: number
+): number {
+  if (bytes.length <= maximum || !terms.length) return 0;
+  let text: string;
+  try {
+    text = decoder.decode(bytes);
+  } catch {
+    // Leave validation of the requested range to readExcerpt.
+    return 0;
+  }
+  const folded = foldQueryText(text);
+  // Map folded match ends to original byte starts until the full span is known.
+  const pending = new Map<number, number>();
+  let offset = 0;
+  let byte = 0;
+  let space = false;
+  for (const char of text) {
+    const whitespace = /\s/u.test(char);
+    if (!whitespace && !/\p{L}/u.test(folded[offset - 1] ?? '')) {
+      for (const { text: term } of terms) {
+        const end = offset + term.length;
+        if (
+          term.length <= maximum &&
+          folded.startsWith(term, offset) &&
+          !/\p{L}/u.test(folded[end] ?? '')
+        ) {
+          pending.set(end, byte);
+        }
+      }
+    }
+    byte += Buffer.byteLength(char);
+    // Case mapping can expand a character and whitespace runs collapse to one space.
+    const width = whitespace && space ? 0 : char.toLowerCase().length;
+    space = whitespace;
+    for (let i = 0; i < width; i++) {
+      const start = pending.get(++offset);
+      if (start === undefined) continue;
+      if (byte <= maximum) return 0;
+      if (byte - start <= maximum) return start;
+      pending.delete(offset);
+    }
+  }
+  return 0;
 }
 
 function readExcerpt(
