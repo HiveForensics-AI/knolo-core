@@ -826,3 +826,124 @@ test('Error fallback rejects cross-realm and null-prototype Errors when Error.is
     delete Object.prototype[Symbol.toStringTag];
   }
 });
+
+test('resolveCortexPolicy rejects built-in and host objects with non-Object prototype Symbol.toStringTag and Function/FinalizationRegistry prototypes', async () => {
+  const cases = [
+    new FinalizationRegistry(() => {}),
+    new Intl.NumberFormat(),
+    new TextEncoder(),
+    new Headers(),
+    new AbortController(),
+    Object.create(Function.prototype),
+    Object.create(FinalizationRegistry.prototype),
+    vm.runInNewContext('new FinalizationRegistry(() => {})'),
+    vm.runInNewContext('new Intl.NumberFormat()'),
+  ];
+  for (const input of cases) {
+    assert.throws(
+      () => resolveCortexPolicy(input),
+      (err) => isPolicyInvalid(err) && err.path === 'policy'
+    );
+  }
+
+  // Cross-realm DOMException with Error.isError absent
+  const prevDesc = Object.getOwnPropertyDescriptor(Error, 'isError');
+  let fallbackPolicy;
+  try {
+    delete Error.isError;
+    fallbackPolicy =
+      await import('../dist/cortex/policy.js?without-error-is-error=2');
+  } finally {
+    if (prevDesc) {
+      Object.defineProperty(Error, 'isError', prevDesc);
+    }
+  }
+  const crossRealmDomException = vm.runInNewContext(
+    'new DOMException("x", "AbortError")',
+    { DOMException }
+  );
+  // Also test a pure cross-realm DOMException-like object whose prototype carries Symbol.toStringTag: 'DOMException'
+  const syntheticCrossRealmDom = vm.runInNewContext(
+    'Object.create({ [Symbol.toStringTag]: "DOMException" })'
+  );
+  for (const input of [crossRealmDomException, syntheticCrossRealmDom]) {
+    for (const fn of [
+      resolveCortexPolicy,
+      fallbackPolicy.resolveCortexPolicy,
+    ]) {
+      assert.throws(
+        () => fn(input),
+        (err) => isPolicyInvalid(err) && err.path === 'policy'
+      );
+    }
+  }
+});
+
+test('resolveCortexPolicy still rejects Object.prototype-reassigned built-ins under Object.prototype[Symbol.toStringTag] string or accessor pollution', async () => {
+  const prevDesc = Object.getOwnPropertyDescriptor(Error, 'isError');
+  let fallbackPolicy;
+  try {
+    delete Error.isError;
+    fallbackPolicy =
+      await import('../dist/cortex/policy.js?without-error-is-error=3');
+  } finally {
+    if (prevDesc) {
+      Object.defineProperty(Error, 'isError', prevDesc);
+    }
+  }
+
+  // Case 1: string pollution on Object.prototype[Symbol.toStringTag]
+  try {
+    Object.defineProperty(Object.prototype, Symbol.toStringTag, {
+      value: 'Polluted',
+      configurable: true,
+      writable: true,
+    });
+    for (const fn of [
+      resolveCortexPolicy,
+      fallbackPolicy.resolveCortexPolicy,
+    ]) {
+      // Valid plain object remains accepted
+      assert.deepEqual(fn({}), CORTEX_DEFAULT_POLICY);
+      // Reassigned Date, RegExp, and Map are still rejected via slot probes
+      for (const builtIn of [
+        Object.setPrototypeOf(new Date(), Object.prototype),
+        Object.setPrototypeOf(/abc/, Object.prototype),
+        Object.setPrototypeOf(new Map(), Object.prototype),
+      ]) {
+        assert.throws(
+          () => fn(builtIn),
+          (err) => isPolicyInvalid(err) && err.path === 'policy'
+        );
+      }
+    }
+  } finally {
+    delete Object.prototype[Symbol.toStringTag];
+  }
+
+  // Case 2: accessor getter pollution on Object.prototype[Symbol.toStringTag]
+  let getterCalls = 0;
+  try {
+    Object.defineProperty(Object.prototype, Symbol.toStringTag, {
+      get() {
+        getterCalls += 1;
+        throw new Error('must not invoke');
+      },
+      configurable: true,
+    });
+    for (const fn of [
+      resolveCortexPolicy,
+      fallbackPolicy.resolveCortexPolicy,
+    ]) {
+      const resolved = fn({});
+      assert.equal(resolved.maxRounds, CORTEX_DEFAULT_POLICY.maxRounds);
+      assert.throws(
+        () => fn(Object.setPrototypeOf(new Date(), Object.prototype)),
+        (err) => isPolicyInvalid(err) && err.path === 'policy'
+      );
+    }
+    assert.equal(getterCalls, 0);
+  } finally {
+    delete Object.prototype[Symbol.toStringTag];
+  }
+});

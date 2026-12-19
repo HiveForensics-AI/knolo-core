@@ -59,6 +59,7 @@ const BRAND_PROBE = Object.freeze({});
 const BUILTIN_PROTOTYPES: readonly object[] = Object.freeze(
   [
     Array.prototype,
+    Function.prototype,
     Date.prototype,
     RegExp.prototype,
     Map.prototype,
@@ -79,39 +80,17 @@ const BUILTIN_PROTOTYPES: readonly object[] = Object.freeze(
       ? SharedArrayBuffer.prototype
       : null,
     typeof WeakRef === 'function' ? WeakRef.prototype : null,
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry.prototype
+      : null,
     typeof URL === 'function' ? URL.prototype : null,
     typeof URLSearchParams === 'function' ? URLSearchParams.prototype : null,
   ].filter(
-    (proto): proto is object => proto !== null && typeof proto === 'object'
+    (proto): proto is object =>
+      proto !== null &&
+      (typeof proto === 'object' || typeof proto === 'function')
   )
 );
-
-const BUILTIN_PROTO_TAGS: Record<string, true> = objectCreate(null);
-for (const tag of [
-  'Promise',
-  'Map',
-  'Set',
-  'WeakMap',
-  'WeakSet',
-  'ArrayBuffer',
-  'SharedArrayBuffer',
-  'DataView',
-  'BigInt',
-  'Symbol',
-  'WeakRef',
-  'URL',
-  'URLSearchParams',
-  'Module',
-  'Generator',
-  'AsyncGenerator',
-  'Map Iterator',
-  'Set Iterator',
-  'Array Iterator',
-  'String Iterator',
-  'RegExp String Iterator',
-]) {
-  BUILTIN_PROTO_TAGS[tag] = true;
-}
 
 const MAX_PROTO_CHAIN_DEPTH = 32;
 const MAX_RAW_QUESTION_CHARS = 65_536;
@@ -237,16 +216,25 @@ function findOwnDescriptorInChain(
  *
  * Fast path (ordinary plain object with Object.prototype and no
  * Symbol.toStringTag): zero exceptions thrown.
- * Slow path (non-Object.prototype objects such as cross-realm built-ins or
- * forged-tag prototypes): read-only internal-slot checks for non-Promise
- * built-ins.
+ * Slow path (non-Object.prototype objects, or any object when
+ * Symbol.toStringTag is present on the prototype chain—including polluted
+ * Object.prototype[Symbol.toStringTag]): read-only internal-slot checks for
+ * non-Promise built-ins.
  *
  * Note: Core is runtime-agnostic (no node:* imports). Prototype-stripped
  * Promises have no side-effect-free pure-JS brand predicate and require a
- * host-side predicate where exact identification is needed. When Error.isError
- * is absent and Object.prototype[Symbol.toStringTag] is polluted with a string,
+ * host-side predicate where exact identification is needed. Likewise, on the
+ * unpolluted fast path, skipping exception-driven slot probes on ordinary
+ * Object.prototype instances leaves Object.prototype-reassigned ES6+
+ * tag-branded built-ins (Map, Set, WeakMap, WeakSet, ArrayBuffer,
+ * SharedArrayBuffer, WeakRef, URL, URLSearchParams) in the same host-boundary
+ * category as prototype-stripped Promises (safe because
+ * assertAndSnapshotPolicyObject copies only own enumerable data properties into
+ * a fresh null-prototype snapshot). When Error.isError is absent and
+ * Object.prototype[Symbol.toStringTag] is polluted with a string,
  * Object.prototype.toString is inconclusive and skipped to avoid DoS on valid
- * policies.
+ * policies, while read-only slot probes still reject Date, RegExp, Map, Set,
+ * and boxed primitives.
  */
 function hasPassiveBuiltInBrand(
   lookupChain: readonly object[],
@@ -279,23 +267,20 @@ function hasPassiveBuiltInBrand(
   const desc = tagLookup.desc;
   if (desc === undefined || !reflectApply(hasOwn, desc, ['value'])) {
     // Accessor Symbol.toStringTag: never invoke it.
-    return isPlainObjectProto ? false : hasReadOnlySlotBrand(value);
+    return hasReadOnlySlotBrand(value);
   }
   if (typeof desc.value !== 'string') {
     if (reflectApply(objectToString, value, []) !== '[object Object]') {
       return true;
     }
-    return isPlainObjectProto ? false : hasReadOnlySlotBrand(value);
+    return hasReadOnlySlotBrand(value);
   }
   if (
     tagLookup.owner !== value &&
     tagLookup.owner !== objectPrototype &&
-    BUILTIN_PROTO_TAGS[desc.value] === true
+    desc.value !== 'Object'
   ) {
     return true;
-  }
-  if (isPlainObjectProto) {
-    return false;
   }
   return hasReadOnlySlotBrand(value);
 }
