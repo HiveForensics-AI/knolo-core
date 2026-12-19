@@ -48,3 +48,30 @@ These commands need a bundle and an image that already exist. The receipt
 tests build that fixture. `knolo receipt cite` is in the published
 `@knolo/cli@6.2.12` tarball. This page does not call the public registry, and
 it does not add an MCP tool.
+
+## Check a saved citation
+
+The source checkout adds `--check`. The published `@knolo/cli@6.2.11`
+supports `cite` without this option.
+
+Two bundles can verify against the same image. For example, a redacted
+export and the original have different file hashes. To check which one
+accompanied an answer, save the pointer from that answer as
+`verified-answer.json` and run this checkout's CLI.
+
+```bash
+node packages/cli/bin/knolo.mjs receipt cite refund.receipt.json \
+  --pack ./skills.v5 --check verified-answer.json
+```
+
+The CLI verifies the bundle against the pack, then compares the saved JSON
+object with the pointer it would print. Key order and indentation in the
+pointer can change. Extra or missing fields, including a different or
+omitted pack reference, fail the check. The bundle must match byte for
+byte, even its line endings.
+
+On success the command prints the usual pointer. On failure it exits
+non-zero with empty stdout. `--check` writes no files and cannot be used
+with `--out`. Keep the original pointer independently of the bundle.
+Regenerating both together cannot detect a mix-up. The check covers
+only the citation. Review the accompanying text separately.
