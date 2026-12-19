@@ -1,0 +1,26 @@
+{
+  "baseline": {
+    "revision": "synthetic-v1",
+    "split": "held-out",
+    "metric": "exact-match",
+    "evaluator": "example-1",
+    "examples": [
+      { "id": "r1", "label": 0, "prediction": 0 },
+      { "id": "r2", "label": 1, "prediction": 1 },
+      { "id": "r3", "label": 1, "prediction": 1 },
+      { "id": "r4", "label": 0, "prediction": 1 }
+    ]
+  },
+  "candidate": {
+    "revision": "synthetic-v1",
+    "split": "held-out",
+    "metric": "exact-match",
+    "evaluator": "example-1",
+    "examples": [
+      { "id": "r4", "label": 0, "prediction": 0 },
+      { "id": "r3", "label": 1, "prediction": 1 },
+      { "id": "r2", "label": 1, "prediction": 1 },
+      { "id": "r1", "label": 0, "prediction": 0 }
+    ]
+  }
+}
