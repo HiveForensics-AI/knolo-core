@@ -90,6 +90,38 @@ function sameImage(actual: CortexTraceV1['image'], expected: CortexTraceV1['imag
     && actual.knowledgeRoot === expected.knowledgeRoot;
 }
 
-function sameReceipt(actual: CortexTraceV1['rounds'][number]['queryReceipt'], expected: CortexTraceV1['rounds'][number]['queryReceipt']): boolean {
-  return JSON.stringify(actual) === JSON.stringify(expected);
+function sameReceipt(
+  actual: CortexTraceV1['rounds'][number]['queryReceipt'],
+  expected: CortexTraceV1['rounds'][number]['queryReceipt']
+): boolean {
+  // Compare fields directly: JSON.stringify would honour a toJSON supplied by
+  // the trace and could serialize a different receipt than the one stored.
+  if (!expected || typeof expected !== 'object' || Array.isArray(expected)) {
+    return false;
+  }
+  if (
+    actual.kind !== expected.kind ||
+    actual.normalizedQuery !== expected.normalizedQuery
+  ) {
+    return false;
+  }
+  if (actual.kind === 'v4-receipt') {
+    return (
+      expected.kind === 'v4-receipt' &&
+      actual.replayHash === expected.replayHash &&
+      actual.packDigest === expected.packDigest
+    );
+  }
+  if (actual.kind === 'v5-result') {
+    return (
+      expected.kind === 'v5-result' &&
+      actual.planRoot === expected.planRoot &&
+      actual.resultRoot === expected.resultRoot &&
+      actual.stateRoot === expected.stateRoot
+    );
+  }
+  return (
+    expected.kind === 'host-retriever' &&
+    actual.retrieverRoot === expected.retrieverRoot
+  );
 }

@@ -824,6 +824,40 @@ test('hub registry configuration honors overrides and development defaults', asy
     () => normalizeRegistryUrl('https://example.test/api'),
     /origin without a path/
   );
+  assert.throws(
+    () => normalizeRegistryUrl('https://example.test/\r\n'),
+    /control characters or backslashes/
+  );
+  assert.throws(
+    () => normalizeRegistryUrl('https://example.test\\evil'),
+    /control characters or backslashes/
+  );
+  const inheritedEnv = Object.create({
+    KNOLO_HUB_URL: 'https://evil.example',
+    NODE_ENV: 'development',
+  });
+  assert.equal(resolveRegistryUrl({ env: inheritedEnv }), 'https://hub.knolo.dev');
+  for (const badSeg of ['..', '.', '%2e%2e', '%2E', 'a/b', 'a\\b', 'a?b', '']) {
+    assert.throws(
+      () => registryApiUrl('https://example.test', ['packs', badSeg]),
+      /path segment is invalid/
+    );
+  }
+  const sparseSegs = ['packs'];
+  sparseSegs.length = 2;
+  assert.throws(
+    () => registryApiUrl('https://example.test', sparseSegs),
+    /must not be sparse/
+  );
+  const protoParams = JSON.parse('{"q":"ok","__proto__":{"polluted":true}}');
+  assert.throws(
+    () => registryApiUrl('https://example.test', ['packs'], protoParams),
+    /searchParams must be a plain object/
+  );
+  assert.throws(
+    () => registryApiUrl('https://example.test', ['packs'], { bad: {} }),
+    /primitive value/
+  );
 });
 
 test('hub http client preserves structured errors', async () => {
@@ -3368,4 +3402,99 @@ test('loadCoreModule retries transient missing transitive imports, validates inp
     (m) => m.ok === true
   );
   assert.equal(fromFallback.ok, true);
+});
+
+test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables, and handles null-proto URLs and bad responses', async () => {
+  const { getJson, postJson, putBytes } = await import(
+    '../bin/registry/http.mjs'
+  );
+  const { RegistryNetworkError } = await import('../bin/registry/errors.mjs');
+
+  let called = 0;
+  const trackingFetch = async (_url, init) => {
+    called += 1;
+    return new Response(JSON.stringify({ headers: init.headers }), {
+      status: 200,
+    });
+  };
+
+  // CRLF/NUL in headers must throw TypeError before fetchImpl is called.
+  await assert.rejects(
+    () =>
+      getJson('https://hub.example/api/v1/packs', {
+        headers: { 'X-Test': 'ok\r\nEvil: 1' },
+        fetchImpl: trackingFetch,
+      }),
+    TypeError
+  );
+  await assert.rejects(
+    () =>
+      putBytes('https://blob.example/p.knolo', new Uint8Array([1]), {
+        headers: { 'X-Bad\nName': 'v' },
+        fetchImpl: trackingFetch,
+      }),
+    TypeError
+  );
+
+  // Non-JSON-serializable bodies (circular, BigInt, function) must throw TypeError before fetchImpl.
+  const circular = {};
+  circular.self = circular;
+  for (const badBody of [circular, 1n, () => {}]) {
+    await assert.rejects(
+      () =>
+        postJson('https://hub.example/api/v1/packs', badBody, {
+          fetchImpl: trackingFetch,
+        }),
+      TypeError
+    );
+  }
+  assert.equal(called, 0);
+
+  // Set and Uint8Array headers must not invoke .entries() and inject bogus headers.
+  const setRes = await getJson('https://hub.example/api/v1/packs', {
+    headers: new Set(['not-a-header']),
+    fetchImpl: trackingFetch,
+  });
+  assert.deepEqual(Object.keys(setRes.headers), ['accept']);
+  const bytesRes = await getJson('https://hub.example/api/v1/packs', {
+    headers: new Uint8Array([1, 2]),
+    fetchImpl: trackingFetch,
+  });
+  assert.deepEqual(Object.keys(bytesRes.headers), ['accept']);
+
+  // Null-prototype URL must not crash error construction when fetch fails.
+  const nullProtoUrl = Object.create(null);
+  await assert.rejects(
+    () =>
+      getJson(nullProtoUrl, {
+        fetchImpl: async () => {
+          throw new Error('offline');
+        },
+      }),
+    (err) => err instanceof RegistryNetworkError && err.url === '[invalid url]'
+  );
+
+  // Non-string response.text() or missing response fails with RegistryNetworkError.
+  await assert.rejects(
+    () =>
+      getJson('https://hub.example/api/v1/packs', {
+        fetchImpl: async () => ({ ok: true, status: 200, text: async () => 123 }),
+      }),
+    RegistryNetworkError
+  );
+
+  // Non-string response.url in putBytes falls back to the request URL string.
+  const uploaded = await putBytes(
+    'https://blob.example/p.knolo',
+    new Uint8Array([1]),
+    {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        url: { bad: true },
+        text: async () => '{}',
+      }),
+    }
+  );
+  assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });

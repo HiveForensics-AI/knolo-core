@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { BoxError } from './errors.js';
@@ -24,6 +24,20 @@ export type BoxConfig = {
 };
 
 const AGENT_ID = /^[a-zA-Z0-9_.-]+$/u;
+const MAX_BOX_CONFIG_BYTES = 1024 * 1024;
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function ownEnvString(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  if (!env || typeof env !== 'object' || !Object.hasOwn(env, key)) {
+    return undefined;
+  }
+  const value = env[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new BoxError('BOX_CONFIG', `${key} must be a string.`);
+  }
+  return value;
+}
 
 function defaultScopes(
   grokHome: string
@@ -45,8 +59,12 @@ export function defaultBoxConfig(
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): BoxConfig {
+  const envGrokHome = ownEnvString(env, 'GROK_HOME')?.trim();
+  if (envGrokHome && envGrokHome.includes('\0')) {
+    throw new BoxError('BOX_CONFIG', 'GROK_HOME must not contain NUL bytes.');
+  }
   const grokHome = path.resolve(
-    expandPath(env.GROK_HOME?.trim() || path.join(home, '.grok'), home, '')
+    expandPath(envGrokHome || path.join(home, '.grok'), home, '')
   );
   const identity = resolveIdentity({}, env);
   return {
@@ -66,12 +84,52 @@ export async function loadBoxConfig(
   home: string = os.homedir()
 ): Promise<BoxConfig> {
   const base = defaultBoxConfig(env, home);
-  if (!configPath) return base;
+  if (configPath === undefined || configPath === '') return base;
+  if (
+    typeof configPath !== 'string' ||
+    !configPath.trim() ||
+    configPath.includes('\0')
+  ) {
+    throw new BoxError('BOX_CONFIG', 'Box config path must be a valid path.');
+  }
+  let bytes: Uint8Array;
+  try {
+    const info = await stat(configPath);
+    if (!info.isFile()) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config ${configPath} must be a regular file.`
+      );
+    }
+    if (info.size > MAX_BOX_CONFIG_BYTES) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+      );
+    }
+    bytes = new Uint8Array(await readFile(configPath));
+    if (bytes.byteLength > MAX_BOX_CONFIG_BYTES) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+      );
+    }
+  } catch (error) {
+    if (error instanceof BoxError) throw error;
+    throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
+  }
+  let text: string;
+  try {
+    text = FATAL_UTF8_DECODER.decode(bytes).replace(/^\uFEFF/, '');
+  } catch {
+    throw new BoxError(
+      'BOX_CONFIG',
+      `Box config ${configPath} is not valid UTF-8.`
+    );
+  }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(
-      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
-    );
+    parsed = JSON.parse(text);
   } catch {
     throw new BoxError('BOX_CONFIG', `Could not read ${configPath}.`);
   }
@@ -153,17 +211,17 @@ function resolveIdentity(
 }
 
 function envAgentId(env: NodeJS.ProcessEnv): string {
-  const value = env.KNOLO_BOX_AGENT_ID?.trim();
+  const value = ownEnvString(env, 'KNOLO_BOX_AGENT_ID')?.trim();
   return value ? checkedAgentId(value, 'KNOLO_BOX_AGENT_ID') : 'box';
 }
 
 function envSessionId(env: NodeJS.ProcessEnv): string | undefined {
-  const value = env.KNOLO_BOX_SESSION_ID?.trim();
+  const value = ownEnvString(env, 'KNOLO_BOX_SESSION_ID')?.trim();
   return value ? checkedSessionId(value, 'KNOLO_BOX_SESSION_ID') : undefined;
 }
 
 function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
-  const value = env.KNOLO_BOX_AUTO_REBUILD?.trim();
+  const value = ownEnvString(env, 'KNOLO_BOX_AUTO_REBUILD')?.trim();
   if (!value) return false;
   if (value === '1' || value === 'true') return true;
   if (value === '0' || value === 'false') return false;
@@ -174,7 +232,7 @@ function envAutoRebuild(env: NodeJS.ProcessEnv): boolean {
 }
 
 function checkedPathString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || !value.trim()) {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) {
     throw new BoxError('BOX_CONFIG', `${label} must be a non-empty path.`);
   }
   return value;
@@ -200,7 +258,7 @@ function checkedSessionId(value: unknown, label: string): string {
     throw new BoxError('BOX_CONFIG', `${label} must be a string.`);
   }
   const trimmed = value.trim();
-  if (trimmed.length < 1 || trimmed.length > 256) {
+  if (trimmed.length < 1 || trimmed.length > 256 || trimmed.includes('\0')) {
     throw new BoxError('BOX_CONFIG', `${label} must be 1 to 256 characters.`);
   }
   return trimmed;
@@ -217,7 +275,15 @@ function agentList(value: unknown): string[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new BoxError('BOX_CONFIG', 'agents must be a non-empty list.');
   }
-  const agents = value.map((item) => {
+  const agents: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'Each agent id must be letters, digits, dot, underscore, or hyphen, and not "." or "..".'
+      );
+    }
+    const item = value[i];
     if (
       typeof item !== 'string' ||
       !AGENT_ID.test(item) ||
@@ -229,8 +295,8 @@ function agentList(value: unknown): string[] {
         'Each agent id must be letters, digits, dot, underscore, or hyphen, and not "." or "..".'
       );
     }
-    return item;
-  });
+    agents.push(item);
+  }
   return [...new Set(agents)];
 }
 
@@ -249,12 +315,18 @@ function rootList(
   if (!Array.isArray(roots)) {
     throw new BoxError('BOX_CONFIG', 'Each scope needs a roots list.');
   }
-  return roots.map((item) => {
-    if (typeof item !== 'string' || item.length === 0) {
+  const resolved: string[] = [];
+  for (let i = 0; i < roots.length; i += 1) {
+    if (!Object.hasOwn(roots, i)) {
       throw new BoxError('BOX_CONFIG', 'Scope roots must be paths.');
     }
-    return path.resolve(configDir, expandPath(item, home, grokHome));
-  });
+    const item = roots[i];
+    if (typeof item !== 'string' || !item.trim() || item.includes('\0')) {
+      throw new BoxError('BOX_CONFIG', 'Scope roots must be paths.');
+    }
+    resolved.push(path.resolve(configDir, expandPath(item, home, grokHome)));
+  }
+  return resolved;
 }
 
 export function expandPath(

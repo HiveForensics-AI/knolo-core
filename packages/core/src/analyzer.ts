@@ -18,6 +18,13 @@ export const ANALYZER_PROFILES: Readonly<Record<AnalyzerProfile['id'], Readonly<
 
 const DEFAULT_ANALYZER_ID: AnalyzerProfile['id'] = 'knolo-analyzer/en-technical-v1';
 const ANALYZER_PROFILE_KEYS = ['id', 'version', 'unicode', 'identifier', 'exactToken', 'pathTokens'] as const;
+const ANALYZER_PROFILE_KEY_SET: ReadonlySet<string> = new Set<string>(ANALYZER_PROFILE_KEYS);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
 
 export function resolveAnalyzerProfile(id?: AnalyzerProfile['id']): AnalyzerProfile {
   const resolvedId = id === undefined ? DEFAULT_ANALYZER_ID : id;
@@ -37,35 +44,40 @@ export function resolveAnalyzerProfile(id?: AnalyzerProfile['id']): AnalyzerProf
 }
 
 export function analyzerProfileDigest(profile: AnalyzerProfile): string {
-  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+  if (!isPlainObject(profile)) {
     throw new Error('Invalid analyzer profile.');
   }
   const keys = Object.keys(profile);
   if (
     keys.length !== ANALYZER_PROFILE_KEYS.length ||
-    !ANALYZER_PROFILE_KEYS.every((key) => Object.prototype.hasOwnProperty.call(profile, key))
+    !keys.every((key) => ANALYZER_PROFILE_KEY_SET.has(key))
   ) {
     throw new Error('Invalid analyzer profile.');
   }
   const id = profile.id;
+  const version = profile.version;
+  const unicode = profile.unicode;
+  const identifier = profile.identifier;
+  const exactToken = profile.exactToken;
+  const pathTokens = profile.pathTokens;
   if (
     typeof id !== 'string' ||
     !Object.prototype.hasOwnProperty.call(ANALYZER_PROFILES, id) ||
-    profile.version !== 1 ||
-    profile.unicode !== 'nfkd-diacritic-fold' ||
-    profile.identifier !== 'split-punctuation-preserve-hyphen' ||
-    typeof profile.exactToken !== 'boolean' ||
-    typeof profile.pathTokens !== 'boolean'
+    version !== 1 ||
+    unicode !== 'nfkd-diacritic-fold' ||
+    identifier !== 'split-punctuation-preserve-hyphen' ||
+    typeof exactToken !== 'boolean' ||
+    typeof pathTokens !== 'boolean'
   ) {
     throw new Error('Invalid analyzer profile.');
   }
   const canonical: AnalyzerProfile = {
-    id,
-    version: 1,
-    unicode: 'nfkd-diacritic-fold',
-    identifier: 'split-punctuation-preserve-hyphen',
-    exactToken: profile.exactToken,
-    pathTokens: profile.pathTokens,
+    id: id as AnalyzerProfile['id'],
+    version,
+    unicode,
+    identifier,
+    exactToken,
+    pathTokens,
   };
   return `sha256-${sha256Hex(getTextEncoder().encode(JSON.stringify(canonical)))}`;
 }

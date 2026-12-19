@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import {
+  encodeKnowledgeExchangeReceiptV1,
   exchangeReceiptPayloadV1,
   type Digest,
   type Ed25519AuthorityKeyringV1,
@@ -12,6 +13,53 @@ export type ExchangeIdentity = {
   keyring: Ed25519AuthorityKeyringV1;
 };
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const KEYPAIR_PROBE = new TextEncoder().encode('knolo-exchange-identity-probe-v1');
+
+function isUint8ArrayValue(value: unknown): boolean {
+  if (!ArrayBuffer.isView(value)) return false;
+  if (!TYPED_ARRAY_TAG) return value instanceof Uint8Array;
+  try {
+    return TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function copyUint8Array(value: unknown): Uint8Array | null {
+  if (!isUint8ArrayValue(value)) return null;
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? (TYPED_ARRAY_BYTE_OFFSET.call(value) as number)
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
+      : (value as Uint8Array).byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength).slice();
+  } catch {
+    return null;
+  }
+}
+
 export async function loadExchangeIdentity(
   config: ExchangeConfig
 ): Promise<ExchangeIdentity> {
@@ -20,15 +68,28 @@ export async function loadExchangeIdentity(
     throw new Error(
       'WebCrypto SubtleCrypto is unavailable for Ed25519 signing.'
     );
-  const keyring = readKeyring(config.identity.keyringPath);
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error('V5 exchange config is malformed.');
+  }
+  const identity = ownField(
+    config as unknown as Record<string, unknown>,
+    'identity'
+  );
+  if (!identity || typeof identity !== 'object' || Array.isArray(identity)) {
+    throw new Error('V5 exchange identity config is malformed.');
+  }
+  const identityRecord = identity as Record<string, unknown>;
+  const principal = asString(ownField(identityRecord, 'principal'));
+  const keyId = asString(ownField(identityRecord, 'keyId'));
+  const keyringPath = asString(ownField(identityRecord, 'keyringPath'));
+  const privateKeyPath = asString(ownField(identityRecord, 'privateKeyPath'));
+  const keyring = readKeyring(keyringPath);
   const match = keyring.keys.filter(
-    (key) =>
-      key.principal === config.identity.principal &&
-      key.keyId === config.identity.keyId
+    (key) => key.principal === principal && key.keyId === keyId
   );
   if (match.length !== 1)
     throw new Error('V5 exchange identity key is missing from the keyring.');
-  const pkcs8 = pemToDer(readFileSync(config.identity.privateKeyPath, 'utf8'));
+  const pkcs8 = pemToDer(readFileSync(privateKeyPath, 'utf8'));
   const privateKey = await subtle.importKey(
     'pkcs8',
     pkcs8,
@@ -36,6 +97,29 @@ export async function loadExchangeIdentity(
     false,
     ['sign']
   );
+  const publicKey = await subtle.importKey(
+    'raw',
+    match[0]!.publicKey.slice().buffer as ArrayBuffer,
+    { name: 'Ed25519' },
+    false,
+    ['verify']
+  );
+  const probeSig = await subtle.sign(
+    { name: 'Ed25519' },
+    privateKey,
+    KEYPAIR_PROBE
+  );
+  const keyMatches = await subtle.verify(
+    { name: 'Ed25519' },
+    publicKey,
+    probeSig,
+    KEYPAIR_PROBE
+  );
+  if (!keyMatches) {
+    throw new Error(
+      'V5 exchange private key does not match the keyring public key.'
+    );
+  }
   return { privateKey, keyring };
 }
 
@@ -123,7 +207,7 @@ function pemToDer(pem: string): ArrayBuffer {
     /^\s*-----BEGIN ([A-Z0-9 ]+)-----\r?\n([\s\S]+?)\r?\n-----END \1-----\s*$/.exec(
       pem
     );
-  if (!match) {
+  if (!match || match[1] !== 'PRIVATE KEY') {
     throw new Error('V5 exchange private key PEM is malformed.');
   }
   const body = match[2].replace(/\s+/g, '');
@@ -139,7 +223,7 @@ function pemToDer(pem: string): ArrayBuffer {
 }
 
 function asString(value: unknown): string {
-  if (typeof value !== 'string' || !value)
+  if (typeof value !== 'string' || !value.trim())
     throw new Error('V5 exchange keyring field is malformed.');
   return value;
 }
@@ -155,7 +239,12 @@ function asOptionalTimestamp(
   label: string
 ): number | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < 0
+  ) {
     throw new Error(`V5 exchange keyring ${label} is malformed.`);
   }
   return value;
@@ -172,36 +261,113 @@ export async function verifyExchangeReceiptSignature(
       'WebCrypto SubtleCrypto is unavailable for Ed25519 verification.'
     );
   }
-  if (!Number.isSafeInteger(now) || now < 0) {
+  if (
+    typeof now !== 'number' ||
+    !Number.isSafeInteger(now) ||
+    Object.is(now, -0) ||
+    now < 0
+  ) {
     throw new Error('V5 exchange verification timestamp is invalid.');
   }
-  if (receipt.keyringRoot !== keyring.keyringRoot) {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+    throw new Error('Malformed V5 exchange receipt.');
+  }
+  const receiptRecord = receipt as unknown as Record<string, unknown>;
+  const snapshotRecord: Record<string, unknown> = {};
+  for (const field of Object.keys(receiptRecord)) {
+    const rawVal = receiptRecord[field];
+    const clonedVal =
+      field === 'signature' || field === 'nonce'
+        ? (copyUint8Array(rawVal) ?? rawVal)
+        : rawVal;
+    Object.defineProperty(snapshotRecord, field, {
+      value: clonedVal,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  const snap = snapshotRecord as unknown as KnowledgeExchangeReceiptV1;
+
+  if (!keyring || typeof keyring !== 'object' || Array.isArray(keyring)) {
+    throw new Error('V5 exchange receipt signing key is missing.');
+  }
+  const keyringRecord = keyring as unknown as Record<string, unknown>;
+  const rawKeys = ownField(keyringRecord, 'keys');
+  if (!Array.isArray(rawKeys)) {
+    throw new Error('V5 exchange receipt signing key is missing.');
+  }
+  const expectedKeyringRoot = ownField(keyringRecord, 'keyringRoot');
+  const snapKeyringRoot = ownField(snapshotRecord, 'keyringRoot');
+  if (snapKeyringRoot !== expectedKeyringRoot) {
     throw new Error('V5 exchange receipt keyring root mismatch.');
   }
-  if (now < receipt.issuedAt || now >= receipt.expiresAt) {
+  const issuedAt = ownField(snapshotRecord, 'issuedAt');
+  const expiresAt = ownField(snapshotRecord, 'expiresAt');
+  if (
+    typeof issuedAt !== 'number' ||
+    !Number.isSafeInteger(issuedAt) ||
+    Object.is(issuedAt, -0) ||
+    typeof expiresAt !== 'number' ||
+    !Number.isSafeInteger(expiresAt) ||
+    Object.is(expiresAt, -0) ||
+    now < issuedAt ||
+    now >= expiresAt
+  ) {
     throw new Error('V5 exchange receipt is outside its validity window.');
   }
+  const algorithm = ownField(snapshotRecord, 'algorithm');
+  const receiptKeyId = ownField(snapshotRecord, 'keyId');
+  const sigBytes = copyUint8Array(ownField(snapshotRecord, 'signature'));
   if (
-    receipt.algorithm !== 'Ed25519' ||
-    !receipt.keyId ||
-    receipt.signature.length !== 64
+    algorithm !== 'Ed25519' ||
+    typeof receiptKeyId !== 'string' ||
+    !receiptKeyId ||
+    !sigBytes ||
+    sigBytes.length !== 64
   ) {
     throw new Error('V5 exchange receipt signature is malformed.');
   }
-  const signer = receipt.role === 'sender' ? receipt.sender : receipt.recipient;
-  const matches = keyring.keys.filter(
-    (key) =>
-      key.principal === signer &&
-      key.keyId === receipt.keyId &&
-      key.publicKey.length === 32
-  );
+  encodeKnowledgeExchangeReceiptV1(snap);
+  const role = ownField(snapshotRecord, 'role');
+  const signer =
+    role === 'sender'
+      ? ownField(snapshotRecord, 'sender')
+      : ownField(snapshotRecord, 'recipient');
+  const matches: Record<string, unknown>[] = [];
+  for (let i = 0; i < rawKeys.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(rawKeys, i)) {
+      throw new Error('V5 exchange keyring keys must not be sparse.');
+    }
+    const entry = rawKeys[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error('V5 exchange keyring key is malformed.');
+    }
+    const keyRecord = entry as Record<string, unknown>;
+    if (
+      ownField(keyRecord, 'principal') === signer &&
+      ownField(keyRecord, 'keyId') === receiptKeyId
+    ) {
+      matches.push(keyRecord);
+    }
+  }
   if (matches.length !== 1) {
     throw new Error('V5 exchange receipt signing key is missing.');
   }
   const key = matches[0]!;
-  const notBefore = asOptionalTimestamp(key.notBefore, 'notBefore');
-  const notAfter = asOptionalTimestamp(key.notAfter, 'notAfter');
-  const revokedAt = asOptionalTimestamp(key.revokedAt, 'revokedAt');
+  const pubBytes = copyUint8Array(ownField(key, 'publicKey'));
+  if (!pubBytes || pubBytes.length !== 32) {
+    throw new Error('V5 exchange receipt signing key is missing.');
+  }
+  const notBefore = asOptionalTimestamp(
+    ownField(key, 'notBefore'),
+    'notBefore'
+  );
+  const notAfter = asOptionalTimestamp(ownField(key, 'notAfter'), 'notAfter');
+  const revokedAt = asOptionalTimestamp(
+    ownField(key, 'revokedAt'),
+    'revokedAt'
+  );
   if (
     notBefore !== undefined &&
     notAfter !== undefined &&
@@ -220,16 +386,16 @@ export async function verifyExchangeReceiptSignature(
   }
   const publicKey = await subtle.importKey(
     'raw',
-    key.publicKey.slice().buffer as ArrayBuffer,
+    pubBytes.buffer as ArrayBuffer,
     { name: 'Ed25519' },
     false,
     ['verify']
   );
-  const payload = exchangeReceiptPayloadV1(receipt);
+  const payload = exchangeReceiptPayloadV1(snap);
   const ok = await subtle.verify(
     { name: 'Ed25519' },
     publicKey,
-    receipt.signature.slice().buffer as ArrayBuffer,
+    sigBytes.buffer as ArrayBuffer,
     payload.slice().buffer as ArrayBuffer
   );
   if (!ok) {
