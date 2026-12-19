@@ -77,7 +77,7 @@ test('a failed durable write keeps the target and removes the temp file', () => 
   });
 });
 
-test('durable writes use unique exclusive temp handles without following predictable symlinks', () => {
+test('durable writes use unique exclusive temp handles and preserve a pre-existing link', (t) => {
   withDir((dir) => {
     const file = path.join(dir, 'state.bin');
     const sentinel = path.join(dir, 'sentinel.txt');
@@ -85,7 +85,18 @@ test('durable writes use unique exclusive temp handles without following predict
 
     const fixedNow = 1700000000000;
     const predictableTmp = `${file}.${process.pid}.${fixedNow}.tmp`;
-    fs.symlinkSync(sentinel, predictableTmp);
+    let symbolic = true;
+    try {
+      fs.symlinkSync(sentinel, predictableTmp);
+    } catch (error) {
+      if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+      // A hard link still exposes writes through the old name to the sentinel.
+      fs.linkSync(sentinel, predictableTmp);
+      symbolic = false;
+      t.diagnostic(
+        'Windows denied symlink creation (EPERM). Testing with a hard link.'
+      );
+    }
 
     const origNow = Date.now;
     const origOpenSync = fs.openSync;
@@ -108,7 +119,11 @@ test('durable writes use unique exclusive temp handles without following predict
     }
 
     assert.equal(fs.readFileSync(sentinel, 'utf8'), 'do-not-touch');
-    assert.equal(fs.lstatSync(predictableTmp).isSymbolicLink(), true);
+    assert.equal(fs.lstatSync(predictableTmp).isSymbolicLink(), symbolic);
+    const target = fs.statSync(sentinel, { bigint: true });
+    const linked = fs.statSync(predictableTmp, { bigint: true });
+    assert.equal(linked.dev, target.dev);
+    assert.equal(linked.ino, target.ino);
     assert.deepEqual([...fs.readFileSync(file)], [40, 50]);
     assert.equal(openedTempCalls.length, 2);
     assert.equal(openedTempCalls[0].flags, 'wx');

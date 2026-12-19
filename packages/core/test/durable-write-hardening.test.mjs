@@ -23,7 +23,9 @@ test('writeFileDurablySync rejects detached ArrayBuffer without truncating exist
     const view = new Uint8Array(backing);
     view.fill(7);
     structuredClone(backing, { transfer: [backing] });
-    assert.equal(backing.detached, true);
+    // Node 20 lacks ArrayBuffer.prototype.detached. Even a zero-length
+    // live buffer accepts a new view, but a transferred buffer does not.
+    assert.throws(() => new Uint8Array(backing), TypeError);
 
     assert.throws(
       () => writeFileDurablySync(target, view),
