@@ -411,17 +411,20 @@ function copyDenseArray(
     entry.values.size === 0 &&
     entry.ownIndexSnapshot === null;
   if (canFastSnapshot) {
-    const copy = new Array<unknown>(length);
+    const copy: unknown[] = [];
     for (let i = 0; i < length; i += 1) {
       let hasOwn: boolean;
       try {
         hasOwn = Object.prototype.hasOwnProperty.call(list, i);
       } catch {
+        if (i > 0) {
+          entry.denseValues = copy;
+          entry.densePrefixLen = i;
+        }
         throw new KiteError(code, msg, path);
       }
       if (!hasOwn) {
         if (i > 0) {
-          copy.length = i;
           entry.denseValues = copy;
           entry.densePrefixLen = i;
         }
@@ -433,10 +436,9 @@ function copyDenseArray(
         );
       }
       try {
-        copy[i] = list[i];
+        copy.push(list[i]);
       } catch {
         if (i > 0) {
-          copy.length = i;
           entry.denseValues = copy;
           entry.densePrefixLen = i;
         }
@@ -448,7 +450,7 @@ function copyDenseArray(
     entry.denseComplete = true;
     return copy.slice();
   }
-  const copy = new Array<unknown>(length);
+  const copy: unknown[] = [];
   for (let i = 0; i < length; i += 1) {
     if (!cachedArrayHasOwn(cache, list, i, path, msg, code)) {
       throw new KiteError(
@@ -457,7 +459,7 @@ function copyDenseArray(
         `${path}[${i}]`
       );
     }
-    copy[i] = cachedArrayValue(cache, list, i, path, msg, code);
+    copy.push(cachedArrayValue(cache, list, i, path, msg, code));
   }
   return copy;
 }
@@ -599,9 +601,16 @@ function collectArrayForIteration(
   if (entry.denseComplete) {
     return { length, denseValues: entry.denseValues! };
   }
-  let entries: IteratedEntry<unknown>[] | null = null;
+  const startedDenseScan =
+    entry.densePrefixLen === 0 &&
+    entry.hasOwn.size === 0 &&
+    entry.hasProp.size === 0 &&
+    entry.values.size === 0 &&
+    entry.ownIndexSnapshot === null;
+  let entries: IteratedEntry<unknown>[] | null = startedDenseScan ? null : [];
   forEachArrayElement(cache, value, path, msg, (index, item) => {
     if (
+      startedDenseScan &&
       entries === null &&
       entry.denseValues === null &&
       entry.hasOwn.size === 0 &&
@@ -998,7 +1007,6 @@ function buildSignedCompleteness(
   cache: DerivationReadCache,
   completenessObj: Record<string, unknown>,
   rawDeclarations: unknown[],
-  declarationsLength: number,
   rulesCompleteness: readonly KiteCompletenessRule[]
 ): KiteCompleteness {
   const ruleCollections = new Map<string, string>();
@@ -1016,7 +1024,6 @@ function buildSignedCompleteness(
       `world.completeness.${key}`
     );
   }
-  void declarationsLength;
   const filtered: unknown[] = [];
   forEachArrayElement(
     cache,
@@ -1360,7 +1367,7 @@ export function labelKiteWorld(
           'world.completeness.declarations',
           'world.completeness.declarations must be an array.'
         );
-        const declLen = cachedArrayLength(
+        cachedArrayLength(
           cache,
           rawDecls,
           'world.completeness.declarations',
@@ -1370,7 +1377,6 @@ export function labelKiteWorld(
           cache,
           completeness,
           rawDecls as unknown[],
-          declLen,
           this.getRulesCompleteness()
         );
       }
@@ -1589,29 +1595,48 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
     'world.changes',
     'world.changes must be an array.'
   );
-  const rawChangesLength: unknown = changesIsArray
-    ? cachedArrayLength(
-        cache,
-        rawChangesVal,
-        'world.changes',
-        'world.changes must be an array.'
-      )
-    : isReadableRecord(rawChangesVal)
-      ? cachedGet(
-          cache,
-          rawChangesVal,
-          'length',
-          'world.changes',
-          'world.changes must be an array.'
-        )
-      : (Object(rawChangesVal) as Record<string, unknown>).length;
+  let changesLengthNum: number;
+  if (changesIsArray) {
+    changesLengthNum = cachedArrayLength(
+      cache,
+      rawChangesVal,
+      'world.changes',
+      'world.changes must be an array.'
+    );
+  } else {
+    let rawChangesLength: unknown;
+    try {
+      rawChangesLength = isReadableRecord(rawChangesVal)
+        ? cachedGet(
+            cache,
+            rawChangesVal,
+            'length',
+            'world.changes',
+            'world.changes must be an array.'
+          )
+        : (Object(rawChangesVal) as Record<string, unknown>).length;
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
+      invalidWorld('world.changes must be an array.', 'world.changes');
+    }
+    if (
+      typeof rawChangesLength === 'symbol' ||
+      typeof rawChangesLength === 'bigint'
+    ) {
+      invalidWorld('world.changes must be an array.', 'world.changes');
+    }
+    try {
+      changesLengthNum = Number(rawChangesLength);
+    } catch {
+      invalidWorld('world.changes must be an array.', 'world.changes');
+    }
+  }
   const rawChangesArr = rawChangesVal as unknown[];
 
   let exceedsBound = false;
   try {
     exceedsBound =
-      subsetCount(rawChangesLength as number, maxCounterfactualChanges) >
-      maxVariants;
+      subsetCount(changesLengthNum, maxCounterfactualChanges) > maxVariants;
   } catch (error) {
     if (error instanceof KiteError && error.code === 'BOUND_EXCEEDED') {
       exceedsBound = true;
@@ -1664,10 +1689,7 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
   const hasTriggeredConflict = createConflictsChecker(cache, rules);
   const obligationIdsIterated: IteratedArray<string> = {
     length: obligationsLength,
-    entries: memoObligations.map((item) => ({
-      index: item.index,
-      value: item.id as string,
-    })),
+    denseValues: memoObligations.map((item) => item.id as string),
   };
 
   const labelCtx: LazyLabelContext = {
@@ -1733,7 +1755,7 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
           'world.completeness.declarations',
           'world.completeness.declarations must be an array.'
         );
-        const declLen = cachedArrayLength(
+        cachedArrayLength(
           cache,
           rawDecls,
           'world.completeness.declarations',
@@ -1743,7 +1765,6 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
           cache,
           completeness,
           rawDecls as unknown[],
-          declLen,
           this.getRulesCompleteness()
         );
       }
@@ -1773,7 +1794,6 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
   };
 
   const worlds: KiteWorldStep[] = [];
-  const changesLengthNum = rawChangesLength as number;
   const limit = Math.min(maxCounterfactualChanges, changesLengthNum);
   // Match main's for (size = 0; size <= limit; size += 1): if limit is NaN or
   // negative (e.g. non-array changes without numeric length), do 0 iterations

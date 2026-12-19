@@ -1979,3 +1979,132 @@ test('labelKiteWorld dense array fast path scales linearly without per-index Map
   // Baseline linear scan of 200k elements takes ~10-20ms; assert well under 1000ms.
   assert.ok(dt < 1000, `dense 200k labelKiteWorld took ${dt.toFixed(1)}ms`);
 });
+
+test('aliased dense-prefix-plus-hole array does not duplicate prefix on repeated collectArrayForIteration (v17 Major)', () => {
+  // Sparse-tailed array with a 2-element dense prefix followed by a trailing hole: ['miss0', 'miss1', <empty>]
+  const shared = ['miss0', 'miss1'];
+  shared.length = 3;
+
+  let hasCalls = 0;
+  const met = new Set(['a']);
+  const origHas = met.has.bind(met);
+  met.has = (id) => {
+    if (id === 'miss0' || id === 'miss1' || id === 'miss2') hasCalls += 1;
+    return origHas(id);
+  };
+
+  const wRules = world();
+  wRules.rules.support = shared;
+  wRules.rules.oppose = shared;
+  assert.equal(labelKiteWorld(met, wRules), 'UNDERDETERMINED');
+  // 2 entries checked in support + 2 entries checked in oppose = 4 (would be 6 if dense prefix duplicated)
+  assert.equal(hasCalls, 4);
+
+  // Also test dense prefix + hole + trailing element: ['miss0', <empty>, 'miss2']
+  const sharedMidHole = ['miss0'];
+  sharedMidHole.length = 3;
+  sharedMidHole[2] = 'miss2';
+  hasCalls = 0;
+  const wMid = world();
+  wMid.rules.support = sharedMidHole;
+  wMid.rules.oppose = sharedMidHole;
+  assert.equal(labelKiteWorld(met, wMid), 'UNDERDETERMINED');
+  // 2 present entries in support + 2 present entries in oppose = 4 (would be 5 if dense prefix duplicated)
+  assert.equal(hasCalls, 4);
+
+  // Verify exact single-read behavior via an aliased dense-prefix-plus-hole Proxy on rules.support and rules.oppose
+  let get0Count = 0;
+  const trackedTarget = ['missing'];
+  trackedTarget.length = 2;
+  const tracked = new Proxy(trackedTarget, {
+    get(target, prop, receiver) {
+      if (prop === '0') get0Count += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const wTracked = world();
+  wTracked.rules.support = tracked;
+  wTracked.rules.oppose = tracked;
+  assert.equal(labelKiteWorld(new Set(['a']), wTracked), 'UNDERDETERMINED');
+  assert.equal(get0Count, 1);
+
+  // Verify obligations[*].sources aliasing with dense-prefix-plus-hole array in deriveKiteWorld
+  // (invarianceRoot rejects sparse sources afterwards, so verify labelKiteWorld + deriveKiteWorld sparse error)
+  const sharedSources = ['src-a'];
+  sharedSources.length = 2;
+  const wSources = world();
+  wSources.obligations = [
+    { id: 'a', kind: 'requirement', met: true, sources: sharedSources },
+    { id: 'b', kind: 'requirement', met: true, sources: sharedSources },
+  ];
+  assert.equal(
+    labelKiteWorld(new Set(['a', 'b']), wSources),
+    'SUPPORTED_CLOSED'
+  );
+});
+
+test('copyDenseArray rejects huge sparse rules.require and rules.completeness at index 0 without pre-allocating (v17 Minor 1)', () => {
+  const hugeSparse = new Array(16_000_000);
+  const wReq = world();
+  wReq.rules.require = hugeSparse;
+  assert.throws(
+    () => labelKiteWorld(new Set(['a']), wReq),
+    kiteError(
+      'KITE_RULES_INVALID',
+      'Sparse array element at rules.require[0] is not allowed.',
+      'rules.require[0]'
+    )
+  );
+
+  const wComp = world();
+  wComp.rules.completeness = hugeSparse;
+  assert.throws(
+    () => deriveKiteWorld(wComp),
+    kiteError(
+      'KITE_RULES_INVALID',
+      'Sparse array element at rules.completeness[0] is not allowed.',
+      'rules.completeness[0]'
+    )
+  );
+});
+
+test('deriveKiteWorld wraps Symbol, BigInt, throwing, and single-eval valueOf on non-array world.changes.length (v17 Minor 2)', () => {
+  for (const badLen of [Symbol('len'), 2n]) {
+    const w = world();
+    w.changes = { length: badLen };
+    assert.throws(
+      () => deriveKiteWorld(w),
+      graphError('world.changes must be an array.', 'world.changes')
+    );
+  }
+
+  const wThrow = world();
+  wThrow.changes = {
+    length: {
+      valueOf() {
+        throw new Error('custom length boom');
+      },
+    },
+  };
+  assert.throws(
+    () => deriveKiteWorld(wThrow),
+    graphError('world.changes must be an array.', 'world.changes')
+  );
+
+  // Stateful valueOf returning a number must only be evaluated once
+  let valueOfCalls = 0;
+  const wOnce = world();
+  wOnce.changes = {
+    length: {
+      valueOf() {
+        valueOfCalls += 1;
+        return 1;
+      },
+    },
+  };
+  assert.throws(
+    () => deriveKiteWorld(wOnce),
+    graphError('world.changes must be an array.', 'world.changes')
+  );
+  assert.equal(valueOfCalls, 1);
+});
