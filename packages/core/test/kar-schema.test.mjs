@@ -173,7 +173,7 @@ test('published schemas accept runtime objects and reject the paired invalid obj
     graph: compiled.sidecar,
     cases: [{ id: 'cancel', proposition: result.proposition, plan }],
   });
-  const distribution = buildDistributionFiles({ image: image.bytes, graphBytes: compiled.bytes, graph: compiled.sidecar });
+  const distribution = buildDistributionFiles({ image: image.bytes, graphBytes: new TextEncoder().encode(compiled.bytes), graph: compiled.sidecar });
   assert.equal(distribution.ok, true);
   const domain = {
     format: 'ceg-domain-1',
