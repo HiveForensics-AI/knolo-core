@@ -372,9 +372,6 @@ fn split_top_level_objects(s: &str) -> Result<Vec<String>, KnoloError> {
             }
         }
     }
-    if out.is_empty() {
-        return Err(KnoloError::InvalidPack("blocks objects".into()));
-    }
     Ok(out)
 }
 
