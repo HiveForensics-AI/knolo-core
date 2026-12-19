@@ -5,6 +5,25 @@ export const MAX_TRACE_SNAPSHOT_NODES = 100_000;
 export const MAX_DOSSIER_SNAPSHOT_NODES = 200_000;
 
 const ALLOWED_CORTEX_CODES = new Set<string>(CORTEX_CODES);
+const hasOwnProperty = Object.prototype.hasOwnProperty;
+const reflectApply = Reflect.apply;
+
+export function hasOwnSnapshotField(target: object, key: PropertyKey): boolean {
+  return reflectApply(hasOwnProperty, target, [key]);
+}
+
+export function defineSnapshotProperty(
+  target: object,
+  key: PropertyKey,
+  value: unknown
+): void {
+  const descriptor = Object.create(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.enumerable = true;
+  descriptor.writable = true;
+  descriptor.configurable = true;
+  Object.defineProperty(target, key, descriptor);
+}
 
 interface CachedSnapshotEntry {
   value: unknown;
@@ -93,9 +112,10 @@ export function normalizeCortexError(
  *   while still charging expanded node weight and checking remaining depth).
  * - Accessor getters are invoked via Reflect.apply(getter, target, []) so a
  *   custom .call property on a getter function cannot substitute another value.
- * - Only plain objects (prototype Object.prototype or null) and dense arrays
- *   are accepted; copies use null prototypes and defineProperty so ambient
- *   Object.prototype pollution cannot leak inherited properties.
+ * - Only plain objects (prototype Object.prototype, cross-realm Object.prototype,
+ *   or null) and dense arrays are accepted; copies use null prototypes and
+ *   null-prototype property descriptors so ambient Object.prototype pollution
+ *   cannot leak inherited properties or trigger setters.
  * - Non-enumerable own keys/indexes, undefined values, -0 (including array
  *   length -0), sparse arrays, cycles, excessive nesting/DAG expansion, symbol
  *   keys, and non-JSON values are rejected with CORTEX_TRACE_INVALID.
@@ -193,15 +213,15 @@ function readDescriptorValue(
   descriptor: PropertyDescriptor,
   path: string
 ): unknown {
-  if (Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+  if (hasOwnSnapshotField(descriptor, 'value')) {
     return descriptor.value;
   }
-  const getter = Object.prototype.hasOwnProperty.call(descriptor, 'get')
+  const getter = hasOwnSnapshotField(descriptor, 'get')
     ? descriptor.get
     : undefined;
   if (typeof getter === 'function') {
     try {
-      return Reflect.apply(getter, target, []);
+      return reflectApply(getter, target, []);
     } catch {
       throw invalid('Property getter threw while reading input.', path);
     }
@@ -212,7 +232,7 @@ function readDescriptorValue(
 function isOwnEnumerable(descriptor: PropertyDescriptor | undefined): boolean {
   return (
     Boolean(descriptor) &&
-    Object.prototype.hasOwnProperty.call(descriptor, 'enumerable') &&
+    hasOwnSnapshotField(descriptor!, 'enumerable') &&
     descriptor!.enumerable === true
   );
 }
@@ -307,7 +327,7 @@ function snapshotArray(
       const branchHeight = child.height + 1;
       if (branchHeight > maxChildHeight) maxChildHeight = branchHeight;
     }
-    out.push(child.value);
+    defineSnapshotProperty(out, out.length, child.value);
   }
   return { value: out, height: maxChildHeight };
 }
@@ -320,10 +340,8 @@ function snapshotRecord(
   state: SnapshotState
 ): { value: Record<string, unknown>; height: number } {
   let proto: unknown;
-  let keys: (string | symbol)[];
   try {
     proto = Object.getPrototypeOf(record);
-    keys = Reflect.ownKeys(record);
   } catch {
     throw invalid('Object could not be inspected.', path);
   }
@@ -333,6 +351,12 @@ function snapshotRecord(
     !(typeof proto === 'object' && isCrossRealmObjectPrototype(proto))
   ) {
     throw invalid('Only plain objects are accepted.', path);
+  }
+  let keys: (string | symbol)[];
+  try {
+    keys = Reflect.ownKeys(record);
+  } catch {
+    throw invalid('Object could not be inspected.', path);
   }
   // Check node budget BEFORE reading property descriptors or allocating a
   // descriptor list.
@@ -358,7 +382,7 @@ function snapshotRecord(
         valuePath
       );
     }
-    descriptors.push([key, descriptor!]);
+    defineSnapshotProperty(descriptors, descriptors.length, [key, descriptor!]);
   }
   const out: Record<string, unknown> = Object.create(null);
   let maxChildHeight = 0;
@@ -370,53 +394,52 @@ function snapshotRecord(
       const branchHeight = child.height + 1;
       if (branchHeight > maxChildHeight) maxChildHeight = branchHeight;
     }
-    Object.defineProperty(out, key, {
-      value: child.value,
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+    defineSnapshotProperty(out, key, child.value);
   }
   return { value: out, height: maxChildHeight };
 }
 
 function isCrossRealmObjectPrototype(proto: object): boolean {
-  if (Object.getPrototypeOf(proto) !== null) return false;
-  const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
-  if (
-    !ctorDesc ||
-    !Object.prototype.hasOwnProperty.call(ctorDesc, 'value') ||
-    typeof ctorDesc.value !== 'function'
-  ) {
+  try {
+    if (Object.getPrototypeOf(proto) !== null) return false;
+    const ctorDesc = Object.getOwnPropertyDescriptor(proto, 'constructor');
+    if (
+      !ctorDesc ||
+      !hasOwnSnapshotField(ctorDesc, 'value') ||
+      typeof ctorDesc.value !== 'function'
+    ) {
+      return false;
+    }
+    const ctor = ctorDesc.value;
+    const ctorProtoDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
+    if (
+      !ctorProtoDesc ||
+      !hasOwnSnapshotField(ctorProtoDesc, 'value') ||
+      ctorProtoDesc.value !== proto
+    ) {
+      return false;
+    }
+    const fnProto = Object.getPrototypeOf(ctor);
+    if (!fnProto || Object.getPrototypeOf(fnProto) !== proto) {
+      return false;
+    }
+    const toStringDesc = Object.getOwnPropertyDescriptor(proto, 'toString');
+    const hasOwnDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
+    return (
+      Boolean(
+        toStringDesc &&
+        hasOwnSnapshotField(toStringDesc, 'value') &&
+        typeof toStringDesc.value === 'function'
+      ) &&
+      Boolean(
+        hasOwnDesc &&
+        hasOwnSnapshotField(hasOwnDesc, 'value') &&
+        typeof hasOwnDesc.value === 'function'
+      )
+    );
+  } catch {
     return false;
   }
-  const ctor = ctorDesc.value;
-  const ctorProtoDesc = Object.getOwnPropertyDescriptor(ctor, 'prototype');
-  if (
-    !ctorProtoDesc ||
-    !Object.prototype.hasOwnProperty.call(ctorProtoDesc, 'value') ||
-    ctorProtoDesc.value !== proto
-  ) {
-    return false;
-  }
-  const fnProto = Object.getPrototypeOf(ctor);
-  if (!fnProto || Object.getPrototypeOf(fnProto) !== proto) {
-    return false;
-  }
-  const toStringDesc = Object.getOwnPropertyDescriptor(proto, 'toString');
-  const hasOwnDesc = Object.getOwnPropertyDescriptor(proto, 'hasOwnProperty');
-  return (
-    Boolean(
-      toStringDesc &&
-      Object.prototype.hasOwnProperty.call(toStringDesc, 'value') &&
-      typeof toStringDesc.value === 'function'
-    ) &&
-    Boolean(
-      hasOwnDesc &&
-      Object.prototype.hasOwnProperty.call(hasOwnDesc, 'value') &&
-      typeof hasOwnDesc.value === 'function'
-    )
-  );
 }
 
 /**
@@ -429,21 +452,16 @@ export function cloneSnapshotJson<T>(value: T): T {
     return value;
   }
   if (Array.isArray(value)) {
-    const out = new Array(value.length);
+    const out: unknown[] = [];
     for (let i = 0; i < value.length; i += 1) {
-      out[i] = cloneSnapshotJson(value[i]);
+      defineSnapshotProperty(out, i, cloneSnapshotJson(value[i]));
     }
     return out as unknown as T;
   }
   const out: Record<string, unknown> = {};
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
-    const descriptor = Object.create(null) as PropertyDescriptor;
-    descriptor.value = cloneSnapshotJson(record[key]);
-    descriptor.enumerable = true;
-    descriptor.writable = true;
-    descriptor.configurable = true;
-    Object.defineProperty(out, key, descriptor);
+    defineSnapshotProperty(out, key, cloneSnapshotJson(record[key]));
   }
   return out as T;
 }

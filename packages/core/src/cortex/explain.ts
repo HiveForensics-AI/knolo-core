@@ -2,6 +2,8 @@ import { CortexError } from './errors.js';
 import {
   cloneSnapshotJson,
   createCortexSnapshotCache,
+  defineSnapshotProperty,
+  hasOwnSnapshotField,
   MAX_TRACE_SNAPSHOT_NODES,
   normalizeCortexError,
   snapshotCortexJson,
@@ -31,26 +33,24 @@ export function explainCortexAnswer(trace: CortexTraceV1): CortexExplanation {
     const grouped = new Map<string, CortexCitationV1[]>();
     for (const citation of valid.answer.citations) {
       const evidenceId = citation.evidenceId;
+      const clonedCitation = cloneSnapshotJson(citation);
       const list = grouped.get(evidenceId);
       if (list) {
-        list.push({ ...citation });
+        defineSnapshotProperty(list, list.length, clonedCitation);
       } else {
-        grouped.set(evidenceId, [{ ...citation }]);
+        const initial: CortexCitationV1[] = [];
+        defineSnapshotProperty(initial, 0, clonedCitation);
+        grouped.set(evidenceId, initial);
       }
     }
     const citationMap: CortexExplanation['citationMap'] = Object.create(
       null
     ) as CortexExplanation['citationMap'];
     for (const [evidenceId, list] of grouped) {
-      Object.defineProperty(citationMap, evidenceId, {
-        value: list,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      defineSnapshotProperty(citationMap, evidenceId, list);
     }
     const karEvaluations =
-      Object.prototype.hasOwnProperty.call(valid, 'karEvaluations') &&
+      hasOwnSnapshotField(valid, 'karEvaluations') &&
       valid.karEvaluations !== undefined
         ? valid.karEvaluations
         : [];

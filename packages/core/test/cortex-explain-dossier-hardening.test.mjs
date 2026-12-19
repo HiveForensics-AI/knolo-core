@@ -5,6 +5,7 @@ import { digest } from '../dist/experimental/kar/canonicalize.js';
 import {
   MAX_DOSSIER_SNAPSHOT_NODES,
   MAX_TRACE_SNAPSHOT_NODES,
+  cloneSnapshotJson,
   createCortexSnapshotCache,
   normalizeCortexError,
   snapshotCortexJson,
@@ -1171,4 +1172,195 @@ test('C9: mixed-realm trace wrapper is accepted while foreign class instances an
     () => explainCortexAnswer(foreignInheritedTrace),
     (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
   );
+});
+
+test('C10: revoked and throwing prototype Proxies fail closed as CORTEX_TRACE_INVALID without leaking V8 proxy messages', async () => {
+  const trace = await citedTrace();
+  const dossier = createCortexDossier(trace);
+
+  const { proxy: revokedProto, revoke: revokeProto } = Proxy.revocable({}, {});
+  revokeProto();
+  const objWithRevokedProto = Object.create(revokedProto);
+
+  const throwingProto = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        throw 'boom';
+      },
+    }
+  );
+  const objWithThrowingProto = Object.create(throwingProto);
+
+  const { proxy: revokedCtor, revoke: revokeCtor } = Proxy.revocable(
+    function FakeCtor() {},
+    {}
+  );
+  revokeCtor();
+  const nullProtoWithRevokedCtor = Object.create(null);
+  Object.defineProperty(nullProtoWithRevokedCtor, 'constructor', {
+    value: revokedCtor,
+    enumerable: false,
+    writable: true,
+    configurable: true,
+  });
+  const objWithRevokedCtorProto = Object.create(nullProtoWithRevokedCtor);
+
+  const cases = [
+    ['revokedProto', objWithRevokedProto],
+    ['throwingProto', objWithThrowingProto],
+    ['revokedCtorProto', objWithRevokedCtorProto],
+  ];
+
+  for (const [label, hostile] of cases) {
+    assert.throws(
+      () => snapshotCortexJson(hostile, 'trace'),
+      (err) =>
+        err instanceof CortexError &&
+        err.code === 'CORTEX_TRACE_INVALID' &&
+        err.message === 'Only plain objects are accepted.',
+      label + ' snapshotCortexJson'
+    );
+    assert.throws(
+      () => createCortexDossier(hostile),
+      (err) =>
+        err instanceof CortexError &&
+        err.code === 'CORTEX_TRACE_INVALID' &&
+        err.message === 'Only plain objects are accepted.',
+      label + ' createCortexDossier'
+    );
+    assert.throws(
+      () => explainCortexAnswer(hostile),
+      (err) =>
+        err instanceof CortexError &&
+        err.code === 'CORTEX_TRACE_INVALID' &&
+        err.message === 'Only plain objects are accepted.',
+      label + ' explainCortexAnswer'
+    );
+    const vTrace = verifyCortexDossier(dossier, hostile);
+    assert.equal(vTrace.ok, false, label + ' verify trace');
+    assert.equal(vTrace.code, 'CORTEX_TRACE_INVALID');
+    assert.equal(vTrace.message, 'Only plain objects are accepted.');
+
+    const vDossier = verifyCortexDossier(hostile, trace);
+    assert.equal(vDossier.ok, false, label + ' verify dossier');
+    assert.equal(vDossier.code, 'CORTEX_TRACE_INVALID');
+    assert.equal(vDossier.message, 'Only plain objects are accepted.');
+  }
+
+  // Non-plain objects must be rejected before ownKeys trap is invoked.
+  let ownKeysCalled = false;
+  const nonPlainWithTrap = new Proxy(new Date(), {
+    ownKeys(target) {
+      ownKeysCalled = true;
+      return Reflect.ownKeys(target);
+    },
+  });
+  assert.throws(
+    () => snapshotCortexJson(nonPlainWithTrap, 'trace'),
+    (err) =>
+      err instanceof CortexError &&
+      err.code === 'CORTEX_TRACE_INVALID' &&
+      err.message === 'Only plain objects are accepted.'
+  );
+  assert.equal(ownKeysCalled, false);
+});
+
+test('C11: Object.prototype.get, set, and index 0 pollution do not break snapshot, clone, explain, create, or verify', async () => {
+  const trace = await citedTrace();
+  const baselineExplanation = explainCortexAnswer(trace);
+  const baselineDossier = createCortexDossier(trace);
+
+  const getDesc = Object.create(null);
+  getDesc.value = () => 'polluted-get';
+  getDesc.configurable = true;
+  getDesc.writable = true;
+  getDesc.enumerable = false;
+
+  const setDesc = Object.create(null);
+  setDesc.value = () => {};
+  setDesc.configurable = true;
+  setDesc.writable = true;
+  setDesc.enumerable = false;
+
+  try {
+    Object.defineProperty(Object.prototype, 'get', getDesc);
+    Object.defineProperty(Object.prototype, 'set', setDesc);
+
+    const explanation = explainCortexAnswer(trace);
+    const dossier = createCortexDossier(trace);
+    const verified = verifyCortexDossier(dossier, trace);
+    assert.equal(verified.ok, true);
+    assert.deepStrictEqual(explanation, baselineExplanation);
+    assert.deepStrictEqual(dossier, baselineDossier);
+  } finally {
+    delete Object.prototype.get;
+    delete Object.prototype.set;
+  }
+
+  // Getter-only Object.prototype['0'] must not throw during snapshotArray / cloneSnapshotJson.
+  const zeroDesc = Object.create(null);
+  zeroDesc.get = function () {
+    return 'polluted-index-0';
+  };
+  zeroDesc.configurable = true;
+  zeroDesc.enumerable = false;
+  try {
+    Object.defineProperty(Object.prototype, '0', zeroDesc);
+    const snap = snapshotCortexJson(trace, 'trace');
+    const cloned = cloneSnapshotJson(snap);
+    assert.deepStrictEqual(cloned, trace);
+  } finally {
+    delete Object.prototype['0'];
+  }
+});
+
+test('C12: full cross-realm JSON.parse trace and dossier round-trip preserves parity', async () => {
+  const trace = await citedTrace();
+  const baselineExplanation = explainCortexAnswer(trace);
+  const baselineDossier = createCortexDossier(trace);
+
+  const foreignTrace = vm.runInNewContext('JSON.parse(raw)', {
+    raw: JSON.stringify(trace),
+  });
+  const foreignDossier = vm.runInNewContext('JSON.parse(raw)', {
+    raw: JSON.stringify(baselineDossier),
+  });
+  assert.notEqual(Object.getPrototypeOf(foreignTrace), Object.prototype);
+  assert.notEqual(Object.getPrototypeOf(foreignTrace.answer), Object.prototype);
+
+  const explained = explainCortexAnswer(foreignTrace);
+  const created = createCortexDossier(foreignTrace);
+  const verified = verifyCortexDossier(foreignDossier, foreignTrace);
+
+  assert.equal(verified.ok, true);
+  assert.deepStrictEqual(explained, baselineExplanation);
+  assert.deepStrictEqual(created, baselineDossier);
+});
+
+test('C13: shared nested citation metadata in a DAG trace is not aliased inside citationMap', async () => {
+  const trace = await citedTrace();
+  const sharedMeta = { span: [0, 5] };
+  const baseCitation = {
+    ...structuredClone(trace.answer.citations[0]),
+    meta: sharedMeta,
+  };
+  const secondCitation = {
+    ...structuredClone(trace.answer.citations[0]),
+    meta: sharedMeta,
+  };
+  const dupTrace = structuredClone(trace);
+  dupTrace.answer.citations = [baseCitation, secondCitation];
+  resealTrace(dupTrace);
+
+  const explained = explainCortexAnswer(dupTrace);
+  const list = explained.citationMap[baseCitation.evidenceId];
+  assert.equal(list.length, 2);
+  assert.notEqual(list[0], list[1]);
+  assert.notEqual(list[0].meta, list[1].meta);
+  assert.notEqual(list[0].meta.span, list[1].meta.span);
+  list[0].meta.span[0] = 99;
+  assert.equal(list[1].meta.span[0], 0);
+  assert.equal(explained.finalAnswer.citations[0].meta.span[0], 0);
+  assert.equal(sharedMeta.span[0], 0);
 });

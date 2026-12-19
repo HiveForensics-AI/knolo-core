@@ -1,7 +1,10 @@
 import { digest } from '../experimental/kar/canonicalize.js';
+import { CortexError } from './errors.js';
 import {
   cloneSnapshotJson,
   createCortexSnapshotCache,
+  defineSnapshotProperty,
+  hasOwnSnapshotField,
   MAX_DOSSIER_SNAPSHOT_NODES,
   MAX_TRACE_SNAPSHOT_NODES,
   normalizeCortexError,
@@ -15,7 +18,7 @@ import {
 import { validateCortexTrace } from './validate.js';
 
 function ownKarEvaluations(valid: CortexTraceV1) {
-  return Object.prototype.hasOwnProperty.call(valid, 'karEvaluations') &&
+  return hasOwnSnapshotField(valid, 'karEvaluations') &&
     valid.karEvaluations !== undefined
     ? valid.karEvaluations
     : [];
@@ -43,24 +46,33 @@ function buildDossierFromValidatedTrace(valid: CortexTraceV1): CortexDossier {
  * It does not mean the answer is true.
  */
 export function createCortexDossier(trace: CortexTraceV1): CortexDossier {
-  const cache = createCortexSnapshotCache();
-  const traceSnapshot = snapshotCortexJson(
-    trace,
-    'trace',
-    cache,
-    MAX_TRACE_SNAPSHOT_NODES
-  ) as CortexTraceV1;
-  const valid = validateCortexTrace(traceSnapshot);
-  const dossier = buildDossierFromValidatedTrace(valid);
-  // Enforce the exact same projected dossier node budget that
-  // verifyCortexDossier enforces, before emitting verified: true.
-  snapshotCortexJson(
-    dossier,
-    'dossier',
-    createCortexSnapshotCache(),
-    MAX_DOSSIER_SNAPSHOT_NODES
-  );
-  return cloneSnapshotJson(dossier);
+  try {
+    const cache = createCortexSnapshotCache();
+    const traceSnapshot = snapshotCortexJson(
+      trace,
+      'trace',
+      cache,
+      MAX_TRACE_SNAPSHOT_NODES
+    ) as CortexTraceV1;
+    const valid = validateCortexTrace(traceSnapshot);
+    const dossier = buildDossierFromValidatedTrace(valid);
+    // Enforce the exact same projected dossier node budget that
+    // verifyCortexDossier enforces, before emitting verified: true.
+    snapshotCortexJson(
+      dossier,
+      'dossier',
+      createCortexSnapshotCache(),
+      MAX_DOSSIER_SNAPSHOT_NODES
+    );
+    return cloneSnapshotJson(dossier);
+  } catch (error) {
+    const normalized = normalizeCortexError(
+      error,
+      'Cortex trace could not be read.',
+      'trace'
+    );
+    throw new CortexError(normalized.code, normalized.message, normalized.path);
+  }
 }
 
 type VerificationFailure = { ok: false; code: string; message: string };
@@ -104,12 +116,12 @@ export function verifyCortexDossier(
     }
     const claimed = claimedRaw as Record<string, unknown>;
     if (
-      !Object.prototype.hasOwnProperty.call(claimed, 'format') ||
+      !hasOwnSnapshotField(claimed, 'format') ||
       claimed.format !== CORTEX_DOSSIER_FORMAT
     ) {
       return fail('CORTEX_TRACE_INVALID', 'Unsupported dossier format.');
     }
-    if (!Object.prototype.hasOwnProperty.call(claimed, 'dossierRoot')) {
+    if (!hasOwnSnapshotField(claimed, 'dossierRoot')) {
       return fail(
         'CORTEX_ROOT_MISMATCH',
         'Dossier root does not match the dossier body.'
@@ -119,12 +131,7 @@ export function verifyCortexDossier(
     const body: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(claimed)) {
       if (key === 'dossierRoot') continue;
-      Object.defineProperty(body, key, {
-        value: claimed[key],
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      defineSnapshotProperty(body, key, claimed[key]);
     }
     if (typeof dossierRoot !== 'string' || digest(body) !== dossierRoot) {
       return fail(
