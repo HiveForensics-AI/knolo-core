@@ -105,12 +105,17 @@ export function evaluateEvidenceGateV1(
 ): EvidenceGateResultV1 {
   if (!isPlainRecord(request))
     throw new Error('Evidence Gate request must be an object.');
-  if (!isPlainRecord(request.policy))
+  const policyRaw = ownProp(request, 'policy');
+  if (!isPlainRecord(policyRaw))
     throw new Error('Evidence Gate policy must be an object.');
-  const image = resolveImage(request.image);
-  const limits = normalizeLimits(request.limits);
-  validateRequest(request, image, limits);
-  const policyRoot = knowledgePolicyRootV5(request.policy.knowledge);
+  const image = resolveImage(
+    ownProp(request, 'image') as EvidenceGateRequestV1['image']
+  );
+  const limits = normalizeLimits(
+    ownProp(request, 'limits') as Partial<EvidenceGateLimitsV1> | undefined
+  );
+  const normalized = validateAndSnapshotRequest(request, policyRaw, image, limits);
+  const policyRoot = knowledgePolicyRootV5(normalized.policy.knowledge);
   if (policyRoot !== image.commit.policyRoot)
     throw new Error(
       `Evidence Gate policy root mismatch: expected ${image.commit.policyRoot}, got ${policyRoot}.`
@@ -119,22 +124,22 @@ export function evaluateEvidenceGateV1(
   const objectById = new Map(
     image.objects.map((object) => [object.id, object])
   );
-  const claimResults = request.claims.map((claim) =>
-    evaluateClaim(claim, objectById, request.policy, request.principal)
+  const claimResults = normalized.claims.map((claim) =>
+    evaluateClaim(claim, objectById, normalized.policy, normalized.principal)
   );
-  const overall = aggregateDecision(claimResults, request.policy.onConflict);
+  const overall = aggregateDecision(claimResults, normalized.policy.onConflict);
   const evaluationRoot = digestDomain(
     'evidence-policy',
     canonicalCbor({
       knowledgeRoot: policyRoot,
-      onConflict: request.policy.onConflict,
-      requireEvidenceFor: [...request.policy.requireEvidenceFor].sort(),
-      ...(request.policy.asOf === undefined
+      onConflict: normalized.policy.onConflict,
+      requireEvidenceFor: [...normalized.policy.requireEvidenceFor].sort(),
+      ...(normalized.policy.asOf === undefined
         ? {}
-        : { asOf: request.policy.asOf }),
-      ...(request.policy.minAuthority === undefined
+        : { asOf: normalized.policy.asOf }),
+      ...(normalized.policy.minAuthority === undefined
         ? {}
-        : { minAuthority: request.policy.minAuthority }),
+        : { minAuthority: normalized.policy.minAuthority }),
     } as unknown as CborValue)
   );
   const body = {
@@ -142,11 +147,13 @@ export function evaluateEvidenceGateV1(
     stateRoot: image.stateRoot,
     policyRoot,
     evaluationRoot,
-    principal: request.principal,
+    principal: normalized.principal,
     limits,
     claims: claimResults,
     overall,
-    ...(request.policy.asOf === undefined ? {} : { asOf: request.policy.asOf }),
+    ...(normalized.policy.asOf === undefined
+      ? {}
+      : { asOf: normalized.policy.asOf }),
   };
   const certificateRoot = digestDomain(
     'evidence-certificate',
@@ -252,10 +259,9 @@ function isImage(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
 ): input is KnowledgeImageV5 {
   return (
-    typeof input === 'object' &&
-    input !== null &&
-    'bytes' in input &&
-    'objects' in input
+    isPlainRecord(input) &&
+    hasOwn(input, 'bytes') &&
+    hasOwn(input, 'objects')
   );
 }
 
@@ -265,6 +271,24 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownProp(value: object, key: string): unknown {
+  return hasOwn(value, key)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function isDenseArray(value: unknown): value is unknown[] {
+  if (!Array.isArray(value)) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!hasOwn(value, String(index))) return false;
+  }
+  return true;
+}
+
+function isNegativeZero(value: number): boolean {
+  return Object.is(value, -0);
 }
 
 function normalizeLimits(
@@ -295,120 +319,170 @@ function normalizeLimits(
   return limits;
 }
 
-function validateRequest(
-  request: EvidenceGateRequestV1,
+function validateAndSnapshotRequest(
+  request: Record<string, unknown>,
+  policyRaw: Record<string, unknown>,
   image: KnowledgeImageV5,
   limits: EvidenceGateLimitsV1
-): void {
-  if (typeof request.principal !== 'string' || !request.principal.trim())
+): {
+  principal: string;
+  policy: EvidenceGatePolicyV1;
+  claims: EvidenceGateClaimV1[];
+} {
+  const principal = ownProp(request, 'principal');
+  if (typeof principal !== 'string' || !principal.trim())
     throw new Error('Evidence Gate principal must be non-empty.');
+  const rawClaims = ownProp(request, 'claims');
   if (
-    !Array.isArray(request.claims) ||
-    request.claims.length === 0 ||
-    request.claims.length > limits.maxClaims
+    !isDenseArray(rawClaims) ||
+    rawClaims.length === 0 ||
+    rawClaims.length > limits.maxClaims
   )
     throw new Error(
       `Evidence Gate claims must contain between 1 and ${limits.maxClaims} entries.`
     );
-  if (
-    request.policy.onConflict !== 'contested' &&
-    request.policy.onConflict !== 'abstain'
-  )
+  const onConflict = ownProp(policyRaw, 'onConflict');
+  if (onConflict !== 'contested' && onConflict !== 'abstain')
     throw new Error('Evidence Gate onConflict must be contested or abstain.');
+  const rawRequire = ownProp(policyRaw, 'requireEvidenceFor');
   if (
-    !Array.isArray(request.policy.requireEvidenceFor) ||
-    new Set(request.policy.requireEvidenceFor).size !==
-      request.policy.requireEvidenceFor.length ||
-    request.policy.requireEvidenceFor.some(
+    !isDenseArray(rawRequire) ||
+    new Set(rawRequire).size !== rawRequire.length ||
+    rawRequire.some(
       (modality) =>
+        typeof modality !== 'string' ||
         !['fact', 'instruction', 'condition', 'calculation'].includes(modality)
     )
   )
     throw new Error(
       'Evidence Gate requireEvidenceFor contains an unsupported or duplicate modality.'
     );
-  if (
-    request.policy.asOf !== undefined &&
-    !isValidIsoDateOrDateTime(request.policy.asOf)
-  )
+  const asOf = ownProp(policyRaw, 'asOf');
+  if (asOf !== undefined && !isValidIsoDateOrDateTime(asOf))
     throw new Error('Evidence Gate asOf must be an ISO date or date-time.');
+  const minAuthority = ownProp(policyRaw, 'minAuthority');
   if (
-    request.policy.minAuthority !== undefined &&
-    (typeof request.policy.minAuthority !== 'number' ||
-      !Number.isFinite(request.policy.minAuthority) ||
-      request.policy.minAuthority < 0)
+    minAuthority !== undefined &&
+    (typeof minAuthority !== 'number' ||
+      !Number.isFinite(minAuthority) ||
+      minAuthority < 0 ||
+      isNegativeZero(minAuthority))
   )
     throw new Error(
       'Evidence Gate minAuthority must be a non-negative number.'
     );
+  const knowledge = ownProp(policyRaw, 'knowledge') as KnowledgePolicyV1;
+  const objectById = new Map(
+    image.objects.map((object) => [object.id, object])
+  );
   const ids = new Set<string>();
-  for (const claim of request.claims) {
+  const claims: EvidenceGateClaimV1[] = [];
+  for (const claim of rawClaims) {
     if (!isPlainRecord(claim))
       throw new Error('Evidence Gate claim must be an object.');
-    if (!claim.id || typeof claim.id !== 'string' || ids.has(claim.id))
+    const id = ownProp(claim, 'id');
+    if (!id || typeof id !== 'string' || ids.has(id))
       throw new Error(
-        `Evidence Gate claim id must be unique and non-empty: ${claim.id}.`
+        `Evidence Gate claim id must be unique and non-empty: ${String(id)}.`
       );
-    ids.add(claim.id);
-    if (!claim.text || typeof claim.text !== 'string')
+    ids.add(id);
+    const text = ownProp(claim, 'text');
+    if (!text || typeof text !== 'string')
       throw new Error(
-        `Evidence Gate claim ${claim.id} text must be non-empty.`
+        `Evidence Gate claim ${id} text must be non-empty.`
       );
-    if (new TextEncoder().encode(claim.text).length > limits.maxClaimTextBytes)
+    if (new TextEncoder().encode(text).length > limits.maxClaimTextBytes)
       throw new Error(
-        `Evidence Gate claim ${claim.id} exceeds the text limit.`
+        `Evidence Gate claim ${id} exceeds the text limit.`
       );
+    const modality = ownProp(claim, 'modality');
     if (
-      !['fact', 'instruction', 'condition', 'calculation'].includes(
-        claim.modality
-      )
+      typeof modality !== 'string' ||
+      !['fact', 'instruction', 'condition', 'calculation'].includes(modality)
     )
       throw new Error(
-        `Evidence Gate claim ${claim.id} has an unsupported modality.`
+        `Evidence Gate claim ${id} has an unsupported modality.`
       );
+    const rawEvidence = ownProp(claim, 'evidence');
     if (
-      !Array.isArray(claim.evidence) ||
-      claim.evidence.length > limits.maxEvidencePerClaim
+      !isDenseArray(rawEvidence) ||
+      rawEvidence.length > limits.maxEvidencePerClaim
     )
       throw new Error(
-        `Evidence Gate claim ${claim.id} exceeds the evidence limit.`
+        `Evidence Gate claim ${id} exceeds the evidence limit.`
       );
-    for (const reference of claim.evidence) validateReference(reference, image);
+    const evidence = rawEvidence.map((reference) =>
+      validateReference(reference, objectById)
+    );
+    claims.push({
+      id,
+      text,
+      modality: modality as EvidenceGateClaimModalityV1,
+      evidence,
+    });
   }
+  return {
+    principal,
+    policy: {
+      knowledge,
+      onConflict,
+      requireEvidenceFor: rawRequire as EvidenceGateClaimModalityV1[],
+      ...(asOf === undefined ? {} : { asOf }),
+      ...(minAuthority === undefined ? {} : { minAuthority }),
+    },
+    claims,
+  };
 }
 
 function validateReference(
-  reference: EvidenceGateEvidenceReferenceV1,
-  image: KnowledgeImageV5
-): void {
-  if (
-    !reference ||
-    typeof reference.objectId !== 'string' ||
-    !reference.objectId
-  )
+  reference: unknown,
+  objectById: Map<string, KnowledgeObjectV1>
+): EvidenceGateEvidenceReferenceV1 {
+  if (!isPlainRecord(reference))
+    throw new Error('Evidence Gate evidence reference must be an object.');
+  const objectId = ownProp(reference, 'objectId');
+  if (typeof objectId !== 'string' || !objectId)
     throw new Error('Evidence Gate evidence objectId must be non-empty.');
-  if (!['supports', 'contradicts', 'qualifies'].includes(reference.relation))
+  const relation = ownProp(reference, 'relation');
+  if (
+    typeof relation !== 'string' ||
+    !['supports', 'contradicts', 'qualifies'].includes(relation)
+  )
     throw new Error(
-      `Unsupported Evidence Gate evidence relation: ${reference.relation}.`
+      `Unsupported Evidence Gate evidence relation: ${String(relation)}.`
     );
-  const object = image.objects.find(
-    (candidate) => candidate.id === reference.objectId
-  );
+  const object = objectById.get(objectId);
   if (!object)
     throw new Error(
-      `Evidence Gate evidence references unknown object ${reference.objectId}.`
+      `Evidence Gate evidence references unknown object ${objectId}.`
     );
-  if (reference.sourceDigest !== sourceDigest(object))
+  const digest = ownProp(reference, 'sourceDigest');
+  if (digest !== sourceDigest(object))
     throw new Error(
-      `Evidence Gate source digest mismatch for object ${reference.objectId}.`
+      `Evidence Gate source digest mismatch for object ${objectId}.`
     );
-  validateSpan(object.bytes, reference.start, reference.end);
+  const start = ownProp(reference, 'start');
+  const end = ownProp(reference, 'end');
+  if (typeof start !== 'number' || typeof end !== 'number')
+    throw new Error(
+      `Evidence Gate span must be non-empty and within 0..${object.bytes.length}.`
+    );
+  validateSpan(object.bytes, start, end);
+  return {
+    objectId,
+    sourceDigest: digest,
+    start,
+    end,
+    relation: relation as EvidenceGateEvidenceRelationV1,
+  };
 }
 
 function validateSpan(bytes: Uint8Array, start: number, end: number): void {
   if (
     !Number.isSafeInteger(start) ||
     !Number.isSafeInteger(end) ||
+    isNegativeZero(start) ||
+    isNegativeZero(end) ||
     start < 0 ||
     end <= start ||
     end > bytes.length
@@ -493,15 +567,26 @@ function authorized(
   policy: KnowledgePolicyV1,
   principal: string
 ): boolean {
-  const matching = (policy.rules ?? []).filter(
-    (rule) =>
-      rule.action === 'read' &&
-      (rule.principal === undefined || rule.principal === principal) &&
-      (rule.kind === undefined || rule.kind.toLowerCase() === object.kind)
-  );
-  if (matching.some((rule) => rule.effect === 'deny')) return false;
-  if (matching.some((rule) => rule.effect === 'allow')) return true;
-  return policy.default === 'allow';
+  const rawRules = isPlainRecord(policy) ? ownProp(policy, 'rules') : undefined;
+  const rules = isDenseArray(rawRules) ? rawRules : [];
+  const matching = rules.filter((rule) => {
+    if (!isPlainRecord(rule)) return false;
+    const action = ownProp(rule, 'action');
+    const rulePrincipal = ownProp(rule, 'principal');
+    const ruleKind = ownProp(rule, 'kind');
+    return (
+      action === 'read' &&
+      (rulePrincipal === undefined || rulePrincipal === principal) &&
+      (ruleKind === undefined ||
+        (typeof ruleKind === 'string' &&
+          ruleKind.toLowerCase() === object.kind))
+    );
+  });
+  if (matching.some((rule) => ownProp(rule as object, 'effect') === 'deny'))
+    return false;
+  if (matching.some((rule) => ownProp(rule as object, 'effect') === 'allow'))
+    return true;
+  return isPlainRecord(policy) && ownProp(policy, 'default') === 'allow';
 }
 
 function applicable(
@@ -581,7 +666,10 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 
 function isValidIsoDateOrDateTime(value: unknown): value is string {
   if (typeof value !== 'string') return false;
-  const match = /^(\d{4})-(\d{2})-(\d{2})(?:T.*)?$/u.exec(value);
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2})))?$/u.exec(
+      value
+    );
   if (!match) return false;
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -593,5 +681,16 @@ function isValidIsoDateOrDateTime(value: unknown): value is string {
     calendar.getUTCDate() !== day
   )
     return false;
+  if (match[4] !== undefined) {
+    const hour = Number(match[4]);
+    const minute = Number(match[5]);
+    const second = Number(match[6]);
+    if (hour > 23 || minute > 59 || second > 59) return false;
+    if (match[8] !== undefined) {
+      const offsetHour = Number(match[8]);
+      const offsetMinute = Number(match[9]);
+      if (offsetHour > 23 || offsetMinute > 59) return false;
+    }
+  }
   return Number.isFinite(Date.parse(value));
 }
