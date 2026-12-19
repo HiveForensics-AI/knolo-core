@@ -470,6 +470,11 @@ export function selectReflexContextV1(
     mrsFrontierEntryDigest: selectedFrontierEntryDigest,
     disposition,
   };
+  // When budget is exceeded, no bundle was successfully selected — clear the ID.
+  if (disposition === 'budget_exceeded') {
+    receipt.selectedBundleId = null;
+    selectedBundleId = null;
+  }
   if (disposition === 'ready') {
     return {
       disposition,
