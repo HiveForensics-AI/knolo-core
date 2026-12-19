@@ -45,6 +45,37 @@ test('V5 transaction rollback releases the single writer slot', () => {
   next.rollback();
 });
 
+test('V5 transactions snapshot nested metadata when each object is staged', () => {
+  const base = genesis();
+  const record = (page) => ({
+    kind: 'chunk',
+    bytes: new TextEncoder().encode(`Public record ${page}`),
+    meta: {
+      span: { page },
+      labels: [`section-${page}`],
+      marker: Buffer.from([page]),
+      revision: 42n,
+    },
+  });
+  const tx = new KnowledgeImageStoreV5(base).beginTransaction();
+  const input = record(1);
+  tx.addObject(input);
+  input.bytes.set(record(2).bytes);
+  input.meta.span.page = 2;
+  input.meta.labels[0] = 'section-2';
+  input.meta.marker[0] = 2;
+  tx.addObjects([input]);
+  input.meta.labels.length = 0;
+  input.meta.marker[0] = 3;
+
+  const control = new KnowledgeImageStoreV5(base).beginTransaction();
+  control.addObjects([record(1), record(2)]);
+  const expected = control.commit();
+  const actual = tx.commit();
+  assert.equal(actual.stateRoot, expected.stateRoot);
+  assert.deepEqual(actual.bytes, expected.bytes);
+});
+
 test('V5 store snapshots are detached from internal state', () => {
   const store = new KnowledgeImageStoreV5(genesis());
   const snapshot = store.snapshot();

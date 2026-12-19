@@ -1,4 +1,5 @@
 import {
+  cloneOwnedRecord,
   createKnowledgeImageV5,
   mountKnowledgeImageV5,
   type Digest,
@@ -114,7 +115,11 @@ export class KnowledgeTransactionV5 {
 
   addObject(object: KnowledgeObjectInput): this {
     this.assertOpen();
-    this.objects.push({ ...object, bytes: new Uint8Array(object.bytes), meta: { ...object.meta } });
+    this.objects.push({
+      ...object,
+      bytes: new Uint8Array(object.bytes),
+      meta: cloneOwnedRecord(object.meta ?? {}),
+    });
     return this;
   }
 
