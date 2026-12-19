@@ -7,7 +7,7 @@
  *
  *   node scripts/bench-kar-v6-surface.mjs
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -145,7 +145,10 @@ function readStrictArray(value, label) {
     let item;
     if (Object.prototype.hasOwnProperty.call(desc, 'value')) {
       item = desc.value;
-    } else if (typeof desc.get === 'function') {
+    } else if (
+      Object.prototype.hasOwnProperty.call(desc, 'get') &&
+      typeof desc.get === 'function'
+    ) {
       try {
         item = desc.get.call(value);
       } catch {
@@ -177,7 +180,11 @@ export function median(values) {
   if (sorted.length % 2 === 1) {
     return normalizeZero(sorted[mid]);
   }
-  return normalizeZero((sorted[mid - 1] + sorted[mid]) / 2);
+  const a = sorted[mid - 1];
+  const b = sorted[mid];
+  const midValue =
+    (a >= 0 && b >= 0) || (a <= 0 && b <= 0) ? a + (b - a) / 2 : (a + b) / 2;
+  return normalizeZero(midValue);
 }
 
 export function time(fn, iterations = DEFAULT_REPS) {
@@ -208,7 +215,7 @@ function validateOutputPath(value) {
     typeof value !== 'string' ||
     value.trim().length === 0 ||
     value.includes('\0') ||
-    value.startsWith('--')
+    value.trim().startsWith('-')
   ) {
     throw new RangeError('Invalid --output value.');
   }
@@ -253,19 +260,46 @@ export function parseBenchKarV6SurfaceArgs(argv) {
   return { reps, output };
 }
 
-export function runKarV6SurfaceBenchmark(options = {}) {
+function assertOptionsObject(options) {
   if (!options || typeof options !== 'object') {
     throw new TypeError('Options must be an object.');
   }
+  let isArr = false;
+  try {
+    isArr = Array.isArray(options);
+  } catch {
+    throw new TypeError('Options must be a readable object.');
+  }
+  if (isArr) {
+    throw new TypeError('Options must be an object, not an array.');
+  }
+}
+
+function readOption(options, key) {
+  try {
+    return options[key];
+  } catch {
+    throw new TypeError(`options.${key} could not be read.`);
+  }
+}
+
+export function runKarV6SurfaceBenchmark(options = {}) {
+  assertOptionsObject(options);
+  const rawReps = readOption(options, 'reps');
   const reps =
-    options.reps !== undefined
-      ? validateSafeInt(options.reps, 'reps', 1, MAX_REPS)
+    rawReps !== undefined
+      ? validateSafeInt(rawReps, 'reps', 1, MAX_REPS)
       : DEFAULT_REPS;
+  const rawOutput = readOption(options, 'output');
   const output =
-    options.output !== undefined && options.output !== null
-      ? validateOutputPath(options.output)
+    rawOutput !== undefined && rawOutput !== null
+      ? validateOutputPath(rawOutput)
       : null;
-  const silent = options.silent === true;
+  const rawSilent = readOption(options, 'silent');
+  if (rawSilent !== undefined && typeof rawSilent !== 'boolean') {
+    throw new TypeError('options.silent must be a boolean.');
+  }
+  const silent = rawSilent === true;
 
   const image = createKnowledgeImageV5({
     actor: 'kar-v6-surface-bench',
@@ -349,12 +383,27 @@ export function runKarV6SurfaceBenchmark(options = {}) {
   return report;
 }
 
+function canonicalizePath(filePath) {
+  const resolved = path.resolve(filePath);
+  try {
+    const realpath = realpathSync.native ?? realpathSync;
+    return realpath(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 function isMainModule() {
   try {
     if (typeof process.argv[1] !== 'string' || process.argv[1].length === 0) {
       return false;
     }
-    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+    const entry = canonicalizePath(process.argv[1]);
+    const self = canonicalizePath(fileURLToPath(import.meta.url));
+    if (process.platform === 'win32') {
+      return entry.toLowerCase() === self.toLowerCase();
+    }
+    return entry === self;
   } catch {
     return false;
   }

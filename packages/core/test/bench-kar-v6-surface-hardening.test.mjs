@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   median,
   parseBenchKarV6SurfaceArgs,
@@ -116,6 +118,78 @@ test('runKarV6SurfaceBenchmark runs end-to-end with small reps and writes nested
     assert.equal(fs.existsSync(outFile), true);
     const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
     assert.equal(written.status, 'SATISFIED');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v2 hardening: overflow-safe median, readStrictArray setter-only guard, output flags, and options validation', () => {
+  // Overflow-safe even-length median
+  assert.equal(median([Number.MAX_VALUE, Number.MAX_VALUE]), Number.MAX_VALUE);
+  assert.equal(
+    median([-Number.MAX_VALUE, -Number.MAX_VALUE]),
+    -Number.MAX_VALUE
+  );
+  assert.equal(median([-Number.MAX_VALUE, Number.MAX_VALUE]), 0);
+
+  // Setter-only accessor must not leak Object.prototype.get
+  const arr = [];
+  Object.defineProperty(arr, 0, {
+    set() {},
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(Object.prototype, 'get', {
+    value: () => 42,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    assert.throws(() => median(arr), RangeError);
+  } finally {
+    delete Object.prototype.get;
+  }
+
+  // Flag-like output paths with whitespace or single dash
+  assert.throws(
+    () => parseBenchKarV6SurfaceArgs(['--output', '  --reps']),
+    RangeError
+  );
+  assert.throws(
+    () => parseBenchKarV6SurfaceArgs(['--output', '-h']),
+    RangeError
+  );
+
+  // Options object hardening: reject arrays, revoked Proxy, non-boolean silent
+  assert.throws(() => runKarV6SurfaceBenchmark([]), TypeError);
+  const revokedOpts = Proxy.revocable({}, {});
+  revokedOpts.revoke();
+  assert.throws(() => runKarV6SurfaceBenchmark(revokedOpts.proxy), TypeError);
+  assert.throws(
+    () => runKarV6SurfaceBenchmark({ reps: 1, silent: 'true' }),
+    TypeError
+  );
+});
+
+test('CLI subprocess smoke test executes bench-kar-v6-surface.mjs via isMainModule()', () => {
+  const scriptPath = fileURLToPath(
+    new URL('../../../scripts/bench-kar-v6-surface.mjs', import.meta.url)
+  );
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'knolo-bench-v6-surface-cli-')
+  );
+  try {
+    const outFile = path.join(tmpDir, 'cli-v6-surface.json');
+    const res = spawnSync(
+      process.execPath,
+      [scriptPath, '--reps', '1', '--output', outFile],
+      { encoding: 'utf8' }
+    );
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.equal(fs.existsSync(outFile), true);
+    const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+    assert.equal(written.status, 'SATISFIED');
+    assert.equal(written.reps, 1);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
