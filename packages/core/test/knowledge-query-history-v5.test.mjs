@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   appendKnowledgeQueryHistoryV5,
+  canonicalCbor,
   createKnowledgeImageV5,
   createKnowledgeQueryHistoryV5,
+  decodeCanonicalCbor,
   deserializeKnowledgeQueryHistoryV1,
   queryKnowledgeImageV5,
   serializeKnowledgeQueryHistoryV1,
@@ -110,4 +112,86 @@ test('V5 query history round-trips a textQuery plan', () => {
   assert.deepEqual(restored.entries[0].plan, result.plan);
   assert.equal(restored.entries[0].plan.textQuery.mode, 'partial');
   verifyKnowledgeQueryHistoryV5(restored);
+});
+
+test('V5 query history rejects smuggled CBOR/object keys, __proto__ keys, and getter TOCTOU', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('hello'),
+        meta: { tag: 'a' },
+      },
+    ],
+  });
+  const qRes = queryKnowledgeImageV5(image, 'FROM chunk WHERE meta.tag = "a"');
+  const valid = appendKnowledgeQueryHistoryV5(
+    createKnowledgeQueryHistoryV5(),
+    qRes,
+    0
+  );
+
+  // 1. Smuggled extra CBOR keys at top level, entry, filter, and __proto__
+  const smuggledTop = decodeCanonicalCbor(
+    serializeKnowledgeQueryHistoryV1(valid)
+  );
+  smuggledTop.extra = true;
+  assert.throws(
+    () => deserializeKnowledgeQueryHistoryV1(canonicalCbor(smuggledTop)),
+    /Malformed V5 query history/
+  );
+
+  const smuggledProto = decodeCanonicalCbor(
+    serializeKnowledgeQueryHistoryV1(valid)
+  );
+  Object.defineProperty(smuggledProto, '__proto__', {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
+  assert.throws(
+    () => deserializeKnowledgeQueryHistoryV1(canonicalCbor(smuggledProto)),
+    /Malformed V5 query history/
+  );
+
+  const smuggledEntry = decodeCanonicalCbor(
+    serializeKnowledgeQueryHistoryV1(valid)
+  );
+  smuggledEntry.entries[0].extra = 'smuggled';
+  assert.throws(
+    () => deserializeKnowledgeQueryHistoryV1(canonicalCbor(smuggledEntry)),
+    /Malformed V5 query history entry/
+  );
+
+  const smuggledFilter = decodeCanonicalCbor(
+    serializeKnowledgeQueryHistoryV1(valid)
+  );
+  smuggledFilter.entries[0].plan.filters[0].extra = 1;
+  assert.throws(
+    () => deserializeKnowledgeQueryHistoryV1(canonicalCbor(smuggledFilter)),
+    /Malformed V5 query history filter/
+  );
+
+  // 2. In-memory extra keys rejected by verifyKnowledgeQueryHistoryV5
+  assert.throws(
+    () => verifyKnowledgeQueryHistoryV5({ ...valid, extra: true }),
+    /Malformed V5 query history/
+  );
+
+  // 3. Single-read getter snapshotting in appendKnowledgeQueryHistoryV5 prevents TOCTOU
+  let reads = 0;
+  const toctouResult = { ...qRes };
+  Object.defineProperty(toctouResult, 'resultRoot', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      reads += 1;
+      return reads === 1 ? qRes.resultRoot : 'sha256-' + '0'.repeat(64);
+    },
+  });
+  const appended = appendKnowledgeQueryHistoryV5(valid, toctouResult, 1);
+  assert.equal(reads, 1);
+  assert.equal(appended.entries[1].resultRoot, qRes.resultRoot);
+  verifyKnowledgeQueryHistoryV5(appended);
 });
