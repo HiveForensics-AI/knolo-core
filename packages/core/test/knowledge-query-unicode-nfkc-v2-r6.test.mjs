@@ -385,10 +385,10 @@ test('r6 M2: getters on receipt and receipt.authorization are rejected, not call
     'authorization getter'
   );
   const receipt = { ...good.receipt };
-  const query = receipt.query;
-  getter(receipt, 'query', () => {
+  const receiptId = receipt.receiptId;
+  getter(receipt, 'receiptId', () => {
     calls += 1;
-    return query;
+    return receiptId;
   });
   rejects(
     () => verifyKnoloReceiptBundleV1({ ...good, receipt }, receiptImage.bytes),

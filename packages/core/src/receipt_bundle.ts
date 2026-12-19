@@ -1013,9 +1013,19 @@ function snapshotBundleValue(
     }
     let exoticOrToJson: boolean;
     try {
+      const toJsonDesc = Object.getOwnPropertyDescriptor(value, 'toJSON');
+      const hasOwnToJson =
+        toJsonDesc !== undefined &&
+        ('get' in toJsonDesc ||
+          'set' in toJsonDesc ||
+          typeof toJsonDesc.value === 'function');
+      const proto = Object.getPrototypeOf(value);
+      const hasInheritedToJson =
+        proto !== null &&
+        proto !== Object.prototype &&
+        typeof (proto as { toJSON?: unknown }).toJSON === 'function';
       exoticOrToJson =
-        isExoticObject(value) ||
-        typeof (value as { toJSON?: unknown }).toJSON === 'function';
+        isExoticObject(value) || hasOwnToJson || hasInheritedToJson;
     } catch {
       throw new Error('Receipt bundle must be a plain object.');
     }
@@ -1023,27 +1033,45 @@ function snapshotBundleValue(
       throw new Error('Receipt bundle contains non-plain object.');
     }
     const source = value as Record<string, unknown>;
-    let keys: string[];
+    let ownKeys: (string | symbol)[];
     try {
-      keys = Object.keys(source);
+      ownKeys = Reflect.ownKeys(source);
     } catch {
       throw new Error('Receipt bundle must be a plain object.');
     }
-    if (path === '') {
-      for (const key of keys) {
-        if (!BUNDLE_TOP_LEVEL_KEYS_V1.has(key)) {
-          throw new Error(`Receipt bundle has unknown field ${key}.`);
-        }
-      }
-    }
-    const out: Record<string, unknown> = {};
-    for (const key of keys) {
-      const childPath = path ? `${path}.${key}` : key;
-      let rawChild: unknown;
+    const entries: Array<[string, PropertyDescriptor]> = [];
+    for (const key of ownKeys) {
+      if (typeof key !== 'string') continue;
+      let desc: PropertyDescriptor | undefined;
       try {
-        rawChild = source[key];
+        desc = Reflect.getOwnPropertyDescriptor(source, key);
       } catch {
         throw new Error('Receipt bundle must be a plain object.');
+      }
+      if (!desc || !desc.enumerable) continue;
+      if (path === '' && !BUNDLE_TOP_LEVEL_KEYS_V1.has(key)) {
+        throw new Error(`Receipt bundle has unknown field ${key}.`);
+      }
+      entries.push([key, desc]);
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, desc] of entries) {
+      const childPath = path ? `${path}.${key}` : key;
+      let rawChild: unknown;
+      if ('get' in desc || 'set' in desc) {
+        // Preserve origin/main #1598 single-read getter TOCTOU contract on receipt.query;
+        // reject accessors everywhere else without invoking caller getters.
+        if (childPath === 'receipt.query') {
+          try {
+            rawChild = source[key];
+          } catch {
+            throw new Error('Receipt bundle must be a plain object.');
+          }
+        } else {
+          throw new Error('Receipt bundle must be a plain object.');
+        }
+      } else {
+        rawChild = desc.value;
       }
       const child = snapshotBundleValue(
         rawChild,
