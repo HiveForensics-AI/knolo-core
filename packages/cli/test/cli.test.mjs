@@ -3176,6 +3176,50 @@ test('direct mode embeds a YAML agent that uses a block scalar prompt', async ()
   assert.deepEqual(agent.toolPolicy, { mode: 'allow', tools: ['search_docs'] });
 });
 
+test('YAML agent prompt lists keep URLs and times as strings', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agent-list-'));
+  try {
+    mkdirSync(path.join(cwd, 'agents'));
+    writeFileSync(
+      path.join(cwd, 'docs.json'),
+      JSON.stringify([
+        { id: 'hours', namespace: 'support', text: 'Office hours' },
+      ])
+    );
+    const file = path.join(cwd, 'agents', 'hours.yaml');
+    const agent = [
+      'id: hours',
+      'version: 1',
+      'systemPrompt:',
+      '  - See https://example.org/guide#hours',
+      '  - Offer appointments from 09:30 to 17:00. # local time',
+      'retrievalDefaults:',
+      '  namespace:',
+      '    - support',
+    ].join('\n');
+    const build = () =>
+      runCli(['docs.json', 'hours.knolo', '--agents', './agents'], cwd);
+    writeFileSync(file, agent);
+    build();
+    const core = await import(
+      pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+    );
+    const pack = await core.mountPack({
+      src: Uint8Array.from(readFileSync(path.join(cwd, 'hours.knolo'))),
+    });
+    assert.deepEqual(core.getAgent(pack, 'hours').systemPrompt, [
+      'See https://example.org/guide#hours',
+      'Offer appointments from 09:30 to 17:00.',
+    ]);
+
+    // A colon followed by a space still introduces a mapping.
+    writeFileSync(file, agent.replace('See https://', 'link: https://'));
+    assert.throws(build, /systemPrompt must be a non-empty string array/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test('direct mode builds with the example agents directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-example-'));
   writeFileSync(
