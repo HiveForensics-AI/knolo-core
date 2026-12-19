@@ -32,6 +32,14 @@ Each tool returns compact JSON: chunk text, path, line range, kind, id, `tokenEs
 
 `code_image_query` calls `queryWithReceipt` with query expansion off, graph expansion off, and semantic off, then `verifyReceipt`. Structure and expand receipts are `code-image-block-v1`: `packDigest` plus the block source digest. A pin mismatch or a failed receipt returns `ok: false` and no chunk text.
 
+If a query or structure result has `truncated: true`, expand one returned id.
+An expansion that exceeds the 16 KiB JSON limit returns a page of text and
+`truncated: true`. Set the next request's `start` to `chunks[0].byteEnd` and
+keep the same `chunkId` and optional `end`. Stop when `truncated` is absent.
+Offsets are UTF-8 bytes from the start of the chunk, with an exclusive end.
+Each page carries the receipt for the whole block. Only join pages with the
+same `packDigest` and `receipt.sourceDigest`.
+
 The pin stores the file SHA-256 and `packDigest`. V4 packs have no `stateRoot`.
 
 Add this to the workspace `.gitignore`:
