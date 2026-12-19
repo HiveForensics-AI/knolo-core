@@ -78,6 +78,7 @@ function trySnapshotArray(value: unknown, maxLen: number): unknown[] | null {
     typeof len !== 'number' ||
     !Number.isSafeInteger(len) ||
     len < 0 ||
+    Object.is(len, -0) ||
     len > maxLen
   ) {
     return null;
@@ -137,7 +138,12 @@ function snapshotDenseArrayOrThrow<T>(
   } catch {
     throw new TypeError(`Failed to read ${label} length.`);
   }
-  if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0) {
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
     throw new TypeError(`${label} has an invalid length.`);
   }
   if (len > maxLen) {
@@ -479,7 +485,27 @@ export function semanticRootOf(graph: Graph): string {
   if (typeof knowledgeRoot !== 'string') {
     throw new TypeError('graph.knowledgeRoot must be a string.');
   }
-  return digest({ knowledgeRoot, graph });
+  let keys: string[];
+  try {
+    keys = Object.keys(graph);
+  } catch {
+    throw new TypeError('Failed to enumerate graph keys.');
+  }
+  const graphSnapshot: Record<string, unknown> = {};
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    const value =
+      key === 'knowledgeRoot'
+        ? knowledgeRoot
+        : readOwnOrThrow(graph, key, `graph.${key}`);
+    Object.defineProperty(graphSnapshot, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return digest({ knowledgeRoot, graph: graphSnapshot });
 }
 
 export function unresolvedEvidence(
@@ -491,6 +517,13 @@ export function unresolvedEvidence(
   }
   if (!(texts instanceof Map)) {
     throw new TypeError('texts must be a Map.');
+  }
+  for (const [id, text] of Map.prototype.entries.call(texts)) {
+    if (typeof id !== 'string' || typeof text !== 'string') {
+      throw new TypeError(
+        'texts entries must map string ids to string values.'
+      );
+    }
   }
   const bindings = snapshotDenseArrayOrThrow<EvidenceBinding>(
     readOwnOrThrow(graph, 'bindings', 'graph.bindings'),
@@ -510,7 +543,7 @@ export function unresolvedEvidence(
     if (typeof evidenceId !== 'string') {
       throw new TypeError(`graph.bindings[${i}].evidenceId must be a string.`);
     }
-    if (!texts.has(evidenceId)) return true;
+    if (!Map.prototype.has.call(texts, evidenceId)) return true;
   }
   return false;
 }
@@ -548,16 +581,33 @@ export function buildKarIndexes(
     MAX_ARRAY_LEN
   );
 
-  const relationsByFrom = new Map<string, Relation[]>();
+  const groupedRelations = new Map<
+    string,
+    Array<{ id: string; relation: Relation }>
+  >();
   for (let i = 0; i < relations.length; i += 1) {
     const relation = relations[i];
     if (!isPlainObject(relation)) {
       throw new TypeError(`graph.relations[${i}] must be a plain object.`);
     }
-    pushGroup(relationsByFrom, relation.from, relation);
+    const from = readOwnOrThrow(relation, 'from', `graph.relations[${i}].from`);
+    if (typeof from !== 'string') {
+      throw new TypeError(`graph.relations[${i}].from must be a string.`);
+    }
+    const id = readOwnOrThrow(relation, 'id', `graph.relations[${i}].id`);
+    if (typeof id !== 'string') {
+      throw new TypeError(`graph.relations[${i}].id must be a string.`);
+    }
+    pushGroup(groupedRelations, from, { id, relation });
   }
-  for (const list of relationsByFrom.values()) {
-    list.sort((a, b) => codeUnitCompare(a.id, b.id));
+  const relationsByFrom = new Map<string, Relation[]>();
+  for (const [from, pairs] of groupedRelations.entries()) {
+    pairs.sort((a, b) => codeUnitCompare(a.id, b.id));
+    const sorted: Relation[] = [];
+    for (let i = 0; i < pairs.length; i += 1) {
+      sorted.push(pairs[i].relation);
+    }
+    relationsByFrom.set(from, sorted);
   }
 
   const bindingsByNode = new Map<string, EvidenceBinding[]>();
@@ -567,19 +617,47 @@ export function buildKarIndexes(
     if (!isPlainObject(binding)) {
       throw new TypeError(`graph.bindings[${i}] must be a plain object.`);
     }
-    pushGroup(bindingsByNode, binding.nodeId, binding);
-    pushGroup(bindingsByEvidence, binding.evidenceId, binding);
+    const nodeId = readOwnOrThrow(
+      binding,
+      'nodeId',
+      `graph.bindings[${i}].nodeId`
+    );
+    if (typeof nodeId !== 'string') {
+      throw new TypeError(`graph.bindings[${i}].nodeId must be a string.`);
+    }
+    const evidenceId = readOwnOrThrow(
+      binding,
+      'evidenceId',
+      `graph.bindings[${i}].evidenceId`
+    );
+    if (typeof evidenceId !== 'string') {
+      throw new TypeError(`graph.bindings[${i}].evidenceId must be a string.`);
+    }
+    pushGroup(bindingsByNode, nodeId, binding);
+    pushGroup(bindingsByEvidence, evidenceId, binding);
   }
 
   const evidenceById = new Map<string, { id: string; text: string }>();
-  for (const [id, text] of texts) evidenceById.set(id, { id, text });
+  for (const [id, text] of Map.prototype.entries.call(texts)) {
+    if (typeof id !== 'string' || typeof text !== 'string') {
+      throw new TypeError(
+        'texts entries must map string ids to string values.'
+      );
+    }
+    evidenceById.set(id, { id, text });
+  }
+
   const nodeById = new Map<string, Graph['nodes'][number]>();
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
     if (!isPlainObject(node)) {
       throw new TypeError(`graph.nodes[${i}] must be a plain object.`);
     }
-    nodeById.set(node.id, node);
+    const id = readOwnOrThrow(node, 'id', `graph.nodes[${i}].id`);
+    if (typeof id !== 'string') {
+      throw new TypeError(`graph.nodes[${i}].id must be a string.`);
+    }
+    nodeById.set(id, node);
   }
 
   return {

@@ -153,3 +153,164 @@ test('buildKarIndexes, unresolvedEvidence, and semanticRootOf validate graph and
     /graph.relations.*sparse/i
   );
 });
+
+test('buildKarIndexes reads relation/binding/node keys once via own-property validation and sorts relationsByFrom with Schwartzian key', () => {
+  let relFromReads = 0;
+  let relIdReadsA = 0;
+  let relIdReadsB = 0;
+  let bindNodeReads = 0;
+  let bindEvReads = 0;
+  let nodeIdReads = 0;
+
+  const relB = {
+    relation: 'supports',
+    to: 'n2',
+    get from() {
+      relFromReads += 1;
+      return relFromReads === 1 ? 'n1' : 'mutated';
+    },
+    get id() {
+      relIdReadsB += 1;
+      return relIdReadsB === 1 ? 'r2' : 'r0';
+    },
+  };
+  const relA = {
+    from: 'n1',
+    relation: 'supports',
+    to: 'n2',
+    get id() {
+      relIdReadsA += 1;
+      return relIdReadsA === 1 ? 'r1' : 'r9';
+    },
+  };
+  const binding = {
+    id: 'b1',
+    requirements: [],
+    get nodeId() {
+      bindNodeReads += 1;
+      return bindNodeReads === 1 ? 'n2' : 'mutated';
+    },
+    get evidenceId() {
+      bindEvReads += 1;
+      return bindEvReads === 1 ? 'e1' : 'mutated';
+    },
+  };
+  const node = {
+    get id() {
+      nodeIdReads += 1;
+      return nodeIdReads === 1 ? 'n1' : 'mutated';
+    },
+  };
+
+  const graph = {
+    version: 1,
+    knowledgeRoot: VALID_ROOT,
+    provenance: { producer: 'test' },
+    nodes: [node],
+    relations: [relB, relA],
+    bindings: [binding],
+  };
+
+  const indexes = buildKarIndexes(graph, new Map([['e1', 'text']]));
+  assert.equal(relFromReads, 1);
+  assert.equal(relIdReadsA, 1);
+  assert.equal(relIdReadsB, 1);
+  assert.equal(bindNodeReads, 1);
+  assert.equal(bindEvReads, 1);
+  assert.equal(nodeIdReads, 1);
+  const fromN1 = indexes.relationsByFrom.get('n1');
+  assert.equal(fromN1.length, 2);
+  assert.equal(fromN1[0], relA);
+  assert.equal(fromN1[1], relB);
+  assert.equal(indexes.nodeById.get('n1'), node);
+  assert.equal(indexes.bindingsByNode.get('n2')[0], binding);
+  assert.equal(indexes.bindingsByEvidence.get('e1')[0], binding);
+
+  assert.throws(
+    () =>
+      buildKarIndexes(
+        {
+          ...graph,
+          relations: [{ id: 123, from: 'n1', relation: 'supports', to: 'n2' }],
+        },
+        new Map()
+      ),
+    /graph\.relations\[0\]\.id must be a string/i
+  );
+  assert.throws(
+    () =>
+      buildKarIndexes(
+        {
+          ...graph,
+          nodes: [{ id: 42 }],
+        },
+        new Map()
+      ),
+    /graph\.nodes\[0\]\.id must be a string/i
+  );
+});
+
+test('semanticRootOf reads graph.knowledgeRoot only once (no TOCTOU double-read)', () => {
+  const valid = prepareGraph(makeRawGraph());
+  const expected = semanticRootOf(valid);
+
+  let rootReads = 0;
+  const hostileGraph = {
+    version: valid.version,
+    provenance: valid.provenance,
+    nodes: valid.nodes,
+    relations: valid.relations,
+    bindings: valid.bindings,
+  };
+  Object.defineProperty(hostileGraph, 'knowledgeRoot', {
+    enumerable: true,
+    get() {
+      rootReads += 1;
+      return rootReads === 1 ? VALID_ROOT : 'sha256-' + 'b'.repeat(64);
+    },
+  });
+
+  const actual = semanticRootOf(hostileGraph);
+  assert.equal(rootReads, 1);
+  assert.equal(actual, expected);
+});
+
+test('trySnapshotArray and snapshotDenseArrayOrThrow reject -0 Proxy length', () => {
+  const negZeroArray = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return -0;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.equal(prepareGraph(makeRawGraph({ nodes: negZeroArray })), null);
+  const valid = prepareGraph(makeRawGraph());
+  assert.throws(
+    () => buildKarIndexes({ ...valid, relations: negZeroArray }, new Map()),
+    /graph\.relations.*invalid length/i
+  );
+});
+
+test('unresolvedEvidence and buildKarIndexes use intrinsic Map methods and validate string texts entries', () => {
+  const valid = prepareGraph(makeRawGraph());
+
+  const spoofedMap = new Map([['e1', 'evidence text']]);
+  spoofedMap.has = () => false;
+  spoofedMap[Symbol.iterator] = function* () {
+    yield ['evil', 'spoofed'];
+  };
+
+  assert.equal(unresolvedEvidence(valid, spoofedMap), false);
+  const indexes = buildKarIndexes(valid, spoofedMap);
+  assert.equal(indexes.evidenceById.has('e1'), true);
+  assert.equal(indexes.evidenceById.has('evil'), false);
+
+  const badTexts = new Map([['e1', 12345]]);
+  assert.throws(
+    () => unresolvedEvidence(valid, badTexts),
+    /texts entries must map string ids to string values/i
+  );
+  assert.throws(
+    () => buildKarIndexes(valid, badTexts),
+    /texts entries must map string ids to string values/i
+  );
+});
