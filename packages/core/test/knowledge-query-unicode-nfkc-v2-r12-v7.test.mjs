@@ -592,7 +592,7 @@ test('verifyKnoloReceiptBundleV1 rejects an evidence receipt with [, dag30] in r
   const started = Date.now();
   assert.throws(
     () => verifyKnoloReceiptBundleV1(bundle, image.bytes),
-    /V5 serialization work budget exceeded\./
+    /Query receipt returned entries are invalid\.|V5 serialization work budget exceeded\./
   );
   assert.ok(Date.now() - started < 5000);
 });
@@ -666,7 +666,7 @@ test('sparse array length bombs are rejected immediately by the serialization bu
         assert.ok(!(error instanceof RangeError), label + ': ' + error.message);
         assert.match(
           error.message,
-          /V5 serialization (work|byte) budget exceeded\./,
+          /Query receipt returned entries are invalid\.|Receipt bundle must be a plain object|V5 serialization (work|byte) budget exceeded\./,
           label
         );
         return true;

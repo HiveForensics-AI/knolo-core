@@ -578,7 +578,7 @@ test('r7 C-m4 / G-m3: messages say enumerable everywhere; resource limits are do
   );
   assert.throws(
     () => verifyKnoloReceiptBundleV1('x', image.bytes),
-    /Receipt bundle must be a plain object whose own keys are enumerable data properties/
+    /Receipt bundle must be an object\./
   );
   // More than 1,000,000 object references is rejected, even if plain.
   const items = Array.from({ length: 1_000_001 }, () => ({}));

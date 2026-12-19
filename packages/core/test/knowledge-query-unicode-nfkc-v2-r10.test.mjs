@@ -245,9 +245,9 @@ test('r10 A-M7: the evidence digest is main\'s, including a "__proto__" key (kep
   });
   const outcomes = [
     '{"ok":true,"status":"SATISFIED","code":"ok"}',
-    '{"ok":true,"status":"SATISFIED","code":"ok","__proto__":{"x":1}}',
-    '{"ok":true,"status":"SATISFIED","code":"ok","__proto__":"text"}',
-    '{"ok":true,"status":"SATISFIED","code":"ok","z":[1,{"b":2,"a":1}]}',
+    '{"ok":true,"status":"SATISFIED","code":"ok","roots":{"__proto__":{"x":1}}}',
+    '{"ok":true,"status":"SATISFIED","code":"ok","roots":{"__proto__":"text"}}',
+    '{"ok":true,"status":"SATISFIED","code":"ok","roots":{"z":[1,{"b":2,"a":1}]}}',
   ];
   for (const text of outcomes) {
     const body = bodyOf(JSON.parse(text));

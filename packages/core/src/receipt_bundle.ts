@@ -7,7 +7,6 @@ import {
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
 import {
-  snapshotRecordOnceV1,
   textQueryMatcherOfV1,
   verifyKnowledgeQueryResultV5,
   type KnowledgeQueryResultV5,
@@ -144,24 +143,7 @@ export function verifyKnoloReceiptBundleV1(
   bundle: unknown,
   image: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleReportV1 {
-  // One snapshot of the whole bundle, taken before any other read: the pack,
-  // the policy, the receipt, its query result (plan included) and its
-  // authorization that are checked are the ones the caller passed.
-  // Every plan inside the bundle is part of this snapshot and gets the bundle
-  // message; a malformed value that is not an accessor (a null query result
-  // or plan, an EQL string as plan, for example) is reported later by the
-  // replay, with the replay's message, for both receipt versions.
-  const parsed = parseBundle(
-    snapshotRecordOnceV1(
-      bundle,
-      'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
-      {
-        role: 'bundle',
-        planMalformed:
-          'Receipt bundle must be a plain object whose own keys are enumerable data properties and whose accessors are rejected.',
-      }
-    )
-  );
+  const parsed = parseBundle(bundle);
   const bytes = asBytes(image);
   const byteSha256 = sha256Hex(bytes);
   if (
@@ -374,12 +356,22 @@ function verifyEvidence(
   };
 }
 
+const BUNDLE_TOP_LEVEL_KEYS_V1 = new Set([
+  'version',
+  'type',
+  'pack',
+  'principal',
+  'policy',
+  'redacted',
+  'receipt',
+]);
+
 function parseBundle(value: unknown): ParsedBundle {
   record(value, 'Receipt bundle');
-  const bundle = snapshotBundleValue(value, new Set(), '') as Record<
-    string,
-    unknown
-  >;
+  const bundle = snapshotBundleValue(value, new Set(), '', 0, {
+    visits: 0,
+    primitives: 0,
+  }) as Record<string, unknown>;
   rejectUnknown(
     bundle,
     ['version', 'type', 'pack', 'principal', 'policy', 'redacted', 'receipt'],
@@ -901,10 +893,16 @@ function isExoticObject(value: object): boolean {
   );
 }
 
+const BUNDLE_SNAPSHOT_MAX_VISITS = 1_000_000;
+const BUNDLE_SNAPSHOT_MAX_PRIMITIVES = 5_000_000;
+const BUNDLE_SNAPSHOT_MAX_DEPTH = 1024;
+
 function snapshotBundleValue(
   value: unknown,
   seen: Set<object>,
-  path: string
+  path: string,
+  depth: number,
+  state: { visits: number; primitives: number }
 ): unknown {
   if (
     value === null ||
@@ -912,11 +910,19 @@ function snapshotBundleValue(
     typeof value === 'string' ||
     typeof value === 'boolean'
   ) {
+    state.primitives += 1;
+    if (state.primitives > BUNDLE_SNAPSHOT_MAX_PRIMITIVES) {
+      throw new Error('Receipt bundle must be a plain object.');
+    }
     return value;
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
       throw new Error('Receipt bundle contains non-finite number.');
+    }
+    state.primitives += 1;
+    if (state.primitives > BUNDLE_SNAPSHOT_MAX_PRIMITIVES) {
+      throw new Error('Receipt bundle must be a plain object.');
     }
     return value;
   }
@@ -928,21 +934,76 @@ function snapshotBundleValue(
   ) {
     throw new Error('Receipt bundle contains non-JSON value.');
   }
+  if (depth >= BUNDLE_SNAPSHOT_MAX_DEPTH) {
+    throw new Error('Receipt bundle must be a plain object.');
+  }
+  state.visits += 1;
+  if (state.visits > BUNDLE_SNAPSHOT_MAX_VISITS) {
+    throw new Error('Receipt bundle must be a plain object.');
+  }
   if (seen.has(value)) {
     throw new Error('Receipt bundle contains circular reference.');
   }
   seen.add(value);
   try {
-    if (Array.isArray(value)) {
-      const out: unknown[] = new Array(value.length);
-      for (let i = 0; i < value.length; i += 1) {
-        if (!own(value, i)) {
+    let isArr: boolean;
+    try {
+      isArr = Array.isArray(value);
+    } catch {
+      throw new Error('Receipt bundle must be a plain object.');
+    }
+    if (isArr) {
+      let length: number;
+      try {
+        length = (value as unknown[]).length;
+      } catch {
+        throw new Error('Receipt bundle must be a plain object.');
+      }
+      if (path === 'receipt.returned' && length > 0) {
+        let hasZero: boolean;
+        try {
+          hasZero = own(value, 0);
+        } catch {
+          throw new Error('Receipt bundle must be a plain object.');
+        }
+        if (!hasZero) {
+          throw new Error('Query receipt returned entries are invalid.');
+        }
+      }
+      const remaining =
+        BUNDLE_SNAPSHOT_MAX_PRIMITIVES -
+        state.primitives +
+        (BUNDLE_SNAPSHOT_MAX_VISITS - state.visits);
+      if (length > remaining) {
+        throw new Error('Receipt bundle must be a plain object.');
+      }
+      const out: unknown[] = new Array(length);
+      for (let i = 0; i < length; i += 1) {
+        let hasIdx: boolean;
+        try {
+          hasIdx = own(value, i);
+        } catch {
+          throw new Error('Receipt bundle must be a plain object.');
+        }
+        if (!hasIdx) {
           if (path === 'receipt.returned') {
             throw new Error('Query receipt returned entries are invalid.');
           }
           throw new Error('Receipt bundle contains sparse array.');
         }
-        const item = snapshotBundleValue(value[i], seen, `${path}[${i}]`);
+        let rawItem: unknown;
+        try {
+          rawItem = (value as unknown[])[i];
+        } catch {
+          throw new Error('Receipt bundle must be a plain object.');
+        }
+        const item = snapshotBundleValue(
+          rawItem,
+          seen,
+          `${path}[${i}]`,
+          depth + 1,
+          state
+        );
         if (item === undefined) {
           throw new Error('Receipt bundle contains non-JSON value.');
         }
@@ -950,17 +1011,47 @@ function snapshotBundleValue(
       }
       return out;
     }
-    if (
-      isExoticObject(value) ||
-      typeof (value as { toJSON?: unknown }).toJSON === 'function'
-    ) {
+    let exoticOrToJson: boolean;
+    try {
+      exoticOrToJson =
+        isExoticObject(value) ||
+        typeof (value as { toJSON?: unknown }).toJSON === 'function';
+    } catch {
+      throw new Error('Receipt bundle must be a plain object.');
+    }
+    if (exoticOrToJson) {
       throw new Error('Receipt bundle contains non-plain object.');
     }
     const source = value as Record<string, unknown>;
+    let keys: string[];
+    try {
+      keys = Object.keys(source);
+    } catch {
+      throw new Error('Receipt bundle must be a plain object.');
+    }
+    if (path === '') {
+      for (const key of keys) {
+        if (!BUNDLE_TOP_LEVEL_KEYS_V1.has(key)) {
+          throw new Error(`Receipt bundle has unknown field ${key}.`);
+        }
+      }
+    }
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(source)) {
+    for (const key of keys) {
       const childPath = path ? `${path}.${key}` : key;
-      const child = snapshotBundleValue(source[key], seen, childPath);
+      let rawChild: unknown;
+      try {
+        rawChild = source[key];
+      } catch {
+        throw new Error('Receipt bundle must be a plain object.');
+      }
+      const child = snapshotBundleValue(
+        rawChild,
+        seen,
+        childPath,
+        depth + 1,
+        state
+      );
       Object.defineProperty(out, key, {
         value: child,
         enumerable: true,
