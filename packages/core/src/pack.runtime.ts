@@ -284,12 +284,16 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   let namespaces: (string | null)[] | undefined;
   let blockTokenLens: number[] | undefined;
 
-  if (parsed.length > 0 && typeof parsed[0] === 'string') {
-    for (let i = 0; i < parsed.length; i++) {
-      if (typeof parsed[i] !== 'string') {
-        throw new Error('Invalid legacy pack blocks.');
+  let blocksAreStrings = Array.isArray(parsed);
+  if (blocksAreStrings) {
+    for (let index = 0; index < parsed.length; index += 1) {
+      if (!Object.prototype.hasOwnProperty.call(parsed, index) || typeof parsed[index] !== 'string') {
+        blocksAreStrings = false;
+        break;
       }
     }
+  }
+  if (blocksAreStrings) {
     blocks = parsed as string[];
   } else {
     blocks = [];
