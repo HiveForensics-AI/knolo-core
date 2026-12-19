@@ -1,3 +1,4 @@
+import * as path from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -262,12 +263,14 @@ test('paths knoloHome rejects spoofed/proxied built-ins, URL/DOMException/custom
   );
 
   // Polluting Object.prototype.get / Object.prototype.set must NOT break valid KNOLO_HOME.
+  const pollutedCfg = path.resolve('polluted-ok');
+  const fallbackHome = path.resolve('home-fallback');
   Object.prototype.get = () => 'polluted';
   Object.prototype.set = () => {};
   try {
     assert.equal(
-      knoloHome({ KNOLO_HOME: '/tmp/polluted-ok' }, '/tmp/home'),
-      '/tmp/polluted-ok'
+      knoloHome({ KNOLO_HOME: pollutedCfg }, fallbackHome),
+      path.resolve(pollutedCfg)
     );
   } finally {
     delete Object.prototype.get;
@@ -275,21 +278,26 @@ test('paths knoloHome rejects spoofed/proxied built-ins, URL/DOMException/custom
   }
 
   // Positive controls: cross-realm env, Object.create(null) env, and real process.env with KNOLO_HOME set.
-  const crossEnv = vm.runInNewContext('({ KNOLO_HOME: "/tmp/cross-knolo" })');
-  assert.equal(knoloHome(crossEnv, '/tmp/home'), '/tmp/cross-knolo');
+  const crossTarget = path.resolve('cross-knolo');
+  const crossEnv = vm.runInNewContext(
+    `({ KNOLO_HOME: ${JSON.stringify(crossTarget)} })`
+  );
+  assert.equal(knoloHome(crossEnv, fallbackHome), path.resolve(crossTarget));
+  const nullTarget = path.resolve('null-knolo');
   const nullEnv = Object.assign(Object.create(null), {
-    KNOLO_HOME: '/tmp/null-knolo',
+    KNOLO_HOME: nullTarget,
   });
-  assert.equal(knoloHome(nullEnv, '/tmp/home'), '/tmp/null-knolo');
+  assert.equal(knoloHome(nullEnv, fallbackHome), path.resolve(nullTarget));
 
   const hadKnoloHome = Object.prototype.hasOwnProperty.call(
     process.env,
     'KNOLO_HOME'
   );
   const prevKnoloHome = process.env.KNOLO_HOME;
-  process.env.KNOLO_HOME = '/tmp/real-process-env-knolo';
+  const realEnvTarget = path.resolve('real-process-env-knolo');
+  process.env.KNOLO_HOME = realEnvTarget;
   try {
-    assert.equal(knoloHome(), '/tmp/real-process-env-knolo');
+    assert.equal(knoloHome(), path.resolve(realEnvTarget));
   } finally {
     if (hadKnoloHome) {
       process.env.KNOLO_HOME = prevKnoloHome;
@@ -299,15 +307,71 @@ test('paths knoloHome rejects spoofed/proxied built-ins, URL/DOMException/custom
   }
 });
 
-test('paths enforce exported MAX_EXCHANGE_PATH_LENGTH boundary on KNOLO_HOME and base directories', () => {
+test('paths enforce exported MAX_EXCHANGE_PATH_LENGTH boundary on KNOLO_HOME and base directories (platform-portable + resolved output)', () => {
   assert.equal(MAX_EXCHANGE_PATH_LENGTH, 4_096);
-  const atLimit = '/' + 'a'.repeat(MAX_EXCHANGE_PATH_LENGTH - 1);
+  const nativeRoot = path.parse(path.resolve('.')).root;
+  const fallbackHome = path.resolve('home-fallback');
+  const atLimit =
+    nativeRoot + 'a'.repeat(MAX_EXCHANGE_PATH_LENGTH - nativeRoot.length);
   assert.equal(atLimit.length, MAX_EXCHANGE_PATH_LENGTH);
-  assert.equal(knoloHome({ KNOLO_HOME: atLimit }, '/tmp/home'), atLimit);
-  assert.ok(contentCachePath(atLimit, HEX64).startsWith(atLimit));
-  assert.ok(endpointPath(atLimit).startsWith(atLimit));
+  const resolvedAtLimit = knoloHome({ KNOLO_HOME: atLimit }, fallbackHome);
+  assert.equal(resolvedAtLimit, path.resolve(atLimit));
+  assert.equal(
+    contentCachePath(resolvedAtLimit, HEX64),
+    path.join(resolvedAtLimit, 'cache', 'sha256', `${HEX64}.knolo`)
+  );
+  assert.equal(
+    receiptPath(resolvedAtLimit, OFFER_ID),
+    path.join(resolvedAtLimit, 'exchange', 'receipts', `${OFFER_ID}.cbor`)
+  );
+  assert.equal(endpointPath(atLimit), path.join(atLimit, 'endpoint.json'));
 
-  const overLimit = '/' + 'a'.repeat(MAX_EXCHANGE_PATH_LENGTH);
+  // Fallback home + '.knolo' must stay within MAX_EXCHANGE_PATH_LENGTH so downstream path helpers accept it
+  const sampleFallback = path.join(nativeRoot + 'x', '.knolo');
+  const suffixLen = sampleFallback.length - (nativeRoot.length + 1);
+  const fallbackAtLimit =
+    nativeRoot +
+    'b'.repeat(MAX_EXCHANGE_PATH_LENGTH - nativeRoot.length - suffixLen);
+  const resolvedFallbackAtLimit = knoloHome({}, fallbackAtLimit);
+  assert.equal(resolvedFallbackAtLimit.length, MAX_EXCHANGE_PATH_LENGTH);
+  assert.equal(
+    contentCachePath(resolvedFallbackAtLimit, HEX64),
+    path.join(resolvedFallbackAtLimit, 'cache', 'sha256', `${HEX64}.knolo`)
+  );
+  assert.equal(
+    receiptPath(resolvedFallbackAtLimit, OFFER_ID),
+    path.join(
+      resolvedFallbackAtLimit,
+      'exchange',
+      'receipts',
+      `${OFFER_ID}.cbor`
+    )
+  );
+  const fallbackOverAfterJoin = fallbackAtLimit + 'b';
+  assert.throws(
+    () => knoloHome({}, fallbackOverAfterJoin),
+    /Malformed V5 exchange home directory/
+  );
+
+  // Relative KNOLO_HOME that grows past MAX_EXCHANGE_PATH_LENGTH upon path.resolve() must be rejected
+  const cwdPrefixLen = path.resolve('z').length - 1;
+  const relAtLimitLen = MAX_EXCHANGE_PATH_LENGTH - cwdPrefixLen;
+  if (relAtLimitLen > 0) {
+    const relAtLimit = 'r'.repeat(relAtLimitLen);
+    const resolvedRel = knoloHome({ KNOLO_HOME: relAtLimit }, fallbackHome);
+    assert.equal(resolvedRel.length, MAX_EXCHANGE_PATH_LENGTH);
+    assert.equal(
+      contentCachePath(resolvedRel, HEX64),
+      path.join(resolvedRel, 'cache', 'sha256', `${HEX64}.knolo`)
+    );
+    assert.throws(
+      () => knoloHome({ KNOLO_HOME: relAtLimit + 'r' }, fallbackHome),
+      /Malformed V5 exchange KNOLO_HOME/
+    );
+  }
+
+  const overLimit =
+    nativeRoot + 'a'.repeat(MAX_EXCHANGE_PATH_LENGTH - nativeRoot.length + 1);
   assert.equal(overLimit.length, MAX_EXCHANGE_PATH_LENGTH + 1);
   assert.throws(
     () => knoloHome({ KNOLO_HOME: overLimit }, '/tmp/home'),

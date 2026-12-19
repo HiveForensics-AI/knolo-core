@@ -76,11 +76,19 @@ export function knoloHome(
         if (testRegex(POST_TRIM_CTRL, trimmed)) {
           throw new Error('Malformed V5 exchange KNOLO_HOME.');
         }
-        return path.resolve(trimmed);
+        const resolved = path.resolve(trimmed);
+        if (resolved.length > MAX_EXCHANGE_PATH_LENGTH) {
+          throw new Error('Malformed V5 exchange KNOLO_HOME.');
+        }
+        return resolved;
       }
     }
   }
-  return path.join(requireBaseDir(home, 'home directory'), '.knolo');
+  const fallback = path.join(requireBaseDir(home, 'home directory'), '.knolo');
+  if (fallback.length > MAX_EXCHANGE_PATH_LENGTH) {
+    throw new Error('Malformed V5 exchange home directory.');
+  }
+  return fallback;
 }
 
 /** Same layout as the CLI cache. This module never writes knolo.lock.json. */
