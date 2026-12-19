@@ -6,7 +6,11 @@
  * `@knolo/core/experimental/kar/authoring` remains available for the V6 cycle.
  */
 
-import { CEG_LIMITS, interpretCegSource, parseCegSource } from '../../experimental/kar/authoring/index.js';
+import {
+  CEG_LIMITS,
+  interpretCegSource,
+  parseCegSource,
+} from '../../experimental/kar/authoring/index.js';
 
 export {
   CEG_SOURCE_VERSION,
@@ -34,16 +38,123 @@ export type {
 } from '../../experimental/kar/authoring/index.js';
 
 const DEFAULT_CEG_LIMITS = Object.freeze({ ...CEG_LIMITS });
+const MAX_ARRAY_LENGTH = 0xffffffff;
+
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function safeIsArray(
+  value: unknown
+): { ok: true; isArray: boolean } | { ok: false } {
+  try {
+    return { ok: true, isArray: Array.isArray(value) };
+  } catch {
+    return { ok: false };
+  }
+}
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
+  if (!value || typeof value !== 'object') return false;
+  const arrCheck = safeIsArray(value);
+  if (!arrCheck.ok || arrCheck.isArray) return false;
+  let proto: unknown;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
   return proto === Object.prototype || proto === null;
+}
+
+function defineOwnDataProperty(
+  target: object,
+  key: PropertyKey,
+  value: unknown
+): void {
+  const descriptor = Object.create(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.enumerable = true;
+  descriptor.writable = true;
+  descriptor.configurable = true;
+  Object.defineProperty(target, key, descriptor);
+}
+
+type OwnDescriptorReadResult =
+  { ok: true; value: unknown } | { ok: false; reason: 'missing' | 'threw' };
+
+function readOwnDescriptorValue(
+  target: object,
+  key: PropertyKey
+): OwnDescriptorReadResult {
+  let descriptor: PropertyDescriptor | undefined;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(target, key);
+  } catch {
+    return { ok: false, reason: 'threw' };
+  }
+  if (descriptor === undefined) {
+    return { ok: false, reason: 'missing' };
+  }
+  if (hasOwn(descriptor, 'get') || hasOwn(descriptor, 'set')) {
+    const getter = hasOwn(descriptor, 'get') ? descriptor.get : undefined;
+    if (typeof getter !== 'function') {
+      return { ok: true, value: undefined };
+    }
+    try {
+      return { ok: true, value: getter.call(target) };
+    } catch {
+      return { ok: false, reason: 'threw' };
+    }
+  }
+  return {
+    ok: true,
+    value: hasOwn(descriptor, 'value') ? descriptor.value : undefined,
+  };
+}
+
+function readArrayLength(
+  value: unknown[],
+  path: string
+):
+  | { ok: true; length: number }
+  | { ok: false; code: 'CEG_SOURCE_INVALID'; path: string; message: string } {
+  let rawLen: unknown;
+  try {
+    rawLen = value.length;
+  } catch {
+    return {
+      ok: false,
+      code: 'CEG_SOURCE_INVALID',
+      path,
+      message: 'CEG Source array length threw while reading.',
+    };
+  }
+  if (
+    typeof rawLen !== 'number' ||
+    !Number.isSafeInteger(rawLen) ||
+    rawLen < 0 ||
+    rawLen > MAX_ARRAY_LENGTH ||
+    Object.is(rawLen, -0)
+  ) {
+    return {
+      ok: false,
+      code: 'CEG_SOURCE_INVALID',
+      path,
+      message: 'CEG Source array length must be a valid non-negative uint32.',
+    };
+  }
+  return { ok: true, length: rawLen };
 }
 
 type SnapshotResult =
   | { ok: true; value: unknown; height: number }
-  | { ok: false; code: 'CEG_SOURCE_INVALID' | 'CEG_LIMIT_EXCEEDED'; path: string; message: string };
+  | {
+      ok: false;
+      code: 'CEG_SOURCE_INVALID' | 'CEG_LIMIT_EXCEEDED';
+      path: string;
+      message: string;
+    };
 
 function snapshotPlainStructure(
   value: unknown,
@@ -52,6 +163,18 @@ function snapshotPlainStructure(
   memo: Map<object, { value: unknown; height: number }>,
   depth: number
 ): SnapshotResult {
+  if (typeof value === 'function') {
+    const fnCheck = safeIsArray(value);
+    if (!fnCheck.ok) {
+      return {
+        ok: false,
+        code: 'CEG_SOURCE_INVALID',
+        path,
+        message: 'CEG Source value threw while inspecting.',
+      };
+    }
+    return { ok: true, value, height: 0 };
+  }
   if (value === null || typeof value !== 'object') {
     return { ok: true, value, height: 0 };
   }
@@ -84,14 +207,29 @@ function snapshotPlainStructure(
     return { ok: true, value: cached.value, height: cached.height };
   }
 
-  if (Array.isArray(value)) {
-    active.add(value);
-    const len = value.length;
+  const arrCheck = safeIsArray(value);
+  if (!arrCheck.ok) {
+    return {
+      ok: false,
+      code: 'CEG_SOURCE_INVALID',
+      path,
+      message: 'CEG Source value threw while inspecting.',
+    };
+  }
+
+  if (arrCheck.isArray) {
+    const arrayValue = value as unknown[];
+    const initialLen = readArrayLength(arrayValue, path);
+    if (!initialLen.ok) return initialLen;
+    const len = initialLen.length;
+    active.add(arrayValue);
     const copy: unknown[] = [];
     let height = 0;
     try {
       for (let i = 0; i < len; i++) {
-        if (value.length !== len) {
+        const beforeLen = readArrayLength(arrayValue, path);
+        if (!beforeLen.ok) return beforeLen;
+        if (beforeLen.length !== len) {
           return {
             ok: false,
             code: 'CEG_SOURCE_INVALID',
@@ -100,18 +238,16 @@ function snapshotPlainStructure(
           };
         }
         const elemPath = `${path}[${i}]`;
-        if (!Object.prototype.hasOwnProperty.call(value, i)) {
-          return {
-            ok: false,
-            code: 'CEG_SOURCE_INVALID',
-            path: elemPath,
-            message: 'CEG Source arrays must not contain sparse holes.',
-          };
-        }
-        let rawElem: unknown;
-        try {
-          rawElem = value[i];
-        } catch {
+        const elemRead = readOwnDescriptorValue(arrayValue, i);
+        if (!elemRead.ok) {
+          if (elemRead.reason === 'missing') {
+            return {
+              ok: false,
+              code: 'CEG_SOURCE_INVALID',
+              path: elemPath,
+              message: 'CEG Source arrays must not contain sparse holes.',
+            };
+          }
           return {
             ok: false,
             code: 'CEG_SOURCE_INVALID',
@@ -119,7 +255,10 @@ function snapshotPlainStructure(
             message: 'CEG Source array element threw while reading.',
           };
         }
-        if (value.length !== len) {
+        const rawElem = elemRead.value;
+        const afterElemLen = readArrayLength(arrayValue, path);
+        if (!afterElemLen.ok) return afterElemLen;
+        if (afterElemLen.length !== len) {
           return {
             ok: false,
             code: 'CEG_SOURCE_INVALID',
@@ -127,14 +266,22 @@ function snapshotPlainStructure(
             message: 'CEG Source array length changed during validation.',
           };
         }
-        const nested = snapshotPlainStructure(rawElem, elemPath, active, memo, depth + 1);
+        const nested = snapshotPlainStructure(
+          rawElem,
+          elemPath,
+          active,
+          memo,
+          depth + 1
+        );
         if (!nested.ok) return nested;
-        copy.push(nested.value);
+        defineOwnDataProperty(copy, i, nested.value);
         if (rawElem !== null && typeof rawElem === 'object') {
           height = Math.max(height, 1 + nested.height);
         }
       }
-      if (value.length !== len) {
+      const finalLen = readArrayLength(arrayValue, path);
+      if (!finalLen.ok) return finalLen;
+      if (finalLen.length !== len) {
         return {
           ok: false,
           code: 'CEG_SOURCE_INVALID',
@@ -142,10 +289,11 @@ function snapshotPlainStructure(
           message: 'CEG Source array length changed during validation.',
         };
       }
+      copy.length = len;
     } finally {
-      active.delete(value);
+      active.delete(arrayValue);
     }
-    memo.set(value, { value: copy, height });
+    memo.set(arrayValue, { value: copy, height });
     return { ok: true, value: copy, height };
   }
 
@@ -158,16 +306,29 @@ function snapshotPlainStructure(
     };
   }
 
+  let keys: string[];
+  try {
+    keys = Object.keys(value);
+  } catch {
+    return {
+      ok: false,
+      code: 'CEG_SOURCE_INVALID',
+      path,
+      message: 'CEG Source object keys threw while inspecting.',
+    };
+  }
+
   active.add(value);
   const copy: Record<string, unknown> = {};
   let height = 0;
   try {
-    for (const key of Object.keys(value)) {
+    for (const key of keys) {
       const childPath = path ? `${path}.${key}` : key;
-      let rawChild: unknown;
-      try {
-        rawChild = value[key];
-      } catch {
+      const childRead = readOwnDescriptorValue(value, key);
+      if (!childRead.ok) {
+        if (childRead.reason === 'missing') {
+          continue;
+        }
         return {
           ok: false,
           code: 'CEG_SOURCE_INVALID',
@@ -175,14 +336,16 @@ function snapshotPlainStructure(
           message: 'CEG Source property threw while reading.',
         };
       }
-      const nested = snapshotPlainStructure(rawChild, childPath, active, memo, depth + 1);
+      const rawChild = childRead.value;
+      const nested = snapshotPlainStructure(
+        rawChild,
+        childPath,
+        active,
+        memo,
+        depth + 1
+      );
       if (!nested.ok) return nested;
-      Object.defineProperty(copy, key, {
-        value: nested.value,
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+      defineOwnDataProperty(copy, key, nested.value);
       if (rawChild !== null && typeof rawChild === 'object') {
         height = Math.max(height, 1 + nested.height);
       }
@@ -195,7 +358,9 @@ function snapshotPlainStructure(
 }
 
 /** Validate one CEG Source document or YAML/JSON text. This does not compile a sidecar. */
-export function validateCegSource(source: unknown): ReturnType<typeof interpretCegSource> {
+export function validateCegSource(
+  source: unknown
+): ReturnType<typeof interpretCegSource> {
   if (typeof source === 'string') return parseCegSource(source);
   if (!isPlainObject(source)) {
     return {
