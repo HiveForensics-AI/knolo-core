@@ -1343,3 +1343,34 @@ test('cite and verify accept UTF-8 BOM receipt bundles and lockfiles while hashi
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('verify and cite can require an exact recorded query', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    await run([...exportArgs, '--out', 'bundle.json']);
+    const args = ['bundle.json', '--pack', 'skills.v5', '--expect-query'];
+    const query = 'FROM chunk SEARCH "billing" LIMIT 5';
+    const report = await run(['verify', ...args, query]);
+    assert.equal(report.ok, true);
+    const answer = await run(['cite', ...args, query]);
+    assert.equal(answer.version, 'knolo-verified-answer-v1');
+    await assert.rejects(run(['verify', ...args, query + ' ']), /does not match/);
+    await assert.rejects(
+      run(['cite', ...args, 'billing', '--out', 'wrong.json']),
+      /does not match.*Nothing was written/
+    );
+    await assert.rejects(access(path.join(cwd, 'wrong.json')), { code: 'ENOENT' });
+    await assert.rejects(run(['verify', ...args]), /requires a value/);
+    await assert.rejects(
+      run(['verify', ...args, query, '--expect-query', query]),
+      /only be supplied once/
+    );
+    await assert.rejects(
+      run([...exportArgs, '--expect-query', query]),
+      /Unknown option/
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
