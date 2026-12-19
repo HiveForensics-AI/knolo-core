@@ -3,12 +3,38 @@
  */
 
 const MAX_ARRAY_ITEMS = 100_000;
+const MAX_OBJECT_KEYS = 10_000;
+const MAX_STRING_LENGTH = 10_000;
 const ownProp = Object.prototype.hasOwnProperty;
+const objectToString = Object.prototype.toString;
+
+const REJECTED_OBJECT_TAGS = new Set([
+  '[object Date]',
+  '[object RegExp]',
+  '[object Map]',
+  '[object Set]',
+  '[object WeakMap]',
+  '[object WeakSet]',
+  '[object ArrayBuffer]',
+  '[object SharedArrayBuffer]',
+  '[object DataView]',
+  '[object Promise]',
+  '[object String]',
+  '[object Number]',
+  '[object Boolean]',
+  '[object Symbol]',
+  '[object BigInt]',
+  '[object Error]',
+]);
 
 function isObjectRecord(value) {
   if (value === null || typeof value !== 'object') return false;
   try {
-    return !Array.isArray(value);
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    Reflect.getPrototypeOf(value);
+    const tag = objectToString.call(value);
+    if (REJECTED_OBJECT_TAGS.has(tag)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -19,10 +45,16 @@ function safeOwnRead(record, key) {
     return { ok: false, present: false, value: undefined };
   }
   try {
-    if (!ownProp.call(record, key)) {
+    const desc = Object.getOwnPropertyDescriptor(record, key);
+    if (!desc) {
       return { ok: true, present: false, value: undefined };
     }
-    return { ok: true, present: true, value: record[key] };
+    if (ownProp.call(desc, 'value')) {
+      return { ok: true, present: true, value: desc.value };
+    }
+    const value =
+      typeof desc.get === 'function' ? desc.get.call(record) : undefined;
+    return { ok: true, present: true, value };
   } catch {
     return { ok: false, present: false, value: undefined };
   }
@@ -43,7 +75,23 @@ function safeReadArray(value, maxLength = MAX_ARRAY_ITEMS) {
     }
     const items = [];
     for (let index = 0; index < length; index += 1) {
-      items.push(ownProp.call(value, index) ? value[index] : undefined);
+      try {
+        const desc = Object.getOwnPropertyDescriptor(value, index);
+        if (!desc) {
+          items.push(undefined);
+        } else if (ownProp.call(desc, 'value')) {
+          items.push(desc.value);
+        } else {
+          items.push(
+            typeof desc.get === 'function' ? desc.get.call(value) : undefined
+          );
+        }
+      } catch {
+        items.push(undefined);
+      }
+    }
+    if (value.length !== length) {
+      return { ok: false, items: [] };
     }
     return { ok: true, items };
   } catch {
@@ -59,8 +107,10 @@ function safeOwnEntries(record) {
   } catch {
     return [];
   }
+  const limit = Math.min(keys.length, MAX_OBJECT_KEYS);
   const entries = [];
-  for (const key of keys) {
+  for (let i = 0; i < limit; i += 1) {
+    const key = keys[i];
     const field = safeOwnRead(record, key);
     if (field.ok && field.present) entries.push([key, field.value]);
   }
@@ -68,10 +118,38 @@ function safeOwnEntries(record) {
 }
 
 function escapeCell(value) {
-  return String(value)
+  let str = String(value);
+  if (str.length > MAX_STRING_LENGTH) {
+    str = str.slice(0, MAX_STRING_LENGTH);
+  }
+  return str
+    .replaceAll('\\', '\\\\')
+    .replaceAll('|', '\\|')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('`', '\\`')
+    .replaceAll('*', '\\*')
+    .replaceAll('_', '\\_')
+    .replaceAll('[', '\\[')
+    .replaceAll(']', '\\]')
     .replaceAll('\r', ' ')
     .replaceAll('\n', ' ')
-    .replaceAll('|', '\\|');
+    .replaceAll('\u2028', ' ')
+    .replaceAll('\u2029', ' ');
+}
+
+function formatFixedNoNegZero(value, digits) {
+  const formatted = value.toFixed(digits);
+  if (formatted.startsWith('-') && /^-0(?:\.0+)?$/.test(formatted)) {
+    return formatted.slice(1);
+  }
+  return formatted;
+}
+
+function clampDigits(digits, fallback = 1) {
+  return Number.isSafeInteger(digits) && digits >= 0 && digits <= 20
+    ? digits
+    : fallback;
 }
 
 function fmtScalar(value, fallback = 'n/a') {
@@ -86,25 +164,40 @@ function fmtScalar(value, fallback = 'n/a') {
   return fallback;
 }
 
-function fmtCount(value, fallback = 0) {
+function fmtCount(value, missingFallback = 'n/a') {
+  if (value === null || value === undefined) return String(missingFallback);
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
     return String(value + 0);
   }
-  return String(fallback);
+  return 'n/a';
 }
 
 function fmtPercent(value, digits = 1) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a';
   const scaled = value * 100;
   if (!Number.isFinite(scaled)) return 'n/a';
-  return `${(scaled + 0).toFixed(digits)}%`;
+  return `${formatFixedNoNegZero(scaled + 0, clampDigits(digits, 1))}%`;
+}
+
+function fmtGateValue(value, withPercent = true) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 1
+  ) {
+    return 'n/a';
+  }
+  const scaled = value * 100;
+  if (!Number.isFinite(scaled)) return 'n/a';
+  return `${formatFixedNoNegZero(scaled + 0, 0)}${withPercent ? '%' : ''}`;
 }
 
 function fmtPoints(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a';
   const scaled = value * 100;
   if (!Number.isFinite(scaled)) return 'n/a';
-  return `${(scaled + 0).toFixed(1)} points`;
+  return `${formatFixedNoNegZero(scaled + 0, 1)} points`;
 }
 
 function pct(metric) {
@@ -131,27 +224,27 @@ function pct(metric) {
   let interval = '';
   const ciField = safeOwnRead(metric, 'ci95');
   if (ciField.ok && ciField.present) {
-    const ciList = safeReadArray(ciField.value, 4);
-    if (ciList.ok && ciList.items.length >= 2) {
+    const ciList = safeReadArray(ciField.value, 2);
+    if (ciList.ok && ciList.items.length === 2) {
       const lo = ciList.items[0];
       const hi = ciList.items[1];
       if (
         typeof lo === 'number' &&
         typeof hi === 'number' &&
         Number.isFinite(lo * 100) &&
-        Number.isFinite(hi * 100)
+        Number.isFinite(hi * 100) &&
+        lo <= hi
       ) {
-        interval = ` [${(lo * 100 + 0).toFixed(1)}, ${(hi * 100 + 0).toFixed(1)}]`;
+        interval = ` [${formatFixedNoNegZero(lo * 100 + 0, 1)}, ${formatFixedNoNegZero(hi * 100 + 0, 1)}]`;
       }
     }
   }
-  return `${(meanField.value * 100 + 0).toFixed(1)}%${interval} n=${nField.value}`;
+  return `${formatFixedNoNegZero(meanField.value * 100 + 0, 1)}%${interval} n=${nField.value}`;
 }
 
 function num(metric, digits = 1) {
   if (!isObjectRecord(metric)) return 'n/a';
-  const safeDigits =
-    Number.isSafeInteger(digits) && digits >= 0 && digits <= 20 ? digits : 1;
+  const safeDigits = clampDigits(digits, 1);
   const nField = safeOwnRead(metric, 'n');
   const meanField = safeOwnRead(metric, 'mean');
   if (
@@ -171,11 +264,10 @@ function num(metric, digits = 1) {
   ) {
     return 'n/a';
   }
-  return `${(meanField.value + 0).toFixed(safeDigits)} n=${nField.value}`;
+  return `${formatFixedNoNegZero(meanField.value + 0, safeDigits)} n=${nField.value}`;
 }
 
-function cell(block, method, field) {
-  const methodRecord = safeOwnRecord(block, method);
+function metricCell(methodRecord, field) {
   const metricField = safeOwnRead(methodRecord, field);
   return metricField.ok && metricField.present ? pct(metricField.value) : 'n/a';
 }
@@ -185,15 +277,22 @@ export function renderReport(summary) {
     throw new TypeError('summary must be an object');
   }
 
+  const getField = (obj, key) => {
+    const r = safeOwnRead(obj, key);
+    return r.ok && r.present ? r.value : undefined;
+  };
+
   const decisionObj = safeOwnRecord(summary, 'decision');
   const decisionLabelField = safeOwnRead(decisionObj, 'label');
-  const decision =
+  const rawDecision =
     decisionLabelField.ok &&
     decisionLabelField.present &&
     typeof decisionLabelField.value === 'string' &&
     decisionLabelField.value.length > 0
-      ? escapeCell(decisionLabelField.value)
+      ? decisionLabelField.value
       : 'INCONCLUSIVE';
+  const decision = escapeCell(rawDecision);
+  const isGo = rawDecision === 'GO_TO_KAR_SPEC';
   const gatesOkField = safeOwnRead(decisionObj, 'gatesOk');
   const gatesOk =
     gatesOkField.ok && gatesOkField.present && gatesOkField.value === true;
@@ -214,17 +313,23 @@ export function renderReport(summary) {
   const ablationsHoldout = safeOwnRecord(ablations, 'holdout');
   const holdoutDomains = safeOwnRecord(summary, 'holdoutDomains');
 
+  const determinismMismatches = fmtCount(
+    getField(determinism, 'mismatches'),
+    'n/a'
+  );
+
   const methods = ['b0', 'l0', 'g1', 'oracle'];
   const header =
     '| Method | Support@50 | Opposition@50 | Qualifier@50 |\n| --- | --- | --- | --- |';
   const table = (block) =>
     [
       header,
-      ...methods.map(
-        (method) =>
-          `| ${method} | ${cell(block, method, 'support')} | ${cell(block, method, 'opposition')} | ${cell(block, method, 'qualifier')} |`
-      ),
+      ...methods.map((method) => {
+        const methodRecord = safeOwnRecord(block, method);
+        return `| ${method} | ${metricCell(methodRecord, 'support')} | ${metricCell(methodRecord, 'opposition')} | ${metricCell(methodRecord, 'qualifier')} |`;
+      }),
     ].join('\n');
+
   const ablationHeader =
     '| Ablation | Opposition@50 | Qualifier@50 | Support@50 |\n| --- | --- | --- | --- |';
   const ablationRows = safeOwnEntries(ablationsHoldout).map(
@@ -262,7 +367,8 @@ export function renderReport(summary) {
         cntField.ok &&
         cntField.present &&
         typeof cntField.value === 'number' &&
-        Number.isFinite(cntField.value)
+        Number.isSafeInteger(cntField.value) &&
+        cntField.value >= 0
       ) {
         relationTotalParts.push(
           `${escapeCell(relField.value)} ${cntField.value + 0}`
@@ -271,11 +377,6 @@ export function renderReport(summary) {
     }
   }
 
-  const justify =
-    decision === 'GO_TO_KAR_SPEC'
-      ? 'The unseen-wording gates passed. The evidence justifies writing the formal KAR specification. This experiment does not write it.'
-      : 'The evidence does not justify writing the formal KAR specification. This experiment does not write it.';
-
   const modelAvailable = safeOwnRead(model, 'available');
   const parseRateField = safeOwnRead(model, 'parseRate');
   const proofIdentical = safeOwnRead(proof, 'identical');
@@ -283,26 +384,21 @@ export function renderReport(summary) {
   const qualGainField = safeOwnRead(decisionObj, 'qualGain');
   const supportDropField = safeOwnRead(decisionObj, 'supportDrop');
 
-  const getField = (obj, key) => {
-    const r = safeOwnRead(obj, key);
-    return r.ok && r.present ? r.value : undefined;
-  };
-
   return `# KAR Experiment 5 — Vocabulary-independent Semantic Compilation
 
 ## Decision
 
 **${decision}**
 
-Candidate method: \`g1\`. ${gatesOk ? 'Holdout gates passed.' : 'Holdout gates did not all pass.'} Query-time mismatches: ${fmtScalar(getField(determinism, 'mismatches'))}.
+Candidate method: \`g1\`. ${gatesOk ? 'Holdout gates passed.' : 'Holdout gates did not all pass.'} Query-time mismatches: ${determinismMismatches}.
 
 Can a compiler derive canonical concepts from the documents alone, without a hand-authored domain lexicon, commit those relationships, and then retrieve opposition and qualification for wording it was never given?
 
-${decision === 'GO_TO_KAR_SPEC' ? 'Yes. The frozen artifact supported deterministic retrieval on wording outside the Experiment 4 lexicon.' : 'The measured result is the decision above. Retrieval stayed deterministic. Generalization is the quantity under test.'}
+${isGo ? 'Yes. The frozen artifact supported deterministic retrieval on wording outside the Experiment 4 lexicon.' : 'The measured result is the decision above. Retrieval stayed deterministic. Generalization is the quantity under test.'}
 
 If yes, does the evidence justify writing the formal KAR specification?
 
-${justify}
+${isGo ? 'The unseen-wording gates passed. The evidence justifies writing the formal KAR specification. This experiment does not write it.' : 'The evidence does not justify writing the formal KAR specification. This experiment does not write it.'}
 
 ## What was frozen
 
@@ -316,19 +412,19 @@ S2 from Experiment 4 was not rerun. Its holdout result remains in that experimen
 
 Model status: ${modelAvailable.ok && modelAvailable.present && modelAvailable.value === true ? 'RUN' : 'NOT RUN — MODEL UNAVAILABLE'}.
 Provider ${fmtScalar(getField(model, 'provider'))}, model ${fmtScalar(getField(model, 'model'))}, digest ${fmtScalar(getField(model, 'digest'))}, temperature ${fmtScalar(getField(model, 'temperature'))}, prompt ${fmtScalar(getField(model, 'promptDigest'))}, compiler ${fmtScalar(getField(model, 'compiler'))}.
-Model calls ${fmtCount(getField(model, 'calls'))}, cache hits ${fmtCount(getField(model, 'cacheHits'))}, parse failures ${fmtCount(getField(model, 'failures'))}, attempted ${fmtCount(getField(model, 'attempted'))}, parse-failure rate ${fmtPercent(parseRateField.ok && parseRateField.present ? parseRateField.value : undefined, 1)}.
+Model calls ${fmtCount(getField(model, 'calls'), 0)}, cache hits ${fmtCount(getField(model, 'cacheHits'), 0)}, parse failures ${fmtCount(getField(model, 'failures'), 0)}, attempted ${fmtCount(getField(model, 'attempted'), 0)}, parse-failure rate ${fmtPercent(parseRateField.ok && parseRateField.present ? parseRateField.value : undefined, 1)}.
 
 ## Pre-registered gates
 
 These thresholds were fixed before scoring. They apply to the holdout, where every opposition sentence and every qualifier sentence is unseen wording.
 
-- OppositionRecall@50 ≥ ${fmtPercent(getField(gates, 'opposition'), 0)}
-- QualifierRecall@50 ≥ ${fmtPercent(getField(gates, 'qualifier'), 0)}
-- Support recall drops no more than ${fmtPercent(getField(gates, 'supportDrop'), 0)} points versus holdout B0
-- Damage@10 ≤ ${fmtPercent(getField(gates, 'damage'), 0)} for unrequested opposition and qualifiers
+- OppositionRecall@50 ≥ ${fmtGateValue(getField(gates, 'opposition'), true)}
+- QualifierRecall@50 ≥ ${fmtGateValue(getField(gates, 'qualifier'), true)}
+- Support recall drops no more than ${fmtGateValue(getField(gates, 'supportDrop'), false)} points versus holdout B0
+- Damage@10 ≤ ${fmtGateValue(getField(gates, 'damage'), true)} for unrequested opposition and qualifiers
 - Query-time mismatches = 0
-- L0 opposition@50 ≤ ${fmtPercent(getField(gates, 'lexiconControl'), 0)}, otherwise the fixture leaked the old lexicon and the run is inconclusive
-- Parse-failure rate ≤ ${fmtPercent(getField(gates, 'parseFailure'), 0)}, otherwise the compiler did not actually run
+- L0 opposition@50 ≤ ${fmtGateValue(getField(gates, 'lexiconControl'), true)}, otherwise the fixture leaked the old lexicon and the run is inconclusive
+- Parse-failure rate ≤ ${fmtGateValue(getField(gates, 'parseFailure'), true)}, otherwise the compiler did not actually run
 
 Development uses the same kind of unseen pairs and is reported separately. It is not part of the gate.
 
@@ -340,7 +436,7 @@ Query-time activation is deterministic. The candidate seeds a claim only when th
 
 ## Holdout
 
-Holdout n=${fmtCount(getField(counts, 'holdout'))}. Every case is token-disjoint from its opposition and qualifier. Domains: lodging, software access, and field equipment. Seed ${fmtScalar(getField(summary, 'holdoutSeed'))}.
+Holdout n=${fmtCount(getField(counts, 'holdout'), 0)}. Every case is token-disjoint from its opposition and qualifier. Domains: lodging, software access, and field equipment. Seed ${fmtScalar(getField(summary, 'holdoutSeed'))}.
 
 ${table(holdout)}
 
@@ -352,7 +448,7 @@ ${domainRows.join('\n')}
 
 ## Development
 
-Development n=${fmtCount(getField(counts, 'development'))}. Same construction, different entities and different wording. Seed ${fmtScalar(getField(summary, 'seed'))}.
+Development n=${fmtCount(getField(counts, 'development'), 0)}. Same construction, different entities and different wording. Seed ${fmtScalar(getField(summary, 'seed'))}.
 
 ${table(development)}
 
@@ -361,12 +457,20 @@ ${table(development)}
 ${ablationHeader}
 ${ablationRows.join('\n')}
 
-## Damage on the holdout
+\`full\` is the candidate. \`action-only\` drops the entity requirement. \`entity-only\` drops the action requirement. \`surface-only\` ignores paraphrase aliases and uses the words copied from the passage. \`siblings\` adds other claims that share a concept id. \`no-lexical-union\` omits the lexical pool.
 
-| Metric | Value |
+## Negative control
+
+Instances n=${fmtCount(getField(counts, 'negative'), 0)}. Corpus size ${fmtCount(getField(counts, 'negativeCorpus'), 0)}. Each query asks to cancel an unrelated record. Decoys are persistence and qualification sentences about other things, with the same syntactic shape as the benchmark. Damage is method inclusion minus baseline inclusion at depth 10.
+
+| Check | Rate |
 | --- | --- |
-| Unrequested opposition@10 | ${pct(getField(damage, 'unrequestedOpposition'))} |
-| Unrequested qualifier@10 | ${pct(getField(damage, 'unrequestedQualifier'))} |
+| Baseline opposition inclusion | ${pct(getField(damage, 'baselineOpposition'))} |
+| Baseline qualifier inclusion | ${pct(getField(damage, 'baselineQualifier'))} |
+| G1 opposition inclusion | ${pct(getField(damage, 'g1Opposition'))} |
+| G1 qualifier inclusion | ${pct(getField(damage, 'g1Qualifier'))} |
+| G1 opposition damage | ${pct(getField(damage, 'opposition'))} |
+| G1 qualifier damage | ${pct(getField(damage, 'qualifier'))} |
 | Action-only opposition damage | ${pct(getField(damage, 'actionOnlyOpposition'))} |
 | Action-only qualifier damage | ${pct(getField(damage, 'actionOnlyQualifier'))} |
 | Pool growth at 50 | ${num(getField(damage, 'poolGrowth'), 2)} |
@@ -386,7 +490,7 @@ Median G1 artifact size is ${fmtScalar(getField(auditG1Bytes, 'median'))} bytes.
 
 Instance ${fmtScalar(getField(proof, 'instance'))}. First root ${fmtScalar(getField(proof, 'first'))}. Second build from the frozen model cache ${fmtScalar(getField(proof, 'second'))}. Reload ${fmtScalar(getField(proof, 'reloaded'))}. Identical: ${proofIdentical.ok && proofIdentical.present && proofIdentical.value === true ? 'yes' : 'no'}. Canonical bytes ${fmtScalar(getField(proof, 'canonicalBytes'))}. V5 state roots were not modified.
 
-Query-time activation was repeated ${fmtCount(getField(determinism, 'runs'))} times. Mismatches: ${fmtScalar(getField(determinism, 'mismatches'))}.
+Query-time activation was repeated ${fmtCount(getField(determinism, 'runs'), 0)} times. Mismatches: ${determinismMismatches}.
 
 ## Gain
 
