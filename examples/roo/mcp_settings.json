@@ -1,0 +1,1 @@
+{"mcpServers":{"knolo":{"args":["-y","@knolo/mcp@0.2.4","--config","/absolute/knolo-mcp.json"],"command":"npx","disabled":false}}}
