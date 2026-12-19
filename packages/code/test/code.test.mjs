@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -313,6 +313,68 @@ test('python line ranges end at the last line of the block', async () => {
     'main L16-L17',
     'put L12-L13',
   ]);
+});
+
+test('a class field handler is retrievable without the rest of its class', async (t) => {
+  const root = await mkdirTemp();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const field = [
+    'readonly saveDraft = (async (text: string) => {',
+    '    return text.trim() + "cypresspost";',
+    '  }) satisfies Saver;',
+  ].join('\n');
+  await writeFile(
+    path.join(root, 'editor.ts'),
+    [
+      'type Saver = (text: string) => Promise<string>;',
+      'export class Editor {',
+      '  ' + field,
+      '  cancel() { return "unrelated"; }',
+      '}',
+    ].join('\n')
+  );
+  await code.buildCodeImage(root);
+  const result = await code.codeImageQuery({
+    root,
+    query: 'cypresspost',
+    type: 'method',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.equal(result.chunks.length, 1);
+  const [hit] = result.chunks;
+  assert.equal(hit.id, 'chunk/editor.ts#L3-L5/method/saveDraft');
+  const expanded = await code.codeImageExpand({ root, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, field);
+  const structure = await code.codeImageStructure('editor.ts', root);
+  assert.match(structure.chunks[0].text, /saveDraft/);
+  assert.doesNotMatch(structure.chunks[0].text, /cypresspost|unrelated/);
+});
+
+test('only directly initialized function fields count as methods', async (t) => {
+  const root = await mkdirTemp();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    path.join(root, 'events.js'),
+    [
+      'export const Actions = class {',
+      '  static reset = function clear() { return 0; };',
+      '  #tap = () => this;',
+      '  field = { inner: () => 1, nested() {} };',
+      '  wired = wrap(() => 2);',
+      '  local = this.reset;',
+      '  Item = class { open = () => 3; };',
+      '};',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(root);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind === 'method')
+      .map((chunk) => chunk.name),
+    ['reset', 'tap', 'open']
+  );
 });
 
 test('structure signatures omit class and arrow bodies', async () => {
