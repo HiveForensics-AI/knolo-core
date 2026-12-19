@@ -34,6 +34,10 @@ const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer'
 )?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
@@ -77,7 +81,6 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
   try {
     return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
@@ -88,7 +91,6 @@ function isUint8ArrayLike(value: unknown): value is Uint8Array {
 
 function isArrayBufferLike(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
@@ -106,7 +108,6 @@ function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
   ) {
     return false;
   }
-  if (value instanceof SharedArrayBuffer) return true;
   if (!SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
@@ -120,15 +121,19 @@ function snapshotUint8Array(value: unknown, allowEmpty: boolean): Uint8Array {
   if (!isUint8ArrayLike(value)) throw new Error(IMAGE_ERROR);
   try {
     const backing = TYPED_ARRAY_BUFFER_GETTER
-      ? TYPED_ARRAY_BUFFER_GETTER.call(value)
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(value) as ArrayBufferLike)
       : value.buffer;
     if (isDetachedArrayBuffer(backing)) throw new Error(IMAGE_ERROR);
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(value))
+      : value.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value))
       : value.byteLength;
     if (!allowEmpty && byteLength === 0) throw new Error(IMAGE_ERROR);
+    const slice = new Uint8Array(backing, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
-    copy.set(value);
+    copy.set(slice);
     return copy;
   } catch {
     throw new Error(IMAGE_ERROR);
@@ -140,19 +145,27 @@ function trySnapshotBinaryInput(input: unknown): Uint8Array | null {
     return snapshotUint8Array(input, false);
   }
   if (isArrayBufferLike(input)) {
-    if (isDetachedArrayBuffer(input)) throw new Error(IMAGE_ERROR);
-    const view = new Uint8Array(input);
-    if (view.byteLength === 0) throw new Error(IMAGE_ERROR);
-    const copy = new Uint8Array(view.byteLength);
-    copy.set(view);
-    return copy;
+    try {
+      if (isDetachedArrayBuffer(input)) throw new Error(IMAGE_ERROR);
+      const view = new Uint8Array(input);
+      if (view.byteLength === 0) throw new Error(IMAGE_ERROR);
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy;
+    } catch {
+      throw new Error(IMAGE_ERROR);
+    }
   }
   if (isSharedArrayBufferLike(input)) {
-    const view = new Uint8Array(input);
-    if (view.byteLength === 0) throw new Error(IMAGE_ERROR);
-    const copy = new Uint8Array(view.byteLength);
-    copy.set(view);
-    return copy;
+    try {
+      const view = new Uint8Array(input);
+      if (view.byteLength === 0) throw new Error(IMAGE_ERROR);
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy;
+    } catch {
+      throw new Error(IMAGE_ERROR);
+    }
   }
   return null;
 }
@@ -163,6 +176,16 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
     if (a[i] !== b[i]) return false;
   }
   return true;
+}
+
+function canonicalCborEqual(candidate: unknown, expected: unknown): boolean {
+  try {
+    const candBytes = canonicalCbor(candidate as CborValue);
+    const expBytes = canonicalCbor(expected as CborValue);
+    return bytesEqual(candBytes, expBytes);
+  } catch {
+    return false;
+  }
 }
 
 export function createKnowledgeQueryIndexV5(
@@ -209,26 +232,43 @@ function asImage(
   const commitDigest = hasCommitDigest ? record.commitDigest : undefined;
   const hasSegments = hasOwn(record, 'segments');
   const rawSegments = hasSegments ? record.segments : undefined;
+  const hasActiveSuperblock = hasOwn(record, 'activeSuperblock');
+  const activeSuperblock = hasActiveSuperblock
+    ? record.activeSuperblock
+    : undefined;
+  const hasCommit = hasOwn(record, 'commit');
+  const rawCommit = hasCommit ? record.commit : undefined;
+  const hasEvents = hasOwn(record, 'events');
+  const rawEvents = hasEvents ? record.events : undefined;
 
   const bytesCopy = snapshotUint8Array(rawBytes, false);
   const mounted = mountKnowledgeImageV5(bytesCopy);
   if (
     stateRoot !== mounted.stateRoot ||
-    (hasCommitDigest &&
-      commitDigest !== undefined &&
-      commitDigest !== mounted.commitDigest) ||
+    (hasCommitDigest && commitDigest !== mounted.commitDigest) ||
+    (hasActiveSuperblock && activeSuperblock !== mounted.activeSuperblock) ||
     !Array.isArray(rawObjects) ||
     rawObjects.length !== mounted.objects.length
   ) {
     throw new Error(IMAGE_ERROR);
   }
   for (let i = 0; i < mounted.objects.length; i += 1) {
-    if (!hasOwn(rawObjects, i)) {
+    if (
+      rawObjects.length !== mounted.objects.length ||
+      !hasOwn(rawObjects, i)
+    ) {
       throw new Error(IMAGE_ERROR);
     }
     const candidate: unknown = rawObjects[i];
+    if (rawObjects.length !== mounted.objects.length) {
+      throw new Error(IMAGE_ERROR);
+    }
     const expected = mounted.objects[i];
-    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+    if (
+      !candidate ||
+      typeof candidate !== 'object' ||
+      Array.isArray(candidate)
+    ) {
       throw new Error(IMAGE_ERROR);
     }
     const obj = candidate as Record<string, unknown>;
@@ -237,39 +277,48 @@ function asImage(
     if (candId !== expected.id || candKind !== expected.kind) {
       throw new Error(IMAGE_ERROR);
     }
-    if (hasOwn(obj, 'bytes')) {
-      const candBytes = snapshotUint8Array(obj.bytes, true);
-      if (!bytesEqual(candBytes, expected.bytes)) {
-        throw new Error(IMAGE_ERROR);
-      }
+    if (!hasOwn(obj, 'bytes') || !hasOwn(obj, 'meta')) {
+      throw new Error(IMAGE_ERROR);
     }
-    if (hasOwn(obj, 'meta')) {
-      const candMeta = obj.meta;
-      if (!candMeta || typeof candMeta !== 'object' || Array.isArray(candMeta)) {
-        throw new Error(IMAGE_ERROR);
-      }
-      try {
-        const candMetaBytes = canonicalCbor(candMeta as CborValue);
-        const expMetaBytes = canonicalCbor(expected.meta as CborValue);
-        if (!bytesEqual(candMetaBytes, expMetaBytes)) {
-          throw new Error(IMAGE_ERROR);
-        }
-      } catch {
-        throw new Error(IMAGE_ERROR);
-      }
+    const candBytes = snapshotUint8Array(obj.bytes, true);
+    if (!bytesEqual(candBytes, expected.bytes)) {
+      throw new Error(IMAGE_ERROR);
+    }
+    const candMeta = obj.meta;
+    if (!candMeta || typeof candMeta !== 'object' || Array.isArray(candMeta)) {
+      throw new Error(IMAGE_ERROR);
+    }
+    if (!canonicalCborEqual(candMeta, expected.meta)) {
+      throw new Error(IMAGE_ERROR);
     }
   }
-  if (hasSegments && rawSegments !== undefined) {
-    if (!Array.isArray(rawSegments) || rawSegments.length !== mounted.segments.length) {
+  if (rawObjects.length !== mounted.objects.length) {
+    throw new Error(IMAGE_ERROR);
+  }
+  if (hasSegments) {
+    if (
+      !Array.isArray(rawSegments) ||
+      rawSegments.length !== mounted.segments.length
+    ) {
       throw new Error(IMAGE_ERROR);
     }
     for (let i = 0; i < mounted.segments.length; i += 1) {
-      if (!hasOwn(rawSegments, i)) {
+      if (
+        rawSegments.length !== mounted.segments.length ||
+        !hasOwn(rawSegments, i)
+      ) {
         throw new Error(IMAGE_ERROR);
       }
       const candidate: unknown = rawSegments[i];
+      if (rawSegments.length !== mounted.segments.length) {
+        throw new Error(IMAGE_ERROR);
+      }
       const expected = mounted.segments[i];
-      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      if (
+        !candidate ||
+        typeof candidate !== 'object' ||
+        Array.isArray(candidate)
+      ) {
         throw new Error(IMAGE_ERROR);
       }
       const seg = candidate as Record<string, unknown>;
@@ -277,26 +326,63 @@ function asImage(
       const segOffset = hasOwn(seg, 'offset') ? seg.offset : undefined;
       const segLength = hasOwn(seg, 'length') ? seg.length : undefined;
       const segDigest = hasOwn(seg, 'digest') ? seg.digest : undefined;
+      const segSchema = hasOwn(seg, 'schema') ? seg.schema : undefined;
+      const segFlags = hasOwn(seg, 'flags') ? seg.flags : undefined;
+      const segPayloadLength = hasOwn(seg, 'payloadLength')
+        ? seg.payloadLength
+        : undefined;
       if (
         segKind !== expected.kind ||
         segOffset !== expected.offset ||
         segLength !== expected.length ||
-        segDigest !== expected.digest
+        segDigest !== expected.digest ||
+        segSchema !== expected.schema ||
+        segFlags !== expected.flags ||
+        segPayloadLength !== expected.payloadLength
       ) {
         throw new Error(IMAGE_ERROR);
       }
-      if (hasOwn(seg, 'schema') && seg.schema !== expected.schema) {
+    }
+    if (rawSegments.length !== mounted.segments.length) {
+      throw new Error(IMAGE_ERROR);
+    }
+  }
+  if (hasCommit) {
+    if (
+      !rawCommit ||
+      typeof rawCommit !== 'object' ||
+      Array.isArray(rawCommit) ||
+      !canonicalCborEqual(rawCommit, mounted.commit)
+    ) {
+      throw new Error(IMAGE_ERROR);
+    }
+  }
+  if (hasEvents) {
+    if (
+      !Array.isArray(rawEvents) ||
+      rawEvents.length !== mounted.events.length
+    ) {
+      throw new Error(IMAGE_ERROR);
+    }
+    for (let i = 0; i < mounted.events.length; i += 1) {
+      if (rawEvents.length !== mounted.events.length || !hasOwn(rawEvents, i)) {
         throw new Error(IMAGE_ERROR);
       }
-      if (hasOwn(seg, 'flags') && seg.flags !== expected.flags) {
+      const candidate: unknown = rawEvents[i];
+      if (rawEvents.length !== mounted.events.length) {
         throw new Error(IMAGE_ERROR);
       }
       if (
-        hasOwn(seg, 'payloadLength') &&
-        seg.payloadLength !== expected.payloadLength
+        !candidate ||
+        typeof candidate !== 'object' ||
+        Array.isArray(candidate) ||
+        !canonicalCborEqual(candidate, mounted.events[i])
       ) {
         throw new Error(IMAGE_ERROR);
       }
+    }
+    if (rawEvents.length !== mounted.events.length) {
+      throw new Error(IMAGE_ERROR);
     }
   }
   return mounted;
