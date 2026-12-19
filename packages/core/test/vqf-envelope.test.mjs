@@ -5,6 +5,7 @@ import {
   compressKnowledgeImageV5,
   createKnowledgeImageV5,
   digestDomain,
+  inspectKnowledgeImageV5,
   mountKnowledgeImageV5,
   V5_SEGMENT_FLAG_VQF1,
 } from '../dist/index.js';
@@ -132,6 +133,53 @@ test('the compressor applies no-growth fallback and can compress both required p
     compressed.segments.find((segment) => segment.kind === 2)?.flags,
     V5_SEGMENT_FLAG_VQF1
   );
+});
+
+test('compressed payloads stay private to one image and its offsets', () => {
+  const original = mountKnowledgeImageV5(fixture('migrated-legacy-v3'));
+  const packed = compressKnowledgeImageV5(original.bytes);
+  const envelopes = packed.segments.filter(
+    (segment) => segment.flags === V5_SEGMENT_FLAG_VQF1
+  );
+  assert.deepEqual(
+    envelopes.map((segment) => segment.kind),
+    [1, 2]
+  );
+
+  const storage = new Uint8Array(packed.bytes.length + 11);
+  storage.set(packed.bytes, 7);
+  const view = storage.subarray(7, 7 + packed.bytes.length);
+  const mounted = mountKnowledgeImageV5(view);
+  assert.deepEqual(mounted.objects, original.objects);
+  assert.deepEqual(mounted.events, original.events);
+  assert.deepEqual(compressKnowledgeImageV5(view).bytes, packed.bytes);
+  const uncompressed = compressKnowledgeImageV5(view, {
+    objects: false,
+    events: false,
+  });
+  assert.deepEqual(uncompressed.bytes, original.bytes);
+
+  const inspected = inspectKnowledgeImageV5(view);
+  assert.deepEqual(inspected.segments, mounted.segments);
+  for (const header of inspected.segments) {
+    assert.deepEqual(Object.keys(header).sort(), [
+      'digest',
+      'flags',
+      'kind',
+      'length',
+      'offset',
+      'payloadLength',
+      'schema',
+    ]);
+  }
+
+  // A second parse of the same view must verify fresh bytes at each offset.
+  for (const segment of envelopes) {
+    const at = segment.offset + 48 + VQF_ENVELOPE_HEADER_SIZE;
+    view[at] ^= 1;
+    assert.throws(() => mountKnowledgeImageV5(view), /physical body digest/);
+    view[at] ^= 1;
+  }
 });
 
 test('compressed segments reject physical corruption and inner corruption after rehashing', () => {
