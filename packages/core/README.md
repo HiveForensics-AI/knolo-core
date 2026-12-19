@@ -493,7 +493,7 @@ Properties:
 
 - Fully deterministic
 - No embedding dependency
-- Namespace-aware
+- Exact source and namespace scoping
 - Evaluation-friendly scoring
 
 For iterative pack builds, use `knolo dev` as the watch/rebuild workflow. We are keeping that flow instead of introducing `build --watch` in this phase.
