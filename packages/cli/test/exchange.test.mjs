@@ -922,6 +922,108 @@ test('exchange rejects malformed --now and --ttl values fail-closed', async (t) 
   assert.match(badTruncate.stderr, /V5 exchange truncate hook is invalid./);
 });
 
+test('exchange discover validates all entries before printing, rejects line/URL injection and non-JSON, and rejects single-dash flag swallowing and blank positionals', async (t) => {
+  const validEndpoint = {
+    url: 'https://agents.example.com/exchange',
+    keyId: 'agent-a-1',
+    keyringRoot: `sha256-${'ab'.repeat(32)}`,
+  };
+  const server = createServer((request, response) => {
+    if (request.url === '/api/v1/publishers/partial') {
+      response.setHeader('content-type', 'application/json');
+      response.end(
+        JSON.stringify({
+          publisher: {
+            exchange: [validEndpoint, { url: 'https://bad.example' }],
+          },
+        })
+      );
+      return;
+    }
+    if (request.url === '/api/v1/publishers/injected') {
+      response.setHeader('content-type', 'application/json');
+      response.end(
+        JSON.stringify({
+          publisher: {
+            exchange: [
+              {
+                url: 'javascript:evil\nkeyId: spoofed',
+                keyId: 'agent-a-1',
+                keyringRoot: 'not-a-digest',
+              },
+            ],
+          },
+        })
+      );
+      return;
+    }
+    if (request.url === '/api/v1/publishers/nonjson') {
+      response.setHeader('content-type', 'text/html');
+      response.end('<html>not json</html>');
+      return;
+    }
+    response.statusCode = 404;
+    response.end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const registry = `http://127.0.0.1:${server.address().port}`;
+
+  const partial = await runExchangeCliRaw([
+    'exchange',
+    'discover',
+    'partial',
+    '--registry',
+    registry,
+  ]);
+  assert.notEqual(partial.code, 0);
+  assert.equal(partial.stdout, '');
+  assert.match(partial.stderr, /V5 exchange advertisement entry is invalid\./);
+
+  const injected = await runExchangeCliRaw([
+    'exchange',
+    'discover',
+    'injected',
+    '--registry',
+    registry,
+  ]);
+  assert.notEqual(injected.code, 0);
+  assert.equal(injected.stdout, '');
+  assert.match(injected.stderr, /V5 exchange advertisement entry is invalid\./);
+
+  const nonjson = await runExchangeCliRaw([
+    'exchange',
+    'discover',
+    'nonjson',
+    '--registry',
+    registry,
+  ]);
+  assert.notEqual(nonjson.code, 0);
+  assert.match(nonjson.stderr, /V5 exchange discover returned invalid JSON\./);
+
+  const swallowed = await runExchangeCliRaw([
+    'exchange',
+    'offer',
+    'img.knolo',
+    '--to',
+    '-x',
+    '--config',
+    'c.json',
+  ]);
+  assert.notEqual(swallowed.code, 0);
+  assert.match(swallowed.stderr, /Missing value for --to\b/);
+
+  const blankPos = await runExchangeCliRaw([
+    'exchange',
+    'inspect',
+    '   ',
+    '--home',
+    tmpdir(),
+  ]);
+  assert.notEqual(blankPos.code, 0);
+  assert.match(blankPos.stderr, /Usage: knolo exchange inspect/);
+});
+
 function runExchangeCliRaw(args, env) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [cliPath, ...args], {

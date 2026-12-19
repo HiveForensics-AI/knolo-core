@@ -62,7 +62,28 @@ export type KnowledgeAuthorityAsyncVerificationOptionsV1 = Omit<KnowledgeAuthori
   verifySignature: (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array) => boolean | Promise<boolean>;
 };
 
+// A payload helper reads its input directly, so a missing input or a
+// missing delegations list is reported with the envelope or delegation
+// message instead of a TypeError.
+function assertPayloadEnvelope(envelope: unknown): void {
+  if (
+    !envelope ||
+    typeof envelope !== 'object' ||
+    Array.isArray(envelope) ||
+    !Array.isArray((envelope as { delegations?: unknown }).delegations)
+  ) {
+    throw new Error('Malformed V5 authority envelope.');
+  }
+}
+
+function assertPayloadDelegation(delegation: unknown): void {
+  if (!delegation || typeof delegation !== 'object' || Array.isArray(delegation)) {
+    throw new Error('Malformed V5 delegation.');
+  }
+}
+
 export function authorityEnvelopePayloadV1(envelope: KnowledgeAuthorityEnvelopeV1): Uint8Array {
+  assertPayloadEnvelope(envelope);
   return canonicalCbor({
     algorithm: envelope.algorithm,
     authorizationRoot: envelope.authorizationRoot,
@@ -78,6 +99,7 @@ export function authorityEnvelopePayloadV1(envelope: KnowledgeAuthorityEnvelopeV
 }
 
 export function delegationPayloadV1(delegation: KnowledgeDelegationV1): Uint8Array {
+  assertPayloadDelegation(delegation);
   return canonicalCbor({
     action: delegation.action,
     algorithm: delegation.algorithm,
