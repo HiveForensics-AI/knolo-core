@@ -511,7 +511,7 @@ function relevanceScore(
   terms: KnowledgeTextQueryTermV1[]
 ): RelevanceScore {
   const raw = decodedLower(object);
-  const lines = raw.split(/\r?\n/u);
+  const lines = raw.split(/\r\n|[\r\n]/u);
   const title = `${pathSegment(object).toLowerCase()}\n${lines[0] ?? ''}`;
   return {
     matched: termHits(raw, terms).matched,
