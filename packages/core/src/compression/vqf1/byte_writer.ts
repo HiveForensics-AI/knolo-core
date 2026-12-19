@@ -1,5 +1,9 @@
 import { asU64, writeUVarint } from './varint.js';
-import { checkBufferLimit, MAX_VQF_BUFFER_BYTES } from './byte_reader.js';
+import {
+  checkBufferLimit,
+  MAX_VQF_BUFFER_BYTES,
+  readUint8ArrayView,
+} from './byte_reader.js';
 
 /** Bounded growable output; values and capacity are checked before mutation. */
 export class VqfByteWriter {
@@ -16,6 +20,9 @@ export class VqfByteWriter {
   }
 
   private reserve(length: number): void {
+    if (!Number.isSafeInteger(length) || length < 0) {
+      throw new RangeError('Invalid VQF byte length.');
+    }
     if (length > this.maxBytes - this.cursor) {
       throw new RangeError('VQF output exceeds the byte buffer limit.');
     }
@@ -41,9 +48,10 @@ export class VqfByteWriter {
   }
 
   writeBytes(bytes: Uint8Array): void {
-    this.reserve(bytes.length);
-    this.bytes.set(bytes, this.cursor);
-    this.cursor += bytes.length;
+    const view = readUint8ArrayView(bytes);
+    this.reserve(view.byteLength);
+    this.bytes.set(view, this.cursor);
+    this.cursor += view.byteLength;
   }
 
   writeUint16LE(value: number): void {
