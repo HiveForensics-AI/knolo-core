@@ -1247,14 +1247,17 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   });
 }
 
-function parsePackCommandArgs(args, command) {
+function parsePackCommandArgs(args, command, valueFlags = []) {
   const positional = [];
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--out' || arg === '--to' || arg === '--pack')
-      flags[arg.slice(2)] = args[++i];
-    else if (arg.startsWith('--'))
+    if (valueFlags.includes(arg)) {
+      const value = args[++i];
+      if (!value || value.startsWith('--'))
+        throw createError(`Missing value for ${arg}`);
+      flags[arg.slice(2)] = value;
+    } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for ${command}: ${arg}`);
     else positional.push(arg);
   }
@@ -1352,7 +1355,10 @@ async function cmdVerify(core, args) {
 }
 
 async function cmdMigrate(core, args) {
-  const { positional, flags } = parsePackCommandArgs(args, 'migrate');
+  const { positional, flags } = parsePackCommandArgs(args, 'migrate', [
+    '--out',
+    '--to',
+  ]);
   const input = positional[0];
   if (!input || !flags.out)
     throw createError(
@@ -1385,9 +1391,9 @@ async function cmdMigrate(core, args) {
 }
 
 async function cmdExplain(core, args) {
-  const { positional, flags } = parsePackCommandArgs(args, 'explain');
+  const { positional, flags } = parsePackCommandArgs(args, 'explain', ['--pack']);
   const receiptPath = positional[0];
-  if (!receiptPath || (!flags.out && !flags.pack))
+  if (!receiptPath || !flags.pack)
     throw createError(
       'Usage: knolo explain <receipt.json> --pack <pack.knolo|image.v5>'
     );
