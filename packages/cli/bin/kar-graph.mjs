@@ -103,17 +103,15 @@ async function buildCommand(authoring, flags, rebuild) {
   if (!parsed.ok) return fail(flags, parsed.diagnostics);
   const image = readBytes(required(flags, 'image'));
   const out = required(flags, 'out');
+  // Read --previous before anything is written. It may be the --out file.
+  const previous = rebuild ? readJson(required(flags, 'previous')) : undefined;
   const plan = flags.plan ? readJson(flags.plan) : undefined;
   const compiled = authoring.compileCegSource({ source: parsed.source, image, plan });
   if (!compiled.ok) return fail(flags, compiled.diagnostics);
   const buildFile = buildPathFor(out);
   writeFileSync(resolve(out), compiled.bytes);
   writeFileSync(resolve(buildFile), authoring.serializeCegBuild(compiled.buildInfo));
-  let diff = null;
-  if (rebuild) {
-    if (!flags.previous) throw new Error('Missing --previous');
-    diff = authoring.diffCegGraphs(readJson(flags.previous), compiled.sidecar);
-  }
+  const diff = rebuild ? authoring.diffCegGraphs(previous, compiled.sidecar) : null;
   const warnings = compiled.diagnostics.filter((item) => item.severity === 'warning');
   const report = {
     ok: true,

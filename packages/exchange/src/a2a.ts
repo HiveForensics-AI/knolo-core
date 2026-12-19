@@ -7,11 +7,28 @@ export type ExchangeAgentCard = {
   };
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
+  if (
+    value instanceof Date ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof RegExp ||
+    value instanceof Error ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function buildExchangeAgentCard(input: {
   url: string;
   offerId: string;
 }): ExchangeAgentCard {
-  if (!input || typeof input !== 'object' || Array.isArray(input))
+  if (!isRecord(input))
     throw new Error('V5 exchange agent card must be an object.');
   return {
     url: requireHttps(ownProp(input, 'url')),
@@ -27,18 +44,14 @@ export function readExchangeOfferRef(card: unknown): {
   url: string;
   offerId: string;
 } {
-  if (!card || typeof card !== 'object' || Array.isArray(card))
+  if (!isRecord(card))
     throw new Error('V5 exchange agent card must be an object.');
   const capabilities = ownProp(card, 'capabilities');
-  if (
-    !capabilities ||
-    typeof capabilities !== 'object' ||
-    Array.isArray(capabilities)
-  ) {
+  if (!isRecord(capabilities)) {
     throw new Error('V5 exchange agent card has no offer.');
   }
   const offer = ownProp(capabilities, 'knolo.exchange/offer');
-  if (!offer || typeof offer !== 'object' || Array.isArray(offer))
+  if (!isRecord(offer))
     throw new Error('V5 exchange agent card has no offer.');
   return {
     url: requireHttps(ownProp(card, 'url')),
@@ -76,6 +89,17 @@ function hasValidPort(authority: string): boolean {
   return port >= 1 && port <= 65535;
 }
 
+const IPV4_CANONICAL = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+function extractRawHost(authority: string): string {
+  if (authority.startsWith('[')) {
+    const close = authority.indexOf(']');
+    return close < 0 ? authority : authority.slice(0, close + 1);
+  }
+  const colon = authority.indexOf(':');
+  return colon < 0 ? authority : authority.slice(0, colon);
+}
+
 function hasDotSegment(rawPath: string): boolean {
   if (!rawPath) return false;
   for (const segment of rawPath.split('/')) {
@@ -102,8 +126,24 @@ function requireHttps(value: unknown): string {
   const rawPath = slashAt === -1 ? '' : afterScheme.slice(slashAt);
   if (
     authority.includes('@') ||
+    authority.includes('%') ||
+    /\p{Cf}/u.test(authority) ||
     !hasValidPort(authority) ||
     hasDotSegment(rawPath)
+  ) {
+    throw new Error('V5 exchange agent card url must be https.');
+  }
+  let decodedPath: string;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    throw new Error('V5 exchange agent card url must be https.');
+  }
+  if (
+    /[\u0000-\u001F\u007F-\u009F]/.test(decodedPath) ||
+    LONE_SURROGATE.test(decodedPath) ||
+    decodedPath.includes('\\') ||
+    hasDotSegment(decodedPath)
   ) {
     throw new Error('V5 exchange agent card url must be https.');
   }
@@ -113,11 +153,13 @@ function requireHttps(value: unknown): string {
   } catch {
     throw new Error('V5 exchange agent card url must be https.');
   }
+  const rawHost = extractRawHost(authority);
   if (
     url.protocol !== 'https:' ||
     url.hostname.length === 0 ||
     url.hostname.startsWith('.') ||
     url.hostname.includes('..') ||
+    (IPV4_CANONICAL.test(url.hostname) && rawHost !== url.hostname) ||
     url.username ||
     url.password ||
     url.search.length > 0 ||
