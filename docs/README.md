@@ -35,6 +35,8 @@ operational guides for Knolo.
   deployment sequence, retry behavior, and monitoring boundaries.
 - [V5 coordination boundary](V5_COORDINATION.md) — durable writer leases,
   stale recovery, authorization gates, and production sync application.
+- [V5 query sessions](V5_QUERY_SESSIONS.md): owned query snapshots, repeated
+  queries, memory requirements and a reproducible benchmark.
 - [V5 interoperability boundary](V5_INTEROPERABILITY.md) — frozen vectors,
   receipt/root rules, runtime compatibility, and trust limits.
 - [V5 specification index](../spec/README.md) — KIP byte, root, runtime, and

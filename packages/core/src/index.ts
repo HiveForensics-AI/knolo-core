@@ -130,6 +130,7 @@ export {
 } from './knowledge_sync_exchange_v5.js';
 export {
   parseKnowledgeQueryV5,
+  createKnowledgeQuerySessionV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
 } from './knowledge_query_v5.js';
@@ -347,6 +348,7 @@ export type {
   KnowledgeQueryOrderV1,
   KnowledgeQueryPlanV1,
   KnowledgeQueryResultV1,
+  KnowledgeQuerySessionV5,
   KnowledgeQueryScalarV1,
   KnowledgeTextQueryModeV1,
   KnowledgeTextQueryRankV1,

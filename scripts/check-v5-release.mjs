@@ -25,7 +25,7 @@ assert.match(cliText, /cmdV5/, 'CLI does not expose the V5 command handler.');
 
 const runtimeExports = [
   'createKnowledgeImageV5', 'mountKnowledgeImageV5', 'verifyKnowledgeImageV5',
-  'queryKnowledgeImageV5', 'createKnowledgeQueryIndexV5', 'createKnowledgeQueryHistoryV5',
+  'queryKnowledgeImageV5', 'createKnowledgeQuerySessionV5', 'createKnowledgeQueryIndexV5', 'createKnowledgeQueryHistoryV5',
   'executeKnowledgeAgentRunV1', 'verifyKnowledgeRunAuthorityV5',
   'exchangeKnowledgeSyncImageOverTransportV5', 'createKnowledgeExchangeOfferV1',
   'verifyKnowledgeExchangeOfferV1', 'acceptKnowledgeExchangeTransferV1',

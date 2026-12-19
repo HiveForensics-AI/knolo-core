@@ -148,6 +148,26 @@ const result = queryKnowledgeImageV5(
 console.log(result.planRoot, result.resultRoot, result.hits);
 ```
 
+For repeated queries, `createKnowledgeQuerySessionV5(image, index?)` copies and
+verifies one image snapshot and optional query index during construction:
+
+```ts
+import { createKnowledgeQuerySessionV5 } from '@knolo/core';
+
+const session = createKnowledgeQuerySessionV5(image);
+const first = session.query('FROM chunk SEARCH "retention" LIMIT 20');
+const second = session.query('FROM source LIMIT 10');
+console.log(session.stateRoot, first.resultRoot, second.resultRoot);
+```
+
+The session keeps its own bytes and index. Changing the original input cannot
+change later query results. Hosts create a new session when adopting another
+image and release the old reference when it is no longer needed. Results use
+the existing plan and result roots and replay verifier. Policy evaluation
+remains a separate operation. See the
+[query-session guide](../../docs/V5_QUERY_SESSIONS.md) for memory ownership,
+snapshot replacement and a reproducible benchmark.
+
 EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.

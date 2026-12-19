@@ -10,6 +10,8 @@ import {
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import {
   candidateObjectIdsForKnowledgeQueryIndexV1,
+  deserializeKnowledgeQueryIndexV1,
+  serializeKnowledgeQueryIndexV1,
   verifyKnowledgeQueryIndexV5,
   type KnowledgeQueryIndexV1,
 } from './knowledge_query_index_v5.js';
@@ -64,6 +66,48 @@ export type KnowledgeQueryResultV1 = {
   hits: KnowledgeQueryHitV1[];
   resultRoot: Digest;
 };
+
+/** Reusable queries over a privately owned, verified image and optional index. */
+export interface KnowledgeQuerySessionV5 {
+  readonly stateRoot: Digest;
+  readonly commitDigest: Digest;
+  query(expression: string | KnowledgeQueryPlanV1): KnowledgeQueryResultV1;
+}
+
+/**
+ * Verify once and retain an owned snapshot for repeated queries. Changes to the
+ * caller's bytes, mounted objects or index do not affect this session. Create a
+ * new session to adopt another image state. No policy decision is implied.
+ */
+export function createKnowledgeQuerySessionV5(
+  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+  index?: KnowledgeQueryIndexV1
+): KnowledgeQuerySessionV5 {
+  const source = isKnowledgeImage(input) ? input.bytes : input;
+  // Buffer.slice() shares storage, so use the Uint8Array constructor to copy
+  // typed inputs. Parser views then point only into our private allocation.
+  const owned =
+    source instanceof Uint8Array
+      ? new Uint8Array(source)
+      : new Uint8Array(source).slice();
+  const image = mountKnowledgeImageV5(owned);
+  const ownedIndex =
+    index === undefined
+      ? undefined
+      : deserializeKnowledgeQueryIndexV1(serializeKnowledgeQueryIndexV1(index));
+  if (ownedIndex) verifyKnowledgeQueryIndexV5(image, ownedIndex);
+  return Object.freeze({
+    stateRoot: image.stateRoot,
+    commitDigest: image.commitDigest,
+    query(expression: string | KnowledgeQueryPlanV1) {
+      return executeKnowledgeQueryV5(
+        image,
+        executablePlan(expression),
+        ownedIndex
+      );
+    },
+  });
+}
 
 /**
  * Parse bounded EQL v1:
@@ -230,6 +274,25 @@ export function queryKnowledgeImageV5(
       : expression;
   assertExecutablePlan(plan);
   if (index) verifyKnowledgeQueryIndexV5(image, index);
+  return executeKnowledgeQueryV5(image, plan, index);
+}
+
+function executablePlan(
+  expression: string | KnowledgeQueryPlanV1
+): KnowledgeQueryPlanV1 {
+  const plan =
+    typeof expression === 'string'
+      ? parseKnowledgeQueryV5(expression)
+      : expression;
+  assertExecutablePlan(plan);
+  return plan;
+}
+
+function executeKnowledgeQueryV5(
+  image: KnowledgeImageV5,
+  plan: KnowledgeQueryPlanV1,
+  index?: KnowledgeQueryIndexV1
+): KnowledgeQueryResultV1 {
   const candidates = index
     ? candidateObjectIdsForKnowledgeQueryIndexV1(index, plan)
     : undefined;

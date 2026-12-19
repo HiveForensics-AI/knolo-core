@@ -44,6 +44,12 @@ not mean the claim is true. Unmet obligations fail `verify`.
 A receipt is an integrity check. It does not mean a claim is proven.
 `SATISFIED` means the evidence requirements were met.
 
+Persona and `knolo kite` load KITE through the same module loader as other
+CLI commands. A transient dependency import failure gets at most two retries
+with a fresh module graph. If loading still fails, the command exits with
+the underlying import error. In a source checkout, build `@knolo/core`
+before running the CLI.
+
 Opt out by deleting the withdrawn file, adding its source id to
 `consent.withdrawn`, and building again. The new image has a new pin. `verify`
 fails when a withdrawn source id is still present. `verify --withdrawn <id>`
