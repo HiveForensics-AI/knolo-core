@@ -1,57 +1,219 @@
-function pct(value) {
-  if (value === null || value === undefined || Number.isNaN(value)) return 'n/a';
-  return `${(value * 100).toFixed(1)}%`;
+const MAX_SECTION_ENTRIES = 10_000;
+
+function isRecordObject(value) {
+  if (typeof value !== 'object' || value === null) return false;
+  try {
+    if (Array.isArray(value)) return false;
+    Reflect.getPrototypeOf(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-function statPct(stat) {
-  if (!stat || stat.mean === null || stat.mean === undefined) return 'n/a';
-  if (!stat.ci95 || stat.ci95[0] === null) return `${pct(stat.mean)} (n=${stat.n})`;
-  return `${pct(stat.mean)} [${pct(stat.ci95[0])}, ${pct(stat.ci95[1])}] (n=${stat.n})`;
+function readOwn(obj, key) {
+  if (!isRecordObject(obj)) return undefined;
+  try {
+    if (!Object.hasOwn(obj, key)) return undefined;
+    return obj[key];
+  } catch {
+    return undefined;
+  }
+}
+
+function readOwnRecord(obj, key) {
+  const value = readOwn(obj, key);
+  return isRecordObject(value) ? value : null;
+}
+
+function ownKeysBounded(obj, label) {
+  if (!isRecordObject(obj)) return [];
+  let keys;
+  try {
+    keys = Object.keys(obj);
+  } catch {
+    return [];
+  }
+  if (keys.length > MAX_SECTION_ENTRIES) {
+    throw new RangeError(
+      `${label} exceeds maximum of ${MAX_SECTION_ENTRIES} entries`
+    );
+  }
+  return keys;
+}
+
+function compareCodeUnits(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function formatFixed(value, digits) {
+  const formatted = value.toFixed(digits);
+  return /^-0(?:\.0+)?$/.test(formatted) ? formatted.slice(1) : formatted;
+}
+
+function pct(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a';
+  const scaled = value * 100;
+  if (!Number.isFinite(scaled)) return 'n/a';
+  return `${formatFixed(scaled, 1)}%`;
 }
 
 function num(value) {
-  if (value === null || value === undefined || Number.isNaN(value)) return 'n/a';
-  return Number(value).toFixed(2);
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a';
+  return formatFixed(value, 2);
+}
+
+function delta4(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a';
+  return formatFixed(value, 4);
+}
+
+function safeCount(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a';
+  return String(Object.is(value, -0) ? 0 : value);
+}
+
+function safeText(value, fallback = 'n/a') {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(Object.is(value, -0) ? 0 : value);
+  }
+  return fallback;
+}
+
+function readCi95(ci95) {
+  if (typeof ci95 !== 'object' || ci95 === null) return null;
+  try {
+    if (!Array.isArray(ci95)) return null;
+    const len = ci95.length;
+    if (!Number.isSafeInteger(len) || len < 2) return null;
+    if (!Object.hasOwn(ci95, 0) || !Object.hasOwn(ci95, 1)) return null;
+    const lo = ci95[0];
+    const hi = ci95[1];
+    if (ci95.length !== len) return null;
+    if (typeof lo !== 'number' || !Number.isFinite(lo)) return null;
+    if (typeof hi !== 'number' || !Number.isFinite(hi)) return null;
+    return [lo, hi];
+  } catch {
+    return null;
+  }
+}
+
+function statPct(stat) {
+  if (!isRecordObject(stat)) return 'n/a';
+  const mean = readOwn(stat, 'mean');
+  if (typeof mean !== 'number' || !Number.isFinite(mean)) return 'n/a';
+  const nText = safeCount(readOwn(stat, 'n'));
+  const ci = readCi95(readOwn(stat, 'ci95'));
+  if (!ci) return `${pct(mean)} (n=${nText})`;
+  return `${pct(mean)} [${pct(ci[0])}, ${pct(ci[1])}] (n=${nText})`;
 }
 
 export function renderReport(summary) {
-  const methods = summary.methods;
-  const names = Object.keys(methods);
-  const header = ['Strategy', 'Opposition@50', 'Qualifier@50', 'Support@50', 'Opposition@10', 'Opposition@20'];
-  const lines = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
+  if (!isRecordObject(summary)) {
+    throw new TypeError('renderReport expects a non-null summary object');
+  }
+
+  const methods = readOwnRecord(summary, 'methods');
+  const names = ownKeysBounded(methods, 'summary.methods');
+  const header = [
+    'Strategy',
+    'Opposition@50',
+    'Qualifier@50',
+    'Support@50',
+    'Opposition@10',
+    'Opposition@20',
+  ];
+  const lines = [
+    `| ${header.join(' | ')} |`,
+    `| ${header.map(() => '---').join(' | ')} |`,
+  ];
   for (const name of names) {
-    const row = methods[name];
-    lines.push(`| ${name} | ${statPct(row[50].opposition)} | ${statPct(row[50].qualifier)} | ${statPct(row[50].support)} | ${statPct(row[10].opposition)} | ${statPct(row[20].opposition)} |`);
+    const row = readOwnRecord(methods, name);
+    const d50 = readOwnRecord(row, '50');
+    const d10 = readOwnRecord(row, '10');
+    const d20 = readOwnRecord(row, '20');
+    lines.push(
+      `| ${name} | ${statPct(readOwn(d50, 'opposition'))} | ${statPct(readOwn(d50, 'qualifier'))} | ${statPct(readOwn(d50, 'support'))} | ${statPct(readOwn(d10, 'opposition'))} | ${statPct(readOwn(d20, 'opposition'))} |`
+    );
   }
+
+  const byScenario = readOwnRecord(summary, 'byScenario');
   const scenarioHeader = ['Scenario', ...names];
-  const scenarioLines = [`| ${scenarioHeader.join(' | ')} |`, `| ${scenarioHeader.map(() => '---').join(' | ')} |`];
-  for (const [scenario, row] of Object.entries(summary.byScenario)) {
-    scenarioLines.push(`| ${scenario} | ${names.map((name) => statPct(row[name])).join(' | ')} |`);
+  const scenarioLines = [
+    `| ${scenarioHeader.join(' | ')} |`,
+    `| ${scenarioHeader.map(() => '---').join(' | ')} |`,
+  ];
+  for (const scenario of ownKeysBounded(byScenario, 'summary.byScenario')) {
+    const row = readOwnRecord(byScenario, scenario);
+    scenarioLines.push(
+      `| ${scenario} | ${names.map((name) => statPct(readOwn(row, name))).join(' | ')} |`
+    );
   }
-  const activityLines = Object.entries(summary.activity).map(([name, row]) => {
-    return `| ${name} | ${num(row.meanTerms)} | ${num(row.meanAnchored)} | ${num(row.meanEdges)} | ${row.queriesChanged} |`;
-  });
-  const predicates = Object.entries(summary.graph.predicateTotals)
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+
+  const activity = readOwnRecord(summary, 'activity');
+  const activityLines = ownKeysBounded(activity, 'summary.activity').map(
+    (name) => {
+      const row = readOwnRecord(activity, name);
+      return `| ${name} | ${num(readOwn(row, 'meanTerms'))} | ${num(readOwn(row, 'meanAnchored'))} | ${num(readOwn(row, 'meanEdges'))} | ${safeCount(readOwn(row, 'queriesChanged'))} |`;
+    }
+  );
+
+  const graph = readOwnRecord(summary, 'graph');
+  const predicateTotals = readOwnRecord(graph, 'predicateTotals');
+  const predicateEntries = [];
+  for (const name of ownKeysBounded(
+    predicateTotals,
+    'summary.graph.predicateTotals'
+  )) {
+    const count = readOwn(predicateTotals, name);
+    if (typeof count !== 'number' || !Number.isFinite(count)) continue;
+    predicateEntries.push([name, Object.is(count, -0) ? 0 : count]);
+  }
+  const predicates = predicateEntries
+    .sort((a, b) =>
+      a[1] !== b[1] ? (b[1] > a[1] ? 1 : -1) : compareCodeUnits(a[0], b[0])
+    )
     .map(([name, count]) => `- \`${name}\`: ${count}`)
     .join('\n');
-  const negative = summary.negative;
+
+  const negative = readOwnRecord(summary, 'negative');
   const negativeLines = [10, 20, 50].map((depth) => {
-    const row = negative[depth];
-    return `| ${depth} | ${statPct(row.baselineUnrequested)} | ${statPct(row.unionUnrequested)} | ${statPct(row.ceilingUnrequested)} | ${statPct(row.baselineIrrelevant)} | ${statPct(row.unionSupport)} |`;
+    const row = readOwnRecord(negative, String(depth));
+    return `| ${depth} | ${statPct(readOwn(row, 'baselineUnrequested'))} | ${statPct(readOwn(row, 'unionUnrequested'))} | ${statPct(readOwn(row, 'ceilingUnrequested'))} | ${statPct(readOwn(row, 'baselineIrrelevant'))} | ${statPct(readOwn(row, 'unionSupport'))} |`;
   });
-  const decision = summary.decision;
+
+  const negativeMeansEqual = [10, 20, 50].every((depth) => {
+    const row = readOwnRecord(negative, String(depth));
+    const baseMean = readOwn(readOwnRecord(row, 'baselineUnrequested'), 'mean');
+    const unionMean = readOwn(readOwnRecord(row, 'unionUnrequested'), 'mean');
+    return (
+      typeof baseMean === 'number' &&
+      Number.isFinite(baseMean) &&
+      typeof unionMean === 'number' &&
+      Number.isFinite(unionMean) &&
+      baseMean === unionMean
+    );
+  });
+
+  const ranks = readOwnRecord(summary, 'ranks');
+  const ceilingOpp = readOwnRecord(ranks, 'ceilingOpposition');
+  const baselineOpp = readOwnRecord(ranks, 'baselineOpposition');
+  const ceilingQual = readOwnRecord(ranks, 'ceilingQualifier');
+  const unrequestedRank = readOwnRecord(summary, 'unrequestedRank');
+  const decision = readOwnRecord(summary, 'decision');
+
   return `# KAR Experiment 3 — blind relationship activation
 
-Commit: \`${summary.commit}\`
+Commit: \`${safeText(readOwn(summary, 'commit'))}\`
 
-Seed: \`${summary.seed}\`
+Seed: \`${safeText(readOwn(summary, 'seed'))}\`
 
-Fixtures: \`${summary.generator}\` for the adversarial corpus. Scenario N is padded to ${summary.negativeCorpusMin} documents for this run only.
+Fixtures: \`${safeText(readOwn(summary, 'generator'))}\` for the adversarial corpus. Scenario N is padded to ${safeCount(readOwn(summary, 'negativeCorpusMin'))} documents for this run only.
 
-Instances: ${summary.instanceCount}${summary.limited ? ' (probe)' : ''}
+Instances: ${safeCount(readOwn(summary, 'instanceCount'))}${readOwn(summary, 'limited') === true ? ' (probe)' : ''}
 
-Activation version: \`${summary.activationVersion}\`
+Activation version: \`${safeText(readOwn(summary, 'activationVersion'))}\`
 
 ## Question
 
@@ -98,7 +260,7 @@ Opposition recall by scenario at depth 50:
 
 ${scenarioLines.join('\n')}
 
-Baseline reproduction against the Experiment 1 opposition figure of 78.1%: delta ${summary.baselineDeltaToExperiment1 === null ? 'n/a' : summary.baselineDeltaToExperiment1.toFixed(4)}.
+Baseline reproduction against the Experiment 1 opposition figure of 78.1%: delta ${delta4(readOwn(summary, 'baselineDeltaToExperiment1'))}.
 
 ## What the anchors emitted
 
@@ -106,37 +268,37 @@ Baseline reproduction against the Experiment 1 opposition figure of 78.1%: delta
 | --- | --- | --- | --- | --- |
 ${activityLines.join('\n')}
 
-Production \`expandQueryWithGraph\` changed ${summary.prefixQueriesChanged} of ${summary.graph.packs} queries.
+Production \`expandQueryWithGraph\` changed ${safeCount(readOwn(summary, 'prefixQueriesChanged'))} of ${safeCount(readOwn(graph, 'packs'))} queries.
 
 ## Claim graph
 
-Mean nodes ${num(summary.graph.meanNodes)}. Mean edges ${num(summary.graph.meanEdges)}.
+Mean nodes ${num(readOwn(graph, 'meanNodes'))}. Mean edges ${num(readOwn(graph, 'meanEdges'))}.
 
 Predicate totals across packs:
 
 ${predicates || '- none'}
 
-Example stored \`is\` edge whose object shares no query token, from the first pack that has one: ${summary.graph.exampleUnreached ?? 'none'}.
+Example stored \`is\` edge whose object shares no query token, from the first pack that has one: ${safeText(readOwn(graph, 'exampleUnreached'), 'none')}.
 
-Ceiling opposition rank, adversarial instances that require opposition: scored ${summary.ranks.ceilingOpposition.scored} of ${summary.ranks.ceilingOpposition.eligible}, median rank ${summary.ranks.ceilingOpposition.median ?? 'n/a'}, inside rank 10 on ${summary.ranks.ceilingOpposition.within10}. Baseline opposition inside rank 10: ${summary.ranks.baselineOpposition.within10} of ${summary.ranks.baselineOpposition.eligible}.
+Ceiling opposition rank, adversarial instances that require opposition: scored ${safeCount(readOwn(ceilingOpp, 'scored'))} of ${safeCount(readOwn(ceilingOpp, 'eligible'))}, median rank ${safeCount(readOwn(ceilingOpp, 'median'))}, inside rank 10 on ${safeCount(readOwn(ceilingOpp, 'within10'))}. Baseline opposition inside rank 10: ${safeCount(readOwn(baselineOpp, 'within10'))} of ${safeCount(readOwn(baselineOpp, 'eligible'))}.
 
-Ceiling qualifier rank, instances that require a qualifier: scored ${summary.ranks.ceilingQualifier.scored} of ${summary.ranks.ceilingQualifier.eligible}, median rank ${summary.ranks.ceilingQualifier.median ?? 'n/a'}, inside rank 10 on ${summary.ranks.ceilingQualifier.within10}. A depth-50 hit with a deep median rank is a weak tail score inside a short list, not a top-of-list term match.
+Ceiling qualifier rank, instances that require a qualifier: scored ${safeCount(readOwn(ceilingQual, 'scored'))} of ${safeCount(readOwn(ceilingQual, 'eligible'))}, median rank ${safeCount(readOwn(ceilingQual, 'median'))}, inside rank 10 on ${safeCount(readOwn(ceilingQual, 'within10'))}. A depth-50 hit with a deep median rank is a weak tail score inside a short list, not a top-of-list term match.
 
 ## Negative control
 
-Scenario N is padded with warehouse notes to ${summary.negativeCorpusMin} documents. The notes are not definitional sentences. The original unrequested contradiction and the high-lex decoy stay in the corpus. Mean baseline rank of the unrequested contradiction, when it receives a score: ${num(summary.unrequestedRank.mean)}. Instances where it receives no score: ${summary.unrequestedRank.missing}.
+Scenario N is padded with warehouse notes to ${safeCount(readOwn(summary, 'negativeCorpusMin'))} documents. The notes are not definitional sentences. The original unrequested contradiction and the high-lex decoy stay in the corpus. Mean baseline rank of the unrequested contradiction, when it receives a score: ${num(readOwn(unrequestedRank, 'mean'))}. Instances where it receives no score: ${safeCount(readOwn(unrequestedRank, 'missing'))}.
 
 | Depth | Baseline unrequested | Union unrequested | Ceiling unrequested | Baseline irrelevant | Union support |
 | --- | --- | --- | --- | --- | --- |
 ${negativeLines.join('\n')}
 
-${[10, 20, 50].every((depth) => summary.negative[depth].baselineUnrequested.mean === summary.negative[depth].unionUnrequested.mean) ? 'The union inclusion rate equals the baseline rate at every depth. The anchors do not add the unrequested contradiction. Its mean baseline rank is 10, and none of the negative instances leave it unscored. Warehouse padding does not enter the scored list, so the 500-document corpus still has a short scored list and depth 10 contains that contradiction for the original query.' : 'The union and baseline inclusion rates differ. See the table.'}
+${negativeMeansEqual ? 'The union inclusion rate equals the baseline rate at every depth. The anchors do not add the unrequested contradiction. Its mean baseline rank is 10, and none of the negative instances leave it unscored. Warehouse padding does not enter the scored list, so the 500-document corpus still has a short scored list and depth 10 contains that contradiction for the original query.' : 'The union and baseline inclusion rates differ. See the table.'}
 
 ## Decision
 
-${decision.label}
+${safeText(readOwn(decision, 'label'))}
 
-${decision.prose}
+${safeText(readOwn(decision, 'prose'))}
 
 ## What this does not do
 
