@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   mkdir,
@@ -820,8 +821,10 @@ export class KnoloOpenClawService {
       );
       if (
         !object ||
+        !Number.isInteger(entry.start) ||
+        !Number.isInteger(entry.end) ||
         entry.start < 0 ||
-        entry.end < entry.start ||
+        entry.end <= entry.start ||
         entry.end > object.bytes.length
       ) {
         throw new KnoloPluginError(
@@ -829,12 +832,13 @@ export class KnoloOpenClawService {
           'Knolo receipt contains an invalid evidence range.'
         );
       }
-      readExcerpt(
-        object.bytes,
-        entry.start,
-        entry.end,
-        this.#config.maxExcerptBytes
-      );
+      // A receipt records the exact bytes returned, independent of today's page size.
+      if (!isUtf8(object.bytes.subarray(entry.start, entry.end))) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          'Evidence object is not valid UTF-8.'
+        );
+      }
     }
   }
 
@@ -1486,58 +1490,30 @@ function readExcerpt(
       'Evidence byte range must not be empty.'
     );
   }
-  const end = Math.min(requested, start + maximum);
-  const excerpt = bytes.slice(start, end);
+  const end = utf8PageEnd(bytes, start, Math.min(requested, start + maximum));
   try {
-    return { text: decoder.decode(excerpt), start, end };
+    return { text: decoder.decode(bytes.subarray(start, end)), start, end };
   } catch {
-    if (end === requested) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Evidence object is not valid UTF-8.'
-      );
-    }
-    const trim = incompleteUtf8SuffixLength(excerpt);
-    if (!trim || trim >= excerpt.length) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Evidence object is not valid UTF-8.'
-      );
-    }
-    const safeEnd = end - trim;
-    try {
-      return {
-        text: decoder.decode(bytes.slice(start, safeEnd)),
-        start,
-        end: safeEnd,
-      };
-    } catch {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        'Evidence object is not valid UTF-8.'
-      );
-    }
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Evidence object is not valid UTF-8.'
+    );
   }
 }
 
-function incompleteUtf8SuffixLength(bytes: Uint8Array): number {
-  let index = bytes.length - 1;
-  let continuations = 0;
-  while (index >= 0 && (bytes[index] & 0xc0) === 0x80) {
-    continuations++;
-    index--;
+function utf8PageEnd(bytes: Uint8Array, start: number, end: number): number {
+  if (end === bytes.length || (bytes[end] & 0xc0) !== 0x80) return end;
+  let lead = end;
+  while (lead > start && (bytes[lead] & 0xc0) === 0x80) {
+    if (end - lead === 3) return end;
+    lead--;
   }
-  if (index < 0) return 0;
-  const lead = bytes[index];
-  const expectedContinuations =
-    lead >= 0xc2 && lead <= 0xdf
-      ? 1
-      : lead >= 0xe0 && lead <= 0xef
-        ? 2
-        : lead >= 0xf0 && lead <= 0xf4
-          ? 3
-          : 0;
-  return continuations < expectedContinuations ? continuations + 1 : 0;
+  if (lead === start) return end;
+  // Only trim a split character if it is complete and valid in the object.
+  const width = bytes[lead] < 0xe0 ? 2 : bytes[lead] < 0xf0 ? 3 : 4;
+  return lead + width > end && isUtf8(bytes.subarray(lead, lead + width))
+    ? lead
+    : end;
 }
 
 async function makeAuditSpace(
