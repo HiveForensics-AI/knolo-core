@@ -128,13 +128,14 @@ function parsePeers(value: unknown): ExchangeConfig['peers'] {
     const principal = asPrincipal(peer.principal, `peers.${name}.principal`);
     if (principal !== name)
       throw new Error(`V5 exchange peer ${name} must use that principal.`);
-    const url = asString(peer.url, `peers.${name}.url`);
-    if (!isValidHttpsUrl(url))
-      throw new Error(`V5 exchange peer ${name} url must be https.`);
+    const url = parsePeerHttpsUrl(
+      asString(peer.url, `peers.${name}.url`),
+      name
+    );
     peers[name] = {
       principal,
       keyId: asPrincipal(peer.keyId, `peers.${name}.keyId`),
-      url: url.replace(/\/$/, ''),
+      url,
     };
   }
   return peers;
@@ -189,19 +190,32 @@ function asPositive(value: unknown, label: string): number {
   return value;
 }
 
-function isValidHttpsUrl(value: string): boolean {
+function parsePeerHttpsUrl(value: string, name: string): string {
+  if (
+    !/^https:\/\/(?!\/)/i.test(value) ||
+    /[\u0000-\u0020\u007F-\u009F]|\s/.test(value) ||
+    value.includes('\\')
+  ) {
+    throw new Error(`V5 exchange peer ${name} url must be https.`);
+  }
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
-    return false;
+    throw new Error(`V5 exchange peer ${name} url must be https.`);
   }
-  return (
-    parsed.protocol === 'https:' &&
-    parsed.hostname.length > 0 &&
-    parsed.username.length === 0 &&
-    parsed.password.length === 0 &&
-    parsed.search.length === 0 &&
-    parsed.hash.length === 0
-  );
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname.length === 0 ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    /^https:\/\/[^/?#]*@/i.test(value) ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0 ||
+    value.includes('?') ||
+    value.includes('#')
+  ) {
+    throw new Error(`V5 exchange peer ${name} url must be https.`);
+  }
+  return value.replace(/\/+$/, '');
 }
