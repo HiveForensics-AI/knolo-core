@@ -83,6 +83,64 @@ async function searchAndRead(root, service, query) {
   return { receiptId, receiptPath, receipt };
 }
 
+test('search records the original caller when a host reuses it across runs', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const shared = { ...caller, runId: 'first' };
+  const first = service.search({ query: 'refunds' }, shared);
+  shared.runId = 'second';
+  const second = service.search({ query: 'payroll' }, shared);
+  shared.runId = 'third';
+
+  const results = await Promise.all([first, second]);
+  for (const [index, runId] of ['first', 'second'].entries()) {
+    const { receiptId } = results[index].receipts[0];
+    await service.verifyReceipt(receiptId);
+    const file = path.join(root, 'audit', `${receiptId}.json`);
+    const saved = JSON.parse(await readFile(file, 'utf8'));
+    assert.deepEqual(saved.caller, { ...caller, runId });
+  }
+});
+
+test('verifyReceipt replays a search when caller metadata changes during the write', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const shared = { ...caller };
+  const pending = service.search({ query: 'refunds' }, shared);
+  await Promise.resolve();
+  shared.sessionId = 'session-2';
+  const { receipts } = await pending;
+  await service.verifyReceipt(receipts[0].receiptId);
+});
+
+test('queued evidence retains the supplied caller and outcome roots', async (t) => {
+  const { root, service } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { id, byteSha256, stateRoot } = service.readAuthorizedMount(
+    'support',
+    caller
+  );
+  const input = {
+    imageId: id,
+    byteSha256,
+    stateRoot,
+    caller: { ...caller },
+    tool: 'knolo_kar_verify',
+    graphSha256: null,
+    outcome: { ok: true, roots: { stateRoot } },
+  };
+  const original = structuredClone(input);
+  const pending = service.writeEvidenceReceipt(input);
+  input.caller.sessionId = 'session-2';
+  input.outcome.ok = false;
+  input.outcome.roots.stateRoot = `sha256-${'a'.repeat(64)}`;
+  const receipt = await pending;
+  assert.deepEqual(receipt.caller, original.caller);
+  assert.deepEqual(receipt.outcome, original.outcome);
+  const file = path.join(root, 'audit', `${receipt.receiptId}.json`);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), receipt);
+});
+
 test('verifyReceipt accepts receipts written for every search shape', async () => {
   const { root, service } = await fixture();
   try {
