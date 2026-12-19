@@ -249,7 +249,10 @@ test('@knolo/tools fails fast on unicode-nfkc-v2 when @knolo/core is too old', a
     assert.equal(out.supports, false);
     assert.equal(out.legacyHits, 1);
     assert.equal(out.created, undefined);
-    assert.match(out.error, /requires an @knolo\/core release that exports KNOWLEDGE_TEXT_QUERY_MATCHERS_V1/);
+    assert.match(
+      out.error,
+      /requires an @knolo\/core release that exports KNOWLEDGE_TEXT_QUERY_MATCHERS_V1/
+    );
     assert.match(out.error, /KNOWLEDGE_TEXT_QUERY_MATCHERS_V1/);
   } finally {
     await rm(root, { recursive: true, force: true });

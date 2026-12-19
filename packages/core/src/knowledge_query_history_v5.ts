@@ -345,10 +345,7 @@ function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV5 {
       const item = asRecord(filter);
       const ownItem = (key: string): CborValue | undefined =>
         hasOwnPropertyV1(item, key) ? item[key] : undefined;
-      if (
-        rawVersion === 2 &&
-        hasKeyOutside(item, ['field', 'op', 'value'])
-      )
+      if (rawVersion === 2 && hasKeyOutside(item, ['field', 'op', 'value']))
         throw new Error('Malformed V5 version 2 query filter.');
       if (ownItem('op') !== '=')
         throw new Error('Malformed V5 query history filter.');

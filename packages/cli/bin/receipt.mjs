@@ -619,7 +619,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -642,7 +644,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {

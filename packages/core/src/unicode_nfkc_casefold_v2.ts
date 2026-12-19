@@ -397,7 +397,7 @@ function isSafeFoldChunkBoundary(
   info: number,
   decomposed: Uint32Buffer
 ): boolean {
-  if ((info & 0xff) !== 0 || (info >> 16) !== 0) return false;
+  if ((info & 0xff) !== 0 || info >> 16 !== 0) return false;
   const s0 = firstCanonicalCodePoint(t, cp);
   if (combiningClass(t, s0) !== 0) return false;
   const folded = caseFold(t, s0);
@@ -519,7 +519,7 @@ function foldSegment(
   const out = new Uint32Buffer(2048);
   let nonStarters = 0;
   let lastWasEmptyFold = false;
-  for (let i = start; i < end; ) {
+  for (let i = start; i < end;) {
     const cp = text.codePointAt(i) as number;
     i += cp > 0xffff ? 2 : 1;
     if (cp < 0xa0) {

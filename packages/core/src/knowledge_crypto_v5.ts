@@ -30,7 +30,10 @@ import type {
   KnowledgeSyncTransportV1,
 } from './knowledge_sync_exchange_v5.js';
 import type { KnowledgeAuthorizationResultV1 } from './knowledge_policy_v5.js';
-import type { KnowledgeImageV5, KnowledgePolicyV1 } from './knowledge_image_v5.js';
+import type {
+  KnowledgeImageV5,
+  KnowledgePolicyV1,
+} from './knowledge_image_v5.js';
 import type { KnowledgeQueryResultV5 } from './knowledge_query_v5.js';
 import type { Digest } from './knowledge_image_v5.js';
 import {
@@ -68,19 +71,23 @@ export type Ed25519AuthorityKeyringV1 = {
   keyringRoot?: Digest;
 };
 
-export type UnsignedKnowledgeKeyRotationV1 = Omit<KnowledgeKeyRotationRecordV1, 'signature'>;
+export type UnsignedKnowledgeKeyRotationV1 = Omit<
+  KnowledgeKeyRotationRecordV1,
+  'signature'
+>;
 
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
-  Symbol.toStringTag,
+  Symbol.toStringTag
 )?.get;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
-  'byteLength',
+  'byteLength'
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 
 function own(value: object, key: string | number): boolean {
@@ -88,7 +95,9 @@ function own(value: object, key: string | number): boolean {
 }
 
 function ownField(value: object, key: string | number): unknown {
-  return own(value, key) ? (value as Record<string | number, unknown>)[key] : undefined;
+  return own(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined;
 }
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {
@@ -110,7 +119,8 @@ function isRecordObject(value: unknown): value is Record<string, unknown> {
 }
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH) return false;
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH)
+    return false;
   try {
     ARRAY_BUFFER_BYTE_LENGTH.call(value);
     return true;
@@ -120,7 +130,8 @@ function isArrayBuffer(value: unknown): value is ArrayBuffer {
 }
 
 function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
-  if (!value || typeof value !== 'object' || !SHARED_ARRAY_BUFFER_BYTE_LENGTH) return false;
+  if (!value || typeof value !== 'object' || !SHARED_ARRAY_BUFFER_BYTE_LENGTH)
+    return false;
   try {
     SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
     return true;
@@ -130,7 +141,8 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 }
 
 function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
-  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) return true;
+  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true)
+    return true;
   try {
     new Uint8Array(buffer, 0, 0);
     return false;
@@ -140,7 +152,10 @@ function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
 }
 
 function snapshotUint8Array(value: unknown): Uint8Array | undefined {
-  if (!ArrayBuffer.isView(value) || TYPED_ARRAY_TO_STRING_TAG?.call(value) !== 'Uint8Array') {
+  if (
+    !ArrayBuffer.isView(value) ||
+    TYPED_ARRAY_TO_STRING_TAG?.call(value) !== 'Uint8Array'
+  ) {
     return undefined;
   }
   const view = value as Uint8Array;
@@ -163,21 +178,27 @@ function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 
 function resolveSubtle(
   cryptoLike: { subtle: SubtleCrypto } | undefined,
-  purpose: 'signing' | 'verification',
+  purpose: 'signing' | 'verification'
 ): SubtleCrypto {
   if (cryptoLike !== undefined) {
     if (!cryptoLike || typeof cryptoLike !== 'object') {
-      throw new Error(`WebCrypto SubtleCrypto is unavailable for Ed25519 ${purpose}.`);
+      throw new Error(
+        `WebCrypto SubtleCrypto is unavailable for Ed25519 ${purpose}.`
+      );
     }
     const subtle = (cryptoLike as { subtle?: unknown }).subtle;
     if (!subtle || typeof subtle !== 'object') {
-      throw new Error(`WebCrypto SubtleCrypto is unavailable for Ed25519 ${purpose}.`);
+      throw new Error(
+        `WebCrypto SubtleCrypto is unavailable for Ed25519 ${purpose}.`
+      );
     }
     return subtle as SubtleCrypto;
   }
   const subtle = globalThis.crypto?.subtle;
   if (!subtle || typeof subtle !== 'object') {
-    throw new Error(`WebCrypto SubtleCrypto is unavailable for Ed25519 ${purpose}.`);
+    throw new Error(
+      `WebCrypto SubtleCrypto is unavailable for Ed25519 ${purpose}.`
+    );
   }
   return subtle;
 }
@@ -189,9 +210,13 @@ function snapshotOwnFields<T extends object>(value: unknown, label: string): T {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
     const field = value[key];
-    if (ArrayBuffer.isView(field) && TYPED_ARRAY_TO_STRING_TAG?.call(field) === 'Uint8Array') {
+    if (
+      ArrayBuffer.isView(field) &&
+      TYPED_ARRAY_TO_STRING_TAG?.call(field) === 'Uint8Array'
+    ) {
       const snapped = snapshotUint8Array(field);
-      if (!snapped) throw new Error(`${label}.${key} buffer must not be detached.`);
+      if (!snapped)
+        throw new Error(`${label}.${key} buffer must not be detached.`);
       out[key] = snapped;
     } else {
       out[key] = field;
@@ -237,7 +262,8 @@ function snapshotAuthorityKeyring(keyring: unknown): SnappedAuthorityKeyring {
     keys.push({
       principal: ownField(entry, 'principal'),
       keyId: ownField(entry, 'keyId'),
-      publicKey: snappedKey && snappedKey.byteLength === 32 ? snappedKey : undefined,
+      publicKey:
+        snappedKey && snappedKey.byteLength === 32 ? snappedKey : undefined,
       revokedAt: ownField(entry, 'revokedAt'),
       notBefore: ownField(entry, 'notBefore'),
       notAfter: ownField(entry, 'notAfter'),
@@ -247,19 +273,46 @@ function snapshotAuthorityKeyring(keyring: unknown): SnappedAuthorityKeyring {
 }
 
 function makeEd25519VerifySignature(
-  subtle: SubtleCrypto,
-): (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array) => Promise<boolean> {
-  return async (algorithm: string, key: Uint8Array, message: Uint8Array, signature: Uint8Array): Promise<boolean> => {
+  subtle: SubtleCrypto
+): (
+  algorithm: string,
+  key: Uint8Array,
+  message: Uint8Array,
+  signature: Uint8Array
+) => Promise<boolean> {
+  return async (
+    algorithm: string,
+    key: Uint8Array,
+    message: Uint8Array,
+    signature: Uint8Array
+  ): Promise<boolean> => {
     if (algorithm !== 'Ed25519') return false;
     const snappedKey = snapshotUint8Array(key);
     const snappedSig = snapshotUint8Array(signature);
     const snappedMsg = snapshotUint8Array(message);
-    if (!snappedKey || snappedKey.byteLength !== 32 || !snappedSig || snappedSig.byteLength !== 64 || !snappedMsg) {
+    if (
+      !snappedKey ||
+      snappedKey.byteLength !== 32 ||
+      !snappedSig ||
+      snappedSig.byteLength !== 64 ||
+      !snappedMsg
+    ) {
       return false;
     }
     try {
-      const publicKey = await subtle.importKey('raw', toOwnedArrayBuffer(snappedKey), { name: 'Ed25519' }, false, ['verify']);
-      return await subtle.verify({ name: 'Ed25519' }, publicKey, toOwnedArrayBuffer(snappedSig), toOwnedArrayBuffer(snappedMsg));
+      const publicKey = await subtle.importKey(
+        'raw',
+        toOwnedArrayBuffer(snappedKey),
+        { name: 'Ed25519' },
+        false,
+        ['verify']
+      );
+      return await subtle.verify(
+        { name: 'Ed25519' },
+        publicKey,
+        toOwnedArrayBuffer(snappedSig),
+        toOwnedArrayBuffer(snappedMsg)
+      );
     } catch {
       return false;
     }
@@ -268,18 +321,21 @@ function makeEd25519VerifySignature(
 
 function snapshotRotationRecord<T extends UnsignedKnowledgeKeyRotationV1>(
   record: unknown,
-  requireSignature: boolean,
+  requireSignature: boolean
 ): T {
-  const snapped = snapshotOwnFields<T & { publicKey?: unknown; signature?: unknown; algorithm?: unknown }>(
-    record,
-    'V5 key rotation record',
-  );
+  const snapped = snapshotOwnFields<
+    T & { publicKey?: unknown; signature?: unknown; algorithm?: unknown }
+  >(record, 'V5 key rotation record');
   if (snapped.algorithm !== 'Ed25519') {
-    throw new Error('V5 key rotation algorithm must be Ed25519 for this adapter.');
+    throw new Error(
+      'V5 key rotation algorithm must be Ed25519 for this adapter.'
+    );
   }
   const publicKey = snapshotUint8Array(snapped.publicKey);
   if (!publicKey || publicKey.byteLength !== 32) {
-    throw new Error('V5 key rotation Ed25519 publicKey must be a 32-byte Uint8Array.');
+    throw new Error(
+      'V5 key rotation Ed25519 publicKey must be a 32-byte Uint8Array.'
+    );
   }
   snapped.publicKey = publicKey;
   if (requireSignature) {
@@ -292,7 +348,9 @@ function snapshotRotationRecord<T extends UnsignedKnowledgeKeyRotationV1>(
   return snapped as T;
 }
 
-function snapshotRotationKeyring(keyring: unknown): KnowledgeAuthorityKeyringV1 {
+function snapshotRotationKeyring(
+  keyring: unknown
+): KnowledgeAuthorityKeyringV1 {
   if (!isRecordObject(keyring)) {
     throw new Error('V5 authority keyring must be an object.');
   }
@@ -306,10 +364,9 @@ function snapshotRotationKeyring(keyring: unknown): KnowledgeAuthorityKeyringV1 
     if (!own(rawKeys, i)) {
       throw new Error('V5 authority keyring keys must not be sparse.');
     }
-    const entry = snapshotOwnFields<KnowledgeAuthorityKeyringV1['keys'][number]>(
-      rawKeys[i],
-      'V5 authority keyring key',
-    );
+    const entry = snapshotOwnFields<
+      KnowledgeAuthorityKeyringV1['keys'][number]
+    >(rawKeys[i], 'V5 authority keyring key');
     keys.push(entry);
   }
   const rotations: KnowledgeAuthorityKeyringV1['rotations'] = [];
@@ -317,24 +374,37 @@ function snapshotRotationKeyring(keyring: unknown): KnowledgeAuthorityKeyringV1 
     if (!own(rawRotations, i)) {
       throw new Error('V5 authority keyring rotations must not be sparse.');
     }
-    const entry = snapshotOwnFields<KnowledgeAuthorityKeyringV1['rotations'][number]>(
-      rawRotations[i],
-      'V5 authority keyring rotation',
-    );
+    const entry = snapshotOwnFields<
+      KnowledgeAuthorityKeyringV1['rotations'][number]
+    >(rawRotations[i], 'V5 authority keyring rotation');
     rotations.push(entry);
   }
-  const out = snapshotOwnFields<KnowledgeAuthorityKeyringV1>(keyring, 'V5 authority keyring');
+  const out = snapshotOwnFields<KnowledgeAuthorityKeyringV1>(
+    keyring,
+    'V5 authority keyring'
+  );
   return { ...out, keys, rotations };
 }
 
 function makeRotationResolver(
   keys: KnowledgeAuthorityKeyringV1['keys'],
-  now: number,
-): (principal: string, algorithm: string, keyId?: string) => Uint8Array | undefined {
-  return (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
+  now: number
+): (
+  principal: string,
+  algorithm: string,
+  keyId?: string
+) => Uint8Array | undefined {
+  return (
+    principal: string,
+    algorithm: string,
+    keyId?: string
+  ): Uint8Array | undefined => {
     if (algorithm !== 'Ed25519' || !keyId) return undefined;
     const matches = keys.filter(
-      (key) => key.principal === principal && key.algorithm === algorithm && key.keyId === keyId,
+      (key) =>
+        key.principal === principal &&
+        key.algorithm === algorithm &&
+        key.keyId === keyId
     );
     if (matches.length !== 1) return undefined;
     const key = matches[0];
@@ -342,7 +412,10 @@ function makeRotationResolver(
     if (!snappedKey || snappedKey.byteLength !== 32) return undefined;
     assertValidAuthorityKeyTimestamps(key, 'V5 key rotation');
     if (key.revokedAt !== undefined && now >= key.revokedAt) return undefined;
-    if ((key.notBefore !== undefined && now < key.notBefore) || (key.notAfter !== undefined && now >= key.notAfter)) {
+    if (
+      (key.notBefore !== undefined && now < key.notBefore) ||
+      (key.notAfter !== undefined && now >= key.notAfter)
+    ) {
       return undefined;
     }
     return snappedKey;
@@ -357,39 +430,71 @@ export async function verifyKnowledgeAuthorityEnvelopeWithEd25519(
   envelope: KnowledgeAuthorityEnvelopeV1,
   keyring: Ed25519AuthorityKeyringV1,
   now: number,
-  cryptoLike?: { subtle: SubtleCrypto },
+  cryptoLike?: { subtle: SubtleCrypto }
 ): Promise<KnowledgeAuthorityVerificationV1> {
-  const { expectedKeyringRoot, resolveKey, verifySignature } = ed25519AuthorityVerifier(keyring, now, cryptoLike, 'V5 authority');
-  return verifyKnowledgeAuthorityEnvelopeV5Async(input, queryResult, policy, authorization, envelope, { now, expectedKeyringRoot, resolveKey, verifySignature });
+  const { expectedKeyringRoot, resolveKey, verifySignature } =
+    ed25519AuthorityVerifier(keyring, now, cryptoLike, 'V5 authority');
+  return verifyKnowledgeAuthorityEnvelopeV5Async(
+    input,
+    queryResult,
+    policy,
+    authorization,
+    envelope,
+    { now, expectedKeyringRoot, resolveKey, verifySignature }
+  );
 }
 
 export async function signKnowledgeKeyRotationWithEd25519(
   record: UnsignedKnowledgeKeyRotationV1,
   privateKey: CryptoKey,
-  cryptoLike?: { subtle: SubtleCrypto },
+  cryptoLike?: { subtle: SubtleCrypto }
 ): Promise<KnowledgeKeyRotationRecordV1> {
-  const snapped = snapshotRotationRecord<UnsignedKnowledgeKeyRotationV1>(record, false);
+  const snapped = snapshotRotationRecord<UnsignedKnowledgeKeyRotationV1>(
+    record,
+    false
+  );
   const subtle = resolveSubtle(cryptoLike, 'signing');
-  const payload = keyRotationPayloadV1({ ...snapped, signature: new Uint8Array([0]) });
-  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, toOwnedArrayBuffer(payload));
-  return { ...snapped, publicKey: new Uint8Array(snapped.publicKey), signature: new Uint8Array(signature) };
+  const payload = keyRotationPayloadV1({
+    ...snapped,
+    signature: new Uint8Array([0]),
+  });
+  const signature = await subtle.sign(
+    { name: 'Ed25519' },
+    privateKey,
+    toOwnedArrayBuffer(payload)
+  );
+  return {
+    ...snapped,
+    publicKey: new Uint8Array(snapped.publicKey),
+    signature: new Uint8Array(signature),
+  };
 }
 
 export async function verifyKnowledgeKeyRotationWithEd25519(
   keyring: KnowledgeAuthorityKeyringV1,
   record: KnowledgeKeyRotationRecordV1,
   now: number,
-  cryptoLike?: { subtle: SubtleCrypto },
+  cryptoLike?: { subtle: SubtleCrypto }
 ): Promise<KnowledgeAuthorityKeyringV1> {
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snappedKeyring = snapshotRotationKeyring(keyring);
-  const snappedRecord = snapshotRotationRecord<KnowledgeKeyRotationRecordV1>(record, true);
+  const snappedRecord = snapshotRotationRecord<KnowledgeKeyRotationRecordV1>(
+    record,
+    true
+  );
   const resolveKey = makeRotationResolver(snappedKeyring.keys, now);
   const verifySignature = makeEd25519VerifySignature(subtle);
-  await verifyKnowledgeKeyRotationV5Async(snappedKeyring, snappedRecord, { now, resolveKey, verifySignature });
+  await verifyKnowledgeKeyRotationV5Async(snappedKeyring, snappedRecord, {
+    now,
+    resolveKey,
+    verifySignature,
+  });
   return {
     ...snappedKeyring,
-    keys: snappedKeyring.keys.map((entry) => ({ ...entry, publicKey: new Uint8Array(entry.publicKey) })),
+    keys: snappedKeyring.keys.map((entry) => ({
+      ...entry,
+      publicKey: new Uint8Array(entry.publicKey),
+    })),
     rotations: snappedKeyring.rotations.map((entry) => ({
       ...entry,
       publicKey: new Uint8Array(entry.publicKey),
@@ -402,56 +507,140 @@ export async function applyKnowledgeKeyRotationWithEd25519(
   keyring: KnowledgeAuthorityKeyringV1,
   record: KnowledgeKeyRotationRecordV1,
   now: number,
-  cryptoLike?: { subtle: SubtleCrypto },
+  cryptoLike?: { subtle: SubtleCrypto }
 ): Promise<KnowledgeAuthorityKeyringV1> {
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snappedKeyring = snapshotRotationKeyring(keyring);
-  const snappedRecord = snapshotRotationRecord<KnowledgeKeyRotationRecordV1>(record, true);
+  const snappedRecord = snapshotRotationRecord<KnowledgeKeyRotationRecordV1>(
+    record,
+    true
+  );
   const resolveKey = makeRotationResolver(snappedKeyring.keys, now);
   const verifySignature = makeEd25519VerifySignature(subtle);
-  return applyKnowledgeKeyRotationV5Async(snappedKeyring, snappedRecord, { now, resolveKey, verifySignature });
+  return applyKnowledgeKeyRotationV5Async(snappedKeyring, snappedRecord, {
+    now,
+    resolveKey,
+    verifySignature,
+  });
 }
 
-export async function signKnowledgeSyncRequestWithEd25519(request: KnowledgeSyncRequestV1, privateKey: CryptoKey, cryptoLike?: { subtle: SubtleCrypto }): Promise<KnowledgeSyncRequestV1> {
+export async function signKnowledgeSyncRequestWithEd25519(
+  request: KnowledgeSyncRequestV1,
+  privateKey: CryptoKey,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<KnowledgeSyncRequestV1> {
   const subtle = resolveSubtle(cryptoLike, 'signing');
-  const snapped = snapshotOwnFields<KnowledgeSyncRequestV1>(request, 'V5 sync request');
-  if (snapped.algorithm !== 'Ed25519') throw new Error('V5 sync request algorithm must be Ed25519 for this adapter.');
+  const snapped = snapshotOwnFields<KnowledgeSyncRequestV1>(
+    request,
+    'V5 sync request'
+  );
+  if (snapped.algorithm !== 'Ed25519')
+    throw new Error(
+      'V5 sync request algorithm must be Ed25519 for this adapter.'
+    );
   const payload = syncRequestPayloadV1(snapped);
-  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, toOwnedArrayBuffer(payload));
+  const signature = await subtle.sign(
+    { name: 'Ed25519' },
+    privateKey,
+    toOwnedArrayBuffer(payload)
+  );
   return { ...snapped, signature: new Uint8Array(signature) };
 }
 
-export async function signKnowledgeSyncResponseWithEd25519(response: KnowledgeSyncResponseV1, privateKey: CryptoKey, cryptoLike?: { subtle: SubtleCrypto }): Promise<KnowledgeSyncResponseV1> {
+export async function signKnowledgeSyncResponseWithEd25519(
+  response: KnowledgeSyncResponseV1,
+  privateKey: CryptoKey,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<KnowledgeSyncResponseV1> {
   const subtle = resolveSubtle(cryptoLike, 'signing');
-  const snapped = snapshotOwnFields<KnowledgeSyncResponseV1>(response, 'V5 sync response');
-  if (snapped.algorithm !== 'Ed25519') throw new Error('V5 sync response algorithm must be Ed25519 for this adapter.');
+  const snapped = snapshotOwnFields<KnowledgeSyncResponseV1>(
+    response,
+    'V5 sync response'
+  );
+  if (snapped.algorithm !== 'Ed25519')
+    throw new Error(
+      'V5 sync response algorithm must be Ed25519 for this adapter.'
+    );
   const payload = syncResponsePayloadV1(snapped);
-  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, toOwnedArrayBuffer(payload));
+  const signature = await subtle.sign(
+    { name: 'Ed25519' },
+    privateKey,
+    toOwnedArrayBuffer(payload)
+  );
   return { ...snapped, signature: new Uint8Array(signature) };
 }
 
-export async function signKnowledgeRunAuthorityWithEd25519(envelope: KnowledgeRunAuthorityEnvelopeV1, privateKey: CryptoKey, cryptoLike?: { subtle: SubtleCrypto }): Promise<KnowledgeRunAuthorityEnvelopeV1> {
+export async function signKnowledgeRunAuthorityWithEd25519(
+  envelope: KnowledgeRunAuthorityEnvelopeV1,
+  privateKey: CryptoKey,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<KnowledgeRunAuthorityEnvelopeV1> {
   const subtle = resolveSubtle(cryptoLike, 'signing');
-  const snapped = snapshotOwnFields<KnowledgeRunAuthorityEnvelopeV1>(envelope, 'V5 run authority envelope');
-  if (snapped.algorithm !== 'Ed25519') throw new Error('V5 run authority algorithm must be Ed25519 for this adapter.');
+  const snapped = snapshotOwnFields<KnowledgeRunAuthorityEnvelopeV1>(
+    envelope,
+    'V5 run authority envelope'
+  );
+  if (snapped.algorithm !== 'Ed25519')
+    throw new Error(
+      'V5 run authority algorithm must be Ed25519 for this adapter.'
+    );
   const payload = runAuthorityPayloadV1(snapped);
-  const signature = await subtle.sign({ name: 'Ed25519' }, privateKey, toOwnedArrayBuffer(payload));
+  const signature = await subtle.sign(
+    { name: 'Ed25519' },
+    privateKey,
+    toOwnedArrayBuffer(payload)
+  );
   return { ...snapped, signature: new Uint8Array(signature) };
 }
 
-export async function verifyKnowledgeRunAuthorityWithEd25519(run: KnowledgeRunV1, envelope: KnowledgeRunAuthorityEnvelopeV1, keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): Promise<KnowledgeRunAuthorityVerificationV1> {
-  const { expectedKeyringRoot, resolveKey, verifySignature } = ed25519AuthorityVerifier(keyring, now, cryptoLike, 'V5 run authority');
-  return verifyKnowledgeRunAuthorityV5Async(run, envelope, { now, expectedKeyringRoot, resolveKey, verifySignature });
+export async function verifyKnowledgeRunAuthorityWithEd25519(
+  run: KnowledgeRunV1,
+  envelope: KnowledgeRunAuthorityEnvelopeV1,
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<KnowledgeRunAuthorityVerificationV1> {
+  const { expectedKeyringRoot, resolveKey, verifySignature } =
+    ed25519AuthorityVerifier(keyring, now, cryptoLike, 'V5 run authority');
+  return verifyKnowledgeRunAuthorityV5Async(run, envelope, {
+    now,
+    expectedKeyringRoot,
+    resolveKey,
+    verifySignature,
+  });
 }
 
-export async function verifyKnowledgeSyncRequestWithEd25519(request: KnowledgeSyncRequestV1, keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): Promise<void> {
-  const { expectedKeyringRoot, resolveKey, verifySignature } = ed25519SyncVerifier(keyring, now, cryptoLike);
-  await verifyKnowledgeSyncRequestV5Async(request, { now, expectedKeyringRoot, resolveKey, verifySignature });
+export async function verifyKnowledgeSyncRequestWithEd25519(
+  request: KnowledgeSyncRequestV1,
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<void> {
+  const { expectedKeyringRoot, resolveKey, verifySignature } =
+    ed25519SyncVerifier(keyring, now, cryptoLike);
+  await verifyKnowledgeSyncRequestV5Async(request, {
+    now,
+    expectedKeyringRoot,
+    resolveKey,
+    verifySignature,
+  });
 }
 
-export async function verifyKnowledgeSyncResponseWithEd25519(request: KnowledgeSyncRequestV1, response: KnowledgeSyncResponseV1, keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): Promise<void> {
-  const { expectedKeyringRoot, resolveKey, verifySignature } = ed25519SyncVerifier(keyring, now, cryptoLike);
-  await verifyKnowledgeSyncResponseV5Async(request, response, { now, expectedKeyringRoot, resolveKey, verifySignature });
+export async function verifyKnowledgeSyncResponseWithEd25519(
+  request: KnowledgeSyncRequestV1,
+  response: KnowledgeSyncResponseV1,
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<void> {
+  const { expectedKeyringRoot, resolveKey, verifySignature } =
+    ed25519SyncVerifier(keyring, now, cryptoLike);
+  await verifyKnowledgeSyncResponseV5Async(request, response, {
+    now,
+    expectedKeyringRoot,
+    resolveKey,
+    verifySignature,
+  });
 }
 
 export async function verifyKnowledgeSyncExchangeWithEd25519(
@@ -460,9 +649,10 @@ export async function verifyKnowledgeSyncExchangeWithEd25519(
   keyring: Ed25519AuthorityKeyringV1,
   now: number,
   replayCache: KnowledgeSyncReplayCacheV1,
-  cryptoLike?: { subtle: SubtleCrypto },
+  cryptoLike?: { subtle: SubtleCrypto }
 ): Promise<void> {
-  const { expectedKeyringRoot, resolveKey, verifySignature } = ed25519SyncVerifier(keyring, now, cryptoLike);
+  const { expectedKeyringRoot, resolveKey, verifySignature } =
+    ed25519SyncVerifier(keyring, now, cryptoLike);
   await verifyKnowledgeSyncExchangeV5Async(request, response, {
     now,
     expectedKeyringRoot,
@@ -478,9 +668,10 @@ export async function exchangeKnowledgeSyncOverTransportWithEd25519(
   replayCache: KnowledgeSyncReplayCacheV1,
   transport: KnowledgeSyncTransportV1,
   now: number,
-  cryptoLike?: { subtle: SubtleCrypto },
+  cryptoLike?: { subtle: SubtleCrypto }
 ): Promise<KnowledgeSyncTransportExchangeResultV1> {
-  const { expectedKeyringRoot, resolveKey, verifySignature } = ed25519SyncVerifier(keyring, now, cryptoLike);
+  const { expectedKeyringRoot, resolveKey, verifySignature } =
+    ed25519SyncVerifier(keyring, now, cryptoLike);
   return exchangeKnowledgeSyncOverTransportV5(request, {
     now,
     expectedKeyringRoot,
@@ -491,31 +682,105 @@ export async function exchangeKnowledgeSyncOverTransportWithEd25519(
   });
 }
 
-export async function signKnowledgeExchangeOfferWithEd25519(offer: KnowledgeExchangeOfferV1, privateKey: CryptoKey, cryptoLike?: { subtle: SubtleCrypto }): Promise<KnowledgeExchangeOfferV1> {
-  const snapped = snapshotOwnFields<KnowledgeExchangeOfferV1>(offer, 'V5 exchange offer');
-  return { ...snapped, signature: await signExchangePayload(snapped.algorithm, exchangeOfferPayloadV1(snapped), privateKey, cryptoLike) };
+export async function signKnowledgeExchangeOfferWithEd25519(
+  offer: KnowledgeExchangeOfferV1,
+  privateKey: CryptoKey,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<KnowledgeExchangeOfferV1> {
+  const snapped = snapshotOwnFields<KnowledgeExchangeOfferV1>(
+    offer,
+    'V5 exchange offer'
+  );
+  return {
+    ...snapped,
+    signature: await signExchangePayload(
+      snapped.algorithm,
+      exchangeOfferPayloadV1(snapped),
+      privateKey,
+      cryptoLike
+    ),
+  };
 }
 
-export async function signKnowledgeExchangeDecisionWithEd25519(decision: KnowledgeExchangeDecisionV1, privateKey: CryptoKey, cryptoLike?: { subtle: SubtleCrypto }): Promise<KnowledgeExchangeDecisionV1> {
-  const snapped = snapshotOwnFields<KnowledgeExchangeDecisionV1>(decision, 'V5 exchange decision');
-  return { ...snapped, signature: await signExchangePayload(snapped.algorithm, exchangeDecisionPayloadV1(snapped), privateKey, cryptoLike) };
+export async function signKnowledgeExchangeDecisionWithEd25519(
+  decision: KnowledgeExchangeDecisionV1,
+  privateKey: CryptoKey,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<KnowledgeExchangeDecisionV1> {
+  const snapped = snapshotOwnFields<KnowledgeExchangeDecisionV1>(
+    decision,
+    'V5 exchange decision'
+  );
+  return {
+    ...snapped,
+    signature: await signExchangePayload(
+      snapped.algorithm,
+      exchangeDecisionPayloadV1(snapped),
+      privateKey,
+      cryptoLike
+    ),
+  };
 }
 
-export async function signKnowledgeExchangeReceiptWithEd25519(receipt: KnowledgeExchangeReceiptV1, privateKey: CryptoKey, cryptoLike?: { subtle: SubtleCrypto }): Promise<KnowledgeExchangeReceiptV1> {
-  const snapped = snapshotOwnFields<KnowledgeExchangeReceiptV1>(receipt, 'V5 exchange receipt');
-  return { ...snapped, signature: await signExchangePayload(snapped.algorithm, exchangeReceiptPayloadV1(snapped), privateKey, cryptoLike) };
+export async function signKnowledgeExchangeReceiptWithEd25519(
+  receipt: KnowledgeExchangeReceiptV1,
+  privateKey: CryptoKey,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<KnowledgeExchangeReceiptV1> {
+  const snapped = snapshotOwnFields<KnowledgeExchangeReceiptV1>(
+    receipt,
+    'V5 exchange receipt'
+  );
+  return {
+    ...snapped,
+    signature: await signExchangePayload(
+      snapped.algorithm,
+      exchangeReceiptPayloadV1(snapped),
+      privateKey,
+      cryptoLike
+    ),
+  };
 }
 
-export async function verifyKnowledgeExchangeOfferWithEd25519(offer: KnowledgeExchangeOfferV1, keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }, expectedRecipient?: string): Promise<void> {
-  await verifyKnowledgeExchangeOfferV1(offer, exchangeVerificationOptions(keyring, now, cryptoLike, expectedRecipient));
+export async function verifyKnowledgeExchangeOfferWithEd25519(
+  offer: KnowledgeExchangeOfferV1,
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike?: { subtle: SubtleCrypto },
+  expectedRecipient?: string
+): Promise<void> {
+  await verifyKnowledgeExchangeOfferV1(
+    offer,
+    exchangeVerificationOptions(keyring, now, cryptoLike, expectedRecipient)
+  );
 }
 
-export async function verifyKnowledgeExchangeDecisionWithEd25519(offer: KnowledgeExchangeOfferV1, decision: KnowledgeExchangeDecisionV1, keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): Promise<void> {
-  await verifyKnowledgeExchangeDecisionV1(offer, decision, exchangeVerificationOptions(keyring, now, cryptoLike));
+export async function verifyKnowledgeExchangeDecisionWithEd25519(
+  offer: KnowledgeExchangeOfferV1,
+  decision: KnowledgeExchangeDecisionV1,
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<void> {
+  await verifyKnowledgeExchangeDecisionV1(
+    offer,
+    decision,
+    exchangeVerificationOptions(keyring, now, cryptoLike)
+  );
 }
 
-export async function verifyKnowledgeExchangeReceiptWithEd25519(offer: KnowledgeExchangeOfferV1, receipt: KnowledgeExchangeReceiptV1, keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): Promise<void> {
-  await verifyKnowledgeExchangeReceiptV1(offer, receipt, exchangeVerificationOptions(keyring, now, cryptoLike));
+export async function verifyKnowledgeExchangeReceiptWithEd25519(
+  offer: KnowledgeExchangeOfferV1,
+  receipt: KnowledgeExchangeReceiptV1,
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<void> {
+  await verifyKnowledgeExchangeReceiptV1(
+    offer,
+    receipt,
+    exchangeVerificationOptions(keyring, now, cryptoLike)
+  );
 }
 
 export async function acceptKnowledgeExchangeTransferWithEd25519(
@@ -525,67 +790,158 @@ export async function acceptKnowledgeExchangeTransferWithEd25519(
   replayCache: KnowledgeSyncReplayCacheV1,
   now: number,
   cryptoLike?: { subtle: SubtleCrypto },
-  expectedRecipient?: string,
+  expectedRecipient?: string
 ): Promise<KnowledgeImageV5> {
-  return acceptKnowledgeExchangeTransferV1(offer, imageBytes, { ...exchangeVerificationOptions(keyring, now, cryptoLike, expectedRecipient), replayCache });
+  return acceptKnowledgeExchangeTransferV1(offer, imageBytes, {
+    ...exchangeVerificationOptions(keyring, now, cryptoLike, expectedRecipient),
+    replayCache,
+  });
 }
 
-function exchangeVerificationOptions(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike: { subtle: SubtleCrypto } | undefined, expectedRecipient?: string): KnowledgeExchangeVerificationOptionsV1 {
-  const { expectedKeyringRoot, resolveKey, verifySignature } = ed25519ExchangeVerifier(keyring, now, cryptoLike);
-  return { now, expectedKeyringRoot, ...(expectedRecipient === undefined ? {} : { expectedRecipient }), resolveKey, verifySignature };
+function exchangeVerificationOptions(
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike: { subtle: SubtleCrypto } | undefined,
+  expectedRecipient?: string
+): KnowledgeExchangeVerificationOptionsV1 {
+  const { expectedKeyringRoot, resolveKey, verifySignature } =
+    ed25519ExchangeVerifier(keyring, now, cryptoLike);
+  return {
+    now,
+    expectedKeyringRoot,
+    ...(expectedRecipient === undefined ? {} : { expectedRecipient }),
+    resolveKey,
+    verifySignature,
+  };
 }
 
-async function signExchangePayload(algorithm: string, payload: Uint8Array, privateKey: CryptoKey, cryptoLike?: { subtle: SubtleCrypto }): Promise<Uint8Array> {
+async function signExchangePayload(
+  algorithm: string,
+  payload: Uint8Array,
+  privateKey: CryptoKey,
+  cryptoLike?: { subtle: SubtleCrypto }
+): Promise<Uint8Array> {
   const subtle = resolveSubtle(cryptoLike, 'signing');
-  if (algorithm !== 'Ed25519') throw new Error('V5 exchange algorithm must be Ed25519 for this adapter.');
-  return new Uint8Array(await subtle.sign({ name: 'Ed25519' }, privateKey, toOwnedArrayBuffer(payload)));
-}
-
-function isValidExchangeKeyTimestamp(value: unknown): value is number | undefined {
-  return (
-    value === undefined ||
-    (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0))
+  if (algorithm !== 'Ed25519')
+    throw new Error('V5 exchange algorithm must be Ed25519 for this adapter.');
+  return new Uint8Array(
+    await subtle.sign(
+      { name: 'Ed25519' },
+      privateKey,
+      toOwnedArrayBuffer(payload)
+    )
   );
 }
 
-function ed25519ExchangeVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { expectedKeyringRoot: Digest | undefined; resolveKey: KnowledgeExchangeVerificationOptionsV1['resolveKey']; verifySignature: KnowledgeExchangeVerificationOptionsV1['verifySignature'] } {
+function isValidExchangeKeyTimestamp(
+  value: unknown
+): value is number | undefined {
+  return (
+    value === undefined ||
+    (typeof value === 'number' &&
+      Number.isSafeInteger(value) &&
+      value >= 0 &&
+      !Object.is(value, -0))
+  );
+}
+
+function ed25519ExchangeVerifier(
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike?: { subtle: SubtleCrypto }
+): {
+  expectedKeyringRoot: Digest | undefined;
+  resolveKey: KnowledgeExchangeVerificationOptionsV1['resolveKey'];
+  verifySignature: KnowledgeExchangeVerificationOptionsV1['verifySignature'];
+} {
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snapped = snapshotAuthorityKeyring(keyring);
-  const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
+  const resolveKey = (
+    principal: string,
+    algorithm: string,
+    keyId?: string
+  ): Uint8Array | undefined => {
     if (algorithm !== 'Ed25519' || !keyId || !snapped.keys) return undefined;
-    const matches = snapped.keys.filter((key) => key.principal === principal && key.keyId === keyId);
+    const matches = snapped.keys.filter(
+      (key) => key.principal === principal && key.keyId === keyId
+    );
     if (matches.length !== 1) return undefined;
     const key = matches[0];
     if (!key.publicKey || key.publicKey.byteLength !== 32) return undefined;
-    if (!isValidExchangeKeyTimestamp(key.revokedAt)) throw new Error('V5 exchange keyring revokedAt is malformed.');
-    if (!isValidExchangeKeyTimestamp(key.notBefore)) throw new Error('V5 exchange keyring notBefore is malformed.');
-    if (!isValidExchangeKeyTimestamp(key.notAfter)) throw new Error('V5 exchange keyring notAfter is malformed.');
-    if (key.notBefore !== undefined && key.notAfter !== undefined && key.notBefore >= key.notAfter) throw new Error('V5 exchange keyring notBefore must be before notAfter.');
-    if (key.revokedAt !== undefined && now >= key.revokedAt) throw new Error('V5 exchange key is revoked.');
-    if ((key.notBefore !== undefined && now < key.notBefore) || (key.notAfter !== undefined && now >= key.notAfter)) throw new Error('V5 exchange key is outside its validity window.');
+    if (!isValidExchangeKeyTimestamp(key.revokedAt))
+      throw new Error('V5 exchange keyring revokedAt is malformed.');
+    if (!isValidExchangeKeyTimestamp(key.notBefore))
+      throw new Error('V5 exchange keyring notBefore is malformed.');
+    if (!isValidExchangeKeyTimestamp(key.notAfter))
+      throw new Error('V5 exchange keyring notAfter is malformed.');
+    if (
+      key.notBefore !== undefined &&
+      key.notAfter !== undefined &&
+      key.notBefore >= key.notAfter
+    )
+      throw new Error('V5 exchange keyring notBefore must be before notAfter.');
+    if (key.revokedAt !== undefined && now >= key.revokedAt)
+      throw new Error('V5 exchange key is revoked.');
+    if (
+      (key.notBefore !== undefined && now < key.notBefore) ||
+      (key.notAfter !== undefined && now >= key.notAfter)
+    )
+      throw new Error('V5 exchange key is outside its validity window.');
     return new Uint8Array(key.publicKey);
   };
   const verifySignature = makeEd25519VerifySignature(subtle);
-  return { expectedKeyringRoot: snapped.keyringRoot, resolveKey, verifySignature };
+  return {
+    expectedKeyringRoot: snapped.keyringRoot,
+    resolveKey,
+    verifySignature,
+  };
 }
 
 function assertValidAuthorityKeyTimestamps(
   key: { revokedAt?: unknown; notBefore?: unknown; notAfter?: unknown },
-  label: string,
+  label: string
 ): void {
-  if (!isValidExchangeKeyTimestamp(key.revokedAt)) throw new Error(`${label} keyring revokedAt is malformed.`);
-  if (!isValidExchangeKeyTimestamp(key.notBefore)) throw new Error(`${label} keyring notBefore is malformed.`);
-  if (!isValidExchangeKeyTimestamp(key.notAfter)) throw new Error(`${label} keyring notAfter is malformed.`);
-  if (key.notBefore !== undefined && key.notAfter !== undefined && key.notBefore >= key.notAfter) throw new Error(`${label} keyring notBefore must be before notAfter.`);
+  if (!isValidExchangeKeyTimestamp(key.revokedAt))
+    throw new Error(`${label} keyring revokedAt is malformed.`);
+  if (!isValidExchangeKeyTimestamp(key.notBefore))
+    throw new Error(`${label} keyring notBefore is malformed.`);
+  if (!isValidExchangeKeyTimestamp(key.notAfter))
+    throw new Error(`${label} keyring notAfter is malformed.`);
+  if (
+    key.notBefore !== undefined &&
+    key.notAfter !== undefined &&
+    key.notBefore >= key.notAfter
+  )
+    throw new Error(`${label} keyring notBefore must be before notAfter.`);
 }
 
-function ed25519AuthorityVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike: { subtle: SubtleCrypto } | undefined, label: string): { subtle: SubtleCrypto; expectedKeyringRoot: Digest | undefined; resolveKey: (principal: string, algorithm: string, keyId?: string) => Uint8Array | undefined; verifySignature: KnowledgeSyncMessageAsyncVerificationOptionsV1['verifySignature'] } {
+function ed25519AuthorityVerifier(
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike: { subtle: SubtleCrypto } | undefined,
+  label: string
+): {
+  subtle: SubtleCrypto;
+  expectedKeyringRoot: Digest | undefined;
+  resolveKey: (
+    principal: string,
+    algorithm: string,
+    keyId?: string
+  ) => Uint8Array | undefined;
+  verifySignature: KnowledgeSyncMessageAsyncVerificationOptionsV1['verifySignature'];
+} {
   const subtle = resolveSubtle(cryptoLike, 'verification');
   const snapped = snapshotAuthorityKeyring(keyring);
-  const resolveKey = (principal: string, algorithm: string, keyId?: string): Uint8Array | undefined => {
+  const resolveKey = (
+    principal: string,
+    algorithm: string,
+    keyId?: string
+  ): Uint8Array | undefined => {
     if (algorithm !== 'Ed25519' || !snapped.keys) return undefined;
     if (keyId !== undefined) {
-      const matches = snapped.keys.filter((key) => key.principal === principal && key.keyId === keyId);
+      const matches = snapped.keys.filter(
+        (key) => key.principal === principal && key.keyId === keyId
+      );
       if (matches.length !== 1) return undefined;
       const key = matches[0];
       if (!key.publicKey || key.publicKey.byteLength !== 32) return undefined;
@@ -594,30 +950,62 @@ function ed25519AuthorityVerifier(keyring: Ed25519AuthorityKeyringV1, now: numbe
       const notBefore = key.notBefore as number | undefined;
       const notAfter = key.notAfter as number | undefined;
       if (revokedAt !== undefined && now >= revokedAt) return undefined;
-      if ((notBefore !== undefined && now < notBefore) || (notAfter !== undefined && now >= notAfter)) return undefined;
+      if (
+        (notBefore !== undefined && now < notBefore) ||
+        (notAfter !== undefined && now >= notAfter)
+      )
+        return undefined;
       return new Uint8Array(key.publicKey);
     }
-    const principalKeys = snapped.keys.filter((key) => key.principal === principal);
+    const principalKeys = snapped.keys.filter(
+      (key) => key.principal === principal
+    );
     const seenKeyIds = new Set<string>();
     const active: Uint8Array[] = [];
     for (const key of principalKeys) {
-      if (typeof key.keyId !== 'string' || key.keyId.length === 0 || seenKeyIds.has(key.keyId)) return undefined;
+      if (
+        typeof key.keyId !== 'string' ||
+        key.keyId.length === 0 ||
+        seenKeyIds.has(key.keyId)
+      )
+        return undefined;
       seenKeyIds.add(key.keyId);
       assertValidAuthorityKeyTimestamps(key, label);
       if (!key.publicKey || key.publicKey.byteLength !== 32) return undefined;
       const revokedAt = key.revokedAt as number | undefined;
       const notBefore = key.notBefore as number | undefined;
       const notAfter = key.notAfter as number | undefined;
-      const isActive = (revokedAt === undefined || now < revokedAt) && (notBefore === undefined || notBefore <= now) && (notAfter === undefined || now < notAfter);
+      const isActive =
+        (revokedAt === undefined || now < revokedAt) &&
+        (notBefore === undefined || notBefore <= now) &&
+        (notAfter === undefined || now < notAfter);
       if (isActive) active.push(new Uint8Array(key.publicKey));
     }
     return active.length === 1 ? active[0] : undefined;
   };
   const verifySignature = makeEd25519VerifySignature(subtle);
-  return { subtle, expectedKeyringRoot: snapped.keyringRoot, resolveKey, verifySignature };
+  return {
+    subtle,
+    expectedKeyringRoot: snapped.keyringRoot,
+    resolveKey,
+    verifySignature,
+  };
 }
 
-function ed25519SyncVerifier(keyring: Ed25519AuthorityKeyringV1, now: number, cryptoLike?: { subtle: SubtleCrypto }): { subtle: SubtleCrypto; expectedKeyringRoot: Digest | undefined; resolveKey: (principal: string, algorithm: string, keyId?: string) => Uint8Array | undefined; verifySignature: KnowledgeSyncMessageAsyncVerificationOptionsV1['verifySignature'] } {
+function ed25519SyncVerifier(
+  keyring: Ed25519AuthorityKeyringV1,
+  now: number,
+  cryptoLike?: { subtle: SubtleCrypto }
+): {
+  subtle: SubtleCrypto;
+  expectedKeyringRoot: Digest | undefined;
+  resolveKey: (
+    principal: string,
+    algorithm: string,
+    keyId?: string
+  ) => Uint8Array | undefined;
+  verifySignature: KnowledgeSyncMessageAsyncVerificationOptionsV1['verifySignature'];
+} {
   return ed25519AuthorityVerifier(keyring, now, cryptoLike, 'V5 sync');
 }
 

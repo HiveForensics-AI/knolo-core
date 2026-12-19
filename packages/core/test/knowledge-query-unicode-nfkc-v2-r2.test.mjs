@@ -107,7 +107,9 @@ const OLD_CORE =
   process.env.KNOLO_CORE_LEGACY_DIR ?? '/tmp/core-legacy/package/dist/index.js';
 test(
   'older @knolo/core releases without matcher support reject unicode-nfkc-v2 results and histories',
-  { skip: existsSync(OLD_CORE) ? false : 'KNOLO_CORE_LEGACY_DIR not installed' },
+  {
+    skip: existsSync(OLD_CORE) ? false : 'KNOLO_CORE_LEGACY_DIR not installed',
+  },
   async () => {
     const old = await import(pathToFileURL(OLD_CORE).href);
     const texts = { a: 'Le cafe\u0301 ouvre.', b: 'A cafe.' };

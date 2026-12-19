@@ -624,10 +624,7 @@ function autoRebuildPath(output: string): string {
 async function readAutoRebuild(output: string): Promise<BoxAutoRebuild | null> {
   try {
     const parsed = JSON.parse(
-      (await readFile(autoRebuildPath(output), 'utf8')).replace(
-        /^\uFEFF/,
-        ''
-      )
+      (await readFile(autoRebuildPath(output), 'utf8')).replace(/^\uFEFF/, '')
     ) as StoredAutoRebuild;
     if (
       !parsed ||
