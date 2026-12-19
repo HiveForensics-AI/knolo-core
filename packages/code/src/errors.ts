@@ -16,13 +16,24 @@ function readOwnCause(
     if (hasOwn.call(desc, 'value')) {
       return { hasCause: true, value: desc.value };
     }
-    if (typeof desc.get === 'function') {
+    if (hasOwn.call(desc, 'get') && typeof desc.get === 'function') {
       return { hasCause: true, value: reflectApply(desc.get, options, []) };
     }
     return { hasCause: true, value: undefined };
   } catch {
     return { hasCause: false };
   }
+}
+
+function defineCause(target: Error, value: unknown): void {
+  // Null-prototype descriptor prevents Object.prototype.get/set pollution
+  // from turning this data descriptor into an invalid mixed descriptor.
+  const descriptor: PropertyDescriptor = Object.create(null);
+  descriptor.value = value;
+  descriptor.writable = true;
+  descriptor.enumerable = false;
+  descriptor.configurable = true;
+  Object.defineProperty(target, 'cause', descriptor);
 }
 
 export class CodeImageError extends Error {
@@ -35,12 +46,7 @@ export class CodeImageError extends Error {
     const ownCause = readOwnCause(options);
     if (ownCause.hasCause) {
       // Match the descriptor defined by standard Error(message, { cause }).
-      Object.defineProperty(this, 'cause', {
-        value: ownCause.value,
-        writable: true,
-        enumerable: false,
-        configurable: true,
-      });
+      defineCause(this, ownCause.value);
     }
   }
 }

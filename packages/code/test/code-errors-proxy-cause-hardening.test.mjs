@@ -142,3 +142,60 @@ test('CodeImageError does not crash on revoked Proxy options or throwing cause g
     false
   );
 });
+
+test('CodeImageError and asCodeImageError resist Object.prototype.value/get/set descriptor pollution', () => {
+  Object.defineProperty(
+    Object.prototype,
+    'value',
+    Object.assign(Object.create(null), {
+      value: 'polluted-value',
+      configurable: true,
+      writable: true,
+    })
+  );
+  Object.defineProperty(
+    Object.prototype,
+    'get',
+    Object.assign(Object.create(null), {
+      value: () => 'polluted-get',
+      configurable: true,
+      writable: true,
+    })
+  );
+  Object.defineProperty(
+    Object.prototype,
+    'set',
+    Object.assign(Object.create(null), {
+      value: () => {},
+      configurable: true,
+      writable: true,
+    })
+  );
+  try {
+    const errData = new CodeImageError('CODE_TEST', 'msg', { cause: 'real' });
+    assert.equal(errData.cause, 'real');
+
+    const errGetter = new CodeImageError('CODE_TEST', 'msg', {
+      get cause() {
+        return 'from-getter';
+      },
+    });
+    assert.equal(errGetter.cause, 'from-getter');
+
+    const errSetterOnly = new CodeImageError('CODE_TEST', 'msg', {
+      set cause(_v) {},
+    });
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(errSetterOnly, 'cause'),
+      true
+    );
+    assert.equal(errSetterOnly.cause, undefined);
+
+    const wrapped = asCodeImageError('raw-failure');
+    assert.equal(wrapped.cause, 'raw-failure');
+  } finally {
+    delete Object.prototype.value;
+    delete Object.prototype.get;
+    delete Object.prototype.set;
+  }
+});
