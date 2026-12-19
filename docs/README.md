@@ -197,6 +197,10 @@ operational guides for Knolo.
   `@knolo/tools`. Knolo does not call a model. A search returns a query
   receipt. `SATISFIED` means evidence requirements were met.
   `@knolo/ai-sdk@0.1.2` is published. `@knolo/ai-sdk@0.1.0` does not include the KITE host tools.
+- [Java MCP SDK](integrations/java-mcp-sdk.md) — official Java MCP SDK
+  (`io.modelcontextprotocol.sdk:mcp`) stdio example over `@knolo/mcp@0.2.5`.
+  Knolo does not call a model. A search returns an `openclaw-knolo-query-v1`
+  receipt. `SATISFIED` means evidence requirements were met.
 - [Mastra](integrations/mastra.md) — `@knolo/mastra` tools over
   `@knolo/tools`. Knolo does not call a model. A search returns a query
   receipt. `SATISFIED` means evidence requirements were met.
