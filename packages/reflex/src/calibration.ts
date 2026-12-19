@@ -443,6 +443,42 @@ function featureVector(
   ];
 }
 
+const SINGULAR_HESSIAN_ERROR =
+  'Calibration Hessian is singular or ill-conditioned; increase l2 or remove collinear/unobserved atoms.';
+
+function buildHessianAndGradient(
+  matrix: number[][],
+  labels: number[],
+  weights: number[],
+  l2: number
+): { hessian: number[][]; gradient: number[] } {
+  const dimension = weights.length;
+  const gradient = new Array(dimension).fill(0) as number[];
+  const hessian = Array.from(
+    { length: dimension },
+    () => new Array(dimension).fill(0) as number[]
+  );
+  for (let row = 0; row < matrix.length; row++) {
+    const probability = sigmoid(dot(matrix[row], weights));
+    const variance = Math.max(probability * (1 - probability), 1e-8);
+    const residual = probability - labels[row];
+    for (let i = 0; i < dimension; i++) {
+      gradient[i] += matrix[row][i] * residual;
+      for (let j = 0; j < dimension; j++)
+        hessian[i][j] += matrix[row][i] * variance * matrix[row][j];
+    }
+  }
+  for (let i = 1; i < dimension; i++) {
+    gradient[i] += l2 * weights[i];
+    hessian[i][i] += l2;
+  }
+  return { hessian, gradient };
+}
+
+function normalizeZero(value: number): number {
+  return value === 0 ? 0 : value;
+}
+
 function fitLogistic(
   matrix: number[][],
   labels: number[],
@@ -458,33 +494,22 @@ function fitLogistic(
   const l2 = config.l2 ?? 0.01;
   const maxIterations = config.maxIterations ?? 100;
   const tolerance = config.convergenceTolerance ?? 1e-7;
-  let hessian = identity(dimension);
   let converged = false;
   let iterations = 0;
   for (let iter = 1; iter <= maxIterations; iter++) {
     iterations = iter;
-    const gradient = new Array(dimension).fill(0) as number[];
-    hessian = Array.from({ length: dimension }, () =>
-      new Array(dimension).fill(0)
+    const { hessian, gradient } = buildHessianAndGradient(
+      matrix,
+      labels,
+      weights,
+      l2
     );
-    for (let row = 0; row < matrix.length; row++) {
-      const probability = sigmoid(dot(matrix[row], weights));
-      const variance = Math.max(probability * (1 - probability), 1e-8);
-      const residual = probability - labels[row];
-      for (let i = 0; i < dimension; i++) {
-        gradient[i] += matrix[row][i] * residual;
-        for (let j = 0; j < dimension; j++)
-          hessian[i][j] += matrix[row][i] * variance * matrix[row][j];
-      }
-    }
-    for (let i = 1; i < dimension; i++) {
-      gradient[i] += l2 * weights[i];
-      hessian[i][i] += l2;
-    }
     const step = solveLinearSystem(hessian, gradient);
     let maxStep = 0;
     for (let i = 0; i < dimension; i++) {
-      weights[i] -= step[i];
+      const next = weights[i] - step[i];
+      if (!Number.isFinite(next)) throw new Error(SINGULAR_HESSIAN_ERROR);
+      weights[i] = normalizeZero(next);
       maxStep = Math.max(maxStep, Math.abs(step[i]));
     }
     if (maxStep <= tolerance) {
@@ -492,12 +517,24 @@ function fitLogistic(
       break;
     }
   }
+  const { hessian } = buildHessianAndGradient(matrix, labels, weights, l2);
   const inverse = invertMatrix(hessian);
+  const standardErrors = inverse.map((row, index) => {
+    const diagonal = row[index];
+    if (!Number.isFinite(diagonal) || diagonal < -1e-12) {
+      throw new Error(SINGULAR_HESSIAN_ERROR);
+    }
+    const se = Math.sqrt(Math.max(diagonal, 0));
+    if (!Number.isFinite(se)) throw new Error(SINGULAR_HESSIAN_ERROR);
+    return normalizeZero(se);
+  });
+  const normalizedWeights = weights.map((weight) => {
+    if (!Number.isFinite(weight)) throw new Error(SINGULAR_HESSIAN_ERROR);
+    return normalizeZero(weight);
+  });
   return {
-    weights,
-    standardErrors: inverse.map((row, index) =>
-      Math.sqrt(Math.max(row[index], 0))
-    ),
+    weights: normalizedWeights,
+    standardErrors,
     iterations,
     converged,
   };
@@ -507,10 +544,20 @@ function solveLinearSystem(matrix: number[][], vector: number[]): number[] {
   const augmented = matrix.map((row, index) => [...row, vector[index]]);
   for (let column = 0; column < vector.length; column++) {
     let pivot = column;
-    for (let row = column + 1; row < vector.length; row++)
-      if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column]))
+    for (let row = column + 1; row < vector.length; row++) {
+      if (
+        !Number.isFinite(augmented[row][column]) ||
+        Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])
+      ) {
         pivot = row;
-    if (Math.abs(augmented[pivot][column]) < 1e-12) continue;
+      }
+    }
+    if (
+      !Number.isFinite(augmented[pivot][column]) ||
+      Math.abs(augmented[pivot][column]) < 1e-12
+    ) {
+      throw new Error(SINGULAR_HESSIAN_ERROR);
+    }
     [augmented[column], augmented[pivot]] = [
       augmented[pivot],
       augmented[column],
@@ -525,7 +572,11 @@ function solveLinearSystem(matrix: number[][], vector: number[]): number[] {
         augmented[row][j] -= factor * augmented[column][j];
     }
   }
-  return augmented.map((row, index) => row[vector.length] ?? 0);
+  return augmented.map((row) => {
+    const value = row[vector.length];
+    if (!Number.isFinite(value)) throw new Error(SINGULAR_HESSIAN_ERROR);
+    return value;
+  });
 }
 
 function invertMatrix(matrix: number[][]): number[][] {
@@ -536,10 +587,20 @@ function invertMatrix(matrix: number[][]): number[][] {
   ]);
   for (let column = 0; column < size; column++) {
     let pivot = column;
-    for (let row = column + 1; row < size; row++)
-      if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column]))
+    for (let row = column + 1; row < size; row++) {
+      if (
+        !Number.isFinite(augmented[row][column]) ||
+        Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])
+      ) {
         pivot = row;
-    if (Math.abs(augmented[pivot][column]) < 1e-12) continue;
+      }
+    }
+    if (
+      !Number.isFinite(augmented[pivot][column]) ||
+      Math.abs(augmented[pivot][column]) < 1e-12
+    ) {
+      throw new Error(SINGULAR_HESSIAN_ERROR);
+    }
     [augmented[column], augmented[pivot]] = [
       augmented[pivot],
       augmented[column],
@@ -553,13 +614,13 @@ function invertMatrix(matrix: number[][]): number[][] {
         augmented[row][j] -= factor * augmented[column][j];
     }
   }
-  return augmented.map((row) => row.slice(size));
-}
-
-function identity(size: number): number[][] {
-  return Array.from({ length: size }, (_, row) =>
-    Array.from({ length: size }, (_, column) => (row === column ? 1 : 0))
-  );
+  return augmented.map((row) => {
+    const invRow = row.slice(size);
+    if (invRow.some((value) => !Number.isFinite(value))) {
+      throw new Error(SINGULAR_HESSIAN_ERROR);
+    }
+    return invRow;
+  });
 }
 
 function sigmoid(value: number): number {
@@ -573,7 +634,10 @@ function dot(left: number[], right: number[]): number {
 }
 
 function numberToken(value: number): string {
-  return Number.isFinite(value) ? value.toPrecision(17) : 'non-finite';
+  if (!Number.isFinite(value)) {
+    throw new Error('Calibration numeric value must be finite.');
+  }
+  return normalizeZero(value).toPrecision(17);
 }
 
 function compareBytes(left: string, right: string): number {
