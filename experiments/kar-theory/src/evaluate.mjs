@@ -11,14 +11,81 @@ export const DEPTHS = Object.freeze([10, 20, 50, 100]);
 
 const EPS = 1e-9;
 const MAX_ARRAY_ITEMS = 1_000_000;
+const MAX_UINT32 = 0xffff_ffff;
 const ownProp = Object.prototype.hasOwnProperty;
+const objectToString = Object.prototype.toString;
+const mapGet = Map.prototype.get;
+
+const REJECTED_OBJECT_TAGS = new Set([
+  '[object Date]',
+  '[object RegExp]',
+  '[object Map]',
+  '[object Set]',
+  '[object WeakMap]',
+  '[object WeakSet]',
+  '[object ArrayBuffer]',
+  '[object SharedArrayBuffer]',
+  '[object DataView]',
+  '[object Promise]',
+  '[object String]',
+  '[object Number]',
+  '[object Boolean]',
+  '[object Symbol]',
+  '[object BigInt]',
+  '[object Error]',
+]);
 
 function isObjectRecord(value) {
   if (value === null || typeof value !== 'object') return false;
   try {
-    return !Array.isArray(value);
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    Reflect.getPrototypeOf(value);
+    const tag = objectToString.call(value);
+    if (REJECTED_OBJECT_TAGS.has(tag)) return false;
+    return true;
   } catch {
     return false;
+  }
+}
+
+function assertFunction(fn, label) {
+  if (typeof fn !== 'function') {
+    throw new TypeError(`${label} must be a function`);
+  }
+  try {
+    Reflect.getPrototypeOf(fn);
+  } catch {
+    throw new TypeError(`${label} must be a callable function`);
+  }
+  return fn;
+}
+
+function safeFormatValue(value) {
+  if (typeof value === 'string') return value;
+  if (
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    typeof value === 'bigint'
+  ) {
+    return String(value);
+  }
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'symbol') {
+    try {
+      return Symbol.prototype.toString.call(value);
+    } catch {
+      return '[Symbol]';
+    }
+  }
+  try {
+    return String(value);
+  } catch {
+    try {
+      return objectToString.call(value);
+    } catch {
+      return '[unprintable]';
+    }
   }
 }
 
@@ -27,16 +94,22 @@ function safeOwnRead(record, key) {
     return { ok: false, present: false, value: undefined };
   }
   try {
-    if (!ownProp.call(record, key)) {
+    const desc = Object.getOwnPropertyDescriptor(record, key);
+    if (!desc) {
       return { ok: true, present: false, value: undefined };
     }
-    return { ok: true, present: true, value: record[key] };
+    if (ownProp.call(desc, 'value')) {
+      return { ok: true, present: true, value: desc.value };
+    }
+    const value =
+      typeof desc.get === 'function' ? desc.get.call(record) : undefined;
+    return { ok: true, present: true, value };
   } catch {
     return { ok: false, present: false, value: undefined };
   }
 }
 
-function assertArrayCopy(value, label, maxLength = MAX_ARRAY_ITEMS) {
+function assertArrayLength(value, label, maxLength = MAX_ARRAY_ITEMS) {
   let isArr = false;
   try {
     isArr = Array.isArray(value);
@@ -57,24 +130,44 @@ function assertArrayCopy(value, label, maxLength = MAX_ARRAY_ITEMS) {
       `${label}.length must be a bounded non-negative integer`
     );
   }
+  return length;
+}
+
+function assertArrayCopy(value, label, maxLength = MAX_ARRAY_ITEMS) {
+  const length = assertArrayLength(value, label, maxLength);
   const items = [];
   for (let index = 0; index < length; index += 1) {
-    let hasIndex = false;
+    let desc;
     try {
-      hasIndex = ownProp.call(value, index);
+      desc = Object.getOwnPropertyDescriptor(value, index);
     } catch {
       throw new TypeError(`Unable to read ${label}[${index}]`);
     }
-    if (!hasIndex) {
+    if (!desc) {
       throw new TypeError(
         `${label} must not contain sparse holes at index ${index}`
       );
     }
+    let elem;
     try {
-      items.push(value[index]);
+      elem = ownProp.call(desc, 'value')
+        ? desc.value
+        : typeof desc.get === 'function'
+          ? desc.get.call(value)
+          : undefined;
     } catch {
       throw new TypeError(`Unable to read ${label}[${index}]`);
     }
+    items.push(elem);
+  }
+  let finalLength;
+  try {
+    finalLength = value.length;
+  } catch {
+    throw new TypeError(`Unable to read ${label}.length`);
+  }
+  if (finalLength !== length) {
+    throw new TypeError(`${label}.length mutated during read`);
   }
   return items;
 }
@@ -97,6 +190,14 @@ function assertFiniteNumber(value, label) {
     throw new RangeError(`${label} must be a finite number`);
   }
   return value + 0;
+}
+
+function assertNonNegativeFiniteNumber(value, label) {
+  const num = assertFiniteNumber(value, label);
+  if (num < 0) {
+    throw new RangeError(`${label} must be a non-negative finite number`);
+  }
+  return num;
 }
 
 function readRequiredLists(instance) {
@@ -140,7 +241,14 @@ function cloneOwnRecord(record, label) {
     if (!field.ok) {
       throw new TypeError(`Unable to read ${label}.${key}`);
     }
-    if (field.present) out[key] = field.value;
+    if (field.present) {
+      Object.defineProperty(out, key, {
+        value: field.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
   return out;
 }
@@ -148,21 +256,41 @@ function cloneOwnRecord(record, label) {
 function readMaskInt(maskObj, key, label) {
   const field = safeOwnRead(maskObj, key);
   if (!field.ok || !field.present) {
-    throw new TypeError(`${label}.mask.${key} must be a finite integer`);
+    throw new TypeError(
+      `${label}.mask.${key} must be a 32-bit unsigned integer`
+    );
   }
-  return assertNonNegativeInt(field.value, `${label}.mask.${key}`);
+  if (typeof field.value !== 'number') {
+    throw new TypeError(
+      `${label}.mask.${key} must be a 32-bit unsigned integer`
+    );
+  }
+  if (
+    !Number.isInteger(field.value) ||
+    field.value < 0 ||
+    field.value > MAX_UINT32
+  ) {
+    throw new RangeError(
+      `${label}.mask.${key} must be an integer between 0 and ${MAX_UINT32}`
+    );
+  }
+  return field.value;
+}
+
+function readMapEntry(map, key, label) {
+  try {
+    return mapGet.call(map, key);
+  } catch {
+    throw new TypeError(`${label} must be a Map`);
+  }
 }
 
 export function prepareCorpus(instance, tokenize, factMask) {
   if (!isObjectRecord(instance)) {
     throw new TypeError('instance must be an object');
   }
-  if (typeof tokenize !== 'function') {
-    throw new TypeError('tokenize must be a function');
-  }
-  if (typeof factMask !== 'function') {
-    throw new TypeError('factMask must be a function');
-  }
+  assertFunction(tokenize, 'tokenize');
+  assertFunction(factMask, 'factMask');
   const passagesField = safeOwnRead(instance, 'passages');
   if (!passagesField.ok || !passagesField.present) {
     throw new TypeError('instance.passages must be an array');
@@ -176,7 +304,9 @@ export function prepareCorpus(instance, tokenize, factMask) {
       );
     }
     const authority =
-      ownProp.call(copy, 'authority') && copy.authority !== undefined
+      ownProp.call(copy, 'authority') &&
+      copy.authority !== undefined &&
+      copy.authority !== null
         ? assertFiniteNumber(
             copy.authority,
             `instance.passages[${blockId}].authority`
@@ -185,26 +315,39 @@ export function prepareCorpus(instance, tokenize, factMask) {
     let rawTokens;
     try {
       rawTokens = tokenize(copy.text);
-    } catch {
-      throw new TypeError('tokenize threw while processing passage text');
+    } catch (err) {
+      throw new TypeError('tokenize threw while processing passage text', {
+        cause: err,
+      });
     }
     const tokenList = assertArrayCopy(rawTokens, 'tokenize(passage.text)');
     const tokenTerms = [];
-    for (const token of tokenList) {
+    for (let i = 0; i < tokenList.length; i += 1) {
+      const token = tokenList[i];
+      if (!isObjectRecord(token)) {
+        throw new TypeError(
+          `tokenize(passage.text)[${i}] must be an object with a string term`
+        );
+      }
       const termRead = safeOwnRead(token, 'term');
       if (
-        termRead.ok &&
-        termRead.present &&
-        typeof termRead.value === 'string'
+        !termRead.ok ||
+        !termRead.present ||
+        typeof termRead.value !== 'string'
       ) {
-        tokenTerms.push(termRead.value);
+        throw new TypeError(
+          `tokenize(passage.text)[${i}].term must be a string`
+        );
       }
+      tokenTerms.push(termRead.value);
     }
     let mask;
     try {
       mask = factMask(copy, instance);
-    } catch {
-      throw new TypeError('factMask threw while processing passage');
+    } catch (err) {
+      throw new TypeError('factMask threw while processing passage', {
+        cause: err,
+      });
     }
     return {
       ...copy,
@@ -225,6 +368,12 @@ export function alignRanking(items, ranked, docIds) {
   const normalizedItems = [];
   for (let index = 0; index < itemList.length; index += 1) {
     const copy = cloneOwnRecord(itemList[index], `items[${index}]`);
+    if (ownProp.call(copy, 'blockId')) {
+      copy.blockId = assertNonNegativeInt(
+        copy.blockId,
+        `items[${index}].blockId`
+      );
+    }
     byId.set(copy.id, copy);
     normalizedItems.push(copy);
   }
@@ -245,31 +394,52 @@ export function alignRanking(items, ranked, docIds) {
     const item = byId.get(id);
     if (!item) {
       throw new Error(
-        `Ranked block ${blockId} has doc id ${String(id)} with no fixture passage`
+        `Ranked block ${blockId} has doc id ${safeFormatValue(id)} with no fixture passage`
       );
     }
     return { ...item, score, blockId };
   });
 
   const seen = new Set(scored.map((item) => item.id));
-  const rest = normalizedItems
-    .filter((item) => !seen.has(item.id))
-    .map((item) => ({ ...item, score: 0 }))
-    .sort((a, b) => a.blockId - b.blockId);
+  const rest = [];
+  for (let index = 0; index < normalizedItems.length; index += 1) {
+    const item = normalizedItems[index];
+    if (seen.has(item.id)) continue;
+    const blockId = assertNonNegativeInt(
+      item.blockId,
+      `items[${index}].blockId`
+    );
+    rest.push({ ...item, blockId, score: 0 });
+  }
+  rest.sort((a, b) => a.blockId - b.blockId);
   return { scored, ceiling: scored.concat(rest) };
 }
 
-function limitsFor(instance, K, override = {}) {
+function limitsFor(instance, K, override = undefined) {
   const budget = assertNonNegativeInt(K, 'K');
-  const overrideObj = isObjectRecord(override) ? override : {};
+  let overrideObj = null;
+  if (override !== undefined) {
+    if (!isObjectRecord(override)) {
+      throw new TypeError('override must be an object');
+    }
+    overrideObj = override;
+  }
   const readLimit = (key) => {
-    const ov = safeOwnRead(overrideObj, key);
-    if (ov.ok && ov.present && ov.value !== undefined) {
-      return assertFiniteNumber(ov.value, `override.${key}`);
+    if (overrideObj !== null) {
+      const ov = safeOwnRead(overrideObj, key);
+      if (!ov.ok) {
+        throw new TypeError(`Unable to read override.${key}`);
+      }
+      if (ov.present && ov.value !== undefined) {
+        return assertNonNegativeFiniteNumber(ov.value, `override.${key}`);
+      }
     }
     const inst = safeOwnRead(instance, key);
-    if (inst.ok && inst.present && inst.value !== undefined) {
-      return assertFiniteNumber(inst.value, `instance.${key}`);
+    if (!inst.ok) {
+      throw new TypeError(`Unable to read instance.${key}`);
+    }
+    if (inst.present && inst.value !== undefined) {
+      return assertNonNegativeFiniteNumber(inst.value, `instance.${key}`);
     }
     return 1;
   };
@@ -296,12 +466,26 @@ function zeroCoverage(required) {
   };
 }
 
+function snapshotPool(pool, label) {
+  const raw = assertArrayCopy(pool, label);
+  const safePool = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const copy = cloneOwnRecord(raw[i], `${label}[${i}]`);
+    if (ownProp.call(copy, 'mask') && isObjectRecord(copy.mask)) {
+      copy.mask = cloneOwnRecord(copy.mask, `${label}[${i}].mask`);
+    }
+    safePool.push(copy);
+  }
+  return safePool;
+}
+
 export function metricCell(selection, pool, instance, limits, mode) {
   if (!isObjectRecord(selection)) {
     throw new TypeError('selection must be an object');
   }
-  const poolList = assertArrayCopy(pool, 'pool');
+  const safePool = snapshotPool(pool, 'pool');
   const required = readRequiredLists(instance);
+  const safeInstance = { required };
   if (!isObjectRecord(limits)) {
     throw new TypeError('limits must be an object');
   }
@@ -314,9 +498,9 @@ export function metricCell(selection, pool, instance, limits, mode) {
   }
   const safeLimits = {
     K: assertNonNegativeInt(kRead.value, 'limits.K'),
-    tau: assertFiniteNumber(tauRead.value, 'limits.tau'),
-    gamma: assertFiniteNumber(gammaRead.value, 'limits.gamma'),
-    qTau: assertFiniteNumber(qTauRead.value, 'limits.qTau'),
+    tau: assertNonNegativeFiniteNumber(tauRead.value, 'limits.tau'),
+    gamma: assertNonNegativeFiniteNumber(gammaRead.value, 'limits.gamma'),
+    qTau: assertNonNegativeFiniteNumber(qTauRead.value, 'limits.qTau'),
   };
 
   const idsField = safeOwnRead(selection, 'ids');
@@ -324,7 +508,7 @@ export function metricCell(selection, pool, instance, limits, mode) {
     throw new TypeError('Unable to read selection.ids');
   }
   const ids =
-    !idsField.present || idsField.value === undefined
+    !idsField.present || idsField.value === undefined || idsField.value === null
       ? []
       : assertArrayCopy(idsField.value, 'selection.ids');
   const statusField = safeOwnRead(selection, 'status');
@@ -332,6 +516,13 @@ export function metricCell(selection, pool, instance, limits, mode) {
     throw new TypeError('Unable to read selection.status');
   }
   const status = statusField.present ? statusField.value : undefined;
+
+  const poolById = new Map();
+  for (const item of safePool) {
+    if (ownProp.call(item, 'id') && !poolById.has(item.id)) {
+      poolById.set(item.id, item);
+    }
+  }
 
   const zeros = zeroCoverage(required);
   let sc = zeros.sc;
@@ -341,7 +532,7 @@ export function metricCell(selection, pool, instance, limits, mode) {
   let sources = 0;
   let authority = 0;
   if (ids.length > 0) {
-    const scored = coverageOfIds(ids, poolList, instance);
+    const scored = coverageOfIds(ids, safePool, safeInstance);
     sc = scored.sc;
     oc = scored.oc;
     qc = scored.qc;
@@ -352,18 +543,13 @@ export function metricCell(selection, pool, instance, limits, mode) {
   const dual = isDual(sc ?? 1, oc ?? 1, qc ?? 1, required, safeLimits);
   const abstained = mode === 'kar' ? status !== 'SATISFIED' : ids.length === 0;
   const claimsSufficient = !abstained;
-  const feasible = minimumFeasibleSize(poolList, instance, safeLimits) !== null;
-  const selected = ids.map((id) =>
-    poolList.find((item) => {
-      const idRead = safeOwnRead(item, 'id');
-      return idRead.ok && idRead.present && idRead.value === id;
-    })
-  );
+  const feasible =
+    minimumFeasibleSize(safePool, safeInstance, safeLimits) !== null;
+  const selected = ids.map((id) => poolById.get(id));
   const unrequested = selected.filter((item) => {
     if (!item) return false;
-    const relRead = safeOwnRead(item, 'relation');
-    if (!relRead.ok || !relRead.present) return false;
-    const relation = relRead.value;
+    if (!ownProp.call(item, 'relation')) return false;
+    const relation = item.relation;
     if (relation === 'irrelevant') return true;
     if (required.opposition.length === 0 && relation === 'contradict')
       return true;
@@ -385,12 +571,12 @@ export function metricCell(selection, pool, instance, limits, mode) {
     falseSufficient: claimsSufficient && dual === 0,
     falseAbsence: abstained && feasible,
     unrequested,
-    independent: selected.some((item) => {
-      const srcRead = safeOwnRead(item, 'sourceId');
-      return (
-        srcRead.ok && srcRead.present && srcRead.value === 'regulator-memo'
-      );
-    }),
+    independent: selected.some(
+      (item) =>
+        item !== undefined &&
+        ownProp.call(item, 'sourceId') &&
+        item.sourceId === 'regulator-memo'
+    ),
   };
 }
 
@@ -402,19 +588,32 @@ function topByScore(pool, K) {
     .map((item) => item.id);
 }
 
-function mmrIds(pool, K, diversifyAndDedupe) {
-  if (typeof diversifyAndDedupe !== 'function') {
-    throw new TypeError('diversifyAndDedupe must be a function');
-  }
+function mmrIds(pool, poolByBlockId, K, diversifyAndDedupe) {
+  assertFunction(diversifyAndDedupe, 'diversifyAndDedupe');
   const hits = pool.map((item) => ({
     blockId: item.blockId,
     score: item.score,
     text: item.text,
     source: item.sourceId,
   }));
-  return diversifyAndDedupe(hits, { k: K }).map((hit) => {
-    const item = pool.find((entry) => entry.blockId === hit.blockId);
-    if (!item) throw new Error(`MMR returned unknown block ${hit.blockId}`);
+  let rawSelected;
+  try {
+    rawSelected = diversifyAndDedupe(hits, { k: K });
+  } catch (err) {
+    throw new TypeError('diversifyAndDedupe threw', { cause: err });
+  }
+  const selectedHits = assertArrayCopy(rawSelected, 'diversifyAndDedupe()');
+  return selectedHits.map((hit, idx) => {
+    const blockField = safeOwnRead(hit, 'blockId');
+    if (!blockField.ok || !blockField.present) {
+      throw new TypeError(`MMR hit[${idx}].blockId is required`);
+    }
+    const item = poolByBlockId.get(blockField.value);
+    if (!item) {
+      throw new Error(
+        `MMR returned unknown block ${safeFormatValue(blockField.value)}`
+      );
+    }
     return item.id;
   });
 }
@@ -440,8 +639,15 @@ function baseline(ids, pool, instance, limits) {
 export function unionByScore(pools) {
   const poolLists = assertArrayCopy(pools, 'pools');
   const map = new Map();
+  let totalItems = 0;
   for (let pIndex = 0; pIndex < poolLists.length; pIndex += 1) {
     const pool = assertArrayCopy(poolLists[pIndex], `pools[${pIndex}]`);
+    totalItems += pool.length;
+    if (totalItems > MAX_ARRAY_ITEMS) {
+      throw new RangeError(
+        `Total items across pools exceeds maximum ${MAX_ARRAY_ITEMS}`
+      );
+    }
     for (let i = 0; i < pool.length; i += 1) {
       const item = cloneOwnRecord(pool[i], `pools[${pIndex}][${i}]`);
       if (!ownProp.call(item, 'id')) {
@@ -473,23 +679,20 @@ export function unionByScore(pools) {
 }
 
 export function poolRecall(pool, instance) {
-  const poolList = assertArrayCopy(pool, 'pool');
+  const safePool = snapshotPool(pool, 'pool');
   const required = readRequiredLists(instance);
-  if (poolList.length === 0) {
+  const safeInstance = { required };
+  if (safePool.length === 0) {
     const zeros = zeroCoverage(required);
     return { support: zeros.sc, opposition: zeros.oc, qualifier: zeros.qc };
   }
-  const covered = coverageOfIds(
-    poolList.map((item, idx) => {
-      const idRead = safeOwnRead(item, 'id');
-      if (!idRead.ok || !idRead.present) {
-        throw new TypeError(`pool[${idx}].id is required`);
-      }
-      return idRead.value;
-    }),
-    poolList,
-    instance
-  );
+  const ids = safePool.map((item, idx) => {
+    if (!ownProp.call(item, 'id')) {
+      throw new TypeError(`pool[${idx}].id is required`);
+    }
+    return item.id;
+  });
+  const covered = coverageOfIds(ids, safePool, safeInstance);
   return {
     support: covered.sc,
     opposition: covered.oc,
@@ -516,7 +719,7 @@ export function oppositionRanks(scored, instance) {
     }
     const oMask = readMaskInt(maskField.value, 'o', `scored[${index}]`);
     if (oMask !== 0 && first === null) first = index + 1;
-    mask |= oMask;
+    mask = (mask | oMask) >>> 0;
     if (full === null && bitCount(mask) === count) full = index + 1;
   }
   return { first, full };
@@ -550,7 +753,15 @@ export function ndcgAtK(idsInRankOrder, pool, K) {
   const gains = [...gainOf.values()].sort((a, b) => b - a).slice(0, budget);
   const ideal = dcg(gains);
   if (ideal === 0) return null;
-  const actual = dcg(rankIds.slice(0, budget).map((id) => gainOf.get(id) ?? 0));
+  const uniqueRankIds = [];
+  const seenIds = new Set();
+  for (let i = 0; i < rankIds.length && uniqueRankIds.length < budget; i += 1) {
+    const id = rankIds[i];
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    uniqueRankIds.push(id);
+  }
+  const actual = dcg(uniqueRankIds.map((id) => gainOf.get(id) ?? 0));
   return actual / ideal;
 }
 
@@ -571,72 +782,94 @@ export function evaluatePrepared(
   productionHitsByK,
   diversifyAndDedupe
 ) {
-  readRequiredLists(instance);
-  const scoredList = assertArrayCopy(scored, 'scored');
-  const ceilingList = assertArrayCopy(ceiling, 'ceiling');
-  const counterList = assertArrayCopy(counterScored, 'counterScored');
-  const qualifierList = assertArrayCopy(qualifierScored, 'qualifierScored');
+  const required = readRequiredLists(instance);
+  const idField = safeOwnRead(instance, 'id');
+  if (!idField.ok) {
+    throw new TypeError('Unable to read instance.id');
+  }
+  const instanceId = idField.present ? idField.value : undefined;
+
   const passagesField = safeOwnRead(instance, 'passages');
   if (!passagesField.ok || !passagesField.present) {
     throw new TypeError('instance.passages must be an array');
   }
-  const passagesList = assertArrayCopy(
+  const corpusSize = assertArrayLength(
     passagesField.value,
     'instance.passages'
   );
 
+  // Validate productionHitsByK is a real Map up-front
+  readMapEntry(productionHitsByK, BUDGETS[0], 'productionHitsByK');
+
+  const scoredList = snapshotPool(scored, 'scored');
+  const ceilingList = snapshotPool(ceiling, 'ceiling');
+  const counterList = snapshotPool(counterScored, 'counterScored');
+  const qualifierList = snapshotPool(qualifierScored, 'qualifierScored');
+
+  const ceilingByBlockId = new Map();
+  for (let i = 0; i < ceilingList.length; i += 1) {
+    const entry = ceilingList[i];
+    if (!ownProp.call(entry, 'blockId') || !ownProp.call(entry, 'id')) {
+      throw new TypeError(`ceiling[${i}] must have own blockId and id`);
+    }
+    if (!ceilingByBlockId.has(entry.blockId)) {
+      ceilingByBlockId.set(entry.blockId, entry);
+    }
+  }
+
+  const safeInstance = { required };
+  for (const key of ['tau', 'gamma', 'qTau']) {
+    const field = safeOwnRead(instance, key);
+    if (!field.ok) {
+      throw new TypeError(`Unable to read instance.${key}`);
+    }
+    if (field.present && field.value !== undefined) {
+      safeInstance[key] = assertNonNegativeFiniteNumber(
+        field.value,
+        `instance.${key}`
+      );
+    }
+  }
+
   const byK = {};
   for (const K of BUDGETS) {
-    const limits = limitsFor(instance, K);
-    let production = [];
-    if (productionHitsByK !== null && productionHitsByK !== undefined) {
-      let getter;
-      try {
-        getter = productionHitsByK.get;
-      } catch {
-        throw new TypeError('Unable to read productionHitsByK');
-      }
-      if (typeof getter === 'function') {
-        try {
-          production = getter.call(productionHitsByK, K) ?? [];
-        } catch {
-          throw new TypeError('Unable to read productionHitsByK');
-        }
-      }
-    }
-    const productionList = assertArrayCopy(
-      production,
-      `productionHitsByK.get(${K})`
+    const limits = limitsFor(safeInstance, K);
+    const rawProduction = readMapEntry(
+      productionHitsByK,
+      K,
+      'productionHitsByK'
     );
+    const productionList =
+      rawProduction === undefined || rawProduction === null
+        ? []
+        : assertArrayCopy(rawProduction, `productionHitsByK.get(${K})`);
     const productionIds = productionList.map((hit, idx) => {
       const blockField = safeOwnRead(hit, 'blockId');
       if (!blockField.ok || !blockField.present) {
         throw new TypeError(`production hit[${idx}].blockId is required`);
       }
-      const item = ceilingList.find(
-        (entry) => entry.blockId === blockField.value
-      );
+      const item = ceilingByBlockId.get(blockField.value);
       if (!item) {
         throw new Error(
-          `Production hit ${blockField.value} missing from ceiling on ${instance.id}`
+          `Production hit ${safeFormatValue(blockField.value)} missing from ceiling on ${safeFormatValue(instanceId)}`
         );
       }
       return item.id;
     });
     byK[K] = {
-      B0: baseline(topByScore(scoredList, K), scoredList, instance, limits),
-      B1: baseline(productionIds, ceilingList, instance, limits),
+      B0: baseline(topByScore(scoredList, K), scoredList, safeInstance, limits),
+      B1: baseline(productionIds, ceilingList, safeInstance, limits),
       B1pool:
         K === 5
           ? baseline(
-              mmrIds(ceilingList, K, diversifyAndDedupe),
+              mmrIds(ceilingList, ceilingByBlockId, K, diversifyAndDedupe),
               ceilingList,
-              instance,
+              safeInstance,
               limits
             )
           : null,
-      ORACLE: kar('oracle', ceilingList, instance, limits),
-      GREEDY: kar('greedy', ceilingList, instance, limits),
+      ORACLE: kar('oracle', ceilingList, safeInstance, limits),
+      GREEDY: kar('greedy', ceilingList, safeInstance, limits),
     };
     byK[K].B0.ndcg = ndcgAtK(byK[K].B0.ids, ceilingList, K);
     byK[K].ORACLE.ndcg = ndcgAtK(byK[K].ORACLE.ids, ceilingList, K);
@@ -644,21 +877,23 @@ export function evaluatePrepared(
 
   const lexical = {};
   const dual = {};
+  const unitedByDepth = new Map();
   for (const depth of DEPTHS) {
     const queryPool = scoredList.slice(0, depth);
     const united = unionByScore([queryPool, counterList.slice(0, depth)]);
+    unitedByDepth.set(depth, united);
     lexical[depth] = {};
     dual[depth] = {};
     for (const K of BUDGETS) {
-      const limits = limitsFor(instance, K);
+      const limits = limitsFor(safeInstance, K);
       lexical[depth][K] = {
-        ORACLE: kar('oracle', queryPool, instance, limits),
-        GREEDY: kar('greedy', queryPool, instance, limits),
+        ORACLE: kar('oracle', queryPool, safeInstance, limits),
+        GREEDY: kar('greedy', queryPool, safeInstance, limits),
       };
       dual[depth][K] = {
-        ORACLE: kar('oracle', united, instance, limits),
-        GREEDY: kar('greedy', united, instance, limits),
-        TOPK: baseline(topByScore(united, K), united, instance, limits),
+        ORACLE: kar('oracle', united, safeInstance, limits),
+        GREEDY: kar('greedy', united, safeInstance, limits),
+        TOPK: baseline(topByScore(united, K), united, safeInstance, limits),
       };
     }
   }
@@ -673,19 +908,19 @@ export function evaluatePrepared(
     qualifierProbe[K] = kar(
       'oracle',
       probePool,
-      instance,
-      limitsFor(instance, K)
+      safeInstance,
+      limitsFor(safeInstance, K)
     );
   }
 
   const candidateRecall = {};
   const counterRecall = {};
   for (const depth of DEPTHS) {
-    candidateRecall[depth] = poolRecall(scoredList.slice(0, depth), instance);
-    counterRecall[depth] = poolRecall(
-      unionByScore([scoredList.slice(0, depth), counterList.slice(0, depth)]),
-      instance
+    candidateRecall[depth] = poolRecall(
+      scoredList.slice(0, depth),
+      safeInstance
     );
+    counterRecall[depth] = poolRecall(unitedByDepth.get(depth), safeInstance);
   }
 
   return {
@@ -695,22 +930,23 @@ export function evaluatePrepared(
     qualifierProbe,
     candidateRecall,
     counterRecall,
-    ranks: oppositionRanks(scoredList, instance),
+    ranks: oppositionRanks(scoredList, safeInstance),
     counterRanks: oppositionRanks(
       unionByScore([scoredList, counterList]),
-      instance
+      safeInstance
     ),
-    corpusSize: passagesList.length,
+    corpusSize,
     scoredCount: scoredList.length,
   };
 }
 
 export function sensitivityOracle(ceiling, instance, K, tau, gamma) {
-  const ceilingList = assertArrayCopy(ceiling, 'ceiling');
-  readRequiredLists(instance);
+  const ceilingList = snapshotPool(ceiling, 'ceiling');
+  const required = readRequiredLists(instance);
+  const safeInstance = { required };
   const budget = assertNonNegativeInt(K, 'K');
-  const safeTau = assertFiniteNumber(tau, 'tau');
-  const safeGamma = assertFiniteNumber(gamma, 'gamma');
+  const safeTau = assertNonNegativeFiniteNumber(tau, 'tau');
+  const safeGamma = assertNonNegativeFiniteNumber(gamma, 'gamma');
   const limits = { K: budget, tau: safeTau, gamma: safeGamma, qTau: safeGamma };
-  return kar('oracle', ceilingList, instance, limits);
+  return kar('oracle', ceilingList, safeInstance, limits);
 }
