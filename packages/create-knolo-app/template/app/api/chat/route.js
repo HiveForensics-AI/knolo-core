@@ -5,6 +5,20 @@ import { mountPack } from '@knolo/core/node';
 
 const PACK_PATH = path.resolve(process.cwd(), 'dist/knowledge.knolo');
 
+function truncateSnippet(text, maxUnits = 220) {
+  const normalized = text.replace(/\s+/g, ' ');
+  if (normalized.length <= maxUnits) {
+    return normalized;
+  }
+  const last = normalized.charCodeAt(maxUnits - 1);
+  const next = normalized.charCodeAt(maxUnits);
+  const end =
+    last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
+      ? maxUnits - 1
+      : maxUnits;
+  return normalized.slice(0, end);
+}
+
 export async function POST(request) {
   const body = await request.json().catch(() => ({}));
   const message =
@@ -34,7 +48,7 @@ export async function POST(request) {
     title: kb.headings?.[hit.blockId] || hit.source || `Block ${hit.blockId}`,
     path: kb.docIds?.[hit.blockId] || hit.source,
     score: hit.score,
-    snippet: hit.text.replace(/\s+/g, ' ').slice(0, 220),
+    snippet: truncateSnippet(hit.text, 220),
   }));
 
   const answer =

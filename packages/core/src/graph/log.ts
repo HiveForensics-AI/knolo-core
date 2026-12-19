@@ -7,6 +7,9 @@ import {
   normalizeClaimLabel,
 } from './claim_graph.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
+function cmpStr(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 export type ClaimOp =
   | {
@@ -43,12 +46,17 @@ export function appendOp(log: ClaimGraphLog, op: ClaimOp): ClaimGraphLog {
   return { version: 1, ops: [...log.ops, op] };
 }
 
-export function mergeClaimGraphLogs(a: ClaimGraphLog, b: ClaimGraphLog): ClaimGraphLog {
+export function mergeClaimGraphLogs(
+  a: ClaimGraphLog,
+  b: ClaimGraphLog
+): ClaimGraphLog {
   return { version: 1, ops: [...a.ops, ...b.ops].sort(compareOps) };
 }
 
 export function serializeClaimGraphLog(log: ClaimGraphLog): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ version: 1, ops: [...log.ops].sort(compareOps) }));
+  return new TextEncoder().encode(
+    JSON.stringify({ version: 1, ops: [...log.ops].sort(compareOps) })
+  );
 }
 
 export function deserializeClaimGraphLog(data: Uint8Array): ClaimGraphLog {
@@ -64,12 +72,20 @@ export function applyClaimGraphLog(
   log: ClaimGraphLog
 ): ClaimGraph {
   const baseGraph = isPack(graphOrPack)
-    ? graphOrPack.claimGraph ?? { version: 1 as const, nodes: [], edges: [] }
+    ? (graphOrPack.claimGraph ?? { version: 1 as const, nodes: [], edges: [] })
     : graphOrPack;
 
-  const nodeById = new Map<string, ClaimNode>(baseGraph.nodes.map((n) => [n.id, { ...n, props: n.props ? { ...n.props } : undefined }]));
+  const nodeById = new Map<string, ClaimNode>(
+    baseGraph.nodes.map((n) => [
+      n.id,
+      { ...n, props: n.props ? { ...n.props } : undefined },
+    ])
+  );
   const edgeById = new Map<string, ClaimEdge>(
-    baseGraph.edges.map((e) => [e.id, { ...e, evidence: canonicalEvidence(e.evidence) }])
+    baseGraph.edges.map((e) => [
+      e.id,
+      { ...e, evidence: canonicalEvidence(e.evidence) },
+    ])
   );
 
   const nodeStamp = new Map<string, [number, string]>();
@@ -83,7 +99,11 @@ export function applyClaimGraphLog(
       const prev = nodeStamp.get(id);
       if (!prev || compareStamp([op.ts, op.actor], prev) >= 0) {
         nodeStamp.set(id, [op.ts, op.actor]);
-        nodeById.set(id, { id, label, props: op.props ? { ...op.props } : undefined });
+        nodeById.set(id, {
+          id,
+          label,
+          props: op.props ? { ...op.props } : undefined,
+        });
       }
       continue;
     }
@@ -96,7 +116,10 @@ export function applyClaimGraphLog(
         addStamp.set(edgeId, [op.ts, op.actor]);
       }
       const existing = edgeById.get(edgeId);
-      const mergedEvidence = canonicalEvidence([...(existing?.evidence ?? []), ...evidence]);
+      const mergedEvidence = canonicalEvidence([
+        ...(existing?.evidence ?? []),
+        ...evidence,
+      ]);
       edgeById.set(edgeId, {
         id: edgeId,
         from: op.from,
@@ -130,21 +153,18 @@ export function applyClaimGraphLog(
     }
   }
 
-  return finalizeGraph({ version: 1, nodes: [...nodeById.values()], edges: [...edgeById.values()] });
-}
-
-// Order by UTF-16 code units, the same order as Array.prototype.sort() with no
-// comparator. localeCompare() depends on the host's ICU locale, which would let
-// the same input produce different results on different machines.
-function compareCodeUnits(left: string, right: string): number {
-  return left < right ? -1 : left > right ? 1 : 0;
+  return finalizeGraph({
+    version: 1,
+    nodes: [...nodeById.values()],
+    edges: [...edgeById.values()],
+  });
 }
 
 function compareOps(a: ClaimOp, b: ClaimOp): number {
   if (a.ts !== b.ts) return a.ts - b.ts;
-  const actorCmp = compareCodeUnits(a.actor, b.actor);
+  const actorCmp = cmpStr(a.actor, b.actor);
   if (actorCmp !== 0) return actorCmp;
-  return compareCodeUnits(stableSerializeOp(a), stableSerializeOp(b));
+  return cmpStr(stableSerializeOp(a), stableSerializeOp(b));
 }
 
 function stableSerializeOp(op: ClaimOp): string {
@@ -159,7 +179,7 @@ function stableSerializeOp(op: ClaimOp): string {
 
 function compareStamp(a: [number, string], b: [number, string]): number {
   if (a[0] !== b[0]) return a[0] - b[0];
-  return compareCodeUnits(a[1], b[1]);
+  return cmpStr(a[1], b[1]);
 }
 
 function isPack(input: ClaimGraph | Pack): input is Pack {
