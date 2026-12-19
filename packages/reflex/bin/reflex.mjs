@@ -172,12 +172,22 @@ async function calibrate(args) {
 function normalizeInput(input) {
   return {
     ...input,
-    sources: (input.sources ?? []).map((source) => ({
-      ...source,
-      bytes: source.bytes
-        ? Uint8Array.from(Buffer.from(source.bytes, 'base64'))
-        : new TextEncoder().encode(source.text ?? ''),
-    })),
+    sources: (input.sources ?? []).map((source) => {
+      if (!source.bytes) {
+        return {
+          ...source,
+          bytes: new TextEncoder().encode(source.text ?? ''),
+        };
+      }
+      const decoded = Buffer.from(source.bytes, 'base64');
+      if (decoded.toString('base64') !== source.bytes) {
+        throw new Error('Invalid base64 in source.bytes.');
+      }
+      return {
+        ...source,
+        bytes: Uint8Array.from(decoded),
+      };
+    }),
   };
 }
 
