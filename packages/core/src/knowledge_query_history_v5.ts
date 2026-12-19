@@ -37,16 +37,18 @@ export function appendKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1, 
 }
 
 export function verifyKnowledgeQueryHistoryV5(history: KnowledgeQueryHistoryV1): void {
-  if (!history || history.version !== 1 || !Array.isArray(history.entries) || !isDigest(history.historyRoot)) throw new Error('Malformed V5 query history.');
+  if (!isPlainObject(history) || history.version !== 1 || !Array.isArray(history.entries) || !isDigest(history.historyRoot)) throw new Error('Malformed V5 query history.');
   let previousAt = -1;
-  history.entries.forEach((entry, index) => {
-    if (entry.version !== 1 || entry.sequence !== index + 1 || !Number.isSafeInteger(entry.at) || entry.at < previousAt || !isDigest(entry.stateRoot) || !isDigest(entry.planRoot) || !isDigest(entry.resultRoot) || !isDigest(entry.entryRoot)) throw new Error('Malformed V5 query history entry.');
+  for (let index = 0; index < history.entries.length; index += 1) {
+    if (!(index in history.entries)) throw new Error('Malformed V5 query history entry.');
+    const entry = history.entries[index];
+    if (!isPlainObject(entry) || entry.version !== 1 || entry.sequence !== index + 1 || !Number.isSafeInteger(entry.at) || Object.is(entry.at, -0) || entry.at < previousAt || !isDigest(entry.stateRoot) || !isDigest(entry.planRoot) || !isDigest(entry.resultRoot) || !isDigest(entry.entryRoot)) throw new Error('Malformed V5 query history entry.');
     validatePlan(entry.plan);
     if (digestDomain('query-plan', canonicalCbor(entry.plan as unknown as CborValue)) !== entry.planRoot) throw new Error('V5 query history plan root mismatch.');
     const body = { at: entry.at, plan: entry.plan, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: 1 as const };
     if (digestDomain('query-history-entry', canonicalCbor(body as unknown as CborValue)) !== entry.entryRoot) throw new Error('V5 query history entry root mismatch.');
     previousAt = entry.at;
-  });
+  }
   if (history.historyRoot !== computeHistoryRoot(history)) throw new Error('V5 query history root mismatch.');
 }
 
@@ -70,15 +72,75 @@ function computeHistoryRoot(history: Pick<KnowledgeQueryHistoryV1, 'version' | '
 function historyToCbor(history: KnowledgeQueryHistoryV1): CborValue { return { entries: history.entries.map(entryToCbor), historyRoot: history.historyRoot, version: history.version }; }
 function entryToCbor(entry: KnowledgeQueryHistoryEntryV1): CborValue { return { at: entry.at, entryRoot: entry.entryRoot, plan: entry.plan as unknown as CborValue, planRoot: entry.planRoot, resultRoot: entry.resultRoot, sequence: entry.sequence, stateRoot: entry.stateRoot, version: entry.version }; }
 function asEntry(value: CborValue): KnowledgeQueryHistoryEntryV1 { const entry = asRecord(value); return { version: asNumber(entry.version) as 1, sequence: asNumber(entry.sequence), at: asNumber(entry.at), stateRoot: asDigest(entry.stateRoot), plan: asPlan(entry.plan), planRoot: asDigest(entry.planRoot), resultRoot: asDigest(entry.resultRoot), entryRoot: asDigest(entry.entryRoot) }; }
-function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 { const plan = asRecord(value as CborValue); const filters = plan.filters; if (!Array.isArray(filters)) throw new Error('Malformed V5 query history plan filters.'); const result: KnowledgeQueryPlanV1 = { version: asNumber(plan.version) as 1, source: asString(plan.source) as 'knowledge-image-v5', kind: plan.kind === null ? null : asString(plan.kind), filters: filters.map((filter) => { const item = asRecord(filter); return { field: asString(item.field), op: '=' as const, value: scalar(item.value) }; }), search: plan.search === null ? null : asString(plan.search), limit: asNumber(plan.limit) }; if (plan.orderBy !== undefined) { const order = asRecord(plan.orderBy); result.orderBy = { field: asString(order.field), direction: asString(order.direction) as 'asc' | 'desc' }; } if (plan.joins !== undefined) { if (!Array.isArray(plan.joins)) throw new Error('Malformed V5 query history joins.'); result.joins = plan.joins.map((join) => { const item = asRecord(join); return { kind: item.kind === null ? null : asString(item.kind), leftField: asString(item.leftField), rightField: asString(item.rightField) }; }); } if (plan.textQuery !== undefined) result.textQuery = asTextQuery(plan.textQuery); validatePlan(result); return result; }
-function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 { const textQuery = asRecord(value as CborValue); const mode = asString(textQuery.mode); const rank = asString(textQuery.rank); if (mode !== 'all' && mode !== 'any' && mode !== 'partial') throw new Error('Malformed V5 query history text query.'); if (rank !== 'id' && rank !== 'relevance') throw new Error('Malformed V5 query history text query.'); if (!Array.isArray(textQuery.terms)) throw new Error('Malformed V5 query history text query.'); return { mode, rank, terms: textQuery.terms.map((term) => { const item = asRecord(term); if (typeof item.phrase !== 'boolean') throw new Error('Malformed V5 query history text query term.'); const text = asString(item.text); if (!text) throw new Error('Malformed V5 query history text query term.'); return { phrase: item.phrase, text }; }) }; }
-function validatePlan(plan: KnowledgeQueryPlanV1): void { if (!plan || plan.version !== 1 || plan.source !== 'knowledge-image-v5' || (plan.kind !== null && typeof plan.kind !== 'string') || !Array.isArray(plan.filters) || (plan.search !== null && typeof plan.search !== 'string') || !Number.isSafeInteger(plan.limit) || plan.limit < 1 || plan.limit > 1000) throw new Error('Malformed V5 query history plan.'); for (const filter of plan.filters) if (!filter || typeof filter.field !== 'string' || filter.op !== '=' || !isScalar(filter.value)) throw new Error('Malformed V5 query history filter.'); if (plan.orderBy && (typeof plan.orderBy.field !== 'string' || plan.orderBy.direction !== 'asc' && plan.orderBy.direction !== 'desc')) throw new Error('Malformed V5 query history ordering.'); if (plan.joins && (!Array.isArray(plan.joins) || plan.joins.some((join) => !join || typeof join.leftField !== 'string' || typeof join.rightField !== 'string' || join.kind !== null && typeof join.kind !== 'string'))) throw new Error('Malformed V5 query history joins.'); if (plan.textQuery !== undefined) { const textQuery = plan.textQuery; if (plan.search !== null || (textQuery.mode !== 'all' && textQuery.mode !== 'any' && textQuery.mode !== 'partial') || (textQuery.rank !== 'id' && textQuery.rank !== 'relevance') || !Array.isArray(textQuery.terms) || textQuery.terms.some((term) => !term || typeof term.text !== 'string' || term.text.length === 0 || typeof term.phrase !== 'boolean')) throw new Error('Malformed V5 query history text query.'); } }
-function scalar(value: CborValue | undefined): null | boolean | number | string { if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value; throw new Error('Malformed V5 query history scalar.'); }
-function isScalar(value: unknown): value is null | boolean | number | string { return value === null || typeof value === 'boolean' || typeof value === 'number' && Number.isSafeInteger(value) || typeof value === 'string'; }
+function asPlan(value: CborValue | undefined): KnowledgeQueryPlanV1 {
+  const plan = asRecord(value as CborValue);
+  const filters = own(plan, 'filters');
+  if (!Array.isArray(filters)) throw new Error('Malformed V5 query history plan filters.');
+  const result: KnowledgeQueryPlanV1 = {
+    version: asNumber(own(plan, 'version')) as 1,
+    source: asString(own(plan, 'source')) as 'knowledge-image-v5',
+    kind: own(plan, 'kind') === null ? null : asString(own(plan, 'kind')),
+    filters: filters.map((filter) => {
+      const item = asRecord(filter);
+      if (own(item, 'op') !== '=') throw new Error('Malformed V5 query history filter.');
+      return { field: asString(own(item, 'field')), op: '=' as const, value: scalar(own(item, 'value')) };
+    }),
+    search: own(plan, 'search') === null ? null : asString(own(plan, 'search')),
+    limit: asNumber(own(plan, 'limit')),
+  };
+  if (own(plan, 'orderBy') !== undefined) {
+    const order = asRecord(own(plan, 'orderBy') as CborValue);
+    result.orderBy = { field: asString(own(order, 'field')), direction: asString(own(order, 'direction')) as 'asc' | 'desc' };
+  }
+  if (own(plan, 'joins') !== undefined) {
+    const joins = own(plan, 'joins');
+    if (!Array.isArray(joins)) throw new Error('Malformed V5 query history joins.');
+    result.joins = joins.map((join) => {
+      const item = asRecord(join);
+      return { kind: own(item, 'kind') === null ? null : asString(own(item, 'kind')), leftField: asString(own(item, 'leftField')), rightField: asString(own(item, 'rightField')) };
+    });
+  }
+  if (own(plan, 'textQuery') !== undefined) result.textQuery = asTextQuery(own(plan, 'textQuery'));
+  validatePlan(result);
+  return result;
+}
+function asTextQuery(value: CborValue | undefined): KnowledgeTextQueryV1 { const textQuery = asRecord(value as CborValue); const mode = asString(own(textQuery, 'mode')); const rank = asString(own(textQuery, 'rank')); if (mode !== 'all' && mode !== 'any' && mode !== 'partial') throw new Error('Malformed V5 query history text query.'); if (rank !== 'id' && rank !== 'relevance') throw new Error('Malformed V5 query history text query.'); const terms = own(textQuery, 'terms'); if (!Array.isArray(terms)) throw new Error('Malformed V5 query history text query.'); return { mode, rank, terms: terms.map((term) => { const item = asRecord(term); if (typeof own(item, 'phrase') !== 'boolean') throw new Error('Malformed V5 query history text query term.'); const text = asString(own(item, 'text')); if (!text) throw new Error('Malformed V5 query history text query term.'); return { phrase: own(item, 'phrase') as boolean, text }; }) }; }
+function validatePlan(plan: KnowledgeQueryPlanV1): void {
+  if (!isPlainObject(plan) || plan.version !== 1 || plan.source !== 'knowledge-image-v5' || (plan.kind !== null && typeof plan.kind !== 'string') || !Array.isArray(plan.filters) || (plan.search !== null && typeof plan.search !== 'string') || !Number.isSafeInteger(plan.limit) || Object.is(plan.limit, -0) || plan.limit < 1 || plan.limit > 1000) throw new Error('Malformed V5 query history plan.');
+  for (let i = 0; i < plan.filters.length; i += 1) {
+    if (!(i in plan.filters)) throw new Error('Malformed V5 query history filter.');
+    const filter = plan.filters[i];
+    if (!isPlainObject(filter) || typeof filter.field !== 'string' || filter.op !== '=' || !isScalar(filter.value)) throw new Error('Malformed V5 query history filter.');
+  }
+  if (plan.orderBy !== undefined) {
+    if (!isPlainObject(plan.orderBy) || typeof plan.orderBy.field !== 'string' || (plan.orderBy.direction !== 'asc' && plan.orderBy.direction !== 'desc')) throw new Error('Malformed V5 query history ordering.');
+  }
+  if (plan.joins !== undefined) {
+    if (!Array.isArray(plan.joins)) throw new Error('Malformed V5 query history joins.');
+    for (let i = 0; i < plan.joins.length; i += 1) {
+      if (!(i in plan.joins)) throw new Error('Malformed V5 query history joins.');
+      const join = plan.joins[i];
+      if (!isPlainObject(join) || typeof join.leftField !== 'string' || typeof join.rightField !== 'string' || (join.kind !== null && typeof join.kind !== 'string')) throw new Error('Malformed V5 query history joins.');
+    }
+  }
+  if (plan.textQuery !== undefined) {
+    const textQuery = plan.textQuery;
+    if (!isPlainObject(textQuery) || plan.search !== null || (textQuery.mode !== 'all' && textQuery.mode !== 'any' && textQuery.mode !== 'partial') || (textQuery.rank !== 'id' && textQuery.rank !== 'relevance') || !Array.isArray(textQuery.terms)) throw new Error('Malformed V5 query history text query.');
+    for (let i = 0; i < textQuery.terms.length; i += 1) {
+      if (!(i in textQuery.terms)) throw new Error('Malformed V5 query history text query.');
+      const term = textQuery.terms[i];
+      if (!isPlainObject(term) || typeof term.text !== 'string' || term.text.length === 0 || typeof term.phrase !== 'boolean') throw new Error('Malformed V5 query history text query.');
+    }
+  }
+}
+function scalar(value: CborValue | undefined): null | boolean | number | string { if (isScalar(value)) return value; throw new Error('Malformed V5 query history scalar.'); }
+function isScalar(value: unknown): value is null | boolean | number | string { return value === null || typeof value === 'boolean' || (typeof value === 'number' && Number.isSafeInteger(value) && !Object.is(value, -0)) || typeof value === 'string'; }
+function own(record: Record<string, CborValue>, key: string): CborValue | undefined { return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined; }
+function isPlainObject(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Uint8Array); }
 function normalizeCbor(value: CborValue): CborValue { if (typeof value === 'bigint' && value >= BigInt(Number.MIN_SAFE_INTEGER) && value <= BigInt(Number.MAX_SAFE_INTEGER)) return Number(value); if (Array.isArray(value)) return value.map(normalizeCbor); if (value && typeof value === 'object' && !(value instanceof Uint8Array)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, normalizeCbor(item)])) as unknown as CborValue; return value; }
 function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) throw new Error('Malformed V5 query history record.'); return value as Record<string, CborValue>; }
 function asString(value: CborValue | undefined): string { if (typeof value !== 'string') throw new Error('Malformed V5 query history text.'); return value; }
-function asNumber(value: CborValue | undefined): number { if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error('Malformed V5 query history integer.'); return value; }
+function asNumber(value: CborValue | undefined): number { if (typeof value !== 'number' || !Number.isSafeInteger(value) || Object.is(value, -0)) throw new Error('Malformed V5 query history integer.'); return value; }
 function asDigest(value: CborValue | undefined): Digest { const digest = asString(value); try { digestBytes(digest); return digest; } catch { throw new Error('Malformed V5 query history digest.'); } }
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
-function validateAt(at: number): void { if (!Number.isSafeInteger(at) || at < 0) throw new Error('V5 query history time must be a non-negative safe integer.'); }
+function validateAt(at: number): void { if (!Number.isSafeInteger(at) || Object.is(at, -0) || at < 0) throw new Error('V5 query history time must be a non-negative safe integer.'); }

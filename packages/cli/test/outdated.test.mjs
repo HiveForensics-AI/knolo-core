@@ -309,3 +309,66 @@ test('help and a missing lockfile use the command exit path', () => {
   assert.equal(missing.stdout, '');
   assert.match(missing.stderr, /knolo\.lock\.json is missing/);
 });
+
+test('collectRegistryList and describeRegistryListPages reject path traversal segments, unsafe maxPages, non-record searchParams, __proto__, and inherited options', async () => {
+  const { collectRegistryList, describeRegistryListPages } = await import(
+    '../bin/registry/pages.mjs'
+  );
+
+  assert.throws(() => describeRegistryListPages(undefined), /non-empty string/);
+  assert.throws(() => describeRegistryListPages('   '), /non-empty string/);
+  assert.throws(() => describeRegistryListPages('packs\n'), /non-empty string/);
+  assert.throws(() => describeRegistryListPages(Symbol('x')), /non-empty string/);
+
+  let fetchCalls = 0;
+  const fetchImpl = async () => {
+    fetchCalls += 1;
+    return jsonResponse({ packs: [] });
+  };
+  const base = {
+    registry: 'https://hub.example.test',
+    segments: ['packs'],
+    itemKey: 'packs',
+    fetchImpl,
+  };
+
+  await assert.rejects(() => collectRegistryList(null), /options must be an object/);
+  await assert.rejects(
+    () => collectRegistryList(Object.create(base)),
+    /segments must be a non-empty array/
+  );
+
+  for (const badSegments of [[], 'packs', ['..', 'admin'], ['.'], ['a/b'], [undefined]]) {
+    await assert.rejects(() => collectRegistryList({ ...base, segments: badSegments }));
+  }
+
+  for (const badItemKey of [undefined, '   ', Symbol('k')]) {
+    await assert.rejects(() => collectRegistryList({ ...base, itemKey: badItemKey }), /itemKey/);
+  }
+
+  await assert.rejects(
+    () => collectRegistryList({ ...base, maxPages: 1e30 }),
+    /page cap must be a positive integer/
+  );
+  await assert.rejects(
+    () => collectRegistryList({ ...base, searchParams: 'abc' }),
+    /searchParams must be an object/
+  );
+  await assert.rejects(
+    () => collectRegistryList({ ...base, searchParams: ['a', 'b'] }),
+    /searchParams must be an object/
+  );
+  await assert.rejects(
+    () =>
+      collectRegistryList({
+        ...base,
+        searchParams: JSON.parse('{"__proto__":{"a":1},"q":"docs"}'),
+      }),
+    /__proto__/
+  );
+  assert.equal(fetchCalls, 0);
+
+  const ok = await collectRegistryList(base);
+  assert.deepEqual(ok.items, []);
+  assert.equal(fetchCalls, 1);
+});

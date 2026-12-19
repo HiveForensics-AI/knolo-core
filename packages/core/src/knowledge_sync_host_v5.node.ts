@@ -45,9 +45,18 @@ export class InMemoryKnowledgeSyncHostAdapterV5
   }
 
   addPeer(peerId: string, handler: InMemoryKnowledgeSyncPeerHandlerV5): this {
-    if (!peerId || this.handlers.has(peerId)) {
+    if (
+      typeof peerId !== 'string' ||
+      peerId.trim().length === 0 ||
+      this.handlers.has(peerId)
+    ) {
       throw new Error(
-        `V5 in-memory sync peer ID is invalid or already registered: ${peerId}.`
+        `V5 in-memory sync peer ID is invalid or already registered: ${String(peerId)}.`
+      );
+    }
+    if (typeof handler !== 'function') {
+      throw new Error(
+        `V5 in-memory sync peer handler must be a function for peer: ${peerId}.`
       );
     }
     this.handlers.set(peerId, handler);
@@ -63,10 +72,24 @@ export class InMemoryKnowledgeSyncHostAdapterV5
     requestBytes: Uint8Array,
     checkpoint?: KnowledgeSyncTransferCheckpointV1
   ): Promise<KnowledgeSyncHostImageTransferV1> {
+    if (
+      !peer ||
+      typeof peer !== 'object' ||
+      Array.isArray(peer) ||
+      typeof peer.peerId !== 'string' ||
+      peer.peerId.trim().length === 0
+    ) {
+      throw new Error('V5 in-memory sync peer is invalid.');
+    }
+    if (!(requestBytes instanceof Uint8Array)) {
+      throw new Error('V5 in-memory sync requestBytes must be a Uint8Array.');
+    }
     const handler = this.handlers.get(peer.peerId);
     if (!handler)
       throw new Error(`V5 in-memory sync peer is unavailable: ${peer.peerId}.`);
-    return handler(requestBytes.slice(), checkpoint);
+    const snapshotCheckpoint =
+      checkpoint === undefined ? undefined : { ...checkpoint };
+    return handler(requestBytes.slice(), snapshotCheckpoint);
   }
 }
 
@@ -94,6 +117,18 @@ export type KnowledgeSyncHostApplyResultV1 = {
 export async function executeKnowledgeSyncHostFastForwardV5(
   options: KnowledgeSyncHostFastForwardOptionsV1
 ): Promise<KnowledgeSyncHostApplyResultV1> {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new Error('V5 sync host fast-forward options must be an object.');
+  }
+  if (
+    (options.localKeyringRoot !== undefined ||
+      options.remoteKeyringRoot !== undefined) &&
+    options.localKeyringRoot !== options.remoteKeyringRoot
+  ) {
+    throw new Error('V5 fast-forward keyring roots do not match.');
+  }
+  // Verify the store is open before invoking transport and admitting replay state.
+  void options.store.stateRoot;
   const deployment = await executeKnowledgeSyncHostDeploymentV5(
     options.deployment
   );

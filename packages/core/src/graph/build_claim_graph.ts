@@ -7,6 +7,7 @@ import {
   normalizeClaimLabel,
 } from './claim_graph.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
+function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
 const DEF_RE = /^([A-Za-z0-9 _-]{2,80})\s+(is|are)\s+(.{2,120})[.?!]/;
 const MD_LINK_RE = /\[([^\]]{1,200})\]\(([^)\s]{1,200})\)/g;
@@ -54,7 +55,7 @@ export function buildClaimGraph(
       addEdge(local, nodeById, subject, 'is', objectSnippet, [i]);
     }
 
-    local.sort((a, b) => a.id.localeCompare(b.id));
+    local.sort((a, b) => cmpStr(a.id, b.id));
     for (const edge of local.slice(0, maxEdgesPerDoc)) {
       const existing = edgeById.get(edge.id);
       if (existing) {

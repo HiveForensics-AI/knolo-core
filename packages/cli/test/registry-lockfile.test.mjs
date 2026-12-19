@@ -125,3 +125,54 @@ test('isHubAddInvocation routes flag-first Hub add invocations without corruptin
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('validatePackManifest enforces plain own fields, safe options, clean identifiers, non-negative-zero sizeBytes, and sha256 stateRoot', async () => {
+  const { validatePackManifest } = await import('../bin/registry/manifest.mjs');
+  const valid = {
+    name: 'acme/guide',
+    version: '1.0.0',
+    sha256: 'a'.repeat(64),
+    url: 'https://blob.example/pack.knolo',
+    sizeBytes: 128,
+    format: 'V5',
+    stateRoot: `sha256-${'b'.repeat(64)}`,
+  };
+
+  assert.deepEqual(validatePackManifest(valid, null), {
+    ...valid,
+    yanked: false,
+  });
+
+  // Inherited prototype fields must be ignored.
+  const inherited = Object.create(valid);
+  assert.throws(() => validatePackManifest(inherited), /invalid pack manifest|missing name/);
+
+  // Non-plain objects must be rejected.
+  assert.throws(() => validatePackManifest(new Date()), /invalid pack manifest/);
+
+  // Blank, padded, control-char, or reserved name/version must be rejected.
+  for (const bad of ['   ', ' acme/guide', 'acme/guide\n', '__proto__', 'constructor']) {
+    assert.throws(() => validatePackManifest({ ...valid, name: bad }), /name is invalid/);
+    assert.throws(() => validatePackManifest({ ...valid, version: bad }), /version is invalid/);
+  }
+
+  // -0 sizeBytes must be rejected.
+  assert.throws(() => validatePackManifest({ ...valid, sizeBytes: -0 }), /sizeBytes/);
+
+  // Malformed stateRoot must be rejected while preserving missing V5 error wording.
+  assert.throws(
+    () => validatePackManifest({ ...valid, stateRoot: '' }),
+    /stateRoot is required for V5 manifests/
+  );
+  assert.throws(
+    () => validatePackManifest({ ...valid, stateRoot: 'not-a-digest' }),
+    /stateRoot must be a sha256 digest/
+  );
+
+  // Control characters in url must be rejected while empty url remains allowed.
+  assert.throws(
+    () => validatePackManifest({ ...valid, url: 'https://blob.example/\r\n' }),
+    /control characters/
+  );
+  assert.equal(validatePackManifest({ ...valid, url: '' }).url, '');
+});
