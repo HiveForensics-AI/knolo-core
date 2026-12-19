@@ -344,3 +344,115 @@ test('flight CLI rejects unknown flags, cross-subcommand flags, empty values, an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('flight CLI rejects duplicate value flags, invalid UTF-8 events, and accepts BOM-prefixed events JSON', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-harden-'));
+  try {
+    const rawEvents = readFileSync(path.join(fixture, 'events.json'));
+    const rawLog = readFileSync(path.join(fixture, 'sample.log'));
+    writeFileSync(path.join(dir, 'events.json'), rawEvents);
+    writeFileSync(path.join(dir, 'sample.log'), rawLog);
+
+    const dup = run(
+      ['flight', 'ingest', '--events', 'events.json', '--events', 'events.json', '--log', 'sample.log', '--out', 'dup.knolo'],
+      dir
+    );
+    assert.equal(dup.status, 1);
+    assert.match(dup.stderr, /Duplicate flight option "--events"/);
+    assert.equal(existsSync(path.join(dir, 'dup.knolo')), false);
+
+    // Invalid UTF-8 inside a JSON string must fail closed instead of substituting U+FFFD.
+    const idx = rawEvents.indexOf(Buffer.from('flight-events-1'));
+    assert.ok(idx > 0);
+    const badUtf8 = Buffer.concat([rawEvents.subarray(0, idx), Buffer.from([0xff]), rawEvents.subarray(idx + 1)]);
+    writeFileSync(path.join(dir, 'bad-utf8.json'), badUtf8);
+    const rejected = run(
+      ['flight', 'ingest', '--events', 'bad-utf8.json', '--log', 'sample.log', '--out', 'bad.knolo'],
+      dir
+    );
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /FLIGHT_EVENTS_INVALID/);
+    assert.equal(existsSync(path.join(dir, 'bad.knolo')), false);
+
+    // UTF-8 BOM-prefixed valid events.json should ingest cleanly.
+    writeFileSync(path.join(dir, 'bom-events.json'), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), rawEvents]));
+    const bom = run(
+      ['flight', 'ingest', '--events', 'bom-events.json', '--log', 'sample.log', '--out', 'bom.knolo'],
+      dir
+    );
+    assert.equal(bom.status, 0, bom.stderr);
+    assert.equal(existsSync(path.join(dir, 'bom.knolo')), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('parseFlightEvents rejects negative zero integers and sparse events arrays', () => {
+  const negByteLength = parseFlightEvents({
+    ...document([]),
+    log: { sha256: 'sha256-' + 'a'.repeat(64), byteLength: -0, format: 'ulog' },
+  });
+  assert.equal(negByteLength.ok, false);
+  assert.equal(negByteLength.code, 'FLIGHT_EVENTS_INVALID');
+
+  for (const field of ['timestampUs', 'byteStart', 'byteEnd']) {
+    const ev = event({ timestampUs: 0, byteStart: 0, byteEnd: 0 });
+    ev[field] = -0;
+    const res = parseFlightEvents(document([ev]));
+    assert.equal(res.ok, false, field);
+    assert.equal(res.code, 'FLIGHT_EVENTS_INVALID', field);
+  }
+
+  const sparse = [event({})];
+  sparse.length = 2;
+  const sparseRes = parseFlightEvents(document(sparse));
+  assert.equal(sparseRes.ok, false);
+  assert.equal(sparseRes.code, 'FLIGHT_EVENTS_INVALID');
+  assert.match(sparseRes.message, /sparse/);
+});
+
+test('flight CLI rejects duplicate --json flag and JSON -0 offsets', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-flight-neg0-dup-'));
+  try {
+    const rawEvents = readFileSync(path.join(fixture, 'events.json'), 'utf8');
+    const rawLog = readFileSync(path.join(fixture, 'sample.log'));
+    writeFileSync(path.join(dir, 'events.json'), rawEvents);
+    writeFileSync(path.join(dir, 'sample.log'), rawLog);
+
+    const dupIngest = run(
+      ['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'dup.knolo', '--json', '--json'],
+      dir
+    );
+    assert.equal(dupIngest.status, 1);
+    assert.match(dupIngest.stderr, /Duplicate flight option "--json"/);
+    assert.equal(existsSync(path.join(dir, 'dup.knolo')), false);
+
+    const ok = run(
+      ['flight', 'ingest', '--events', 'events.json', '--log', 'sample.log', '--out', 'ok.knolo', '--json'],
+      dir
+    );
+    assert.equal(ok.status, 0, ok.stderr);
+
+    const dupVerify = run(
+      ['flight', 'verify-log', '--image', 'ok.knolo', '--log', 'sample.log', '--json', '--json'],
+      dir
+    );
+    assert.equal(dupVerify.status, 1);
+    assert.match(dupVerify.stderr, /Duplicate flight option "--json"/);
+
+    // JSON.parse produces -0 for "-0" literals; CLI ingest must fail closed.
+    const negZeroJson = rawEvents.replace('"byteStart": 0', '"byteStart": -0');
+    assert.notEqual(negZeroJson, rawEvents);
+    writeFileSync(path.join(dir, 'neg-zero.json'), negZeroJson);
+    const negZeroRes = run(
+      ['flight', 'ingest', '--events', 'neg-zero.json', '--log', 'sample.log', '--out', 'neg0.knolo'],
+      dir
+    );
+    assert.equal(negZeroRes.status, 1);
+    assert.match(negZeroRes.stderr, /FLIGHT_EVENTS_INVALID/);
+    assert.equal(existsSync(path.join(dir, 'neg0.knolo')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

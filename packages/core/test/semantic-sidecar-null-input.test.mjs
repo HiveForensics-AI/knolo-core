@@ -16,7 +16,7 @@ function rejectsWith(raw, message) {
 
 test('a sidecar file that holds JSON null is rejected with the sidecar error', () => {
   for (const raw of ['null', ' null \n']) {
-    rejectsWith(raw, 'Unsupported semantic sidecar version: undefined');
+    rejectsWith(raw, 'Invalid semantic sidecar: expected a plain object.');
   }
 });
 
@@ -78,9 +78,10 @@ test('a field that cannot be written as text or as JSON gets a generic descripti
 });
 
 test('other sidecar inputs behave as before', () => {
-  for (const raw of ['[]', '42', '"x"', 'true', '{}']) {
-    rejectsWith(raw, 'Unsupported semantic sidecar version: undefined');
+  for (const raw of ['[]', '42', '"x"', 'true']) {
+    rejectsWith(raw, 'Invalid semantic sidecar: expected a plain object.');
   }
+  rejectsWith('{}', 'Unsupported semantic sidecar version: undefined');
   rejectsWith('{"version":null}', 'Unsupported semantic sidecar version: null');
   rejectsWith('{"version":2}', 'Unsupported semantic sidecar version: 2');
   rejectsWith('{"version":"1"}', 'Unsupported semantic sidecar version: 1');

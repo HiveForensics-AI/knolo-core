@@ -68,6 +68,9 @@ function readJson(file) {
 
 function readRequest(file, image) {
   const request = readJson(file);
+  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+    throw new Error('Evidence Gate request JSON must be an object.');
+  }
   return { ...request, image };
 }
 
@@ -80,10 +83,24 @@ function writeOrPrint(value, out) {
 export function runEvidenceGate(args) {
   const { positional, flags, help, repeated } = parseArgs(args);
   const command = positional[0];
-  if (!command || command === 'help') return { help: true };
+  if (!command) {
+    if (help || Object.keys(flags).length === 0) return { help: true };
+    throw new Error('Missing command. Expected check, explain, or help.');
+  }
+  if (command === 'help') {
+    if (positional.length > 1)
+      throw new Error(`Unexpected argument: ${positional[1]}.`);
+    if (Object.keys(flags).length > 0)
+      throw new Error('help does not accept options.');
+    return { help: true };
+  }
   if (command !== 'check' && command !== 'explain')
     throw new Error(`Unknown command: ${command}.`);
-  if (help) return { help: true };
+  if (help) {
+    if (positional.length > 1)
+      throw new Error(`Unexpected argument: ${positional[1]}.`);
+    return { help: true };
+  }
   const image = Uint8Array.from(readFileSync(required(flags, 'image')));
   const request = readRequest(required(flags, 'request'), image);
   let output;

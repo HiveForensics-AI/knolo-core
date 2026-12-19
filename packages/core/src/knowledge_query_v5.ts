@@ -299,7 +299,7 @@ export function verifyKnowledgeQueryResultV5(
   // enumerable field stays in the canonical bytes, so an extra field fails.
   const normalizeHits = (hits: readonly object[]): CborValue[] =>
     hits.map((hit) => {
-      const normalized: { [key: string]: CborValue } = {};
+      const normalized: { [key: string]: CborValue } = Object.create(null);
       for (const [key, value] of Object.entries(hit)) {
         if (value !== undefined) normalized[key] = value as CborValue;
       }
@@ -423,6 +423,27 @@ function compareUtf8Text(left: string, right: string): number {
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   if (!plan || plan.version !== 1 || plan.source !== 'knowledge-image-v5')
     throw new Error('Malformed V5 query plan.');
+  // A caller can pass a plan object directly, so check what the EQL parser would have checked.
+  if (
+    !Number.isSafeInteger(plan.limit) ||
+    Object.is(plan.limit, -0) ||
+    plan.limit < 1 ||
+    plan.limit > 1000
+  )
+    throw new Error('V5 query plan limit must be between 1 and 1000.');
+  if (
+    (plan.kind !== null && typeof plan.kind !== 'string') ||
+    !Array.isArray(plan.filters) ||
+    (plan.search !== null && typeof plan.search !== 'string')
+  )
+    throw new Error('Malformed V5 query plan.');
+  if (
+    plan.orderBy !== undefined &&
+    (!plan.orderBy ||
+      typeof plan.orderBy.field !== 'string' ||
+      (plan.orderBy.direction !== 'asc' && plan.orderBy.direction !== 'desc'))
+  )
+    throw new Error('Malformed V5 query plan ordering.');
   if (plan.textQuery === undefined) return;
   if (plan.search !== null)
     throw new Error('V5 query plan cannot set search and textQuery together.');

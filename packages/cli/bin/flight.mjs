@@ -99,7 +99,14 @@ export async function runFlightCli(argv) {
     throw new Error('FLIGHT_LOG_MISMATCH: log bytes do not match events.log.sha256 or events.log.byteLength.');
   }
   const image = await flightImageFromDocument(document);
-  writeFileSync(resolvedOut, image.bytes);
+  try {
+    writeFileSync(resolvedOut, image.bytes, { flag: 'wx' });
+  } catch (error) {
+    if (error && error.code === 'EEXIST') {
+      throw new Error(`Refusing to overwrite ${outPath}. Choose a new --out path.`);
+    }
+    throw error;
+  }
   if (flags.json) {
     console.log(JSON.stringify({
       ok: true,
@@ -163,6 +170,8 @@ async function readFlightLogBinding(imagePath) {
   return { sha256, byteLength, stateRoot: image.stateRoot };
 }
 
+const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
 export function readEvents(file) {
   const resolved = path.resolve(process.cwd(), file);
   const stat = statSync(resolved);
@@ -172,7 +181,8 @@ export function readEvents(file) {
   }
   let parsed;
   try {
-    parsed = JSON.parse(readBounded(file, MAX_FLIGHT_EVENT_BYTES).toString('utf8'));
+    const text = FATAL_UTF8_DECODER.decode(readBounded(file, MAX_FLIGHT_EVENT_BYTES));
+    parsed = JSON.parse(text);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`FLIGHT_EVENTS_INVALID: ${message}`);
@@ -199,7 +209,11 @@ export function parseFlightEvents(value) {
   }
   const events = [];
   const ids = new Set();
-  for (const [index, raw] of value.events.entries()) {
+  for (let index = 0; index < value.events.length; index += 1) {
+    if (!Object.hasOwn(value.events, String(index))) {
+      return fail('FLIGHT_EVENTS_INVALID', 'events must not contain sparse holes.');
+    }
+    const raw = value.events[index];
     const parsed = parseEvent(raw, index, log.log.byteLength);
     if (!parsed.ok) return parsed;
     if (ids.has(parsed.event.id)) return fail('FLIGHT_EVENTS_INVALID', `Duplicate event id ${parsed.event.id}.`);
@@ -394,7 +408,7 @@ function fail(code, message) {
 }
 
 function nonNegativeInteger(value) {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
 }
 
 function isPlain(value) {
@@ -412,8 +426,17 @@ async function inspectLog(file) {
   const resolved = path.resolve(process.cwd(), file);
   const stat = statSync(resolved);
   if (!stat.isFile()) throw new Error(`FLIGHT_LOG_MISMATCH: ${file} is not a file.`);
-  const sha256 = await hashFile(file);
-  return { byteLength: stat.size, sha256 };
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    let byteLength = 0;
+    const stream = createReadStream(resolved);
+    stream.on('data', (chunk) => {
+      byteLength += chunk.length;
+      hash.update(chunk);
+    });
+    stream.on('error', reject);
+    stream.on('end', () => resolve({ byteLength, sha256: `sha256-${hash.digest('hex')}` }));
+  });
 }
 
 async function loadImageApi() {
@@ -439,12 +462,15 @@ function parseArgs(argv) {
   const positionals = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--json') flags.json = true;
-    else if (arg === '--help' || arg === '-h') flags.help = true;
+    if (arg === '--json') {
+      if (flags.json !== undefined) throw new Error(`Duplicate flight option "--json".\n${USAGE}`);
+      flags.json = true;
+    } else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (VALUE_FLAGS.has(arg)) {
       const key = arg.slice(2);
       const value = argv[index + 1];
       if (!value || !value.trim() || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
+      if (flags[key] !== undefined) throw new Error(`Duplicate flight option "--${key}".\n${USAGE}`);
       flags[key] = value;
       index += 1;
     } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
