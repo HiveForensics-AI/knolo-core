@@ -165,6 +165,14 @@ test('an executable plan object is validated before it runs', () => {
   assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: 1001 }), /limit/i);
   assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: -1 }), /limit/i);
   assert.throws(
+    () => queryKnowledgeImageV5(image, { ...base, filters: [{ field: 'meta.rank', op: '!=', value: 1 }] }),
+    /filter/i
+  );
+  assert.throws(
+    () => queryKnowledgeImageV5(image, { ...base, filters: [{ field: 'meta.rank', op: '=', value: {} }] }),
+    /filter/i
+  );
+  assert.throws(
     () => queryKnowledgeImageV5(image, { ...base, orderBy: { field: 'rank', direction: 'DESC' } }),
     /ordering/i
   );

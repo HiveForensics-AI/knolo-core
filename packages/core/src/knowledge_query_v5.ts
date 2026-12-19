@@ -437,6 +437,18 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
     (plan.search !== null && typeof plan.search !== 'string')
   )
     throw new Error('Malformed V5 query plan.');
+  for (const filter of plan.filters) {
+    if (
+      !filter ||
+      typeof filter !== 'object' ||
+      Array.isArray(filter) ||
+      typeof filter.field !== 'string' ||
+      !isSupportedField(filter.field) ||
+      filter.op !== '=' ||
+      !isScalar(filter.value)
+    )
+      throw new Error('Malformed V5 query filter.');
+  }
   if (
     plan.orderBy !== undefined &&
     (!plan.orderBy ||
