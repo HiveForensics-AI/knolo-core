@@ -242,7 +242,7 @@ def _resolve_block_len(pack: Pack, block_id: int) -> int:
 
 def _resolve_avg_block_len(pack: Pack) -> float:
     avg = pack.meta.stats.avg_block_len
-    if isinstance(avg, (int, float)) and math.isfinite(avg) and avg > 0:
+    if not isinstance(avg, bool) and isinstance(avg, (int, float)) and math.isfinite(avg) and avg > 0:
         return float(avg)
 
     lengths = [
