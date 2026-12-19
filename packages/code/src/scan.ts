@@ -441,13 +441,16 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     ) {
       classIndents.pop();
     }
-    const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
-    const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);
-    const found = classMatched ?? matched;
+    // Python allows a leading underscore in addition to XID_Start.
+    const found =
+      /^[ \t]*(class|(?:async\s+)?def)\s+([_\p{XID_Start}]\p{XID_Continue}*)/u.exec(
+        line
+      );
     if (!found) {
       index += 1;
       continue;
     }
+    const classMatched = found[1] === 'class';
     let start = index;
     while (start > 0) {
       const previous = lines[start - 1] ?? '';
