@@ -136,6 +136,29 @@ def test_v5_query_rejects_invalid_bounds(image_bytes: bytes):
         query_knowledge_image_v5(image, "FROM metadata WHERE bytes = \"x\"")
 
 
+@pytest.mark.parametrize(
+    ("direction", "ranks", "expected"),
+    [
+        ("ASC", [False, 0, True, 1, None, "a"], [0, 1, False, True, None, "a"]),
+        ("DESC", [None, "a", 1, True, 0, False], ["a", None, True, False, 1, 0]),
+    ],
+)
+def test_v5_eql_order_by_distinguishes_booleans_from_integers(image_bytes, direction, ranks, expected):
+    image = replace(
+        mount_knowledge_image_v5(image_bytes),
+        objects=tuple(
+            KnowledgeObjectV5(f"sha256-{index:064x}", "note", b"", {"rank": rank})
+            for index, rank in enumerate(ranks, start=1)
+        ),
+    )
+    values_by_id = {obj.id: obj.meta["rank"] for obj in image.objects}
+    result = query_knowledge_image_v5(image, f"FROM note ORDER BY meta.rank {direction}")
+    actual = [values_by_id[hit.object_id] for hit in result.hits]
+
+    # Comparing only values would let [True, 1] and [1, True] compare equal.
+    assert [(type(value), value) for value in actual] == [(type(value), value) for value in expected]
+
+
 def test_v5_rejects_unsupported_required_segment_flags(image_bytes: bytes):
     image = mount_knowledge_image_v5(image_bytes)
     corrupted = bytearray(image_bytes)
