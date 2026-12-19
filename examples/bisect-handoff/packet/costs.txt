@@ -1,0 +1,16 @@
+Print regression | costs
+Each row gives the minutes for one clean CI run. The export and print builds
+regenerate all fonts. A missing toolchain makes wrap untestable (null).
+
+[
+  ["base", 1],
+  ["layout", 2],
+  ["wrap", null],
+  ["font", 2],
+  ["shape", 2],
+  ["merge", 6],
+  ["cache", 2],
+  ["export", 13],
+  ["print", 12],
+  ["tip", 1]
+]
