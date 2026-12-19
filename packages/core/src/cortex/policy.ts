@@ -38,11 +38,32 @@ function isBuiltInNonRecord(value: object): boolean {
   );
 }
 
+const ALLOWED_POLICY_KEYS = new Set<string>([
+  'maxRounds',
+  'maxCandidatesPerRound',
+  'maxEvidenceInAnswer',
+  'requireCitations',
+  'allowSemanticRerank',
+  'allowAbstain',
+]);
+
 function assertPolicyObject(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || isBuiltInNonRecord(value)) {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    isBuiltInNonRecord(value) ||
+    Object.prototype.toString.call(value) !== '[object Object]'
+  ) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Policy must be an object.', 'policy');
   }
-  return value as Record<string, unknown>;
+  const record = value as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!ALLOWED_POLICY_KEYS.has(key)) {
+      throw new CortexError('CORTEX_POLICY_INVALID', `Unknown policy field: ${key}.`, key);
+    }
+  }
+  return record;
 }
 
 function ownField<K extends keyof CortexPolicyV1>(

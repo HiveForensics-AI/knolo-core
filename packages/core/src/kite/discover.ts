@@ -1,3 +1,4 @@
+import { CortexError } from '../cortex/errors.js';
 import { resolveCortexPolicy } from '../cortex/policy.js';
 import {
   mountCortexImage,
@@ -11,6 +12,127 @@ const RETRIEVAL_POLICY = resolveCortexPolicy({
   maxRounds: 1,
   maxCandidatesPerRound: 20,
 });
+
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isDetachedArrayBuffer(buffer: unknown): boolean {
+  if (!buffer || typeof buffer !== 'object') {
+    return false;
+  }
+  if (ARRAY_BUFFER_DETACHED_GETTER) {
+    try {
+      return ARRAY_BUFFER_DETACHED_GETTER.call(buffer) === true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    new DataView(buffer as ArrayBufferLike);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function isUint8ArrayLike(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
+  try {
+    return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function isArrayBufferLike(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof ArrayBuffer) return true;
+  if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function snapshotBinaryImage(image: unknown): Uint8Array {
+  if (isUint8ArrayLike(image)) {
+    try {
+      const backingBuffer = TYPED_ARRAY_BUFFER_GETTER
+        ? TYPED_ARRAY_BUFFER_GETTER.call(image)
+        : image.buffer;
+      if (isDetachedArrayBuffer(backingBuffer)) {
+        throw new KiteError(
+          'KITE_IMAGE_INVALID',
+          'KITE image buffer is detached.',
+          'image'
+        );
+      }
+      const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
+        ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(image))
+        : image.byteLength;
+      const copy = new Uint8Array(byteLength);
+      copy.set(image);
+      return copy;
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
+      const message =
+        error instanceof Error ? error.message : 'KITE image bytes could not be read.';
+      throw new KiteError('KITE_IMAGE_INVALID', message, 'image', error);
+    }
+  }
+  if (isArrayBufferLike(image)) {
+    try {
+      if (isDetachedArrayBuffer(image)) {
+        throw new KiteError(
+          'KITE_IMAGE_INVALID',
+          'KITE image buffer is detached.',
+          'image'
+        );
+      }
+      const view = new Uint8Array(image);
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy;
+    } catch (error) {
+      if (error instanceof KiteError) throw error;
+      const message =
+        error instanceof Error ? error.message : 'KITE image buffer could not be read.';
+      throw new KiteError('KITE_IMAGE_INVALID', message, 'image', error);
+    }
+  }
+  throw new KiteError(
+    'KITE_IMAGE_INVALID',
+    'KITE image input must be a Uint8Array or ArrayBuffer.',
+    'image'
+  );
+}
 
 /**
  * One bounded V5 chunk search for one obligation.
@@ -50,20 +172,25 @@ export function namedRetrieval(
       'hitIds'
     );
   }
+  const length = hitIds.length;
   const copied: string[] = [];
-  for (let i = 0; i < hitIds.length; i += 1) {
-    if (
-      !Object.prototype.hasOwnProperty.call(hitIds, i) ||
-      typeof hitIds[i] !== 'string' ||
-      hitIds[i].length === 0
-    ) {
+  for (let i = 0; i < length; i += 1) {
+    if (!hasOwn(hitIds, i)) {
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
         'A retrieval hitIds list must contain only non-empty strings.',
         'hitIds'
       );
     }
-    copied.push(hitIds[i]);
+    const entry: unknown = hitIds[i];
+    if (typeof entry !== 'string' || entry.length === 0) {
+      throw new KiteError(
+        'KITE_OBLIGATION_UNBOUND',
+        'A retrieval hitIds list must contain only non-empty strings.',
+        'hitIds'
+      );
+    }
+    copied.push(entry);
   }
   return {
     obligationId,
@@ -77,19 +204,68 @@ export async function discoverObligation(
   mounted: CortexMounted,
   obligation: KiteObligation
 ): Promise<{ hitIds: string[]; sources: string[]; retrieval: KiteRetrieval }> {
-  if (!mounted.v5) {
+  if (
+    !mounted ||
+    typeof mounted !== 'object' ||
+    Array.isArray(mounted) ||
+    !hasOwn(mounted, 'v5') ||
+    !mounted.v5
+  ) {
     throw new KiteError(
       'KITE_IMAGE_INVALID',
       'KITE phase 1 reads a V5 Knowledge Image.',
       'image'
     );
   }
-  const retrieved = await retrieveHits(
-    mounted,
-    RETRIEVAL_POLICY,
-    obligation.term,
-    undefined
-  );
+  if (!obligation || typeof obligation !== 'object' || Array.isArray(obligation)) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'Obligation must be an object with own id and term.',
+      'obligation'
+    );
+  }
+  const obligationRecord = obligation as unknown as Record<string, unknown>;
+  const id = hasOwn(obligationRecord, 'id') ? obligationRecord.id : undefined;
+  if (typeof id !== 'string' || id.trim().length === 0) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'Obligation id must be a non-empty string.',
+      'obligation.id'
+    );
+  }
+  const term = hasOwn(obligationRecord, 'term')
+    ? obligationRecord.term
+    : undefined;
+  if (typeof term !== 'string' || term.trim().length === 0) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'Obligation term must be a non-empty string.',
+      'obligation.term'
+    );
+  }
+
+  let retrieved;
+  try {
+    retrieved = await retrieveHits(mounted, RETRIEVAL_POLICY, term, undefined);
+  } catch (error) {
+    if (error instanceof KiteError) throw error;
+    if (
+      error instanceof CortexError &&
+      (error.code === 'CORTEX_POLICY_INVALID' ||
+        error.code === 'CORTEX_EVIDENCE_UNBOUND')
+    ) {
+      throw new KiteError(
+        'KITE_OBLIGATION_UNBOUND',
+        error.message,
+        error.path ?? 'query',
+        error
+      );
+    }
+    const message =
+      error instanceof Error ? error.message : 'Obligation retrieval failed.';
+    throw new KiteError('KITE_IMAGE_INVALID', message, 'image', error);
+  }
+
   const hitIds = retrieved.hits.map((hit) => hit.id);
   const sources = [
     ...new Set(
@@ -99,25 +275,14 @@ export async function discoverObligation(
   return {
     hitIds,
     sources,
-    retrieval: namedRetrieval(
-      obligation.id,
-      obligation.term,
-      retrieved.normalizedQuery,
-      hitIds
-    ),
+    retrieval: namedRetrieval(id, term, retrieved.normalizedQuery, hitIds),
   };
 }
 
 export function mountKiteImage(image: Uint8Array | ArrayBuffer): CortexMounted {
-  if (!(image instanceof Uint8Array) && !(image instanceof ArrayBuffer)) {
-    throw new KiteError(
-      'KITE_IMAGE_INVALID',
-      'KITE image input must be a Uint8Array or ArrayBuffer.',
-      'image'
-    );
-  }
+  const bytes = snapshotBinaryImage(image);
   try {
-    const mounted = mountCortexImage(image);
+    const mounted = mountCortexImage(bytes);
     if (!mounted.v5) {
       throw new KiteError(
         'KITE_IMAGE_INVALID',

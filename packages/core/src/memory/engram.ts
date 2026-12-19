@@ -62,12 +62,22 @@ export function createMemoryId(
   if (!isPlainObject(input)) {
     throw new Error('Memory id input must be an object.');
   }
-  const payload = [
-    normalizeMemoryKind(ownField(input, 'kind') as string),
-    normalizeMemoryTextForId(ownField(input, 'text') as string),
-    normalizeMemoryTimestamp(ownField(input, 'ts') as number),
-    normalizeMemoryActor(ownField(input, 'actor') as string),
-  ].join('\u0001');
+  const kind = normalizeMemoryKind(ownField(input, 'kind') as string);
+  if (!kind) {
+    throw new Error('Memory kind must be a non-empty string.');
+  }
+  const rawText = ownField(input, 'text') as string;
+  if (!normalizeMemoryText(rawText)) {
+    throw new Error('Memory text must be a non-empty string.');
+  }
+  const ts = normalizeMemoryTimestamp(ownField(input, 'ts') as number);
+  const actor = normalizeMemoryActor(ownField(input, 'actor') as string);
+  if (!actor) {
+    throw new Error('Memory actor must be a non-empty string.');
+  }
+  const payload = [kind, normalizeMemoryTextForId(rawText), ts, actor].join(
+    '\u0001'
+  );
   return `mem_${hash64Hex(payload)}`;
 }
 
@@ -100,7 +110,21 @@ export function normalizeMemoryInput(
   if (!actor) {
     throw new Error('Memory actor must be a non-empty string.');
   }
-  const labels = validateMemoryLabels(ownField(input, 'labels'));
+  const rawLabels = ownField(input, 'labels');
+  if (rawLabels !== undefined && rawLabels !== null && typeof rawLabels !== 'string') {
+    if (!Array.isArray(rawLabels)) {
+      throw new Error('Memory labels must be a string or an array of strings.');
+    }
+    for (let i = 0; i < rawLabels.length; i += 1) {
+      if (
+        !Object.prototype.hasOwnProperty.call(rawLabels, i) ||
+        typeof rawLabels[i] !== 'string'
+      ) {
+        throw new Error('Memory labels must be strings.');
+      }
+    }
+  }
+  const labels = validateMemoryLabels(rawLabels);
   const namespace = normalizeMemoryNamespace(ownField(input, 'namespace') as string | undefined);
   const source = normalizeMemorySource(ownField(input, 'source') as string | undefined);
   const importance = normalizeMemoryRatio(ownField(input, 'importance') as number | undefined, 'importance');

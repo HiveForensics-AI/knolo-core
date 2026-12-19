@@ -5,6 +5,7 @@ import {
   openRequirementIds,
 } from './completeness.js';
 import { applyChanges, combinations, subsetCount } from './counterfactual.js';
+import { KiteError } from './errors.js';
 import { invarianceRoot } from './invariance.js';
 import {
   KITE_VERDICTS,
@@ -23,6 +24,23 @@ const SCOPE: Record<KiteWorldLabel, Exclude<KiteVerdict, 'BOUND_EXCEEDED'>> = {
   UNDERDETERMINED: 'UNDERDETERMINED',
 };
 
+function signedCompletenessOf(world: KiteWorld): KiteWorld['completeness'] {
+  const ruleCollections = new Map(
+    world.rules.completeness.map((rule) => [rule.id, rule.collection])
+  );
+  return {
+    ...world.completeness,
+    declarations: world.completeness.declarations.filter(
+      (item) =>
+        Boolean(item) &&
+        Object.prototype.hasOwnProperty.call(item, 'signed') &&
+        item.signed === true &&
+        Object.prototype.hasOwnProperty.call(item, 'collection') &&
+        ruleCollections.get(item.id) === item.collection
+    ),
+  };
+}
+
 export function labelKiteWorld(
   met: ReadonlySet<string>,
   world: KiteWorld
@@ -32,8 +50,9 @@ export function labelKiteWorld(
   const unmet = new Set(
     world.obligations.filter((item) => !met.has(item.id)).map((item) => item.id)
   );
+  const signedCompleteness = signedCompletenessOf(world);
   const covered = new Set(
-    coveredObligationIds(world.rules.completeness, world.completeness, unmet)
+    coveredObligationIds(world.rules.completeness, signedCompleteness, unmet)
   );
   const openRequire = openRequirementIds(world.rules.require, met, covered);
   if (oppose.length > 0 && support.length === 0) return 'REFUTED';
@@ -48,7 +67,7 @@ export function labelKiteWorld(
   if (knownAbsent.length > 0) return 'REFUTED';
   if (
     support.length > 0 &&
-    completenessGapIds(world.rules.completeness, world.completeness).length > 0
+    completenessGapIds(world.rules.completeness, signedCompleteness).length > 0
   ) {
     return 'SUPPORTED_OPEN_WORLD';
   }
@@ -66,11 +85,31 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
     ),
   ].sort();
   const collections = negativeCollections(world.rules.completeness);
-  const count = subsetCount(
-    world.changes.length,
-    world.bounds.maxCounterfactualChanges
-  );
-  if (count > world.bounds.maxVariants) {
+  const { maxVariants, maxCounterfactualChanges } = world.bounds;
+  if (
+    !Number.isSafeInteger(maxVariants) ||
+    maxVariants < 0 ||
+    !Number.isSafeInteger(maxCounterfactualChanges) ||
+    maxCounterfactualChanges < 0
+  ) {
+    throw new KiteError(
+      'BOUND_EXCEEDED',
+      'KITE bounds maxVariants and maxCounterfactualChanges must be non-negative safe integers.',
+      'bounds'
+    );
+  }
+  let exceedsBound = false;
+  try {
+    exceedsBound =
+      subsetCount(world.changes.length, maxCounterfactualChanges) > maxVariants;
+  } catch (error) {
+    if (error instanceof KiteError && error.code === 'BOUND_EXCEEDED') {
+      exceedsBound = true;
+    } else {
+      throw error;
+    }
+  }
+  if (exceedsBound) {
     return {
       verdict: 'BOUND_EXCEEDED',
       baseWorld: null,

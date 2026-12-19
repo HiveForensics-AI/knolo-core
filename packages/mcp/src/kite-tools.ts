@@ -1,6 +1,7 @@
 import {
   KNOLO_KITE_EVALUATE_DESCRIPTION,
   KNOLO_KITE_VERIFY_DESCRIPTION,
+  KnoloPluginError,
   type KnoloKiteRequest,
   type KnoloOpenClawService,
 } from '@knolo/tools';
@@ -27,14 +28,6 @@ function hasOwnProtoKey(root: unknown): boolean {
       continue;
     }
     seen.add(current);
-    if (Array.isArray(current)) {
-      for (let index = 0; index < current.length; index += 1) {
-        if (Object.prototype.hasOwnProperty.call(current, index)) {
-          stack.push(current[index]);
-        }
-      }
-      continue;
-    }
     if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
       return true;
     }
@@ -97,6 +90,19 @@ function kiteRequest(value: {
   };
 }
 
+function ownField(record: object, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? (record as Record<string, unknown>)[key]
+    : undefined;
+}
+
+const nonBlankString = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim().length > 0, {
+    message: 'Value must not be blank.',
+  });
+
 export function registerKiteTools(
   server: McpServer,
   options: {
@@ -106,17 +112,65 @@ export function registerKiteTools(
     prepare: () => Promise<void>;
   }
 ): void {
-  const { service, agentId, sessionId, prepare } = options;
+  if (
+    !server ||
+    typeof server !== 'object' ||
+    typeof server.registerTool !== 'function'
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KITE tool registration requires an MCP server.'
+    );
+  }
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KITE tool registration options must be an object.'
+    );
+  }
+  const service = ownField(options, 'service') as KnoloOpenClawService;
+  if (
+    !service ||
+    typeof service !== 'object' ||
+    typeof service.evaluateKite !== 'function' ||
+    typeof service.verifyKite !== 'function'
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KITE tool registration requires a valid service.'
+    );
+  }
+  const agentId = ownField(options, 'agentId');
+  if (typeof agentId !== 'string' || !agentId.trim()) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KITE tool registration requires a non-empty agentId.'
+    );
+  }
+  const sessionId = ownField(options, 'sessionId');
+  if (sessionId !== undefined && typeof sessionId !== 'string') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KITE tool registration sessionId must be a string when present.'
+    );
+  }
+  const prepare = ownField(options, 'prepare');
+  if (typeof prepare !== 'function') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'KITE tool registration requires a prepare function.'
+    );
+  }
   const fields = {
-    mountId: z.string().min(1),
+    mountId: nonBlankString,
     contract: jsonObject,
     rules: jsonObject,
     completeness: jsonObject.nullish(),
     changes: jsonObject.nullish(),
     bounds: jsonObject.nullish(),
     graph: jsonObject.nullish(),
-    question: z.string().min(1).nullish(),
-    asOf: z.string().min(1).nullish(),
+    question: nonBlankString.nullish(),
+    asOf: nonBlankString.nullish(),
   };
 
   server.registerTool(
@@ -128,7 +182,7 @@ export function registerKiteTools(
     },
     async (args) => {
       try {
-        await prepare();
+        await (prepare as () => Promise<void>)();
         return success(
           await service.evaluateKite(
             kiteRequest(args),
@@ -150,7 +204,7 @@ export function registerKiteTools(
     },
     async (args) => {
       try {
-        await prepare();
+        await (prepare as () => Promise<void>)();
         return success(
           await service.verifyKite(
             { ...kiteRequest(args), certificate: args.certificate },
