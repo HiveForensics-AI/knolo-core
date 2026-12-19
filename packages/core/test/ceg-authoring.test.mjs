@@ -306,6 +306,31 @@ test('a producer result still goes through the deterministic compiler', async ()
   const matched = validateCegBuild({ image: image.bytes, graph: compiled.sidecar, build: compiled.buildInfo });
   assert.equal(matched.ok, true);
   assert.equal(matched.semanticRoot, compiled.semanticRoot);
+  // Every image root is part of the identity, not just knowledgeRoot and stateRoot.
+  const swappedObject = {
+    ...compiled.buildInfo,
+    identity: {
+      ...compiled.buildInfo.identity,
+      image: {
+        ...compiled.buildInfo.identity.image,
+        objectRoot: `sha256-${'0'.repeat(64)}`,
+      },
+    },
+  };
+  const objectMismatch = validateCegBuild({ image: image.bytes, graph: compiled.sidecar, build: swappedObject });
+  assert.equal(objectMismatch.ok, false);
+  assert.equal(objectMismatch.diagnostics[0].path, 'identity.image');
+  // A malformed identity digest is rejected before any comparison.
+  const malformed = {
+    ...compiled.buildInfo,
+    identity: {
+      ...compiled.buildInfo.identity,
+      image: { ...compiled.buildInfo.identity.image, commitDigest: 'not-a-digest' },
+    },
+  };
+  const malformedResult = validateCegBuild({ image: image.bytes, graph: compiled.sidecar, build: malformed });
+  assert.equal(malformedResult.ok, false);
+  assert.equal(malformedResult.diagnostics[0].code, 'CEG_SOURCE_INVALID');
 });
 
 function sourceWith(extraConcepts = {}, type = 'prohibits', authority = 80, selector = { source: 'contract.md', namespace: 'legal' }, extra = {}) {
