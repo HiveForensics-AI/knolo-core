@@ -139,13 +139,17 @@ function indexTokens(tokens) {
   return starts;
 }
 
-function hasPhrase(tokens, phrase, starts, phraseBudget) {
-  // Charge the split cost up front so huge phrases cannot allocate before
-  // the work budget is checked.
+function chargePhrase(phrase, phraseBudget) {
+  // Charge the scan/split cost up front so huge phrases cannot be scanned or
+  // allocated before the work budget is checked.
   phraseBudget.remaining -= Math.max(1, phrase.length);
   if (phraseBudget.remaining < 0) {
     throw new RangeError('phrase matching exceeds maximum allowed work budget');
   }
+}
+
+function hasPhrase(tokens, phrase, starts, phraseBudget, precharged = false) {
+  if (!precharged) chargePhrase(phrase, phraseBudget);
   const parts = phrase.split(' ').filter(Boolean);
   if (parts.length === 0) return false;
   const candidates = starts.get(parts[0]);
@@ -179,8 +183,9 @@ function aliasHit(queryTokens, querySet, aliases, budget, phraseCtx) {
   }
   for (const alias of arr.items) {
     if (typeof alias !== 'string' || alias.length === 0) continue;
+    chargePhrase(alias, phraseCtx.budget);
     if (alias.includes(' ')) {
-      if (hasPhrase(queryTokens, alias, phraseCtx.starts, phraseCtx.budget)) return true;
+      if (hasPhrase(queryTokens, alias, phraseCtx.starts, phraseCtx.budget, true)) return true;
     } else if (querySet.has(alias)) {
       return true;
     }
