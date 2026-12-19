@@ -87,3 +87,47 @@ test('service cache evicts a rejected startup promise so later calls recover', a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('service cache canonicalizes key order and rejects unserializable configs asynchronously', async () => {
+  let calls = 0;
+  const serviceFor = createServiceCache(async (config) => {
+    calls += 1;
+    return { id: calls, config };
+  });
+
+  const first = await serviceFor({
+    auditDir: '/tmp/audit',
+    mounts: [{ id: 'a', path: '/tmp/a.v5' }],
+  });
+  const second = await serviceFor({
+    mounts: [{ path: '/tmp/a.v5', id: 'a' }],
+    auditDir: '/tmp/audit',
+    extra: undefined,
+  });
+  assert.equal(first, second);
+  assert.equal(calls, 1);
+
+  const defaultServiceFor = createServiceCache();
+  const circular = {};
+  circular.self = circular;
+  const circularPromise = defaultServiceFor(circular);
+  assert.ok(circularPromise instanceof Promise);
+  await assert.rejects(
+    circularPromise,
+    (error) => error instanceof KnoloPluginError
+  );
+
+  let syncThrows = 0;
+  const recovering = createServiceCache((config) => {
+    syncThrows += 1;
+    if (syncThrows === 1) {
+      throw new Error('sync boom');
+    }
+    return Promise.resolve({ recovered: true, config });
+  });
+  const failed = recovering({ auditDir: '/tmp/sync', mounts: [] });
+  assert.ok(failed instanceof Promise);
+  await assert.rejects(failed, /sync boom/);
+  const recovered = await recovering({ auditDir: '/tmp/sync', mounts: [] });
+  assert.equal(recovered.recovered, true);
+});
