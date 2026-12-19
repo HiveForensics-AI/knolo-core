@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkKnowledgePublishV5,
@@ -7,6 +15,7 @@ import {
 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { BoxError } from './errors.js';
+import { withBuildLock } from './build-lock.js';
 import type { BoxPins } from './build.js';
 
 const SHAREABLE_SCOPES: BoxScopeName[] = ['skills', 'files'];
@@ -135,16 +144,81 @@ export async function exportBox(input: {
   };
   if (!report.ok) return report;
 
-  await mkdir(out, { recursive: true, mode: 0o700 });
-  for (const copy of copies) {
-    await writeFile(copy.destination, copy.bytes, { mode: 0o600 });
-  }
-  await writeFile(
-    path.join(out, 'export-report.json'),
-    `${JSON.stringify(report, null, 2)}\n`,
-    { mode: 0o600 }
+  await withBuildLock(out, () =>
+    publishExport(out, [
+      ...copies,
+      {
+        destination: path.join(out, 'export-report.json'),
+        bytes: `${JSON.stringify(report, null, 2)}\n`,
+      },
+    ])
   );
   return report;
+}
+
+async function publishExport(
+  out: string,
+  files: { destination: string; bytes: Uint8Array | string }[]
+): Promise<void> {
+  const staging = await mkdtemp(path.join(out, '.knolo-export-'));
+  const undo: Array<() => Promise<void>> = [];
+  let keepBackups = false;
+  try {
+    for (const { destination, bytes } of files) {
+      await writeFile(path.join(staging, path.basename(destination)), bytes, {
+        mode: 0o600,
+      });
+    }
+    for (const { destination } of files) {
+      const staged = path.join(staging, path.basename(destination));
+      const previous = await lstat(destination).catch((error) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
+      if (previous) {
+        if (!previous.isFile()) {
+          throw new BoxError(
+            'BOX_EXPORT',
+            `Not a regular file: ${destination}`
+          );
+        }
+        const backup = `${staged}.prev`;
+        await rename(destination, backup);
+        undo.push(() => restoreExportFile(backup, destination));
+      }
+      await rename(staged, destination);
+      if (!previous) undo.push(() => unlink(destination));
+    }
+  } catch (error) {
+    const failures: unknown[] = [];
+    for (const restore of undo.reverse()) {
+      try {
+        await restore();
+      } catch (failure) {
+        failures.push(failure);
+      }
+    }
+    if (failures.length) {
+      keepBackups = true;
+      throw new AggregateError(
+        [error, ...failures],
+        `Export rollback failed. Inspect the remaining files in ${staging}.`,
+        { cause: error }
+      );
+    }
+    throw error;
+  } finally {
+    if (!keepBackups) await rm(staging, { recursive: true, force: true });
+  }
+}
+
+async function restoreExportFile(
+  backup: string,
+  destination: string
+): Promise<void> {
+  await unlink(destination).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  await rename(backup, destination);
 }
 
 function selectScopes(

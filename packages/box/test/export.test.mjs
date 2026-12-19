@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -351,6 +352,144 @@ test('a hub token is refused at build time and export also stops if a pre-built 
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('a late report failure restores the previous export and allows retry', async (t) => {
+  const { home, configPath } = await builtBox({
+    skill: 'Monday tram service.',
+  });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const out = path.join(home, 'share');
+  const options = { config, out, license: 'MIT', scopes: [] };
+  const image = path.join(out, 'skills.v5');
+  const report = path.join(out, 'export-report.json');
+  assert.equal((await exportBox(options)).ok, true);
+  const previous = await readFile(image);
+  const originalReport = await readFile(report);
+  await writeFile(path.join(out, 'keep.txt'), 'unrelated');
+
+  const docs = path.join(home, 'docs');
+  await mkdir(docs);
+  config.scopes.files.roots = [docs];
+  await writeFile(path.join(docs, 'bus.md'), 'Saturday bus service.');
+  await writeFile(
+    path.join(home, 'skills', 'refund-notes', 'SKILL.md'),
+    'Saturday tram service.'
+  );
+  const pins = await buildBox(config);
+  const { writeFile: write, rename } = fs;
+  let failed = false;
+  async function failReport(destination) {
+    if (failed || destination !== report) return;
+    for (const scope of ['skills', 'files']) {
+      const bytes = await readFile(path.join(out, `${scope}.v5`));
+      assert.equal(
+        createHash('sha256').update(bytes).digest('hex'),
+        pins.scopes[scope].sha256
+      );
+    }
+    failed = true;
+    throw Object.assign(new Error('report publication failed'), {
+      code: 'EIO',
+    });
+  }
+  fs.writeFile = async (target, ...args) => {
+    await failReport(target);
+    return write(target, ...args);
+  };
+  fs.rename = async (from, to) => {
+    await failReport(to);
+    return rename(from, to);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(exportBox(options), /report publication failed/);
+  } finally {
+    fs.writeFile = write;
+    fs.rename = rename;
+    syncBuiltinESMExports();
+  }
+  assert.equal(failed, true);
+  assert.deepEqual(await readFile(report), originalReport);
+  assert.deepEqual(await readFile(image), previous);
+  assert.deepEqual((await fs.readdir(out)).sort(), [
+    'export-report.json',
+    'keep.txt',
+    'skills.v5',
+  ]);
+  assert.equal(await readFile(path.join(out, 'keep.txt'), 'utf8'), 'unrelated');
+  const retried = await exportBox(options);
+  assert.equal(retried.ok, true);
+  assert.deepEqual(JSON.parse(await readFile(report, 'utf8')), retried);
+  for (const item of retried.images) {
+    const bytes = await readFile(item.path);
+    assert.equal(createHash('sha256').update(bytes).digest('hex'), item.sha256);
+    assert.equal(mountKnowledgeImageV5(bytes).stateRoot, item.stateRoot);
+  }
+});
+
+test('a rollback failure retains the staging directory for recovery', async (t) => {
+  const { home, configPath } = await builtBox({
+    skill: 'Monday tram service.',
+  });
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  const out = path.join(home, 'share');
+  const options = { config, out, license: 'MIT', scopes: [] };
+  const image = path.join(out, 'skills.v5');
+  const report = path.join(out, 'export-report.json');
+  await exportBox(options);
+  const originalReport = await readFile(report);
+  let reportFailed = false;
+  let rollbackFailed = false;
+  const { writeFile: write, rename } = fs;
+  fs.writeFile = async (target, ...args) => {
+    if (target === report && !reportFailed) {
+      reportFailed = true;
+      throw Object.assign(new Error('report publication failed'), {
+        code: 'EIO',
+      });
+    }
+    return write(target, ...args);
+  };
+  fs.rename = async (from, to) => {
+    if (to === report && !reportFailed) {
+      reportFailed = true;
+      throw Object.assign(new Error('report publication failed'), {
+        code: 'EIO',
+      });
+    }
+    if (String(from).endsWith('.prev') && to === image && !rollbackFailed) {
+      rollbackFailed = true;
+      throw Object.assign(new Error('rollback failed'), { code: 'EACCES' });
+    }
+    return rename(from, to);
+  };
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      exportBox(options),
+      /Export rollback failed.*\.knolo-export-/s
+    );
+  } finally {
+    fs.writeFile = write;
+    fs.rename = rename;
+    syncBuiltinESMExports();
+  }
+  assert.equal(reportFailed, true);
+  assert.equal(rollbackFailed, true);
+  assert.deepEqual(await readFile(report), originalReport);
+  const entries = await fs.readdir(out, { withFileTypes: true });
+  const staging = entries.find(
+    (entry) => entry.isDirectory() && entry.name.startsWith('.knolo-export-')
+  );
+  assert.ok(staging);
+  assert.ok(
+    (await fs.readdir(path.join(out, staging.name))).some((name) =>
+      name.endsWith('.prev')
+    )
+  );
 });
 
 test('a pin mismatch writes nothing', async () => {
