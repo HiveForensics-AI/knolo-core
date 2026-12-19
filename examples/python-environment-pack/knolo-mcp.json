@@ -1,0 +1,15 @@
+{
+  "agentId": "mcp",
+  "auditDir": "./audit",
+  "mounts": [
+    {
+      "id": "files",
+      "path": "./fixture/files.v5",
+      "sha256": "4dd3959e0cef61ec01f4fe38863c565fcc0698d0160538fc068d120e0d01388b",
+      "stateRoot": "sha256-86570818325cb271486c13f634b3fd05865b3240bd50385e0a4770268161bcbd",
+      "policyPath": "./fixture/policy.json",
+      "agents": ["mcp"],
+      "principal": "box:reader"
+    }
+  ]
+}
