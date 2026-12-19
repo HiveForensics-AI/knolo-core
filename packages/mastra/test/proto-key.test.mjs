@@ -58,8 +58,7 @@ async function createToolsFixture() {
       relations: [],
       bindings: [{ concept: 'alpha', evidence: 'e1', requirements: ['r1'] }],
       requirements: ['r1'],
-    }),
-    'json'
+    })
   );
   assert.equal(parsed.ok, true);
   const compiled = compileCegSource({
