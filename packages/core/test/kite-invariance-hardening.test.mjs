@@ -141,9 +141,200 @@ test('invarianceRoot preserves order sensitivity for changes and hitIds', () => 
 
   const reorderedHits = makeWorld({
     obligations: [
-      { ...base.obligations[0], hitIds: [...base.obligations[0].hitIds].reverse() },
+      {
+        ...base.obligations[0],
+        hitIds: [...base.obligations[0].hitIds].reverse(),
+      },
       base.obligations[1],
     ],
   });
   assert.notEqual(invarianceRoot(reorderedHits), invarianceRoot(base));
+});
+
+function makeHardeningWorld(overrides = {}) {
+  return {
+    format: 'knolo.kite.world.v1',
+    stateRoot: 'sha256-state',
+    semanticRoot: null,
+    question: 'Does policy hold?',
+    asOf: null,
+    bounds: {
+      maxCounterfactualChanges: 2,
+      maxGraphNodes: 64,
+      maxRetrievals: 8,
+      maxVariants: 4,
+    },
+    obligations: [
+      {
+        id: 'ob-1',
+        kind: 'support',
+        met: true,
+        sources: ['src-b', 'src-a'],
+        hitIds: ['hit-1'],
+      },
+    ],
+    changes: [
+      {
+        id: 'ch-1',
+        kind: 'add',
+        obligationId: 'ob-1',
+      },
+    ],
+    completeness: {
+      declarations: [
+        {
+          id: 'decl-1',
+          collection: 'col-a',
+          signed: true,
+        },
+      ],
+    },
+    rules: {
+      format: 'knolo.kite.rules.v1',
+      proposition: 'P',
+      support: ['ob-1'],
+      oppose: [],
+      require: ['ob-1'],
+      conflicts: [],
+      completeness: [
+        {
+          id: 'decl-1',
+          collection: 'col-a',
+          obligationId: 'ob-1',
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+function assertKiteGraphInvalid(fn) {
+  assert.throws(
+    fn,
+    (err) => err instanceof KiteError && err.code === 'KITE_GRAPH_INVALID'
+  );
+}
+
+test('invariance rejects huge sparse arrays in O(1) and enforces cumulative element budget', () => {
+  const sparse = new Array(1e8);
+  const start = performance.now();
+  assertKiteGraphInvalid(() =>
+    invarianceValue(makeHardeningWorld({ obligations: sparse }))
+  );
+  const elapsedMs = performance.now() - start;
+  assert.ok(elapsedMs < 200, `Expected O(1) rejection, took ${elapsedMs}ms`);
+
+  assertKiteGraphInvalid(() =>
+    invarianceValue(makeHardeningWorld({ changes: new Array(1e8) }))
+  );
+
+  // Exercise cumulative MAX_ELEMENTS (200_000) across multiple valid-length (<= 100_000) arrays.
+  const validChunk = Array.from({ length: 70_000 }, () => 'ob-1');
+  const baseRules = makeHardeningWorld().rules;
+  assertKiteGraphInvalid(() =>
+    invarianceValue(
+      makeHardeningWorld({
+        rules: {
+          ...baseRules,
+          support: validChunk,
+          oppose: validChunk,
+          require: validChunk,
+        },
+      })
+    )
+  );
+});
+
+test('invariance rejects Proxy arrays with fabricated or invalid length values', () => {
+  const stringLenProxy = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return 'evil';
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  // On unhardened code, new Array('evil') fabricates ['evil'] and bypasses the loop.
+  assertKiteGraphInvalid(() =>
+    invarianceValue(
+      makeHardeningWorld({
+        rules: {
+          ...makeHardeningWorld().rules,
+          require: stringLenProxy,
+        },
+      })
+    )
+  );
+
+  for (const badLen of [-1, 1.5, 2 ** 32, Number.NaN, Symbol('len')]) {
+    const proxy = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === 'length') return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assertKiteGraphInvalid(() =>
+      invarianceValue(makeHardeningWorld({ changes: proxy }))
+    );
+  }
+});
+
+test('invariance rejects Proxy arrays whose length mutates mid-validation (TOCTOU)', () => {
+  let reads = 0;
+  const mutating = new Proxy(['ob-1'], {
+    get(target, prop, receiver) {
+      if (prop === 'length') {
+        reads += 1;
+        return reads === 1 ? 1 : 2;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assertKiteGraphInvalid(() =>
+    invarianceValue(
+      makeHardeningWorld({
+        rules: {
+          ...makeHardeningWorld().rules,
+          support: mutating,
+        },
+      })
+    )
+  );
+});
+
+test('invariance wraps revoked Proxies and hostile throwing getters in KiteError', () => {
+  const { proxy: revoked, revoke } = Proxy.revocable(makeHardeningWorld(), {});
+  revoke();
+  assertKiteGraphInvalid(() => invarianceValue(revoked));
+
+  const hostileError = new Error('boom');
+  Object.defineProperty(hostileError, 'message', {
+    get() {
+      throw new Error('message getter threw');
+    },
+  });
+  const throwingWorld = makeHardeningWorld();
+  Object.defineProperty(throwingWorld, 'question', {
+    enumerable: true,
+    get() {
+      throw hostileError;
+    },
+  });
+  assertKiteGraphInvalid(() => invarianceValue(throwingWorld));
+});
+
+test('invariance rejects non-plain objects and accepts null-prototype plain records', () => {
+  assertKiteGraphInvalid(() => invarianceValue(new Date()));
+  class CustomWorld {}
+  const classWorld = Object.assign(new CustomWorld(), makeHardeningWorld());
+  assertKiteGraphInvalid(() => invarianceValue(classWorld));
+  assertKiteGraphInvalid(() =>
+    invarianceValue(makeHardeningWorld({ bounds: new Map() }))
+  );
+
+  const plainWorld = makeHardeningWorld();
+  const nullProtoWorld = Object.assign(Object.create(null), plainWorld);
+  assert.equal(invarianceRoot(nullProtoWorld), invarianceRoot(plainWorld));
+  assert.deepEqual(
+    invarianceValue(nullProtoWorld),
+    invarianceValue(plainWorld)
+  );
 });
