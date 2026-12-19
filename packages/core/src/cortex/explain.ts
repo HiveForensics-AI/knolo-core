@@ -6,9 +6,18 @@ export function explainCortexAnswer(trace: CortexTraceV1): CortexExplanation {
   const valid = validateCortexTrace(trace);
   const citationMap: CortexExplanation['citationMap'] = {};
   for (const citation of valid.answer.citations) {
-    const list = citationMap[citation.evidenceId] ?? [];
+    const key = citation.evidenceId;
+    const hasEntry = Object.prototype.hasOwnProperty.call(citationMap, key);
+    const list = hasEntry ? citationMap[key] : [];
     list.push(citation);
-    citationMap[citation.evidenceId] = list;
+    if (!hasEntry) {
+      Object.defineProperty(citationMap, key, {
+        value: list,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
   return {
     question: valid.question,
