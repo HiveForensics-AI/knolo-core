@@ -163,13 +163,14 @@ export async function openKnoloMcp(configPath: string): Promise<{
     await refresh();
   };
   const createServer = (): McpServer => {
+    let sync: (kite: boolean) => void = () => {};
     const protocol = new FileProtocol(refresh, () => {
       sync(hasKite);
       listeners.add(sync);
       return () => listeners.delete(sync);
     });
     const server = new FileMcpServer(protocol);
-    const sync = registerKnoloTools(server, {
+    sync = registerKnoloTools(server, {
       service,
       agentId,
       ...(sessionId === undefined ? {} : { sessionId }),
