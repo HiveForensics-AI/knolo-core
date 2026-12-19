@@ -466,12 +466,8 @@ export function validateSelection(
       rejectedIds.add(itemId);
     }
   }
-  const chosen = new Set<string>();
   for (const entry of snappedHits) {
-    if (seen.has(entry.id)) chosen.add(entry.id);
-  }
-  for (const entry of snappedHits) {
-    if (!chosen.has(entry.id) && !rejectedIds.has(entry.id)) {
+    if (!seen.has(entry.id) && !rejectedIds.has(entry.id)) {
       rejected.push({ id: entry.id, reason: 'not-selected' });
       rejectedIds.add(entry.id);
     }
@@ -701,7 +697,7 @@ export function validateSynthesis(
   return { text, claims, citations, gaps };
 }
 
-export function rankHits(hits: readonly RetrievedHit[]): RetrievedHit[] {
+function rankHitSnapshots(hits: readonly RetrievedHit[]): HitSnapshot[] {
   const snapped = snapshotHits(hits, 'hits');
   snapped.sort((left, right) => {
     if (left.score > right.score) return -1;
@@ -710,6 +706,11 @@ export function rankHits(hits: readonly RetrievedHit[]): RetrievedHit[] {
     if (left.id > right.id) return 1;
     return 0;
   });
+  return snapped;
+}
+
+export function rankHits(hits: readonly RetrievedHit[]): RetrievedHit[] {
+  const snapped = rankHitSnapshots(hits);
   const out: RetrievedHit[] = [];
   for (const entry of snapped) {
     out.push(entry.hit);
@@ -730,16 +731,18 @@ export function automaticSelection(
     'maxEvidenceInAnswer',
     CORTEX_LIMITS.maxEvidenceInAnswer
   );
-  const ranked = rankHits(hits);
-  const selected = ranked.slice(0, maxEvidenceInAnswer);
+  const ranked = rankHitSnapshots(hits);
+  const selectedEntries = ranked.slice(0, maxEvidenceInAnswer);
+  const selected: RetrievedHit[] = [];
   const chosen = new Set<string>();
-  for (const hit of selected) {
-    chosen.add(hit.id);
+  for (const entry of selectedEntries) {
+    selected.push(entry.hit);
+    chosen.add(entry.id);
   }
   const rejected: Array<{ id: string; reason: string }> = [];
-  for (const hit of ranked) {
-    if (!chosen.has(hit.id)) {
-      rejected.push({ id: hit.id, reason: 'over-cap' });
+  for (const entry of ranked) {
+    if (!chosen.has(entry.id)) {
+      rejected.push({ id: entry.id, reason: 'over-cap' });
     }
   }
   return {
@@ -779,10 +782,10 @@ export function citationsFor(
 }
 
 export function statusForHits(count: number): CortexAnswerStatus {
-  if (typeof count !== 'number' || !Number.isFinite(count) || count < 0) {
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
-      'Hit count must be a non-negative finite number.',
+      'Hit count must be a non-negative safe integer.',
       'count'
     );
   }

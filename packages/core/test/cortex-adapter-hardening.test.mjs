@@ -332,3 +332,81 @@ test('rankHits sorts extreme finite scores without overflow, rejects non-finite 
   assert.throws(() => statusForHits(-1), CortexError);
   assert.throws(() => statusForHits(Infinity), CortexError);
 });
+
+test('automaticSelection reads hit.id in a single pass without re-reading mutating or throwing getters', () => {
+  let idReadsA = 0;
+  const singlePassHitA = {
+    get id() {
+      idReadsA += 1;
+      if (idReadsA > 1) {
+        throw new Error('second read of id must not happen');
+      }
+      return 'h-top';
+    },
+    score: 10,
+    excerpt: 'top',
+    sourceDigest: 'sha256-' + 'a'.repeat(64),
+  };
+
+  let idReadsB = 0;
+  const mutatingHitB = {
+    get id() {
+      idReadsB += 1;
+      return idReadsB === 1 ? 'h-second' : 'h-mutated';
+    },
+    score: 5,
+    excerpt: 'second',
+    sourceDigest: 'sha256-' + 'b'.repeat(64),
+  };
+
+  const result = automaticSelection([mutatingHitB, singlePassHitA], {
+    ...CORTEX_DEFAULT_POLICY,
+    maxEvidenceInAnswer: 1,
+  });
+
+  assert.equal(idReadsA, 1);
+  assert.equal(idReadsB, 1);
+  assert.equal(result.selected.length, 1);
+  assert.equal(result.selected[0], singlePassHitA);
+  assert.deepEqual(result.rejected, [{ id: 'h-second', reason: 'over-cap' }]);
+});
+
+test('validateSynthesis rejects invalid policy.requireCitations and statusForHits rejects non-safe integers', () => {
+  const evidence = [makeEvidence('e1', 'fact')];
+  const validOutput = {
+    text: 'Answer',
+    claims: [{ statement: 'Claim', evidenceIds: ['e1'] }],
+    citations: [{ evidenceId: 'e1', excerpt: 'fact' }],
+    gaps: [],
+  };
+
+  assert.throws(
+    () =>
+      validateSynthesis(validOutput, evidence, {
+        ...CORTEX_DEFAULT_POLICY,
+        requireCitations: 'yes',
+      }),
+    CortexError
+  );
+  assert.throws(
+    () =>
+      validateSynthesis(validOutput, evidence, {
+        ...CORTEX_DEFAULT_POLICY,
+        requireCitations: 1,
+      }),
+    CortexError
+  );
+  assert.throws(
+    () =>
+      validateSynthesis(validOutput, evidence, {
+        ...CORTEX_DEFAULT_POLICY,
+        get requireCitations() {
+          throw new Error('boom');
+        },
+      }),
+    CortexError
+  );
+
+  assert.throws(() => statusForHits(1.5), CortexError);
+  assert.throws(() => statusForHits(Number.MAX_SAFE_INTEGER + 1), CortexError);
+});
