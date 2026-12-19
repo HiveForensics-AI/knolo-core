@@ -73,7 +73,7 @@ export function validateModelProposals(input: {
     }
     if (!grounded(evidenceId, item, input.catalog, diagnostics, `concepts[${index}]`)) continue;
     knownConcepts.add(name);
-    const observation = observe(evidenceId, item, `model.concept.${name}`);
+    const observation = observe(evidenceId, item, `model.concept.${name}`, input.catalog);
     observations.push(observation);
     proposals.push(propose({ concepts: { [name]: {} } }, observation, evidenceId, undefined));
   }
@@ -97,7 +97,7 @@ export function validateModelProposals(input: {
     if (!grounded(evidenceId, item, input.catalog, diagnostics, `relations[${index}]`)) continue;
     knownConcepts.add(from);
     knownConcepts.add(to);
-    const observation = observe(evidenceId, item, `model.relation.${from}.${type}.${to}`);
+    const observation = observe(evidenceId, item, `model.relation.${from}.${type}.${to}`, input.catalog);
     observations.push(observation);
     proposals.push(propose({
       concepts: { [from]: {}, [to]: {} },
@@ -140,7 +140,7 @@ export function validateModelProposals(input: {
         diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AUTHORITY_UNGROUNDED', `bindings[${index}].authority`, 'Model authority was not copied. It is not evidence authority.'));
       }
     }
-    const observation = observe(evidenceId, item, `model.binding.${concept}`);
+    const observation = observe(evidenceId, item, `model.binding.${concept}`, input.catalog);
     observations.push(observation);
     proposals.push(propose({
       concepts: { [concept]: {} },
@@ -210,9 +210,9 @@ function propose(fragment: CegProposal['fragment'], observation: CegObservation,
   return proposal;
 }
 
-function observe(evidenceId: string, item: Record<string, unknown>, ruleId: string): CegObservation {
+function observe(evidenceId: string, item: Record<string, unknown>, ruleId: string, catalog: EvidenceCatalog | undefined): CegObservation {
   const span = spanOf(item);
-  const excerpt = typeof item.quote === 'string' ? item.quote : '';
+  const excerpt = quoteText(item, catalog, evidenceId);
   const observation: CegObservation = {
     id: '',
     evidenceId,

@@ -1,4 +1,11 @@
-import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  openSync,
+  readSync,
+  statSync,
+} from 'node:fs';
 import path from 'node:path';
 
 /** Matches the CEG Source byte limit. JSON and YAML reads use this cap. */
@@ -10,6 +17,11 @@ export const KAR_CLI_MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const CHUNK_BYTES = 65536;
 
 export function resolveUserPath(file) {
+  if (typeof file !== 'string' || file.trim().length === 0 || file.includes('\0')) {
+    throw new Error(
+      'KAR_INPUT_PATH_INVALID: file path must be a non-empty string without NUL bytes.'
+    );
+  }
   return path.resolve(process.cwd(), file);
 }
 
@@ -36,7 +48,8 @@ export function readBounded(file, maxBytes) {
       `KAR_INPUT_TOO_LARGE: ${file} is ${preStat.size} bytes; limit is ${maxBytes}.`
     );
   }
-  const fd = openSync(resolved, 'r');
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  const fd = openSync(resolved, openFlags);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error(`KAR_INPUT_NOT_A_FILE: ${file}`);
