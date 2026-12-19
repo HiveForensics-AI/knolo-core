@@ -30,6 +30,7 @@ test('parseYamlSubset fails closed on non-string text, invalid limits, and revok
     { ...CEG_LIMITS, maxDepth: Number.NaN },
     { ...CEG_LIMITS, maxDepth: Number.POSITIVE_INFINITY },
     { ...CEG_LIMITS, maxDepth: -1 },
+    { ...CEG_LIMITS, maxDepth: -0 },
     { ...CEG_LIMITS, maxDepth: 1.5 },
   ]) {
     const res = parseYamlSubset('a: 1', badLimits);
@@ -39,6 +40,10 @@ test('parseYamlSubset fails closed on non-string text, invalid limits, and revok
 });
 
 test('parseAuthoringDocument preserves maxDepth: 0 for flat YAML maps and rejects nested maps', () => {
+  const flatHelper = parseYamlSubset('a: 1', { ...CEG_LIMITS, maxDepth: 0 });
+  assert.equal(flatHelper.ok, true);
+  assert.deepEqual(flatHelper.value, { a: 1 });
+
   const flat = parseAuthoringDocument('a: 1', { maxDepth: 0 });
   assert.equal(flat.ok, true);
   assert.deepEqual(flat.value, { a: 1 });

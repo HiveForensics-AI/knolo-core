@@ -74,7 +74,12 @@ function isPositiveSafeInt(value: unknown): value is number {
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
 }
 
 class YamlError extends Error {
