@@ -141,7 +141,20 @@ type ParsedLexicalIndex = {
   termReferences: Map<number, VqfPhraseReference[]>;
 };
 
-const readerCache = new WeakMap<Uint8Array, LexicalPostingsReader>();
+const readerCache = new WeakMap<
+  Uint8Array,
+  { snapshot: Uint8Array; limitsKey: string; parsed: ParsedLexicalIndex }
+>();
+
+function limitsKey(limits: IndexLimits): string {
+  return [
+    limits.maxTerms,
+    limits.maxDocuments,
+    limits.maxPositions,
+    limits.maxPhrases,
+    limits.maxBytes,
+  ].join(':');
+}
 
 function codecLimits(options: VqfLexicalIndexLimits = {}): IndexLimits {
   const maxTerms = options.maxTerms ?? 1_000_000;
@@ -1314,9 +1327,15 @@ export function createVqfLexicalPostingsReader(
   if (!(bytes instanceof Uint8Array)) {
     throw new Error('Expected VQF lexical-index bytes.');
   }
+  const limits = codecLimits(options.limits);
+  const key = limitsKey(limits);
   const cached = readerCache.get(bytes);
-  if (cached) return cached;
-  const parsed = parseLexicalIndex(bytes, codecLimits(options.limits));
+  // Reuse only when the same bytes and limits are still in place: the reader
+  // holds mutable query statistics, and callers may reuse or mutate a buffer.
+  if (cached && cached.limitsKey === key && equalBytes(cached.snapshot, bytes)) {
+    return new VqfLexicalPostingsReader(cached.parsed);
+  }
+  const parsed = parseLexicalIndex(bytes, limits);
   const canonical = encodeBody(
     parsed.streams,
     {
@@ -1325,14 +1344,13 @@ export function createVqfLexicalPostingsReader(
       limits: options.limits,
       phraseFactoring: parsed.phraseParameters ?? false,
     },
-    codecLimits(options.limits)
+    limits
   );
   if (!equalBytes(canonical.bytes, bytes)) {
     throw new Error('Non-canonical VQF lexical-index body.');
   }
-  const reader = new VqfLexicalPostingsReader(parsed);
-  readerCache.set(bytes, reader);
-  return reader;
+  readerCache.set(bytes, { snapshot: bytes.slice(), limitsKey: key, parsed });
+  return new VqfLexicalPostingsReader(parsed);
 }
 
 export function attachVqfLexicalIndex(
