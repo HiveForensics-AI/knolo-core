@@ -199,7 +199,7 @@ test('createKiteSession copyImage rejects numbers (OOM vector), strings, arrays,
   );
 });
 
-test('createKiteSession accepts cross-realm Uint8Array, ArrayBuffer, pooled Buffer with byteOffset > 0, and Uint8Array subclass without calling Symbol.iterator', async () => {
+test('createKiteSession accepts cross-realm Uint8Array, ArrayBuffer, Buffer slice with a non-zero byteOffset with byteOffset > 0, and Uint8Array subclass without calling Symbol.iterator', async () => {
   const bytes = makeImageBytes();
   // Cross-realm Uint8Array and ArrayBuffer
   const crossUint8 = vm.runInNewContext('new Uint8Array(src)', {
@@ -420,7 +420,7 @@ test('evaluateKiteSession reads contract.question, contract.obligations, obligat
       get obligations() {
         obligationsReads += 1;
         return obligationsReads === 1
-          ? [singleReadObligation]
+          ? [singleReadObligation, ...session.contract.obligations.slice(1)]
           : Array.from({ length: 100 }, () => originalObligation);
       },
     },
@@ -469,7 +469,7 @@ test('evaluateKiteSession rejects sparse, null/non-object obligations, unbounded
     (err) => err instanceof KiteError && err.code === 'KITE_CONTRACT_INVALID'
   );
 
-  // Synthetic Proxy with huge length on session.changes.changes must fail closed with BOUND_EXCEEDED
+  // Synthetic sparse Proxy with huge length on session.changes.changes fails closed at index 0 in parseKiteChanges
   const hugeChangesProxy = new Proxy([], {
     get(target, prop, receiver) {
       if (prop === 'length') return 1_000_000;
@@ -482,7 +482,7 @@ test('evaluateKiteSession rejects sparse, null/non-object obligations, unbounded
         ...session,
         changes: { ...session.changes, changes: hugeChangesProxy },
       }),
-    (err) => err instanceof KiteError && err.code === 'BOUND_EXCEEDED'
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
   );
 
   // Tampered bounds (maxGraphNodes = Infinity) must be rejected by resolveKiteBounds
@@ -709,4 +709,100 @@ test('forged KiteError thrown by getters or Proxy traps is normalized, not rethr
       ),
     (error) => error instanceof KiteError && error.message !== 'forged'
   );
+});
+
+test('evaluateKiteSession preserves BOUND_EXCEEDED verdict (certificate: null) for valid sessions with >10,000 changes (v4 K1)', async () => {
+  const baseSession = createKiteSession(makeInput());
+  const obId = baseSession.contract.obligations[0].id;
+  const manyChanges = Array.from({ length: 10_001 }, (_, i) => ({
+    id: `chg-${String(i).padStart(5, '0')}`,
+    kind: 'amend',
+    obligationId: obId,
+  }));
+  const session = createKiteSession(
+    makeInput({
+      changes: {
+        format: 'knolo-kite-changes-1',
+        changes: manyChanges,
+      },
+    })
+  );
+  const result = await evaluateKiteSession(session);
+  assert.equal(result.verdict, 'BOUND_EXCEEDED');
+  assert.equal(result.certificate, null);
+  assert.equal(result.worldsChecked, 0);
+});
+
+test('evaluateKiteSession deep-revalidates contract, rules, completeness, and changes without raw TypeErrors or post-await TOCTOU (v4 M1)', async () => {
+  const session = createKiteSession(makeInput());
+
+  // Malformed changes element [null] throws KiteError, never raw V8 TypeError
+  await assert.rejects(
+    () =>
+      evaluateKiteSession({
+        ...session,
+        changes: { format: 'knolo-kite-changes-1', changes: [null] },
+      }),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+
+  // Empty/malformed rules object throws KiteError, never raw V8 TypeError
+  await assert.rejects(
+    () =>
+      evaluateKiteSession({
+        ...session,
+        rules: {},
+      }),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+
+  // Malformed completeness declarations throws KiteError
+  await assert.rejects(
+    () =>
+      evaluateKiteSession({
+        ...session,
+        completeness: {
+          format: 'knolo-kite-completeness-1',
+          declarations: [null],
+        },
+      }),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+
+  // Invalid obligation kind domain is rejected by parseKiteContract
+  await assert.rejects(
+    () =>
+      evaluateKiteSession({
+        ...session,
+        contract: {
+          ...session.contract,
+          obligations: [
+            { ...session.contract.obligations[0], kind: 'not-a-valid-kind' },
+          ],
+        },
+      }),
+    (err) => err instanceof KiteError && err.code === 'KITE_CONTRACT_INVALID'
+  );
+
+  // Getter inside session.rules is read only during upfront parseKiteRules snapshot, never re-read after await
+  let supportReads = 0;
+  const trackedRules = {
+    format: session.rules.format,
+    proposition: session.rules.proposition,
+    get support() {
+      supportReads += 1;
+      return supportReads === 1 ? [...session.rules.support] : ['evil-flip'];
+    },
+    oppose: [...session.rules.oppose],
+    require: [...session.rules.require],
+    conflicts: [...session.rules.conflicts],
+    completeness: [...session.rules.completeness],
+  };
+  const baseline = await evaluateKiteSession(session);
+  const res = await evaluateKiteSession({
+    ...session,
+    rules: trackedRules,
+  });
+  assert.equal(supportReads, 1);
+  assert.equal(res.verdict, baseline.verdict);
 });

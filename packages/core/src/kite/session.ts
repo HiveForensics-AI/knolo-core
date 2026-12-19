@@ -19,12 +19,9 @@ import {
   KITE_RESULT_FORMAT,
   KITE_WORLD_FORMAT,
   type KiteBounds,
-  type KiteChange,
   type KiteChangeSet,
   type KiteCompleteness,
-  type KiteConditionKind,
   type KiteContract,
-  type KiteObligation,
   type KiteObligationResult,
   type KiteRetrieval,
   type KiteRules,
@@ -44,8 +41,6 @@ export type KiteSession = {
   bounds: KiteBounds;
   semanticRoot: string | null;
 };
-
-const MAX_SESSION_CHANGES = 10_000;
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_CREATE = Object.create;
@@ -487,69 +482,6 @@ function snapshotDenseArray<T>(
   return out;
 }
 
-function snapshotObligation(raw: unknown, index: number): KiteObligation {
-  const path = `session.contract.obligations.${index}`;
-  if (!isPlainRecord(raw)) {
-    throw new KiteError(
-      'KITE_CONTRACT_INVALID',
-      `Session contract obligation ${index} must be a plain object.`,
-      path
-    );
-  }
-  const id = ownField(
-    raw,
-    'id',
-    'KITE_CONTRACT_INVALID',
-    `Session contract obligation ${index} id could not be read.`,
-    `${path}.id`
-  );
-  if (
-    typeof id !== 'string' ||
-    REFLECT_APPLY(STRING_TRIM, id, []).length === 0
-  ) {
-    throw new KiteError(
-      'KITE_CONTRACT_INVALID',
-      `Session contract obligation ${index} id must be a non-empty string.`,
-      `${path}.id`
-    );
-  }
-  const kind = ownField(
-    raw,
-    'kind',
-    'KITE_CONTRACT_INVALID',
-    `Session contract obligation ${index} kind could not be read.`,
-    `${path}.kind`
-  );
-  if (
-    typeof kind !== 'string' ||
-    REFLECT_APPLY(STRING_TRIM, kind, []).length === 0
-  ) {
-    throw new KiteError(
-      'KITE_CONTRACT_INVALID',
-      `Session contract obligation ${index} kind must be a non-empty string.`,
-      `${path}.kind`
-    );
-  }
-  const term = ownField(
-    raw,
-    'term',
-    'KITE_CONTRACT_INVALID',
-    `Session contract obligation ${index} term could not be read.`,
-    `${path}.term`
-  );
-  if (
-    typeof term !== 'string' ||
-    REFLECT_APPLY(STRING_TRIM, term, []).length === 0
-  ) {
-    throw new KiteError(
-      'KITE_CONTRACT_INVALID',
-      `Session contract obligation ${index} term must be a non-empty string.`,
-      `${path}.term`
-    );
-  }
-  return { id, kind: kind as KiteConditionKind, term };
-}
-
 export function createKiteSession(input: {
   image: Uint8Array | ArrayBuffer;
   graph?: unknown;
@@ -634,6 +566,8 @@ export function createKiteSession(input: {
   };
 }
 
+const SEMANTIC_ROOT_RE = /^sha256-[0-9a-f]{64}$/;
+
 export async function evaluateKiteSession(
   session: KiteSession,
   options: { question?: string; asOf?: string | null } = {}
@@ -667,7 +601,14 @@ export async function evaluateKiteSession(
       'session.contract'
     );
   }
-  const contractQuestion = ownField(
+  const rawContractFormat = ownField(
+    rawContract,
+    'format',
+    'KITE_CONTRACT_INVALID',
+    'Session contract format could not be read.',
+    'session.contract.format'
+  );
+  const rawContractQuestion = ownField(
     rawContract,
     'question',
     'KITE_CONTRACT_INVALID',
@@ -675,8 +616,8 @@ export async function evaluateKiteSession(
     'session.contract.question'
   );
   if (
-    typeof contractQuestion !== 'string' ||
-    REFLECT_APPLY(STRING_TRIM, contractQuestion, []).length === 0
+    typeof rawContractQuestion !== 'string' ||
+    REFLECT_APPLY(STRING_TRIM, rawContractQuestion, []).length === 0
   ) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
@@ -685,11 +626,6 @@ export async function evaluateKiteSession(
     );
   }
 
-  // Compare in the contract's own whitespace form, so the question text from
-  // the contract file is accepted even when parseKiteContract collapsed it.
-  // Read once via own-property lookup, so a getter cannot pass the type check
-  // with one value and be collapsed from another, and Object.prototype cannot
-  // inject a question.
   const rawQuestion = ownField(
     options,
     'question',
@@ -700,8 +636,8 @@ export async function evaluateKiteSession(
   const question =
     typeof rawQuestion === 'string'
       ? collapseKiteQuestion(rawQuestion)
-      : (rawQuestion ?? contractQuestion);
-  if (question !== contractQuestion) {
+      : (rawQuestion ?? rawContractQuestion);
+  if (question !== rawContractQuestion) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
       'Question does not match the contract.',
@@ -743,12 +679,67 @@ export async function evaluateKiteSession(
     'Obligation count exceeds the retrieval bound.',
     'bounds.maxRetrievals'
   );
-  const obligationsInput: KiteObligation[] = [];
+
+  // Deep-revalidate contract, rules, completeness, and changes into fresh
+  // snapshots so tampered sessions never cause raw TypeErrors and no caller
+  // getters or Proxies can be re-read after await discoverObligation.
+  // Capture each obligation's own fields once before parseKiteContract so
+  // single-read anti-TOCTOU holds even if parseKiteContract inspects fields
+  // multiple times.
+  const snapshottedObligations: unknown[] = [];
   for (let i = 0; i < rawObligationsList.length; i += 1) {
-    defineIndex(
-      obligationsInput,
-      i,
-      snapshotObligation(rawObligationsList[i], i)
+    const rawOb = rawObligationsList[i];
+    if (isPlainRecord(rawOb)) {
+      const obPath = `session.contract.obligations.${i}`;
+      const obSnap: Record<string, unknown> = {};
+      for (const key of ['id', 'kind', 'term'] as const) {
+        if (REFLECT_APPLY(HAS_OWN, rawOb, [key])) {
+          obSnap[key] = ownField(
+            rawOb,
+            key,
+            'KITE_CONTRACT_INVALID',
+            `Session contract obligation ${i} ${key} could not be read.`,
+            `${obPath}.${key}`
+          );
+        }
+      }
+      defineIndex(snapshottedObligations, i, obSnap);
+    } else {
+      defineIndex(snapshottedObligations, i, rawOb);
+    }
+  }
+
+  const semanticRoot = ownField(
+    session,
+    'semanticRoot',
+    'KITE_GRAPH_INVALID',
+    'Session semanticRoot could not be read.',
+    'session.semanticRoot'
+  );
+  if (
+    semanticRoot !== null &&
+    (typeof semanticRoot !== 'string' || !SEMANTIC_ROOT_RE.test(semanticRoot))
+  ) {
+    throw new KiteError(
+      'KITE_GRAPH_INVALID',
+      'Session semanticRoot must be a sha256 digest or null.',
+      'session.semanticRoot'
+    );
+  }
+
+  let contract: KiteContract;
+  try {
+    contract = parseKiteContract({
+      format: rawContractFormat,
+      question: rawContractQuestion,
+      obligations: snapshottedObligations,
+    });
+  } catch (err) {
+    if (err instanceof KiteError) throw err;
+    throw new KiteError(
+      'KITE_CONTRACT_INVALID',
+      'Session contract could not be parsed.',
+      'session.contract'
     );
   }
 
@@ -775,6 +766,17 @@ export async function evaluateKiteSession(
       'session.rules'
     );
   }
+  let rules: KiteRules;
+  try {
+    rules = parseKiteRules(rawRules, contract);
+  } catch (err) {
+    if (err instanceof KiteError) throw err;
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      'Session rules could not be parsed.',
+      'session.rules'
+    );
+  }
 
   const rawCompleteness = ownField(
     session,
@@ -787,6 +789,17 @@ export async function evaluateKiteSession(
     throw new KiteError(
       'KITE_RULES_INVALID',
       'Session completeness must be a plain object.',
+      'session.completeness'
+    );
+  }
+  let completeness: KiteCompleteness;
+  try {
+    completeness = parseKiteCompleteness(rawCompleteness, rules);
+  } catch (err) {
+    if (err instanceof KiteError) throw err;
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      'Session completeness could not be parsed.',
       'session.completeness'
     );
   }
@@ -805,35 +818,15 @@ export async function evaluateKiteSession(
       'session.changes'
     );
   }
-  const rawChangesList = ownField(
-    rawChangesObj,
-    'changes',
-    'KITE_DELTA_INVALID',
-    'Session changes list could not be read.',
-    'session.changes.changes'
-  );
-  const changesList = snapshotDenseArray<KiteChange>(
-    rawChangesList,
-    'KITE_DELTA_INVALID',
-    'Session changes list',
-    'session.changes.changes',
-    MAX_SESSION_CHANGES,
-    'Session changes list exceeds bound.',
-    'session.changes.changes'
-  );
-
-  const semanticRoot = ownField(
-    session,
-    'semanticRoot',
-    'KITE_GRAPH_INVALID',
-    'Session semanticRoot could not be read.',
-    'session.semanticRoot'
-  );
-  if (semanticRoot !== null && typeof semanticRoot !== 'string') {
+  let changesSet: KiteChangeSet;
+  try {
+    changesSet = parseKiteChanges(rawChangesObj, contract);
+  } catch (err) {
+    if (err instanceof KiteError) throw err;
     throw new KiteError(
-      'KITE_GRAPH_INVALID',
-      'Session semanticRoot must be a string or null.',
-      'session.semanticRoot'
+      'KITE_DELTA_INVALID',
+      'Session changes could not be parsed.',
+      'session.changes'
     );
   }
 
@@ -854,8 +847,8 @@ export async function evaluateKiteSession(
   let metIdx = 0;
   let unmetIdx = 0;
   let retrievalIdx = 0;
-  for (let i = 0; i < obligationsInput.length; i += 1) {
-    const obligation = obligationsInput[i];
+  for (let i = 0; i < contract.obligations.length; i += 1) {
+    const obligation = contract.obligations[i];
     const found = await discoverObligation(mounted, obligation);
     const row: KiteObligationResult = {
       id: obligation.id,
@@ -882,14 +875,14 @@ export async function evaluateKiteSession(
 
   const world: KiteWorld = {
     format: KITE_WORLD_FORMAT,
-    question,
+    question: contract.question,
     asOf,
     stateRoot: mounted.image.stateRoot,
     semanticRoot,
     obligations,
-    rules: rawRules as KiteRules,
-    completeness: rawCompleteness as KiteCompleteness,
-    changes: changesList,
+    rules,
+    completeness,
+    changes: changesSet.changes,
     bounds,
   };
   const derivation = deriveKiteWorld(world);
@@ -907,7 +900,7 @@ export async function evaluateKiteSession(
   const result: KiteSessionResult = {
     format: KITE_RESULT_FORMAT,
     verdict: derivation.verdict,
-    question,
+    question: contract.question,
     asOf,
     stateRoot: world.stateRoot,
     semanticRoot: world.semanticRoot,
@@ -918,10 +911,7 @@ export async function evaluateKiteSession(
     agrees: derivation.agrees,
     witness,
     bounds: {
-      maxGraphNodes: bounds.maxGraphNodes,
-      maxVariants: bounds.maxVariants,
-      maxCounterfactualChanges: bounds.maxCounterfactualChanges,
-      maxRetrievals: bounds.maxRetrievals,
+      ...bounds,
       variantsChecked: derivation.variantsChecked,
       counterfactualChanges: derivation.counterfactualChanges,
     },
