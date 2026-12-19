@@ -1,0 +1,4 @@
+mcp==1.28.1
+chainlit==2.12.0
+# Traceloop imports the legacy LogExporter through Chainlit's LiteralAI dependency.
+opentelemetry-sdk==1.38.0
