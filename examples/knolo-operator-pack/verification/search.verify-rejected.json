@@ -1,0 +1,9 @@
+{
+  "query": "relative path absolute",
+  "receiptId": "qr_d95e8da0fa17417cad5c0a44",
+  "rejected": {
+    "imageByteFlipped": "knolo: Receipt bundle pack byte digest mismatch.",
+    "queryTextEdited": "knolo: Receipt bundle query text does not match its plan.",
+    "matchEdited": "knolo: Receipt bundle match does not agree with its result."
+  }
+}
