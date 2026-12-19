@@ -133,3 +133,10 @@ test('corpus generators respect Proxy get traps and return isolated passage fact
   const dev2 = generateDevelopment(simpleTokenize);
   assert.ok(!dev2[0].passages[0].facts.includes('mutated'));
 });
+
+test('rejects tokenizer output exceeding cumulative character budget', () => {
+  const hugeTokenize = () => [{ term: 'a'.repeat(100_001) }];
+  assert.throws(() => generateDevelopment(hugeTokenize), RangeError);
+  assert.throws(() => generateHoldout(hugeTokenize), RangeError);
+  assert.throws(() => generateNegative(hugeTokenize), RangeError);
+});
