@@ -53,54 +53,44 @@ export type KnowledgeKeyRotationAsyncVerificationOptionsV1 = Omit<KnowledgeKeyRo
 };
 
 export function authorityKeyPayloadV1(key: KnowledgeAuthorityKeyV1): Uint8Array {
-  validateKey(key);
-  return canonicalCbor(keyToCbor(key));
+  return canonicalCbor(keyToCbor(snapshotKey(key)));
 }
 
 export function keyRotationPayloadV1(record: KnowledgeKeyRotationRecordV1): Uint8Array {
-  validateRotation(record);
-  return canonicalCbor(rotationToCbor(record, false));
+  return canonicalCbor(rotationToCbor(snapshotRotation(record), false));
 }
 
 export function keyRotationRootV1(record: KnowledgeKeyRotationRecordV1): Digest {
-  return digestDomain('key-rotation', canonicalCbor({
-    payload: keyRotationPayloadV1(record),
-    signature: record.signature,
-  } as unknown as CborValue));
+  return rotationRootFromSnapshot(snapshotRotation(record));
 }
 
 export function authorityKeyringRootV1(keyring: KnowledgeAuthorityKeyringV1): Digest {
-  validateKeyring(keyring);
-  const keys = [...keyring.keys].sort(compareKeys).map((key) => authorityKeyPayloadV1(key));
-  const rotations = keyring.rotations.map((record) => keyRotationRootV1(record));
+  const snap = snapshotKeyring(keyring);
+  const keys = [...snap.keys].sort(compareKeys).map((key) => canonicalCbor(keyToCbor(key)));
+  const rotations = snap.rotations.map((record) => rotationRootFromSnapshot(record));
   return digestDomain('authority-keyring', canonicalCbor({
     keys,
     rotations,
-    sequence: keyring.sequence,
-    version: keyring.version,
+    sequence: snap.sequence,
+    version: snap.version,
   } as unknown as CborValue));
 }
 
 export function serializeAuthorityKeyringV1(keyring: KnowledgeAuthorityKeyringV1): Uint8Array {
-  validateKeyring(keyring);
-  return canonicalCbor({
-    keys: [...keyring.keys].sort(compareKeys).map(keyToCbor),
-    rotations: keyring.rotations.map((record) => rotationToCbor(record, true)),
-    sequence: keyring.sequence,
-    version: keyring.version,
-  } as unknown as CborValue);
+  return serializeSnapshottedKeyring(snapshotKeyring(keyring));
 }
 
 export function deserializeAuthorityKeyringV1(bytes: Uint8Array): KnowledgeAuthorityKeyringV1 {
-  const value = asRecord(decodeCanonicalCbor(bytes));
-  const keyring: KnowledgeAuthorityKeyringV1 = {
-    version: asNumber(value.version) as 1,
-    sequence: asNumber(value.sequence),
-    keys: asArray(value.keys).map(decodeKey),
-    rotations: asArray(value.rotations).map(decodeRotation),
-  };
-  validateKeyring(keyring);
-  if (!bytesEqual(serializeAuthorityKeyringV1(keyring), bytes)) throw new Error('Non-canonical V5 authority keyring.');
+  const rawBytes = copyNonDetachedBytes(bytes);
+  if (!rawBytes) throw new Error('Expected V5 authority keyring bytes.');
+  const value = asRecord(decodeCanonicalCbor(rawBytes));
+  const keyring = snapshotKeyring({
+    version: asNumber(ownField(value, 'version')) as 1,
+    sequence: asNumber(ownField(value, 'sequence')),
+    keys: asArray(ownField(value, 'keys')).map(decodeKey),
+    rotations: asArray(ownField(value, 'rotations')).map(decodeRotation),
+  });
+  if (!bytesEqual(serializeSnapshottedKeyring(keyring), rawBytes)) throw new Error('Non-canonical V5 authority keyring.');
   return keyring;
 }
 
@@ -109,18 +99,10 @@ export function verifyKnowledgeKeyRotationV5(
   record: KnowledgeKeyRotationRecordV1,
   options: KnowledgeKeyRotationVerificationOptionsV1,
 ): void {
-  validateKeyring(keyring);
-  validateRotation(record);
-  if (!isNonNegativeSafeInteger(options.now) || record.issuedAt > options.now || options.now >= record.expiresAt) throw new Error('V5 key rotation is outside its validity window.');
-  const issuerKey = keyring.keys.find((key) => key.principal === record.issuer && key.keyId === record.issuerKeyId);
-  if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt) || !isKeyValidAt(issuerKey, options.now)) throw new Error('V5 key rotation issuer key is unavailable.');
-  if (record.previousKeyId !== undefined) {
-    const previous = keyring.keys.find((key) => key.principal === record.principal && key.keyId === record.previousKeyId);
-    if (!previous || previous.algorithm !== record.algorithm || record.notBefore < (previous.notBefore ?? 0)) throw new Error('V5 key rotation predecessor is invalid.');
-  }
-  if (keyring.keys.some((existing) => existing.principal === record.principal && existing.keyId === record.keyId)) throw new Error('V5 key rotation key ID already exists.');
-  const key = options.resolveKey(record.issuer, record.algorithm, record.issuerKeyId);
-  if (!(key instanceof Uint8Array) || !bytesEqual(key, issuerKey.publicKey) || options.verifySignature(record.algorithm, key, keyRotationPayloadV1(record), record.signature) !== true) throw new Error('V5 key rotation signature verification failed.');
+  const keyringSnap = snapshotKeyring(keyring);
+  const recordSnap = snapshotRotation(record);
+  const opts = snapshotVerificationOptions(options);
+  verifySnapshottedKeyRotation(keyringSnap, recordSnap, opts);
 }
 
 export async function verifyKnowledgeKeyRotationV5Async(
@@ -128,18 +110,10 @@ export async function verifyKnowledgeKeyRotationV5Async(
   record: KnowledgeKeyRotationRecordV1,
   options: KnowledgeKeyRotationAsyncVerificationOptionsV1,
 ): Promise<void> {
-  validateKeyring(keyring);
-  validateRotation(record);
-  if (!isNonNegativeSafeInteger(options.now) || record.issuedAt > options.now || options.now >= record.expiresAt) throw new Error('V5 key rotation is outside its validity window.');
-  const issuerKey = keyring.keys.find((key) => key.principal === record.issuer && key.keyId === record.issuerKeyId);
-  if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt) || !isKeyValidAt(issuerKey, options.now)) throw new Error('V5 key rotation issuer key is unavailable.');
-  if (record.previousKeyId !== undefined) {
-    const previous = keyring.keys.find((key) => key.principal === record.principal && key.keyId === record.previousKeyId);
-    if (!previous || previous.algorithm !== record.algorithm || record.notBefore < (previous.notBefore ?? 0)) throw new Error('V5 key rotation predecessor is invalid.');
-  }
-  if (keyring.keys.some((existing) => existing.principal === record.principal && existing.keyId === record.keyId)) throw new Error('V5 key rotation key ID already exists.');
-  const key = options.resolveKey(record.issuer, record.algorithm, record.issuerKeyId);
-  if (!(key instanceof Uint8Array) || !bytesEqual(key, issuerKey.publicKey) || (await options.verifySignature(record.algorithm, key, keyRotationPayloadV1(record), record.signature)) !== true) throw new Error('V5 key rotation signature verification failed.');
+  const keyringSnap = snapshotKeyring(keyring);
+  const recordSnap = snapshotRotation(record);
+  const opts = snapshotVerificationOptions(options);
+  await verifySnapshottedKeyRotationAsync(keyringSnap, recordSnap, opts);
 }
 
 export function applyKnowledgeKeyRotationV5(
@@ -147,9 +121,13 @@ export function applyKnowledgeKeyRotationV5(
   record: KnowledgeKeyRotationRecordV1,
   options: KnowledgeKeyRotationVerificationOptionsV1,
 ): KnowledgeAuthorityKeyringV1 {
-  if (keyring.rotations.some((existing) => keyRotationRootV1(existing) === keyRotationRootV1(record))) throw new Error('V5 key rotation is already present.');
-  verifyKnowledgeKeyRotationV5(keyring, record, options);
-  return applyVerifiedKeyRotation(keyring, record);
+  const keyringSnap = snapshotKeyring(keyring);
+  const recordSnap = snapshotRotation(record);
+  const opts = snapshotVerificationOptions(options);
+  const targetRoot = rotationRootFromSnapshot(recordSnap);
+  if (keyringSnap.rotations.some((existing) => rotationRootFromSnapshot(existing) === targetRoot)) throw new Error('V5 key rotation is already present.');
+  verifySnapshottedKeyRotation(keyringSnap, recordSnap, opts);
+  return applyVerifiedKeyRotation(keyringSnap, recordSnap);
 }
 
 export async function applyKnowledgeKeyRotationV5Async(
@@ -157,15 +135,64 @@ export async function applyKnowledgeKeyRotationV5Async(
   record: KnowledgeKeyRotationRecordV1,
   options: KnowledgeKeyRotationAsyncVerificationOptionsV1,
 ): Promise<KnowledgeAuthorityKeyringV1> {
-  if (keyring.rotations.some((existing) => keyRotationRootV1(existing) === keyRotationRootV1(record))) throw new Error('V5 key rotation is already present.');
-  await verifyKnowledgeKeyRotationV5Async(keyring, record, options);
-  return applyVerifiedKeyRotation(keyring, record);
+  const keyringSnap = snapshotKeyring(keyring);
+  const recordSnap = snapshotRotation(record);
+  const opts = snapshotVerificationOptions(options);
+  const targetRoot = rotationRootFromSnapshot(recordSnap);
+  if (keyringSnap.rotations.some((existing) => rotationRootFromSnapshot(existing) === targetRoot)) throw new Error('V5 key rotation is already present.');
+  await verifySnapshottedKeyRotationAsync(keyringSnap, recordSnap, opts);
+  return applyVerifiedKeyRotation(keyringSnap, recordSnap);
+}
+
+type SnapshottedOptions = {
+  now: unknown;
+  resolveKey: unknown;
+  verifySignature: unknown;
+};
+
+function verifyRotationPreconditions(
+  keyring: KnowledgeAuthorityKeyringV1,
+  record: KnowledgeKeyRotationRecordV1,
+  opts: SnapshottedOptions,
+): KnowledgeAuthorityKeyV1 {
+  if (!isNonNegativeSafeInteger(opts.now) || record.issuedAt > opts.now || opts.now >= record.expiresAt) throw new Error('V5 key rotation is outside its validity window.');
+  const issuerKey = keyring.keys.find((key) => key.principal === record.issuer && key.keyId === record.issuerKeyId);
+  if (!issuerKey || issuerKey.algorithm !== record.algorithm || !isKeyValidAt(issuerKey, record.issuedAt) || !isKeyValidAt(issuerKey, opts.now)) throw new Error('V5 key rotation issuer key is unavailable.');
+  if (record.previousKeyId !== undefined) {
+    const previous = keyring.keys.find((key) => key.principal === record.principal && key.keyId === record.previousKeyId);
+    if (!previous || previous.algorithm !== record.algorithm || record.notBefore < (previous.notBefore ?? 0)) throw new Error('V5 key rotation predecessor is invalid.');
+  }
+  if (keyring.keys.some((existing) => existing.principal === record.principal && existing.keyId === record.keyId)) throw new Error('V5 key rotation key ID already exists.');
+  return issuerKey;
+}
+
+function verifySnapshottedKeyRotation(
+  keyring: KnowledgeAuthorityKeyringV1,
+  record: KnowledgeKeyRotationRecordV1,
+  opts: SnapshottedOptions,
+): void {
+  const issuerKey = verifyRotationPreconditions(keyring, record, opts);
+  if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 key rotation signature verification failed.');
+  const key = copyNonDetachedBytes(opts.resolveKey(record.issuer, record.algorithm, record.issuerKeyId));
+  if (!key || !bytesEqual(key, issuerKey.publicKey) || opts.verifySignature(record.algorithm, key, canonicalCbor(rotationToCbor(record, false)), Uint8Array.from(record.signature)) !== true) throw new Error('V5 key rotation signature verification failed.');
+}
+
+async function verifySnapshottedKeyRotationAsync(
+  keyring: KnowledgeAuthorityKeyringV1,
+  record: KnowledgeKeyRotationRecordV1,
+  opts: SnapshottedOptions,
+): Promise<void> {
+  const issuerKey = verifyRotationPreconditions(keyring, record, opts);
+  if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 key rotation signature verification failed.');
+  const key = copyNonDetachedBytes(opts.resolveKey(record.issuer, record.algorithm, record.issuerKeyId));
+  if (!key || !bytesEqual(key, issuerKey.publicKey) || (await opts.verifySignature(record.algorithm, key, canonicalCbor(rotationToCbor(record, false)), Uint8Array.from(record.signature))) !== true) throw new Error('V5 key rotation signature verification failed.');
 }
 
 function applyVerifiedKeyRotation(keyring: KnowledgeAuthorityKeyringV1, record: KnowledgeKeyRotationRecordV1): KnowledgeAuthorityKeyringV1 {
-  if (keyring.rotations.some((existing) => keyRotationRootV1(existing) === keyRotationRootV1(record))) throw new Error('V5 key rotation is already present.');
+  const targetRoot = rotationRootFromSnapshot(record);
+  if (keyring.rotations.some((existing) => rotationRootFromSnapshot(existing) === targetRoot)) throw new Error('V5 key rotation is already present.');
   if (keyring.keys.some((key) => key.principal === record.principal && key.keyId === record.keyId)) throw new Error('V5 key rotation key ID already exists.');
-  const keys = keyring.keys.map((key) => ({ ...key, publicKey: new Uint8Array(key.publicKey) }));
+  const keys = keyring.keys.map((key) => ({ ...key, publicKey: Uint8Array.from(key.publicKey) }));
   if (record.previousKeyId !== undefined) {
     const previous = keys.find((key) => key.principal === record.principal && key.keyId === record.previousKeyId);
     // The predecessor stops at the new key's notBefore. A later scheduled
@@ -177,47 +204,192 @@ function applyVerifiedKeyRotation(keyring: KnowledgeAuthorityKeyringV1, record: 
     principal: record.principal,
     keyId: record.keyId,
     algorithm: record.algorithm,
-    publicKey: new Uint8Array(record.publicKey),
+    publicKey: Uint8Array.from(record.publicKey),
     ...(record.notBefore === undefined ? {} : { notBefore: record.notBefore }),
     ...(record.notAfter === undefined ? {} : { notAfter: record.notAfter }),
     ...(record.revokedAt === undefined ? {} : { revokedAt: record.revokedAt }),
   });
-  return { version: 1, sequence: keyring.sequence + 1, keys, rotations: [...keyring.rotations, cloneRotation(record)] };
+  return { version: 1, sequence: keyring.sequence + 1, keys, rotations: [...keyring.rotations.map(cloneRotation), cloneRotation(record)] };
 }
 
-function validateKeyring(keyring: KnowledgeAuthorityKeyringV1): void {
-  if (!keyring || typeof keyring !== 'object' || keyring.version !== 1 || !isNonNegativeSafeInteger(keyring.sequence) || !Array.isArray(keyring.keys) || !Array.isArray(keyring.rotations)) throw new Error('Malformed V5 authority keyring.');
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLength =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField<T = unknown>(value: Record<string, T>, key: string): T | undefined {
+  return hasOwn(value, key) ? value[key] : undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  try {
+    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function copyNonDetachedBytes(value: unknown): Uint8Array | null {
+  if (!isUint8Array(value)) return null;
+  try {
+    const buffer = value.buffer;
+    let isShared = false;
+    if (sharedArrayBufferByteLength) {
+      try {
+        sharedArrayBufferByteLength.call(buffer);
+        isShared = true;
+      } catch {
+        isShared = false;
+      }
+    }
+    if (!isShared) {
+      arrayBufferSlice.call(buffer, 0, 0);
+    }
+    return Uint8Array.from(value);
+  } catch {
+    return null;
+  }
+}
+
+function snapshotVerificationOptions(raw: unknown): SnapshottedOptions {
+  if (!isPlainObject(raw)) throw new Error('V5 key rotation verification options must be an object.');
+  return {
+    now: ownField(raw, 'now'),
+    resolveKey: ownField(raw, 'resolveKey'),
+    verifySignature: ownField(raw, 'verifySignature'),
+  };
+}
+
+function rotationRootFromSnapshot(record: KnowledgeKeyRotationRecordV1): Digest {
+  return digestDomain('key-rotation', canonicalCbor({
+    payload: canonicalCbor(rotationToCbor(record, false)),
+    signature: record.signature,
+  } as unknown as CborValue));
+}
+
+function serializeSnapshottedKeyring(keyring: KnowledgeAuthorityKeyringV1): Uint8Array {
+  return canonicalCbor({
+    keys: [...keyring.keys].sort(compareKeys).map(keyToCbor),
+    rotations: keyring.rotations.map((record) => rotationToCbor(record, true)),
+    sequence: keyring.sequence,
+    version: keyring.version,
+  } as unknown as CborValue);
+}
+
+function snapshotKeyring(raw: unknown): KnowledgeAuthorityKeyringV1 {
+  if (!isPlainObject(raw)) throw new Error('Malformed V5 authority keyring.');
+  const version = ownField(raw, 'version');
+  const sequence = ownField(raw, 'sequence');
+  const rawKeys = ownField(raw, 'keys');
+  const rawRotations = ownField(raw, 'rotations');
+  if (version !== 1 || !isNonNegativeSafeInteger(sequence) || !Array.isArray(rawKeys) || !Array.isArray(rawRotations)) throw new Error('Malformed V5 authority keyring.');
+  const keys: KnowledgeAuthorityKeyV1[] = [];
   const ids = new Set<string>();
-  for (const key of keyring.keys) {
-    validateKey(key);
-    const id = `${key.principal}\0${key.keyId}`;
+  for (let i = 0; i < rawKeys.length; i += 1) {
+    if (!hasOwn(rawKeys, i)) throw new Error('Malformed V5 authority key.');
+    const key = snapshotKey(rawKeys[i]);
+    const id = `${key.principal.length}:${key.principal}:${key.keyId}`;
     if (ids.has(id)) throw new Error('Duplicate V5 authority key.');
     ids.add(id);
+    keys.push(key);
   }
+  const rotations: KnowledgeKeyRotationRecordV1[] = [];
   const rotationRoots = new Set<string>();
-  for (const record of keyring.rotations) {
-    validateRotation(record);
-    const root = keyRotationRootV1(record);
+  for (let i = 0; i < rawRotations.length; i += 1) {
+    if (!hasOwn(rawRotations, i)) throw new Error('Malformed V5 key rotation.');
+    const record = snapshotRotation(rawRotations[i]);
+    const root = rotationRootFromSnapshot(record);
     if (rotationRoots.has(root)) throw new Error('Duplicate V5 key rotation.');
     rotationRoots.add(root);
+    rotations.push(record);
   }
-  if (keyring.sequence < keyring.rotations.length) throw new Error('V5 authority keyring sequence is behind its rotation history.');
+  if (sequence < rotations.length) throw new Error('V5 authority keyring sequence is behind its rotation history.');
+  return { version: 1, sequence, keys, rotations };
 }
 
-function validateKey(key: KnowledgeAuthorityKeyV1): void {
-  if (key.version !== 1 || typeof key.principal !== 'string' || !key.principal || typeof key.keyId !== 'string' || !key.keyId || typeof key.algorithm !== 'string' || !key.algorithm || !(key.publicKey instanceof Uint8Array) || key.publicKey.length === 0) throw new Error('Malformed V5 authority key.');
-  if (key.notBefore !== undefined && !isNonNegativeSafeInteger(key.notBefore)) throw new Error('Invalid V5 authority key notBefore.');
-  if (key.notAfter !== undefined && (!isNonNegativeSafeInteger(key.notAfter) || (key.notBefore !== undefined && key.notAfter <= key.notBefore))) throw new Error('Invalid V5 authority key notAfter.');
-  if (key.revokedAt !== undefined && !isNonNegativeSafeInteger(key.revokedAt)) throw new Error('Invalid V5 authority key revokedAt.');
+function snapshotKey(raw: unknown): KnowledgeAuthorityKeyV1 {
+  if (!isPlainObject(raw)) throw new Error('Malformed V5 authority key.');
+  const version = ownField(raw, 'version');
+  const principal = ownField(raw, 'principal');
+  const keyId = ownField(raw, 'keyId');
+  const algorithm = ownField(raw, 'algorithm');
+  const publicKey = copyNonDetachedBytes(ownField(raw, 'publicKey'));
+  const notBefore = ownField(raw, 'notBefore');
+  const notAfter = ownField(raw, 'notAfter');
+  const revokedAt = ownField(raw, 'revokedAt');
+  if (version !== 1 || typeof principal !== 'string' || !principal || typeof keyId !== 'string' || !keyId || typeof algorithm !== 'string' || !algorithm || !publicKey || publicKey.length === 0) throw new Error('Malformed V5 authority key.');
+  if (notBefore !== undefined && !isNonNegativeSafeInteger(notBefore)) throw new Error('Invalid V5 authority key notBefore.');
+  if (notAfter !== undefined && (!isNonNegativeSafeInteger(notAfter) || (notBefore !== undefined && notAfter <= notBefore))) throw new Error('Invalid V5 authority key notAfter.');
+  if (revokedAt !== undefined && !isNonNegativeSafeInteger(revokedAt)) throw new Error('Invalid V5 authority key revokedAt.');
+  return {
+    version: 1,
+    principal,
+    keyId,
+    algorithm,
+    publicKey,
+    ...(notBefore === undefined ? {} : { notBefore }),
+    ...(notAfter === undefined ? {} : { notAfter }),
+    ...(revokedAt === undefined ? {} : { revokedAt }),
+  };
 }
 
-function validateRotation(record: KnowledgeKeyRotationRecordV1): void {
-  if (record.version !== 1 || record.kind !== 'key-rotation' || typeof record.issuer !== 'string' || !record.issuer || typeof record.issuerKeyId !== 'string' || !record.issuerKeyId || typeof record.principal !== 'string' || !record.principal || typeof record.keyId !== 'string' || !record.keyId || typeof record.algorithm !== 'string' || !record.algorithm || !(record.publicKey instanceof Uint8Array) || record.publicKey.length === 0 || !(record.signature instanceof Uint8Array) || record.signature.length === 0) throw new Error('Malformed V5 key rotation.');
-  for (const value of [record.notBefore, record.issuedAt, record.expiresAt]) if (!isNonNegativeSafeInteger(value)) throw new Error('Invalid V5 key rotation time.');
-  if (record.issuedAt > record.expiresAt || record.notBefore < record.issuedAt || record.notBefore >= record.expiresAt) throw new Error('Invalid V5 key rotation validity window.');
-  if (record.notAfter !== undefined && (!isNonNegativeSafeInteger(record.notAfter) || record.notAfter <= record.notBefore)) throw new Error('Invalid V5 key rotation notAfter.');
-  if (record.revokedAt !== undefined && (!isNonNegativeSafeInteger(record.revokedAt) || record.revokedAt < record.notBefore)) throw new Error('Invalid V5 key rotation revokedAt.');
-  if (record.previousKeyId !== undefined && (typeof record.previousKeyId !== 'string' || !record.previousKeyId || record.previousKeyId === record.keyId)) throw new Error('Invalid V5 key rotation predecessor.');
+function snapshotRotation(raw: unknown): KnowledgeKeyRotationRecordV1 {
+  if (!isPlainObject(raw)) throw new Error('Malformed V5 key rotation.');
+  const version = ownField(raw, 'version');
+  const kind = ownField(raw, 'kind');
+  const issuer = ownField(raw, 'issuer');
+  const issuerKeyId = ownField(raw, 'issuerKeyId');
+  const principal = ownField(raw, 'principal');
+  const previousKeyId = ownField(raw, 'previousKeyId');
+  const keyId = ownField(raw, 'keyId');
+  const algorithm = ownField(raw, 'algorithm');
+  const publicKey = copyNonDetachedBytes(ownField(raw, 'publicKey'));
+  const signature = copyNonDetachedBytes(ownField(raw, 'signature'));
+  const notBefore = ownField(raw, 'notBefore');
+  const notAfter = ownField(raw, 'notAfter');
+  const revokedAt = ownField(raw, 'revokedAt');
+  const issuedAt = ownField(raw, 'issuedAt');
+  const expiresAt = ownField(raw, 'expiresAt');
+  if (version !== 1 || kind !== 'key-rotation' || typeof issuer !== 'string' || !issuer || typeof issuerKeyId !== 'string' || !issuerKeyId || typeof principal !== 'string' || !principal || typeof keyId !== 'string' || !keyId || typeof algorithm !== 'string' || !algorithm || !publicKey || publicKey.length === 0 || !signature || signature.length === 0) throw new Error('Malformed V5 key rotation.');
+  if (!isNonNegativeSafeInteger(notBefore) || !isNonNegativeSafeInteger(issuedAt) || !isNonNegativeSafeInteger(expiresAt)) throw new Error('Invalid V5 key rotation time.');
+  if (issuedAt > expiresAt || notBefore < issuedAt || notBefore >= expiresAt) throw new Error('Invalid V5 key rotation validity window.');
+  if (notAfter !== undefined && (!isNonNegativeSafeInteger(notAfter) || notAfter <= notBefore)) throw new Error('Invalid V5 key rotation notAfter.');
+  if (revokedAt !== undefined && (!isNonNegativeSafeInteger(revokedAt) || revokedAt < notBefore)) throw new Error('Invalid V5 key rotation revokedAt.');
+  if (previousKeyId !== undefined && (typeof previousKeyId !== 'string' || !previousKeyId || previousKeyId === keyId)) throw new Error('Invalid V5 key rotation predecessor.');
+  return {
+    version: 1,
+    kind: 'key-rotation',
+    issuer,
+    issuerKeyId,
+    principal,
+    ...(previousKeyId === undefined ? {} : { previousKeyId }),
+    keyId,
+    algorithm,
+    publicKey,
+    notBefore,
+    ...(notAfter === undefined ? {} : { notAfter }),
+    ...(revokedAt === undefined ? {} : { revokedAt }),
+    issuedAt,
+    expiresAt,
+    signature,
+  };
 }
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
@@ -308,8 +480,8 @@ function cloneRotation(record: KnowledgeKeyRotationRecordV1): KnowledgeKeyRotati
 }
 
 function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) throw new Error('Expected V5 authority keyring map.'); return value as Record<string, CborValue>; }
-function asArray(value: CborValue | undefined): CborValue[] { if (!Array.isArray(value)) throw new Error('Expected V5 authority keyring array.'); return value; }
+function asArray(value: CborValue | undefined): CborValue[] { if (!Array.isArray(value)) throw new Error('Expected V5 authority keyring array.'); for (let i = 0; i < value.length; i += 1) if (!hasOwn(value, i)) throw new Error('Expected V5 authority keyring array.'); return value; }
 function asString(value: CborValue | undefined): string { if (typeof value !== 'string') throw new Error('Expected V5 authority keyring text.'); return value; }
-function asNumber(value: CborValue | undefined): number { if (typeof value !== 'number' && typeof value !== 'bigint') throw new Error('Expected V5 authority keyring integer.'); const number = Number(value); if (!Number.isSafeInteger(number)) throw new Error('V5 authority keyring integer exceeds safe range.'); return number; }
-function asBytes(value: CborValue | undefined): Uint8Array { if (!(value instanceof Uint8Array)) throw new Error('Expected V5 authority keyring bytes.'); return value; }
+function asNumber(value: CborValue | undefined): number { if (typeof value !== 'number' && typeof value !== 'bigint') throw new Error('Expected V5 authority keyring integer.'); const number = Number(value); if (!Number.isSafeInteger(number) || Object.is(number, -0)) throw new Error('V5 authority keyring integer exceeds safe range.'); return number; }
+function asBytes(value: CborValue | undefined): Uint8Array { const copied = copyNonDetachedBytes(value); if (!copied) throw new Error('Expected V5 authority keyring bytes.'); return copied; }
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean { return left.length === right.length && left.every((value, index) => value === right[index]); }
