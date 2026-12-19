@@ -195,7 +195,8 @@ The smoke speaks MCP `2025-11-25` on that stdio stream. It calls
 `knolo_search` with `packguide refund`, then `knolo_get`, `knolo_verify`,
 and `knolo_status`. `knolo_search` writes `audit/<receiptId>.json` before it
 returns the hit. The receipt id starts with `qr_`. The file `version` is
-`openclaw-knolo-query-v1`.
+`openclaw-knolo-query-v1`, or `openclaw-knolo-query-v2` when `knolo-mcp.json`
+sets `textMatcher` to `unicode-nfkc-v2`.
 
 ## Explain the receipt
 
@@ -217,7 +218,11 @@ node --input-type=module <<'JS'
 import { readFileSync, writeFileSync } from 'node:fs';
 
 const receipt = JSON.parse(readFileSync(process.env.KNOLO_PACK_AUDIT, 'utf8'));
-if (receipt.version !== 'openclaw-knolo-query-v1') {
+if (
+  !['openclaw-knolo-query-v1', 'openclaw-knolo-query-v2'].includes(
+    receipt.version
+  )
+) {
   throw new Error(`unexpected receipt version ${receipt.version}`);
 }
 writeFileSync(

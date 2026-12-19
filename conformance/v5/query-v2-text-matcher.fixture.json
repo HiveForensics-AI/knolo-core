@@ -1,0 +1,30 @@
+{
+  "image": "knowledge-image-v5.fixture.base64",
+  "description": "Reference version 2 query plan using unicode-nfkc-v2 text matcher. Runtimes that only support plan version 1 MUST reject this plan before execution.",
+  "unsupportedRuntimeBehavior": "Reject plan version 2 with Malformed V5 query plan.",
+  "plan": {
+    "version": 2,
+    "source": "knowledge-image-v5",
+    "kind": "metadata",
+    "filters": [],
+    "search": null,
+    "limit": 10,
+    "textQuery": {
+      "mode": "all",
+      "rank": "relevance",
+      "matcher": "unicode-nfkc-v2",
+      "terms": [
+        {
+          "text": "hello",
+          "phrase": false
+        }
+      ]
+    }
+  },
+  "stateRoot": "sha256-bc419264f60822bb8c601f01eb3020671e78056f4e6403ab6db087911d25d694",
+  "planRoot": "sha256-27fa14802d96bee4af5991cd25d5182b40151381c76668e9bf39fcabe8efc57f",
+  "resultRoot": "sha256-95b00dec7553faf6039fc84ff6a76e8326aa3e6fa9b4fba4dfc9825da992eb80",
+  "objectIds": [
+    "sha256-9be4abfdf50cd3d30a3bbcf0ada38f0b414849518ae465f32d415340f0545526"
+  ]
+}

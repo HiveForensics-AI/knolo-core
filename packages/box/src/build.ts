@@ -387,6 +387,8 @@ export function mcpConfig(
     ];
   });
   const agentId = config.agentId ?? 'box';
+  // Read once and preserve the matcher validated by loadBoxConfig.
+  const textMatcher = config.textMatcher;
   return {
     agentId,
     ...(config.sessionId ? { sessionId: config.sessionId } : {}),
@@ -402,6 +404,9 @@ export function mcpConfig(
     auditDir,
     maxAuditRecords: MAX_AUDIT_RECORDS,
     maxAuditBytes: MAX_AUDIT_BYTES,
+    ...(textMatcher !== undefined && textMatcher !== 'legacy-v1'
+      ? { textMatcher }
+      : {}),
     mounts,
   };
 }
@@ -619,10 +624,7 @@ function autoRebuildPath(output: string): string {
 async function readAutoRebuild(output: string): Promise<BoxAutoRebuild | null> {
   try {
     const parsed = JSON.parse(
-      (await readFile(autoRebuildPath(output), 'utf8')).replace(
-        /^\uFEFF/,
-        ''
-      )
+      (await readFile(autoRebuildPath(output), 'utf8')).replace(/^\uFEFF/, '')
     ) as StoredAutoRebuild;
     if (
       !parsed ||

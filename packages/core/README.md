@@ -152,6 +152,54 @@ EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.
 
+`textQuery.matcher` selects how words are compared
+(`KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`). A plan without it uses `legacy-v1`,
+which lower-cases the text and the terms with the host's Unicode data and
+reads boundaries one UTF-16 unit at a time. Recorded plans keep that matcher on
+replay, and the field is never added to them. `unicode-nfkc-v2` folds the
+text, the path segment and every term with `toNFKC_Casefold` from frozen
+Unicode 17.0 tables (after the UAX #15 Stream-Safe step), collapses Unicode
+`White_Space`, and treats letters and marks (General_Category L* and M*),
+read as whole code points, as part of a word. Decomposed `cafe\u0301` then
+matches `café`, `cafe` does not, and the text-matching result is the same on every
+JavaScript engine. Scope boundary: cross-runtime Unicode 17.0 determinism
+applies to the `textQuery` (`unicode-nfkc-v2`) text-matching engine; metadata
+`where` filters, `joins`, `orderBy`, and index scalar keys retain v1 host
+`toLowerCase()` semantics, so mixed plans combining `textQuery` with
+non-ASCII metadata filters on characters whose case folding changed across
+Unicode versions (such as U+1C89/U+1C8A) remain host-dependent on the metadata
+leg. With a `matcher`, unknown `textQuery` and term keys and any
+other `matcher` value are rejected, and `matcher` must be an enumerable data
+property; a plan without one accepts other keys as before. Only
+`unicode-nfkc-v2` also rejects lone surrogates in terms (`legacy-v1` accepts
+them, as before). For plans with a `matcher`, query history applies the same
+rules, in memory and when it is deserialized. Query history also does not
+record a `textQuery`, or a term, that is an array, with or without a
+`matcher`. With or without a `matcher`, `queryKnowledgeImageV5` also rejects a
+`textQuery` or a term that is an array or not a plain object, a `terms` array
+that is not a plain array or has its own iterator, and `mode`, `rank`, `terms`,
+`text` or `phrase` that is not an enumerable data property, because `planRoot`
+would not commit them as executed; its input snapshot rejects such values in
+every plan. Without a `matcher`, deserialization keeps the rules it had before
+`matcher` existed: it drops an unknown `textQuery` key and an unknown term key.
+
+A plan whose `matcher` is `unicode-nfkc-v2` uses plan `version: 2`, and only
+such a plan does; every other plan keeps `version: 1`. The fold is exported as
+`foldUnicodeNfkcCasefoldV2` and `collapseUnicode17WhiteSpace`, so callers that
+build or check `unicode-nfkc-v2` terms (as @knolo/tools does) never use the
+host's `normalize` or `toLowerCase`. The full rules are in
+[KIP-0007](../../spec/KIP-0007-eql-v1.md#text-query).
+
+Version skew: older @knolo/core releases without matcher support do not know `matcher` and accept
+only plan `version: 1`. A `unicode-nfkc-v2` plan has `version: 2`, so they
+reject it before replaying it (`Malformed V5 query plan.`) instead of
+replaying it with `legacy-v1`. A query history that contains a
+`unicode-nfkc-v2` entry is rejected as well (`Malformed V5 query history
+plan.`), as are `openclaw-knolo-query-v2` receipt bundles (`Unsupported
+receipt bundle type`). Verify `unicode-nfkc-v2` results only with a core that
+exports `KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`. The receipt record version
+(`openclaw-knolo-query-v2`) still binds the matcher.
+
 Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
 available in the V5 EQL surface.
@@ -852,3 +900,52 @@ Runtimes that ignore unknown trailing bytes remain compatible.
 # 📄 License
 
 Apache-2.0
+
+## Third-Party Data Notice (Unicode 17.0.0)
+
+`packages/core/src/unicode17_tables.ts` and the Unicode conformance test
+fixtures are derived from Unicode Character Database (UCD) 17.0.0 data files
+(`UnicodeData.txt`, `DerivedNormalizationProps.txt`,
+`PropList.txt`, and `NormalizationTest.txt`), distributed under the Unicode License v3:
+
+```text
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2025 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+```

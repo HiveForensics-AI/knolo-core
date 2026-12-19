@@ -26,8 +26,96 @@ import {
   type KnowledgeTextQueryModeV1,
   type KnowledgeTextQueryTermV1,
 } from '@knolo/core';
+// A namespace import, so an older @knolo/core without the export still links
+// and the check below can name the version it needs.
+import * as knoloCore from '@knolo/core';
 
 export const OPENCLAW_KNOLO_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
+/** Written when textMatcher is 'unicode-nfkc-v2'. The plan carries the matcher. */
+export const OPENCLAW_KNOLO_RECEIPT_VERSION_V2 = 'openclaw-knolo-query-v2';
+export const KNOLO_TEXT_MATCHER_CORE_REQUIREMENT =
+  "@knolo/tools textMatcher 'unicode-nfkc-v2' requires an @knolo/core release that exports KNOWLEDGE_TEXT_QUERY_MATCHERS_V1 with 'unicode-nfkc-v2' and foldUnicodeNfkcCasefoldV2. Upgrade @knolo/core.";
+/**
+ * The textQuery matchers @knolo/tools can write. Declared here rather than
+ * imported, so this package's public types still compile (skipLibCheck
+ * false) against an @knolo/core that predates the matcher.
+ */
+export type KnoloTextMatcher = 'legacy-v1' | 'unicode-nfkc-v2';
+
+/**
+ * Local V2 textQuery/plan/result types derived from KnowledgeQueryPlanV1 and
+ * KnowledgeQueryResultV1 so generated declarations compile with
+ * skipLibCheck: false against older @knolo/core releases that predate V5/V2
+ * type exports.
+ */
+export type KnoloTextQueryV2 = {
+  mode: KnowledgeTextQueryModeV1;
+  terms: KnowledgeTextQueryTermV1[];
+  rank: 'id' | 'relevance';
+  matcher: 'unicode-nfkc-v2';
+};
+
+export type KnoloQueryPlanV2 = Omit<
+  KnowledgeQueryPlanV1,
+  'version' | 'search' | 'textQuery'
+> & {
+  version: 2;
+  search: null;
+  textQuery: KnoloTextQueryV2;
+};
+
+export type KnoloQueryResultV2 = Omit<KnowledgeQueryResultV1, 'plan'> & {
+  plan: KnoloQueryPlanV2;
+};
+const CORE_TEXT_QUERY_MATCHERS: readonly unknown[] = (() => {
+  const value: unknown = (knoloCore as unknown as Record<string, unknown>)
+    .KNOWLEDGE_TEXT_QUERY_MATCHERS_V1;
+  return Array.isArray(value) ? value : [];
+})();
+// The frozen Unicode 17.0 fold from @knolo/core. unicode-nfkc-v2 queries and
+// receipt checks use it instead of the host's normalize and toLowerCase.
+const CORE_FOLD_V2: {
+  fold: (text: string) => string;
+  collapse: (text: string) => string;
+  isWhiteSpace: (codePoint: number) => boolean;
+} | null = (() => {
+  const core = knoloCore as unknown as Record<string, unknown>;
+  const fold = core.foldUnicodeNfkcCasefoldV2;
+  const collapse = core.collapseUnicode17WhiteSpace;
+  const isWhiteSpace = core.isUnicode17WhiteSpace;
+  return typeof fold === 'function' &&
+    typeof collapse === 'function' &&
+    typeof isWhiteSpace === 'function'
+    ? {
+        fold: fold as (text: string) => string,
+        collapse: collapse as (text: string) => string,
+        isWhiteSpace: isWhiteSpace as (codePoint: number) => boolean,
+      }
+    : null;
+})();
+/** True when the installed @knolo/core executes textQuery.matcher 'unicode-nfkc-v2'. */
+export const KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2 =
+  CORE_TEXT_QUERY_MATCHERS.includes('unicode-nfkc-v2') && CORE_FOLD_V2 !== null;
+function coreFoldV2(): NonNullable<typeof CORE_FOLD_V2> {
+  if (!KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2 || CORE_FOLD_V2 === null)
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      KNOLO_TEXT_MATCHER_CORE_REQUIREMENT
+    );
+  return CORE_FOLD_V2;
+}
+// toNFKC_Casefold (Unicode 17.0) with White_Space runs collapsed and trimmed.
+function foldTextV2(text: string): string {
+  const core = coreFoldV2();
+  return core.collapse(core.fold(text));
+}
+function assertCoreSupportsMatcher(matcher: unknown): void {
+  if (matcher === 'unicode-nfkc-v2' && !KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2)
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      KNOLO_TEXT_MATCHER_CORE_REQUIREMENT
+    );
+}
 export const KNOLO_SEARCH_DESCRIPTION =
   'Search approved Knolo Knowledge Images. Lowercase the query. A quoted phrase is one contiguous whole phrase. Unquoted OR selects any remaining term. Unquoted stopwords and terms shorter than 3 characters are dropped. A query that drops every term matches nothing. Each kept term must appear as a whole word. match is all when every term hits, any for OR, partial when every-term misses but one term hits, and none when nothing hits. Hits with more matched terms come first, then matches in the path final segment and the first line, then matches in the rest of the text, then object id.';
 export const KNOLO_KITE_EVALUATE_DESCRIPTION =
@@ -152,6 +240,13 @@ export type KnoloPluginConfig = {
   maxAuditBytes?: number;
   auditDir: string;
   grokHome?: string;
+  /**
+   * The textQuery matcher search() writes into its plans. 'legacy-v1' (the
+   * default) keeps plans and openclaw-knolo-query-v1 receipts byte-for-byte as
+   * before. 'unicode-nfkc-v2' folds text with Unicode 17.0 NFKC_Casefold and
+   * writes openclaw-knolo-query-v2 receipts.
+   */
+  textMatcher?: KnoloTextMatcher;
 };
 
 export type KnoloCaller = {
@@ -247,6 +342,26 @@ export type KnoloQueryReceiptV1 = {
   authorization: KnowledgeAuthorizationResultV1;
   returned: Array<{ objectId: string; start: number; end: number }>;
 };
+
+export type KnoloQueryReceiptV2 = {
+  version: typeof OPENCLAW_KNOLO_RECEIPT_VERSION_V2;
+  receiptId: string;
+  recordDigest: string;
+  createdAt: string;
+  imageId: string;
+  byteSha256: string;
+  stateRoot: string;
+  caller: KnoloCaller;
+  query: string;
+  match?: KnoloSearchMatch;
+  hitCount?: number;
+  durationMs?: number;
+  queryResult: KnoloQueryResultV2;
+  authorization: KnowledgeAuthorizationResultV1;
+  returned: Array<{ objectId: string; start: number; end: number }>;
+};
+
+export type KnoloQueryReceipt = KnoloQueryReceiptV1 | KnoloQueryReceiptV2;
 
 export type KnoloEvidenceTool =
   | 'knolo_kar_evaluate'
@@ -418,7 +533,16 @@ export class KnoloOpenClawService {
     caller: KnoloCaller,
     assertCurrent?: () => void
   ): Promise<KnoloSearchResult> {
-    const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
+    const matcher = this.#config.textMatcher;
+    // request.query is read once: the text that is validated is the text the
+    // plans are built from.
+    const source: unknown = request.query;
+    const query = normalizeQuery(
+      source as string,
+      this.#config.maxQueryBytes,
+      matcher
+    );
+    const written = source as string;
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
     const mounts = this.selectMounts(request.imageIds, caller);
     const hits: KnoloSearchHit[] = [];
@@ -432,7 +556,7 @@ export class KnoloOpenClawService {
         );
       }
       const started = Date.now();
-      let plan = textQueryPlan(query, limit);
+      let plan = textQueryPlan(query, limit, matcher, undefined, written);
       let queryResult = queryKnowledgeImageV5(mount.image, plan);
       // Store partial on the plan so a later verify replays the same hits.
       if (
@@ -442,10 +566,10 @@ export class KnoloOpenClawService {
       ) {
         const probe = queryKnowledgeImageV5(
           mount.image,
-          textQueryPlan(query, limit, 'any')
+          textQueryPlan(query, limit, matcher, 'any', written)
         );
         if (probe.hits.length > 0) {
-          plan = textQueryPlan(query, limit, 'partial');
+          plan = textQueryPlan(query, limit, matcher, 'partial', written);
           queryResult = queryKnowledgeImageV5(mount.image, plan);
         }
       }
@@ -683,13 +807,13 @@ export class KnoloOpenClawService {
       throw new KnoloPluginError('QUERY_INVALID', 'Invalid Knolo receipt ID.');
     }
     const receiptPath = path.join(this.#config.auditDir, `${receiptId}.json`);
-    let receipt: KnoloQueryReceiptV1;
+    let receipt: KnoloQueryReceipt;
     try {
       // Windows editors and PowerShell save UTF-8 with a byte order mark, which
       // readFile keeps and JSON.parse rejects.
       receipt = JSON.parse(
         (await readFile(receiptPath, 'utf8')).replace(/^\uFEFF/, '')
-      ) as KnoloQueryReceiptV1;
+      ) as KnoloQueryReceipt;
     } catch {
       throw new KnoloPluginError('NOT_FOUND', 'Knolo receipt was not found.');
     }
@@ -697,7 +821,8 @@ export class KnoloOpenClawService {
       !receipt ||
       typeof receipt !== 'object' ||
       Array.isArray(receipt) ||
-      receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION ||
+      (receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION &&
+        receipt.version !== OPENCLAW_KNOLO_RECEIPT_VERSION_V2) ||
       receipt.receiptId !== receiptId ||
       typeof receipt.createdAt !== 'string' ||
       !receipt.createdAt.trim()
@@ -737,6 +862,14 @@ export class KnoloOpenClawService {
         'Knolo receipt digest mismatch.'
       );
     }
+    const recordedMatcher = receiptTextMatcher(receipt);
+    if (recordedMatcher === null) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo receipt version does not match its text query matcher.'
+      );
+    }
+    assertCoreSupportsMatcher(recordedMatcher);
     verifyKnowledgeQueryResultV5(mount.image, receipt.queryResult);
     const authorization = evaluateKnowledgeQueryPolicyV5(
       mount.image,
@@ -765,7 +898,7 @@ export class KnoloOpenClawService {
         );
       }
     }
-    if (!receiptQueryTextMatchesPlan(receipt)) {
+    if (!receiptQueryTextMatchesPlan(receipt, recordedMatcher)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt query text does not match its plan.'
@@ -1114,11 +1247,11 @@ export class KnoloOpenClawService {
 
   private async writeReceipt(
     input: Omit<
-      KnoloQueryReceiptV1,
+      KnoloQueryReceipt,
       'version' | 'receiptId' | 'recordDigest' | 'createdAt'
     >,
     assertCurrent?: () => void
-  ): Promise<KnoloQueryReceiptV1> {
+  ): Promise<KnoloQueryReceipt> {
     return this.enqueueAudit(() =>
       this.writeReceiptUnlocked(input, assertCurrent)
     );
@@ -1126,19 +1259,23 @@ export class KnoloOpenClawService {
 
   private async writeReceiptUnlocked(
     input: Omit<
-      KnoloQueryReceiptV1,
+      KnoloQueryReceipt,
       'version' | 'receiptId' | 'recordDigest' | 'createdAt'
     >,
     assertCurrent?: () => void
-  ): Promise<KnoloQueryReceiptV1> {
+  ): Promise<KnoloQueryReceipt> {
     const createdAt = new Date().toISOString();
     const receiptId = `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
     const body = {
-      version: OPENCLAW_KNOLO_RECEIPT_VERSION,
+      version:
+        input.queryResult.plan.version === 2 &&
+        input.queryResult.plan.textQuery.matcher === 'unicode-nfkc-v2'
+          ? OPENCLAW_KNOLO_RECEIPT_VERSION_V2
+          : OPENCLAW_KNOLO_RECEIPT_VERSION,
       receiptId,
       createdAt,
       ...input,
-    } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
+    } as Omit<KnoloQueryReceipt, 'recordDigest'>;
     const receipt = { ...body, recordDigest: receiptDigest(body) };
     let temporary: string | undefined;
     try {
@@ -1172,7 +1309,7 @@ export class KnoloOpenClawService {
     } finally {
       if (temporary) await unlink(temporary).catch(() => {});
     }
-    return receipt;
+    return receipt as KnoloQueryReceipt;
   }
 
   private async writeEvidenceReceiptUnlocked(
@@ -1365,7 +1502,19 @@ function normalizeConfig(config: KnoloPluginConfig): NormalizedConfig {
       1024 * 1024 * 1024,
       'maxAuditBytes'
     ),
+    textMatcher: normalizeTextMatcher(config.textMatcher),
   };
+}
+
+function normalizeTextMatcher(value: unknown): KnoloTextMatcher {
+  if (value === undefined) return 'legacy-v1';
+  if (value !== 'legacy-v1' && value !== 'unicode-nfkc-v2')
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      "Knolo textMatcher must be 'legacy-v1' or 'unicode-nfkc-v2'."
+    );
+  assertCoreSupportsMatcher(value);
+  return value;
 }
 
 async function loadMount(
@@ -1433,11 +1582,40 @@ async function loadMount(
   return { config, image, policy, byteSha256, size, mtimeNs };
 }
 
-function normalizeQuery(query: string, maxBytes: number): string {
+function normalizeQuery(
+  query: string,
+  maxBytes: number,
+  matcher: KnoloTextMatcher
+): string {
   if (typeof query !== 'string') {
     throw new KnoloPluginError('QUERY_INVALID', 'query must be a string.');
   }
-  const normalized = query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
+  // Check raw UTF-8 byte length before any Unicode folding so a multi-megabyte
+  // query (for example repeated U+FDFA) is rejected immediately without
+  // allocating or expanding megabytes of folded text.
+  if (
+    query.length > maxBytes ||
+    new TextEncoder().encode(query).length > maxBytes
+  ) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `query exceeds ${maxBytes} UTF-8 bytes.`
+    );
+  }
+  // A lone surrogate is rejected here, as a query error, before the core
+  // rejects the plan term.
+  if (matcher === 'unicode-nfkc-v2' && hasLoneSurrogate(query)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      "query must be well-formed UTF-16 when textMatcher is 'unicode-nfkc-v2'."
+    );
+  }
+  // unicode-nfkc-v2 folds with the frozen Unicode 17.0 tables in @knolo/core,
+  // so the plan's terms do not depend on the host's Unicode data.
+  const normalized =
+    matcher === 'unicode-nfkc-v2'
+      ? foldTextV2(query)
+      : query.normalize('NFKC').trim().replace(/\s+/gu, ' ');
   if (!normalized)
     throw new KnoloPluginError('QUERY_INVALID', 'query must not be empty.');
   if (new TextEncoder().encode(normalized).length > maxBytes) {
@@ -1661,9 +1839,30 @@ function escapeEql(value: string): string {
 function textQueryPlan(
   query: string,
   limit: number,
-  mode?: KnowledgeTextQueryModeV1
-): KnowledgeQueryPlanV1 {
-  const parsed = parseKnoloSearch(query);
+  matcher: KnoloTextMatcher,
+  mode?: KnowledgeTextQueryModeV1,
+  source?: string
+): KnowledgeQueryPlanV1 | KnoloQueryPlanV2 {
+  const parsed = parseKnoloSearch(query, matcher, source);
+  if (matcher === 'unicode-nfkc-v2') {
+    // unicode-nfkc-v2 plans use plan version 2, which older cores without matcher support reject.
+    return {
+      version: 2,
+      source: 'knowledge-image-v5',
+      kind: 'chunk',
+      filters: [],
+      search: null,
+      limit,
+      textQuery: {
+        mode: mode ?? parsed.mode,
+        terms: parsed.terms,
+        rank: 'relevance',
+        matcher: 'unicode-nfkc-v2',
+      },
+    };
+  }
+  // legacy-v1 plans omit textQuery.matcher, so their bytes and planRoot stay as
+  // they were before textQuery.matcher existed.
   return {
     version: 1,
     source: 'knowledge-image-v5',
@@ -1680,7 +1879,7 @@ function textQueryPlan(
 }
 
 function searchMatch(
-  plan: KnowledgeQueryPlanV1,
+  plan: KnowledgeQueryPlanV1 | KnoloQueryPlanV2,
   hitCount: number
 ): KnoloSearchMatch {
   const terms = plan.textQuery?.terms.length ?? 0;
@@ -1693,23 +1892,112 @@ function searchMatch(
 // in @knolo/core applies: every term the replayed plan searched for must come
 // from the query text, and match must be the value the replayed result
 // implies. Dropped words, stopwords and OR may be absent from the plan.
-function receiptQueryTextMatchesPlan(receipt: KnoloQueryReceiptV1): boolean {
+// openclaw-knolo-query-v1 records never carry textQuery.matcher;
+// openclaw-knolo-query-v2 records carry 'unicode-nfkc-v2'. Returns the
+// recorded matcher, or null when the version and the plan disagree.
+function receiptTextMatcher(
+  receipt: KnoloQueryReceipt
+): KnoloTextMatcher | null {
+  const textQuery: unknown = receipt.queryResult?.plan?.textQuery;
+  const hasMatcher =
+    !!textQuery &&
+    typeof textQuery === 'object' &&
+    Object.prototype.hasOwnProperty.call(textQuery, 'matcher');
+  if (receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION)
+    return hasMatcher ? null : 'legacy-v1';
+  if (
+    receipt.version === OPENCLAW_KNOLO_RECEIPT_VERSION_V2 &&
+    hasMatcher &&
+    (textQuery as { matcher?: unknown }).matcher === 'unicode-nfkc-v2'
+  )
+    return 'unicode-nfkc-v2';
+  return null;
+}
+
+function receiptQueryTextMatchesPlan(
+  receipt: KnoloQueryReceipt,
+  matcher: KnoloTextMatcher
+): boolean {
   const query: unknown = receipt.query;
   if (typeof query !== 'string' || !query.trim()) return false;
   const terms = receipt.queryResult.plan.textQuery?.terms;
   if (terms === undefined) return true;
-  const raw = foldQueryText(query);
-  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
-  return terms.every(
-    (term) => raw.includes(term.text) || unescaped.includes(term.text)
+  const unescaped = query.replace(/\\(["\\])/g, '$1');
+  const v2 = matcher === 'unicode-nfkc-v2';
+  // The recorded query and its unescaped form are folded once each, before
+  // the loop over the terms.
+  const fold = v2 ? foldTextV2 : foldTextLegacy;
+  const foldedQuery = fold(query);
+  const foldedUnescaped = fold(unescaped);
+  return terms.every((term) =>
+    v2
+      ? queryTextHasTermV2(
+          query,
+          unescaped,
+          foldedQuery,
+          foldedUnescaped,
+          term.text
+        )
+      : foldedQuery.includes(term.text) || foldedUnescaped.includes(term.text)
   );
 }
 
-function foldQueryText(text: string): string {
+function foldTextLegacy(text: string): string {
   return text.toLowerCase().replace(/\s+/gu, ' ');
 }
 
-function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
+// Same rule as verifyKnoloReceiptBundleV1 in @knolo/core: the fold of the term
+// is in the fold of the recorded query or of its unescaped form (\"
+// and \\ escapes removed), or the term is a word that folding changes again
+// and the recorded query or its unescaped form holds it folded, without
+// further folding.
+// It is a necessary consistency check on substrings, not a proof that the
+// plan was derived from the query: it does not check whole words, the mode,
+// the phrase flags or the set of terms.
+// The term is folded once; only when that fold is not found in the folded
+// query is the folded term folded once more, to detect the non-idempotent
+// case below.
+function queryTextHasTermV2(
+  query: string,
+  unescaped: string,
+  foldedQuery: string,
+  foldedUnescaped: string,
+  term: string
+): boolean {
+  const folded = foldTextV2(term);
+  // A term that folds to nothing matches nothing, so it never comes from a
+  // query word.
+  if (folded === '') return false;
+  if (foldedQuery.includes(folded) || foldedUnescaped.includes(folded))
+    return true;
+  // The plan may hold the word as the caller wrote it, because folding the
+  // folded word again would change it (more than 30 combining marks in a
+  // row). The recorded query is already folded. Only then is the folded form
+  // of the term compared with the recorded text as it is.
+  return (
+    foldTextV2(folded) !== folded &&
+    (query.includes(folded) || unescaped.includes(folded))
+  );
+}
+
+// A UTF-16 code unit in D800-DFFF that is not part of a surrogate pair.
+function hasLoneSurrogate(text: string): boolean {
+  for (let index = 0; index < text.length; index++) {
+    const unit = text.charCodeAt(index);
+    if (unit < 0xd800 || unit > 0xdfff) continue;
+    if (unit <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        index++;
+        continue;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function receiptMatchAgreesWithResult(receipt: KnoloQueryReceipt): boolean {
   if (receipt.match === undefined) return true;
   if (!SEARCH_MATCHES.has(receipt.match)) return false;
   const { plan, hits } = receipt.queryResult;
@@ -1718,11 +2006,42 @@ function receiptMatchAgreesWithResult(receipt: KnoloQueryReceiptV1): boolean {
   return (receipt.match === 'none') === (receipt.hitCount === 0);
 }
 
-function parseKnoloSearch(query: string): {
+function parseKnoloSearch(
+  query: string,
+  matcher: KnoloTextMatcher,
+  source?: string
+): {
   mode: 'all' | 'any';
   terms: KnowledgeTextQueryTermV1[];
 } {
-  const tokens = tokenizeSearch(query.toLowerCase());
+  // A unicode-nfkc-v2 query is already folded and collapsed by normalizeQuery.
+  const v2 = matcher === 'unicode-nfkc-v2';
+  const tokens = tokenizeSearch(v2 ? query : query.toLowerCase(), v2);
+  // The core folds every plan term once more. A folded word that folding
+  // changes again (possible past 30 combining marks) is replaced by the word
+  // as the caller wrote it, whose fold is that folded word, so the core folds
+  // the term once, like the object text. When no such word exists, the query
+  // is rejected: no term is ever left for the core to fold twice.
+  let preimages: Map<string, string> | undefined;
+  const executable = (
+    token: KnowledgeTextQueryTermV1
+  ): KnowledgeTextQueryTermV1 => {
+    if (foldTextV2(token.text) === token.text) return token;
+    if (preimages === undefined) {
+      preimages = new Map();
+      for (const raw of tokenizeSearch(source ?? query, true, false)) {
+        const folded = foldTextV2(raw.text);
+        if (!preimages.has(folded)) preimages.set(folded, raw.text);
+      }
+    }
+    const text = preimages.get(token.text);
+    if (text === undefined)
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'A search word with more than 30 combining marks in a row cannot be searched when no word of the query, as written, folds to it (folding can split or change words, for example through compatibility characters or fullwidth quotes). Remove or shorten the combining marks.'
+      );
+    return { text, phrase: token.phrase };
+  };
   let mode: 'all' | 'any' = 'all';
   const terms: KnowledgeTextQueryTermV1[] = [];
   const seen = new Set<string>();
@@ -1738,24 +2057,38 @@ function parseKnoloSearch(query: string): {
     ) {
       continue;
     }
-    const key = `${token.phrase ? '1' : '0'}\0${token.text}`;
+    const key = token.phrase ? '1\0' + token.text : '0\0' + token.text;
     if (seen.has(key)) continue;
     seen.add(key);
-    terms.push(token);
+    terms.push(v2 ? executable(token) : token);
   }
   return { mode, terms };
 }
 
-function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
+function tokenizeSearch(
+  query: string,
+  v2: boolean,
+  foldWords = true
+): KnowledgeTextQueryTermV1[] {
+  // legacy-v1 keeps the host's \s. A folded unicode-nfkc-v2 query is already
+  // collapsed to U+0020 by the frozen fold. The caller's own text (foldWords
+  // false) is split on Unicode 17.0 White_Space from @knolo/core, never on the
+  // host's \s or String.prototype.trim, which differ for U+0085.
+  const isSpace = v2
+    ? foldWords
+      ? (char: string) => char === ' '
+      : (char: string) => coreFoldV2().isWhiteSpace(char.charCodeAt(0))
+    : (char: string) => /\s/u.test(char);
+  const tidy = v2
+    ? (text: string) => coreFoldV2().collapse(text)
+    : (text: string) => text.replace(/\s+/gu, ' ').trim();
   const tokens: KnowledgeTextQueryTermV1[] = [];
   let cursor = 0;
   let word = '';
   const pushWord = (): void => {
     // Sentence punctuation around an unquoted word is not part of the term:
     // `ledger?` searches for `ledger`. Inner marks stay (`node.js`, `c++`).
-    const text = word
-      .replace(/\s+/gu, ' ')
-      .trim()
+    const text = tidy(word)
       .replace(SEARCH_LEADING_PUNCTUATION, '')
       .replace(SEARCH_TRAILING_PUNCTUATION, '');
     word = '';
@@ -1795,11 +2128,11 @@ function tokenizeSearch(query: string): KnowledgeTextQueryTermV1[] {
           'Search phrase is missing its closing quote.'
         );
       }
-      const text = phrase.replace(/\s+/gu, ' ').trim();
+      const text = tidy(phrase);
       if (text) tokens.push({ text, phrase: true });
       continue;
     }
-    if (/\s/u.test(char)) {
+    if (isSpace(char)) {
       pushWord();
       cursor += 1;
       continue;
@@ -2000,7 +2333,7 @@ async function readPinnedImage(
 }
 
 function receiptDigest(
-  receipt: Omit<KnoloQueryReceiptV1, 'recordDigest'>
+  receipt: Omit<KnoloQueryReceipt, 'recordDigest'>
 ): string {
   return digestDomain(
     'openclaw-query-receipt',

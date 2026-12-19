@@ -16,6 +16,10 @@ import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const QUERY_VERSION = 'openclaw-knolo-query-v1';
+// Written when the search plan sets textQuery.matcher 'unicode-nfkc-v2'.
+const QUERY_VERSION_V2 = 'openclaw-knolo-query-v2';
+const isQueryVersion = (value) =>
+  value === QUERY_VERSION || value === QUERY_VERSION_V2;
 const EVIDENCE_VERSION = 'knolo-mcp-evidence-receipt-v1';
 const BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 const EXPORT_MANIFEST_VERSION = 'knolo-receipt-export-manifest-v1';
@@ -39,7 +43,7 @@ function usage() {
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
-Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
+Exports a portable bundle for an openclaw-knolo-query-v1, openclaw-knolo-query-v2, or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
@@ -158,7 +162,7 @@ async function exportAllReceipts(flags, options) {
       skipped.push({ file: entry.name, reason: 'non-query-receipt' });
       continue;
     }
-    if (record.version !== QUERY_VERSION) {
+    if (!isQueryVersion(record.version)) {
       if (looksLikeQueryFile) {
         throw new Error(
           `Unsupported receipt version in ${entry.name}. Nothing was written.`
@@ -285,7 +289,7 @@ async function buildAndValidateBundle(
     redacted: flags.redact ? { caller: true } : null,
     receipt: flags.redact ? redactReceipt(receipt) : receipt,
   };
-  if (bundle.type !== QUERY_VERSION && bundle.type !== EVIDENCE_VERSION) {
+  if (!isQueryVersion(bundle.type) && bundle.type !== EVIDENCE_VERSION) {
     throw new Error('Unsupported receipt version. Nothing was written.');
   }
   if (mount?.path) {
@@ -539,7 +543,7 @@ async function loadPolicy(flags, mount, cwd) {
 }
 
 function resolvePrincipal(receipt, flags) {
-  if (receipt.version === QUERY_VERSION) {
+  if (isQueryVersion(receipt.version)) {
     const principal = receipt.authorization?.principal;
     if (typeof principal !== 'string' || !principal) {
       throw new Error(
@@ -615,7 +619,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -638,7 +644,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
