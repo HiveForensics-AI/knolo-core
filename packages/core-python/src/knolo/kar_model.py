@@ -839,6 +839,7 @@ def resolve_anchor(
     rows.sort(
         key=lambda row: (
             _utf16_key(row.node_id),
+            0 if row.query_term is None else 1,
             _utf16_key(row.query_term or ""),
         )
     )
