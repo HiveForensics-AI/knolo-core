@@ -5,9 +5,49 @@ import {
   validateReflexBenchmarkDatasetV1,
 } from '../packages/reflex/dist/index.js';
 
-const datasetPath = process.argv[2];
-if (!datasetPath)
-  throw new Error('Usage: node scripts/check-reflex-dataset.mjs <tasks.json>');
+const USAGE = 'Usage: node scripts/check-reflex-dataset.mjs <tasks.json>';
+
+function parseArgs(argv) {
+  let help = false;
+  let endOfOptions = false;
+  const positional = [];
+  for (const arg of argv) {
+    if (!endOfOptions) {
+      if (arg === '--') {
+        endOfOptions = true;
+        continue;
+      }
+      if (arg === '--help' || arg === '-h') {
+        help = true;
+        continue;
+      }
+      if (arg.startsWith('-')) {
+        throw new Error(`Unknown option: ${arg}`);
+      }
+    }
+    positional.push(arg);
+  }
+  if (help) {
+    if (positional.length > 0) {
+      throw new Error(`Unexpected argument: ${positional[0]}`);
+    }
+    return { help: true };
+  }
+  if (positional.length === 0 || positional[0].trim().length === 0) {
+    throw new Error(USAGE);
+  }
+  if (positional.length > 1) {
+    throw new Error(`Unexpected argument: ${positional[1]}`);
+  }
+  return { help: false, datasetPath: positional[0] };
+}
+
+const parsedArgs = parseArgs(process.argv.slice(2));
+if (parsedArgs.help) {
+  console.log(USAGE);
+  process.exit(0);
+}
+const { datasetPath } = parsedArgs;
 let parsed;
 try {
   parsed = JSON.parse(await fs.readFile(datasetPath, 'utf8'));
