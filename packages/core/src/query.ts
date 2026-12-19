@@ -372,12 +372,11 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   const sourceFilter = normalizeSourceFilter(opts.source);
 
   // --- Term ids for the free (unquoted) tokens in q
-  const termIds = normTokens
-    .map((t) => pack.lexicon.get(t))
-    .filter((id): id is number => id !== undefined);
+  const queryTerms = new Set(normTokens);
+  const termIds = [...queryTerms].map((term) => pack.lexicon.get(term));
 
-  // If there are no free tokens but there ARE required phrases, we'll fill candidates from phrases later.
-  const termSet = new Set(termIds);
+  // Unknown terms still count toward proximity coverage but have no postings to scan.
+  const termSet = new Set(termIds.filter((id): id is number => id !== undefined));
 
   // --- Candidate map
   const candidates = new Map<
@@ -409,8 +408,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   // Fielded v4 chunks provide deterministic title/heading/code/path/table
   // signals. They can add grounded lexical candidates, but are constrained
   // immediately below like every other candidate-producing stage.
-  if (pack.chunks && normTokens.length > 0) {
-    const queryTerms = new Set(normTokens);
+  if (pack.chunks && queryTerms.size > 0) {
     for (const chunk of pack.chunks) {
       const positionsByTerm = new Map<string, number[]>();
       for (const { term, pos } of tokenize(chunk.fieldedText ?? chunk.text)) {
@@ -470,13 +468,11 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   // --- Heading overlap
   if (pack.headings?.length) {
-    const qset = new Set(normTokens);
-    const qUniqueCount = new Set(normTokens).size || 1;
     for (const [bid, data] of candidates) {
       const h = pack.headings[bid] ?? "";
       const hTerms = tokenize(h || "").map((t) => t.term);
-      const overlap = new Set(hTerms.filter((t) => qset.has(t))).size;
-      data.headingScore = overlap / qUniqueCount;
+      const overlap = new Set(hTerms.filter((t) => queryTerms.has(t))).size;
+      data.headingScore = overlap / (queryTerms.size || 1);
     }
   }
 
@@ -489,9 +485,12 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
 
   const docCount = pack.meta?.stats?.blocks ?? pack.blocks.length;
 
-  let prelim = rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, {
-    proximityBonus: (cand) => proximityMultiplier(minCoverSpan(cand.pos)),
+  const rank = () => rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, {
+    proximityBonus: ({ pos }) => termIds.every((id) => id !== undefined && pos?.has(id))
+      ? proximityMultiplier(minCoverSpan(pos))
+      : 1,
   });
+  let prelim = rank();
 
   if (expansionOpts.enabled && prelim.length > 0) {
     const expansionWeights = deriveExpansionTerms(pack, prelim, termSet, requiredPhrases, expansionOpts);
@@ -502,9 +501,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
         source: sourceFilter,
         requiredPhrases,
       });
-      prelim = rankBM25L(candidates, avgLen, docCount, dfs, pack.blockTokenLens, {
-        proximityBonus: (cand) => proximityMultiplier(minCoverSpan(cand.pos)),
-      });
+      prelim = rank();
     }
   }
 
