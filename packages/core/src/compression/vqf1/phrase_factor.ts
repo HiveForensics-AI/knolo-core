@@ -115,36 +115,57 @@ export function resolveVqfPhraseOptions(
   parameters: VqfResolvedPhraseParameters;
 } {
   const profile = options.profile ?? 'fast';
+  if (
+    typeof profile !== 'string' ||
+    !Object.prototype.hasOwnProperty.call(VQF_PHRASE_PROFILE_DEFAULTS, profile)
+  ) {
+    throw new RangeError('Unsupported VQF compression profile.');
+  }
   const defaults = VQF_PHRASE_PROFILE_DEFAULTS[profile];
-  if (!defaults) throw new RangeError('Unsupported VQF compression profile.');
-  const override =
-    typeof options.phraseFactoring === 'object' && options.phraseFactoring
-      ? options.phraseFactoring
-      : {};
+  const hasOverrideObject =
+    typeof options.phraseFactoring === 'object' &&
+    options.phraseFactoring !== null &&
+    !Array.isArray(options.phraseFactoring);
+  if (
+    options.phraseFactoring !== undefined &&
+    typeof options.phraseFactoring !== 'boolean' &&
+    !hasOverrideObject
+  ) {
+    throw new RangeError('Invalid VQF phraseFactoring option.');
+  }
+  const override = hasOverrideObject
+    ? (options.phraseFactoring as VqfPhraseFactoringOptions)
+    : {};
+  const ownOverride = <K extends keyof VqfPhraseFactoringOptions>(
+    key: K
+  ): VqfPhraseFactoringOptions[K] =>
+    Object.prototype.hasOwnProperty.call(override, key)
+      ? override[key]
+      : undefined;
   const parameters: VqfResolvedPhraseParameters = {
     minPhraseLength: requirePositiveInt(
       'minPhraseLength',
-      override.minPhraseLength ?? defaults.minPhraseLength,
+      ownOverride('minPhraseLength') ?? defaults.minPhraseLength,
       64
     ),
     maxPhraseLength: requirePositiveInt(
       'maxPhraseLength',
-      override.maxPhraseLength ?? defaults.maxPhraseLength,
+      ownOverride('maxPhraseLength') ?? defaults.maxPhraseLength,
       64
     ),
     minPhraseFrequency: requirePositiveInt(
       'minPhraseFrequency',
-      override.minPhraseFrequency ?? defaults.minPhraseFrequency,
+      ownOverride('minPhraseFrequency') ?? defaults.minPhraseFrequency,
       16_000_000
     ),
     maxPhraseFanoutPerTerm: requirePositiveInt(
       'maxPhraseFanoutPerTerm',
-      override.maxPhraseFanoutPerTerm ?? defaults.maxPhraseFanoutPerTerm,
+      ownOverride('maxPhraseFanoutPerTerm') ?? defaults.maxPhraseFanoutPerTerm,
       64
     ),
     minPhraseGainBytes: requirePositiveInt(
       'minPhraseGainBytes',
-      override.minPhraseGainBytes ?? defaults.minPhraseGainBytes,
+      ownOverride('minPhraseGainBytes') ?? defaults.minPhraseGainBytes,
       16_000_000
     ),
     exactGain: false,
@@ -155,8 +176,7 @@ export function resolveVqfPhraseOptions(
   const enabled =
     options.phraseFactoring === false
       ? false
-      : options.phraseFactoring === true ||
-          typeof options.phraseFactoring === 'object'
+      : options.phraseFactoring === true || hasOverrideObject
         ? true
         : defaults.phraseFactoring;
   return { enabled, profile, parameters };
@@ -266,6 +286,10 @@ function compareOrdinals(left: number[], right: number[]): number {
 
 function phraseKey(termIds: number[]): string {
   return termIds.join(',');
+}
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 type Candidate = {
@@ -549,7 +573,8 @@ export function factorLexicalPhrases(
         right.candidate.termOrdinals
       );
       if (ordinals !== 0) return ordinals;
-      return phraseKey(left.candidate.termIds).localeCompare(
+      return compareCodeUnits(
+        phraseKey(left.candidate.termIds),
         phraseKey(right.candidate.termIds)
       );
     });
@@ -623,10 +648,20 @@ export function mergePhrasePositions(
     for (const position of document.positions) add(document.blockId, position);
   }
   for (const reference of references) {
+    if (
+      !Number.isSafeInteger(reference.phraseIndex) ||
+      reference.phraseIndex < 0 ||
+      reference.phraseIndex >= phrases.length
+    ) {
+      throw new Error('VQF phrase reference is out of range.');
+    }
     const phrase = phrases[reference.phraseIndex];
-    if (!phrase) throw new Error('VQF phrase reference is out of range.');
     for (const offset of reference.offsets) {
-      if (offset < 0 || offset >= phrase.termIds.length) {
+      if (
+        !Number.isSafeInteger(offset) ||
+        offset < 0 ||
+        offset >= phrase.termIds.length
+      ) {
         throw new Error('VQF phrase term offset is out of range.');
       }
     }
