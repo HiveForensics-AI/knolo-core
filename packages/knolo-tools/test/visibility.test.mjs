@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readdirSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -97,6 +98,34 @@ async function mixedAudienceFixture() {
 
   return { root, service, sharedImage, privateImage };
 }
+
+test('a late write failure removes only receipts from the failed search', async (t) => {
+  const { root, service } = await mixedAudienceFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const auditDir = path.join(root, 'audit');
+  const owner = { agentId: 'owner' };
+  const saved = await service.search(
+    { query: 'refunds', imageIds: ['shared-skills'] },
+    owner
+  );
+  const original = await readdir(auditDir);
+  const assertCurrent = () => {
+    const files = readdirSync(auditDir);
+    if (files.some((file) => file.endsWith('.tmp')) && files.length === 3) {
+      throw new Error('snapshot changed while staging the second receipt');
+    }
+  };
+  await assert.rejects(
+    service.search({ query: 'refunds' }, owner, assertCurrent),
+    { code: 'AUDIT_UNAVAILABLE' }
+  );
+  assert.deepEqual(await readdir(auditDir), original);
+  await service.verifyReceipt(saved.receipts[0].receiptId);
+  const retried = await service.search({ query: 'refunds' }, owner);
+  assert.equal(retried.receipts.length, 2);
+  for (const { receiptId } of retried.receipts)
+    await service.verifyReceipt(receiptId);
+});
 
 test('omitted imageIds scopes status, verify, and search to caller-visible mounts', async () => {
   const { root, service, sharedImage, privateImage } =

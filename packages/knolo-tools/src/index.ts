@@ -423,6 +423,7 @@ export class KnoloOpenClawService {
     const mounts = this.selectMounts(request.imageIds, caller);
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
+    const records: KnoloQueryReceiptV1[] = [];
 
     for (const mount of mounts) {
       if (!authorizeChunkQuery(mount.policy, mount.config.principal)) {
@@ -488,22 +489,24 @@ export class KnoloOpenClawService {
           end: excerpt.end,
         };
       });
-      const receipt = await this.writeReceipt(
-        {
-          imageId: mount.config.id,
-          byteSha256: mount.byteSha256,
-          stateRoot: mount.image.stateRoot,
-          caller,
-          query,
-          match,
-          hitCount,
-          durationMs,
-          queryResult,
-          authorization,
-          returned,
-        },
-        assertCurrent
-      );
+      const body = {
+        version: OPENCLAW_KNOLO_RECEIPT_VERSION,
+        receiptId: `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`,
+        createdAt: new Date().toISOString(),
+        imageId: mount.config.id,
+        byteSha256: mount.byteSha256,
+        stateRoot: mount.image.stateRoot,
+        caller,
+        query,
+        match,
+        hitCount,
+        durationMs,
+        queryResult,
+        authorization,
+        returned,
+      } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
+      const receipt = { ...body, recordDigest: receiptDigest(body) };
+      records.push(receipt);
       receipts.push({
         imageId: mount.config.id,
         receiptId: receipt.receiptId,
@@ -541,6 +544,9 @@ export class KnoloOpenClawService {
         });
       }
     }
+    await this.enqueueAudit(() =>
+      this.writeQueryReceipts(records, assertCurrent)
+    );
     return { version: 1, hits, receipts };
   }
 
@@ -1112,59 +1118,40 @@ export class KnoloOpenClawService {
     return operation;
   }
 
-  private async writeReceipt(
-    input: Omit<
-      KnoloQueryReceiptV1,
-      'version' | 'receiptId' | 'recordDigest' | 'createdAt'
-    >,
+  private async writeQueryReceipts(
+    records: KnoloQueryReceiptV1[],
     assertCurrent?: () => void
-  ): Promise<KnoloQueryReceiptV1> {
-    return this.enqueueAudit(() =>
-      this.writeReceiptUnlocked(input, assertCurrent)
-    );
-  }
-
-  private async writeReceiptUnlocked(
-    input: Omit<
-      KnoloQueryReceiptV1,
-      'version' | 'receiptId' | 'recordDigest' | 'createdAt'
-    >,
-    assertCurrent?: () => void
-  ): Promise<KnoloQueryReceiptV1> {
-    const createdAt = new Date().toISOString();
-    const receiptId = `qr_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
-    const body = {
-      version: OPENCLAW_KNOLO_RECEIPT_VERSION,
-      receiptId,
-      createdAt,
-      ...input,
-    } satisfies Omit<KnoloQueryReceiptV1, 'recordDigest'>;
-    const receipt = { ...body, recordDigest: receiptDigest(body) };
+  ): Promise<void> {
+    const { auditDir, maxAuditRecords, maxAuditBytes } = this.#config;
+    const published: string[] = [];
     let temporary: string | undefined;
     try {
       assertCurrent?.();
-      await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
-      const serialized = `${JSON.stringify(receipt)}\n`;
+      await mkdir(auditDir, { recursive: true, mode: 0o700 });
+      const files = records.map((record) => ({
+        receiptId: record.receiptId,
+        bytes: Buffer.from(`${JSON.stringify(record)}\n`),
+      }));
       await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
-        new TextEncoder().encode(serialized).byteLength,
+        auditDir,
+        maxAuditRecords,
+        maxAuditBytes,
+        files.length,
+        files.reduce((total, file) => total + file.bytes.length, 0),
         assertCurrent
       );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
-      );
-      assertCurrent?.();
-      await writeFile(temporary, serialized, {
-        mode: 0o600,
-      });
-      assertCurrent?.();
-      await rename(temporary, target);
-      temporary = undefined;
+      for (const { receiptId, bytes } of files) {
+        const target = path.join(auditDir, `${receiptId}.json`);
+        temporary = path.join(auditDir, `.${receiptId}.${randomUUID()}.tmp`);
+        assertCurrent?.();
+        await writeFile(temporary, bytes, { mode: 0o600 });
+        assertCurrent?.();
+        await rename(temporary, target);
+        temporary = undefined;
+        published.push(target);
+      }
     } catch (error) {
+      for (const file of published) await unlink(file).catch(() => {});
       throw new KnoloPluginError(
         'AUDIT_UNAVAILABLE',
         `Could not persist the Knolo query record: ${safeErrorMessage(error)}`
@@ -1172,7 +1159,6 @@ export class KnoloOpenClawService {
     } finally {
       if (temporary) await unlink(temporary).catch(() => {});
     }
-    return receipt;
   }
 
   private async writeEvidenceReceiptUnlocked(
@@ -1211,6 +1197,7 @@ export class KnoloOpenClawService {
         this.#config.auditDir,
         this.#config.maxAuditRecords,
         this.#config.maxAuditBytes,
+        1,
         new TextEncoder().encode(serialized).byteLength,
         assertCurrent
       );
@@ -1544,9 +1531,13 @@ async function makeAuditSpace(
   auditDir: string,
   maxRecords: number,
   maxBytes: number,
+  incomingRecords: number,
   incomingBytes: number,
   assertCurrent?: () => void
 ): Promise<void> {
+  if (incomingRecords > maxRecords) {
+    throw new Error('search exceeds configured maxAuditRecords');
+  }
   if (incomingBytes > maxBytes) {
     throw new Error('receipt exceeds configured maxAuditBytes');
   }
@@ -1572,7 +1563,7 @@ async function makeAuditSpace(
   );
   let totalBytes = receipts.reduce((total, receipt) => total + receipt.size, 0);
   while (
-    receipts.length >= maxRecords ||
+    receipts.length + incomingRecords > maxRecords ||
     totalBytes + incomingBytes > maxBytes
   ) {
     const oldest = receipts.shift();
@@ -1581,7 +1572,10 @@ async function makeAuditSpace(
     await unlink(path.join(auditDir, oldest.name));
     totalBytes -= oldest.size;
   }
-  if (receipts.length >= maxRecords || totalBytes + incomingBytes > maxBytes) {
+  if (
+    receipts.length + incomingRecords > maxRecords ||
+    totalBytes + incomingBytes > maxBytes
+  ) {
     throw new Error('configured audit retention cannot make space for receipt');
   }
 }
