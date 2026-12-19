@@ -1216,6 +1216,9 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
       objectId: hit.objectId,
       kind: hit.kind,
       source,
+      ...(typeof metadata.locator === 'string' && metadata.locator.trim()
+        ? { locator: metadata.locator }
+        : {}),
       snippet: text,
       joinedObjectIds: hit.joinedObjectIds,
     };
@@ -1243,6 +1246,9 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   hits.forEach((hit, index) => {
     console.log(`\n${index + 1}. ${hit.kind} ${hit.objectId}`);
     console.log(`   source: ${hit.source}`);
+    if (hit.locator) {
+      console.log(`   locator: ${hit.locator.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, ' ')}`);
+    }
     console.log(`   snippet: ${hit.snippet}`);
   });
 }
