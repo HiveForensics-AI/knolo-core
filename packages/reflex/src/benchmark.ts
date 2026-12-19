@@ -164,6 +164,9 @@ function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
   }
 }
 
+// Upper bound on array lengths accepted from untrusted inputs (uint32 max).
+const MAX_ARRAY_LENGTH = 0xffffffff;
+
 function snapshotDenseArray(
   value: unknown,
   nonArrayError: string,
@@ -171,12 +174,21 @@ function snapshotDenseArray(
 ): unknown[] {
   if (!safeIsArray(value)) throw new Error(nonArrayError);
   let length: number;
+  let lengthOk = false;
   try {
-    length = value.length;
+    const rawLength: unknown = value.length;
+    lengthOk =
+      typeof rawLength === 'number' &&
+      Number.isInteger(rawLength) &&
+      rawLength >= 0 &&
+      rawLength <= MAX_ARRAY_LENGTH;
+    length = lengthOk ? (rawLength as number) : 0;
   } catch {
-    throw new Error(nonArrayError);
+    lengthOk = false;
+    length = 0;
   }
-  const out = new Array<unknown>(length);
+  if (!lengthOk) throw new Error(nonArrayError);
+  const out: unknown[] = [];
   for (let i = 0; i < length; i += 1) {
     let item: unknown;
     try {
@@ -191,7 +203,7 @@ function snapshotDenseArray(
       if (error instanceof Error && error.message === sparseError) throw error;
       throw new Error(sparseError);
     }
-    out[i] = item;
+    out.push(item);
   }
   try {
     if (value.length !== length) throw new Error(sparseError);

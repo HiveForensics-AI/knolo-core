@@ -164,3 +164,35 @@ test('benchmark task snapshots reject bigint, symbol, detached Uint8Array, non-p
     /depth/i
   );
 });
+
+test('benchmark task snapshots reject fabricated or invalid array lengths without O(length) allocation', () => {
+  const lengthProxy = (base, len) =>
+    new Proxy(base, {
+      get(t, prop, receiver) {
+        if (prop === 'length') return len;
+        return Reflect.get(t, prop, receiver);
+      },
+    });
+  for (const len of [-1, 1.5, 2 ** 32, '0', 'evil', NaN, Symbol('len')]) {
+    assert.throws(
+      () => assignReflexBenchmarkSplitsV1(lengthProxy([], len)),
+      /Reflex benchmark/i
+    );
+    const tasks = makeTasks(10);
+    tasks[0] = { ...tasks[0], tags: lengthProxy([], len) };
+    assert.throws(
+      () => assignReflexBenchmarkSplitsV1(tasks),
+      /Reflex benchmark/i
+    );
+  }
+  assert.throws(
+    () => assignReflexBenchmarkSplitsV1(new Array(1e8)),
+    /Reflex benchmark/i
+  );
+  const tasks = makeTasks(10);
+  tasks[1] = { ...tasks[1], tags: new Array(1e8) };
+  assert.throws(
+    () => assignReflexBenchmarkSplitsV1(tasks),
+    /Reflex benchmark/i
+  );
+});
