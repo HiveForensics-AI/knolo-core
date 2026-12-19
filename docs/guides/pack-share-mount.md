@@ -158,6 +158,13 @@ and the principal the policy allows. For this image that principal is
 command. It does not rebuild the image. The publisher's `knolo-mcp.json`
 stays on the publisher machine because its paths are absolute there.
 
+The default mount ID is the slug for `publisher/slug@version` references
+and `pack` for `sha256:` references. If that ID already serves a different
+image, pass a distinct `--id` to mount both images. To replace a mount
+intentionally, including when upgrading its pinned image, pass the
+existing ID explicitly. Adding the same image again can reuse its
+default ID.
+
 ```bash
 export HOME="$KNOLO_PACK_RECEIVER"
 mkdir -p "$HOME/image" "$HOME/audit"
