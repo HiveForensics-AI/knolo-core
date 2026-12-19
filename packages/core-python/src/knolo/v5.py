@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import re
 import struct
 from collections import Counter
 from functools import cmp_to_key
@@ -409,8 +410,15 @@ def _scalar_key(value: Any) -> str:
     return f"string:{value}"
 
 
+# Match ECMAScript \s in @knolo/core so equivalent EQL plans hash alike.
+# Python str.split() omits FEFF and also splits on 0085 and 001C–001F.
+_QUERY_WHITESPACE = re.compile(
+    r"[\t-\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+"
+)
+
+
 def _normalize_query_text(value: str) -> str:
-    return " ".join(value.lower().split())
+    return _QUERY_WHITESPACE.sub(" ", value.lower()).strip(" ")
 
 
 def _supported_field(field: str) -> bool:
