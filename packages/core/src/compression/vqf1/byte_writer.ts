@@ -1,5 +1,7 @@
-import { asU64, writeUVarint } from './varint.js';
+import { asU64 } from './varint.js';
 import { checkBufferLimit, MAX_VQF_BUFFER_BYTES } from './byte_reader.js';
+
+const VARINT_SCRATCH = new Uint8Array(10);
 
 /** Bounded growable output; values and capacity are checked before mutation. */
 export class VqfByteWriter {
@@ -24,7 +26,7 @@ export class VqfByteWriter {
     const next = new Uint8Array(
       Math.min(this.maxBytes, Math.max(required, this.bytes.length * 2))
     );
-    next.set(this.bytes);
+    next.set(this.bytes.subarray(0, this.cursor));
     this.bytes = next;
   }
 
@@ -49,30 +51,87 @@ export class VqfByteWriter {
   writeUint16LE(value: number): void {
     this.checkInteger(value, 0xffff);
     this.reserve(2);
-    new DataView(this.bytes.buffer).setUint16(this.cursor, value, true);
-    this.cursor += 2;
+    const out = this.bytes;
+    const pos = this.cursor;
+    out[pos] = value & 0xff;
+    out[pos + 1] = (value >>> 8) & 0xff;
+    this.cursor = pos + 2;
   }
 
   writeUint32LE(value: number): void {
     this.checkInteger(value, 0xffffffff);
     this.reserve(4);
-    new DataView(this.bytes.buffer).setUint32(this.cursor, value, true);
-    this.cursor += 4;
+    const out = this.bytes;
+    const pos = this.cursor;
+    out[pos] = value & 0xff;
+    out[pos + 1] = (value >>> 8) & 0xff;
+    out[pos + 2] = (value >>> 16) & 0xff;
+    out[pos + 3] = (value >>> 24) & 0xff;
+    this.cursor = pos + 4;
   }
 
   writeUint64LE(value: number | bigint): void {
     const integer = asU64(value);
     this.reserve(8);
-    new DataView(this.bytes.buffer).setBigUint64(this.cursor, integer, true);
-    this.cursor += 8;
+    const out = this.bytes;
+    const pos = this.cursor;
+    const lo = Number(integer & 0xffffffffn);
+    const hi = Number(integer >> 32n);
+    out[pos] = lo & 0xff;
+    out[pos + 1] = (lo >>> 8) & 0xff;
+    out[pos + 2] = (lo >>> 16) & 0xff;
+    out[pos + 3] = (lo >>> 24) & 0xff;
+    out[pos + 4] = hi & 0xff;
+    out[pos + 5] = (hi >>> 8) & 0xff;
+    out[pos + 6] = (hi >>> 16) & 0xff;
+    out[pos + 7] = (hi >>> 24) & 0xff;
+    this.cursor = pos + 8;
   }
 
   writeUVarint(value: number | bigint): void {
-    const bytes: number[] = [];
-    writeUVarint(value, bytes);
-    this.reserve(bytes.length);
-    this.bytes.set(bytes, this.cursor);
-    this.cursor += bytes.length;
+    if (typeof value === 'number') {
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new RangeError('VQF integer must be an unsigned safe integer.');
+      }
+      if (value < 0x80) {
+        this.reserve(1);
+        this.bytes[this.cursor++] = value;
+        return;
+      }
+      if (value < 0x4000) {
+        this.reserve(2);
+        const pos = this.cursor;
+        this.bytes[pos] = (value & 0x7f) | 0x80;
+        this.bytes[pos + 1] = value >>> 7;
+        this.cursor = pos + 2;
+        return;
+      }
+      let remaining = value;
+      let count = 0;
+      do {
+        const byte = remaining % 128;
+        remaining = Math.floor(remaining / 128);
+        VARINT_SCRATCH[count++] = remaining === 0 ? byte : byte | 0x80;
+      } while (remaining !== 0);
+      this.reserve(count);
+      const out = this.bytes;
+      const pos = this.cursor;
+      for (let i = 0; i < count; i++) out[pos + i] = VARINT_SCRATCH[i];
+      this.cursor = pos + count;
+      return;
+    }
+    let remaining = asU64(value);
+    let count = 0;
+    do {
+      const byte = Number(remaining & 0x7fn);
+      remaining >>= 7n;
+      VARINT_SCRATCH[count++] = remaining === 0n ? byte : byte | 0x80;
+    } while (remaining !== 0n);
+    this.reserve(count);
+    const out = this.bytes;
+    const pos = this.cursor;
+    for (let i = 0; i < count; i++) out[pos + i] = VARINT_SCRATCH[i];
+    this.cursor = pos + count;
   }
 
   /** Returns an independent snapshot; subsequent writes cannot change it. */
