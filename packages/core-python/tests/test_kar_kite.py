@@ -284,3 +284,11 @@ def _tamper_kar_root(evaluation_json: str) -> str:
     chars[-1] = "1" if chars[-1] == "0" else "0"
     root.value = "".join(chars)
     return stringify(value)
+
+def test_floor_micros_rejects_an_empty_fraction() -> None:
+    """A trailing dot is not a valid floor; TS and Rust reject it."""
+    from knolo.kar_model import floor_micros
+
+    assert floor_micros("1.") is None
+    assert floor_micros("1.0") == 1_000_000
+    assert floor_micros("0") == 0
