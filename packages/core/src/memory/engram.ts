@@ -52,7 +52,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function ownField<T extends object, K extends keyof T>(obj: T, key: K): T[K] | undefined {
+function ownField<T extends object, K extends keyof T>(
+  obj: T,
+  key: K
+): T[K] | undefined {
   return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
 }
 
@@ -105,30 +108,57 @@ export function normalizeMemoryInput(
     (ownField(input, 'ts') ?? ownField(provenance, 'ts') ?? 0) as number
   );
   const actor = normalizeMemoryActor(
-    (ownField(input, 'actor') ?? ownField(provenance, 'actor') ?? 'cortex') as string
+    (ownField(input, 'actor') ??
+      ownField(provenance, 'actor') ??
+      'cortex') as string
   );
   if (!actor) {
     throw new Error('Memory actor must be a non-empty string.');
   }
   const rawLabels = ownField(input, 'labels');
-  if (rawLabels !== undefined && rawLabels !== null && typeof rawLabels !== 'string') {
+  let labelSnapshot: string | string[] | null | undefined;
+  if (
+    rawLabels === undefined ||
+    rawLabels === null ||
+    typeof rawLabels === 'string'
+  ) {
+    labelSnapshot = rawLabels;
+  } else {
     if (!Array.isArray(rawLabels)) {
       throw new Error('Memory labels must be a string or an array of strings.');
     }
-    for (let i = 0; i < rawLabels.length; i += 1) {
-      if (
-        !Object.prototype.hasOwnProperty.call(rawLabels, i) ||
-        typeof rawLabels[i] !== 'string'
-      ) {
+    const len = rawLabels.length;
+    const copied: string[] = [];
+    for (let i = 0; i < len; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(rawLabels, i)) {
         throw new Error('Memory labels must be strings.');
       }
+      const item = rawLabels[i];
+      if (typeof item !== 'string') {
+        throw new Error('Memory labels must be strings.');
+      }
+      copied.push(item);
     }
+    if (rawLabels.length !== len) {
+      throw new Error('Memory labels array length changed during validation.');
+    }
+    labelSnapshot = copied;
   }
-  const labels = validateMemoryLabels(rawLabels);
-  const namespace = normalizeMemoryNamespace(ownField(input, 'namespace') as string | undefined);
-  const source = normalizeMemorySource(ownField(input, 'source') as string | undefined);
-  const importance = normalizeMemoryRatio(ownField(input, 'importance') as number | undefined, 'importance');
-  const confidence = normalizeMemoryRatio(ownField(input, 'confidence') as number | undefined, 'confidence');
+  const labels = validateMemoryLabels(labelSnapshot);
+  const namespace = normalizeMemoryNamespace(
+    ownField(input, 'namespace') as string | undefined
+  );
+  const source = normalizeMemorySource(
+    ownField(input, 'source') as string | undefined
+  );
+  const importance = normalizeMemoryRatio(
+    ownField(input, 'importance') as number | undefined,
+    'importance'
+  );
+  const confidence = normalizeMemoryRatio(
+    ownField(input, 'confidence') as number | undefined,
+    'confidence'
+  );
 
   return {
     version: 1,
@@ -149,20 +179,26 @@ export function normalizeMemoryInput(
 // Also normalizes link relations (linkMemories and replayed link ops), so the
 // error names both.
 export function normalizeMemoryKind(kind: string): string {
-  return normalize(memoryString(kind, 'kind or link relation')).replace(/\s+/g, ' ').trim();
+  return normalize(memoryString(kind, 'kind or link relation'))
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function normalizeMemoryText(text: string): string {
   return memoryString(text, 'text').trim();
 }
 
-export function normalizeMemoryNamespace(namespace?: string): string | undefined {
+export function normalizeMemoryNamespace(
+  namespace?: string
+): string | undefined {
   const normalized = normalizeMemoryLabel(memoryString(namespace, 'namespace'));
   return normalized || undefined;
 }
 
 export function normalizeMemorySource(source?: string): string | undefined {
-  const normalized = normalize(memoryString(source, 'source')).replace(/\s+/g, ' ').trim();
+  const normalized = normalize(memoryString(source, 'source'))
+    .replace(/\s+/g, ' ')
+    .trim();
   return normalized || undefined;
 }
 
@@ -188,7 +224,10 @@ function memoryString(value: unknown, field: string): string {
   return value;
 }
 
-function normalizeMemoryRatio(value: number | undefined, name: string): number | undefined {
+function normalizeMemoryRatio(
+  value: number | undefined,
+  name: string
+): number | undefined {
   if (value === undefined || value === null) return undefined;
   if (!Number.isFinite(value)) {
     throw new Error(`Memory ${name} must be a finite number.`);
