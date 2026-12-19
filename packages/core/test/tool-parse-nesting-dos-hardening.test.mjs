@@ -217,3 +217,46 @@ test('parseToolCallV1FromText stays linear with thousands of TOOL_CALL: markers 
   assert.equal(parseToolCallV1FromText(tail)?.callId, 'c-last');
   assert.ok(performance.now() - t1 < 2000);
 });
+
+
+test('parseFromJsonObjects stays linear on deeply nested invalid JSON objects (v5 parse budget)', () => {
+  const input = '{"a":'.repeat(2000) + '{' + '"a":1,'.repeat(4000) + '}' + '}'.repeat(2000);
+  const t0 = performance.now();
+  assert.equal(parseToolCallV1FromText(input), null);
+  assert.ok(performance.now() - t0 < 500, 'took ' + (performance.now() - t0));
+});
+
+test('parseFromJsonObjects still extracts a valid tool call nested inside a non-JSON prose brace (v5)', () => {
+  const input = '{ broken prose ... {"type":"tool_call","callId":"c1","tool":"search","args":{"q":"ok"}} ... }';
+  const parsed = parseToolCallV1FromText(input);
+  assert.equal(parsed?.callId, 'c1');
+  assert.deepEqual(parsed?.args, { q: 'ok' });
+});
+
+test('marker reset does not fire on TOOL_CALL: { inside a JSON string of a multiline marker object (v5)', () => {
+  const input = 'Note { broken " TOOL_CALL: {\n "type": "tool_call",\n "callId": "c1",\n "tool": "search",\n "args": { "q": "TOOL_CALL: { x }" }\n}';
+  const parsed = parseToolCallV1FromText(input);
+  assert.equal(parsed?.callId, 'c1');
+  assert.deepEqual(parsed?.args, { q: 'TOOL_CALL: { x }' });
+});
+
+test('escaped-quote prose before a second marker whose args contain TOOL_CALL: {x} still parses (v5)', () => {
+  const input = 'TOOL_CALL: { broken \\" TOOL_CALL: {"type":"tool_call","callId":"c1","tool":"search","args":{"q":"TOOL_CALL: {x}"}}';
+  const parsed = parseToolCallV1FromText(input);
+  assert.equal(parsed?.callId, 'c1');
+  assert.deepEqual(parsed?.args, { q: 'TOOL_CALL: {x}' });
+});
+
+test('20,000 broken markers with in-string TOOL_CALL: { stay fast (v5)', () => {
+  const n = 20_000;
+  const inputs = [
+    'TOOL_CALL: { broken \\" ' + 'TOOL_CALL: {"q":"TOOL_CALL: {x" '.repeat(n),
+    'Note { " ' + 'TOOL_CALL: { "q": "TOOL_CALL: { x }"\n'.repeat(n),
+    'TOOL_CALL: {'.repeat(n),
+  ];
+  for (const input of inputs) {
+    const t0 = performance.now();
+    assert.equal(parseToolCallV1FromText(input), null);
+    assert.ok(performance.now() - t0 < 500, 'took ' + (performance.now() - t0));
+  }
+});

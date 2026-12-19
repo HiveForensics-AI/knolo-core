@@ -149,6 +149,11 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
   }
 
   if (invalidOuterInnerCandidates.length > 0) {
+    // Nested invalid outer groups (e.g. `{"a":{"a":...{bad}...}}`) would
+    // otherwise hand the same inner bytes to JSON.parse once per nesting
+    // level, which is O(N^2). Cap the total characters handed to JSON.parse in
+    // this fallback to a linear budget so the worst case stays O(N).
+    let parseBudget = Math.max(text.length * 4, 65_536);
     invalidOuterInnerCandidates.sort(
       (a, b) => a.start - b.start || b.end - a.end
     );
@@ -157,6 +162,11 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
       if (candidate.end <= blockedEnd) {
         continue;
       }
+      const span = candidate.end - candidate.start;
+      if (span > parseBudget) {
+        continue;
+      }
+      parseBudget -= span;
       const value = tryParseJson(text.slice(candidate.start, candidate.end));
       if (value !== null) {
         if (isToolCallV1(value)) return value;
@@ -243,12 +253,18 @@ function buildMarkerResetBraceMatchEnd(text: string): Int32Array {
   const stack: number[] = [];
   let inString = false;
   let escaped = false;
+  // True while the brace stack was opened by a marker reset and has not yet
+  // closed back to depth 0. A `TOOL_CALL: {` that appears inside a JSON
+  // string of such a candidate (e.g. `"q": "TOOL_CALL: { x }"`) is string
+  // content and must not reset the scanner again.
+  let inMarkerCandidate = false;
 
   for (let i = 0; i < text.length; i += 1) {
-    if (resetAt[i] === 1) {
+    if (resetAt[i] === 1 && !(inMarkerCandidate && inString)) {
       stack.length = 0;
       inString = false;
       escaped = false;
+      inMarkerCandidate = true;
     }
     const char = text[i];
     if (inString) {
@@ -285,9 +301,59 @@ function buildMarkerResetBraceMatchEnd(text: string): Int32Array {
     if (char === '}') {
       const start = stack.pop()!;
       matchEnd[start] = i + 1;
+      if (stack.length === 0) inMarkerCandidate = false;
     }
   }
   return matchEnd;
+}
+
+// Plain forward brace scan from `start` (which must be a `{`) with fresh
+// string state and no marker resets. Used only when both precomputed match
+// tables failed for a marker object; `budget.left` is shared across all
+// markers of one call so the total extra work stays O(N).
+function scanBraceEndFrom(
+  text: string,
+  start: number,
+  budget: { left: number }
+): number {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    if (budget.left <= 0) return -1;
+    budget.left -= 1;
+    const char = text[i];
+    if (inString) {
+      if (char === '\n' || char === '\r') {
+        inString = false;
+        escaped = false;
+        continue;
+      }
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === '{') {
+      depth += 1;
+      continue;
+    }
+    if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
 }
 
 function buildLineBraceMatchEnd(
@@ -351,6 +417,7 @@ function parseFromMarkerLine(text: string): ToolCallV1 | null {
   const matchEnd = buildBraceMatchEnd(text);
   const resetMatchEnd = buildMarkerResetBraceMatchEnd(text);
   const visitedObjectStarts = new Set<number>();
+  const fallbackScanBudget = { left: Math.max(text.length * 2, 65_536) };
   let lastScannedLineEnd = -1;
   let cachedLineEnd = -1;
   let cachedLineStart = 0;
@@ -442,7 +509,15 @@ function parseFromMarkerLine(text: string): ToolCallV1 | null {
         const parsed = parseToolCallCandidate(text.slice(pos, resetEnd));
         if (parsed) return parsed;
       }
-      const objectEnd = primaryEnd !== -1 ? primaryEnd : resetEnd;
+      let objectEnd = primaryEnd !== -1 ? primaryEnd : resetEnd;
+      if (objectEnd === -1) {
+        const freshEnd = scanBraceEndFrom(text, pos, fallbackScanBudget);
+        if (freshEnd !== -1) {
+          const parsed = parseToolCallCandidate(text.slice(pos, freshEnd));
+          if (parsed) return parsed;
+          objectEnd = freshEnd;
+        }
+      }
       if (objectEnd === -1) break;
       pos = skipWhitespace(text, objectEnd);
     }
