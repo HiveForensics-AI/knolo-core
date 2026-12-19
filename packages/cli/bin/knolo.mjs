@@ -1853,6 +1853,17 @@ function parseScalar(value) {
   if (value === 'false') return false;
   if (value === 'null') return null;
   if (/^-?\d+(?:\.\d+)?$/.test(value)) return Number(value);
+  if (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    const quote = value[0];
+    const body = value.slice(1, -1);
+    return quote === '"'
+      ? body.replace(/\\([\\"])/g, '$1')
+      : body.replace(/''/g, "'");
+  }
   return value;
 }
 

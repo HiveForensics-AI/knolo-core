@@ -1606,7 +1606,7 @@ async function testCliEmbedsAgentsFromDirectory() {
         '  - Mobile helper line two',
         'retrievalDefaults:',
         '  namespace:',
-        '    - mobile',
+        '    - "mobile"',
         '  topK: 2',
       ].join('\n')
     );
