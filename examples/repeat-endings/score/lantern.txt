@@ -1,0 +1,8 @@
+Lantern Steps | original miniature in 4/4 | one pitch per quarter note
+Bar 1    D4 F4 A4 G4    count in
+Bar 2    F4 E4 D4 A3    start repeat
+Bar 3    C4 D4 E4 G4    choose the ending for this pass
+Bar 4    F4 E4 C4 A3    ending 1, repeat from bar 2
+Bar 5    A4 G4 F4 E4    ending 2, continue into bar 6
+Bar 6    D4 A3 D4 D4    finish
+Playback: 1 2 3 4 2 3 5 6
