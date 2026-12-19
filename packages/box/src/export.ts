@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkKnowledgePublishV5,
@@ -136,15 +144,53 @@ export async function exportBox(input: {
   if (!report.ok) return report;
 
   await mkdir(out, { recursive: true, mode: 0o700 });
-  for (const copy of copies) {
-    await writeFile(copy.destination, copy.bytes, { mode: 0o600 });
+  const files = [
+    ...copies,
+    {
+      destination: path.join(out, 'export-report.json'),
+      bytes: Buffer.from(`${JSON.stringify(report, null, 2)}\n`),
+    },
+  ];
+  for (const file of files) {
+    await checkExportDestination(file.destination);
   }
-  await writeFile(
-    path.join(out, 'export-report.json'),
-    `${JSON.stringify(report, null, 2)}\n`,
-    { mode: 0o600 }
-  );
+
+  const staging = await mkdtemp(path.join(out, '.knolo-box-export-'));
+  try {
+    for (const file of files) {
+      await writeFile(
+        path.join(staging, path.basename(file.destination)),
+        file.bytes,
+        {
+          mode: 0o600,
+          flag: 'wx',
+        }
+      );
+    }
+    for (const file of files) {
+      await rename(
+        path.join(staging, path.basename(file.destination)),
+        file.destination
+      );
+    }
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
   return report;
+}
+
+async function checkExportDestination(destination: string): Promise<void> {
+  try {
+    if (!(await lstat(destination)).isFile()) {
+      throw new BoxError(
+        'BOX_EXPORT',
+        `Export destination ${path.basename(destination)} must be a regular file or absent. No export image or report was written.`
+      );
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
 }
 
 function selectScopes(
