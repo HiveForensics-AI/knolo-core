@@ -224,6 +224,34 @@ test('an empty skill checks and packs without an image', (t) => {
   );
 });
 
+test('skill check and pack can search a file with only short words', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'ci-status'], root).status, 0);
+  const note = path.join(root, 'ci-status', 'knowledge', 'status.md');
+  writeFileSync(note, '# CI\n\nCI is up.\n');
+
+  const checked = run(['skill', 'check', 'ci-status', '--json'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+  const report = JSON.parse(checked.stdout);
+  assert.equal(report.hits, 1);
+  assert.match(report.receiptId, /^sr_[0-9a-f]{24}$/);
+  const packed = run(
+    ['skill', 'pack', 'ci-status', '--out', 'pack', '--json'],
+    root
+  );
+  assert.equal(packed.status, 0, packed.stderr);
+  const result = JSON.parse(packed.stdout);
+  assert.equal(result.receiptId, report.receiptId);
+  assert.equal(result.image.stateRoot, report.stateRoot);
+  assert.ok(existsSync(path.join(root, 'pack', 'knowledge.v5')));
+
+  writeFileSync(note, '# ...\n');
+  const empty = run(['skill', 'check', 'ci-status'], root);
+  assert.notEqual(empty.status, 0);
+  assert.match(empty.stderr, /first knowledge file has no words/);
+});
+
 test('knowledge check, pack, publish, and install follow the pin', (t) => {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
