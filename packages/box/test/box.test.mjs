@@ -1045,6 +1045,109 @@ test('private-only images omit the shared config', async () => {
   }
 });
 
+test('an underlined monthly section cannot supply an annual-only keyword', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const docs = path.join(home, 'docs');
+  const output = path.join(home, 'out');
+  await mkdir(docs);
+  const text =
+    'Annual plan\n===========\nQuartz refund\n\nMonthly plan\n------------\nTopaz refund';
+  await writeFile(path.join(docs, 'guide.md'), text);
+  const config = {
+    output,
+    grokHome: home,
+    agents: ['box'],
+    scopes: {
+      files: { roots: [docs] },
+      skills: { roots: [] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  const pins = await buildBox(config);
+  const service = await openService(output);
+  const caller = { agentId: 'box', sessionId: 'setext' };
+  const query = (query) =>
+    service.search({ query, imageIds: ['files'], limit: 4 }, caller);
+  const monthly = await query('monthly topaz');
+  assert.equal(monthly.hits.length, 1);
+  assert.equal(monthly.hits[0].match, 'all');
+  assert.match(monthly.hits[0].excerpt, /locator: lines 5-7/);
+  assert.doesNotMatch(monthly.hits[0].excerpt, /Quartz/);
+  await service.verifyReceipt(monthly.hits[0].receiptId);
+  const mixed = await query('monthly quartz');
+  assert.equal(
+    mixed.hits.some((hit) => hit.match === 'all'),
+    false
+  );
+
+  // A pin written by the earlier splitter saw the same file but one passage.
+  const legacy = createHash('sha256')
+    .update('docs/guide.md\0' + text + '\0')
+    .digest('hex');
+  assert.notEqual(pins.scopes.files.sourceDigest, legacy);
+  const pinFile = path.join(output, 'pins.json');
+  const old = JSON.parse(await readFile(pinFile, 'utf8'));
+  old.scopes.files.sourceDigest = legacy;
+  await writeFile(pinFile, JSON.stringify(old));
+  assert.equal((await boxStatus(config))[0].stale, true);
+  const rebuilt = await buildBox(config);
+  assert.equal(
+    rebuilt.scopes.files.sourceDigest,
+    pins.scopes.files.sourceDigest
+  );
+  assert.equal((await boxStatus(config))[0].stale, false);
+});
+
+test('Setext boundaries also invalidate an unchanged bundled skill image once', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const root = path.join(home, 'skills');
+  const dir = path.join(root, 'guide');
+  const output = path.join(home, 'out');
+  await mkdir(dir, { recursive: true });
+  const skill = 'Sample guide';
+  const { bytes } = createKnowledgeImageV5({
+    actor: 'skill-pack',
+    policy: { version: 1, default: 'deny', rules: [] },
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('Apple\n\nPear\n====\nOrchard'),
+        meta: { source: 'orchard.md' },
+      },
+    ],
+  });
+  await writeFile(path.join(dir, 'SKILL.md'), skill);
+  await writeFile(path.join(dir, 'knowledge.v5'), bytes);
+  await writeFile(path.join(dir, 'policy.json'), '{"version":1}');
+  const config = {
+    output,
+    grokHome: home,
+    agents: ['box'],
+    scopes: {
+      files: { roots: [] },
+      skills: { roots: [root] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  const legacy = createHash('sha256')
+    .update('skills/guide/SKILL.md\0' + skill + '\0skills/guide/knowledge.v5\0')
+    .update(bytes)
+    .update('\0')
+    .digest('hex');
+  const first = await buildBox(config);
+  assert.notEqual(first.scopes.skills.sourceDigest, legacy);
+  assert.match(
+    await indexedText(output),
+    /locator: lines 3-5\n\nPear\n====\nOrchard/
+  );
+  const next = await buildBox(config);
+  assert.deepEqual(next.scopes.skills, first.scopes.skills);
+});
+
 test('strict verification survives a locale change but still detects source edits', async (t) => {
   const home = await tempHome();
   t.after(() => rm(home, { recursive: true, force: true }));

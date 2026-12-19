@@ -137,6 +137,57 @@ function markdownRanges(lines) {
   ]);
 }
 
+test('Setext headings split sections before applying the line window', async () => {
+  const lines = [
+    'Annual plan',
+    '===========',
+    'Return in thirty days.',
+    '',
+    'Monthly',
+    'subscription',
+    '  -----\t',
+    'Return in fourteen days.',
+  ];
+  for (const eol of ['\n', '\r\n', '\r']) {
+    const text = lines.join(eol);
+    assert.deepEqual(sliceText(text, true), [
+      { startLine: 1, endLine: 4, text: lines.slice(0, 3).join('\n') },
+      { startLine: 5, endLine: 8, text: lines.slice(4).join('\n') },
+    ]);
+    assert.equal(sliceText(text, false).length, 1);
+  }
+  const nearEnd = [...Array(78).fill('Intro'), '', 'Next', '===', 'Body'];
+  assert.deepEqual(markdownRanges(nearEnd), [
+    [1, 79],
+    [80, 82],
+  ]);
+});
+
+test('Setext lookalikes in code, lists and rules stay with the previous section', () => {
+  for (const example of [
+    ['~~~', '', 'Shell', '===', '~~~'],
+    ['    example', '    ---'],
+    ['> quote', '---'],
+    ['- list', '---'],
+    ['1. item', '---'],
+    ['---', 'other'],
+    ['Caption', '= = ='],
+    ['Caption', '    ==='],
+    ['Caption', '----- extra'],
+    ['Caption', '', '---'],
+  ]) {
+    const lines = ['Intro', '', ...example, '', 'Next', '===='];
+    assert.deepEqual(
+      markdownRanges(lines),
+      [
+        [1, lines.length - 2],
+        [lines.length - 1, lines.length],
+      ],
+      example.join('/')
+    );
+  }
+});
+
 test('Markdown fences close only on a matching run with optional whitespace', () => {
   for (const marker of ['`', '~']) {
     const fence = marker.repeat(4);

@@ -190,6 +190,14 @@ function sessionTimestamp(value: string) {
   return { time, timeKey: Buffer.from(fraction.slice(0, end)) };
 }
 
+// An older build may have pinned the same bytes as one passage. Invalidate
+// just the scopes where the new splitter actually introduced a boundary.
+function fileSlices(text: string, markdown: boolean, digest: Hash) {
+  return sliceText(text, markdown, (line) => {
+    digest.update(`box:setext-v1:${line}\0`);
+  });
+}
+
 async function collectFiles(
   config: BoxConfig,
   scope: 'files' | 'skills' | 'memory'
@@ -243,7 +251,7 @@ async function collectFiles(
     digest.update(text);
     digest.update('\0');
     const markdown = file.abs.endsWith('.txt') === false;
-    for (const slice of sliceText(text, markdown)) {
+    for (const slice of fileSlices(text, markdown, digest)) {
       chunks.push({
         scope,
         source: file.source,
@@ -337,7 +345,7 @@ async function bundledSkillChunks(
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
     const text = Buffer.from(object.bytes).toString('utf8');
-    for (const slice of sliceText(text, true)) {
+    for (const slice of fileSlices(text, true, digest)) {
       const locator = `lines ${slice.startLine}-${slice.endLine}`;
       chunks.push({
         scope: 'skills',
