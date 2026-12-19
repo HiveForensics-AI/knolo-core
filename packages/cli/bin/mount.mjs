@@ -34,8 +34,18 @@ function usage() {
        knolo mount remove <id> --config <knolo-mcp.json>`;
 }
 
+const ADD_FLAGS = new Set([
+  '--config',
+  '--policy',
+  '--path',
+  '--id',
+  '--audit-dir',
+  '--agent',
+]);
+const CONFIG_ONLY_FLAGS = new Set(['--config']);
+
 async function addMount(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, ADD_FLAGS);
   const ref = positional[0];
   if (!ref || positional.length !== 1) throw new Error(usage());
   if (!flags.config) throw new Error('--config requires a path.');
@@ -134,7 +144,7 @@ async function addMount(args, options) {
 }
 
 async function listMounts(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, CONFIG_ONLY_FLAGS);
   if (positional.length !== 0) throw new Error(usage());
   if (!flags.config) throw new Error('--config requires a path.');
   const cwd = options.cwd ?? process.cwd();
@@ -154,7 +164,7 @@ async function listMounts(args, options) {
 }
 
 async function removeMount(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, CONFIG_ONLY_FLAGS);
   const id = positional[0];
   if (!id || positional.length !== 1) throw new Error(usage());
   if (!flags.config) throw new Error('--config requires a path.');
@@ -514,11 +524,14 @@ async function writeConfig(configPath, value) {
   }
 }
 
-function parseFlags(args) {
+function parseFlags(args, allowedFlags) {
   const positional = [];
   const flags = { agent: [] };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (arg.startsWith('--') && !allowedFlags.has(arg)) {
+      throw new Error(`Unknown option ${arg}.`);
+    }
     if (
       arg === '--config' ||
       arg === '--policy' ||
