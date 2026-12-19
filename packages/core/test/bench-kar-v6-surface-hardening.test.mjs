@@ -194,3 +194,102 @@ test('CLI subprocess smoke test executes bench-kar-v6-surface.mjs via isMainModu
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('v3 hardening: readStrictArray Proxy get traps, length bounds/TOCTOU, and readOption prototype/null-proto safety', () => {
+  // Legitimate Proxy get trap must be honored
+  const scaled = new Proxy([1, 2, 3], {
+    get(target, prop, receiver) {
+      if (prop === '0' || prop === '1' || prop === '2') {
+        return Reflect.get(target, prop, receiver) * 10;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.equal(median(scaled), 20);
+
+  // Throwing Proxy get trap and getOwnPropertyDescriptor trap
+  const throwingGet = new Proxy([1, 2], {
+    get(target, prop, receiver) {
+      if (prop === '0') throw new Error('get trap boom');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(() => median(throwingGet), TypeError);
+
+  const throwingHasOwn = new Proxy([1, 2], {
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === '0') throw new Error('descriptor trap boom');
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+  assert.throws(() => median(throwingHasOwn), TypeError);
+
+  // Length exceeding uint32 max (0xffffffff)
+  const hugeLen = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return 0x100000000;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(() => median(hugeLen), RangeError);
+
+  // TOCTOU length mutation during element read
+  const mutating = [1, 2];
+  Object.defineProperty(mutating, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      mutating.push(99);
+      return 1;
+    },
+  });
+  assert.throws(() => median(mutating), RangeError);
+
+  // readOption: throwing getter, throwing Proxy get trap, Object.prototype pollution, and Object.create(null)
+  const throwingOpt = {};
+  Object.defineProperty(throwingOpt, 'reps', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw new Error('opt getter boom');
+    },
+  });
+  assert.throws(() => runKarV6SurfaceBenchmark(throwingOpt), TypeError);
+
+  const throwingOptProxy = new Proxy(
+    { reps: 1 },
+    {
+      get() {
+        throw new Error('opt proxy boom');
+      },
+    }
+  );
+  assert.throws(() => runKarV6SurfaceBenchmark(throwingOptProxy), TypeError);
+
+  Object.defineProperty(Object.prototype, 'output', {
+    value: '--bad-flag',
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(Object.prototype, 'silent', {
+    value: 'not-a-boolean',
+    configurable: true,
+    writable: true,
+  });
+  try {
+    const report = runKarV6SurfaceBenchmark({ reps: 1 });
+    assert.equal(report.status, 'SATISFIED');
+    assert.equal(report.reps, 1);
+
+    const nullProtoOpts = Object.assign(Object.create(null), {
+      reps: 1,
+      silent: true,
+    });
+    const nullReport = runKarV6SurfaceBenchmark(nullProtoOpts);
+    assert.equal(nullReport.status, 'SATISFIED');
+    assert.equal(nullReport.reps, 1);
+  } finally {
+    delete Object.prototype.output;
+    delete Object.prototype.silent;
+  }
+});
