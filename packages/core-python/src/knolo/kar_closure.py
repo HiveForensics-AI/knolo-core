@@ -77,18 +77,17 @@ def close_frontiers(
     frontiers = empty_frontiers()
     members = empty_frontiers()
     witnesses: list[Witness] = []
-    witness_keys: list[str] = []
+    witness_keys: set[tuple[str, str]] = set()
     admissions: list[Admission] = []
     states: list[_State] = []
-    seen_states: list[str] = []
-    seen_nodes: list[str] = []
+    seen_states: set[tuple[str, str]] = set()
+    seen_nodes: set[str] = set()
     edges = 0
     current: list[int] = []
     for node_id in anchors:
         index = len(states)
-        seen_states.append(f"{node_id}\0")
-        if node_id not in seen_nodes:
-            seen_nodes.append(node_id)
+        seen_states.add((node_id, ""))
+        seen_nodes.add(node_id)
         states.append(_State(node_id, "", 0, node_id, None, None))
         current.append(index)
     while current:
@@ -108,14 +107,14 @@ def close_frontiers(
                 if edges + 1 > bounds.max_closure_edges:
                     return None
                 edges += 1
-                key = f"{relation.to}\0{label}"
+                key = (relation.to, label)
                 if key in seen_states:
                     continue
                 if relation.to not in seen_nodes:
                     if len(seen_nodes) + 1 > bounds.max_closure_nodes:
                         return None
-                    seen_nodes.append(relation.to)
-                seen_states.append(key)
+                    seen_nodes.add(relation.to)
+                seen_states.add(key)
                 index = len(states)
                 states.append(
                     _State(
@@ -203,7 +202,7 @@ def _admit(
     frontiers: list[tuple[str, list[str]]],
     members: list[tuple[str, list[str]]],
     witnesses: list[Witness],
-    witness_keys: list[str],
+    witness_keys: set[tuple[str, str]],
     admissions: list[Admission],
 ) -> bool:
     frontier = states[state_index].frontier
@@ -225,9 +224,9 @@ def _admit(
             listed = frontier_list_mut(frontiers, frontier)
             if listed is not None:
                 listed.append(binding.evidence_id)
-        key = f"{frontier}\0{binding.evidence_id}"
+        key = (frontier, binding.evidence_id)
         if key not in witness_keys:
-            witness_keys.append(key)
+            witness_keys.add(key)
             witnesses.append(
                 Witness(
                     binding.evidence_id,
