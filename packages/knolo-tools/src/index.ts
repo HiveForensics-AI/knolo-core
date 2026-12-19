@@ -421,6 +421,7 @@ export class KnoloOpenClawService {
     const query = normalizeQuery(request.query, this.#config.maxQueryBytes);
     const limit = normalizeLimit(request.limit, this.#config.maxHits);
     const mounts = this.selectMounts(request.imageIds, caller);
+    const audit = this.#config;
     const hits: KnoloSearchHit[] = [];
     const receipts: KnoloSearchResult['receipts'] = [];
 
@@ -489,6 +490,7 @@ export class KnoloOpenClawService {
         };
       });
       const receipt = await this.writeReceipt(
+        audit,
         {
           imageId: mount.config.id,
           byteSha256: mount.byteSha256,
@@ -1113,6 +1115,7 @@ export class KnoloOpenClawService {
   }
 
   private async writeReceipt(
+    audit: NormalizedConfig,
     input: Omit<
       KnoloQueryReceiptV1,
       'version' | 'receiptId' | 'recordDigest' | 'createdAt'
@@ -1120,11 +1123,12 @@ export class KnoloOpenClawService {
     assertCurrent?: () => void
   ): Promise<KnoloQueryReceiptV1> {
     return this.enqueueAudit(() =>
-      this.writeReceiptUnlocked(input, assertCurrent)
+      this.writeReceiptUnlocked(audit, input, assertCurrent)
     );
   }
 
   private async writeReceiptUnlocked(
+    { auditDir, maxAuditRecords, maxAuditBytes }: NormalizedConfig,
     input: Omit<
       KnoloQueryReceiptV1,
       'version' | 'receiptId' | 'recordDigest' | 'createdAt'
@@ -1143,20 +1147,17 @@ export class KnoloOpenClawService {
     let temporary: string | undefined;
     try {
       assertCurrent?.();
-      await mkdir(this.#config.auditDir, { recursive: true, mode: 0o700 });
+      await mkdir(auditDir, { recursive: true, mode: 0o700 });
       const serialized = `${JSON.stringify(receipt)}\n`;
       await makeAuditSpace(
-        this.#config.auditDir,
-        this.#config.maxAuditRecords,
-        this.#config.maxAuditBytes,
+        auditDir,
+        maxAuditRecords,
+        maxAuditBytes,
         new TextEncoder().encode(serialized).byteLength,
         assertCurrent
       );
-      const target = path.join(this.#config.auditDir, `${receiptId}.json`);
-      temporary = path.join(
-        this.#config.auditDir,
-        `.${receiptId}.${randomUUID()}.tmp`
-      );
+      const target = path.join(auditDir, `${receiptId}.json`);
+      temporary = path.join(auditDir, `.${receiptId}.${randomUUID()}.tmp`);
       assertCurrent?.();
       await writeFile(temporary, serialized, {
         mode: 0o600,
