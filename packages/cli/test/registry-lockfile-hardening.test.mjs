@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { cachePath, readLockfile } from '../bin/registry/lockfile.mjs';
+import {
+  cachePath,
+  readLockfile,
+  validateLockfileUpdate,
+} from '../bin/registry/lockfile.mjs';
 
 test('cachePath rejects traversal and non-hex sha256 digests and accepts valid 64-char lowercase hex', () => {
   const home = path.join(os.tmpdir(), 'knolo-home');
@@ -56,7 +60,8 @@ test('readLockfile enforces fatal UTF-8, strips UTF-8 BOM, handles null options,
   const bomPath = path.join(dir, 'bom.lock.json');
   writeFileSync(
     bomPath,
-    '\uFEFF' + JSON.stringify({ registry: 'https://registry.example', packs: {} }),
+    '\uFEFF' +
+      JSON.stringify({ registry: 'https://registry.example', packs: {} }),
     'utf8'
   );
   const parsed = await readLockfile(bomPath);
@@ -84,5 +89,82 @@ test('readLockfile enforces fatal UTF-8, strips UTF-8 BOM, handles null options,
   } finally {
     delete Object.prototype.registry;
     delete Object.prototype.packs;
+  }
+});
+
+test('cachePath, readLockfile, and validateLockfileUpdate reject invalid homeDir, non-files, __proto__, and inherited sha256', async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'knolo-lockfile-fd-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  for (const badHome of ['', '   ', 'home\0dir', null, undefined, 123]) {
+    assert.throws(
+      () => cachePath(badHome, 'a'.repeat(64)),
+      /Invalid home directory for cache path/
+    );
+  }
+
+  await assert.rejects(
+    () => readLockfile(dir),
+    /knolo\.lock\.json must be a regular file/
+  );
+  await assert.rejects(
+    () => readLockfile(path.join(dir, 'bad\0.lock.json')),
+    /path must be a non-empty string/
+  );
+
+  const rootProto = path.join(dir, 'root-proto.lock.json');
+  writeFileSync(
+    rootProto,
+    '{"__proto__":{"polluted":true},"packs":{}}',
+    'utf8'
+  );
+  await assert.rejects(
+    () => readLockfile(rootProto),
+    /must not contain __proto__/
+  );
+
+  const packsProto = path.join(dir, 'packs-proto.lock.json');
+  writeFileSync(packsProto, '{"packs":{"__proto__":{"sha256":"x"}}}', 'utf8');
+  await assert.rejects(
+    () => readLockfile(packsProto),
+    /must not contain __proto__/
+  );
+
+  await assert.rejects(
+    () =>
+      validateLockfileUpdate({
+        cwd: dir,
+        registry: 'https://hub.example',
+        manifest: {
+          name: '__proto__',
+          version: '1.0.0',
+          sha256: 'a'.repeat(64),
+        },
+      }),
+    /Invalid pack manifest for lockfile update/
+  );
+
+  const lockPath = path.join(dir, 'knolo.lock.json');
+  writeFileSync(
+    lockPath,
+    JSON.stringify({
+      registry: 'https://hub.example',
+      packs: { 'acme/demo': {} },
+    }),
+    'utf8'
+  );
+  Object.defineProperty(Object.prototype, 'sha256', {
+    value: 'c'.repeat(64),
+    configurable: true,
+  });
+  try {
+    const result = await validateLockfileUpdate({
+      cwd: dir,
+      registry: 'https://hub.example',
+      manifest: { name: 'acme/demo', version: '1.0.0', sha256: 'd'.repeat(64) },
+    });
+    assert.equal(result.entry.sha256, 'd'.repeat(64));
+  } finally {
+    delete Object.prototype.sha256;
   }
 });
