@@ -39,7 +39,10 @@ test('assertDenseArray snapshots elements once so getter mutation cannot hide op
       return rules[0];
     },
   });
-  assert.deepEqual(negativeCollections(deletingRules), ['invoices', 'receipts']);
+  assert.deepEqual(negativeCollections(deletingRules), [
+    'invoices',
+    'receipts',
+  ]);
   assert.equal(delReads, 1);
 });
 
@@ -138,7 +141,11 @@ test('coveredObligationIds requires ALL completeness rules for an obligation to 
 
 test('openRequirementIds deduplicates preserving order and completenessGapIds returns sorted ids', () => {
   assert.deepEqual(
-    openRequirementIds(['ob-b', 'ob-a', 'ob-b', 'ob-c'], new Set(['ob-c']), new Set()),
+    openRequirementIds(
+      ['ob-b', 'ob-a', 'ob-b', 'ob-c'],
+      new Set(['ob-c']),
+      new Set()
+    ),
     ['ob-b', 'ob-a']
   );
   const unsortedRules = [
@@ -151,4 +158,152 @@ test('openRequirementIds deduplicates preserving order and completenessGapIds re
     'c-m',
     'c-z',
   ]);
+});
+
+const validHardeningRules = [
+  { id: 'r1', collection: 'col-a', obligationId: 'ob-1' },
+];
+const validHardeningCompleteness = {
+  declarations: [{ id: 'r1', collection: 'col-a', signed: true }],
+};
+
+function assertKiteRulesInvalid(fn) {
+  assert.throws(
+    fn,
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+}
+
+test('completeness rejects huge sparse arrays in O(1) without O(len) allocation', () => {
+  const sparse = new Array(1e8);
+  const start = performance.now();
+  assertKiteRulesInvalid(() =>
+    coveredObligationIds(sparse, validHardeningCompleteness, new Set(['ob-1']))
+  );
+  const elapsedMs = performance.now() - start;
+  assert.ok(elapsedMs < 200, `Expected O(1) rejection, took ${elapsedMs}ms`);
+
+  assertKiteRulesInvalid(() =>
+    openRequirementIds(new Array(1e8), new Set(), new Set())
+  );
+  assertKiteRulesInvalid(() =>
+    completenessGapIds(validHardeningRules, { declarations: new Array(1e8) })
+  );
+  assertKiteRulesInvalid(() => negativeCollections(new Array(1e8)));
+});
+
+test('completeness rejects Proxy arrays with fabricated or invalid length values', () => {
+  const stringLenProxy = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return 'evil';
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  // On unhardened code, new Array('evil') fabricates ['evil'] and openRequirementIds returns ['evil']!
+  assertKiteRulesInvalid(() =>
+    openRequirementIds(stringLenProxy, new Set(), new Set())
+  );
+  assertKiteRulesInvalid(() => negativeCollections(stringLenProxy));
+
+  for (const badLen of [-1, 1.5, 2 ** 32, Number.NaN, Symbol('len')]) {
+    const proxy = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === 'length') return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assertKiteRulesInvalid(() =>
+      openRequirementIds(proxy, new Set(), new Set())
+    );
+  }
+});
+
+test('completeness rejects Proxy arrays whose length mutates mid-validation (TOCTOU)', () => {
+  let reads = 0;
+  const mutating = new Proxy(['ob-1'], {
+    get(target, prop, receiver) {
+      if (prop === 'length') {
+        reads += 1;
+        return reads === 1 ? 1 : 2;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assertKiteRulesInvalid(() =>
+    openRequirementIds(mutating, new Set(), new Set())
+  );
+});
+
+test('completeness wraps revoked Proxies and hostile throwing getters/lookups in KiteError', () => {
+  const { proxy: revoked, revoke } = Proxy.revocable(
+    validHardeningCompleteness,
+    {}
+  );
+  revoke();
+  assertKiteRulesInvalid(() =>
+    coveredObligationIds(validHardeningRules, revoked, new Set(['ob-1']))
+  );
+
+  const hostileError = new Error('boom');
+  Object.defineProperty(hostileError, 'message', {
+    get() {
+      throw new Error('message getter threw');
+    },
+  });
+  const throwingLookup = {
+    has() {
+      throw hostileError;
+    },
+  };
+  assertKiteRulesInvalid(() =>
+    coveredObligationIds(
+      validHardeningRules,
+      validHardeningCompleteness,
+      throwingLookup
+    )
+  );
+  assertKiteRulesInvalid(() =>
+    openRequirementIds(['ob-1'], throwingLookup, new Set())
+  );
+
+  const throwingRule = { id: 'r1', collection: 'col-a' };
+  Object.defineProperty(throwingRule, 'obligationId', {
+    enumerable: true,
+    get() {
+      throw hostileError;
+    },
+  });
+  assertKiteRulesInvalid(() => negativeCollections([throwingRule]));
+});
+
+test('completeness rejects non-plain objects and preserves valid behavior', () => {
+  assertKiteRulesInvalid(() =>
+    completenessGapIds(validHardeningRules, new Date())
+  );
+  assertKiteRulesInvalid(() => negativeCollections([new Map()]));
+  class CustomRule {}
+  const classRule = Object.assign(new CustomRule(), validHardeningRules[0]);
+  assertKiteRulesInvalid(() => negativeCollections([classRule]));
+
+  const nullProtoCompleteness = Object.assign(
+    Object.create(null),
+    validHardeningCompleteness
+  );
+  assert.deepEqual(
+    coveredObligationIds(
+      validHardeningRules,
+      nullProtoCompleteness,
+      new Set(['ob-1'])
+    ),
+    ['ob-1']
+  );
+  assert.deepEqual(
+    openRequirementIds(['ob-1', 'ob-2'], new Set(['ob-1']), new Set()),
+    ['ob-2']
+  );
+  assert.deepEqual(
+    completenessGapIds(validHardeningRules, nullProtoCompleteness),
+    []
+  );
+  assert.deepEqual(negativeCollections(validHardeningRules), ['col-a']);
 });
