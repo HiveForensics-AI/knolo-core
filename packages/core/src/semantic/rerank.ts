@@ -13,25 +13,48 @@ export function rerankCandidates(params: {
   semanticScores: Map<number, number>;
   blendedScores: Map<number, number>;
 } {
-  const topN = Math.min(params.topN, params.lexical.length);
+  const topN =
+    params.topN === Infinity
+      ? params.lexical.length
+      : Number.isFinite(params.topN)
+        ? Math.min(Math.max(0, Math.floor(params.topN)), params.lexical.length)
+        : 0;
   const head = params.lexical.slice(0, topN);
   const tail = params.lexical.slice(topN);
   const q = normalizeVector(params.queryEmbedding);
   const semanticScores = new Map<number, number>();
   const blendedScores = new Map<number, number>();
 
+  const blockVectors = new Map<number, number[]>();
+  for (const block of params.sidecar.blocks) {
+    if (!blockVectors.has(block.blockId)) {
+      blockVectors.set(block.blockId, block.vector);
+    }
+  }
+
   const lexNorm = minMax(head.map((h) => h.score));
   const semRaw: number[] = [];
   for (const item of head) {
-    const rec = params.sidecar.blocks.find((b) => b.blockId === item.blockId);
-    const vec = rec ? Float32Array.from(rec.vector) : new Float32Array(q.length);
+    const rawVec = blockVectors.get(item.blockId);
+    const vec = rawVec ? normalizeVector(rawVec as unknown as Float32Array) : new Float32Array(q.length);
     semRaw.push(cosineSimilarity(q, vec));
   }
   const semNorm = minMax(semRaw);
 
-  const denom = params.blend.wLex + params.blend.wSem;
-  const wLex = denom > 0 ? params.blend.wLex / denom : 0.7;
-  const wSem = denom > 0 ? params.blend.wSem / denom : 0.3;
+  const rawLex = params.blend.wLex;
+  const rawSem = params.blend.wSem;
+  let wLex = 0.7;
+  let wSem = 0.3;
+  if (Number.isFinite(rawLex) && Number.isFinite(rawSem) && rawLex >= 0 && rawSem >= 0) {
+    const scale = Math.max(rawLex, rawSem);
+    if (scale > 0) {
+      const sLex = rawLex / scale;
+      const sSem = rawSem / scale;
+      const denom = sLex + sSem;
+      wLex = sLex / denom;
+      wSem = sSem / denom;
+    }
+  }
 
   const reranked = head.map((item, idx) => {
     const sem = semNorm[idx];
