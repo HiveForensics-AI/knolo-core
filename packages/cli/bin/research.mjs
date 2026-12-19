@@ -317,8 +317,15 @@ async function verifyResearch(flags) {
         sha256: member && member.sha256 ? member.sha256 : null,
       };
     });
-    const cite = members.find((member) => member.alias === 'cite');
-    if (cite && compositions[0].meta.citedStateRoot !== cite.stateRoot) {
+    const citeMember = parsed.members.find(
+      (member) => member.alias === 'cite' && member.kind === 'v5-image'
+    );
+    if (!citeMember) {
+      throw new Error(
+        'COMPOSITION_INVALID: composition record must include a v5-image member named cite.'
+      );
+    }
+    if (compositions[0].meta.citedStateRoot !== citeMember.stateRoot) {
       throw new Error('COMPOSITION_DIGEST_MISMATCH: Stored citedStateRoot does not match the record.');
     }
   } else if (flags.requireMaterial && flags.cited.length > 0) {
