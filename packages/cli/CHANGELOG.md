@@ -6,6 +6,17 @@ This file does not publish the package.
 
 ## Unreleased
 
+### Added
+
+- `knolo receipt summary <bundle.json | dir>... --pack <image | publisher/slug@version> [--pack ...] [--out <file>] [--allow-empty]`
+  verifies every portable receipt bundle in the listed files and directories
+  offline and prints one `knolo-receipt-summary-v1` report with per-bundle
+  results and counts (verified, failed, query, evidence, redacted callers,
+  decisions, principals, packs, duplicates). It exits 1 when any bundle
+  fails or nothing was checked, unless `--allow-empty` is set. It does not
+  contact a registry and writes nothing unless `--out` names a new file.
+  See the receipt bundle guide.
+
 ### Changed
 
 - `knolo search`, `knolo skill list`, and `knolo skill search` follow
