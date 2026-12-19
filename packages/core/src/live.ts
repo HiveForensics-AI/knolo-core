@@ -38,6 +38,9 @@ type NormalizedLivePackOptions = {
   };
 };
 
+// Internal to the replay path, outside the package's public exports.
+export const restorePatchHistory = Symbol('restorePatchHistory');
+
 export class LivePack {
   public readonly base: Readonly<Pack>;
 
@@ -85,10 +88,10 @@ export class LivePack {
         this.base.meta.agents,
         this.analyzer
       );
+      this.recordPatch({ op: 'upsert', id: nextDoc.id, doc: nextDoc });
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
       this.merged = nextMerged;
-      this.recordPatch({ op: 'upsert', id: nextDoc.id, doc: nextDoc });
     });
   }
 
@@ -117,10 +120,10 @@ export class LivePack {
         this.base.meta.agents,
         this.analyzer
       );
+      this.recordPatch({ op: 'upsert', id: nextDoc.id, doc: nextDoc });
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
       this.merged = nextMerged;
-      this.recordPatch({ op: 'upsert', id: nextDoc.id, doc: nextDoc });
     });
   }
 
@@ -148,10 +151,10 @@ export class LivePack {
         this.base.meta.agents,
         this.analyzer
       );
+      this.recordPatch({ op: 'remove', id: normalizedId });
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
       this.merged = nextMerged;
-      this.recordPatch({ op: 'remove', id: normalizedId });
     });
   }
 
@@ -174,6 +177,11 @@ export class LivePack {
     return await buildPack(docs, buildOpts);
   }
 
+  [restorePatchHistory](ops: PatchOpV1[]): void {
+    this.patchOps = ops;
+    this.patchClock = Math.max(0, ops[ops.length - 1]?.ts ?? 0);
+  }
+
   /** Return the append-only mutation stream since this LivePack was created. */
   public async serializePatchPack(): Promise<Uint8Array> {
     await this.mutationQueue;
@@ -187,7 +195,12 @@ export class LivePack {
     id: string;
     doc?: LiveDoc;
   }): void {
-    this.patchClock += 1;
+    if (this.patchClock === Number.MAX_VALUE) {
+      throw new Error('No later finite patch timestamp is available.');
+    }
+    // Above the safe integer range, adding one can leave the clock unchanged.
+    const step = Math.max(1, this.patchClock * Number.EPSILON);
+    this.patchClock = Math.min(Number.MAX_VALUE, this.patchClock + step);
     if (input.op === 'upsert' && input.doc) {
       this.patchOps.push({
         op: 'upsert',
