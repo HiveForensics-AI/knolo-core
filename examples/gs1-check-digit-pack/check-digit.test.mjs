@@ -947,7 +947,7 @@ rl.on('line', (line) => {
     process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/message', params: { level: 'info' } }) + '\\n');
     process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } } }) + '\\n');
   } else if (msg.method === 'tools/call') {
-    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { structuredContent: { hitCount: 1, hits: [{ source: 'sscc-18/SKILL.md', objectId: 'obj-1', receiptId: 'qr_0123456789abcdef01234567' }], receipts: [{ receiptId: 'qr_0123456789abcdef01234567' }] } } }) + '\\n');
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { structuredContent: { version: 1, hits: [{ imageId: 'skills', objectId: 'obj-1', kind: 'doc', excerpt: 'SSCC-18 check digit', start: 0, end: 19, stateRoot: 'sha256-0000', planRoot: 'sha256-1111', resultRoot: 'sha256-2222', receiptId: 'qr_0123456789abcdef01234567', match: 'all' }], receipts: [{ imageId: 'skills', receiptId: 'qr_0123456789abcdef01234567', stateRoot: 'sha256-0000', planRoot: 'sha256-1111', resultRoot: 'sha256-2222', match: 'all' }] } } }) + '\\n');
   }
 });`
     );
@@ -958,7 +958,8 @@ rl.on('line', (line) => {
     });
     assert.equal(okResult.receiptId, 'qr_0123456789abcdef01234567');
     assert.equal(okResult.hitCount, 1);
-    assert.deepEqual(okResult.paths, ['sscc-18/SKILL.md']);
+    assert.deepEqual(okResult.paths, ['obj-1']);
+    assert.equal(okResult.imageId, 'skills');
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -1010,4 +1011,63 @@ test('verification G6: knolo receipt verify and cite match committed artifacts',
     'utf8'
   );
   assert.equal(citeRes.stdout, expectedCite);
+});
+
+test('runQuery attributes receipts by imageId and rejects ambiguous multi-image responses (v16 Major 1)', async () => {
+  const tmp = mkdtempSync(path.join(os.tmpdir(), 'gs1-query-multi-'));
+  try {
+    const dummyCfg = path.join(tmp, 'mcp.json');
+    writeFileSync(dummyCfg, '{}');
+    const multiServer = path.join(tmp, 'multi-mcp.mjs');
+    writeFileSync(
+      multiServer,
+      `import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-03-26', capabilities: { tools: {} } } }) + '\\n');
+  } else if (msg.method === 'tools/call') {
+    const requested = msg.params?.arguments?.imageIds;
+    const allReceipts = [
+      { imageId: 'other-pack', receiptId: 'qr_aaaaaaaaaaaaaaaaaaaaaaaa', stateRoot: 'sha256-a', planRoot: 'sha256-b', resultRoot: 'sha256-c', match: 'all' },
+      { imageId: 'gs1-skills', receiptId: 'qr_bbbbbbbbbbbbbbbbbbbbbbbb', stateRoot: 'sha256-d', planRoot: 'sha256-e', resultRoot: 'sha256-f', match: 'all' },
+    ];
+    const allHits = [
+      { imageId: 'other-pack', objectId: 'other-1', kind: 'doc', excerpt: 'unrelated', start: 0, end: 9, stateRoot: 'sha256-a', planRoot: 'sha256-b', resultRoot: 'sha256-c', receiptId: 'qr_aaaaaaaaaaaaaaaaaaaaaaaa', match: 'all' },
+      { imageId: 'gs1-skills', objectId: 'gs1-1', kind: 'doc', excerpt: 'SSCC-18', start: 0, end: 7, stateRoot: 'sha256-d', planRoot: 'sha256-e', resultRoot: 'sha256-f', receiptId: 'qr_bbbbbbbbbbbbbbbbbbbbbbbb', match: 'all' },
+    ];
+    const receipts = Array.isArray(requested)
+      ? allReceipts.filter((r) => requested.includes(r.imageId))
+      : allReceipts;
+    const hits = Array.isArray(requested)
+      ? allHits.filter((h) => requested.includes(h.imageId))
+      : allHits;
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { structuredContent: { version: 1, hits, receipts } } }) + '\\n');
+  }
+});`
+    );
+
+    await assert.rejects(
+      () =>
+        runQuery({
+          configPath: dummyCfg,
+          mcpBin: multiServer,
+          query: 'SSCC check digit',
+        }),
+      /Ambiguous MCP search response across multiple mounted images/
+    );
+
+    const targeted = await runQuery({
+      configPath: dummyCfg,
+      mcpBin: multiServer,
+      query: 'SSCC check digit',
+      imageId: 'gs1-skills',
+    });
+    assert.equal(targeted.imageId, 'gs1-skills');
+    assert.equal(targeted.receiptId, 'qr_bbbbbbbbbbbbbbbbbbbbbbbb');
+    assert.deepEqual(targeted.objectIds, ['gs1-1']);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

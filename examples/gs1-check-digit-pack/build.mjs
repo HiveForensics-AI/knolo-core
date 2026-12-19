@@ -38,7 +38,7 @@ const boxBin = path.join(repo, 'packages/box/bin/knolo-box.mjs');
 const cliBin = path.join(repo, 'packages/cli/bin/knolo.mjs');
 
 export const MAX_PINS_BYTES = 64 * 1024;
-export const MAX_SKILL_FILE_BYTES = 1024 * 1024;
+export const MAX_SKILL_FILE_BYTES = 256 * 1024;
 const HEX_SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const STATE_ROOT_PATTERN = /^sha256-[0-9a-f]{64}$/;
 const VALID_SKIPPED_REASONS = new Set([
@@ -515,16 +515,15 @@ export function promoteWithRollback(
   // filesystem as exportDir so another unprivileged actor cannot swap staged
   // temp files before promotion.
   const stageDir = mkdtempSync(path.join(exportDir, '.gs1-stage-'));
-  if (process.platform !== 'win32') {
-    chmodSync(stageDir, 0o700);
-  }
-  const backupDir = path.join(stageDir, 'backups');
-  mkdirSync(backupDir, { mode: 0o700 });
-
   const stagedItems = [];
   const promotedItems = [];
   let preserveStageDir = false;
   try {
+    if (process.platform !== 'win32') {
+      chmodSync(stageDir, 0o700);
+    }
+    const backupDir = path.join(stageDir, 'backups');
+    mkdirSync(backupDir, { mode: 0o700 });
     // 1. Snapshot existing destinations into private backups so any partial
     // promotion failure can roll back cleanly to the previous generation.
     for (const item of planned) {
@@ -629,9 +628,6 @@ export function runBuild(argv = process.argv.slice(2), packRoot = here) {
   const publisher = mkdtempSync(
     path.join(publisherParent, 'knolo-pack-publisher-gs1-check-digit-')
   );
-  if (process.platform !== 'win32') {
-    chmodSync(publisher, 0o700);
-  }
   const configPath = path.join(publisher, 'box.config.json');
   const managed = path.join(publisher, 'managed-skills');
   const stageExportDir = path.join(publisher, 'export-stage');

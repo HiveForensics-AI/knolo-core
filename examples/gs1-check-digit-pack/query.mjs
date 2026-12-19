@@ -75,7 +75,7 @@ export function parseJsonRpcEnvelope(line) {
     if (
       !isPlainRecord(message.error) ||
       typeof message.error.code !== 'number' ||
-      !Number.isFinite(message.error.code) ||
+      !Number.isInteger(message.error.code) ||
       typeof message.error.message !== 'string'
     ) {
       return {
@@ -205,6 +205,7 @@ export function attachBoundedLineReader(
 export async function runQuery({
   configPath = process.env.KNOLO_MCP_CONFIG,
   query = process.argv.slice(2).join(' ') || 'SSCC check digit',
+  imageId = process.env.KNOLO_IMAGE_ID || undefined,
   mcpBin,
   maxLineBytes = MAX_MCP_LINE_BYTES,
 } = {}) {
@@ -357,23 +358,41 @@ export async function runQuery({
       );
     }
 
+    if (
+      imageId !== undefined &&
+      (typeof imageId !== 'string' || imageId.trim().length === 0)
+    ) {
+      throw new Error('KNOLO_IMAGE_ID / imageId must be a non-empty string.');
+    }
+    const normalizedImageId =
+      typeof imageId === 'string' ? imageId.trim() : undefined;
+    const searchArgs = normalizedImageId
+      ? { query, limit: 3, imageIds: [normalizedImageId] }
+      : { query, limit: 3 };
+
     const search = await request('tools/call', {
       name: 'knolo_search',
-      arguments: { query, limit: 3 },
+      arguments: searchArgs,
     });
-    if (!search || typeof search !== 'object') {
+    if (!isPlainRecord(search)) {
       throw new Error('MCP tool knolo_search returned an invalid response.');
     }
-    if (search.isError) {
+    if (search.isError === true) {
       throw new Error('MCP tool knolo_search returned an error.');
+    }
+    if (search.content !== undefined && !Array.isArray(search.content)) {
+      throw new Error('MCP tool knolo_search returned invalid content.');
     }
 
     const text =
       (Array.isArray(search.content) ? search.content : []).find(
-        (part) => part && typeof part === 'object' && part.type === 'text'
+        (part) =>
+          isPlainRecord(part) &&
+          part.type === 'text' &&
+          typeof part.text === 'string'
       )?.text || '';
     let payload = search.structuredContent;
-    if (!payload) {
+    if (payload === undefined) {
       try {
         payload = JSON.parse(text);
       } catch {
@@ -390,9 +409,81 @@ export async function runQuery({
     ) {
       throw new Error('MCP tool knolo_search returned invalid hits.');
     }
-    const hits = Array.isArray(payload.hits) ? payload.hits : [];
+    if (
+      payload.receipts !== undefined &&
+      (!Array.isArray(payload.receipts) ||
+        !payload.receipts.every((r) => isPlainRecord(r)))
+    ) {
+      throw new Error('MCP tool knolo_search returned invalid receipts.');
+    }
+    if (
+      payload.hitCount !== undefined &&
+      (typeof payload.hitCount !== 'number' ||
+        !Number.isInteger(payload.hitCount) ||
+        payload.hitCount < 0)
+    ) {
+      throw new Error('MCP tool knolo_search returned an invalid hitCount.');
+    }
+
+    const allHits = Array.isArray(payload.hits) ? payload.hits : [];
+    const allReceipts = Array.isArray(payload.receipts) ? payload.receipts : [];
+
+    // Validate image attribution so multi-mount responses never attribute a
+    // receipt from an unrelated image.
+    let selectedReceipts = allReceipts;
+    let selectedHits = allHits;
+    let resolvedImageId = normalizedImageId;
+
+    if (normalizedImageId) {
+      selectedReceipts = allReceipts.filter(
+        (r) => r.imageId === normalizedImageId
+      );
+      selectedHits = allHits.filter(
+        (h) => h.imageId === undefined || h.imageId === normalizedImageId
+      );
+      if (allReceipts.length > 0 && selectedReceipts.length === 0) {
+        throw new Error(
+          `MCP tool knolo_search returned no receipt for image "${normalizedImageId}".`
+        );
+      }
+      if (
+        allHits.some(
+          (h) =>
+            typeof h.imageId === 'string' && h.imageId !== normalizedImageId
+        )
+      ) {
+        throw new Error(
+          `MCP tool knolo_search returned hits for an unexpected image (expected "${normalizedImageId}").`
+        );
+      }
+    } else if (allReceipts.length > 1) {
+      const receiptImageIds = [
+        ...new Set(
+          allReceipts
+            .map((r) => (typeof r.imageId === 'string' ? r.imageId : ''))
+            .filter(Boolean)
+        ),
+      ];
+      if (receiptImageIds.length > 1) {
+        throw new Error(
+          `Ambiguous MCP search response across multiple mounted images (${receiptImageIds.join(', ')}); specify imageId or KNOLO_IMAGE_ID.`
+        );
+      }
+      if (receiptImageIds.length === 0) {
+        throw new Error(
+          'Ambiguous MCP search response with multiple receipts lacking imageId; specify imageId or KNOLO_IMAGE_ID.'
+        );
+      }
+      resolvedImageId = receiptImageIds[0];
+    } else if (
+      allReceipts.length === 1 &&
+      typeof allReceipts[0].imageId === 'string'
+    ) {
+      resolvedImageId = allReceipts[0].imageId;
+    }
+
     const receiptId =
-      payload.receipts?.[0]?.receiptId ?? hits[0]?.receiptId ?? '';
+      selectedReceipts[0]?.receiptId ?? selectedHits[0]?.receiptId ?? '';
 
     if (typeof receiptId !== 'string' || !RECEIPT_ID_PATTERN.test(receiptId)) {
       throw new Error(
@@ -400,13 +491,25 @@ export async function runQuery({
       );
     }
 
+    if (
+      selectedHits.some(
+        (hit) =>
+          typeof hit.receiptId === 'string' && hit.receiptId !== receiptId
+      )
+    ) {
+      throw new Error(
+        'MCP tool knolo_search returned hits whose receiptId does not match the selected receipt.'
+      );
+    }
+
     return {
       query,
-      hitCount: payload.hitCount ?? hits.length,
-      paths: hits.map(
+      ...(resolvedImageId ? { imageId: resolvedImageId } : {}),
+      hitCount: payload.hitCount ?? selectedHits.length,
+      paths: selectedHits.map(
         (hit) => hit.source || hit.path || hit.meta?.path || hit.objectId
       ),
-      objectIds: hits.map((hit) => hit.objectId),
+      objectIds: selectedHits.map((hit) => hit.objectId),
       receiptId,
     };
   } finally {
