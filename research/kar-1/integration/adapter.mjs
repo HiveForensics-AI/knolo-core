@@ -39,21 +39,81 @@ function isReadableValue(value) {
   }
 }
 
+function decodeBytes(bytes) {
+  if (
+    ArrayBuffer.isView(bytes) &&
+    typeof SharedArrayBuffer === 'function' &&
+    bytes.buffer instanceof SharedArrayBuffer
+  ) {
+    return textDecoder.decode(
+      new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength).slice()
+    );
+  }
+  return textDecoder.decode(bytes);
+}
+
 function formatErrorMessage(error) {
-  if (error instanceof Error) {
-    try {
-      return typeof error.message === 'string'
-        ? error.message
-        : 'Image rejected';
-    } catch {
+  try {
+    const isErr =
+      (typeof Error.isError === 'function' && Error.isError(error)) ||
+      error instanceof Error ||
+      Object.prototype.toString.call(error) === '[object Error]';
+    if (isErr) {
+      const msgField = readOwn(error, 'message');
+      if (
+        msgField.ok &&
+        msgField.present &&
+        typeof msgField.value === 'string'
+      ) {
+        return msgField.value;
+      }
+      if (typeof error.message === 'string') {
+        return error.message;
+      }
       return 'Image rejected';
     }
-  }
-  try {
+    if (isNonNullObject(error)) {
+      const msgField = readOwn(error, 'message');
+      if (
+        msgField.ok &&
+        msgField.present &&
+        typeof msgField.value === 'string'
+      ) {
+        return msgField.value;
+      }
+    }
     return String(error);
   } catch {
     return 'Image rejected';
   }
+}
+
+function clonePlainFallback(value, seen) {
+  if (!isNonNullObject(value)) return value;
+  if (seen.has(value)) return Object.create(null);
+  seen.add(value);
+  if (Array.isArray(value)) {
+    const len = value.length;
+    if (!Number.isSafeInteger(len) || len < 0) return [];
+    const arr = [];
+    for (let i = 0; i < len; i += 1) {
+      if (Object.prototype.hasOwnProperty.call(value, i)) {
+        arr.push(clonePlainFallback(value[i], seen));
+      }
+    }
+    return arr;
+  }
+  const copy = Object.create(null);
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(copy, key, {
+      __proto__: null,
+      value: clonePlainFallback(value[key], seen),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
 }
 
 function cloneMeta(meta) {
@@ -61,17 +121,11 @@ function cloneMeta(meta) {
   try {
     return structuredClone(meta);
   } catch {
-    const copy = Object.create(null);
-    for (const key of Object.keys(meta)) {
-      Object.defineProperty(copy, key, {
-        __proto__: null,
-        value: meta[key],
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
+    try {
+      return clonePlainFallback(meta, new WeakSet());
+    } catch {
+      return Object.create(null);
     }
-    return copy;
   }
 }
 
@@ -86,7 +140,7 @@ function cloneMeta(meta) {
 export function projectKnowledgeImage(image) {
   const evidence = image.objects.map((object) => ({
     id: object.id,
-    text: textDecoder.decode(object.bytes),
+    text: decodeBytes(object.bytes),
   }));
   evidence.sort((left, right) =>
     left.id < right.id ? -1 : left.id > right.id ? 1 : 0
@@ -119,7 +173,7 @@ export function openKarImage(imageBytes) {
     },
     evidenceText(id) {
       const object = objects.get(id);
-      return object ? textDecoder.decode(object.bytes) : undefined;
+      return object ? decodeBytes(object.bytes) : undefined;
     },
     evidenceMetadata(id) {
       const object = objects.get(id);
@@ -144,6 +198,9 @@ export function createPilotImage(documents) {
   try {
     length = documents.length;
   } catch {
+    throw new TypeError('documents must be a dense array');
+  }
+  if (!Number.isSafeInteger(length) || length < 0) {
     throw new TypeError('documents must be a dense array');
   }
 
@@ -210,11 +267,40 @@ function resolveEvidence(image, evidenceIds) {
         : object.kind;
     return {
       id,
-      text: textDecoder.decode(object.bytes),
+      text: decodeBytes(object.bytes),
       source,
       metadata: { kind: object.kind, meta: cloneMeta(object.meta) },
     };
   });
+}
+
+function snapshotGraph(graph, pinnedKnowledgeRoot, hasKnowledgeRoot) {
+  if (!isNonNullObject(graph) || !isReadableValue(graph)) return null;
+  try {
+    const copy = {};
+    for (const key of Object.keys(graph)) {
+      if (key === 'knowledgeRoot') continue;
+      Object.defineProperty(copy, key, {
+        __proto__: null,
+        value: graph[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    if (hasKnowledgeRoot) {
+      Object.defineProperty(copy, 'knowledgeRoot', {
+        __proto__: null,
+        value: pinnedKnowledgeRoot,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return copy;
+  } catch {
+    return null;
+  }
 }
 
 function extractSidecarFields(sidecar) {
@@ -228,6 +314,7 @@ function extractSidecarFields(sidecar) {
       knowledgeRoot: null,
       graph: null,
       graphKnowledgeRoot: null,
+      hasGraphKnowledgeRoot: false,
     };
   }
   const graph = graphField.present ? graphField.value : null;
@@ -239,6 +326,7 @@ function extractSidecarFields(sidecar) {
     graph: isReadableValue(graph) ? graph : null,
     graphKnowledgeRoot:
       graphRootField.ok && graphRootField.present ? graphRootField.value : null,
+    hasGraphKnowledgeRoot: graphRootField.ok && graphRootField.present,
   };
 }
 
@@ -250,9 +338,14 @@ export function runKar(imageBytes, sidecar, query, plan) {
   try {
     image = mountKnowledgeImageV5(imageBytes);
   } catch (error) {
+    const graphSnapshot = snapshotGraph(
+      sidecarFields.graph,
+      sidecarFields.graphKnowledgeRoot,
+      sidecarFields.hasGraphKnowledgeRoot
+    );
     const kar = evaluate(
       { version: 1, evidence: [] },
-      sidecarFields.graph ?? null,
+      graphSnapshot,
       query,
       safePlan
     );
@@ -276,7 +369,11 @@ export function runKar(imageBytes, sidecar, query, plan) {
     sidecarFields.graphKnowledgeRoot === projection.knowledgeRoot;
   const graph =
     stateBound && rootBound
-      ? sidecarFields.graph
+      ? snapshotGraph(
+          sidecarFields.graph,
+          sidecarFields.graphKnowledgeRoot,
+          sidecarFields.hasGraphKnowledgeRoot
+        )
       : forceUnbound(
           sidecarFields.graph,
           image.stateRoot,
@@ -308,6 +405,7 @@ function forceUnbound(graph, stateRoot, claimed) {
   try {
     const copy = {};
     for (const key of Object.keys(graph)) {
+      if (key === 'knowledgeRoot') continue;
       Object.defineProperty(copy, key, {
         __proto__: null,
         value: graph[key],
@@ -319,7 +417,7 @@ function forceUnbound(graph, stateRoot, claimed) {
     Object.defineProperty(copy, 'knowledgeRoot', {
       __proto__: null,
       value: digest({
-        unboundStateRoot: claimed ?? null,
+        unboundStateRoot: typeof claimed === 'string' ? claimed : null,
         imageStateRoot: stateRoot,
       }),
       enumerable: true,

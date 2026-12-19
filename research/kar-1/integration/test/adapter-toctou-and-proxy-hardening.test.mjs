@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPilotImage, openKarImage, runKar } from '../adapter.mjs';
+import vm from 'node:vm';
+import {
+  createPilotImage,
+  openKarImage,
+  projectKnowledgeImage,
+  runKar,
+} from '../adapter.mjs';
 import { materializeScenario, runScenarioCase } from '../materialize.mjs';
 import { SCENARIOS } from '../scenarios.mjs';
 
@@ -16,8 +22,10 @@ function makeFixture() {
   };
 }
 
-test('runKar reads sidecar.graph once so a TOCTOU getter cannot swap an unbound graph after rootBound passes', () => {
+test('runKar snapshots sidecar and graph.knowledgeRoot once (zero TOCTOU) and ignores inherited properties', () => {
   const { imageBytes, sidecar, query, plan } = makeFixture();
+
+  // Flipping sidecar.graph getter: 1st read returns valid graph, 2nd returns unbound graph.
   const unboundGraph = {
     ...sidecar.graph,
     knowledgeRoot: 'sha256-' + 'ff'.repeat(32),
@@ -31,31 +39,47 @@ test('runKar reads sidecar.graph once so a TOCTOU getter cannot swap an unbound 
       return graphReads === 1 ? sidecar.graph : unboundGraph;
     },
   };
-
-  const result = runKar(imageBytes, toctouSidecar, query, plan);
+  const res = runKar(imageBytes, toctouSidecar, query, plan);
   assert.equal(graphReads, 1, 'sidecar.graph must be read at most once');
-  assert.equal(result.status, 'SATISFIED');
-  assert.equal(result.kar.roots.knowledgeRoot, sidecar.knowledgeRoot);
-});
+  assert.equal(res.status, 'SATISFIED');
+  assert.equal(res.kar.roots.knowledgeRoot, sidecar.knowledgeRoot);
 
-test('runKar ignores prototype-inherited sidecar fields instead of treating them as bound', () => {
-  const { imageBytes, sidecar, query, plan } = makeFixture();
+  // Flipping graph.knowledgeRoot getter on bound path: must be read once (krReads === 1).
+  let krReads = 0;
+  const toctouGraph = {
+    ...sidecar.graph,
+    get knowledgeRoot() {
+      krReads += 1;
+      return krReads === 1
+        ? sidecar.knowledgeRoot
+        : 'sha256-' + 'ee'.repeat(32);
+    },
+  };
+  const resGraphToctou = runKar(
+    imageBytes,
+    {
+      stateRoot: sidecar.stateRoot,
+      knowledgeRoot: sidecar.knowledgeRoot,
+      graph: toctouGraph,
+    },
+    query,
+    plan
+  );
+  assert.equal(resGraphToctou.status, 'SATISFIED');
+  assert.equal(krReads, 1, 'graph.knowledgeRoot must be read at most once');
+
+  // Inherited sidecar properties must NOT satisfy binding checks.
   const inheritedSidecar = Object.create({
     stateRoot: sidecar.stateRoot,
     knowledgeRoot: sidecar.knowledgeRoot,
     graph: sidecar.graph,
   });
-
-  const result = runKar(imageBytes, inheritedSidecar, query, plan);
-  assert.notEqual(result.status, 'SATISFIED');
-  assert.ok(
-    result.status === 'GRAPH_INVALID' || result.status === 'GRAPH_NOT_BOUND',
-    `expected fail-closed status, got ${result.status}`
-  );
-  assert.deepEqual(result.evidence, []);
+  const resInherited = runKar(imageBytes, inheritedSidecar, query, plan);
+  assert.equal(resInherited.status, 'GRAPH_INVALID');
+  assert.deepEqual(resInherited.evidence, []);
 });
 
-test('runKar handles revoked object and function Proxies for sidecar and plan without throwing', () => {
+test('runKar handles revoked Proxies on sidecar, sidecar.stateRoot, and plan with exact statuses', () => {
   const { imageBytes, sidecar, query, plan } = makeFixture();
   const revokedObj = Proxy.revocable({}, {});
   revokedObj.revoke();
@@ -63,17 +87,24 @@ test('runKar handles revoked object and function Proxies for sidecar and plan wi
   revokedFn.revoke();
 
   const resRevokedSidecar = runKar(imageBytes, revokedObj.proxy, query, plan);
-  assert.ok(
-    resRevokedSidecar.status === 'GRAPH_INVALID' ||
-      resRevokedSidecar.status === 'GRAPH_NOT_BOUND'
-  );
+  assert.equal(resRevokedSidecar.status, 'GRAPH_INVALID');
   assert.deepEqual(resRevokedSidecar.evidence, []);
 
   const resRevokedFnSidecar = runKar(imageBytes, revokedFn.proxy, query, plan);
-  assert.ok(
-    resRevokedFnSidecar.status === 'GRAPH_INVALID' ||
-      resRevokedFnSidecar.status === 'GRAPH_NOT_BOUND'
+  assert.equal(resRevokedFnSidecar.status, 'GRAPH_INVALID');
+
+  // Revoked Proxy on sidecar.stateRoot with valid graph must return GRAPH_NOT_BOUND (not GRAPH_INVALID).
+  const resRevokedStateRoot = runKar(
+    imageBytes,
+    {
+      stateRoot: revokedObj.proxy,
+      knowledgeRoot: sidecar.knowledgeRoot,
+      graph: sidecar.graph,
+    },
+    query,
+    plan
   );
+  assert.equal(resRevokedStateRoot.status, 'GRAPH_NOT_BOUND');
 
   const resRevokedPlan = runKar(imageBytes, sidecar, query, revokedObj.proxy);
   assert.equal(resRevokedPlan.status, 'PLAN_INVALID');
@@ -88,8 +119,33 @@ test('runKar handles revoked object and function Proxies for sidecar and plan wi
   assert.equal(resRevokedFnPlan.status, 'PLAN_INVALID');
 });
 
-test('openKarImage.evidenceMetadata returns a defensive copy so caller mutations do not poison cached metadata', () => {
-  const { imageBytes } = makeFixture();
+test('runKar handles IMAGE_REJECTED when mount throws a revoked Proxy or cross-realm Error', () => {
+  const { sidecar, query, plan } = makeFixture();
+  const revokedErr = Proxy.revocable({}, {});
+  revokedErr.revoke();
+
+  const throwingRevokedBytes = new Proxy(new Uint8Array(8), {
+    get() {
+      throw revokedErr.proxy;
+    },
+  });
+  const resRevokedErr = runKar(throwingRevokedBytes, sidecar, query, plan);
+  assert.equal(resRevokedErr.status, 'IMAGE_REJECTED');
+  assert.equal(resRevokedErr.reason, 'Image rejected');
+
+  const crossRealmErr = vm.runInNewContext('new Error("cross-realm-failure")');
+  const throwingCrossRealmBytes = new Proxy(new Uint8Array(8), {
+    get() {
+      throw crossRealmErr;
+    },
+  });
+  const resCrossRealm = runKar(throwingCrossRealmBytes, sidecar, query, plan);
+  assert.equal(resCrossRealm.status, 'IMAGE_REJECTED');
+  assert.equal(resCrossRealm.reason, 'cross-realm-failure');
+});
+
+test('openKarImage.evidenceMetadata and runKar.evidence return defensive metadata copies', () => {
+  const { imageBytes, sidecar, query, plan } = makeFixture();
   const opened = openKarImage(imageBytes);
   const firstId = opened.evidenceIds()[0];
   const meta1 = opened.evidenceMetadata(firstId);
@@ -99,9 +155,53 @@ test('openKarImage.evidenceMetadata returns a defensive copy so caller mutations
 
   const meta2 = opened.evidenceMetadata(firstId);
   assert.equal(meta2.meta.source, originalSource);
+
+  const run1 = runKar(imageBytes, sidecar, query, plan);
+  assert.equal(run1.status, 'SATISFIED');
+  assert.ok(run1.evidence.length > 0);
+  const firstEvSource = run1.evidence[0].metadata.meta.source;
+  run1.evidence[0].metadata.meta.source = 'tampered-run';
+
+  const run2 = runKar(imageBytes, sidecar, query, plan);
+  assert.equal(run2.evidence[0].metadata.meta.source, firstEvSource);
 });
 
-test('createPilotImage rejects sparse arrays, revoked Proxies, and non-string document fields', () => {
+test('runKar and createPilotImage support Object.create(null) inputs and SharedArrayBuffer views', () => {
+  const nullDoc = Object.assign(Object.create(null), {
+    text: 'Null proto doc',
+    source: 'null.md',
+    label: 'Null',
+  });
+  const pilot = createPilotImage([nullDoc]);
+  const opened = openKarImage(pilot.bytes);
+  assert.equal(opened.evidenceIds().length, 1);
+
+  const { imageBytes, sidecar, query, plan } = makeFixture();
+  const nullGraph = Object.assign(Object.create(null), sidecar.graph);
+  const nullSidecar = Object.assign(Object.create(null), {
+    stateRoot: sidecar.stateRoot,
+    knowledgeRoot: sidecar.knowledgeRoot,
+    graph: nullGraph,
+  });
+  const nullPlan = Object.assign(Object.create(null), plan);
+
+  const res = runKar(imageBytes, nullSidecar, query, nullPlan);
+  assert.equal(res.status, 'SATISFIED');
+
+  // SharedArrayBuffer-backed view in projectKnowledgeImage
+  const sab = new SharedArrayBuffer(5);
+  const sabView = new Uint8Array(sab);
+  sabView.set([104, 101, 108, 108, 111]); // "hello"
+  const projected = projectKnowledgeImage({
+    stateRoot: 's1',
+    commit: { objectRoot: 'o1' },
+    commitDigest: 'c1',
+    objects: [{ id: 'e-sab', bytes: sabView }],
+  });
+  assert.equal(projected.image.evidence[0].text, 'hello');
+});
+
+test('createPilotImage rejects sparse arrays, revoked Proxies, invalid Proxy lengths, inherited props, and non-string document fields', () => {
   const revokedObj = Proxy.revocable([], {});
   revokedObj.revoke();
   const revokedFn = Proxy.revocable(() => {}, {});
@@ -110,9 +210,26 @@ test('createPilotImage rejects sparse arrays, revoked Proxies, and non-string do
   assert.throws(() => createPilotImage(revokedObj.proxy), TypeError);
   assert.throws(() => createPilotImage(revokedFn.proxy), TypeError);
 
+  for (const badLen of [Number.NaN, -1, Number.POSITIVE_INFINITY, 1.5]) {
+    const badLenProxy = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === 'length') return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assert.throws(() => createPilotImage(badLenProxy), TypeError);
+  }
+
   const sparse = new Array(2);
   sparse[0] = { text: 'hello', source: 'a.txt', label: 'A' };
   assert.throws(() => createPilotImage(sparse), TypeError);
+
+  const inheritedDoc = Object.create({
+    text: 'inherited',
+    source: 'a.txt',
+    label: 'A',
+  });
+  assert.throws(() => createPilotImage([inheritedDoc]), TypeError);
 
   assert.throws(
     () => createPilotImage([{ text: 123, source: 'a.txt', label: 'A' }]),
