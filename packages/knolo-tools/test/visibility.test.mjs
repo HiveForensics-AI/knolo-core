@@ -204,6 +204,41 @@ test('omitted imageIds scopes status, verify, and search to caller-visible mount
   }
 });
 
+test('search shares one hit limit across the requested images in order', async (t) => {
+  const { root, service } = await mixedAudienceFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const owner = { agentId: 'owner' };
+  const imageIds = ['private-memory', 'shared-skills'];
+  const result = await service.search(
+    { query: 'refunds', imageIds, limit: 1 },
+    owner
+  );
+  assert.deepEqual(
+    result.hits.map((hit) => hit.imageId),
+    ['private-memory']
+  );
+  assert.deepEqual(
+    result.receipts.map((receipt) => receipt.receiptId),
+    [result.hits[0].receiptId]
+  );
+  await service.verifyReceipt(result.hits[0].receiptId);
+
+  const later = await service.search(
+    { query: 'runbook', imageIds, limit: 1 },
+    owner
+  );
+  assert.deepEqual(
+    later.hits.map((hit) => hit.imageId),
+    ['shared-skills']
+  );
+  assert.deepEqual(
+    later.receipts.map((receipt) => receipt.imageId),
+    imageIds
+  );
+  for (const receipt of later.receipts)
+    await service.verifyReceipt(receipt.receiptId);
+});
+
 test('a caller with zero visible mounts fails closed without revealing mount IDs', async () => {
   const { root, service } = await mixedAudienceFixture();
   try {
