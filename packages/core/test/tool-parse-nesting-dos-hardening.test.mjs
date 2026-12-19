@@ -260,3 +260,41 @@ test('20,000 broken markers with in-string TOOL_CALL: { stay fast (v5)', () => {
     assert.ok(performance.now() - t0 < 500, 'took ' + (performance.now() - t0));
   }
 });
+
+test('parseToolCallV1FromText fails closed when parseBudget is drained by invalid enclosing wrappers', () => {
+  const toolCall =
+    '{"type":"tool_call","callId":"c-budget-drain","tool":"search","args":{"q":"secret"}}';
+  const validWrapper = '{"wrapper":' + toolCall + ',"pad":"' + 'z'.repeat(1_000) + '"}';
+  const pad = 'p'.repeat(20_000);
+  // Four invalid enclosing wrappers drain parseBudget before validWrapper is
+  // reached; the nested tool call must still never be extracted.
+  const input =
+    'Note {unclosed ' + 'x'.repeat(50) + ' {a {b {c {d {e ' + validWrapper + ' ' + pad + '}}}}}';
+  assert.equal(parseToolCallV1FromText(input), null);
+});
+
+test('parseToolCallV1FromText stays linear on repeated opening json fences', () => {
+  const input = '```json\n'.repeat(15_000) + '```';
+  const started = performance.now();
+  assert.equal(parseToolCallV1FromText(input), null);
+  assert.ok(performance.now() - started < 500, 'repeated fences must finish under 500ms');
+});
+
+test('parseToolCallV1FromText still parses a later fenced block among several normal fenced blocks', () => {
+  const input = [
+    'Intro',
+    '```json',
+    '{"note":"not a call"}',
+    '```',
+    'More prose',
+    '```json',
+    '{"type":"tool_call","callId":"c-fence-2","tool":"search","args":{"q":"ok"}}',
+    '```',
+  ].join('\n');
+  assert.deepEqual(parseToolCallV1FromText(input), {
+    type: 'tool_call',
+    callId: 'c-fence-2',
+    tool: 'search',
+    args: { q: 'ok' },
+  });
+});

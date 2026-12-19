@@ -38,13 +38,26 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
     }
   }
 
+  // Shared linear work budget: every line scanned and every character sliced
+  // or handed to JSON.parse is charged here, so hostile inputs such as
+  // repeated opening fences cannot cause O(N^2) CPU or memory. Once the
+  // budget is exhausted the fenced strategy fails closed.
+  let workBudget = Math.max(text.length * 2, 65_536);
   for (let i = 0; i < lineCount; i += 1) {
+    workBudget -= 1;
+    if (workBudget <= 0) return null;
     const openMatch = /^\s*(`{3,})(?:json)?\s*$/i.exec(lines[i]);
     if (!openMatch) continue;
     const fenceLength = openMatch[1].length;
     if (fenceLength > maxClosingAfter[i]) continue;
     for (let j = i + 1; j < lineCount; j += 1) {
+      workBudget -= 1;
+      if (workBudget <= 0) return null;
       if (closingLen[j] >= fenceLength) {
+        let sliceLen = 0;
+        for (let k = i + 1; k < j; k += 1) sliceLen += lines[k].length + 1;
+        workBudget -= sliceLen;
+        if (workBudget <= 0) return null;
         const candidate = lines
           .slice(i + 1, j)
           .join('\n')
@@ -59,6 +72,8 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
   const fencedRegex = /```(?:json)?([\s\S]*?)```/gi;
   let match: RegExpExecArray | null;
   while ((match = fencedRegex.exec(text)) !== null) {
+    workBudget -= match[0].length;
+    if (workBudget <= 0) return null;
     const parsed = parseToolCallCandidate(match[1].trim());
     if (parsed) return parsed;
   }
@@ -164,6 +179,11 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
       }
       const span = candidate.end - candidate.start;
       if (span > parseBudget) {
+        // Fail closed: an enclosing group that could not be verified must
+        // never let any of its descendants be extracted.
+        if (candidate.end > blockedEnd) {
+          blockedEnd = candidate.end;
+        }
         continue;
       }
       parseBudget -= span;
