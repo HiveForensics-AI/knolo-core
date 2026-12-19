@@ -61,7 +61,11 @@ npm run release:check
 
 `release:check` builds every workspace, checks V5 release rules and release
 metadata, validates documentation links (`npm run docs:check`) and checks
-package publication and archives.
+package publication and archives. The archive step needs Cargo on PATH,
+including for a full check of a TypeScript change. After building, run
+`npm run release:archives` to check just the npm dry runs and Cargo file
+lists against the required files in `scripts/check-package-publication.mjs`.
+This step works from PowerShell without Bash.
 
 If you changed Rust code:
 
