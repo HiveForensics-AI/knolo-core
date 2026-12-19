@@ -4,7 +4,7 @@ import {
   negativeCollections,
   openRequirementIds,
 } from './completeness.js';
-import { applyChanges, subsetCount } from './counterfactual.js';
+import { subsetCount } from './counterfactual.js';
 import { KiteError } from './errors.js';
 import { invarianceRoot } from './invariance.js';
 import {
@@ -354,7 +354,8 @@ function collectCandidateIndices(
   list: unknown[],
   length: number,
   path: string,
-  message: string
+  message: string,
+  fresh = false
 ): number[] {
   const seen = new Set<number>();
   try {
@@ -362,10 +363,17 @@ function collectCandidateIndices(
     const visited = new Set<object>();
     while (current !== null && !visited.has(current)) {
       visited.add(current);
-      const keys =
-        current === list
-          ? cachedOwnPropertyNames(cache, list, path, message)
-          : Object.getOwnPropertyNames(current);
+      let keys: string[];
+      if (current === list) {
+        if (fresh) {
+          keys = Object.getOwnPropertyNames(list);
+          cache.ownPropertyNames.set(list, keys);
+        } else {
+          keys = cachedOwnPropertyNames(cache, list, path, message);
+        }
+      } else {
+        keys = Object.getOwnPropertyNames(current);
+      }
       const ownSnapshot = current === list ? new Set<number>() : null;
       for (let k = 0; k < keys.length; k += 1) {
         const key = keys[k];
@@ -380,6 +388,10 @@ function collectCandidateIndices(
         const entry = getArrayEntry(cache, list);
         if (entry.ownIndexSnapshot === null) {
           entry.ownIndexSnapshot = ownSnapshot;
+        } else if (fresh) {
+          for (const idx of ownSnapshot) {
+            entry.ownIndexSnapshot.add(idx);
+          }
         }
       }
       current = Object.getPrototypeOf(current);
@@ -561,19 +573,40 @@ function forEachArrayElement(
       holeCount += 1;
       if (holeCount > HOLE_BUDGET) {
         entry.ownIndexSnapshotFrom = i + 1;
-        const indices = collectCandidateIndices(
+        let indices = collectCandidateIndices(
           cache,
           list,
           length,
           path,
-          message
+          message,
+          false
         );
-        for (let k = 0; k < indices.length; k += 1) {
-          const idx = indices[k];
-          if (idx <= i) continue;
-          if (!cachedArrayHasProp(cache, list, idx, path, message)) continue;
-          const item = cachedArrayValue(cache, list, idx, path, message);
-          if (visit(idx, item) === false) return length;
+        let cursor = i;
+        while (true) {
+          let nextIdx = -1;
+          for (let k = 0; k < indices.length; k += 1) {
+            if (indices[k] > cursor) {
+              nextIdx = indices[k];
+              break;
+            }
+          }
+          if (nextIdx === -1) break;
+          cursor = nextIdx;
+          if (!cachedArrayHasProp(cache, list, nextIdx, path, message)) {
+            continue;
+          }
+          const item = cachedArrayValue(cache, list, nextIdx, path, message);
+          if (visit(nextIdx, item) === false) return length;
+          if (cursor + 1 < length) {
+            indices = collectCandidateIndices(
+              cache,
+              list,
+              length,
+              path,
+              message,
+              true
+            );
+          }
         }
         return length;
       }
@@ -947,11 +980,16 @@ function normalizeCompletenessRule(
   return ownRecord as unknown as KiteCompletenessRule;
 }
 
-function readChangeAt(
+interface ChangeHandle {
+  raw: Record<string, unknown> | null;
+  path: string;
+}
+
+function readChangeHandleAt(
   cache: DerivationReadCache,
   changesArr: unknown[],
   index: number
-): KiteChange {
+): ChangeHandle {
   const path = `world.changes.${index}`;
   const raw = readArrayElementForIteration(
     cache,
@@ -966,27 +1004,48 @@ function readChangeAt(
   }
   requireReadableContainer(raw, path);
   if (!isReadableRecord(raw)) {
-    // Primitive change: main reads obligationId/kind as undefined.
-    return {
-      id: undefined,
-      kind: undefined,
-      obligationId: undefined,
-    } as unknown as KiteChange;
+    return { raw: null, path };
   }
-  const id = cachedGet(cache, raw, 'id', `${path}.id`) as string;
-  const kind = cachedGet(
-    cache,
-    raw,
-    'kind',
-    `${path}.kind`
-  ) as KiteChange['kind'];
-  const obligationId = cachedGet(
-    cache,
-    raw,
-    'obligationId',
-    `${path}.obligationId`
-  ) as string;
-  return { id, kind, obligationId };
+  return { raw, path };
+}
+
+function applyCachedChanges(
+  cache: DerivationReadCache,
+  base: ReadonlyMap<string, boolean>,
+  handles: readonly ChangeHandle[]
+): Map<string, boolean> {
+  const next = new Map(base);
+  for (const handle of handles) {
+    if (handle.raw === null) {
+      next.set(undefined as unknown as string, true);
+      continue;
+    }
+    const obligationId = cachedGet(
+      cache,
+      handle.raw,
+      'obligationId',
+      `${handle.path}.obligationId`
+    ) as string;
+    const kind = cachedGet(
+      cache,
+      handle.raw,
+      'kind',
+      `${handle.path}.kind`
+    ) as KiteChange['kind'];
+    next.set(obligationId, kind !== 'retract');
+  }
+  return next;
+}
+
+function readCachedChangeIds(
+  cache: DerivationReadCache,
+  handles: readonly ChangeHandle[]
+): string[] {
+  return handles.map((handle) =>
+    handle.raw === null
+      ? (undefined as unknown as string)
+      : (cachedGet(cache, handle.raw, 'id', `${handle.path}.id`) as string)
+  );
 }
 
 interface MemoizedObligation {
@@ -1626,7 +1685,7 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
       invalidWorld('world.changes must be an array.', 'world.changes');
     }
     try {
-      changesLengthNum = Number(rawChangesLength);
+      changesLengthNum = +(rawChangesLength as number);
     } catch {
       invalidWorld('world.changes must be an array.', 'world.changes');
     }
@@ -1811,12 +1870,13 @@ export function deriveKiteWorld(world: KiteWorld): KiteDerivation {
       }
       for (let size = 1; size <= limit; size += 1) {
         for (const subsetIndices of indexCombinations(changesLengthNum, size)) {
-          const subset = subsetIndices.map((idx) =>
-            readChangeAt(cache, rawChangesArr, idx)
+          const handles = subsetIndices.map((idx) =>
+            readChangeHandleAt(cache, rawChangesArr, idx)
           );
-          const met = applyChanges(base, subset);
+          const met = applyCachedChanges(cache, base, handles);
+          const changeIds = readCachedChangeIds(cache, handles);
           worlds.push({
-            changeIds: subset.map((change) => change.id),
+            changeIds,
             label: labelWithContext(new Set(metIds(met)), labelCtx),
           });
         }

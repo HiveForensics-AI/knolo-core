@@ -323,7 +323,7 @@ test('deriveKiteWorld full derivation with multiple variants reads every world c
   };
   base.changes = [
     { id: 'ch1', kind: 'retract', obligationId: 'a' },
-    { id: 'ch2', kind: 'insert', obligationId: 'b' },
+    { id: 'ch2', kind: 'amend', obligationId: 'b' },
   ];
   base.bounds = {
     maxVariants: 16,
@@ -2028,19 +2028,43 @@ test('aliased dense-prefix-plus-hole array does not duplicate prefix on repeated
   assert.equal(labelKiteWorld(new Set(['a']), wTracked), 'UNDERDETERMINED');
   assert.equal(get0Count, 1);
 
-  // Verify obligations[*].sources aliasing with dense-prefix-plus-hole array in deriveKiteWorld
-  // (invarianceRoot rejects sparse sources afterwards, so verify labelKiteWorld + deriveKiteWorld sparse error)
-  const sharedSources = ['src-a'];
+  // Verify obligations[*].sources aliasing actually exercises sources reads in deriveKiteWorld
+  let source0Reads = 0;
+  const sharedSources = [];
+  Object.defineProperty(sharedSources, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      source0Reads += 1;
+      return 'src-a';
+    },
+  });
   sharedSources.length = 2;
   const wSources = world();
   wSources.obligations = [
-    { id: 'a', kind: 'requirement', met: true, sources: sharedSources },
-    { id: 'b', kind: 'requirement', met: true, sources: sharedSources },
+    {
+      id: 'a',
+      kind: 'evidence',
+      met: true,
+      hitIds: [],
+      sources: sharedSources,
+    },
+    {
+      id: 'b',
+      kind: 'evidence',
+      met: true,
+      hitIds: [],
+      sources: sharedSources,
+    },
   ];
-  assert.equal(
-    labelKiteWorld(new Set(['a', 'b']), wSources),
-    'SUPPORTED_CLOSED'
+  assert.throws(
+    () => deriveKiteWorld(wSources),
+    graphError(
+      'world.obligations.0.sources[1] must not be a sparse hole.',
+      'world.obligations.0.sources.1'
+    )
   );
+  assert.equal(source0Reads, 1);
 });
 
 test('copyDenseArray rejects huge sparse rules.require and rules.completeness at index 0 without pre-allocating (v17 Minor 1)', () => {
@@ -2107,4 +2131,119 @@ test('deriveKiteWorld wraps Symbol, BigInt, throwing, and single-eval valueOf on
     graphError('world.changes must be an array.', 'world.changes')
   );
   assert.equal(valueOfCalls, 1);
+});
+
+test('deriveKiteWorld reads change properties in main order (obligationId -> kind -> id) (v18 Major 1)', () => {
+  const readOrder = [];
+  let sawId = false;
+  const ch1 = {};
+  Object.defineProperty(ch1, 'obligationId', {
+    enumerable: true,
+    get() {
+      readOrder.push('c1.obligationId');
+      return 'a';
+    },
+  });
+  Object.defineProperty(ch1, 'kind', {
+    enumerable: true,
+    get() {
+      readOrder.push('c1.kind');
+      // If id were read before kind, this would return 'amend' instead of 'retract'
+      return sawId ? 'amend' : 'retract';
+    },
+  });
+  Object.defineProperty(ch1, 'id', {
+    enumerable: true,
+    get() {
+      readOrder.push('c1.id');
+      sawId = true;
+      return 'c1';
+    },
+  });
+
+  const w = world();
+  w.changes = [ch1];
+  const res = deriveKiteWorld(w);
+  assert.deepEqual(readOrder, ['c1.obligationId', 'c1.kind', 'c1.id']);
+  assert.deepEqual(res.witness, ['c1']);
+  assert.equal(res.verdict, 'SUPPORTED_OPEN_WORLD');
+
+  // Multi-change subset: applyChanges reads all (obligationId, kind) before subset.map reads ids
+  const multiOrder = [];
+  const makeTrackedChange = (label, obId, kind) => {
+    const obj = {};
+    Object.defineProperty(obj, 'obligationId', {
+      enumerable: true,
+      get() {
+        multiOrder.push(`${label}.obligationId`);
+        return obId;
+      },
+    });
+    Object.defineProperty(obj, 'kind', {
+      enumerable: true,
+      get() {
+        multiOrder.push(`${label}.kind`);
+        return kind;
+      },
+    });
+    Object.defineProperty(obj, 'id', {
+      enumerable: true,
+      get() {
+        multiOrder.push(`${label}.id`);
+        return label;
+      },
+    });
+    return obj;
+  };
+  const w2 = world();
+  w2.obligations = [
+    { id: 'a', kind: 'evidence', met: true, hitIds: [], sources: ['s1'] },
+    { id: 'b', kind: 'evidence', met: false, hitIds: [], sources: ['s2'] },
+  ];
+  w2.changes = [
+    makeTrackedChange('c1', 'a', 'amend'),
+    makeTrackedChange('c2', 'b', 'amend'),
+  ];
+  w2.bounds.maxCounterfactualChanges = 2;
+  deriveKiteWorld(w2);
+  // Size 1 visits c1 then c2 (caching each property once); verify order of first reads
+  assert.deepEqual(multiOrder, [
+    'c1.obligationId',
+    'c1.kind',
+    'c1.id',
+    'c2.obligationId',
+    'c2.kind',
+    'c2.id',
+  ]);
+});
+
+test('labelKiteWorld sparse fallback (>4096 holes) visits elements added during traversal (v18 Major 2)', () => {
+  const oppose = new Array(7000);
+  Object.defineProperty(oppose, 5000, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      oppose[6000] = 'b';
+      return 'missing';
+    },
+  });
+  const w = world();
+  w.obligations = [
+    { id: 'a', kind: 'evidence', met: true, hitIds: [], sources: ['s1'] },
+    { id: 'b', kind: 'evidence', met: true, hitIds: [], sources: ['s2'] },
+  ];
+  w.rules.support = ['a'];
+  w.rules.oppose = oppose;
+  assert.equal(labelKiteWorld(new Set(['a', 'b']), w), 'CONFLICTED');
+});
+
+test('deriveKiteWorld rejects indirect BigInt conversion on non-array world.changes.length (v18 Minor 1)', () => {
+  for (const badLen of [{ valueOf: () => 2n }, Object(2n)]) {
+    const w = world();
+    w.changes = { length: badLen };
+    assert.throws(
+      () => deriveKiteWorld(w),
+      graphError('world.changes must be an array.', 'world.changes')
+    );
+  }
 });
