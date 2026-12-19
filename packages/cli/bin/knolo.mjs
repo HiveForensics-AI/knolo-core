@@ -243,7 +243,7 @@ Commands:
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
-  receipt                 Export, verify, or cite a portable receipt bundle
+  receipt                 Export, verify, cite, or summarize portable receipt bundles
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
   dev                     Watch config/sources and rebuild on change
   semantic:index          Build an embedding sidecar for a V4 pack via an Ollama endpoint
@@ -305,6 +305,7 @@ ${describeRegistryListPages('packs')}
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt summary <bundle.json | dir>... --pack <image | publisher/slug@version> [--pack ...] [--out <file>] [--allow-empty]
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
@@ -317,7 +318,11 @@ A receipt is an integrity check. It does not mean a claim is proven. SATISFIED m
 --redact omits the caller and the record digest. The query text stays, because the plan is part of the proof. If the question is private, do not share the receipt.
 Evidence verify checks the record digest and the image pins. It does not replay the tool, and it does not mean the outcome is true.
 A failed cite prints nothing and writes nothing.
-V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.`,
+V4 receipt-v1 stays on knolo explain. This command does not add an MCP tool.
+summary verifies every portable bundle in the listed files and directories (not recursive) and prints one
+knolo-receipt-summary-v1 report with per-bundle results and counts. Repeat --pack when bundles pin
+different images. It exits 1 when any bundle fails, and when nothing was checked unless --allow-empty.
+summary writes nothing unless --out names a new file.`,
     diff: 'Usage: knolo diff <pack-a.knolo> <pack-b.knolo>',
     dev: 'Usage: knolo dev',
     v5: 'Usage: knolo v5 <info|health|studio|query|compress|decompress> <image.v5> [--out <file>] [--mode fast|balanced|max] [--attach-index]\n\nFor query: knolo v5 query <image.v5> <EQL> [--json] [--receipt <file>].',

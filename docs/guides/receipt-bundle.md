@@ -71,6 +71,51 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+## Summary
+
+`knolo receipt verify` checks one bundle. To check a whole set of
+portable bundles offline and get one report, use `knolo receipt summary`:
+
+```bash
+knolo receipt export --all --config knolo-mcp.json --out ./exported-receipts --redact
+knolo receipt summary ./exported-receipts --pack ./skills.v5
+knolo receipt summary refund.receipt.json other.receipt.json --pack hiveforensicsai/refund-notes@1.0.0 --out summary.json
+```
+
+Each argument is a bundle file or a directory. A directory contributes its
+regular `.json` files and is not walked recursively. Inside a directory,
+subdirectories, symlinks, non-JSON files, and JSON files that are not
+`knolo-receipt-bundle-v1` bundles (such as the batch-export `manifest.json`)
+are listed under `skipped`. A file named directly is always checked, so a
+non-bundle file named directly is reported as failed. The same path listed
+twice is checked once.
+
+Repeat `--pack` when the bundles pin different images. Each bundle is checked
+with the supplied image whose bytes match its `pack.byteSha256`, using the same
+check as `knolo receipt verify`. A `publisher/slug@version` pack is read from
+`knolo.lock.json` and the local cache. Summary does not contact a registry,
+rebuild an image, or change any bundle.
+
+The report is `knolo-receipt-summary-v1`. It lists every checked bundle with
+its file hash, receipt id, pin, principal, redaction state, and, for a query
+bundle, the decision and the query text. It also counts verified and failed
+bundles, query and evidence bundles, redacted callers, callers still present,
+decisions, evidence outcome statuses, principals, and verified bundles per
+pack. A later copy of the same receipt id for the same image is marked
+`duplicateReceipt` and still counted.
+
+The command exits `0` only when every checked bundle verified. It exits `1`
+when any bundle failed, and when nothing was checked unless `--allow-empty` is
+set. A missing path, a bad option, or a `--pack` that cannot be read or is not
+a valid V5 image stops before any report. Without `--out`, nothing is
+written. With `--out`, the report is written to a new file and an existing
+file is never overwritten.
+
+The summary repeats the query text of each verified query bundle. Treat the
+report with the same care as the bundles: if a question is private, do not
+share its receipt or a summary that repeats it. A receipt is an integrity
+check. It does not mean a claim is proven.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to

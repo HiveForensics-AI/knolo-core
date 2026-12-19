@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import { lstat } from 'node:fs/promises';
 import {
   mkdir,
   readdir,
@@ -30,6 +31,7 @@ export async function runReceiptCli(args, options = {}) {
   if (action === 'export') return exportReceipt(args.slice(1), options);
   if (action === 'verify') return verifyBundle(args.slice(1), options);
   if (action === 'cite') return citeBundle(args.slice(1), options);
+  if (action === 'summary') return summarizeBundles(args.slice(1), options);
   throw new Error(usage());
 }
 
@@ -38,6 +40,7 @@ function usage() {
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt summary <bundle.json | dir>... --pack <image | publisher/slug@version> [--pack ...] [--out <file>] [--allow-empty]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
@@ -47,7 +50,11 @@ A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
 --redact omits the caller. It does not remove the query text.
-Evidence verify checks the record digest and the image pins. It does not replay the tool.`;
+Evidence verify checks the record digest and the image pins. It does not replay the tool.
+summary verifies every portable bundle in the listed files and directories (not recursive) and prints one
+knolo-receipt-summary-v1 report with per-bundle results and counts. Repeat --pack when bundles pin
+different images. It exits 1 when any bundle fails, and when nothing was checked unless --allow-empty.
+summary writes nothing unless --out names a new file. It does not contact a registry.`;
 }
 
 async function exportReceipt(args, options) {
@@ -347,6 +354,405 @@ async function assertDirectoryTarget(outDir) {
   }
 }
 
+const SUMMARY_VERSION = 'knolo-receipt-summary-v1';
+const MAX_SUMMARY_FILES = 10000;
+
+function summaryUsage() {
+  return 'Usage: knolo receipt summary <bundle.json | dir>... --pack <image | publisher/slug@version> [--pack ...] [--out <file>] [--allow-empty]';
+}
+
+function parseSummaryArgs(args) {
+  const positional = [];
+  const packs = [];
+  let out = null;
+  let allowEmpty = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--pack' || arg === '--out') {
+      const value = args[index + 1];
+      if (!value || value.startsWith('--'))
+        throw new Error(arg + ' requires a value. ' + summaryUsage());
+      index += 1;
+      if (arg === '--pack') packs.push(value);
+      else {
+        if (out !== null) throw new Error('--out may be given only once.');
+        out = value;
+      }
+      continue;
+    }
+    if (arg === '--allow-empty') {
+      allowEmpty = true;
+      continue;
+    }
+    if (arg.startsWith('--'))
+      throw new Error('Unknown option ' + arg + '. ' + summaryUsage());
+    positional.push(arg);
+  }
+  if (positional.length === 0 || packs.length === 0)
+    throw new Error(summaryUsage());
+  return { positional, packs, out, allowEmpty };
+}
+
+function compareText(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function bump(map, key) {
+  if (typeof key !== 'string' || key.length === 0) return;
+  map[key] = Object.hasOwn(map, key) ? map[key] + 1 : 1;
+}
+
+function sortedCounts(map) {
+  const out = {};
+  for (const key of Object.keys(map).sort(compareText)) out[key] = map[key];
+  return out;
+}
+
+// Collect bundle files from explicit files and directories. Directories are
+// not walked recursively. Only regular files are read; symlinks are skipped
+// inside directories and refused when named directly.
+async function collectSummaryInputs(positional, cwd) {
+  const files = [];
+  const skipped = [];
+  const seen = new Set();
+  const addFile = (absolute, label) => {
+    if (seen.has(absolute)) return;
+    seen.add(absolute);
+    files.push({ absolute, label });
+  };
+  for (const item of positional) {
+    const absolute = path.resolve(cwd, item);
+    let info;
+    try {
+      info = await lstat(absolute);
+    } catch (error) {
+      if (error?.code === 'ENOENT')
+        throw new Error('Path was not found: ' + absolute);
+      throw error;
+    }
+    if (info.isSymbolicLink()) {
+      throw new Error('Path must not be a symbolic link: ' + absolute);
+    }
+    if (info.isDirectory()) {
+      const entries = await readdir(absolute, { withFileTypes: true });
+      entries.sort((a, b) => compareText(a.name, b.name));
+      for (const entry of entries) {
+        const child = path.join(absolute, entry.name);
+        const label = path.join(item, entry.name);
+        if (entry.isSymbolicLink()) {
+          skipped.push({ file: label, reason: 'symlink' });
+        } else if (entry.isDirectory()) {
+          skipped.push({ file: label, reason: 'directory' });
+        } else if (!entry.isFile()) {
+          skipped.push({ file: label, reason: 'non-file' });
+        } else if (!entry.name.toLowerCase().endsWith('.json')) {
+          skipped.push({ file: label, reason: 'non-json' });
+        } else {
+          addFile(child, label);
+        }
+      }
+      continue;
+    }
+    if (!info.isFile())
+      throw new Error(
+        'Path must be a regular file or a directory: ' + absolute
+      );
+    addFile(absolute, item);
+  }
+  if (files.length > MAX_SUMMARY_FILES) {
+    throw new Error(
+      'Receipt summary reads at most ' + MAX_SUMMARY_FILES + ' JSON files.'
+    );
+  }
+  return { files, skipped };
+}
+
+async function summarizeBundles(args, options) {
+  const { positional, packs, out, allowEmpty } = parseSummaryArgs(args);
+  for (const spec of packs) {
+    if (/^https?:\/\//i.test(spec)) {
+      throw new Error('Receipt summary does not contact a registry.');
+    }
+  }
+  const cwd = options.cwd ?? process.cwd();
+  const homeDir = options.homeDir ?? homedir();
+  const core = requiredCore(options.core);
+  const outPath = out ? path.resolve(cwd, out) : null;
+  if (outPath) refuseOverwrite(outPath);
+
+  // Resolve and read every --pack once. A pack that cannot be read or is not
+  // a valid V5 image is a usage problem, not a failed bundle.
+  const images = [];
+  for (const spec of packs) {
+    const resolved = await resolvePack(spec, cwd, homeDir, 'summary');
+    let bytes;
+    try {
+      bytes = await readImage(resolved.filePath);
+    } catch (error) {
+      if (resolved.reference && error?.code === 'ENOENT') {
+        throw new Error(
+          'Pack ' +
+            resolved.reference +
+            ' is not in the local cache. Receipt summary does not contact a registry.'
+        );
+      }
+      throw error;
+    }
+    const sha256 = digest(bytes);
+    if (resolved.sha256 && resolved.sha256 !== sha256) {
+      throw new Error('Image bytes do not match the lockfile pin: ' + spec);
+    }
+    let image;
+    try {
+      image = core.mountKnowledgeImageV5(bytes);
+    } catch (error) {
+      throw new Error(
+        'Image failed V5 verification (' + spec + '): ' + messageOf(error)
+      );
+    }
+    if (resolved.stateRoot && image.stateRoot !== resolved.stateRoot) {
+      throw new Error(
+        'Image stateRoot does not match the lockfile pin: ' + spec
+      );
+    }
+    if (
+      !images.some(
+        (existing) =>
+          existing.byteSha256 === sha256 &&
+          existing.reference === resolved.reference
+      )
+    ) {
+      images.push({
+        spec,
+        reference: resolved.reference,
+        bytes,
+        byteSha256: sha256,
+        stateRoot: image.stateRoot,
+      });
+    }
+  }
+
+  const { files, skipped } = await collectSummaryInputs(positional, cwd);
+  const results = [];
+  const decisions = {};
+  const evidenceOutcomes = {};
+  const principals = {};
+  const packCounts = new Map();
+  let verified = 0;
+  let queryCount = 0;
+  let evidenceCount = 0;
+  let redactedCaller = 0;
+  let callerPresent = 0;
+  let queryTextPresent = 0;
+  let duplicates = 0;
+  const seenReceipts = new Set();
+
+  for (const file of files) {
+    const entry = { file: file.label };
+    let raw;
+    let bundle;
+    try {
+      const metadata = await lstat(file.absolute);
+      if (!metadata.isFile())
+        throw new Error('Receipt bundle must be a regular file.');
+      if (metadata.size > MAX_JSON_BYTES)
+        throw new Error(
+          'Receipt bundle is larger than ' + MAX_JSON_BYTES + ' bytes.'
+        );
+      raw = await readFile(file.absolute);
+      try {
+        bundle = JSON.parse(
+          decodeUtf8OrThrow(raw, 'Receipt bundle', file.absolute).replace(
+            /^\uFEFF/,
+            ''
+          )
+        );
+      } catch (error) {
+        if (/UTF-8/.test(messageOf(error))) throw error;
+        throw new Error('Receipt bundle is invalid JSON.');
+      }
+    } catch (error) {
+      results.push({ ...entry, ok: false, error: messageOf(error) });
+      continue;
+    }
+    if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
+      results.push({
+        ...entry,
+        ok: false,
+        error: 'Receipt bundle must be a JSON object.',
+      });
+      continue;
+    }
+    if (bundle.version !== BUNDLE_VERSION) {
+      // Inside a directory, JSON files that are not bundles (for example the
+      // batch-export manifest.json) are skipped rather than failed.
+      const explicit = positional.some(
+        (item) => path.resolve(cwd, item) === file.absolute
+      );
+      if (!explicit) {
+        skipped.push({
+          file: file.label,
+          reason: 'not-a-receipt-bundle',
+          ...(typeof bundle.version === 'string'
+            ? { version: bundle.version }
+            : {}),
+        });
+        continue;
+      }
+      results.push({
+        ...entry,
+        ok: false,
+        error: 'Unsupported receipt bundle version.',
+      });
+      continue;
+    }
+    entry.bundleSha256 = 'sha256-' + digest(raw);
+    const pin =
+      typeof bundle.pack?.byteSha256 === 'string'
+        ? bundle.pack.byteSha256
+        : null;
+    const candidates = pin
+      ? images.filter((image) => image.byteSha256 === pin)
+      : images;
+    if (candidates.length === 0) {
+      results.push({
+        ...entry,
+        ok: false,
+        ...(pin ? { byteSha256: pin } : {}),
+        error: 'No --pack image matches the bundle pack byte digest.',
+      });
+      continue;
+    }
+    let report = null;
+    let lastError = null;
+    for (const image of candidates) {
+      if (
+        bundle.pack?.reference &&
+        image.reference &&
+        bundle.pack.reference !== image.reference
+      ) {
+        lastError = new Error(
+          'Receipt bundle pack reference does not match --pack.'
+        );
+        continue;
+      }
+      try {
+        report = core.verifyKnoloReceiptBundleV1(bundle, image.bytes);
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!report) {
+      results.push({
+        ...entry,
+        ok: false,
+        ...(pin ? { byteSha256: pin } : {}),
+        error: messageOf(
+          lastError ?? new Error('Receipt bundle did not verify.')
+        ),
+      });
+      continue;
+    }
+    verified += 1;
+    const isQuery = report.type === QUERY_VERSION;
+    if (isQuery) queryCount += 1;
+    else evidenceCount += 1;
+    if (report.redactedCaller) redactedCaller += 1;
+    const receipt =
+      bundle.receipt && typeof bundle.receipt === 'object'
+        ? bundle.receipt
+        : {};
+    const hasCaller = Object.hasOwn(receipt, 'caller');
+    if (hasCaller) callerPresent += 1;
+    const hasQuery = isQuery && typeof receipt.query === 'string';
+    if (hasQuery) queryTextPresent += 1;
+    if (isQuery) bump(decisions, report.decision);
+    if (!isQuery) {
+      const status =
+        receipt.outcome && typeof receipt.outcome === 'object'
+          ? receipt.outcome.status
+          : undefined;
+      bump(evidenceOutcomes, status);
+    }
+    bump(principals, report.principal);
+    const key = report.byteSha256 + ' ' + report.stateRoot;
+    const packEntry = packCounts.get(key) ?? {
+      byteSha256: report.byteSha256,
+      stateRoot: report.stateRoot,
+      verified: 0,
+    };
+    packEntry.verified += 1;
+    packCounts.set(key, packEntry);
+    const receiptKey =
+      report.type + ' ' + report.receiptId + ' ' + report.byteSha256;
+    const duplicate = seenReceipts.has(receiptKey);
+    if (duplicate) duplicates += 1;
+    else seenReceipts.add(receiptKey);
+    results.push({
+      ...entry,
+      ok: true,
+      type: report.type,
+      receiptId: report.receiptId,
+      byteSha256: report.byteSha256,
+      stateRoot: report.stateRoot,
+      principal: report.principal,
+      redactedCaller: report.redactedCaller,
+      callerPresent: hasCaller,
+      integrity: report.integrity,
+      ...(isQuery
+        ? {
+            decision: report.decision,
+            query: typeof receipt.query === 'string' ? receipt.query : null,
+          }
+        : {}),
+      ...(!isQuery ? { tool: report.tool, toolReplayed: false } : {}),
+      ...(duplicate ? { duplicateReceipt: true } : {}),
+    });
+  }
+
+  skipped.sort((a, b) => compareText(a.file, b.file));
+  const checked = results.length;
+  const failed = checked - verified;
+  const empty = checked === 0;
+  const summary = {
+    version: SUMMARY_VERSION,
+    ok: failed === 0 && (!empty || allowEmpty),
+    checked,
+    verified,
+    failed,
+    skippedCount: skipped.length,
+    duplicates,
+    query: queryCount,
+    evidence: evidenceCount,
+    redactedCaller,
+    callerPresent,
+    queryTextPresent,
+    decisions: sortedCounts(decisions),
+    evidenceOutcomes: sortedCounts(evidenceOutcomes),
+    principals: sortedCounts(principals),
+    packs: [...packCounts.values()].sort((a, b) =>
+      compareText(a.byteSha256, b.byteSha256)
+    ),
+    images: images.map((image) => ({
+      pack: image.spec,
+      byteSha256: image.byteSha256,
+      stateRoot: image.stateRoot,
+    })),
+    results,
+    skipped,
+    note:
+      'A receipt is an integrity check. It does not mean a claim is proven. ' +
+      'Evidence bundles check the record digest and pins; the tool is not replayed. ' +
+      'Redaction omits the caller, not the query text. If the question is private, do not share the receipt.',
+  };
+  const serialized = JSON.stringify(summary, null, 2) + '\n';
+  if (outPath) await writeNewFile(outPath, serialized);
+  (options.print ?? console.log)(serialized.trimEnd());
+  if (!summary.ok) process.exitCode = 1;
+  return summary;
+}
+
 async function verifyBundle(args, options) {
   const { positional, flags } = parseFlags(args);
   const bundlePath = positional[0];
@@ -615,7 +1021,9 @@ async function readJson(filePath, label) {
       throw new Error(`${label} must be a regular file: ${filePath}`);
     }
     if (metadata.size > MAX_JSON_BYTES) {
-      throw new Error(`${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`);
+      throw new Error(
+        `${label} is larger than ${MAX_JSON_BYTES} bytes: ${filePath}`
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
@@ -638,7 +1046,9 @@ async function readLock(cwd) {
   try {
     const metadata = await stat(filePath);
     if (!metadata.isFile() || metadata.size > MAX_JSON_BYTES) {
-      throw new Error('knolo.lock.json must be a regular file within size limits.');
+      throw new Error(
+        'knolo.lock.json must be a regular file within size limits.'
+      );
     }
     bytes = await readFile(filePath);
   } catch (error) {
