@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { BoxError } from './errors.js';
@@ -55,10 +55,18 @@ function defaultScopes(
   };
 }
 
+function checkedHomeDir(home: unknown): string {
+  if (typeof home !== 'string' || !home.trim() || home.includes('\0')) {
+    throw new BoxError('BOX_CONFIG', 'home must be a valid path.');
+  }
+  return home;
+}
+
 export function defaultBoxConfig(
   env: NodeJS.ProcessEnv = process.env,
   home: string = os.homedir()
 ): BoxConfig {
+  home = checkedHomeDir(home);
   const envGrokHome = ownEnvString(env, 'GROK_HOME')?.trim();
   if (envGrokHome && envGrokHome.includes('\0')) {
     throw new BoxError('BOX_CONFIG', 'GROK_HOME must not contain NUL bytes.');
@@ -94,25 +102,47 @@ export async function loadBoxConfig(
   }
   let bytes: Uint8Array;
   try {
-    const info = await stat(configPath);
-    if (!info.isFile()) {
-      throw new BoxError(
-        'BOX_CONFIG',
-        `Box config ${configPath} must be a regular file.`
-      );
-    }
-    if (info.size > MAX_BOX_CONFIG_BYTES) {
-      throw new BoxError(
-        'BOX_CONFIG',
-        `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
-      );
-    }
-    bytes = new Uint8Array(await readFile(configPath));
-    if (bytes.byteLength > MAX_BOX_CONFIG_BYTES) {
-      throw new BoxError(
-        'BOX_CONFIG',
-        `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
-      );
+    const handle = await open(configPath, 'r');
+    try {
+      const info = await handle.stat();
+      if (!info.isFile()) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box config ${configPath} must be a regular file.`
+        );
+      }
+      if (info.size > MAX_BOX_CONFIG_BYTES) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+        );
+      }
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      const chunkSize = 64 * 1024;
+      const buffer = Buffer.allocUnsafe(chunkSize);
+      while (true) {
+        const remaining = MAX_BOX_CONFIG_BYTES - total + 1;
+        const toRead = Math.min(chunkSize, remaining);
+        const { bytesRead } = await handle.read(buffer, 0, toRead, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        if (total > MAX_BOX_CONFIG_BYTES) {
+          throw new BoxError(
+            'BOX_CONFIG',
+            `Box config exceeds the maximum size limit (${MAX_BOX_CONFIG_BYTES} bytes).`
+          );
+        }
+        chunks.push(Uint8Array.from(buffer.subarray(0, bytesRead)));
+      }
+      bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    } finally {
+      await handle.close();
     }
   } catch (error) {
     if (error instanceof BoxError) throw error;
