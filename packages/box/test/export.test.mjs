@@ -7,6 +7,7 @@ import test from 'node:test';
 import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '@knolo/core';
 import { BoxError, buildBox, exportBox } from '../dist/index.js';
 import { main } from '../dist/cli.js';
+import { sliceText } from '../dist/chunk.js';
 
 const CLEAN =
   'The packguide refund note says annual enterprise refunds stay within 30 days.\n';
@@ -74,10 +75,14 @@ async function runExport(home, args) {
   }
 }
 
-test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR', async () => {
-  const lines = ['# First', 'Alpha', '## Second', 'Beta'];
+async function assertMarkdownCitations(lines, ranges) {
   const endings = { LF: '\n', CRLF: '\r\n', CR: '\r' };
   const source = 'source: skills/refund-notes/SKILL.md';
+  const expected = ranges.map(([start, end]) => {
+    const locator = `lines ${start}-${end}`;
+    const body = lines.slice(start - 1, end).join('\n');
+    return { locator, text: `${source}\nlocator: ${locator}\n\n${body}` };
+  });
   for (const [name, eol] of Object.entries(endings)) {
     const { home, output } = await builtBox({ skill: lines.join(eol) });
     try {
@@ -90,24 +95,87 @@ test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR
           text: Buffer.from(bytes).toString('utf8'),
         }))
         .sort((a, b) => a.locator.localeCompare(b.locator));
-      assert.deepEqual(
-        chunks,
-        [
-          {
-            locator: 'lines 1-2',
-            text: `${source}\nlocator: lines 1-2\n\n# First\nAlpha`,
-          },
-          {
-            locator: 'lines 3-4',
-            text: `${source}\nlocator: lines 3-4\n\n## Second\nBeta`,
-          },
-        ],
-        name
-      );
+      assert.deepEqual(chunks, expected, name);
     } finally {
       await rm(home, { recursive: true, force: true });
     }
   }
+}
+
+test('Markdown citations preserve line ranges and text for LF, CRLF, and lone CR', async () => {
+  await assertMarkdownCitations(
+    ['# First', 'Alpha', '## Second', 'Beta'],
+    [
+      [1, 2],
+      [3, 4],
+    ]
+  );
+});
+
+test('Markdown citations keep shell comments with their fenced example', async () => {
+  await assertMarkdownCitations(
+    [
+      '## Build',
+      '```bash',
+      '# Step: upstream',
+      'npm ci',
+      '```',
+      '## Next',
+      'Done',
+    ],
+    [
+      [1, 5],
+      [6, 7],
+    ]
+  );
+});
+
+function markdownRanges(lines) {
+  return sliceText(lines.join('\n'), true).map(({ startLine, endLine }) => [
+    startLine,
+    endLine,
+  ]);
+}
+
+test('Markdown fences close only on a matching run with optional whitespace', () => {
+  for (const marker of ['`', '~']) {
+    const fence = marker.repeat(4);
+    const lines = [
+      `   ${fence}sh`,
+      '# comment',
+      marker.repeat(3),
+      '## shorter',
+      marker === '`' ? '~~~~' : '````',
+      '## different marker',
+      `${fence} text`,
+      '## trailing text',
+      `    ${fence}`,
+      '## too indented',
+      `  ${marker.repeat(5)} \t`,
+      '## Heading',
+    ];
+    assert.deepEqual(markdownRanges(lines), [
+      [1, 11],
+      [12, 12],
+    ]);
+  }
+});
+
+test('Markdown fence lookalikes do not swallow later headings', () => {
+  for (const line of ['    ```', '~~', '```bad`info', 'inline ```']) {
+    assert.deepEqual(markdownRanges([line, '## Heading']), [
+      [1, 1],
+      [2, 2],
+    ]);
+  }
+});
+
+test('Markdown unclosed fences still respect the 80-line window', () => {
+  const lines = ['~~~sh', ...Array(80).fill('# comment'), 'echo done'];
+  assert.deepEqual(markdownRanges(lines), [
+    [1, 80],
+    [81, 82],
+  ]);
 });
 
 test('export copies the pinned skills bytes and leaves memory behind', async () => {

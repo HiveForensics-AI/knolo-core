@@ -121,67 +121,65 @@ export function describeKnowledgeExchangeArtifactV1(imageBytes: Uint8Array): {
   stateRoot: Digest;
   sizeBytes: number;
 } {
-  if (!(imageBytes instanceof Uint8Array))
-    throw new Error('V5 exchange artifact bytes are required.');
+  const bytes = copyNonDetachedUint8Array(imageBytes);
+  if (!bytes) throw new Error('V5 exchange artifact bytes are required.');
   let image: KnowledgeImageV5;
   try {
-    image = mountKnowledgeImageV5(imageBytes);
+    image = mountKnowledgeImageV5(bytes);
   } catch {
     throw new Error('V5 exchange artifact failed to mount.');
   }
   return {
-    sha256: sha256Hex(imageBytes),
+    sha256: sha256Hex(bytes),
     stateRoot: image.stateRoot,
-    sizeBytes: imageBytes.length,
+    sizeBytes: bytes.length,
   };
 }
 
 export function createKnowledgeExchangeOfferV1(
   input: KnowledgeExchangeOfferDraftV1
 ): KnowledgeExchangeOfferV1 {
-  const offer: KnowledgeExchangeOfferV1 = {
-    ...input,
-    version: 1,
-    kind: 'exchange-offer',
-    offerId: '',
-    signature: new Uint8Array(),
-  };
-  validateOffer(offer, false);
-  return { ...offer, offerId: expectedOfferId(offer) };
+  if (!isPlainObject(input)) throw new Error('Malformed V5 exchange offer.');
+  const snap = snapshotOffer(
+    {
+      version: 1,
+      kind: 'exchange-offer',
+      offerId: '',
+      sender: ownField(input, 'sender'),
+      recipient: ownField(input, 'recipient'),
+      artifactKind: ownField(input, 'artifactKind'),
+      sha256: ownField(input, 'sha256'),
+      stateRoot: ownField(input, 'stateRoot'),
+      sizeBytes: ownField(input, 'sizeBytes'),
+      ...(ownField(input, 'namespace') === undefined
+        ? {}
+        : { namespace: ownField(input, 'namespace') }),
+      algorithm: ownField(input, 'algorithm'),
+      ...(ownField(input, 'keyId') === undefined
+        ? {}
+        : { keyId: ownField(input, 'keyId') }),
+      ...(ownField(input, 'keyringRoot') === undefined
+        ? {}
+        : { keyringRoot: ownField(input, 'keyringRoot') }),
+      nonce: ownField(input, 'nonce'),
+      issuedAt: ownField(input, 'issuedAt'),
+      expiresAt: ownField(input, 'expiresAt'),
+      signature: new Uint8Array(),
+    },
+    false,
+    false
+  );
+  return { ...snap, offerId: expectedOfferId(snap) };
 }
 
 export function exchangeOfferPayloadV1(
   offer: KnowledgeExchangeOfferV1
 ): Uint8Array {
-  validateOffer(offer, false);
-  return canonicalCbor({
-    algorithm: offer.algorithm,
-    artifactKind: offer.artifactKind,
-    expiresAt: offer.expiresAt,
-    issuedAt: offer.issuedAt,
-    keyId: offer.keyId ?? null,
-    keyringRoot: offer.keyringRoot ?? null,
-    kind: offer.kind,
-    namespace: offer.namespace ?? null,
-    nonce: offer.nonce,
-    offerId: offer.offerId,
-    recipient: offer.recipient,
-    sender: offer.sender,
-    sha256: offer.sha256,
-    sizeBytes: offer.sizeBytes,
-    stateRoot: offer.stateRoot,
-    version: offer.version,
-  } as unknown as CborValue);
+  return offerPayloadFromSnapshot(snapshotOffer(offer, false, false));
 }
 
 export function exchangeOfferRootV1(offer: KnowledgeExchangeOfferV1): Digest {
-  return digestDomain(
-    'exchange-offer',
-    canonicalCbor({
-      payload: exchangeOfferPayloadV1(offer),
-      signature: offer.signature,
-    } as unknown as CborValue)
-  );
+  return offerRootFromSnapshot(snapshotOffer(offer, false, true));
 }
 
 export function createKnowledgeExchangeDecisionV1(input: {
@@ -194,62 +192,44 @@ export function createKnowledgeExchangeDecisionV1(input: {
   issuedAt: number;
   expiresAt: number;
 }): KnowledgeExchangeDecisionV1 {
-  validateOffer(input.offer, true);
-  const decision: KnowledgeExchangeDecisionV1 = {
-    version: 1,
-    kind: 'exchange-decision',
-    decisionId: '',
-    decision: input.decision,
-    offerId: input.offer.offerId,
-    offerRoot: exchangeOfferRootV1(input.offer),
-    sender: input.offer.sender,
-    recipient: input.offer.recipient,
-    algorithm: input.algorithm,
-    ...(input.keyId === undefined ? {} : { keyId: input.keyId }),
-    ...(input.keyringRoot === undefined
-      ? {}
-      : { keyringRoot: input.keyringRoot }),
-    nonce: input.nonce,
-    issuedAt: input.issuedAt,
-    expiresAt: input.expiresAt,
-    signature: new Uint8Array(),
-  };
-  validateDecision(decision, false);
-  return { ...decision, decisionId: expectedDecisionId(decision) };
+  if (!isPlainObject(input)) throw new Error('Malformed V5 exchange decision.');
+  const offerSnap = snapshotOffer(ownField(input, 'offer'), true, true);
+  const keyId = ownField(input, 'keyId');
+  const keyringRoot = ownField(input, 'keyringRoot');
+  const snap = snapshotDecision(
+    {
+      version: 1,
+      kind: 'exchange-decision',
+      decisionId: '',
+      decision: ownField(input, 'decision'),
+      offerId: offerSnap.offerId,
+      offerRoot: offerRootFromSnapshot(offerSnap),
+      sender: offerSnap.sender,
+      recipient: offerSnap.recipient,
+      algorithm: ownField(input, 'algorithm'),
+      ...(keyId === undefined ? {} : { keyId }),
+      ...(keyringRoot === undefined ? {} : { keyringRoot }),
+      nonce: ownField(input, 'nonce'),
+      issuedAt: ownField(input, 'issuedAt'),
+      expiresAt: ownField(input, 'expiresAt'),
+      signature: new Uint8Array(),
+    },
+    false,
+    false
+  );
+  return { ...snap, decisionId: expectedDecisionId(snap) };
 }
 
 export function exchangeDecisionPayloadV1(
   decision: KnowledgeExchangeDecisionV1
 ): Uint8Array {
-  validateDecision(decision, false);
-  return canonicalCbor({
-    algorithm: decision.algorithm,
-    decision: decision.decision,
-    decisionId: decision.decisionId,
-    expiresAt: decision.expiresAt,
-    issuedAt: decision.issuedAt,
-    keyId: decision.keyId ?? null,
-    keyringRoot: decision.keyringRoot ?? null,
-    kind: decision.kind,
-    nonce: decision.nonce,
-    offerId: decision.offerId,
-    offerRoot: decision.offerRoot,
-    recipient: decision.recipient,
-    sender: decision.sender,
-    version: decision.version,
-  } as unknown as CborValue);
+  return decisionPayloadFromSnapshot(snapshotDecision(decision, false, false));
 }
 
 export function exchangeDecisionRootV1(
   decision: KnowledgeExchangeDecisionV1
 ): Digest {
-  return digestDomain(
-    'exchange-decision',
-    canonicalCbor({
-      payload: exchangeDecisionPayloadV1(decision),
-      signature: decision.signature,
-    } as unknown as CborValue)
-  );
+  return decisionRootFromSnapshot(snapshotDecision(decision, false, true));
 }
 
 export function createKnowledgeExchangeReceiptV1(input: {
@@ -265,91 +245,63 @@ export function createKnowledgeExchangeReceiptV1(input: {
   issuedAt: number;
   expiresAt: number;
 }): KnowledgeExchangeReceiptV1 {
-  validateOffer(input.offer, true);
-  if (input.verification === 'verified' && input.decision !== 'accept') {
+  if (!isPlainObject(input)) throw new Error('Malformed V5 exchange receipt.');
+  const offerSnap = snapshotOffer(ownField(input, 'offer'), true, true);
+  const verification = ownField(input, 'verification');
+  const decision = ownField(input, 'decision');
+  if (verification === 'verified' && decision !== 'accept') {
     throw new Error('V5 exchange receipt cannot record a verified rejection.');
   }
-  const receipt: KnowledgeExchangeReceiptV1 = {
-    version: 1,
-    kind: 'exchange-receipt',
-    receiptId: '',
-    role: input.role,
-    offerId: input.offer.offerId,
-    decision: input.decision,
-    sha256: input.offer.sha256,
-    stateRoot: input.offer.stateRoot,
-    sizeBytes: input.offer.sizeBytes,
-    sender: input.offer.sender,
-    recipient: input.offer.recipient,
-    verification: input.verification,
-    policy: input.policy,
-    algorithm: input.algorithm,
-    ...(input.keyId === undefined ? {} : { keyId: input.keyId }),
-    ...(input.keyringRoot === undefined
-      ? {}
-      : { keyringRoot: input.keyringRoot }),
-    nonce: input.nonce,
-    issuedAt: input.issuedAt,
-    expiresAt: input.expiresAt,
-    signature: new Uint8Array(),
-  };
-  validateReceipt(receipt, false);
-  return { ...receipt, receiptId: expectedReceiptId(receipt) };
+  const keyId = ownField(input, 'keyId');
+  const keyringRoot = ownField(input, 'keyringRoot');
+  const snap = snapshotReceipt(
+    {
+      version: 1,
+      kind: 'exchange-receipt',
+      receiptId: '',
+      role: ownField(input, 'role'),
+      offerId: offerSnap.offerId,
+      decision,
+      sha256: offerSnap.sha256,
+      stateRoot: offerSnap.stateRoot,
+      sizeBytes: offerSnap.sizeBytes,
+      sender: offerSnap.sender,
+      recipient: offerSnap.recipient,
+      verification,
+      policy: ownField(input, 'policy'),
+      algorithm: ownField(input, 'algorithm'),
+      ...(keyId === undefined ? {} : { keyId }),
+      ...(keyringRoot === undefined ? {} : { keyringRoot }),
+      nonce: ownField(input, 'nonce'),
+      issuedAt: ownField(input, 'issuedAt'),
+      expiresAt: ownField(input, 'expiresAt'),
+      signature: new Uint8Array(),
+    },
+    false,
+    false
+  );
+  return { ...snap, receiptId: expectedReceiptId(snap) };
 }
 
 export function exchangeReceiptPayloadV1(
   receipt: KnowledgeExchangeReceiptV1
 ): Uint8Array {
-  validateReceipt(receipt, false);
-  return canonicalCbor({
-    algorithm: receipt.algorithm,
-    decision: receipt.decision,
-    expiresAt: receipt.expiresAt,
-    issuedAt: receipt.issuedAt,
-    keyId: receipt.keyId ?? null,
-    keyringRoot: receipt.keyringRoot ?? null,
-    kind: receipt.kind,
-    nonce: receipt.nonce,
-    offerId: receipt.offerId,
-    policy: receipt.policy,
-    receiptId: receipt.receiptId,
-    recipient: receipt.recipient,
-    role: receipt.role,
-    sender: receipt.sender,
-    sha256: receipt.sha256,
-    sizeBytes: receipt.sizeBytes,
-    stateRoot: receipt.stateRoot,
-    verification: receipt.verification,
-    version: receipt.version,
-  } as unknown as CborValue);
+  return receiptPayloadFromSnapshot(snapshotReceipt(receipt, false, false));
 }
 
 export function exchangeReceiptRootV1(
   receipt: KnowledgeExchangeReceiptV1
 ): Digest {
-  return digestDomain(
-    'exchange-receipt',
-    canonicalCbor({
-      payload: exchangeReceiptPayloadV1(receipt),
-      signature: receipt.signature,
-    } as unknown as CborValue)
-  );
+  return receiptRootFromSnapshot(snapshotReceipt(receipt, false, true));
 }
 
 export async function verifyKnowledgeExchangeOfferV1(
   offer: KnowledgeExchangeOfferV1,
   options: KnowledgeExchangeVerificationOptionsV1
 ): Promise<void> {
-  const prepared = prepareOffer(offer, options);
-  await verifyPreparedSignature(
-    offer.sender,
-    offer.algorithm,
-    offer.keyId,
-    offer.signature,
-    prepared,
-    options,
-    'V5 exchange offer signature verification failed.'
-  );
+  const opts = snapshotVerificationOptions(options);
+  const offerSnap = snapshotOffer(offer, true, true);
+  await verifySnapshottedOffer(offerSnap, opts);
 }
 
 export async function verifyKnowledgeExchangeDecisionV1(
@@ -357,14 +309,26 @@ export async function verifyKnowledgeExchangeDecisionV1(
   decision: KnowledgeExchangeDecisionV1,
   options: KnowledgeExchangeVerificationOptionsV1
 ): Promise<void> {
-  const prepared = prepareDecision(offer, decision, options);
+  const opts = snapshotVerificationOptions(options);
+  const offerSnap = snapshotOffer(offer, true, true);
+  const decisionSnap = snapshotDecision(decision, true, true);
+  if (
+    decisionSnap.offerId !== offerSnap.offerId ||
+    decisionSnap.sender !== offerSnap.sender ||
+    decisionSnap.recipient !== offerSnap.recipient ||
+    decisionSnap.offerRoot !== offerRootFromSnapshot(offerSnap)
+  ) {
+    throw new Error('V5 exchange decision offer binding mismatch.');
+  }
+  validateMessageTime(decisionSnap.issuedAt, decisionSnap.expiresAt, opts.now);
+  assertKeyring(decisionSnap.keyringRoot, opts.expectedKeyringRoot, 'decision');
   await verifyPreparedSignature(
-    decision.recipient,
-    decision.algorithm,
-    decision.keyId,
-    decision.signature,
-    prepared,
-    options,
+    decisionSnap.recipient,
+    decisionSnap.algorithm,
+    decisionSnap.keyId,
+    decisionSnap.signature,
+    { payload: decisionPayloadFromSnapshot(decisionSnap) },
+    opts,
     'V5 exchange decision signature verification failed.'
   );
 }
@@ -374,16 +338,30 @@ export async function verifyKnowledgeExchangeReceiptV1(
   receipt: KnowledgeExchangeReceiptV1,
   options: KnowledgeExchangeVerificationOptionsV1
 ): Promise<void> {
-  const prepared = prepareReceipt(offer, receipt, options);
+  const opts = snapshotVerificationOptions(options);
+  const offerSnap = snapshotOffer(offer, true, true);
+  const receiptSnap = snapshotReceipt(receipt, true, true);
+  if (
+    receiptSnap.offerId !== offerSnap.offerId ||
+    receiptSnap.sender !== offerSnap.sender ||
+    receiptSnap.recipient !== offerSnap.recipient ||
+    receiptSnap.sha256 !== offerSnap.sha256 ||
+    receiptSnap.stateRoot !== offerSnap.stateRoot ||
+    receiptSnap.sizeBytes !== offerSnap.sizeBytes
+  ) {
+    throw new Error('V5 exchange receipt offer binding mismatch.');
+  }
+  validateMessageTime(receiptSnap.issuedAt, receiptSnap.expiresAt, opts.now);
+  assertKeyring(receiptSnap.keyringRoot, opts.expectedKeyringRoot, 'receipt');
   const principal =
-    receipt.role === 'sender' ? receipt.sender : receipt.recipient;
+    receiptSnap.role === 'sender' ? receiptSnap.sender : receiptSnap.recipient;
   await verifyPreparedSignature(
     principal,
-    receipt.algorithm,
-    receipt.keyId,
-    receipt.signature,
-    prepared,
-    options,
+    receiptSnap.algorithm,
+    receiptSnap.keyId,
+    receiptSnap.signature,
+    { payload: receiptPayloadFromSnapshot(receiptSnap) },
+    opts,
     'V5 exchange receipt signature verification failed.'
   );
 }
@@ -396,24 +374,10 @@ export function verifyKnowledgeExchangeArtifactV1(
   offer: KnowledgeExchangeOfferV1,
   imageBytes: Uint8Array
 ): KnowledgeImageV5 {
-  validateOffer(offer, true);
-  if (!(imageBytes instanceof Uint8Array))
-    throw new Error('V5 exchange artifact bytes are required.');
-  if (offer.artifactKind !== 'knowledge-image')
-    throw new Error('Unsupported V5 exchange artifact kind.');
-  if (imageBytes.length !== offer.sizeBytes)
-    throw new Error('V5 exchange artifact size mismatch.');
-  if (sha256Hex(imageBytes) !== offer.sha256)
-    throw new Error('V5 exchange artifact digest mismatch.');
-  let image: KnowledgeImageV5;
-  try {
-    image = mountKnowledgeImageV5(imageBytes);
-  } catch {
-    throw new Error('V5 exchange artifact failed to mount.');
-  }
-  if (image.stateRoot !== offer.stateRoot)
-    throw new Error('V5 exchange image state root mismatch.');
-  return image;
+  const offerSnap = snapshotOffer(offer, true, true);
+  const bytes = copyNonDetachedUint8Array(imageBytes);
+  if (!bytes) throw new Error('V5 exchange artifact bytes are required.');
+  return verifySnapshottedArtifact(offerSnap, bytes);
 }
 
 /** Admit one verified offer or decision id. A failed transfer must not call this. */
@@ -423,6 +387,19 @@ export function claimKnowledgeExchangeReplayV1(
   expiresAt: number,
   now: number
 ): void {
+  if (
+    !cache ||
+    typeof cache !== 'object' ||
+    typeof cache.has !== 'function' ||
+    typeof cache.acceptVerifiedRequest !== 'function'
+  ) {
+    throw new Error('V5 exchange replay cache is required.');
+  }
+  if (typeof id !== 'string') throw new Error('Malformed V5 exchange digest.');
+  digestBytes(id);
+  if (!isNonNegativeSafeInt(expiresAt) || !isNonNegativeSafeInt(now)) {
+    throw new Error('V5 exchange message is outside its validity window.');
+  }
   try {
     if (cache.has(id, now)) throw new Error('V5 exchange replay detected.');
     cache.acceptVerifiedRequest({ requestId: id, expiresAt }, now);
@@ -451,15 +428,31 @@ export async function acceptKnowledgeExchangeTransferV1(
     replayCache: KnowledgeSyncReplayCacheV1;
   }
 ): Promise<KnowledgeImageV5> {
-  await verifyKnowledgeExchangeOfferV1(offer, options);
-  if (options.replayCache.has(offer.offerId, options.now))
+  const opts = snapshotVerificationOptions(options);
+  const replayCache = ownField(
+    options as unknown as Record<string, unknown>,
+    'replayCache'
+  ) as KnowledgeSyncReplayCacheV1;
+  if (
+    !replayCache ||
+    typeof replayCache !== 'object' ||
+    typeof replayCache.has !== 'function' ||
+    typeof replayCache.acceptVerifiedRequest !== 'function'
+  ) {
+    throw new Error('V5 exchange replay cache is required.');
+  }
+  const offerSnap = snapshotOffer(offer, true, true);
+  const bytes = copyNonDetachedUint8Array(imageBytes);
+  await verifySnapshottedOffer(offerSnap, opts);
+  if (replayCache.has(offerSnap.offerId, opts.now as number))
     throw new Error('V5 exchange replay detected.');
-  const image = verifyKnowledgeExchangeArtifactV1(offer, imageBytes);
+  if (!bytes) throw new Error('V5 exchange artifact bytes are required.');
+  const image = verifySnapshottedArtifact(offerSnap, bytes);
   claimKnowledgeExchangeReplayV1(
-    options.replayCache,
-    offer.offerId,
-    offer.expiresAt,
-    options.now
+    replayCache,
+    offerSnap.offerId,
+    offerSnap.expiresAt,
+    opts.now as number
   );
   return image;
 }
@@ -467,8 +460,8 @@ export async function acceptKnowledgeExchangeTransferV1(
 export function encodeKnowledgeExchangeOfferV1(
   offer: KnowledgeExchangeOfferV1
 ): Uint8Array {
-  validateOffer(offer, true);
-  return boundedEncode(offerToCbor(offer));
+  const snap = snapshotOffer(offer, true, true);
+  return boundedEncode(offerToCbor(snap));
 }
 
 export function decodeKnowledgeExchangeOfferV1(
@@ -499,15 +492,14 @@ export function decodeKnowledgeExchangeOfferV1(
     expiresAt: asSafeNumber(record.expiresAt),
     signature: asSignature(record.signature),
   };
-  validateOffer(offer, true);
-  return offer;
+  return snapshotOffer(offer, true, true);
 }
 
 export function encodeKnowledgeExchangeDecisionV1(
   decision: KnowledgeExchangeDecisionV1
 ): Uint8Array {
-  validateDecision(decision, true);
-  return boundedEncode(decisionToCbor(decision));
+  const snap = snapshotDecision(decision, true, true);
+  return boundedEncode(decisionToCbor(snap));
 }
 
 export function decodeKnowledgeExchangeDecisionV1(
@@ -532,15 +524,14 @@ export function decodeKnowledgeExchangeDecisionV1(
     expiresAt: asSafeNumber(record.expiresAt),
     signature: asSignature(record.signature),
   };
-  validateDecision(decision, true);
-  return decision;
+  return snapshotDecision(decision, true, true);
 }
 
 export function encodeKnowledgeExchangeReceiptV1(
   receipt: KnowledgeExchangeReceiptV1
 ): Uint8Array {
-  validateReceipt(receipt, true);
-  return boundedEncode(receiptToCbor(receipt));
+  const snap = snapshotReceipt(receipt, true, true);
+  return boundedEncode(receiptToCbor(snap));
 }
 
 export function decodeKnowledgeExchangeReceiptV1(
@@ -570,8 +561,7 @@ export function decodeKnowledgeExchangeReceiptV1(
     expiresAt: asSafeNumber(record.expiresAt),
     signature: asSignature(record.signature),
   };
-  validateReceipt(receipt, true);
-  return receipt;
+  return snapshotReceipt(receipt, true, true);
 }
 
 const PRINCIPAL = /^[\x21-\x7e]{1,256}$/;
@@ -765,155 +755,637 @@ function expectedReceiptId(receipt: KnowledgeExchangeReceiptV1): Digest {
   );
 }
 
-function validateOffer(
-  offer: KnowledgeExchangeOfferV1,
-  requireSignature: boolean
-): void {
+type SnapshottedVerificationOptions = {
+  now: unknown;
+  expectedRecipient: unknown;
+  expectedKeyringRoot: unknown;
+  resolveKey: unknown;
+  verifySignature: unknown;
+};
+
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+function hasOwn(value: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownField(value: Record<string, unknown>, key: string): unknown {
+  return hasOwn(value, key) ? value[key] : undefined;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof ArrayBuffer) return true;
+  try {
+    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   if (
-    offer.version !== 1 ||
-    offer.kind !== 'exchange-offer' ||
-    offer.artifactKind !== 'knowledge-image'
+    !sharedArrayBufferByteLengthGetter ||
+    !value ||
+    typeof value !== 'object'
+  ) {
+    return false;
+  }
+  if (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    value instanceof SharedArrayBuffer
+  ) {
+    return true;
+  }
+  try {
+    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  try {
+    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function assertAttachedArrayBuffer(buf: ArrayBuffer): void {
+  arrayBufferSlice.call(buf, 0, 0);
+}
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!isUint8Array(value)) return null;
+  try {
+    const buffer = value.buffer;
+    if (isArrayBuffer(buffer)) {
+      assertAttachedArrayBuffer(buffer);
+    } else if (!isSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    return Uint8Array.from(value);
+  } catch {
+    return null;
+  }
+}
+
+function copyBinaryInput(value: unknown): Uint8Array | null {
+  const fromU8 = copyNonDetachedUint8Array(value);
+  if (fromU8) return fromU8;
+  if (isArrayBuffer(value)) {
+    try {
+      assertAttachedArrayBuffer(value);
+      return Uint8Array.from(new Uint8Array(value));
+    } catch {
+      return null;
+    }
+  }
+  if (isSharedArrayBuffer(value)) {
+    return Uint8Array.from(new Uint8Array(value));
+  }
+  return null;
+}
+
+function requireDigestString(value: unknown, label = 'digest'): Digest {
+  if (typeof value !== 'string') {
+    throw new Error(`Malformed V5 exchange ${label}.`);
+  }
+  digestBytes(value);
+  return value;
+}
+
+function snapshotVerificationOptions(
+  options: unknown
+): SnapshottedVerificationOptions {
+  if (!isPlainObject(options)) {
+    throw new Error('V5 exchange verification options must be an object.');
+  }
+  return {
+    now: ownField(options, 'now'),
+    expectedRecipient: ownField(options, 'expectedRecipient'),
+    expectedKeyringRoot: ownField(options, 'expectedKeyringRoot'),
+    resolveKey: ownField(options, 'resolveKey'),
+    verifySignature: ownField(options, 'verifySignature'),
+  };
+}
+
+function offerPayloadFromSnapshot(offer: KnowledgeExchangeOfferV1): Uint8Array {
+  return canonicalCbor({
+    algorithm: offer.algorithm,
+    artifactKind: offer.artifactKind,
+    expiresAt: offer.expiresAt,
+    issuedAt: offer.issuedAt,
+    keyId: offer.keyId ?? null,
+    keyringRoot: offer.keyringRoot ?? null,
+    kind: offer.kind,
+    namespace: offer.namespace ?? null,
+    nonce: offer.nonce,
+    offerId: offer.offerId,
+    recipient: offer.recipient,
+    sender: offer.sender,
+    sha256: offer.sha256,
+    sizeBytes: offer.sizeBytes,
+    stateRoot: offer.stateRoot,
+    version: offer.version,
+  } as unknown as CborValue);
+}
+
+function offerRootFromSnapshot(offer: KnowledgeExchangeOfferV1): Digest {
+  return digestDomain(
+    'exchange-offer',
+    canonicalCbor({
+      payload: offerPayloadFromSnapshot(offer),
+      signature: offer.signature,
+    } as unknown as CborValue)
+  );
+}
+
+function decisionPayloadFromSnapshot(
+  decision: KnowledgeExchangeDecisionV1
+): Uint8Array {
+  return canonicalCbor({
+    algorithm: decision.algorithm,
+    decision: decision.decision,
+    decisionId: decision.decisionId,
+    expiresAt: decision.expiresAt,
+    issuedAt: decision.issuedAt,
+    keyId: decision.keyId ?? null,
+    keyringRoot: decision.keyringRoot ?? null,
+    kind: decision.kind,
+    nonce: decision.nonce,
+    offerId: decision.offerId,
+    offerRoot: decision.offerRoot,
+    recipient: decision.recipient,
+    sender: decision.sender,
+    version: decision.version,
+  } as unknown as CborValue);
+}
+
+function decisionRootFromSnapshot(
+  decision: KnowledgeExchangeDecisionV1
+): Digest {
+  return digestDomain(
+    'exchange-decision',
+    canonicalCbor({
+      payload: decisionPayloadFromSnapshot(decision),
+      signature: decision.signature,
+    } as unknown as CborValue)
+  );
+}
+
+function receiptPayloadFromSnapshot(
+  receipt: KnowledgeExchangeReceiptV1
+): Uint8Array {
+  return canonicalCbor({
+    algorithm: receipt.algorithm,
+    decision: receipt.decision,
+    expiresAt: receipt.expiresAt,
+    issuedAt: receipt.issuedAt,
+    keyId: receipt.keyId ?? null,
+    keyringRoot: receipt.keyringRoot ?? null,
+    kind: receipt.kind,
+    nonce: receipt.nonce,
+    offerId: receipt.offerId,
+    policy: receipt.policy,
+    receiptId: receipt.receiptId,
+    recipient: receipt.recipient,
+    role: receipt.role,
+    sender: receipt.sender,
+    sha256: receipt.sha256,
+    sizeBytes: receipt.sizeBytes,
+    stateRoot: receipt.stateRoot,
+    verification: receipt.verification,
+    version: receipt.version,
+  } as unknown as CborValue);
+}
+
+function receiptRootFromSnapshot(receipt: KnowledgeExchangeReceiptV1): Digest {
+  return digestDomain(
+    'exchange-receipt',
+    canonicalCbor({
+      payload: receiptPayloadFromSnapshot(receipt),
+      signature: receipt.signature,
+    } as unknown as CborValue)
+  );
+}
+
+function snapshotOffer(
+  raw: unknown,
+  requireSignature: boolean,
+  requireSignatureType: boolean
+): KnowledgeExchangeOfferV1 {
+  if (!isPlainObject(raw)) throw new Error('Malformed V5 exchange offer.');
+  const version = ownField(raw, 'version');
+  const kind = ownField(raw, 'kind');
+  const artifactKind = ownField(raw, 'artifactKind');
+  if (
+    version !== 1 ||
+    kind !== 'exchange-offer' ||
+    artifactKind !== 'knowledge-image'
   ) {
     throw new Error('Malformed V5 exchange offer.');
   }
-  asPrincipalValue(offer.sender, 'sender');
-  asPrincipalValue(offer.recipient, 'recipient');
-  if (!SHA256_HEX.test(offer.sha256))
+  const sender = ownField(raw, 'sender');
+  const recipient = ownField(raw, 'recipient');
+  const sha256 = ownField(raw, 'sha256');
+  const stateRoot = ownField(raw, 'stateRoot');
+  const sizeBytes = ownField(raw, 'sizeBytes');
+  const namespace = ownField(raw, 'namespace');
+  const algorithm = ownField(raw, 'algorithm');
+  const keyId = ownField(raw, 'keyId');
+  const keyringRoot = ownField(raw, 'keyringRoot');
+  const rawNonce = ownField(raw, 'nonce');
+  const issuedAt = ownField(raw, 'issuedAt');
+  const expiresAt = ownField(raw, 'expiresAt');
+  const rawSignature = ownField(raw, 'signature');
+  const offerId = ownField(raw, 'offerId');
+
+  asPrincipalValue(sender, 'sender');
+  asPrincipalValue(recipient, 'recipient');
+  if (typeof sha256 !== 'string' || !SHA256_HEX.test(sha256))
     throw new Error('Malformed V5 exchange sha256.');
-  digestBytes(offer.stateRoot);
-  asSizeValue(offer.sizeBytes);
-  if (offer.namespace !== undefined && !NAMESPACE.test(offer.namespace))
-    throw new Error('Malformed V5 exchange namespace.');
-  asAlgorithmValue(offer.algorithm);
-  if (offer.keyId !== undefined && !KEY_ID.test(offer.keyId))
-    throw new Error('Malformed V5 exchange keyId.');
-  if (offer.keyringRoot !== undefined) digestBytes(offer.keyringRoot);
-  asNonceValue(offer.nonce);
-  validateWindow(offer.issuedAt, offer.expiresAt);
-  if (!requireSignature) return;
-  asSignatureValue(offer.signature);
-  if (offer.offerId !== expectedOfferId(offer))
-    throw new Error('V5 exchange offer ID mismatch.');
-}
-
-function validateDecision(
-  decision: KnowledgeExchangeDecisionV1,
-  requireSignature: boolean
-): void {
-  if (decision.version !== 1 || decision.kind !== 'exchange-decision')
-    throw new Error('Malformed V5 exchange decision.');
-  if (decision.decision !== 'accept' && decision.decision !== 'reject')
-    throw new Error('Malformed V5 exchange decision.');
-  digestBytes(decision.offerId);
-  digestBytes(decision.offerRoot);
-  asPrincipalValue(decision.sender, 'sender');
-  asPrincipalValue(decision.recipient, 'recipient');
-  asAlgorithmValue(decision.algorithm);
-  if (decision.keyId !== undefined && !KEY_ID.test(decision.keyId))
-    throw new Error('Malformed V5 exchange keyId.');
-  if (decision.keyringRoot !== undefined) digestBytes(decision.keyringRoot);
-  asNonceValue(decision.nonce);
-  validateWindow(decision.issuedAt, decision.expiresAt);
-  if (!requireSignature) return;
-  asSignatureValue(decision.signature);
-  if (decision.decisionId !== expectedDecisionId(decision))
-    throw new Error('V5 exchange decision ID mismatch.');
-}
-
-function validateReceipt(
-  receipt: KnowledgeExchangeReceiptV1,
-  requireSignature: boolean
-): void {
-  if (receipt.version !== 1 || receipt.kind !== 'exchange-receipt')
-    throw new Error('Malformed V5 exchange receipt.');
-  if (receipt.role !== 'sender' && receipt.role !== 'recipient')
-    throw new Error('Malformed V5 exchange receipt.');
-  if (receipt.decision !== 'accept' && receipt.decision !== 'reject')
-    throw new Error('Malformed V5 exchange receipt.');
+  const validStateRoot = requireDigestString(stateRoot, 'stateRoot');
+  asSizeValue(sizeBytes);
   if (
-    !KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1.includes(receipt.verification)
+    namespace !== undefined &&
+    (typeof namespace !== 'string' || !NAMESPACE.test(namespace))
+  ) {
+    throw new Error('Malformed V5 exchange namespace.');
+  }
+  asAlgorithmValue(algorithm);
+  if (
+    keyId !== undefined &&
+    (typeof keyId !== 'string' || !KEY_ID.test(keyId))
+  ) {
+    throw new Error('Malformed V5 exchange keyId.');
+  }
+  const validKeyringRoot =
+    keyringRoot !== undefined
+      ? requireDigestString(keyringRoot, 'keyringRoot')
+      : undefined;
+  const nonce = copyNonDetachedUint8Array(rawNonce);
+  if (!nonce || nonce.length < 1 || nonce.length > 64) {
+    throw new Error('Malformed V5 exchange nonce.');
+  }
+  validateWindow(issuedAt, expiresAt);
+
+  let signature: Uint8Array;
+  if (requireSignature) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied || copied.length === 0) {
+      throw new Error('V5 exchange message must be signed.');
+    }
+    signature = copied;
+  } else if (requireSignatureType) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied) {
+      throw new Error('V5 exchange message must be signed.');
+    }
+    signature = copied;
+  } else if (rawSignature !== undefined) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied) throw new Error('Malformed V5 exchange offer.');
+    signature = copied;
+  } else {
+    signature = new Uint8Array();
+  }
+
+  const snap: KnowledgeExchangeOfferV1 = {
+    version: 1,
+    kind: 'exchange-offer',
+    offerId: typeof offerId === 'string' ? offerId : '',
+    sender: sender as string,
+    recipient: recipient as string,
+    artifactKind: 'knowledge-image',
+    sha256,
+    stateRoot: validStateRoot,
+    sizeBytes: sizeBytes as number,
+    ...(namespace === undefined ? {} : { namespace }),
+    algorithm: algorithm as string,
+    ...(keyId === undefined ? {} : { keyId }),
+    ...(validKeyringRoot === undefined
+      ? {}
+      : { keyringRoot: validKeyringRoot }),
+    nonce,
+    issuedAt: issuedAt as number,
+    expiresAt: expiresAt as number,
+    signature,
+  };
+  if (requireSignature) {
+    if (typeof offerId !== 'string' || offerId !== expectedOfferId(snap)) {
+      throw new Error('V5 exchange offer ID mismatch.');
+    }
+  } else if (offerId !== undefined && typeof offerId !== 'string') {
+    throw new Error('Malformed V5 exchange offer.');
+  }
+  return snap;
+}
+
+function snapshotDecision(
+  raw: unknown,
+  requireSignature: boolean,
+  requireSignatureType: boolean
+): KnowledgeExchangeDecisionV1 {
+  if (!isPlainObject(raw)) throw new Error('Malformed V5 exchange decision.');
+  const version = ownField(raw, 'version');
+  const kind = ownField(raw, 'kind');
+  const decision = ownField(raw, 'decision');
+  if (
+    version !== 1 ||
+    kind !== 'exchange-decision' ||
+    (decision !== 'accept' && decision !== 'reject')
+  ) {
+    throw new Error('Malformed V5 exchange decision.');
+  }
+  const offerId = requireDigestString(ownField(raw, 'offerId'), 'offerId');
+  const offerRoot = requireDigestString(
+    ownField(raw, 'offerRoot'),
+    'offerRoot'
+  );
+  const sender = ownField(raw, 'sender');
+  const recipient = ownField(raw, 'recipient');
+  const algorithm = ownField(raw, 'algorithm');
+  const keyId = ownField(raw, 'keyId');
+  const keyringRoot = ownField(raw, 'keyringRoot');
+  const rawNonce = ownField(raw, 'nonce');
+  const issuedAt = ownField(raw, 'issuedAt');
+  const expiresAt = ownField(raw, 'expiresAt');
+  const rawSignature = ownField(raw, 'signature');
+  const decisionId = ownField(raw, 'decisionId');
+
+  asPrincipalValue(sender, 'sender');
+  asPrincipalValue(recipient, 'recipient');
+  asAlgorithmValue(algorithm);
+  if (
+    keyId !== undefined &&
+    (typeof keyId !== 'string' || !KEY_ID.test(keyId))
+  ) {
+    throw new Error('Malformed V5 exchange keyId.');
+  }
+  const validKeyringRoot =
+    keyringRoot !== undefined
+      ? requireDigestString(keyringRoot, 'keyringRoot')
+      : undefined;
+  const nonce = copyNonDetachedUint8Array(rawNonce);
+  if (!nonce || nonce.length < 1 || nonce.length > 64) {
+    throw new Error('Malformed V5 exchange nonce.');
+  }
+  validateWindow(issuedAt, expiresAt);
+
+  let signature: Uint8Array;
+  if (requireSignature) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied || copied.length === 0) {
+      throw new Error('V5 exchange message must be signed.');
+    }
+    signature = copied;
+  } else if (requireSignatureType) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied) {
+      throw new Error('V5 exchange message must be signed.');
+    }
+    signature = copied;
+  } else if (rawSignature !== undefined) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied) throw new Error('Malformed V5 exchange decision.');
+    signature = copied;
+  } else {
+    signature = new Uint8Array();
+  }
+
+  const snap: KnowledgeExchangeDecisionV1 = {
+    version: 1,
+    kind: 'exchange-decision',
+    decisionId: typeof decisionId === 'string' ? decisionId : '',
+    decision,
+    offerId,
+    offerRoot,
+    sender: sender as string,
+    recipient: recipient as string,
+    algorithm: algorithm as string,
+    ...(keyId === undefined ? {} : { keyId }),
+    ...(validKeyringRoot === undefined
+      ? {}
+      : { keyringRoot: validKeyringRoot }),
+    nonce,
+    issuedAt: issuedAt as number,
+    expiresAt: expiresAt as number,
+    signature,
+  };
+  if (requireSignature) {
+    if (
+      typeof decisionId !== 'string' ||
+      decisionId !== expectedDecisionId(snap)
+    ) {
+      throw new Error('V5 exchange decision ID mismatch.');
+    }
+  } else if (decisionId !== undefined && typeof decisionId !== 'string') {
+    throw new Error('Malformed V5 exchange decision.');
+  }
+  return snap;
+}
+
+function snapshotReceipt(
+  raw: unknown,
+  requireSignature: boolean,
+  requireSignatureType: boolean
+): KnowledgeExchangeReceiptV1 {
+  if (!isPlainObject(raw)) throw new Error('Malformed V5 exchange receipt.');
+  const version = ownField(raw, 'version');
+  const kind = ownField(raw, 'kind');
+  const role = ownField(raw, 'role');
+  const decision = ownField(raw, 'decision');
+  const verification = ownField(raw, 'verification');
+  if (
+    version !== 1 ||
+    kind !== 'exchange-receipt' ||
+    (role !== 'sender' && role !== 'recipient') ||
+    (decision !== 'accept' && decision !== 'reject') ||
+    typeof verification !== 'string' ||
+    !KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1.includes(
+      verification as KnowledgeExchangeVerificationCodeV1
+    )
   ) {
     throw new Error('Malformed V5 exchange receipt.');
   }
-  if (receipt.verification === 'verified' && receipt.decision !== 'accept') {
+  if (verification === 'verified' && decision !== 'accept') {
     throw new Error('V5 exchange receipt cannot record a verified rejection.');
   }
-  digestBytes(receipt.offerId);
-  if (!SHA256_HEX.test(receipt.sha256))
+  const offerId = requireDigestString(ownField(raw, 'offerId'), 'offerId');
+  const sha256 = ownField(raw, 'sha256');
+  if (typeof sha256 !== 'string' || !SHA256_HEX.test(sha256)) {
     throw new Error('Malformed V5 exchange sha256.');
-  digestBytes(receipt.stateRoot);
-  asSizeValue(receipt.sizeBytes);
-  asPrincipalValue(receipt.sender, 'sender');
-  asPrincipalValue(receipt.recipient, 'recipient');
-  asPolicyValue(receipt.policy);
-  asAlgorithmValue(receipt.algorithm);
-  if (receipt.keyId !== undefined && !KEY_ID.test(receipt.keyId))
+  }
+  const stateRoot = requireDigestString(
+    ownField(raw, 'stateRoot'),
+    'stateRoot'
+  );
+  const sizeBytes = ownField(raw, 'sizeBytes');
+  const sender = ownField(raw, 'sender');
+  const recipient = ownField(raw, 'recipient');
+  const policy = ownField(raw, 'policy');
+  const algorithm = ownField(raw, 'algorithm');
+  const keyId = ownField(raw, 'keyId');
+  const keyringRoot = ownField(raw, 'keyringRoot');
+  const rawNonce = ownField(raw, 'nonce');
+  const issuedAt = ownField(raw, 'issuedAt');
+  const expiresAt = ownField(raw, 'expiresAt');
+  const rawSignature = ownField(raw, 'signature');
+  const receiptId = ownField(raw, 'receiptId');
+
+  asSizeValue(sizeBytes);
+  asPrincipalValue(sender, 'sender');
+  asPrincipalValue(recipient, 'recipient');
+  asPolicyValue(policy);
+  asAlgorithmValue(algorithm);
+  if (
+    keyId !== undefined &&
+    (typeof keyId !== 'string' || !KEY_ID.test(keyId))
+  ) {
     throw new Error('Malformed V5 exchange keyId.');
-  if (receipt.keyringRoot !== undefined) digestBytes(receipt.keyringRoot);
-  asNonceValue(receipt.nonce);
-  validateWindow(receipt.issuedAt, receipt.expiresAt);
-  if (!requireSignature) return;
-  asSignatureValue(receipt.signature);
-  if (receipt.receiptId !== expectedReceiptId(receipt))
-    throw new Error('V5 exchange receipt ID mismatch.');
+  }
+  const validKeyringRoot =
+    keyringRoot !== undefined
+      ? requireDigestString(keyringRoot, 'keyringRoot')
+      : undefined;
+  const nonce = copyNonDetachedUint8Array(rawNonce);
+  if (!nonce || nonce.length < 1 || nonce.length > 64) {
+    throw new Error('Malformed V5 exchange nonce.');
+  }
+  validateWindow(issuedAt, expiresAt);
+
+  let signature: Uint8Array;
+  if (requireSignature) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied || copied.length === 0) {
+      throw new Error('V5 exchange message must be signed.');
+    }
+    signature = copied;
+  } else if (requireSignatureType) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied) {
+      throw new Error('V5 exchange message must be signed.');
+    }
+    signature = copied;
+  } else if (rawSignature !== undefined) {
+    const copied = copyNonDetachedUint8Array(rawSignature);
+    if (!copied) throw new Error('Malformed V5 exchange receipt.');
+    signature = copied;
+  } else {
+    signature = new Uint8Array();
+  }
+
+  const snap: KnowledgeExchangeReceiptV1 = {
+    version: 1,
+    kind: 'exchange-receipt',
+    receiptId: typeof receiptId === 'string' ? receiptId : '',
+    role,
+    offerId,
+    decision,
+    sha256,
+    stateRoot,
+    sizeBytes: sizeBytes as number,
+    sender: sender as string,
+    recipient: recipient as string,
+    verification: verification as KnowledgeExchangeVerificationCodeV1,
+    policy: policy as string,
+    algorithm: algorithm as string,
+    ...(keyId === undefined ? {} : { keyId }),
+    ...(validKeyringRoot === undefined
+      ? {}
+      : { keyringRoot: validKeyringRoot }),
+    nonce,
+    issuedAt: issuedAt as number,
+    expiresAt: expiresAt as number,
+    signature,
+  };
+  if (requireSignature) {
+    if (
+      typeof receiptId !== 'string' ||
+      receiptId !== expectedReceiptId(snap)
+    ) {
+      throw new Error('V5 exchange receipt ID mismatch.');
+    }
+  } else if (receiptId !== undefined && typeof receiptId !== 'string') {
+    throw new Error('Malformed V5 exchange receipt.');
+  }
+  return snap;
 }
 
-function prepareOffer(
-  offer: KnowledgeExchangeOfferV1,
-  options: KnowledgeExchangeVerificationOptionsV1
-): PreparedExchange {
-  validateOffer(offer, true);
-  validateMessageTime(offer.issuedAt, offer.expiresAt, options.now);
+async function verifySnapshottedOffer(
+  offerSnap: KnowledgeExchangeOfferV1,
+  opts: SnapshottedVerificationOptions
+): Promise<void> {
+  validateMessageTime(offerSnap.issuedAt, offerSnap.expiresAt, opts.now);
   if (
-    options.expectedRecipient !== undefined &&
-    offer.recipient !== options.expectedRecipient
+    opts.expectedRecipient !== undefined &&
+    offerSnap.recipient !== opts.expectedRecipient
   ) {
     throw new Error('V5 exchange recipient mismatch.');
   }
-  assertKeyring(offer.keyringRoot, options.expectedKeyringRoot, 'offer');
-  return { payload: exchangeOfferPayloadV1(offer) };
+  assertKeyring(offerSnap.keyringRoot, opts.expectedKeyringRoot, 'offer');
+  await verifyPreparedSignature(
+    offerSnap.sender,
+    offerSnap.algorithm,
+    offerSnap.keyId,
+    offerSnap.signature,
+    { payload: offerPayloadFromSnapshot(offerSnap) },
+    opts,
+    'V5 exchange offer signature verification failed.'
+  );
 }
 
-function prepareDecision(
-  offer: KnowledgeExchangeOfferV1,
-  decision: KnowledgeExchangeDecisionV1,
-  options: KnowledgeExchangeVerificationOptionsV1
-): PreparedExchange {
-  validateOffer(offer, true);
-  validateDecision(decision, true);
-  if (
-    decision.offerId !== offer.offerId ||
-    decision.sender !== offer.sender ||
-    decision.recipient !== offer.recipient ||
-    decision.offerRoot !== exchangeOfferRootV1(offer)
-  ) {
-    throw new Error('V5 exchange decision offer binding mismatch.');
+function verifySnapshottedArtifact(
+  offerSnap: KnowledgeExchangeOfferV1,
+  bytes: Uint8Array
+): KnowledgeImageV5 {
+  if (offerSnap.artifactKind !== 'knowledge-image')
+    throw new Error('Unsupported V5 exchange artifact kind.');
+  if (bytes.length !== offerSnap.sizeBytes)
+    throw new Error('V5 exchange artifact size mismatch.');
+  if (sha256Hex(bytes) !== offerSnap.sha256)
+    throw new Error('V5 exchange artifact digest mismatch.');
+  let image: KnowledgeImageV5;
+  try {
+    image = mountKnowledgeImageV5(bytes);
+  } catch {
+    throw new Error('V5 exchange artifact failed to mount.');
   }
-  validateMessageTime(decision.issuedAt, decision.expiresAt, options.now);
-  assertKeyring(decision.keyringRoot, options.expectedKeyringRoot, 'decision');
-  return { payload: exchangeDecisionPayloadV1(decision) };
-}
-
-function prepareReceipt(
-  offer: KnowledgeExchangeOfferV1,
-  receipt: KnowledgeExchangeReceiptV1,
-  options: KnowledgeExchangeVerificationOptionsV1
-): PreparedExchange {
-  validateOffer(offer, true);
-  validateReceipt(receipt, true);
-  if (
-    receipt.offerId !== offer.offerId ||
-    receipt.sender !== offer.sender ||
-    receipt.recipient !== offer.recipient ||
-    receipt.sha256 !== offer.sha256 ||
-    receipt.stateRoot !== offer.stateRoot ||
-    receipt.sizeBytes !== offer.sizeBytes
-  ) {
-    throw new Error('V5 exchange receipt offer binding mismatch.');
-  }
-  validateMessageTime(receipt.issuedAt, receipt.expiresAt, options.now);
-  assertKeyring(receipt.keyringRoot, options.expectedKeyringRoot, 'receipt');
-  return { payload: exchangeReceiptPayloadV1(receipt) };
+  if (image.stateRoot !== offerSnap.stateRoot)
+    throw new Error('V5 exchange image state root mismatch.');
+  return image;
 }
 
 async function verifyPreparedSignature(
@@ -922,17 +1394,26 @@ async function verifyPreparedSignature(
   keyId: string | undefined,
   signature: Uint8Array,
   prepared: PreparedExchange,
-  options: KnowledgeExchangeVerificationOptionsV1,
+  options: SnapshottedVerificationOptions,
   failure: string
 ): Promise<void> {
-  const key = options.resolveKey(principal, algorithm, keyId);
   if (
-    !(key instanceof Uint8Array) ||
+    typeof options.resolveKey !== 'function' ||
+    typeof options.verifySignature !== 'function'
+  ) {
+    throw new Error(failure);
+  }
+  const key = copyNonDetachedUint8Array(
+    options.resolveKey(principal, algorithm, keyId)
+  );
+  if (
+    !key ||
+    key.length === 0 ||
     (await options.verifySignature(
       algorithm,
       key,
       prepared.payload,
-      signature
+      Uint8Array.from(signature)
     )) !== true
   ) {
     throw new Error(failure);
@@ -941,7 +1422,7 @@ async function verifyPreparedSignature(
 
 function assertKeyring(
   actual: Digest | undefined,
-  expected: Digest | undefined,
+  expected: unknown,
   label: string
 ): void {
   if (actual !== expected) {
@@ -949,11 +1430,10 @@ function assertKeyring(
   }
 }
 
-function validateWindow(issuedAt: number, expiresAt: number): void {
+function validateWindow(issuedAt: unknown, expiresAt: unknown): void {
   if (
-    !Number.isSafeInteger(issuedAt) ||
-    !Number.isSafeInteger(expiresAt) ||
-    issuedAt < 0 ||
+    !isNonNegativeSafeInt(issuedAt) ||
+    !isNonNegativeSafeInt(expiresAt) ||
     issuedAt >= expiresAt
   ) {
     throw new Error('Invalid V5 exchange message window.');
@@ -963,9 +1443,9 @@ function validateWindow(issuedAt: number, expiresAt: number): void {
 function validateMessageTime(
   issuedAt: number,
   expiresAt: number,
-  now: number
+  now: unknown
 ): void {
-  if (!Number.isSafeInteger(now) || issuedAt > now || now >= expiresAt) {
+  if (!isNonNegativeSafeInt(now) || issuedAt > now || now >= expiresAt) {
     throw new Error('V5 exchange message is outside its validity window.');
   }
 }
@@ -979,7 +1459,10 @@ function boundedEncode(value: CborValue): Uint8Array {
 }
 
 function decodeBounded(input: ArrayBufferLike | Uint8Array): CborValue {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const bytes = copyBinaryInput(input);
+  if (!bytes) {
+    throw new Error('Malformed V5 exchange wire bytes.');
+  }
   if (bytes.length > KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1) {
     throw new Error('V5 exchange wire message exceeds the size limit.');
   }
@@ -1043,7 +1526,11 @@ function asVersion(value: CborValue | undefined): 1 {
 
 function asSafeNumber(value: CborValue | undefined): number {
   const number = typeof value === 'bigint' ? Number(value) : value;
-  if (typeof number !== 'number' || !Number.isSafeInteger(number)) {
+  if (
+    typeof number !== 'number' ||
+    !Number.isSafeInteger(number) ||
+    Object.is(number, -0)
+  ) {
     throw new Error('Malformed V5 exchange wire integer.');
   }
   return number;
@@ -1055,8 +1542,8 @@ function asPrincipal(value: CborValue | undefined, label: string): string {
   return text;
 }
 
-function asPrincipalValue(value: string, label: string): void {
-  if (!PRINCIPAL.test(value))
+function asPrincipalValue(value: unknown, label: string): void {
+  if (typeof value !== 'string' || !PRINCIPAL.test(value))
     throw new Error(`Malformed V5 exchange ${label}.`);
 }
 
@@ -1078,8 +1565,8 @@ function asSize(value: CborValue | undefined): number {
   return number;
 }
 
-function asSizeValue(value: number): void {
-  if (!Number.isSafeInteger(value) || value < 1) {
+function asSizeValue(value: unknown): void {
+  if (!isNonNegativeSafeInt(value) || value < 1) {
     throw new Error('Malformed V5 exchange size.');
   }
 }
@@ -1090,35 +1577,24 @@ function asAlgorithm(value: CborValue | undefined): string {
   return text;
 }
 
-function asAlgorithmValue(value: string): void {
-  if (!ALGORITHM.test(value))
+function asAlgorithmValue(value: unknown): void {
+  if (typeof value !== 'string' || !ALGORITHM.test(value))
     throw new Error('Malformed V5 exchange algorithm.');
 }
 
 function asNonce(value: CborValue | undefined): Uint8Array {
-  if (!(value instanceof Uint8Array))
+  const copied = copyNonDetachedUint8Array(value);
+  if (!copied || copied.length < 1 || copied.length > 64)
     throw new Error('Malformed V5 exchange nonce.');
-  asNonceValue(value);
-  return value;
-}
-
-function asNonceValue(value: Uint8Array): void {
-  if (!(value instanceof Uint8Array) || value.length < 1 || value.length > 64) {
-    throw new Error('Malformed V5 exchange nonce.');
-  }
+  return copied;
 }
 
 function asSignature(value: CborValue | undefined): Uint8Array {
-  if (!(value instanceof Uint8Array))
-    throw new Error('V5 exchange message must be signed.');
-  asSignatureValue(value);
-  return value;
-}
-
-function asSignatureValue(value: Uint8Array): void {
-  if (!(value instanceof Uint8Array) || value.length === 0) {
+  const copied = copyNonDetachedUint8Array(value);
+  if (!copied || copied.length === 0) {
     throw new Error('V5 exchange message must be signed.');
   }
+  return copied;
 }
 
 function asDecision(value: CborValue | undefined): 'accept' | 'reject' {
@@ -1155,8 +1631,9 @@ function asPolicy(value: CborValue | undefined): string {
   return text;
 }
 
-function asPolicyValue(value: string): void {
-  if (!POLICY.test(value)) throw new Error('Malformed V5 exchange policy.');
+function asPolicyValue(value: unknown): void {
+  if (typeof value !== 'string' || !POLICY.test(value))
+    throw new Error('Malformed V5 exchange policy.');
 }
 
 function asOptionalLabel(

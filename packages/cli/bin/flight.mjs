@@ -209,7 +209,11 @@ export function parseFlightEvents(value) {
   }
   const events = [];
   const ids = new Set();
-  for (const [index, raw] of value.events.entries()) {
+  for (let index = 0; index < value.events.length; index += 1) {
+    if (!Object.hasOwn(value.events, String(index))) {
+      return fail('FLIGHT_EVENTS_INVALID', 'events must not contain sparse holes.');
+    }
+    const raw = value.events[index];
     const parsed = parseEvent(raw, index, log.log.byteLength);
     if (!parsed.ok) return parsed;
     if (ids.has(parsed.event.id)) return fail('FLIGHT_EVENTS_INVALID', `Duplicate event id ${parsed.event.id}.`);
@@ -404,7 +408,7 @@ function fail(code, message) {
 }
 
 function nonNegativeInteger(value) {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0);
 }
 
 function isPlain(value) {
@@ -458,8 +462,10 @@ function parseArgs(argv) {
   const positionals = [];
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === '--json') flags.json = true;
-    else if (arg === '--help' || arg === '-h') flags.help = true;
+    if (arg === '--json') {
+      if (flags.json !== undefined) throw new Error(`Duplicate flight option "--json".\n${USAGE}`);
+      flags.json = true;
+    } else if (arg === '--help' || arg === '-h') flags.help = true;
     else if (VALUE_FLAGS.has(arg)) {
       const key = arg.slice(2);
       const value = argv[index + 1];

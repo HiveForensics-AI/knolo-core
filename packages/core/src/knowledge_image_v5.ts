@@ -592,7 +592,9 @@ export function compressKnowledgeImageV5(
           return encoded;
         }
       }
-      const encoded = encodeSegment(segment.kind, logicalPayload);
+      const encoded = encodeSegment(segment.kind, logicalPayload, {
+        schema: segment.schema,
+      });
       if (segment.kind === COMMIT_SEGMENT) encodedCommitSegment = encoded;
       return encoded;
     });
@@ -934,7 +936,11 @@ function parseKnowledgeImage(
 function encodeSegment(
   kind: number,
   payload: Uint8Array,
-  options: { flags?: number; logicalPayload?: Uint8Array } = {}
+  options: {
+    flags?: number;
+    logicalPayload?: Uint8Array;
+    schema?: number;
+  } = {}
 ): Uint8Array {
   const out = new Uint8Array(
     KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE + payload.length
@@ -944,7 +950,7 @@ function encodeSegment(
   const flags = options.flags ?? 0;
   const logicalPayload = options.logicalPayload ?? payload;
   view.setUint8(4, kind);
-  view.setUint8(5, 1);
+  view.setUint8(5, options.schema ?? 1);
   view.setUint16(6, flags, true);
   view.setBigUint64(8, BigInt(payload.length), true);
   out.set(digestBytes(digestDomain('segment', logicalPayload)), 16);

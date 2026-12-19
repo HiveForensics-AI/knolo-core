@@ -49,6 +49,12 @@ export function resolveEvidenceSelector(
   catalog: EvidenceCatalog,
   path: string,
 ): { ok: true; id: string; text: string } | { ok: false; diagnostic: CegDiagnostic } {
+  if (!isPlainRecord(catalog) || !hasOwn(catalog, 'objects') || !Array.isArray(catalog.objects)) {
+    return {
+      ok: false,
+      diagnostic: diagnostic('error', 'CEG_EVIDENCE_NOT_FOUND', path, 'No Knowledge Image object matches this evidence selector.'),
+    };
+  }
   const matches = catalog.objects.filter((object) => selectorMatches(selector, object));
   if (matches.length === 0) {
     return {
@@ -63,7 +69,7 @@ export function resolveEvidenceSelector(
     };
   }
   const match = matches[0];
-  if (!match) {
+  if (!match || !isPlainRecord(match) || typeof match.id !== 'string' || typeof match.text !== 'string') {
     return { ok: false, diagnostic: diagnostic('error', 'CEG_EVIDENCE_NOT_FOUND', path, 'No Knowledge Image object matches this evidence selector.') };
   }
   return { ok: true, id: match.id, text: match.text };
@@ -77,17 +83,34 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+const ALLOWED_SELECTOR_KEYS = new Set(['objectId', 'source', 'namespace', 'locator', 'meta']);
+const SELECTOR_STRATEGIES = ['objectId', 'source', 'locator', 'meta'] as const;
+
 function selectorMatches(selector: CegEvidenceSelector, object: EvidenceObject): boolean {
-  if (!isPlainRecord(selector)) return false;
+  if (!isPlainRecord(selector) || !isPlainRecord(object)) return false;
   const record = selector as Record<string, unknown>;
-  if (hasOwn(record, 'objectId')) return typeof record.objectId === 'string' && object.id === record.objectId;
-  if (hasOwn(record, 'locator')) return typeof record.locator === 'string' && object.locator === record.locator;
-  if (hasOwn(record, 'source')) {
+  for (const key of Object.keys(record)) {
+    if (record[key] !== undefined && !ALLOWED_SELECTOR_KEYS.has(key)) return false;
+  }
+  let chosen: (typeof SELECTOR_STRATEGIES)[number] | null = null;
+  for (const strategy of SELECTOR_STRATEGIES) {
+    if (hasOwn(record, strategy) && record[strategy] !== undefined) {
+      if (chosen !== null) return false;
+      chosen = strategy;
+    }
+  }
+  if (chosen === null) return false;
+  const hasNamespace = hasOwn(record, 'namespace') && record.namespace !== undefined;
+  if (hasNamespace && (chosen !== 'source' || typeof record.namespace !== 'string')) return false;
+
+  if (chosen === 'objectId') return typeof record.objectId === 'string' && object.id === record.objectId;
+  if (chosen === 'locator') return typeof record.locator === 'string' && object.locator === record.locator;
+  if (chosen === 'source') {
     if (typeof record.source !== 'string' || object.source !== record.source) return false;
-    if (hasOwn(record, 'namespace') && record.namespace !== undefined && object.namespace !== record.namespace) return false;
+    if (hasNamespace && object.namespace !== record.namespace) return false;
     return true;
   }
-  if (!hasOwn(record, 'meta') || !isPlainRecord(record.meta)) return false;
+  if (!isPlainRecord(record.meta) || !isPlainRecord(object.meta)) return false;
   const entries = Object.entries(record.meta);
   if (entries.length === 0) return false;
   for (const [key, value] of entries) {

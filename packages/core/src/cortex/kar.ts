@@ -11,6 +11,65 @@ function ownField(record: object, key: string): unknown {
     : undefined;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function cloneJsonValue(value: unknown, seen: Set<object>): unknown {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan contains a non-finite number.', 'plan');
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must not contain circular references.', 'plan');
+    }
+    seen.add(value);
+    const out: unknown[] = [];
+    try {
+      for (let i = 0; i < value.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, i)) {
+          throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan arrays must not be sparse.', 'plan');
+        }
+        out.push(cloneJsonValue(value[i], seen));
+      }
+    } finally {
+      seen.delete(value);
+    }
+    return out;
+  }
+  if (isPlainObject(value)) {
+    if (seen.has(value)) {
+      throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must not contain circular references.', 'plan');
+    }
+    seen.add(value);
+    const out: Record<string, unknown> = {};
+    try {
+      for (const key of Object.keys(value)) {
+        out[key] = cloneJsonValue(value[key], seen);
+      }
+    } finally {
+      seen.delete(value);
+    }
+    return out;
+  }
+  throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must contain only JSON values.', 'plan');
+}
+
+function snapshotJsonPlan(plan: unknown): Record<string, unknown> {
+  if (!isPlainObject(plan)) {
+    throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must be a JSON object.', 'plan');
+  }
+  return cloneJsonValue(plan, new Set<object>()) as Record<string, unknown>;
+}
+
 export function evaluateCortexKar(session: CortexSession, proposition: string): KarResultRefV1 {
   if (!session || typeof session !== 'object' || Array.isArray(session)) {
     throw new CortexError('CORTEX_KAR_UNBOUND', 'prove_or_abstain requires a bound graph and a plan.', 'kar');
@@ -24,12 +83,29 @@ export function evaluateCortexKar(session: CortexSession, proposition: string): 
   if (typeof proposition !== 'string') {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Proposition must be a string.', 'proposition');
   }
-  const expectedDigest = planDigestOf(plan);
+  const planSnapshot = snapshotJsonPlan(plan);
+  let expectedDigest: string;
+  try {
+    expectedDigest = digest(planSnapshot);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'KAR plan could not be canonicalized.';
+    throw new CortexError('CORTEX_KAR_UNBOUND', message, 'plan', error);
+  }
   if (planDigest !== expectedDigest) {
     throw new CortexError('CORTEX_KAR_UNBOUND', 'Session planDigest does not match the bound KAR plan.', 'planDigest');
   }
   try {
-    const evaluation = evaluateKar(kar, { proposition, plan });
+    const evaluation = evaluateKar(kar, { proposition, plan: planSnapshot });
+    if (
+      evaluation.certificate?.roots?.planRoot &&
+      evaluation.certificate.roots.planRoot !== planDigest
+    ) {
+      throw new CortexError(
+        'CORTEX_KAR_UNBOUND',
+        'KAR evaluation planRoot does not match the bound session planDigest.',
+        'planDigest'
+      );
+    }
     return {
       proposition,
       status: evaluation.status,
@@ -44,34 +120,10 @@ export function evaluateCortexKar(session: CortexSession, proposition: string): 
   }
 }
 
-function isPlainPlanObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  if (
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof WeakMap ||
-    value instanceof WeakSet ||
-    value instanceof Error ||
-    value instanceof Promise ||
-    value instanceof ArrayBuffer ||
-    ArrayBuffer.isView(value) ||
-    value instanceof Number ||
-    value instanceof String ||
-    value instanceof Boolean
-  ) {
-    return false;
-  }
-  return true;
-}
-
 export function planDigestOf(plan: unknown): string {
-  if (!isPlainPlanObject(plan)) {
-    throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must be a JSON object.', 'plan');
-  }
+  const snapshot = snapshotJsonPlan(plan);
   try {
-    return digest(plan);
+    return digest(snapshot);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'KAR plan could not be canonicalized.';
     throw new CortexError('CORTEX_KAR_UNBOUND', message, 'plan', error);
