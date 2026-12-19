@@ -74,7 +74,7 @@ test('parseToolCallV1FromText does not let an unclosed TOOL_CALL marker poison a
   });
 });
 
-test('parseToolCallV1FromText recovers a second TOOL_CALL marker on the same line after an unclosed quote', () => {
+test('parseToolCallV1FromText recovers a second TOOL_CALL marker on the same line after an unclosed quote, even when payload contains TOOL_CALL:', () => {
   const text =
     'TOOL_CALL: { broken " TOOL_CALL: {"type":"tool_call","callId":"c-same-line","tool":"search","args":{"q":"recovered"}}';
   const parsed = parseToolCallV1FromText(text);
@@ -83,6 +83,16 @@ test('parseToolCallV1FromText recovers a second TOOL_CALL marker on the same lin
     callId: 'c-same-line',
     tool: 'search',
     args: { q: 'recovered' },
+  });
+
+  const compoundWithNestedMarker =
+    'TOOL_CALL: { broken " TOOL_CALL: {"type":"tool_call","callId":"c1","tool":"search","args":{"q":"TOOL_CALL: x"}}';
+  const parsedCompound = parseToolCallV1FromText(compoundWithNestedMarker);
+  assert.deepEqual(parsedCompound, {
+    type: 'tool_call',
+    callId: 'c1',
+    tool: 'search',
+    args: { q: 'TOOL_CALL: x' },
   });
 });
 
@@ -116,6 +126,30 @@ test('parseToolCallV1FromText handles many repeated unclosed markers and unclose
 
   const repeatedUnclosedFences = '```json\n'.repeat(4000);
   assert.equal(parseToolCallV1FromText(repeatedUnclosedFences), null);
+
+  // Descending unclosed fences (`×1002 down to `×3) must remain strictly O(L).
+  const descendingUnclosedLines = [];
+  for (let len = 1002; len >= 3; len -= 1) {
+    descendingUnclosedLines.push('`'.repeat(len) + 'json');
+  }
+  assert.equal(
+    parseToolCallV1FromText(descendingUnclosedLines.join('\n')),
+    null
+  );
+
+  // Descending unclosed fences followed by a valid closed block still parse cleanly.
+  const descendingThenValid = [
+    ...descendingUnclosedLines.slice(0, 200),
+    '```json',
+    '{"type":"tool_call","callId":"c-after-desc","tool":"search","args":{"q":"ok"}}',
+    '```',
+  ].join('\n');
+  assert.deepEqual(parseToolCallV1FromText(descendingThenValid), {
+    type: 'tool_call',
+    callId: 'c-after-desc',
+    tool: 'search',
+    args: { q: 'ok' },
+  });
 
   const validAfterRepeated =
     'TOOL_CALL: { "ignored": 1 }\n'.repeat(2000) +

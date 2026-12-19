@@ -13,27 +13,38 @@ function parseToolCallCandidate(candidate: string): ToolCallV1 | null {
   return isToolCallV1(value) ? value : null;
 }
 
-function isClosingFence(line: string, minLength: number): boolean {
+function closingBacktickFenceLength(line: string): number {
   const trimmed = line.trim();
-  if (trimmed.length < minLength) return false;
+  if (trimmed.length < 3) return 0;
   for (let i = 0; i < trimmed.length; i += 1) {
-    if (trimmed[i] !== '`') return false;
+    if (trimmed[i] !== '`') return 0;
   }
-  return true;
+  return trimmed.length;
 }
 
 function parseFromFencedBlock(text: string): ToolCallV1 | null {
   const lines = text.split(/\r?\n/);
-  let minUnclosedLength = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < lines.length; i += 1) {
+  const lineCount = lines.length;
+  const closingLen = new Int32Array(lineCount);
+  const maxClosingAfter = new Int32Array(lineCount);
+  for (let i = 0; i < lineCount; i += 1) {
+    closingLen[i] = closingBacktickFenceLength(lines[i]);
+  }
+  let suffixMax = 0;
+  for (let i = lineCount - 1; i >= 0; i -= 1) {
+    maxClosingAfter[i] = suffixMax;
+    if (closingLen[i] > suffixMax) {
+      suffixMax = closingLen[i];
+    }
+  }
+
+  for (let i = 0; i < lineCount; i += 1) {
     const openMatch = /^\s*(`{3,})(?:json)?\s*$/i.exec(lines[i]);
     if (!openMatch) continue;
     const fenceLength = openMatch[1].length;
-    if (fenceLength >= minUnclosedLength) continue;
-    let closed = false;
-    for (let j = i + 1; j < lines.length; j += 1) {
-      if (isClosingFence(lines[j], fenceLength)) {
-        closed = true;
+    if (fenceLength > maxClosingAfter[i]) continue;
+    for (let j = i + 1; j < lineCount; j += 1) {
+      if (closingLen[j] >= fenceLength) {
         const candidate = lines
           .slice(i + 1, j)
           .join('\n')
@@ -43,9 +54,6 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
         i = j;
         break;
       }
-    }
-    if (!closed && fenceLength < minUnclosedLength) {
-      minUnclosedLength = fenceLength;
     }
   }
   const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
@@ -214,6 +222,52 @@ function buildBraceMatchEnd(text: string): Int32Array {
   return matchEnd;
 }
 
+function buildLineBraceMatchEnd(
+  text: string,
+  lineStart: number,
+  lineEnd: number,
+  initialInString: boolean
+): Int32Array {
+  const len = lineEnd - lineStart;
+  const matchEnd = new Int32Array(len).fill(-1);
+  const stack: number[] = [];
+  let inString = initialInString;
+  let escaped = false;
+
+  for (let i = lineStart; i < lineEnd; i += 1) {
+    const char = text[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (char === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === '{') {
+      stack.push(i - lineStart);
+      continue;
+    }
+    if (char === '}' && stack.length > 0) {
+      const start = stack.pop()!;
+      matchEnd[start] = i + 1;
+    }
+  }
+
+  return matchEnd;
+}
+
 function skipWhitespace(text: string, startIndex: number): number {
   let idx = startIndex;
   while (idx < text.length && /\s/.test(text[idx])) {
@@ -229,6 +283,9 @@ function parseFromMarkerLine(text: string): ToolCallV1 | null {
   const matchEnd = buildBraceMatchEnd(text);
   const visitedObjectStarts = new Set<number>();
   let lastScannedLineEnd = -1;
+  let cachedLineEnd = -1;
+  let cachedLineStart = 0;
+  let cachedLineMatches: [Int32Array, Int32Array] | null = null;
 
   while (markerIndex !== -1) {
     const afterMarker = markerIndex + 'TOOL_CALL:'.length;
@@ -256,6 +313,46 @@ function parseFromMarkerLine(text: string): ToolCallV1 | null {
           parseFromJsonObjects(sameLineSegment) ??
           parseToolCallCandidate(sameLineSegment);
         if (parsed) return parsed;
+      }
+      if (nextMarkerIndex !== -1 && nextMarkerIndex < effectiveLineEnd) {
+        const posOnLine = skipWhitespace(text, afterMarker);
+        if (posOnLine < segmentEnd && text[posOnLine] === '{') {
+          const afterOpen = skipWhitespace(text, posOnLine + 1);
+          if (
+            afterOpen < effectiveLineEnd &&
+            (text[afterOpen] === '"' || text[afterOpen] === '}')
+          ) {
+            if (cachedLineEnd !== effectiveLineEnd) {
+              const prevNewline = text.lastIndexOf('\n', markerIndex);
+              cachedLineStart = prevNewline === -1 ? 0 : prevNewline + 1;
+              cachedLineEnd = effectiveLineEnd;
+              cachedLineMatches = [
+                buildLineBraceMatchEnd(
+                  text,
+                  cachedLineStart,
+                  effectiveLineEnd,
+                  false
+                ),
+                buildLineBraceMatchEnd(
+                  text,
+                  cachedLineStart,
+                  effectiveLineEnd,
+                  true
+                ),
+              ];
+            }
+            const relPos = posOnLine - cachedLineStart;
+            for (const lm of cachedLineMatches!) {
+              const end = lm[relPos];
+              if (end > segmentEnd) {
+                const parsed = parseToolCallCandidate(
+                  text.slice(posOnLine, end)
+                );
+                if (parsed) return parsed;
+              }
+            }
+          }
+        }
       }
     }
 
