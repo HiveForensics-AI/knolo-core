@@ -41,7 +41,7 @@ export async function loadCredentials({ env = process.env, homeDir = homedir() }
   const filePath = credentialsPath({ env, homeDir });
   let text;
   try {
-    text = await readFile(filePath, 'utf8');
+    text = new TextDecoder('utf-8', { fatal: true }).decode(await readFile(filePath));
   } catch (error) {
     if (error?.code === 'ENOENT') throw new Error('Not logged in. Run "knolo login" first.');
     throw error;
