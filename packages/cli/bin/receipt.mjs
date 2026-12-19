@@ -189,6 +189,17 @@ async function exportAllReceipts(flags, options) {
       core,
       imageCache,
     });
+    const firstPack = prepared[0]?.bundle.pack;
+    if (
+      flags.packRef &&
+      firstPack &&
+      (firstPack.byteSha256 !== bundle.pack.byteSha256 ||
+        firstPack.stateRoot !== bundle.pack.stateRoot)
+    ) {
+      throw new Error(
+        'A single --pack-ref cannot name different pack pins. Omit --pack-ref or export each revision separately. Nothing was written.'
+      );
+    }
     const fileName = `${record.receiptId}.receipt.json`;
     const serialized = `${JSON.stringify(bundle, null, 2)}\n`;
     prepared.push({
