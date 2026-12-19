@@ -15,6 +15,24 @@ _KITE_WORLD_FORMAT = "knolo-kite-world-1"
 _KITE_RULES_FORMAT = "knolo-kite-rules-1"
 _KITE_COMPLETENESS_FORMAT = "knolo-kite-completeness-1"
 _KITE_CHANGE_KINDS = frozenset({"retract", "amend", "conflict"})
+_KITE_CERTIFICATE_VERDICTS = frozenset(
+    {
+        "WARRANTED_IN_SCOPE",
+        "SUPPORTED_OPEN_WORLD",
+        "REFUTED_IN_SCOPE",
+        "CONFLICTED",
+        "UNDERDETERMINED",
+    }
+)
+_KITE_WORLD_LABELS = frozenset(
+    {
+        "SUPPORTED_CLOSED",
+        "REFUTED",
+        "SUPPORTED_OPEN_WORLD",
+        "CONFLICTED",
+        "UNDERDETERMINED",
+    }
+)
 
 
 @dataclass
@@ -150,9 +168,9 @@ def _derive_world(world: _World) -> KiteDerivation:
     try:
         count = _subset_count(len(world.changes), world.bounds.max_counterfactual_changes)
     except ValueError:
-        return _empty_bound(obligation_ids, source_partitions, negative_collections, met, unmet)
+        return _empty_bound(world, obligation_ids, source_partitions, negative_collections, met, unmet)
     if count > world.bounds.max_variants:
-        return _empty_bound(obligation_ids, source_partitions, negative_collections, met, unmet)
+        return _empty_bound(world, obligation_ids, source_partitions, negative_collections, met, unmet)
     limit = min(world.bounds.max_counterfactual_changes, len(world.changes))
     worlds: list[tuple[list[str], str]] = []
     for size in range(limit + 1):
@@ -184,6 +202,7 @@ def _derive_world(world: _World) -> KiteDerivation:
 
 
 def _empty_bound(
+    world: _World,
     obligation_ids: list[str],
     source_partitions: list[str],
     negative_collections: list[str],
@@ -193,10 +212,10 @@ def _empty_bound(
     return KiteDerivation(
         "BOUND_EXCEEDED",
         None,
-        "",
-        None,
-        "",
-        None,
+        world.question,
+        world.as_of,
+        world.state_root,
+        world.semantic_root,
         False,
         None,
         0,
@@ -530,19 +549,24 @@ def _parse_certificate(value: Json) -> KiteDerivation:
     verdict = _text(value, "verdict")
     if verdict == "BOUND_EXCEEDED":
         raise ValueError("An unfinished search is not a certificate.")
+    if verdict not in _KITE_CERTIFICATE_VERDICTS:
+        raise ValueError("Certificate verdict is not a KITE verdict.")
+    base_world = _text(value, "baseWorld")
+    if base_world not in _KITE_WORLD_LABELS:
+        raise ValueError("Certificate base world is not a KITE world label.")
     return KiteDerivation(
         verdict,
-        _text(value, "baseWorld"),
-        _text(value, "question"),
-        _optional_text(_get(value, "asOf")),
-        _text(value, "stateRoot"),
-        _optional_text(_get(value, "semanticRoot")),
+        base_world,
+        _non_empty_text(value, "question"),
+        _optional_non_empty_text(_get(value, "asOf")),
+        _non_empty_text(value, "stateRoot"),
+        _optional_non_empty_text(_get(value, "semanticRoot")),
         _boolean(value, "agrees"),
         _optional_string_array(_get(value, "witness")),
         _integer(value, "worldsChecked"),
         _integer(value, "variantsChecked"),
         _integer(value, "counterfactualChanges"),
-        _text(value, "invarianceRoot"),
+        _non_empty_text(value, "invarianceRoot"),
         _string_array(_get(value, "negativeCollections")),
         _string_array(_get(value, "obligationIds")),
         _string_array(_get(value, "sourcePartitions")),
@@ -552,15 +576,21 @@ def _parse_certificate(value: Json) -> KiteDerivation:
 
 
 def certificate_json(derived: KiteDerivation) -> str:
+    if (
+        derived.verdict == "BOUND_EXCEEDED"
+        or derived.base_world is None
+        or derived.invariance_root is None
+    ):
+        raise ValueError("An unfinished search is not a certificate.")
     return stringify(
         Json.object(
             [
                 ("agrees", Json.bool(derived.agrees)),
                 ("asOf", Json.string(derived.as_of) if derived.as_of is not None else Json.null()),
-                ("baseWorld", Json.string(derived.base_world or "")),
+                ("baseWorld", Json.string(derived.base_world)),
                 ("counterfactualChanges", Json.int(derived.counterfactual_changes)),
                 ("format", Json.string("knolo-kite-certificate-1")),
-                ("invarianceRoot", Json.string(derived.invariance_root or "")),
+                ("invarianceRoot", Json.string(derived.invariance_root)),
                 ("met", Json.array([Json.string(item) for item in derived.met])),
                 (
                     "negativeCollections",
@@ -640,6 +670,20 @@ def _optional_text(value: Json) -> str | None:
     if value.kind == "string":
         return value.as_str()
     raise ValueError("expected a string or null")
+
+
+def _non_empty_text(value: Json, key: str) -> str:
+    text = _text(value, key)
+    if not text:
+        raise ValueError("Certificate text is missing.")
+    return text
+
+
+def _optional_non_empty_text(value: Json) -> str | None:
+    text = _optional_text(value)
+    if text is not None and not text:
+        raise ValueError("Certificate text is missing.")
+    return text
 
 
 def _array(value: Json) -> list[Json]:
