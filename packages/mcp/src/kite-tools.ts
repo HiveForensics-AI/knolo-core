@@ -16,49 +16,223 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
-function hasOwnProtoKey(root: unknown): boolean {
-  const stack: unknown[] = [root];
-  const seen = new Set<object>();
+type SnapshotResult = { ok: true; value: unknown } | { ok: false };
+
+function snapshotWithoutProto(root: unknown): SnapshotResult {
+  if (typeof root !== 'object' || root === null) {
+    return { ok: true, value: root };
+  }
+  const clones = new Map<object, object>();
+  const stack: Array<
+    | { kind: 'visit'; source: object; assign: (value: unknown) => void }
+    | { kind: 'recheck'; source: object }
+  > = [];
+  let snappedRoot: unknown = root;
+  stack.push({
+    kind: 'visit',
+    source: root,
+    assign: (value) => {
+      snappedRoot = value;
+    },
+  });
+
   while (stack.length > 0) {
-    const current = stack.pop();
-    if (typeof current !== 'object' || current === null) {
+    const frame = stack.pop()!;
+    if (frame.kind === 'recheck') {
+      if (Object.prototype.hasOwnProperty.call(frame.source, '__proto__')) {
+        return { ok: false };
+      }
       continue;
     }
-    if (seen.has(current)) {
+    const current = frame.source;
+    if (clones.has(current)) {
+      frame.assign(clones.get(current));
       continue;
     }
-    seen.add(current);
     if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
-      return true;
+      return { ok: false };
     }
-    for (const key of Object.keys(current)) {
-      stack.push((current as Record<string, unknown>)[key]);
+    if (ArrayBuffer.isView(current)) {
+      clones.set(current, current);
+      frame.assign(current);
+      continue;
+    }
+    if (Array.isArray(current)) {
+      const copy: unknown[] = [];
+      clones.set(current, copy);
+      frame.assign(copy);
+      const keys = Object.keys(current);
+      const originalLength = current.length;
+      const children: Array<[string, object]> = [];
+      for (const key of keys) {
+        if (key === '__proto__') {
+          return { ok: false };
+        }
+        const child = (current as unknown as Record<string, unknown>)[key];
+        Object.defineProperty(copy, key, {
+          value: child,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        if (typeof child === 'object' && child !== null) {
+          children.push([key, child]);
+        }
+      }
+      if (copy.length < originalLength) {
+        copy.length = originalLength;
+      }
+      stack.push({ kind: 'recheck', source: current });
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        const [key, child] = children[i];
+        stack.push({
+          kind: 'visit',
+          source: child,
+          assign: (value) => {
+            Object.defineProperty(copy, key, {
+              value,
+              enumerable: true,
+              writable: true,
+              configurable: true,
+            });
+          },
+        });
+      }
+      continue;
+    }
+    const proto = Object.getPrototypeOf(current);
+    if (proto === Object.prototype || proto === null) {
+      const copy: Record<string, unknown> = {};
+      clones.set(current, copy);
+      frame.assign(copy);
+      const keys = Object.keys(current);
+      const children: Array<[string, object]> = [];
+      for (const key of keys) {
+        if (key === '__proto__') {
+          return { ok: false };
+        }
+        const child = (current as Record<string, unknown>)[key];
+        Object.defineProperty(copy, key, {
+          value: child,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+        if (typeof child === 'object' && child !== null) {
+          children.push([key, child]);
+        }
+      }
+      stack.push({ kind: 'recheck', source: current });
+      for (let i = children.length - 1; i >= 0; i -= 1) {
+        const [key, child] = children[i];
+        stack.push({
+          kind: 'visit',
+          source: child,
+          assign: (value) => {
+            Object.defineProperty(copy, key, {
+              value,
+              enumerable: true,
+              writable: true,
+              configurable: true,
+            });
+          },
+        });
+      }
+      continue;
+    }
+    clones.set(current, current);
+    frame.assign(current);
+    const keys = Object.keys(current);
+    const children: object[] = [];
+    for (const key of keys) {
+      if (key === '__proto__') {
+        return { ok: false };
+      }
+      const child = (current as Record<string, unknown>)[key];
+      if (typeof child === 'object' && child !== null) {
+        children.push(child);
+      }
+    }
+    stack.push({ kind: 'recheck', source: current });
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      stack.push({
+        kind: 'visit',
+        source: children[i],
+        assign: () => {},
+      });
     }
   }
-  return false;
+  return { ok: true, value: snappedRoot };
 }
 
 // Zod's z.record() silently skips own "__proto__" keys when building its output
 // object, which would hide tampered fields from KITE validation and hashing.
+// Snapshot plain objects and arrays in a single pass so getters are only read once.
 const jsonObject = z.preprocess(
   (value, context) => {
-    if (
-      typeof value === 'object' &&
-      value !== null &&
-      !Array.isArray(value) &&
-      hasOwnProtoKey(value)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        message:
-          'KITE JSON objects must not contain an own __proto__ property.',
-      });
-      return z.NEVER;
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      const snapped = snapshotWithoutProto(value);
+      if (!snapped.ok) {
+        context.addIssue({
+          code: 'custom',
+          message:
+            'KITE JSON objects must not contain an own __proto__ property.',
+        });
+        return z.NEVER;
+      }
+      return snapped.value;
     }
     return value;
   },
   z.record(z.string(), z.unknown())
 );
+
+// Zod's z.object() silently drops own "__proto__" keys on the top-level tool
+// arguments object; reject them explicitly and snapshot top-level own keys once.
+function guardTopLevelProto<T extends z.ZodType>(schema: T) {
+  return z.preprocess((value, context) => {
+    if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+      if (Object.prototype.hasOwnProperty.call(value, '__proto__')) {
+        context.addIssue({
+          code: 'custom',
+          message:
+            'KITE tool arguments must not contain an own __proto__ property.',
+        });
+        return z.NEVER;
+      }
+      const proto = Object.getPrototypeOf(value);
+      if (proto === Object.prototype || proto === null) {
+        const copy: Record<string, unknown> = {};
+        for (const key of Object.keys(value)) {
+          if (key === '__proto__') {
+            context.addIssue({
+              code: 'custom',
+              message:
+                'KITE tool arguments must not contain an own __proto__ property.',
+            });
+            return z.NEVER;
+          }
+          Object.defineProperty(copy, key, {
+            value: (value as Record<string, unknown>)[key],
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+        if (Object.prototype.hasOwnProperty.call(value, '__proto__')) {
+          context.addIssue({
+            code: 'custom',
+            message:
+              'KITE tool arguments must not contain an own __proto__ property.',
+          });
+          return z.NEVER;
+        }
+        return copy;
+      }
+    }
+    return value;
+  }, schema);
+}
 
 function omitted(value: unknown): value is null | undefined {
   return value === undefined || value === null;
@@ -177,7 +351,7 @@ export function registerKiteTools(
     'knolo_kite_evaluate',
     {
       description: KNOLO_KITE_EVALUATE_DESCRIPTION,
-      inputSchema: z.object(fields),
+      inputSchema: guardTopLevelProto(z.object(fields)),
       annotations: readOnly,
     },
     async (args) => {
@@ -199,7 +373,9 @@ export function registerKiteTools(
     'knolo_kite_verify',
     {
       description: KNOLO_KITE_VERIFY_DESCRIPTION,
-      inputSchema: z.object({ ...fields, certificate: jsonObject }),
+      inputSchema: guardTopLevelProto(
+        z.object({ ...fields, certificate: jsonObject })
+      ),
       annotations: readOnly,
     },
     async (args) => {
