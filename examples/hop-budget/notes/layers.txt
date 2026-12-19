@@ -1,0 +1,3 @@
+How do I compute a minimum fare with a cap on the number of edges?
+Store the cheapest exact h-edge walk to each vertex. Start with cost zero at the source in layer zero. For each edge u to v of fare w, extend a reachable label in layer h by w and relax v in a fresh layer h + 1. Reading the layer being written could spend two edges in one round. Return the least target cost across all allowed layers. Record the winning predecessor per vertex and layer to recover a route.
+Nonnegative fares let you delete any cycle without increasing cost, so n minus one edges suffice. When the endpoints coincide, the empty walk costs zero.

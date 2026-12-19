@@ -1,0 +1,142 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "0f3ec92f31d7fc39ce8bc0caf0973e15db9da0d55436c740f901e8be48d1511d",
+    "stateRoot": "sha256-88b45780d98c344d0ef5d10eeda3ea5ef2e3eda30e9cc2bc86706c16766e8653"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_27f31f964b9b44e980013b38",
+    "createdAt": "2026-12-12T08:13:57.873Z",
+    "imageId": "rides",
+    "byteSha256": "0f3ec92f31d7fc39ce8bc0caf0973e15db9da0d55436c740f901e8be48d1511d",
+    "stateRoot": "sha256-88b45780d98c344d0ef5d10eeda3ea5ef2e3eda30e9cc2bc86706c16766e8653",
+    "query": "Why does the cheapest prefix miss the last connection?",
+    "match": "partial",
+    "hitCount": 3,
+    "durationMs": 9,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-88b45780d98c344d0ef5d10eeda3ea5ef2e3eda30e9cc2bc86706c16766e8653",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 8,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "does",
+              "phrase": false
+            },
+            {
+              "text": "cheapest",
+              "phrase": false
+            },
+            {
+              "text": "prefix",
+              "phrase": false
+            },
+            {
+              "text": "miss",
+              "phrase": false
+            },
+            {
+              "text": "last",
+              "phrase": false
+            },
+            {
+              "text": "connection?",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-fe20998040c533f1242ed26fc0d7ce9b31b32d9953943a31c6fa320cc0d50cea",
+      "hits": [
+        {
+          "objectId": "sha256-e50f82a83456a94d035875eafff9c5b273bfe0b84c87539bfe6fb58d619a3f42",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1e7c08768c414f9f464b0163ec6b841ab22637e2ccc88753e2ea99a0afbe2d0e",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-fa575d5bd0adb57c8efbc3896839c15a65d7b9914fa7f84f6bbc70f9fbdc5010",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-110210990072c74dababcd27e42e4e83c3bd81737745c2296ce29bd65fc99ea2"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-88b45780d98c344d0ef5d10eeda3ea5ef2e3eda30e9cc2bc86706c16766e8653",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-fe20998040c533f1242ed26fc0d7ce9b31b32d9953943a31c6fa320cc0d50cea",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-e50f82a83456a94d035875eafff9c5b273bfe0b84c87539bfe6fb58d619a3f42",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1e7c08768c414f9f464b0163ec6b841ab22637e2ccc88753e2ea99a0afbe2d0e",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-fa575d5bd0adb57c8efbc3896839c15a65d7b9914fa7f84f6bbc70f9fbdc5010",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-19151be02e5ad6f6184b3e7e1cd8db191fadf22033722e442d856a7a8f4d31ef"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-e50f82a83456a94d035875eafff9c5b273bfe0b84c87539bfe6fb58d619a3f42",
+        "start": 0,
+        "end": 555
+      },
+      {
+        "objectId": "sha256-1e7c08768c414f9f464b0163ec6b841ab22637e2ccc88753e2ea99a0afbe2d0e",
+        "start": 0,
+        "end": 673
+      },
+      {
+        "objectId": "sha256-fa575d5bd0adb57c8efbc3896839c15a65d7b9914fa7f84f6bbc70f9fbdc5010",
+        "start": 0,
+        "end": 531
+      }
+    ]
+  }
+}
