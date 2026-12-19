@@ -385,3 +385,41 @@ def test_v5_cbor_nesting_is_capped_at_32_like_core_and_rust(image_bytes: bytes):
     deep = b"\x81" * 100_000 + b"\xf6"
     with pytest.raises(InvalidKnowledgeImageError, match="nesting"):
         mount_knowledge_image_v5(_image_with_object_payload(image_bytes, deep, "sha256-" + "0" * 64))
+
+
+@pytest.mark.parametrize(
+    ("query", "match"),
+    [
+        ("FROM * WHERE meta. = 1", "Unsupported V5 EQL where field"),
+        ("FROM * JOIN * ON meta. = id", "Unsupported V5 EQL join field"),
+        ("FROM * ORDER BY meta.", "Unsupported V5 EQL order field"),
+        ("FROM * WHERE META.tag = 1", "Unsupported V5 EQL where field"),
+        ("FROM café", "Invalid V5 EQL token"),
+        ("FROM * WHERE meta.café = 1", "Invalid V5 EQL token"),
+        ("FROM * WHERE meta.a = ٣", "Invalid V5 EQL token"),
+        ("FROM * WHERE meta.a = ²", "Invalid V5 EQL token"),
+        ("FROM * LIMIT ٣", "Invalid V5 EQL token"),
+        ("FROM * LIMIT ²", "Invalid V5 EQL token"),
+    ],
+)
+def test_v5_eql_rejects_empty_meta_key_and_non_ascii_tokens_like_core(query: str, match: str):
+    from knolo.v5 import parse_knowledge_query_v5
+
+    with pytest.raises(ValueError, match=match):
+        parse_knowledge_query_v5(query)
+
+
+def test_v5_eql_accepts_valid_ascii_fields_and_integers():
+    from knolo.v5 import parse_knowledge_query_v5
+
+    plan = parse_knowledge_query_v5(
+        'FROM note WHERE meta.priority_1-a = -42 AND ID = "abc" ORDER BY KIND DESC LIMIT 25'
+    )
+    assert plan["kind"] == "note"
+    assert plan["limit"] == 25
+    assert plan["orderBy"] == {"field": "kind", "direction": "desc"}
+    assert plan["filters"] == [
+        {"field": "id", "op": "=", "value": "abc"},
+        {"field": "meta.priority_1-a", "op": "=", "value": -42},
+    ]
+
