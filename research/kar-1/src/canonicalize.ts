@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 
 const MAX_CANONICAL_DEPTH = 128;
+const MAX_CANONICAL_NODES = 100_000;
+
+interface CanonicalizeBudget {
+  remaining: number;
+}
 
 function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -9,8 +14,16 @@ function compareCodeUnits(left: string, right: string): number {
 function canonicalizeInner(
   value: unknown,
   seen: Set<object>,
-  depth: number
+  depth: number,
+  state: CanonicalizeBudget
 ): string {
+  if (state.remaining <= 0) {
+    throw new TypeError(
+      `Cannot canonicalize value exceeding max node budget of ${MAX_CANONICAL_NODES}`
+    );
+  }
+  state.remaining -= 1;
+
   if (value === null || value === undefined) return 'null';
   const kind = typeof value;
   if (kind === 'boolean') return value ? 'true' : 'false';
@@ -56,6 +69,11 @@ function canonicalizeInner(
       if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0) {
         throw new TypeError('Cannot canonicalize array with invalid length');
       }
+      if (len > state.remaining) {
+        throw new TypeError(
+          `Cannot canonicalize value exceeding max node budget of ${MAX_CANONICAL_NODES}`
+        );
+      }
       const parts: string[] = [];
       for (let i = 0; i < len; i += 1) {
         let item: unknown;
@@ -66,9 +84,40 @@ function canonicalizeInner(
             `Cannot canonicalize inaccessible array element at index ${i}`
           );
         }
-        parts.push(canonicalizeInner(item, seen, depth + 1));
+        parts.push(canonicalizeInner(item, seen, depth + 1, state));
       }
       return `[${parts.join(',')}]`;
+    }
+
+    let isView = false;
+    try {
+      isView = ArrayBuffer.isView(obj);
+    } catch {
+      throw new TypeError('Cannot canonicalize revoked or inaccessible object');
+    }
+    if (isView) {
+      let viewLen: number;
+      try {
+        const maybeLen = (obj as { length?: unknown }).length;
+        viewLen =
+          typeof maybeLen === 'number'
+            ? maybeLen
+            : (obj as ArrayBufferView).byteLength;
+      } catch {
+        throw new TypeError(
+          'Cannot canonicalize inaccessible ArrayBuffer view'
+        );
+      }
+      if (
+        typeof viewLen !== 'number' ||
+        !Number.isSafeInteger(viewLen) ||
+        viewLen < 0 ||
+        viewLen > state.remaining
+      ) {
+        throw new TypeError(
+          `Cannot canonicalize value exceeding max node budget of ${MAX_CANONICAL_NODES}`
+        );
+      }
     }
 
     const record = obj as Record<string, unknown>;
@@ -77,6 +126,11 @@ function canonicalizeInner(
       keys = Object.keys(record);
     } catch {
       throw new TypeError('Cannot canonicalize revoked or inaccessible object');
+    }
+    if (keys.length > state.remaining) {
+      throw new TypeError(
+        `Cannot canonicalize value exceeding max node budget of ${MAX_CANONICAL_NODES}`
+      );
     }
     keys.sort(compareCodeUnits);
     const parts: string[] = [];
@@ -91,7 +145,7 @@ function canonicalizeInner(
         );
       }
       parts.push(
-        `${JSON.stringify(key)}:${canonicalizeInner(prop, seen, depth + 1)}`
+        `${JSON.stringify(key)}:${canonicalizeInner(prop, seen, depth + 1, state)}`
       );
     }
     return `{${parts.join(',')}}`;
@@ -102,7 +156,9 @@ function canonicalizeInner(
 
 /** Research JSON digest. Not a V5 domain encoding. */
 export function canonicalize(value: unknown): string {
-  return canonicalizeInner(value, new Set<object>(), 0);
+  return canonicalizeInner(value, new Set<object>(), 0, {
+    remaining: MAX_CANONICAL_NODES,
+  });
 }
 
 export function digest(value: unknown): string {
