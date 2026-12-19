@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -214,6 +214,88 @@ test('cortex rejects cross-subcommand flags, duplicate flags, stray positionals,
     }
 
     assert.equal(existsSync(path.join(dir, 'ignored.json')), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cortex refuses dangling symlink --out targets without creating target file', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-symlink-'));
+  try {
+    const bytes = await buildPack([{ id: 'alpha', text: 'Alpha inspection of the valve passed on Monday.' }]);
+    const image = path.join(dir, 'knowledge.knolo');
+    writeFileSync(image, bytes);
+
+    const victim = path.join(dir, 'outside-target.json');
+    const outLink = path.join(dir, 'candidates-link.json');
+    symlinkSync(victim, outLink, 'file');
+
+    const res = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', outLink], dir);
+    assert.equal(res.status, 1, 'dangling symlink --out must fail closed');
+    assert.match(res.stderr, /Refusing to overwrite/);
+    assert.equal(existsSync(victim), false, 'dangling symlink target must not be created');
+    assert.ok(lstatSync(outLink).isSymbolicLink());
+
+    // ask shares the output writer. Exercise a relative link before and after its target exists.
+    const answer = path.join(dir, 'answer.json');
+    symlinkSync(path.basename(victim), answer, 'file');
+    const ask = ['cortex', 'ask', image, '--mode', 'find_relevant', '--question', 'valve inspection', '--out', answer];
+    const missing = run(ask, dir);
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /Refusing to overwrite/);
+    assert.equal(existsSync(victim), false);
+    writeFileSync(victim, 'original');
+    const existing = run(ask, dir);
+    assert.equal(existing.status, 1, existing.stderr);
+    assert.match(existing.stderr, /Refusing to overwrite/);
+    assert.equal(readFileSync(victim, 'utf8'), 'original');
+    assert.ok(lstatSync(answer).isSymbolicLink());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('cortex fails closed on non-object --policy and --answer JSON and whitespace-only flag values', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-hardening-'));
+  try {
+    const bytes = await buildPack([{ id: 'alpha', text: 'Alpha inspection of the valve passed on Monday.' }]);
+    const image = path.join(dir, 'knowledge.knolo');
+    writeFileSync(image, bytes);
+
+    // 1. Non-object --policy files must fail closed cleanly (never throw raw TypeError or mutate arrays).
+    for (const [idx, rawJson] of ['null', '[]', '"strict"', '42'].entries()) {
+      const policyFile = path.join(dir, `bad-policy-${idx}.json`);
+      writeFileSync(policyFile, rawJson);
+      const res = run(['cortex', 'find', image, '--question', 'valve inspection', '--policy', policyFile, '--top-k', '3'], dir);
+      assert.equal(res.status, 1, rawJson);
+      assert.match(res.stderr, /Cortex policy file must contain a JSON object/, rawJson);
+      assert.doesNotMatch(res.stderr, /TypeError/, rawJson);
+    }
+
+    // 2. Non-object --answer files must fail closed cleanly in both verify and explain.
+    for (const [idx, rawJson] of ['null', '[]', '"bad"', '123'].entries()) {
+      const ansFile = path.join(dir, `bad-answer-${idx}.json`);
+      writeFileSync(ansFile, rawJson);
+      const vRes = run(['cortex', 'verify', '--image', image, '--answer', ansFile], dir);
+      assert.equal(vRes.status, 1, `verify ${rawJson}`);
+      assert.match(vRes.stderr, /Cortex answer file must contain a JSON object/, `verify ${rawJson}`);
+      assert.doesNotMatch(vRes.stderr, /TypeError/, `verify ${rawJson}`);
+
+      const eRes = run(['cortex', 'explain', ansFile], dir);
+      assert.equal(eRes.status, 1, `explain ${rawJson}`);
+      assert.match(eRes.stderr, /Cortex answer file must contain a JSON object/, `explain ${rawJson}`);
+      assert.doesNotMatch(eRes.stderr, /TypeError/, `explain ${rawJson}`);
+    }
+
+    // 3. Whitespace-only flag values must be rejected and never write whitespace filenames.
+    const wsOut = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', '   '], dir);
+    assert.equal(wsOut.status, 1, 'whitespace --out must fail');
+    assert.match(wsOut.stderr, /Missing value for --out/);
+    assert.equal(existsSync(path.join(dir, '   ')), false, 'whitespace file must not be written');
+
+    const wsQuestion = run(['cortex', 'find', image, '--question', '   '], dir);
+    assert.equal(wsQuestion.status, 1, 'whitespace --question must fail');
+    assert.match(wsQuestion.stderr, /Missing value for --question/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

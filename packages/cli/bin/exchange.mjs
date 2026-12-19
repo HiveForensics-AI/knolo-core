@@ -69,10 +69,7 @@ export async function runExchangeCli(argv) {
     const relayConfig = loadRelayConfig(flags.config);
     const server = await startExchangeRelay(relayConfig);
     console.log(server.url);
-    await new Promise((resolve) => {
-      process.once('SIGINT', resolve);
-      process.once('SIGTERM', resolve);
-    });
+    await waitForShutdownSignal();
     await server.close();
     return;
   }
@@ -89,16 +86,13 @@ export async function runExchangeCli(argv) {
       ...(truncateAfter === undefined ? {} : { truncateAfter }),
     });
     console.log(server.url);
-    await new Promise((resolve) => {
-      process.once('SIGINT', resolve);
-      process.once('SIGTERM', resolve);
-    });
+    await waitForShutdownSignal();
     await server.close();
     return;
   }
   if (command === 'offer') {
     const imagePath = positional[0];
-    if (!imagePath || !flags.to)
+    if (!isNonEmptyText(imagePath) || !flags.to)
       throw new Error(
         'Usage: knolo exchange offer <image.knolo> --to <peer> [--via <https-url>] --config <exchange.json>'
       );
@@ -114,7 +108,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'pull') {
     const offerId = positional[0];
-    if (!offerId || !flags.from)
+    if (!isNonEmptyText(offerId) || !flags.from)
       throw new Error(
         'Usage: knolo exchange pull <offer-id> --from <peer-or-https-url> --config <exchange.json>'
       );
@@ -133,7 +127,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'export') {
     const imagePath = positional[0];
-    if (!imagePath || !flags.to || !flags.out)
+    if (!isNonEmptyText(imagePath) || !flags.to || !flags.out)
       throw new Error(
         'Usage: knolo exchange export <image.knolo> --to <peer> --out <dir> --config <exchange.json>'
       );
@@ -152,7 +146,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'import') {
     const directory = positional[0];
-    if (!directory)
+    if (!isNonEmptyText(directory))
       throw new Error(
         'Usage: knolo exchange import <dir> --config <exchange.json>'
       );
@@ -169,7 +163,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'adopt') {
     const receiptId = positional[0];
-    if (!receiptId || !flags.store || !flags.home)
+    if (!isNonEmptyText(receiptId) || !flags.store || !flags.home)
       throw new Error(
         'Usage: knolo exchange adopt <receipt-id> --store <file> --home <dir> --config <exchange.json>'
       );
@@ -198,27 +192,41 @@ export async function runExchangeCli(argv) {
       throw new Error(
         `V5 exchange discover failed with status ${response.status}.`
       );
-    const body = await response.json();
-    const exchange = body?.publisher?.exchange;
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error('V5 exchange discover returned invalid JSON.');
+    }
+    const publisher =
+      isPlainRecord(body) && Object.hasOwn(body, 'publisher')
+        ? body.publisher
+        : undefined;
+    const exchange =
+      isPlainRecord(publisher) && Object.hasOwn(publisher, 'exchange')
+        ? publisher.exchange
+        : undefined;
     if (!Array.isArray(exchange) || exchange.length === 0)
       throw new Error('V5 exchange advertisement is missing.');
-    for (const endpoint of exchange) {
+    const validated = [];
+    for (let i = 0; i < exchange.length; i += 1) {
+      const endpoint = Object.hasOwn(exchange, i) ? exchange[i] : undefined;
       if (
-        !endpoint ||
-        typeof endpoint !== 'object' ||
-        Array.isArray(endpoint) ||
+        !isPlainRecord(endpoint) ||
         !Object.hasOwn(endpoint, 'url') ||
         !Object.hasOwn(endpoint, 'keyId') ||
         !Object.hasOwn(endpoint, 'keyringRoot') ||
-        typeof endpoint.url !== 'string' ||
-        !endpoint.url.trim() ||
+        !isValidAdvertisementUrl(endpoint.url) ||
         typeof endpoint.keyId !== 'string' ||
-        !endpoint.keyId.trim() ||
+        !/^[\x21-\x7e]{1,256}$/.test(endpoint.keyId) ||
         typeof endpoint.keyringRoot !== 'string' ||
-        !endpoint.keyringRoot.trim()
+        !/^sha256-[0-9a-f]{64}$/.test(endpoint.keyringRoot)
       ) {
         throw new Error('V5 exchange advertisement entry is invalid.');
       }
+      validated.push(endpoint);
+    }
+    for (const endpoint of validated) {
       console.log(`url: ${endpoint.url}`);
       console.log(`keyId: ${endpoint.keyId}`);
       console.log(`keyringRoot: ${endpoint.keyringRoot}`);
@@ -227,7 +235,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'inspect') {
     const receiptId = positional[0];
-    if (!receiptId || !flags.home)
+    if (!isNonEmptyText(receiptId) || !flags.home)
       throw new Error(
         'Usage: knolo exchange inspect <receipt-id> --home <dir> [--config <exchange.json>]'
       );
@@ -248,6 +256,52 @@ export async function runExchangeCli(argv) {
   throw new Error(
     'Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay>'
   );
+}
+
+function isNonEmptyText(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isValidAdvertisementUrl(value) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > 2048 ||
+    /[\u0000-\u0020\u007f\\]/.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.length > 0 &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+function waitForShutdownSignal() {
+  return new Promise((resolve) => {
+    const done = () => {
+      process.off('SIGINT', done);
+      process.off('SIGTERM', done);
+      resolve();
+    };
+    process.on('SIGINT', done);
+    process.on('SIGTERM', done);
+  });
 }
 
 function parseStrictInteger(raw, min, message) {
@@ -286,7 +340,12 @@ function parse(argv) {
         throw new Error(`Duplicate flag for exchange: ${arg}`);
       const value = argv[i + 1];
       const numericFlag = arg === '--now' || arg === '--ttl';
-      if (!value || (!numericFlag && !value.trim()) || value.startsWith('--'))
+      if (
+        !value ||
+        (!numericFlag &&
+          (!value.trim() || (value.startsWith('-') && value.length > 1))) ||
+        value.startsWith('--')
+      )
         throw new Error(`Missing value for ${arg}`);
       flags[key] = value;
       i += 1;
