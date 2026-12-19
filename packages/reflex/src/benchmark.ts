@@ -47,12 +47,53 @@ export type ReflexBenchmarkDatasetClassV1 =
   | 'synthetic-test-only'
   | 'exploratory';
 
+const MAX_CLONE_DEPTH = 64;
+const TEXT_ENCODER = new TextEncoder();
+
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
 function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function ownValue(value: Record<string, unknown>, key: string): unknown {
-  return own(value, key) ? value[key] : undefined;
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function ownValue(
+  value: Record<string, unknown>,
+  key: string,
+  errorMessage = 'Invalid Reflex benchmark object.'
+): unknown {
+  try {
+    return own(value, key) ? value[key] : undefined;
+  } catch {
+    throw new Error(errorMessage);
+  }
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
@@ -72,30 +113,187 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
+function isUint8ArrayCandidate(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) === 'Uint8Array') return true;
+    } catch {
+      // Not a real TypedArray.
+    }
+  }
+  try {
+    return value instanceof Uint8Array;
+  } catch {
+    return false;
+  }
+}
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !TYPED_ARRAY_TAG) return null;
+  let tag: unknown;
+  try {
+    tag = TYPED_ARRAY_TAG.call(value);
+  } catch {
+    return null;
+  }
+  if (tag !== 'Uint8Array') return null;
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (ARRAY_BUFFER_DETACHED) {
+      try {
+        if (ARRAY_BUFFER_DETACHED.call(buffer) === true) return null;
+      } catch {
+        // SharedArrayBuffer does not have ArrayBuffer.prototype.detached.
+      }
+    }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? (TYPED_ARRAY_BYTE_OFFSET.call(value) as number)
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
+      : (value as Uint8Array).byteLength;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
 function snapshotDenseArray(
   value: unknown,
   nonArrayError: string,
   sparseError: string
 ): unknown[] {
-  if (!Array.isArray(value)) throw new Error(nonArrayError);
-  const length = value.length;
+  if (!safeIsArray(value)) throw new Error(nonArrayError);
+  let length: number;
+  try {
+    length = value.length;
+  } catch {
+    throw new Error(nonArrayError);
+  }
   const out = new Array<unknown>(length);
   for (let i = 0; i < length; i += 1) {
-    if (!own(value, i)) throw new Error(sparseError);
-    out[i] = value[i];
+    let item: unknown;
+    try {
+      if (value.length !== length || !own(value, i)) {
+        throw new Error(sparseError);
+      }
+      item = value[i];
+      if (value.length !== length) {
+        throw new Error(sparseError);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === sparseError) throw error;
+      throw new Error(sparseError);
+    }
+    out[i] = item;
   }
-  if (value.length !== length) throw new Error(sparseError);
+  try {
+    if (value.length !== length) throw new Error(sparseError);
+  } catch (error) {
+    if (error instanceof Error && error.message === sparseError) throw error;
+    throw new Error(sparseError);
+  }
   return out;
+}
+
+function cloneBenchmarkValue(
+  value: unknown,
+  depth = 0,
+  seen = new Set<object>()
+): unknown {
+  if (depth > MAX_CLONE_DEPTH) {
+    throw new Error('Reflex benchmark task exceeds maximum nesting depth.');
+  }
+  if (
+    value === undefined ||
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('Reflex benchmark task values must be finite numbers.');
+    }
+    return value;
+  }
+  if (typeof value === 'bigint' || typeof value === 'symbol') {
+    throw new Error(
+      'Reflex benchmark task values must not contain bigint or symbol.'
+    );
+  }
+  if (typeof value !== 'object') {
+    throw new Error('Reflex benchmark task contains an unsupported value.');
+  }
+  if (isUint8ArrayCandidate(value)) {
+    const bytes = copyNonDetachedUint8Array(value);
+    if (!bytes) {
+      throw new Error(
+        'Reflex benchmark task contains an invalid or detached Uint8Array.'
+      );
+    }
+    return bytes;
+  }
+  if (seen.has(value)) {
+    throw new Error('Reflex benchmark task must not contain cycles.');
+  }
+  seen.add(value);
+  try {
+    if (safeIsArray(value)) {
+      const elements = snapshotDenseArray(
+        value,
+        'Reflex benchmark task array is invalid.',
+        'Reflex benchmark task nested arrays must not be sparse.'
+      );
+      return elements.map((item) => cloneBenchmarkValue(item, depth + 1, seen));
+    }
+    if (!isPlainObject(value)) {
+      throw new Error('Reflex benchmark task objects must be plain records.');
+    }
+    let keys: string[];
+    try {
+      keys = Object.keys(value);
+    } catch {
+      throw new Error('Reflex benchmark task object could not be read.');
+    }
+    const copy: Record<string, unknown> = {};
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      if (key === '__proto__') {
+        throw new Error(
+          'Reflex benchmark task objects must not contain an own __proto__ property.'
+        );
+      }
+      let item: unknown;
+      try {
+        item = value[key];
+      } catch {
+        throw new Error('Reflex benchmark task object could not be read.');
+      }
+      Object.defineProperty(copy, key, {
+        value: cloneBenchmarkValue(item, depth + 1, seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return copy;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 function cloneTaskRecord(
   raw: Record<string, unknown>
 ): Record<string, unknown> {
-  const copy: Record<string, unknown> = {};
-  for (const key of Object.keys(raw)) {
-    copy[key] = raw[key];
-  }
-  return copy;
+  return cloneBenchmarkValue(raw) as Record<string, unknown>;
 }
 
 function snapshotTasks(
@@ -119,10 +317,11 @@ function snapshotTasks(
   const snapped: Array<ReflexEvaluationTaskV1 | ReflexBenchmarkTaskV1> = [];
   for (let i = 0; i < elements.length; i += 1) {
     const raw = elements[i];
-    if (!isRecord(raw))
+    if (!isPlainObject(raw)) {
       throw new Error(
         'Reflex benchmark tasks require IDs, families, and queries.'
       );
+    }
     const copy = cloneTaskRecord(raw);
     const id = ownValue(copy, 'id');
     const family = ownValue(copy, 'family');
@@ -189,10 +388,18 @@ export function validateReflexBenchmarkDatasetEnvelopeV1(
 ): asserts value is ReflexBenchmarkDatasetEnvelopeV1 {
   if (
     !isRecord(value) ||
-    ownValue(value, 'schema') !== 'knolo.reflex.benchmark-dataset/v1'
+    ownValue(
+      value,
+      'schema',
+      'Invalid Reflex benchmark dataset envelope schema.'
+    ) !== 'knolo.reflex.benchmark-dataset/v1'
   )
     throw new Error('Invalid Reflex benchmark dataset envelope schema.');
-  const kind = ownValue(value, 'kind');
+  const kind = ownValue(
+    value,
+    'kind',
+    'Benchmark dataset kind must be production, public-seed, or synthetic-test.'
+  );
   if (
     typeof kind !== 'string' ||
     !['production', 'public-seed', 'synthetic-test'].includes(kind)
@@ -200,7 +407,11 @@ export function validateReflexBenchmarkDatasetEnvelopeV1(
     throw new Error(
       'Benchmark dataset kind must be production, public-seed, or synthetic-test.'
     );
-  const taskType = ownValue(value, 'taskType');
+  const taskType = ownValue(
+    value,
+    'taskType',
+    'Benchmark dataset taskType must be support-response or intent-classification.'
+  );
   if (
     taskType !== undefined &&
     (typeof taskType !== 'string' ||
@@ -209,17 +420,29 @@ export function validateReflexBenchmarkDatasetEnvelopeV1(
     throw new Error(
       'Benchmark dataset taskType must be support-response or intent-classification.'
     );
-  const rawTasks = ownValue(value, 'tasks');
-  if (!Array.isArray(rawTasks))
+  const rawTasks = ownValue(
+    value,
+    'tasks',
+    'Benchmark dataset envelope requires a tasks array.'
+  );
+  if (!safeIsArray(rawTasks))
     throw new Error('Benchmark dataset envelope requires a tasks array.');
   if (kind === 'production') {
-    const source = ownValue(value, 'source');
+    const source = ownValue(
+      value,
+      'source',
+      'Production benchmark datasets require an object source with id, revision, and owner.'
+    );
     if (!isRecord(source))
       throw new Error(
         'Production benchmark datasets require an object source with id, revision, and owner.'
       );
     for (const field of ['id', 'revision', 'owner']) {
-      const fieldValue = ownValue(source, field);
+      const fieldValue = ownValue(
+        source,
+        field,
+        `Production benchmark dataset source requires a non-empty ${field}.`
+      );
       if (typeof fieldValue !== 'string' || !fieldValue.trim())
         throw new Error(
           `Production benchmark dataset source requires a non-empty ${field}.`
@@ -312,7 +535,13 @@ export function validateReflexBenchmarkDatasetV1(
   if (options !== undefined && !isRecord(options))
     throw new Error('Benchmark validation options must be an object.');
   const rawMinimum =
-    options === undefined ? undefined : ownValue(options, 'minimumTasks');
+    options === undefined
+      ? undefined
+      : ownValue(
+          options,
+          'minimumTasks',
+          'Benchmark minimumTasks must be a positive integer.'
+        );
   const minimumTasks = rawMinimum === undefined ? 500 : rawMinimum;
   if (
     typeof minimumTasks !== 'number' ||
@@ -343,43 +572,96 @@ export function validateReflexBenchmarkDatasetV1(
     );
 }
 
+function snapshotSplitCounts(
+  rawCounts: unknown
+): Record<ReflexBenchmarkSplitV1, number> {
+  if (!isPlainObject(rawCounts)) {
+    throw new Error('Invalid Reflex benchmark split counts.');
+  }
+  const snapped = Object.create(null) as Record<string, unknown>;
+  let keys: string[];
+  try {
+    keys = Object.keys(rawCounts);
+  } catch {
+    throw new Error('Invalid Reflex benchmark split counts.');
+  }
+  if (keys.length !== SPLIT_NAMES.length) {
+    throw new Error('Reflex benchmark split counts do not match task splits.');
+  }
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    if (!(SPLIT_NAMES as readonly string[]).includes(key)) {
+      throw new Error(
+        'Reflex benchmark split counts do not match task splits.'
+      );
+    }
+    try {
+      snapped[key] = rawCounts[key];
+    } catch {
+      throw new Error('Invalid Reflex benchmark split counts.');
+    }
+  }
+  const calibration = snapped['calibration'];
+  const development = snapped['development'];
+  const testCount = snapped['test'];
+  if (
+    !isNonNegativeSafeInt(calibration) ||
+    !isNonNegativeSafeInt(development) ||
+    !isNonNegativeSafeInt(testCount)
+  ) {
+    throw new Error('Invalid Reflex benchmark split counts.');
+  }
+  return {
+    calibration,
+    development,
+    test: testCount,
+  };
+}
+
 function snapshotAndValidateSplitPlan(
   value: unknown
 ): ReflexBenchmarkSplitPlanV1 {
   if (!isRecord(value)) throw new Error('Invalid Reflex benchmark split plan.');
-  const schema = ownValue(value, 'schema');
-  const rawTasks = ownValue(value, 'tasks');
-  if (schema !== 'knolo.reflex.benchmark-splits/v1' || !Array.isArray(rawTasks))
+  const schema = ownValue(
+    value,
+    'schema',
+    'Invalid Reflex benchmark split plan.'
+  );
+  const rawTasks = ownValue(
+    value,
+    'tasks',
+    'Invalid Reflex benchmark split plan.'
+  );
+  if (schema !== 'knolo.reflex.benchmark-splits/v1' || !safeIsArray(rawTasks))
     throw new Error('Invalid Reflex benchmark split plan.');
   const snappedTasks = snapshotTasks(rawTasks, {
     requireSplit: true,
     sparseError: 'Reflex benchmark tasks must not be sparse.',
   });
-  const rawCounts = ownValue(value, 'counts');
-  if (!isRecord(rawCounts))
-    throw new Error('Invalid Reflex benchmark split counts.');
-  const countKeys = Object.keys(rawCounts);
-  const calibration = ownValue(rawCounts, 'calibration');
-  const development = ownValue(rawCounts, 'development');
-  const testCount = ownValue(rawCounts, 'test');
+  const rawCounts = ownValue(
+    value,
+    'counts',
+    'Invalid Reflex benchmark split counts.'
+  );
+  const counts = snapshotSplitCounts(rawCounts);
   if (
-    !isNonNegativeSafeInt(calibration) ||
-    !isNonNegativeSafeInt(development) ||
-    !isNonNegativeSafeInt(testCount)
-  )
-    throw new Error('Invalid Reflex benchmark split counts.');
-  const counts: Record<ReflexBenchmarkSplitV1, number> = {
-    calibration,
-    development,
-    test: testCount,
-  };
-  if (
+    counts.calibration > Number.MAX_SAFE_INTEGER - counts.development ||
+    counts.calibration + counts.development >
+      Number.MAX_SAFE_INTEGER - counts.test ||
     counts.calibration + counts.development + counts.test !==
-    snappedTasks.length
+      snappedTasks.length
   )
     throw new Error('Reflex benchmark split counts do not match tasks.');
-  const taskDigest = ownValue(value, 'taskDigest');
-  const splitDigest = ownValue(value, 'splitDigest');
+  const taskDigest = ownValue(
+    value,
+    'taskDigest',
+    'Invalid Reflex benchmark split digests.'
+  );
+  const splitDigest = ownValue(
+    value,
+    'splitDigest',
+    'Invalid Reflex benchmark split digests.'
+  );
   if (
     typeof taskDigest !== 'string' ||
     !/^sha256-[0-9a-f]{64}$/.test(taskDigest) ||
@@ -403,10 +685,7 @@ function snapshotAndValidateSplitPlan(
     throw new Error('Reflex benchmark split plan digest mismatch.');
   // Neither digest covers counts, so bind them to the verified task splits
   // before validateReflexBenchmarkDatasetV1 or a report reads them.
-  if (
-    countKeys.length !== SPLIT_NAMES.length ||
-    SPLIT_NAMES.some((split) => counts[split] !== expected.counts[split])
-  )
+  if (SPLIT_NAMES.some((split) => counts[split] !== expected.counts[split]))
     throw new Error('Reflex benchmark split counts do not match task splits.');
   return {
     schema: 'knolo.reflex.benchmark-splits/v1',
@@ -430,12 +709,30 @@ const SPLIT_NAMES: ReflexBenchmarkSplitV1[] = [
 ];
 
 function isRecord(value: unknown): value is Record<string, any> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  if (safeIsArray(value)) return false;
+  try {
+    Object.getPrototypeOf(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  if (safeIsArray(value)) return false;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 function compareBytes(left: string, right: string): number {
-  const leftBytes = new TextEncoder().encode(left);
-  const rightBytes = new TextEncoder().encode(right);
+  const leftBytes = TEXT_ENCODER.encode(left);
+  const rightBytes = TEXT_ENCODER.encode(right);
   const length = Math.min(leftBytes.length, rightBytes.length);
   for (let index = 0; index < length; index++) {
     if (leftBytes[index] !== rightBytes[index])
