@@ -7,7 +7,9 @@ import {
   normalizeClaimLabel,
 } from './claim_graph.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
-function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
+function cmpStr(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 export type ClaimOp =
   | {
@@ -44,12 +46,17 @@ export function appendOp(log: ClaimGraphLog, op: ClaimOp): ClaimGraphLog {
   return { version: 1, ops: [...log.ops, op] };
 }
 
-export function mergeClaimGraphLogs(a: ClaimGraphLog, b: ClaimGraphLog): ClaimGraphLog {
+export function mergeClaimGraphLogs(
+  a: ClaimGraphLog,
+  b: ClaimGraphLog
+): ClaimGraphLog {
   return { version: 1, ops: [...a.ops, ...b.ops].sort(compareOps) };
 }
 
 export function serializeClaimGraphLog(log: ClaimGraphLog): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ version: 1, ops: [...log.ops].sort(compareOps) }));
+  return new TextEncoder().encode(
+    JSON.stringify({ version: 1, ops: [...log.ops].sort(compareOps) })
+  );
 }
 
 export function deserializeClaimGraphLog(data: Uint8Array): ClaimGraphLog {
@@ -65,12 +72,20 @@ export function applyClaimGraphLog(
   log: ClaimGraphLog
 ): ClaimGraph {
   const baseGraph = isPack(graphOrPack)
-    ? graphOrPack.claimGraph ?? { version: 1 as const, nodes: [], edges: [] }
+    ? (graphOrPack.claimGraph ?? { version: 1 as const, nodes: [], edges: [] })
     : graphOrPack;
 
-  const nodeById = new Map<string, ClaimNode>(baseGraph.nodes.map((n) => [n.id, { ...n, props: n.props ? { ...n.props } : undefined }]));
+  const nodeById = new Map<string, ClaimNode>(
+    baseGraph.nodes.map((n) => [
+      n.id,
+      { ...n, props: n.props ? { ...n.props } : undefined },
+    ])
+  );
   const edgeById = new Map<string, ClaimEdge>(
-    baseGraph.edges.map((e) => [e.id, { ...e, evidence: canonicalEvidence(e.evidence) }])
+    baseGraph.edges.map((e) => [
+      e.id,
+      { ...e, evidence: canonicalEvidence(e.evidence) },
+    ])
   );
 
   const nodeStamp = new Map<string, [number, string]>();
@@ -84,7 +99,11 @@ export function applyClaimGraphLog(
       const prev = nodeStamp.get(id);
       if (!prev || compareStamp([op.ts, op.actor], prev) >= 0) {
         nodeStamp.set(id, [op.ts, op.actor]);
-        nodeById.set(id, { id, label, props: op.props ? { ...op.props } : undefined });
+        nodeById.set(id, {
+          id,
+          label,
+          props: op.props ? { ...op.props } : undefined,
+        });
       }
       continue;
     }
@@ -97,7 +116,10 @@ export function applyClaimGraphLog(
         addStamp.set(edgeId, [op.ts, op.actor]);
       }
       const existing = edgeById.get(edgeId);
-      const mergedEvidence = canonicalEvidence([...(existing?.evidence ?? []), ...evidence]);
+      const mergedEvidence = canonicalEvidence([
+        ...(existing?.evidence ?? []),
+        ...evidence,
+      ]);
       edgeById.set(edgeId, {
         id: edgeId,
         from: op.from,
@@ -131,7 +153,11 @@ export function applyClaimGraphLog(
     }
   }
 
-  return finalizeGraph({ version: 1, nodes: [...nodeById.values()], edges: [...edgeById.values()] });
+  return finalizeGraph({
+    version: 1,
+    nodes: [...nodeById.values()],
+    edges: [...edgeById.values()],
+  });
 }
 
 function compareOps(a: ClaimOp, b: ClaimOp): number {
@@ -153,7 +179,7 @@ function stableSerializeOp(op: ClaimOp): string {
 
 function compareStamp(a: [number, string], b: [number, string]): number {
   if (a[0] !== b[0]) return a[0] - b[0];
-  return a[1].localeCompare(b[1]);
+  return cmpStr(a[1], b[1]);
 }
 
 function isPack(input: ClaimGraph | Pack): input is Pack {
