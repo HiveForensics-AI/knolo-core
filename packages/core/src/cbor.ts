@@ -327,6 +327,82 @@ class CborSink {
   }
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+
+function isUint8ArrayValue(value: unknown): boolean {
+  if (!ArrayBuffer.isView(value)) return false;
+  if (!TYPED_ARRAY_TAG) return value instanceof Uint8Array;
+  try {
+    return TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function toUint8ArrayView(value: unknown, label: string): Uint8Array {
+  if (!isUint8ArrayValue(value)) {
+    throw new TypeError(`${label} must be a Uint8Array.`);
+  }
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? (TYPED_ARRAY_BYTE_OFFSET.call(value) as number)
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
+      : (value as Uint8Array).byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    throw new TypeError(`${label} must be a non-detached Uint8Array.`);
+  }
+}
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= value.length) return true;
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPlainCborObject(value: unknown): value is Record<string, CborValue> {
+  if (
+    value === null ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    isUint8ArrayValue(value)
+  ) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export function canonicalCbor(value: CborValue): Uint8Array {
   const budget = assertWithinSerializationBudget(value);
   const out = new CborSink(budget.bytes);
@@ -335,7 +411,18 @@ export function canonicalCbor(value: CborValue): Uint8Array {
 }
 
 export function digestDomain(domain: string, payload: Uint8Array): Digest {
-  return `${SHA256_PREFIX}${sha256Hex(concat(getTextEncoder().encode(`knolo:${domain}:v1\0`), payload))}`;
+  if (
+    typeof domain !== 'string' ||
+    domain.trim().length === 0 ||
+    domain.includes('\0') ||
+    hasLoneSurrogate(domain)
+  ) {
+    throw new TypeError(
+      'V5 digest domain must be a non-empty string without NUL or lone surrogates.'
+    );
+  }
+  const view = toUint8ArrayView(payload, 'V5 digest payload');
+  return `${SHA256_PREFIX}${sha256Hex(concat(getTextEncoder().encode(`knolo:${domain}:v1\0`), view))}`;
 }
 
 export function digestBytes(digest: Digest): Uint8Array {
@@ -351,12 +438,7 @@ export function digestBytes(digest: Digest): Uint8Array {
 }
 
 function isCborContainer(value: CborValue): boolean {
-  return (
-    Array.isArray(value) ||
-    (value !== null &&
-      typeof value === 'object' &&
-      !(value instanceof Uint8Array))
-  );
+  return Array.isArray(value) || isPlainCborObject(value);
 }
 
 function encodeCbor(value: CborValue, out: CborSink, depth = 1): void {
@@ -372,14 +454,18 @@ function encodeCbor(value: CborValue, out: CborSink, depth = 1): void {
     return;
   }
   if (typeof value === 'string') {
+    if (hasLoneSurrogate(value)) {
+      throw new Error('V5 CBOR strings must not contain lone surrogates.');
+    }
     const bytes = getTextEncoder().encode(value);
     encodeLength(3, bytes.length, out);
     out.pushBytes(bytes);
     return;
   }
-  if (value instanceof Uint8Array) {
-    encodeLength(2, value.length, out);
-    out.pushBytes(value);
+  if (isUint8ArrayValue(value)) {
+    const view = toUint8ArrayView(value, 'V5 CBOR byte string');
+    encodeLength(2, view.length, out);
+    out.pushBytes(view);
     return;
   }
   if (typeof value === 'number' || typeof value === 'bigint') {
@@ -400,7 +486,7 @@ function encodeCbor(value: CborValue, out: CborSink, depth = 1): void {
     }
     return;
   }
-  if (typeof value !== 'object') {
+  if (!isPlainCborObject(value)) {
     throw new Error('Unsupported V5 CBOR value.');
   }
   const entries = Object.entries(value).sort(([a], [b]) => compareUtf8(a, b));
@@ -450,10 +536,11 @@ export function compareUtf8(a: string, b: string): number {
 }
 
 export function decodeCanonicalCbor(bytes: Uint8Array): CborValue {
-  const reader = new CborReader(bytes);
+  const view = toUint8ArrayView(bytes, 'V5 CBOR payload');
+  const reader = new CborReader(view);
   const value = reader.read();
   if (!reader.done) throw new Error('Trailing bytes in V5 CBOR payload.');
-  if (!bytesEqual(canonicalCbor(value), bytes))
+  if (!bytesEqual(canonicalCbor(value), view))
     throw new Error('Non-canonical V5 CBOR payload.');
   return value;
 }
@@ -561,10 +648,16 @@ class CborReader {
 }
 
 export function bytesToDigest(bytes: Uint8Array): Digest {
-  if (!(bytes instanceof Uint8Array) || bytes.length !== 32) {
+  let view: Uint8Array;
+  try {
+    view = toUint8ArrayView(bytes, 'Digest bytes');
+  } catch {
     throw new Error('Digest bytes must be a 32-byte Uint8Array.');
   }
-  return `${SHA256_PREFIX}${Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+  if (view.length !== 32) {
+    throw new Error('Digest bytes must be a 32-byte Uint8Array.');
+  }
+  return `${SHA256_PREFIX}${Array.from(view, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 
 function concat(a: Uint8Array, b: Uint8Array): Uint8Array {

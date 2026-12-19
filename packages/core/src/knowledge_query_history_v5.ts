@@ -140,7 +140,7 @@ function snapshotHistory(
   const historyRoot = top.historyRoot;
   if (version !== 1 || !arrayIsArray(entriesInput) || !isDigest(historyRoot))
     throw new Error(malformed);
-  let previousAt = -1;
+  let previousAt = 0;
   const entries: KnowledgeQueryHistoryEntryV1[] = [];
   const count = entriesInput.length;
   // The snapshot copy is an ordinary array whose holes are absent indices.
