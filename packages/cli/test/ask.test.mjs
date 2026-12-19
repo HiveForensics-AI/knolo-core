@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:http';
@@ -62,7 +62,7 @@ test('ask sends the excerpt to the model and prints the citation', async () => {
         return jsonResponse({ hits: [hit(excerpt)] });
       }
       return jsonResponse({
-        choices: [{ message: { content: 'Refunds are available for 30 days.' } }],
+        choices: [{ finish_reason: 'stop', message: { content: 'Refunds are available for 30 days.' } }],
       });
     },
     print: (value) => printed.push(value),
@@ -168,6 +168,45 @@ test('a refused model connection prints the excerpts and exits 2', async () => {
   assert.match(printed.join('\n'), /order page/);
   assert.match(printed.join('\n'), /hive\/refunds@1\.0\.0 chunk-1/);
 });
+
+for (const reason of ['length', 'content_filter', 'tool_calls', 'function_call']) {
+  test(`ask falls back to evidence when the model stops for ${reason}`, async (t) => {
+    const excerpt = 'Refunds are available within 30 days of delivery.';
+    const hub = await listenJson({ hits: [hit(excerpt)] });
+    t.after(() => hub.close());
+    const model = await listenJson({
+      choices: [{ finish_reason: reason, message: { content: 'You have up to' } }],
+    });
+    t.after(() => model.close());
+    const home = mkdtempSync(path.join(tmpdir(), 'knolo-ask-partial-'));
+    t.after(() => rmSync(home, { recursive: true, force: true }));
+
+    await assert.rejects(
+      execFileAsync(process.execPath, [
+        cliPath, 'ask', 'refunds', '--all', '--model', 'fixture',
+        '--hub', hub.url, '--base-url', model.url,
+      ], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          HOME: home,
+          USERPROFILE: home,
+          XDG_CONFIG_HOME: home,
+          KNOLO_MODEL_API_KEY: '',
+        },
+      }),
+      (error) => {
+        assert.equal(error.code, 2);
+        assert.match(error.stderr, new RegExp(reason));
+        assert.doesNotMatch(error.stderr, /You have up to/);
+        assert.doesNotMatch(error.stdout, /You have up to|Citations:/);
+        assert.ok(error.stdout.includes(excerpt));
+        assert.ok(error.stdout.includes(digest(excerpt)));
+        return true;
+      }
+    );
+  });
+}
 
 test('a logged-in user sends the stored token only to Hub', async () => {
   const { runHubAsk } = await loadAsk();

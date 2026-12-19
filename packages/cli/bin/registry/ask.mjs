@@ -317,10 +317,17 @@ export async function runHubAsk(
     modelBody = undefined;
   }
 
+  // A successful response can still contain only a fragment of an answer.
+  // Local chat servers may omit finish_reason entirely.
+  const reason = modelBody?.choices?.[0]?.finish_reason;
+  const incomplete = modelResponse?.ok &&
+    ['length', 'content_filter', 'tool_calls', 'function_call'].includes(reason);
   const answer = modelResponse?.ok ? answerText(modelBody) : '';
-  if (!answer) {
+  if (incomplete || !answer) {
     const status = typeof modelResponse?.status === 'number' ? modelResponse.status : 'error';
-    printError(`Model endpoint returned HTTP ${status}. Excerpts follow.`);
+    printError(incomplete
+      ? `Model stopped before completing the answer (${reason}). Excerpts follow.`
+      : `Model endpoint returned HTTP ${status}. Excerpts follow.`);
     printEvidence(skills, hits, print);
     return { exitCode: 2, registry, hits, skills, calls: 2 };
   }
