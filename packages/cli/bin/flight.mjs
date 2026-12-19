@@ -150,20 +150,28 @@ async function readFlightLogBinding(imagePath) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`FLIGHT_EVENTS_INVALID: ${message}`);
   }
-  const logs = image.objects.filter((object) => object.meta && object.meta.role === 'flight-log');
+  const logs = image.objects.filter(
+    (object) =>
+      object.kind === 'metadata' &&
+      object.meta &&
+      Object.hasOwn(object.meta, 'role') &&
+      object.meta.role === 'flight-log'
+  );
   if (logs.length !== 1) {
     throw new Error('FLIGHT_EVENTS_INVALID: image must contain one flight-log object.');
   }
-  const sha256 = logs[0].meta.logSha256;
-  const rawLength = logs[0].meta.byteLength;
-  const byteLength = typeof rawLength === 'number' ? rawLength : Number(rawLength);
-  const lengthText = typeof rawLength === 'string' ? rawLength : String(rawLength);
+  const meta = logs[0].meta;
+  const sha256 = Object.hasOwn(meta, 'logSha256') ? meta.logSha256 : undefined;
+  const rawLength = Object.hasOwn(meta, 'byteLength') ? meta.byteLength : undefined;
+  const validRawLength =
+    (typeof rawLength === 'number' && Number.isSafeInteger(rawLength) && rawLength >= 0) ||
+    (typeof rawLength === 'string' && /^(?:0|[1-9]\d*)$/.test(rawLength));
+  const byteLength = validRawLength ? Number(rawLength) : Number.NaN;
   if (
     typeof sha256 !== 'string' ||
     !DIGEST.test(sha256) ||
     !Number.isSafeInteger(byteLength) ||
-    byteLength < 0 ||
-    lengthText !== String(byteLength)
+    byteLength < 0
   ) {
     throw new Error('FLIGHT_EVENTS_INVALID: flight-log metadata is not a sha256 and byte length.');
   }
