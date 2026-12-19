@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +13,7 @@ function printUsage() {
 }
 
 function validateName(name) {
-  return /^[a-z0-9][a-z0-9-_]*$/i.test(name);
+  return name.length <= 214 && /^[a-z0-9][a-z0-9-_]*$/.test(name);
 }
 
 function scaffold(projectName) {
@@ -23,14 +23,19 @@ function scaffold(projectName) {
   }
 
   mkdirSync(destination, { recursive: true });
-  cpSync(TEMPLATE_DIR, destination, { recursive: true });
-  // npm omits .gitignore from the tarball. Restore its name in the app.
-  renameSync(path.join(destination, 'gitignore'), path.join(destination, '.gitignore'));
+  try {
+    cpSync(TEMPLATE_DIR, destination, { recursive: true });
+    // npm omits .gitignore from the tarball. Restore its name in the app.
+    renameSync(path.join(destination, 'gitignore'), path.join(destination, '.gitignore'));
 
-  const packageJsonPath = path.join(destination, 'package.json');
-  const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
-  parsed.name = projectName;
-  writeFileSync(packageJsonPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+    const packageJsonPath = path.join(destination, 'package.json');
+    const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+    parsed.name = projectName;
+    writeFileSync(packageJsonPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+  } catch (error) {
+    rmSync(destination, { recursive: true, force: true });
+    throw error;
+  }
 
   console.log(`\n✔ Created ${projectName}`);
   console.log('\nNext steps:');
@@ -50,7 +55,7 @@ function main() {
 
   const [projectName] = args;
   if (!validateName(projectName)) {
-    console.error('Project name must start with a letter/number and only include letters, numbers, - or _.');
+    console.error('Project name must be at most 214 characters, start with a lowercase letter/number, and only include lowercase letters, numbers, - or _.');
     process.exit(1);
   }
 
