@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 
 import extract_ulog
@@ -164,12 +165,22 @@ def as_record(message):
     return kind, fields
 
 
+def _finite_int(value, *, allow_bool: bool = False) -> int | None:
+    if isinstance(value, bool) and not allow_bool:
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def time_us(fields):
     if "TimeUS" not in fields:
         return None
-    try:
-        value = int(fields["TimeUS"])
-    except (TypeError, ValueError):
+    value = _finite_int(fields["TimeUS"])
+    if value is None:
         return None
     if value < 0:
         return 0
@@ -177,9 +188,8 @@ def time_us(fields):
 
 
 def arm_name(value):
-    try:
-        number = int(value)
-    except (TypeError, ValueError):
+    number = _finite_int(value, allow_bool=True)
+    if number is None:
         return None
     return "armed" if number != 0 else "disarmed"
 
@@ -190,11 +200,8 @@ def mode_token(fields):
         raw = fields.get("ModeNum")
     if raw is None:
         return None
-    try:
-        number = int(raw)
-    except (TypeError, ValueError):
-        return None
-    if number < 0:
+    number = _finite_int(raw)
+    if number is None or number < 0:
         return None
     token = f"mode-{number}"
     if not extract_ulog.token_ok(token):
@@ -204,10 +211,11 @@ def mode_token(fields):
 
 def err_edge(fields, err_active):
     """Return (rising, failsafe name or None for a link) or None for no edge."""
-    try:
-        subsys = int(fields["Subsys"])
-        code = int(fields["ECode"])
-    except (KeyError, TypeError, ValueError):
+    if "Subsys" not in fields or "ECode" not in fields:
+        return None
+    subsys = _finite_int(fields["Subsys"])
+    code = _finite_int(fields["ECode"])
+    if subsys is None or code is None:
         return None
     if subsys in FAILSAFE_NAMES:
         name = FAILSAFE_NAMES[subsys]
@@ -231,12 +239,19 @@ def err_edge(fields, err_active):
 
 def remaining_pct(fields):
     raw = fields.get("Inst", 0)
-    try:
-        if int(raw) != 0 or "RemPct" not in fields:
-            return None
-        return float(fields["RemPct"])
-    except (TypeError, ValueError):
+    inst = _finite_int(raw)
+    if inst != 0 or "RemPct" not in fields:
         return None
+    value = fields["RemPct"]
+    if isinstance(value, bool):
+        return None
+    try:
+        level = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(level):
+        return None
+    return level
 
 
 def write_document(log_path: str, out_path: str, events: list[dict]) -> int:
@@ -245,7 +260,8 @@ def write_document(log_path: str, out_path: str, events: list[dict]) -> int:
     if len(events) > MAX_EVENTS:
         print(f"FLIGHT_TOO_MANY_EVENTS: event count {len(events)} exceeds {MAX_EVENTS}", file=sys.stderr)
         return 1
-    raw = open(log_path, "rb").read()
+    with open(log_path, "rb") as handle:
+        raw = handle.read()
     document = {
         "format": "flight-events-1",
         "parser": {"id": PARSER_ID, "version": PINNED_VERSION},
