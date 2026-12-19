@@ -33,51 +33,165 @@ export type {
   PolicyClass,
 } from '../../experimental/kar/authoring/index.js';
 
+const DEFAULT_CEG_LIMITS = Object.freeze({ ...CEG_LIMITS });
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
-function findInvalidObjectStructure(
+type SnapshotResult =
+  | { ok: true; value: unknown; height: number }
+  | { ok: false; code: 'CEG_SOURCE_INVALID' | 'CEG_LIMIT_EXCEEDED'; path: string; message: string };
+
+function snapshotPlainStructure(
   value: unknown,
   path: string,
-  seen: Set<object>
-): { path: string; message: string } | undefined {
-  if (value === null || typeof value !== 'object') return undefined;
-  if (seen.has(value)) {
-    return { path, message: 'CEG Source object must not contain circular references.' };
+  active: Set<object>,
+  memo: Map<object, { value: unknown; height: number }>,
+  depth: number
+): SnapshotResult {
+  if (value === null || typeof value !== 'object') {
+    return { ok: true, value, height: 0 };
   }
+  if (active.has(value)) {
+    return {
+      ok: false,
+      code: 'CEG_SOURCE_INVALID',
+      path,
+      message: 'CEG Source object must not contain circular references.',
+    };
+  }
+  if (depth > DEFAULT_CEG_LIMITS.maxDepth) {
+    return {
+      ok: false,
+      code: 'CEG_LIMIT_EXCEEDED',
+      path,
+      message: `CEG Source nesting exceeds maxDepth (${DEFAULT_CEG_LIMITS.maxDepth}).`,
+    };
+  }
+  const cached = memo.get(value);
+  if (cached !== undefined) {
+    if (depth + cached.height > DEFAULT_CEG_LIMITS.maxDepth) {
+      return {
+        ok: false,
+        code: 'CEG_LIMIT_EXCEEDED',
+        path,
+        message: `CEG Source nesting exceeds maxDepth (${DEFAULT_CEG_LIMITS.maxDepth}).`,
+      };
+    }
+    return { ok: true, value: cached.value, height: cached.height };
+  }
+
   if (Array.isArray(value)) {
-    seen.add(value);
-    for (let i = 0; i < value.length; i++) {
-      if (!Object.prototype.hasOwnProperty.call(value, i)) {
-        seen.delete(value);
-        return { path: `${path}[${i}]`, message: 'CEG Source arrays must not contain sparse holes.' };
+    active.add(value);
+    const len = value.length;
+    const copy: unknown[] = [];
+    let height = 0;
+    try {
+      for (let i = 0; i < len; i++) {
+        if (value.length !== len) {
+          return {
+            ok: false,
+            code: 'CEG_SOURCE_INVALID',
+            path,
+            message: 'CEG Source array length changed during validation.',
+          };
+        }
+        const elemPath = `${path}[${i}]`;
+        if (!Object.prototype.hasOwnProperty.call(value, i)) {
+          return {
+            ok: false,
+            code: 'CEG_SOURCE_INVALID',
+            path: elemPath,
+            message: 'CEG Source arrays must not contain sparse holes.',
+          };
+        }
+        let rawElem: unknown;
+        try {
+          rawElem = value[i];
+        } catch {
+          return {
+            ok: false,
+            code: 'CEG_SOURCE_INVALID',
+            path: elemPath,
+            message: 'CEG Source array element threw while reading.',
+          };
+        }
+        if (value.length !== len) {
+          return {
+            ok: false,
+            code: 'CEG_SOURCE_INVALID',
+            path,
+            message: 'CEG Source array length changed during validation.',
+          };
+        }
+        const nested = snapshotPlainStructure(rawElem, elemPath, active, memo, depth + 1);
+        if (!nested.ok) return nested;
+        copy.push(nested.value);
+        if (rawElem !== null && typeof rawElem === 'object') {
+          height = Math.max(height, 1 + nested.height);
+        }
       }
-      const nested = findInvalidObjectStructure(value[i], `${path}[${i}]`, seen);
-      if (nested) {
-        seen.delete(value);
-        return nested;
+      if (value.length !== len) {
+        return {
+          ok: false,
+          code: 'CEG_SOURCE_INVALID',
+          path,
+          message: 'CEG Source array length changed during validation.',
+        };
       }
+    } finally {
+      active.delete(value);
     }
-    seen.delete(value);
-    return undefined;
+    memo.set(value, { value: copy, height });
+    return { ok: true, value: copy, height };
   }
+
   if (!isPlainObject(value)) {
-    return { path, message: 'CEG Source values must be plain objects.' };
+    return {
+      ok: false,
+      code: 'CEG_SOURCE_INVALID',
+      path,
+      message: 'CEG Source values must be plain objects.',
+    };
   }
-  seen.add(value);
-  for (const key of Object.keys(value)) {
-    const childPath = path ? `${path}.${key}` : key;
-    const nested = findInvalidObjectStructure(value[key], childPath, seen);
-    if (nested) {
-      seen.delete(value);
-      return nested;
+
+  active.add(value);
+  const copy: Record<string, unknown> = {};
+  let height = 0;
+  try {
+    for (const key of Object.keys(value)) {
+      const childPath = path ? `${path}.${key}` : key;
+      let rawChild: unknown;
+      try {
+        rawChild = value[key];
+      } catch {
+        return {
+          ok: false,
+          code: 'CEG_SOURCE_INVALID',
+          path: childPath,
+          message: 'CEG Source property threw while reading.',
+        };
+      }
+      const nested = snapshotPlainStructure(rawChild, childPath, active, memo, depth + 1);
+      if (!nested.ok) return nested;
+      Object.defineProperty(copy, key, {
+        value: nested.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+      if (rawChild !== null && typeof rawChild === 'object') {
+        height = Math.max(height, 1 + nested.height);
+      }
     }
+  } finally {
+    active.delete(value);
   }
-  seen.delete(value);
-  return undefined;
+  memo.set(value, { value: copy, height });
+  return { ok: true, value: copy, height };
 }
 
 /** Validate one CEG Source document or YAML/JSON text. This does not compile a sidecar. */
@@ -96,19 +210,19 @@ export function validateCegSource(source: unknown): ReturnType<typeof interpretC
       ],
     };
   }
-  const invalid = findInvalidObjectStructure(source, '', new Set());
-  if (invalid) {
+  const snapshot = snapshotPlainStructure(source, '', new Set(), new Map(), 0);
+  if (!snapshot.ok) {
     return {
       ok: false,
       diagnostics: [
         {
           severity: 'error',
-          code: 'CEG_SOURCE_INVALID',
-          path: invalid.path,
-          message: invalid.message,
+          code: snapshot.code,
+          path: snapshot.path,
+          message: snapshot.message,
         },
       ],
     };
   }
-  return interpretCegSource(source, CEG_LIMITS);
+  return interpretCegSource(snapshot.value, DEFAULT_CEG_LIMITS);
 }

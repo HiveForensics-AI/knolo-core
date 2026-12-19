@@ -44,22 +44,33 @@ export class KnowledgeSyncReplayCacheV1 {
   private readonly entries = new Map<Digest, number>();
 
   constructor(options: KnowledgeSyncReplayCacheOptionsV1 = {}, initialEntries: KnowledgeSyncReplayEntryV1[] = []) {
-    const maxEntries = options.maxEntries ?? 1024;
-    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw new Error('V5 sync replay cache capacity must be a positive safe integer.');
+    if (!isRecord(options)) throw new Error('Malformed V5 sync replay cache options.');
+    const rawMax = ownField(options, 'maxEntries');
+    const maxEntries = rawMax === undefined ? 1024 : rawMax;
+    if (typeof maxEntries !== 'number' || !Number.isSafeInteger(maxEntries) || maxEntries < 1) throw new Error('V5 sync replay cache capacity must be a positive safe integer.');
+    const rawOnChange = ownField(options, 'onChange');
+    if (rawOnChange !== undefined && typeof rawOnChange !== 'function') throw new Error('V5 sync replay cache onChange must be a function.');
     this.maxEntries = maxEntries;
-    this.onChange = options.onChange;
+    this.onChange = rawOnChange as ((state: KnowledgeSyncReplayStateV1) => void) | undefined;
     if (!Array.isArray(initialEntries) || initialEntries.length > maxEntries) throw new Error('Malformed V5 sync replay state entries.');
     const seen = new Set<string>();
-    for (const entry of initialEntries) {
-      if (!entry || typeof entry !== 'object' || !isDigest(entry.requestId) || !isNonNegativeSafeInteger(entry.expiresAt) || seen.has(entry.requestId)) throw new Error('Malformed V5 sync replay state entries.');
-      seen.add(entry.requestId);
-      this.entries.set(entry.requestId, entry.expiresAt);
+    for (let i = 0; i < initialEntries.length; i += 1) {
+      if (!hasOwn(initialEntries, i)) throw new Error('Malformed V5 sync replay state entries.');
+      const entry = initialEntries[i];
+      if (!isRecord(entry)) throw new Error('Malformed V5 sync replay state entries.');
+      const requestId = ownField(entry, 'requestId');
+      const expiresAt = ownField(entry, 'expiresAt');
+      if (!isDigest(requestId) || !isNonNegativeSafeInteger(expiresAt) || seen.has(requestId)) throw new Error('Malformed V5 sync replay state entries.');
+      seen.add(requestId);
+      this.entries.set(requestId, expiresAt);
     }
   }
 
   static fromState(state: KnowledgeSyncReplayStateV1, options: Omit<KnowledgeSyncReplayCacheOptionsV1, 'maxEntries'> = {}): KnowledgeSyncReplayCacheV1 {
+    if (!isRecord(options)) throw new Error('Malformed V5 sync replay cache options.');
     validateReplayState(state);
-    return new KnowledgeSyncReplayCacheV1({ ...options, maxEntries: state.maxEntries }, state.entries);
+    const onChange = ownField(options, 'onChange');
+    return new KnowledgeSyncReplayCacheV1({ ...(onChange === undefined ? {} : { onChange: onChange as (state: KnowledgeSyncReplayStateV1) => void }), maxEntries: state.maxEntries }, state.entries);
   }
 
   get size(): number { return this.entries.size; }
@@ -75,12 +86,15 @@ export class KnowledgeSyncReplayCacheV1 {
   /** Record a request only after its authenticated exchange has succeeded. */
   acceptVerifiedRequest(request: Pick<KnowledgeSyncRequestV1, 'requestId' | 'expiresAt'>, now: number): void {
     validateNow(now);
-    validateDigest(request.requestId);
-    if (!Number.isSafeInteger(request.expiresAt) || now >= request.expiresAt) throw new Error('V5 sync request is outside its validity window.');
+    if (!isRecord(request)) throw new Error('Malformed V5 sync request.');
+    const requestId = ownField(request, 'requestId');
+    const expiresAt = ownField(request, 'expiresAt');
+    if (!isDigest(requestId)) throw new Error(`Invalid digest: ${String(requestId)}`);
+    if (!isNonNegativeSafeInteger(expiresAt) || now >= expiresAt) throw new Error('V5 sync request is outside its validity window.');
     const next = this.entriesAt(now);
-    if (next.has(request.requestId)) throw new Error('V5 sync request replay detected.');
+    if (next.has(requestId)) throw new Error('V5 sync request replay detected.');
     if (next.size >= this.maxEntries) throw new Error('V5 sync replay cache capacity exhausted.');
-    next.set(request.requestId, request.expiresAt);
+    next.set(requestId, expiresAt);
     this.commit(next);
   }
 
@@ -152,9 +166,10 @@ export function verifyKnowledgeSyncExchangeV5(
   response: KnowledgeSyncResponseV1,
   options: KnowledgeSyncExchangeVerificationOptionsV1,
 ): void {
+  const replayCache = requireReplayCache(options);
   verifyKnowledgeSyncRequestV5(request, options);
   verifyKnowledgeSyncResponseV5(request, response, options);
-  options.replayCache.acceptVerifiedRequest(request, options.now);
+  replayCache.acceptVerifiedRequest(request, options.now);
 }
 
 /** Async counterpart for WebCrypto and other asynchronous signature providers. */
@@ -163,9 +178,11 @@ export async function verifyKnowledgeSyncExchangeV5Async(
   response: KnowledgeSyncResponseV1,
   options: KnowledgeSyncExchangeAsyncVerificationOptionsV1,
 ): Promise<void> {
-  await verifyKnowledgeSyncRequestV5Async(request, options);
-  await verifyKnowledgeSyncResponseV5Async(request, response, options);
-  options.replayCache.acceptVerifiedRequest(request, options.now);
+  const replayCache = requireReplayCache(options);
+  const boundRequest = snapshotSyncRequest(request);
+  await verifyKnowledgeSyncRequestV5Async(boundRequest, options);
+  await verifyKnowledgeSyncResponseV5Async(boundRequest, response, options);
+  replayCache.acceptVerifiedRequest(boundRequest, options.now);
 }
 
 /**
@@ -177,13 +194,19 @@ export async function exchangeKnowledgeSyncOverTransportV5(
   request: KnowledgeSyncRequestV1,
   options: KnowledgeSyncTransportExchangeOptionsV1,
 ): Promise<KnowledgeSyncTransportExchangeResultV1> {
-  const requestBytes = encodeKnowledgeSyncRequestV1(request);
-  await verifyKnowledgeSyncRequestV5Async(request, options);
-  if (options.replayCache.has(request.requestId, options.now)) throw new Error('V5 sync request replay detected.');
-  const responseBytes = asTransportBytes(await options.transport.request(requestBytes.slice()));
+  const replayCache = requireReplayCache(options);
+  const transport = ownField(options as unknown as Record<string, unknown>, 'transport');
+  if (!isRecord(transport) || typeof ownField(transport, 'request') !== 'function') {
+    throw new Error('Malformed V5 sync transport.');
+  }
+  const boundRequest = snapshotSyncRequest(request);
+  const requestBytes = encodeKnowledgeSyncRequestV1(boundRequest);
+  await verifyKnowledgeSyncRequestV5Async(boundRequest, options);
+  if (replayCache.has(boundRequest.requestId, options.now)) throw new Error('V5 sync request replay detected.');
+  const responseBytes = asTransportBytes(await (transport.request as KnowledgeSyncTransportV1['request'])(requestBytes.slice()));
   const response = decodeKnowledgeSyncResponseV1(responseBytes);
-  await verifyKnowledgeSyncExchangeV5Async(request, response, options);
-  return { request, response, requestBytes, responseBytes };
+  await verifyKnowledgeSyncExchangeV5Async(boundRequest, response, options);
+  return { request: boundRequest, response, requestBytes, responseBytes };
 }
 
 /** Exchange signed metadata and a complete verified Knowledge Image over a host transport. */
@@ -191,29 +214,127 @@ export async function exchangeKnowledgeSyncImageOverTransportV5(
   request: KnowledgeSyncRequestV1,
   options: KnowledgeSyncImageTransportExchangeOptionsV1,
 ): Promise<KnowledgeSyncImageTransportExchangeResultV1> {
-  const requestBytes = encodeKnowledgeSyncRequestV1(request);
-  await verifyKnowledgeSyncRequestV5Async(request, options);
-  if (options.replayCache.has(request.requestId, options.now)) throw new Error('V5 sync request replay detected.');
-  const transfer = await options.transport.requestImage(requestBytes.slice());
-  const responseBytes = asTransportBytes(transfer.responseBytes);
-  const imageBytes = asTransportBytes(transfer.imageBytes);
+  const replayCache = requireReplayCache(options);
+  const transport = ownField(options as unknown as Record<string, unknown>, 'transport');
+  if (!isRecord(transport) || typeof ownField(transport, 'requestImage') !== 'function') {
+    throw new Error('Malformed V5 sync image transport.');
+  }
+  const boundRequest = snapshotSyncRequest(request);
+  const requestBytes = encodeKnowledgeSyncRequestV1(boundRequest);
+  await verifyKnowledgeSyncRequestV5Async(boundRequest, options);
+  if (replayCache.has(boundRequest.requestId, options.now)) throw new Error('V5 sync request replay detected.');
+  const transfer = await (transport.requestImage as KnowledgeSyncImageTransportV1['requestImage'])(requestBytes.slice());
+  if (!isRecord(transfer)) throw new Error('Malformed V5 sync transfer payload.');
+  const responseBytes = asTransportBytes(ownField(transfer, 'responseBytes'));
+  const imageBytes = asTransportBytes(ownField(transfer, 'imageBytes'));
   const response = decodeKnowledgeSyncResponseV1(responseBytes);
-  await verifyKnowledgeSyncResponseV5Async(request, response, options);
+  await verifyKnowledgeSyncResponseV5Async(boundRequest, response, options);
   const image = mountKnowledgeImageV5(imageBytes);
   if (image.stateRoot !== response.summary.stateRoot) throw new Error('V5 sync transfer image state root mismatch.');
   verifyKnowledgeSyncSummaryV5(image, response.summary);
   if (response.objectIds.some((id) => !image.objects.some((object) => object.id === id)) || response.eventIds.some((id) => !image.events.some((event) => event.id === id))) throw new Error('V5 sync transfer response references missing image records.');
-  options.replayCache.acceptVerifiedRequest(request, options.now);
-  return { request, response, requestBytes, responseBytes, image, imageBytes };
+  replayCache.acceptVerifiedRequest(boundRequest, options.now);
+  return { request: boundRequest, response, requestBytes, responseBytes, image, imageBytes };
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteOffset')?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteLength')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH = typeof SharedArrayBuffer === 'function' ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get : undefined;
+
+function hasOwn(value: object, key: PropertyKey): boolean { return Object.prototype.hasOwnProperty.call(value, key); }
+function ownField(record: Record<string, unknown>, key: string): unknown { return hasOwn(record, key) ? record[key] : undefined; }
+function isRecord(value: unknown): value is Record<string, unknown> { return Boolean(value) && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Uint8Array); }
+function requireReplayCache(options: unknown): KnowledgeSyncReplayCacheV1 {
+  if (!isRecord(options)) throw new Error('Malformed V5 sync exchange options.');
+  const cache = ownField(options, 'replayCache');
+  if (!cache || typeof cache !== 'object' || typeof (cache as KnowledgeSyncReplayCacheV1).acceptVerifiedRequest !== 'function' || typeof (cache as KnowledgeSyncReplayCacheV1).has !== 'function') {
+    throw new Error('Malformed V5 sync replay cache.');
+  }
+  return cache as KnowledgeSyncReplayCacheV1;
+}
+function snapshotSyncRequest(request: KnowledgeSyncRequestV1): KnowledgeSyncRequestV1 {
+  if (!isRecord(request)) throw new Error('Malformed V5 sync request.');
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(request)) {
+    const val = (request as unknown as Record<string, unknown>)[key];
+    Object.defineProperty(out, key, {
+      value: val instanceof Uint8Array ? val.slice() : val,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out as unknown as KnowledgeSyncRequestV1;
+}
 function validateDigest(value: Digest): void { digestBytes(value); }
 function validateNow(now: number): void { if (!isNonNegativeSafeInteger(now)) throw new Error('V5 sync replay cache time must be a non-negative safe integer.'); }
 function isNonNegativeSafeInteger(value: unknown): value is number { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0); }
 function bytesEqual(left: Uint8Array, right: Uint8Array): boolean { if (left.length !== right.length) return false; for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return false; return true; }
-function asTransportBytes(input: ArrayBufferLike | Uint8Array): Uint8Array { return input instanceof Uint8Array ? input.slice() : new Uint8Array(input); }
+function asTransportBytes(input: unknown): Uint8Array {
+  if (ArrayBuffer.isView(input)) {
+    let isU8 = false;
+    if (TYPED_ARRAY_TAG) {
+      try { isU8 = TYPED_ARRAY_TAG.call(input) === 'Uint8Array'; } catch { isU8 = false; }
+    } else {
+      isU8 = input instanceof Uint8Array;
+    }
+    if (!isU8) throw new Error('Malformed V5 sync transport bytes.');
+    try {
+      const buffer = TYPED_ARRAY_BUFFER ? (TYPED_ARRAY_BUFFER.call(input) as ArrayBufferLike) : (input as Uint8Array).buffer;
+      const byteOffset = TYPED_ARRAY_BYTE_OFFSET ? (TYPED_ARRAY_BYTE_OFFSET.call(input) as number) : (input as Uint8Array).byteOffset;
+      const byteLength = TYPED_ARRAY_BYTE_LENGTH ? (TYPED_ARRAY_BYTE_LENGTH.call(input) as number) : (input as Uint8Array).byteLength;
+      return new Uint8Array(buffer, byteOffset, byteLength).slice();
+    } catch {
+      throw new Error('Malformed V5 sync transport bytes.');
+    }
+  }
+  if (input && typeof input === 'object') {
+    if (ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        ARRAY_BUFFER_BYTE_LENGTH.call(input);
+        return new Uint8Array(input as ArrayBuffer).slice();
+      } catch {
+        // Not a live ArrayBuffer.
+      }
+    } else if (input instanceof ArrayBuffer) {
+      try { return new Uint8Array(input).slice(); } catch { throw new Error('Malformed V5 sync transport bytes.'); }
+    }
+    if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+      try {
+        SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(input);
+        return new Uint8Array(input as SharedArrayBuffer).slice();
+      } catch {
+        // Not a SharedArrayBuffer.
+      }
+    }
+  }
+  throw new Error('Malformed V5 sync transport bytes.');
+}
 function replayState(maxEntries: number, entries: Map<Digest, number>): KnowledgeSyncReplayStateV1 { const ordered = [...entries].map(([requestId, expiresAt]) => ({ requestId, expiresAt })).sort((left, right) => compareUtf8(left.requestId, right.requestId)); const body = { entries: ordered, maxEntries, version: 1 as const }; return { ...body, cacheRoot: digestDomain('sync-replay-cache', canonicalCbor(body as unknown as CborValue)) }; }
-function validateReplayState(state: KnowledgeSyncReplayStateV1): void { if (!state || typeof state !== 'object' || state.version !== 1 || !Number.isSafeInteger(state.maxEntries) || state.maxEntries < 1 || !Array.isArray(state.entries) || state.entries.length > state.maxEntries || !isDigest(state.cacheRoot)) throw new Error('Malformed V5 sync replay state.'); for (let i = 0; i < state.entries.length; i++) { const entry = state.entries[i]; if (!entry || typeof entry !== 'object' || !isDigest(entry.requestId) || !isNonNegativeSafeInteger(entry.expiresAt) || i > 0 && compareUtf8(state.entries[i - 1].requestId, entry.requestId) >= 0) throw new Error('Malformed V5 sync replay state entries.'); } const body = { entries: state.entries, maxEntries: state.maxEntries, version: 1 as const }; if (digestDomain('sync-replay-cache', canonicalCbor(body as unknown as CborValue)) !== state.cacheRoot) throw new Error('V5 sync replay state root mismatch.'); }
+function validateReplayState(state: KnowledgeSyncReplayStateV1): void {
+  if (!isRecord(state)) throw new Error('Malformed V5 sync replay state.');
+  const version = ownField(state, 'version');
+  const maxEntries = ownField(state, 'maxEntries');
+  const entries = ownField(state, 'entries');
+  const cacheRoot = ownField(state, 'cacheRoot');
+  if (version !== 1 || typeof maxEntries !== 'number' || !Number.isSafeInteger(maxEntries) || maxEntries < 1 || !Array.isArray(entries) || entries.length > maxEntries || !isDigest(cacheRoot)) throw new Error('Malformed V5 sync replay state.');
+  const normalizedEntries: KnowledgeSyncReplayEntryV1[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    if (!hasOwn(entries, i)) throw new Error('Malformed V5 sync replay state entries.');
+    const entry = entries[i];
+    if (!isRecord(entry)) throw new Error('Malformed V5 sync replay state entries.');
+    const requestId = ownField(entry, 'requestId');
+    const expiresAt = ownField(entry, 'expiresAt');
+    if (!isDigest(requestId) || !isNonNegativeSafeInteger(expiresAt) || (i > 0 && compareUtf8(normalizedEntries[i - 1].requestId, requestId) >= 0)) throw new Error('Malformed V5 sync replay state entries.');
+    normalizedEntries.push({ requestId, expiresAt });
+  }
+  const body = { entries: normalizedEntries, maxEntries, version: 1 as const };
+  if (digestDomain('sync-replay-cache', canonicalCbor(body as unknown as CborValue)) !== cacheRoot) throw new Error('V5 sync replay state root mismatch.');
+}
 function isDigest(value: unknown): value is Digest { if (typeof value !== 'string') return false; try { digestBytes(value); return true; } catch { return false; } }
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
 function asRecord(value: CborValue): Record<string, CborValue> { if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Uint8Array) throw new Error('Malformed V5 sync replay state map.'); return value as Record<string, CborValue>; }

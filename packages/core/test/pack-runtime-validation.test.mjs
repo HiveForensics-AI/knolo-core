@@ -140,12 +140,15 @@ test('pack.runtime mounts valid legacy packs and rejects postings byte-length ov
   }
 });
 
-test('a mixed legacy blocks array is normalized element by element', () => {
-  const pack = mountPackFromBuffer(
-    buildLegacyPack({
-      meta: { version: 2, stats: { docs: 1, blocks: 3, terms: 1 } },
-      blocks: ['hello world', { text: 'second' }, 42],
-    })
+test('a mixed legacy blocks array is rejected', () => {
+  assert.throws(
+    () =>
+      mountPackFromBuffer(
+        buildLegacyPack({
+          meta: { version: 2, stats: { docs: 1, blocks: 3, terms: 1 } },
+          blocks: ['hello world', { text: 'second' }, 42],
+        })
+      ),
+    /Invalid legacy pack block entry/
   );
-  assert.deepEqual(pack.blocks, ['hello world', 'second', '42']);
 });

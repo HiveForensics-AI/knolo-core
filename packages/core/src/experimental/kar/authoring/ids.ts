@@ -55,6 +55,23 @@ export function cegRelationId(from: string, relation: string, to: string): strin
   });
 }
 
+const BINDING_ID_KEYS: ReadonlySet<string> = new Set([
+  'nodeId',
+  'evidenceId',
+  'requirements',
+  'authority',
+  'unauthorized',
+  'validFrom',
+  'validUntil',
+  'provenance',
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export function cegBindingId(parts: {
   nodeId: string;
   evidenceId: string;
@@ -65,28 +82,44 @@ export function cegBindingId(parts: {
   validUntil: string | null;
   provenance: string | null;
 }): string {
-  if (!parts || typeof parts !== 'object' || Array.isArray(parts)) {
-    throw new TypeError('CEG binding id parts must be an object.');
+  if (!isPlainObject(parts)) {
+    throw new TypeError('CEG binding id parts must be a plain object.');
   }
   const record = parts as unknown as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!BINDING_ID_KEYS.has(key)) {
+      throw new TypeError(`Unknown CEG binding id property "${key}".`);
+    }
+  }
   const nodeId = assertNonEmptyString(ownField(record, 'nodeId'), 'nodeId');
   const evidenceId = assertNonEmptyString(ownField(record, 'evidenceId'), 'evidenceId');
   const rawReqs = ownField(record, 'requirements');
   if (!Array.isArray(rawReqs)) {
     throw new TypeError('requirements must be an array.');
   }
+  const reqLen = rawReqs.length;
   const requirements: string[] = [];
   const seen = new Set<string>();
-  for (let i = 0; i < rawReqs.length; i += 1) {
+  for (let i = 0; i < reqLen; i += 1) {
+    if (rawReqs.length !== reqLen) {
+      throw new TypeError('requirements array length changed during validation.');
+    }
     if (!hasOwn(rawReqs, i)) {
       throw new TypeError(`requirements[${i}] must not be a sparse hole.`);
     }
-    const req = assertNonEmptyString(rawReqs[i], `requirements[${i}]`);
+    const rawReq = rawReqs[i];
+    if (rawReqs.length !== reqLen) {
+      throw new TypeError('requirements array length changed during validation.');
+    }
+    const req = assertNonEmptyString(rawReq, `requirements[${i}]`);
     if (seen.has(req)) {
       throw new TypeError(`Duplicate requirement "${req}" in CEG binding id.`);
     }
     seen.add(req);
     requirements.push(req);
+  }
+  if (rawReqs.length !== reqLen) {
+    throw new TypeError('requirements array length changed during validation.');
   }
   requirements.sort(compareUtf16);
   const authority = ownField(record, 'authority');

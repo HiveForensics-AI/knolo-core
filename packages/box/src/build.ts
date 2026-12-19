@@ -460,6 +460,7 @@ async function publishArtifacts(artifacts: StagedArtifact[]): Promise<void> {
   }
 
   const backups: Array<{ live: string; backup: string }> = [];
+  const installed: string[] = [];
   try {
     for (const artifact of artifacts) {
       const backup = `${artifact.live}.prev`;
@@ -471,10 +472,13 @@ async function publishArtifacts(artifacts: StagedArtifact[]): Promise<void> {
       }
       if (artifact.remove) continue;
       await rename(artifact.temp, artifact.live);
+      installed.push(artifact.live);
     }
   } catch (error) {
+    for (const live of installed.reverse()) {
+      await rm(live, { force: true }).catch(() => undefined);
+    }
     for (const item of backups.reverse()) {
-      await rm(item.live, { force: true }).catch(() => undefined);
       await rename(item.backup, item.live).catch(() => undefined);
     }
     await discardTemps(written);
@@ -505,7 +509,10 @@ function isEnoent(error: unknown): boolean {
 async function readPins(output: string): Promise<BoxPins> {
   try {
     const parsed = JSON.parse(
-      await readFile(path.join(output, 'pins.json'), 'utf8')
+      (await readFile(path.join(output, 'pins.json'), 'utf8')).replace(
+        /^\uFEFF/,
+        ''
+      )
     ) as BoxPins;
     if (!parsed || parsed.version !== 1 || !parsed.scopes) {
       return { version: 1, scopes: {}, skipped: [] };
@@ -612,7 +619,10 @@ function autoRebuildPath(output: string): string {
 async function readAutoRebuild(output: string): Promise<BoxAutoRebuild | null> {
   try {
     const parsed = JSON.parse(
-      await readFile(autoRebuildPath(output), 'utf8')
+      (await readFile(autoRebuildPath(output), 'utf8')).replace(
+        /^\uFEFF/,
+        ''
+      )
     ) as StoredAutoRebuild;
     if (
       !parsed ||

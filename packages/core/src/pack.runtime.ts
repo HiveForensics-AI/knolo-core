@@ -65,14 +65,95 @@ export type Pack = {
   claimGraph?: ClaimGraph;
 };
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof ArrayBuffer) return true;
+  try {
+    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !sharedArrayBufferByteLengthGetter ||
+    !value ||
+    typeof value !== 'object'
+  ) {
+    return false;
+  }
+  if (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    value instanceof SharedArrayBuffer
+  ) {
+    return true;
+  }
+  try {
+    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isTypedArrayWithTag(value: unknown, tag: string): boolean {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return typedArrayTagGetter?.call(value) === tag;
+  } catch {
+    return false;
+  }
+}
+
+function isAttachedArrayBuffer(buf: ArrayBuffer): boolean {
+  try {
+    arrayBufferSlice.call(buf, 0, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function assertAttachedArrayBuffer(buf: ArrayBuffer, message: string): void {
+  if (!isAttachedArrayBuffer(buf)) {
+    throw new TypeError(message);
+  }
+}
+
 export function hasSemantic(pack: Pack): boolean {
-  return Boolean(
-    pack.semantic && pack.semantic.dims > 0 && pack.semantic.vecs.length > 0
-  );
+  if (!pack || typeof pack !== 'object' || Array.isArray(pack)) return false;
+  const sem = ownField(pack, 'semantic');
+  if (!isPlainObject(sem)) return false;
+  const dims = ownField(sem, 'dims');
+  const vecs = ownField(sem, 'vecs');
+  if (!isNonNegativeSafeInt(dims) || dims < 1) return false;
+  if (!isTypedArrayWithTag(vecs, 'Int8Array')) return false;
+  const view = vecs as Int8Array;
+  if (isArrayBuffer(view.buffer) && !isAttachedArrayBuffer(view.buffer)) {
+    return false;
+  }
+  return view.length > 0 && view.length % dims === 0;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 function ownField<T extends object, K extends keyof T>(
@@ -107,19 +188,32 @@ export async function mountPack(opts: MountOptions): Promise<Pack> {
 }
 
 export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
-  if (!(buf instanceof ArrayBuffer)) {
+  if (!isArrayBuffer(buf)) {
     throw new TypeError('Invalid pack buffer: expected ArrayBuffer.');
   }
-  if (isPackV4(buf)) return parsePackV4(buf);
-  if (buf.byteLength < 16)
+  assertAttachedArrayBuffer(
+    buf,
+    'Invalid pack buffer: ArrayBuffer is detached.'
+  );
+  let normalizedBuf: ArrayBuffer;
+  if (buf instanceof ArrayBuffer) {
+    normalizedBuf = buf;
+  } else {
+    const crossRealm = buf as ArrayBuffer;
+    const copy = new Uint8Array(crossRealm.byteLength);
+    copy.set(new Uint8Array(crossRealm));
+    normalizedBuf = copy.buffer;
+  }
+  if (isPackV4(normalizedBuf)) return parsePackV4(normalizedBuf);
+  if (normalizedBuf.byteLength < 16)
     throw new Error('Invalid or truncated pack: missing legacy header.');
-  const dv = new DataView(buf);
+  const dv = new DataView(normalizedBuf);
   const dec = getTextDecoder();
   let offset = 0;
 
-  const metaLen = readLength(dv, offset, buf.byteLength, 'metadata');
+  const metaLen = readLength(dv, offset, normalizedBuf.byteLength, 'metadata');
   offset += 4;
-  const metaJson = dec.decode(new Uint8Array(buf, offset, metaLen));
+  const metaJson = dec.decode(new Uint8Array(normalizedBuf, offset, metaLen));
   offset += metaLen;
   const parsedMeta: unknown = JSON.parse(metaJson);
   if (!isPlainObject(parsedMeta)) {
@@ -134,9 +228,9 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     validateAgentRegistry(metaAgents);
   }
 
-  const lexLen = readLength(dv, offset, buf.byteLength, 'lexicon');
+  const lexLen = readLength(dv, offset, normalizedBuf.byteLength, 'lexicon');
   offset += 4;
-  const lexJson = dec.decode(new Uint8Array(buf, offset, lexLen));
+  const lexJson = dec.decode(new Uint8Array(normalizedBuf, offset, lexLen));
   offset += lexLen;
   const lexEntries: unknown = JSON.parse(lexJson);
   if (!Array.isArray(lexEntries)) {
@@ -153,16 +247,19 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     ) {
       throw new Error('Invalid legacy pack lexicon entry.');
     }
+    if (lexicon.has(entry[0])) {
+      throw new Error('Invalid legacy pack lexicon: duplicate term.');
+    }
     lexicon.set(entry[0], entry[1]);
   }
 
-  if (offset + 4 > buf.byteLength)
+  if (offset + 4 > normalizedBuf.byteLength)
     throw new Error('Invalid or truncated pack: missing postings length.');
   const postCount = dv.getUint32(offset, true);
   if (postCount > 128 * 1024 * 1024)
     throw new Error('Legacy postings declaration exceeds safety limit.');
   offset += 4;
-  if (postCount * 4 > buf.byteLength - offset)
+  if (postCount * 4 > normalizedBuf.byteLength - offset)
     throw new Error('Invalid or truncated pack: postings exceeds payload.');
   const postings = new Uint32Array(postCount);
   for (let i = 0; i < postCount; i++) {
@@ -170,11 +267,16 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     offset += 4;
   }
 
-  const blocksLen = readLength(dv, offset, buf.byteLength, 'blocks');
+  const blocksLen = readLength(dv, offset, normalizedBuf.byteLength, 'blocks');
   offset += 4;
-  const blocksJson = dec.decode(new Uint8Array(buf, offset, blocksLen));
+  const blocksJson = dec.decode(
+    new Uint8Array(normalizedBuf, offset, blocksLen)
+  );
   offset += blocksLen;
-  const parsed = JSON.parse(blocksJson);
+  const parsed: unknown = JSON.parse(blocksJson);
+  if (!Array.isArray(parsed)) {
+    throw new Error('Invalid legacy pack blocks.');
+  }
 
   let blocks: string[] = [];
   let headings: (string | null)[] | undefined;
@@ -193,70 +295,86 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   }
   if (blocksAreStrings) {
     blocks = parsed as string[];
-  } else if (Array.isArray(parsed)) {
+  } else {
     blocks = [];
     headings = [];
     docIds = [];
     namespaces = [];
     blockTokenLens = [];
-    for (const it of parsed) {
-      if (it && typeof it === 'object') {
-        blocks.push(String(it.text ?? ''));
-        headings.push(it.heading ?? null);
-        docIds.push(it.docId ?? null);
-        namespaces.push(it.namespace ?? null);
-        blockTokenLens.push(typeof it.len === 'number' ? it.len : 0);
-      } else {
-        blocks.push(String(it ?? ''));
-        headings.push(null);
-        docIds.push(null);
-        namespaces.push(null);
-        blockTokenLens.push(0);
+    for (let i = 0; i < parsed.length; i++) {
+      const it = parsed[i];
+      if (!isPlainObject(it)) {
+        throw new Error('Invalid legacy pack block entry.');
       }
+      const text = ownField(it, 'text');
+      const heading = ownField(it, 'heading');
+      const docId = ownField(it, 'docId');
+      const namespace = ownField(it, 'namespace');
+      const len = ownField(it, 'len');
+      if (
+        typeof text !== 'string' ||
+        (heading !== undefined &&
+          heading !== null &&
+          typeof heading !== 'string') ||
+        (docId !== undefined && docId !== null && typeof docId !== 'string') ||
+        (namespace !== undefined &&
+          namespace !== null &&
+          typeof namespace !== 'string') ||
+        (len !== undefined && !isNonNegativeSafeInt(len))
+      ) {
+        throw new Error('Invalid legacy pack block entry.');
+      }
+      blocks.push(text);
+      headings.push(heading ?? null);
+      docIds.push(docId ?? null);
+      namespaces.push(namespace ?? null);
+      blockTokenLens.push(len ?? 0);
     }
   }
 
   let semantic: Pack['semantic'];
   let claimGraph: ClaimGraph | undefined;
 
-  while (offset < buf.byteLength) {
+  while (offset < normalizedBuf.byteLength) {
     const sectionStart = offset;
-    if (buf.byteLength - offset < 4) break;
+    if (normalizedBuf.byteLength - offset < 4) break;
     const jsonLen = dv.getUint32(offset, true);
     offset += 4;
-    if (jsonLen < 0 || offset + jsonLen > buf.byteLength) {
+    if (jsonLen < 0 || offset + jsonLen > normalizedBuf.byteLength) {
       offset = sectionStart;
       break;
     }
 
-    let parsed: unknown;
+    let sectionParsed: unknown;
     try {
-      const json = dec.decode(new Uint8Array(buf, offset, jsonLen));
-      parsed = JSON.parse(json);
+      const json = dec.decode(new Uint8Array(normalizedBuf, offset, jsonLen));
+      sectionParsed = JSON.parse(json);
     } catch {
       offset = sectionStart;
       break;
     }
     offset += jsonLen;
 
-    if (!semantic && looksLikeSemanticJson(parsed)) {
-      if (buf.byteLength - offset < 4) {
-        offset = sectionStart;
-        break;
+    if (!semantic && looksLikeSemanticJson(sectionParsed)) {
+      if (normalizedBuf.byteLength - offset < 4) {
+        throw new Error(
+          'Invalid or truncated pack: missing semantic blob length.'
+        );
       }
       const semBlobLen = dv.getUint32(offset, true);
       offset += 4;
-      if (semBlobLen < 0 || offset + semBlobLen > buf.byteLength) {
-        offset = sectionStart;
-        break;
+      if (semBlobLen < 0 || offset + semBlobLen > normalizedBuf.byteLength) {
+        throw new Error(
+          'Invalid or truncated pack: semantic blob exceeds payload.'
+        );
       }
-      const semBlob = new Uint8Array(buf, offset, semBlobLen);
+      const semBlob = new Uint8Array(normalizedBuf, offset, semBlobLen);
       offset += semBlobLen;
-      semantic = parseSemanticSection(parsed, semBlob);
+      semantic = parseSemanticSection(sectionParsed, semBlob, blocks.length);
       continue;
     }
 
-    const graph = validateClaimGraph(parsed);
+    const graph = validateClaimGraph(sectionParsed);
     if (!claimGraph && graph) {
       claimGraph = graph;
       continue;
@@ -266,11 +384,23 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     break;
   }
 
-  if (
-    blocks.length > 10_000_000 ||
-    (meta.stats?.blocks ?? blocks.length) !== blocks.length
-  )
+  const rawStats = ownField(meta, 'stats');
+  if (rawStats !== undefined) {
+    if (!isPlainObject(rawStats)) {
+      throw new Error('Invalid legacy pack metadata stats.');
+    }
+    const declaredBlocks = ownField(rawStats, 'blocks');
+    if (
+      declaredBlocks !== undefined &&
+      (!isNonNegativeSafeInt(declaredBlocks) ||
+        declaredBlocks !== blocks.length)
+    ) {
+      throw new Error('Invalid legacy pack block count.');
+    }
+  }
+  if (blocks.length > 10_000_000) {
     throw new Error('Invalid legacy pack block count.');
+  }
   return {
     meta,
     lexicon,
@@ -299,26 +429,36 @@ function readLength(
   return length;
 }
 
-function looksLikeSemanticJson(parsed: unknown): boolean {
-  if (!parsed || typeof parsed !== 'object') return false;
-  const sem = parsed as {
-    version?: number;
-    encoding?: string;
-    blocks?: { vectors?: { byteOffset?: number; length?: number } };
-  };
+function looksLikeSemanticJson(
+  parsed: unknown
+): parsed is Record<string, unknown> {
+  if (!isPlainObject(parsed)) return false;
+  if (
+    ownField(parsed, 'version') !== 1 ||
+    ownField(parsed, 'encoding') !== 'int8_l2norm'
+  ) {
+    return false;
+  }
+  const semBlocks = ownField(parsed, 'blocks');
+  if (!isPlainObject(semBlocks)) return false;
+  const vectors = ownField(semBlocks, 'vectors');
+  if (!isPlainObject(vectors)) return false;
   return (
-    sem.version === 1 &&
-    sem.encoding === 'int8_l2norm' &&
-    typeof sem.blocks?.vectors?.byteOffset === 'number' &&
-    typeof sem.blocks?.vectors?.length === 'number'
+    typeof ownField(vectors, 'byteOffset') === 'number' &&
+    typeof ownField(vectors, 'length') === 'number'
   );
 }
 
-function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
-  const vectors = sem?.blocks?.vectors;
-  const scales = sem?.blocks?.scales;
-  const vecOffset = vectors?.byteOffset ?? 0;
-  const vecLen = vectors?.length ?? 0;
+function parseSemanticSection(
+  sem: Record<string, unknown>,
+  blob: Uint8Array,
+  blockCount: number
+): Pack['semantic'] {
+  const semBlocks = ownField(sem, 'blocks') as Record<string, unknown>;
+  const vectors = ownField(semBlocks, 'vectors') as Record<string, unknown>;
+  const scales = ownField(semBlocks, 'scales');
+  const vecOffset = ownField(vectors, 'byteOffset');
+  const vecLen = ownField(vectors, 'length');
   if (
     !isNonNegativeSafeInt(vecOffset) ||
     !isNonNegativeSafeInt(vecLen) ||
@@ -327,18 +467,41 @@ function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
     throw new Error('Invalid legacy pack semantic vector bounds.');
   }
 
+  const dims = ownField(sem, 'dims');
+  if (!isNonNegativeSafeInt(dims) || dims < 1 || vecLen !== blockCount * dims) {
+    throw new Error(
+      'Invalid legacy pack semantic dimensions or vector alignment.'
+    );
+  }
+
+  const modelId = ownField(sem, 'modelId');
+  if (modelId !== undefined && typeof modelId !== 'string') {
+    throw new Error('Invalid legacy pack semantic modelId.');
+  }
+
+  const perVectorScale = ownField(sem, 'perVectorScale');
+  if (perVectorScale !== undefined && typeof perVectorScale !== 'boolean') {
+    throw new Error('Invalid legacy pack semantic perVectorScale.');
+  }
+
   const vecs = new Int8Array(blob.buffer, blob.byteOffset + vecOffset, vecLen);
 
   let scaleView: Uint16Array | undefined;
-  if (scales) {
-    const scaleLen = scales.length ?? 0;
-    const scaleOffset = scales.byteOffset ?? 0;
+  if (scales !== undefined) {
+    if (!isPlainObject(scales)) {
+      throw new Error('Invalid legacy pack semantic scale bounds.');
+    }
+    const scaleLen = ownField(scales, 'length');
+    const scaleOffset = ownField(scales, 'byteOffset');
     if (
       !isNonNegativeSafeInt(scaleOffset) ||
       !isNonNegativeSafeInt(scaleLen) ||
       scaleOffset + scaleLen * 2 > blob.byteLength
     ) {
       throw new Error('Invalid legacy pack semantic scale bounds.');
+    }
+    if (scaleLen !== blockCount) {
+      throw new Error('Invalid legacy pack semantic scale alignment.');
     }
     const dv = new DataView(
       blob.buffer,
@@ -349,14 +512,18 @@ function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
     for (let i = 0; i < scaleLen; i++) {
       scaleView[i] = dv.getUint16(i * 2, true);
     }
+  } else if (perVectorScale === true) {
+    throw new Error(
+      'Invalid legacy pack semantic scales: required when perVectorScale is true.'
+    );
   }
 
   return {
     version: 1,
-    modelId: String(sem?.modelId ?? ''),
-    dims: Number(sem?.dims ?? 0),
+    modelId: modelId ?? '',
+    dims,
     encoding: 'int8_l2norm',
-    perVectorScale: Boolean(sem?.perVectorScale),
+    perVectorScale: perVectorScale ?? false,
     vecs,
     scales: scaleView,
   };
@@ -364,6 +531,11 @@ function parseSemanticSection(sem: any, blob: Uint8Array): Pack['semantic'] {
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
+    if (!src.trim() || src.includes('\0')) {
+      throw new TypeError(
+        'mountPack({src}) URL must be a non-empty string without NUL bytes.'
+      );
+    }
     let res: Response;
     try {
       res = await fetch(src);
@@ -381,25 +553,42 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
 }
 
 export function toArrayBuffer(src: ArrayBufferLike | Uint8Array): ArrayBuffer {
-  if (src instanceof Uint8Array) {
-    if (
-      src.buffer instanceof ArrayBuffer &&
-      src.byteOffset === 0 &&
-      src.byteLength === src.buffer.byteLength
-    ) {
-      return src.buffer;
+  if (isTypedArrayWithTag(src, 'Uint8Array')) {
+    const view = src as Uint8Array;
+    if (isArrayBuffer(view.buffer)) {
+      assertAttachedArrayBuffer(
+        view.buffer,
+        'Expected non-detached ArrayBuffer.'
+      );
+      if (
+        view.buffer instanceof ArrayBuffer &&
+        view.byteOffset === 0 &&
+        view.byteLength === view.buffer.byteLength
+      ) {
+        return view.buffer;
+      }
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy.buffer;
     }
-    const copy = new Uint8Array(src.byteLength);
-    copy.set(src);
+    if (isSharedArrayBuffer(view.buffer)) {
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy.buffer;
+    }
+    throw new TypeError('Expected pack bytes as Uint8Array or ArrayBuffer.');
+  }
+  if (isArrayBuffer(src)) {
+    assertAttachedArrayBuffer(src, 'Expected non-detached ArrayBuffer.');
+    if (src instanceof ArrayBuffer) {
+      return src;
+    }
+    const crossRealm = src as ArrayBuffer;
+    const copy = new Uint8Array(crossRealm.byteLength);
+    copy.set(new Uint8Array(crossRealm));
     return copy.buffer;
   }
-  if (src instanceof ArrayBuffer) {
-    return src;
-  }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    src instanceof SharedArrayBuffer
-  ) {
+  if (isSharedArrayBuffer(src)) {
     const copy = new Uint8Array(src.byteLength);
     copy.set(new Uint8Array(src));
     return copy.buffer;
