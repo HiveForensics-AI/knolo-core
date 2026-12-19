@@ -366,10 +366,12 @@ function filterPostings(
     return checkedOwnPosting(index.fieldPostings, indexKey(field, value));
   // Mounted images decode CBOR integers as bigint, while EQL literals parse
   // as numbers, so an integer can sit under either key.
-  const asNumber = checkedOwnPosting(
-    index.fieldPostings,
-    indexKey(field, Number(value))
-  );
+  const asNumber =
+    typeof value === 'number' ||
+    (value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+      value <= BigInt(Number.MAX_SAFE_INTEGER))
+      ? checkedOwnPosting(index.fieldPostings, indexKey(field, Number(value)))
+      : undefined;
   const asBigint = checkedOwnPosting(
     index.fieldPostings,
     indexKey(field, BigInt(value))
@@ -383,12 +385,17 @@ function addPosting(
   key: string,
   id: Digest
 ): void {
-  let list = ownPosting(postings, key);
-  if (!list) {
-    list = [];
-    postings[key] = list;
+  const existing = ownPosting(postings, key);
+  if (existing) {
+    existing.push(id);
+    return;
   }
-  list.push(id);
+  Object.defineProperty(postings, key, {
+    configurable: true,
+    enumerable: true,
+    value: [id],
+    writable: true,
+  });
 }
 function addFieldPosting(
   postings: Record<string, Digest[]>,
