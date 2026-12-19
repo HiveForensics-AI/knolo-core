@@ -1,0 +1,40 @@
+{
+  "ok": false,
+  "cases": [
+    {
+      "name": "replayed-plan-changed",
+      "mutation": "receipt.queryResult.plan.search changed in the redacted bundle",
+      "ok": false,
+      "exitCode": 1,
+      "error": "knolo: Receipt bundle query result mismatch: V5 query result root mismatch."
+    },
+    {
+      "name": "caller-changed",
+      "mutation": "receipt.caller.agentId changed in the full bundle",
+      "ok": false,
+      "exitCode": 1,
+      "error": "knolo: Receipt bundle record digest mismatch."
+    },
+    {
+      "name": "policy-widened",
+      "mutation": "policy default changed from deny to allow",
+      "ok": false,
+      "exitCode": 1,
+      "error": "knolo: Receipt bundle policy root mismatch."
+    },
+    {
+      "name": "hit-count-inflated",
+      "mutation": "receipt.hitCount increased by one in the redacted bundle",
+      "ok": false,
+      "exitCode": 1,
+      "error": "knolo: Receipt bundle hit count mismatch."
+    },
+    {
+      "name": "image-byte-flipped",
+      "mutation": "last byte of a copy of skills.v5 inverted",
+      "ok": false,
+      "exitCode": 1,
+      "error": "knolo: Receipt bundle pack byte digest mismatch."
+    }
+  ]
+}
