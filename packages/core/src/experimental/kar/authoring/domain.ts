@@ -118,7 +118,10 @@ const RULE_KEYS = ['id', 'autoAccept', 'kind', 'pattern', 'patternMode', 'ignore
 
 export function resolveProducerLimits(override?: Partial<ProducerLimits>): ProducerLimits | CegDiagnostic {
   const limits: ProducerLimits = { ...PRODUCER_LIMITS };
-  if (!override) return limits;
+  if (override === undefined) return limits;
+  if (!isRecord(override)) {
+    return diagnostic('error', 'CEG_DOMAIN_INVALID', 'limits', 'limits must be an object.');
+  }
   for (const key of Object.keys(override) as Array<keyof ProducerLimits>) {
     if (!Object.prototype.hasOwnProperty.call(PRODUCER_LIMITS, key)) {
       return diagnostic('error', 'CEG_UNKNOWN_FIELD', `limits.${key}`, `Unknown producer limit "${key}".`);
@@ -130,7 +133,7 @@ export function resolveProducerLimits(override?: Partial<ProducerLimits>): Produ
     if (value > PRODUCER_LIMITS[key]) {
       return diagnostic('error', 'CEG_PRODUCER_LIMIT', `limits.${key}`, `${key} cannot exceed ${PRODUCER_LIMITS[key]}.`);
     }
-    limits[key] = value;
+    limits[key] = value === 0 ? 0 : value;
   }
   return limits;
 }
@@ -263,7 +266,10 @@ function planFromTemplate(template: Record<string, unknown>, _path: string): Ret
     anchor = { mode: 'recompute', procedure: template.anchor.procedure };
   } else if (template.anchor.mode === 'supplied' && typeof template.anchor.concept === 'string') {
     const witness: { nodeId: string; queryTerm?: string } = { nodeId: cegNodeId(template.anchor.concept) };
-    if (typeof template.anchor.queryTerm === 'string') witness.queryTerm = template.anchor.queryTerm;
+    if (template.anchor.queryTerm !== undefined) {
+      if (typeof template.anchor.queryTerm !== 'string') return null;
+      witness.queryTerm = template.anchor.queryTerm;
+    }
     anchor = { mode: 'supplied', witness: [witness] };
   } else {
     return null;
@@ -316,8 +322,9 @@ function conceptsOf(value: unknown, kinds: DomainConceptKind[] | null, diagnosti
   const concepts: DomainConcept[] = [];
   const seen = new Set<string>();
   for (const [index, item] of value.entries()) {
+    const name = isRecord(item) && typeof item.name === 'string' ? item.name : '';
     if (!isRecord(item) || typeof item.name !== 'string' || !isToken(item.name) || isReservedObjectKey(item.name) || portableString(item.name)) {
-      diagnostics.push(diagnostic('error', portableString(typeof item.name === 'string' ? item.name : '') ? 'CEG_DOMAIN_PATH' : 'CEG_DOMAIN_INVALID', `concepts[${index}]`, 'Concept name is invalid.'));
+      diagnostics.push(diagnostic('error', portableString(name) ? 'CEG_DOMAIN_PATH' : 'CEG_DOMAIN_INVALID', `concepts[${index}]`, 'Concept name is invalid.'));
       continue;
     }
     if (seen.has(item.name)) {
@@ -337,11 +344,35 @@ function conceptsOf(value: unknown, kinds: DomainConceptKind[] | null, diagnosti
       } else concept.label = item.label;
     }
     if (item.phrases !== undefined) {
-      if (!Array.isArray(item.phrases) || item.phrases.some((phrase) => typeof phrase !== 'string' || phrase.length === 0 || phrase.length > PRODUCER_LIMITS.maxPatternLength)) {
+      if (!Array.isArray(item.phrases)) {
         diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `concepts.${item.name}.phrases`, 'Concept phrases must be short strings.'));
-      } else if (item.phrases.some((phrase) => typeof phrase === 'string' && portableString(phrase))) {
-        diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PATH', `concepts.${item.name}.phrases`, 'Concept phrases contain a path, URL, or credential-like value.'));
-      } else concept.phrases = [...item.phrases];
+      } else {
+        let invalidPhrase = false;
+        let pathPhrase = false;
+        const phrases: string[] = [];
+        for (let phraseIndex = 0; phraseIndex < item.phrases.length; phraseIndex += 1) {
+          if (!Object.prototype.hasOwnProperty.call(item.phrases, phraseIndex)) {
+            invalidPhrase = true;
+            break;
+          }
+          const phrase = item.phrases[phraseIndex];
+          if (typeof phrase !== 'string' || phrase.length === 0 || phrase.length > PRODUCER_LIMITS.maxPatternLength) {
+            invalidPhrase = true;
+            break;
+          }
+          if (portableString(phrase)) {
+            pathPhrase = true;
+          }
+          phrases.push(phrase);
+        }
+        if (invalidPhrase) {
+          diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `concepts.${item.name}.phrases`, 'Concept phrases must be short strings.'));
+        } else if (pathPhrase) {
+          diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PATH', `concepts.${item.name}.phrases`, 'Concept phrases contain a path, URL, or credential-like value.'));
+        } else {
+          concept.phrases = phrases;
+        }
+      }
     }
     concepts.push(concept);
   }
@@ -418,6 +449,9 @@ function ruleOf(value: unknown, index: number, names: Set<string>, symbols: Set<
     diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.kind`, 'Rule kind is not supported.'));
     return null;
   }
+  if (value.autoAccept !== undefined && typeof value.autoAccept !== 'boolean') {
+    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.autoAccept`, 'autoAccept must be boolean.'));
+  }
   const rule: DomainRule = {
     id: value.id,
     autoAccept: value.autoAccept === true,
@@ -443,7 +477,12 @@ function ruleOf(value: unknown, index: number, names: Set<string>, symbols: Set<
     } else rule.excludePattern = value.excludePattern;
   }
   if (value.metadata !== undefined) {
-    if (!isRecord(value.metadata) || Object.entries(value.metadata).some(([key, item]) => !isToken(key) || typeof item !== 'string' || item.length > 2_000)) {
+    if (
+      !isRecord(value.metadata) ||
+      Object.entries(value.metadata).some(
+        ([key, item]) => !isToken(key) || isReservedObjectKey(key) || typeof item !== 'string' || item.length > 2_000,
+      )
+    ) {
       diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.metadata`, 'metadata must be a string map.'));
     } else rule.metadata = { ...value.metadata } as Record<string, string>;
   }
@@ -566,11 +605,20 @@ function bindingOf(value: unknown, names: Set<string>, path: string, diagnostics
     diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.concept`, 'Binding concept is not in the registry.'));
     return null;
   }
-  if (value.requirements.some((item) => typeof item !== 'string' || !isToken(item))) {
-    diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.requirements`, 'Requirements must be identifiers.'));
-    return null;
+  const requirements: string[] = [];
+  for (let reqIndex = 0; reqIndex < value.requirements.length; reqIndex += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value.requirements, reqIndex)) {
+      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.requirements`, 'Requirements must be identifiers.'));
+      return null;
+    }
+    const item = value.requirements[reqIndex];
+    if (typeof item !== 'string' || !isToken(item)) {
+      diagnostics.push(diagnostic('error', 'CEG_DOMAIN_INVALID', `${path}.requirements`, 'Requirements must be identifiers.'));
+      return null;
+    }
+    requirements.push(item);
   }
-  return { concept: value.concept, requirements: [...value.requirements] };
+  return { concept: value.concept, requirements };
 }
 
 function plansOf(value: unknown, concepts: DomainConcept[] | null, diagnostics: CegDiagnostic[]): Record<string, unknown> | null {
@@ -627,7 +675,13 @@ function limitsOf(value: unknown, diagnostics: CegDiagnostic[]): Partial<Produce
     diagnostics.push(resolved);
     return undefined;
   }
-  return value as Partial<ProducerLimits>;
+  const cloned: Partial<ProducerLimits> = {};
+  for (const key of Object.keys(value) as Array<keyof ProducerLimits>) {
+    if (Object.prototype.hasOwnProperty.call(PRODUCER_LIMITS, key)) {
+      cloned[key] = resolved[key];
+    }
+  }
+  return cloned;
 }
 
 function versionOf(value: unknown, diagnostics: CegDiagnostic[]): string | null {
@@ -661,7 +715,7 @@ function optionalText(value: unknown, path: string, max: number, diagnostics: Ce
 }
 
 export function regexIsSafe(pattern: string): boolean {
-  if (pattern.length === 0 || pattern.length > PRODUCER_LIMITS.maxPatternLength) return false;
+  if (typeof pattern !== 'string' || pattern.length === 0 || pattern.length > PRODUCER_LIMITS.maxPatternLength) return false;
   if (/\\[1-9]/.test(pattern) || /\(\?[=<!]/.test(pattern)) return false;
   const groups = matchGroups(pattern);
   if (!groups) return false;
@@ -669,6 +723,11 @@ export function regexIsSafe(pattern: string): boolean {
     const after = pattern[group.end + 1];
     const quantified = after === '*' || after === '+' || after === '?' || after === '{';
     if (quantified && hasQuantifier(group.body)) return false;
+  }
+  try {
+    new RegExp(pattern, 'g');
+  } catch {
+    return false;
   }
   return true;
 }
@@ -680,6 +739,7 @@ function matchGroups(pattern: string): Array<{ end: number; body: string }> | nu
   for (let index = 0; index < pattern.length; index += 1) {
     const ch = pattern[index];
     if (ch === '\\') {
+      if (index + 1 >= pattern.length) return null;
       index += 1;
       continue;
     }
@@ -692,7 +752,7 @@ function matchGroups(pattern: string): Array<{ end: number; body: string }> | nu
       groups.push({ end: index, body: pattern.slice(start + 1, index) });
     }
   }
-  return stack.length === 0 ? groups : null;
+  return stack.length === 0 && !inClass ? groups : null;
 }
 
 function hasQuantifier(body: string): boolean {
@@ -727,7 +787,14 @@ function unknownKeys(value: Record<string, unknown>, allowed: readonly string[],
 
 function sortRecord<T>(value: Record<string, T>): Record<string, T> {
   const out: Record<string, T> = {};
-  for (const key of Object.keys(value).sort(compareText)) out[key] = value[key] as T;
+  for (const key of Object.keys(value).sort(compareText)) {
+    Object.defineProperty(out, key, {
+      value: value[key] as T,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
   return out;
 }
 

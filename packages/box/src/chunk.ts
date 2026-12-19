@@ -10,8 +10,23 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
-    for (let index = 1; index < lines.length; index += 1) {
-      if (/^#{1,6}\s+\S/u.test(lines[index] ?? '')) breaks.push(index);
+    // Shell comments and example headings inside a fence belong to the code.
+    let fence: string | undefined;
+    for (const [index, line] of lines.entries()) {
+      const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
+      if (match?.[1]) {
+        const marker = match[1];
+        const tail = line.slice(match[0].length);
+        if (fence) {
+          if (marker.startsWith(fence) && /^[ \t]*$/u.test(tail)) {
+            fence = undefined;
+          }
+        } else if (marker[0] === '~' || !tail.includes('`')) {
+          fence = marker;
+        }
+        continue;
+      }
+      if (!fence && index > 0 && /^#{1,6}\s+\S/u.test(line)) breaks.push(index);
     }
   }
   const slices: TextSlice[] = [];

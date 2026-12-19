@@ -95,6 +95,26 @@ test('a domain pack larger than maxPackBytes is rejected', () => {
   assert.equal(pack().ok, true);
 });
 
+test('metadataExists matches a present key even when its value is empty', () => {
+  const image = imageFrom('ceg-producers', [
+    { source: 'doc.md', text: 'plain text', meta: { flag: '' } },
+  ]);
+  const interpreted = interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'metadata-exists',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [{ id: 'flag.present.v1', kind: 'metadata', metadataExists: 'flag', autoAccept: true, concept: 'record' }],
+    planTemplates: {},
+  });
+  assert.equal(interpreted.ok, true);
+  const ran = runRuleProducer({ pack: interpreted.pack, image: image.bytes });
+  assert.equal(ran.ok, true);
+  assert.equal(ran.run.observations.length, 1);
+});
+
 test('rule order, metadata key order, and cache hits stay byte-identical', () => {
   const loaded = domain('contracts');
   const image = imageFrom('ceg-producers', [

@@ -9,26 +9,28 @@ function assertHasLookup(
   value: unknown,
   path: string,
   message: string
-): ReadonlySet<string> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    typeof (value as { has?: unknown }).has !== 'function'
-  ) {
+): (key: string) => boolean {
+  if (!value || typeof value !== 'object') {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  return value as ReadonlySet<string>;
+  const hasFn = (value as { has?: unknown }).has;
+  if (typeof hasFn !== 'function') {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  return (key: string) => hasFn.call(value, key) === true;
 }
 
 function assertDenseArray<T>(
   value: unknown,
   path: string,
   message: string
-): readonly T[] {
+): T[] {
   if (!Array.isArray(value)) {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  for (let i = 0; i < value.length; i += 1) {
+  const length = value.length;
+  const snapshot = new Array<T>(length);
+  for (let i = 0; i < length; i += 1) {
     if (!hasOwn(value, i)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -36,8 +38,9 @@ function assertDenseArray<T>(
         `${path}[${i}]`
       );
     }
+    snapshot[i] = value[i] as T;
   }
-  return value as readonly T[];
+  return snapshot;
 }
 
 function assertRule(raw: unknown, index: number): KiteCompletenessRule {
@@ -89,6 +92,7 @@ function signedCollectionsById(
     'completeness.declarations',
     'Completeness declarations must be an array.'
   );
+  const seenIds = new Set<string>();
   const byId = new Map<string, Set<string>>();
   for (let i = 0; i < declarations.length; i += 1) {
     const item = declarations[i];
@@ -117,6 +121,14 @@ function signedCollectionsById(
         path
       );
     }
+    if (seenIds.has(id)) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `Duplicate completeness declaration id "${id}".`,
+        `${path}.id`
+      );
+    }
+    seenIds.add(id);
     if (!signed) continue;
     let collections = byId.get(id);
     if (!collections) {
@@ -146,23 +158,28 @@ export function coveredObligationIds(
     'rules.completeness',
     'Completeness rules must be an array.'
   ).map(assertRule);
-  const checkedUnmet = assertHasLookup(
+  const isUnmet = assertHasLookup(
     unmet,
     'unmet',
     'Unmet obligation set must expose has().'
   );
   const signedById = signedCollectionsById(completeness);
-  return [
-    ...new Set(
-      checkedRules
-        .filter(
-          (rule) =>
-            checkedUnmet.has(rule.obligationId) &&
-            isRuleSigned(rule, signedById)
-        )
-        .map((rule) => rule.obligationId)
-    ),
-  ].sort();
+  const coverageByObligation = new Map<string, boolean>();
+  for (const rule of checkedRules) {
+    const signed = isRuleSigned(rule, signedById);
+    const prev = coverageByObligation.get(rule.obligationId);
+    coverageByObligation.set(
+      rule.obligationId,
+      prev === undefined ? signed : prev && signed
+    );
+  }
+  const covered: string[] = [];
+  for (const [obligationId, allSigned] of coverageByObligation.entries()) {
+    if (allSigned && isUnmet(obligationId)) {
+      covered.push(obligationId);
+    }
+  }
+  return covered.sort();
 }
 
 export function openRequirementIds(
@@ -175,12 +192,13 @@ export function openRequirementIds(
     'rules.require',
     'Require ids must be an array.'
   );
-  const checkedMet = assertHasLookup(met, 'met', 'Met set must expose has().');
-  const checkedCovered = assertHasLookup(
+  const isMet = assertHasLookup(met, 'met', 'Met set must expose has().');
+  const isCovered = assertHasLookup(
     covered,
     'covered',
     'Covered set must expose has().'
   );
+  const seen = new Set<string>();
   const out: string[] = [];
   for (let i = 0; i < checked.length; i += 1) {
     const id = checked[i];
@@ -191,7 +209,9 @@ export function openRequirementIds(
         `rules.require.${i}`
       );
     }
-    if (!checkedMet.has(id) && !checkedCovered.has(id)) out.push(id);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (!isMet(id) && !isCovered(id)) out.push(id);
   }
   return out;
 }
@@ -212,7 +232,7 @@ export function completenessGapIds(
         .filter((rule) => !isRuleSigned(rule, signedById))
         .map((rule) => rule.id)
     ),
-  ];
+  ].sort();
 }
 
 export function negativeCollections(
