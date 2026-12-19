@@ -1,0 +1,130 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "87ef67417e063b6e4503801889d4db3d4403a372fcd838cd3317c1b3e6beca23",
+    "stateRoot": "sha256-ac9da49eb197967bffd1760220751aece4d857747354f902aa105ce7ff18f15a"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_e0feb0d64caf4345922969f2",
+    "createdAt": "2026-12-18T10:02:56.360Z",
+    "imageId": "skills",
+    "byteSha256": "87ef67417e063b6e4503801889d4db3d4403a372fcd838cd3317c1b3e6beca23",
+    "stateRoot": "sha256-ac9da49eb197967bffd1760220751aece4d857747354f902aa105ce7ff18f15a",
+    "query": "pause freezes time",
+    "match": "all",
+    "hitCount": 3,
+    "durationMs": 42,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-ac9da49eb197967bffd1760220751aece4d857747354f902aa105ce7ff18f15a",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 3,
+        "textQuery": {
+          "mode": "all",
+          "terms": [
+            {
+              "text": "pause",
+              "phrase": false
+            },
+            {
+              "text": "freezes",
+              "phrase": false
+            },
+            {
+              "text": "time",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-c15e4ec27fd18d2f4cc4ca74eab3a3fd6e1bbe880d58b9c90ce90efda6dd3f3b",
+      "hits": [
+        {
+          "objectId": "sha256-17626f69434e12f70e3a38ba694bb919bb1e48ed18da5227a142c97c0d450893",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c72d7d7e33ece8bc7b5805dd8b5d0a98b277d407383dfd9bcebbd2fdc62791e1",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c37bd41a38ed89157a9aaf59953c793ce0e91c534af99240aaedc1e703fdaa72",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-732ce474bcd279f25ce43f8bbff5d3f753df52a2d31b762042fab5fe723dcb78"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-ac9da49eb197967bffd1760220751aece4d857747354f902aa105ce7ff18f15a",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-c15e4ec27fd18d2f4cc4ca74eab3a3fd6e1bbe880d58b9c90ce90efda6dd3f3b",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-17626f69434e12f70e3a38ba694bb919bb1e48ed18da5227a142c97c0d450893",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c72d7d7e33ece8bc7b5805dd8b5d0a98b277d407383dfd9bcebbd2fdc62791e1",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c37bd41a38ed89157a9aaf59953c793ce0e91c534af99240aaedc1e703fdaa72",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-6fd891e6d3278fe47ea95b093fdbbac21bba7e5eb19b6fb8acef077c12ceb908"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-17626f69434e12f70e3a38ba694bb919bb1e48ed18da5227a142c97c0d450893",
+        "start": 0,
+        "end": 220
+      },
+      {
+        "objectId": "sha256-c72d7d7e33ece8bc7b5805dd8b5d0a98b277d407383dfd9bcebbd2fdc62791e1",
+        "start": 0,
+        "end": 188
+      },
+      {
+        "objectId": "sha256-c37bd41a38ed89157a9aaf59953c793ce0e91c534af99240aaedc1e703fdaa72",
+        "start": 0,
+        "end": 232
+      }
+    ]
+  }
+}
