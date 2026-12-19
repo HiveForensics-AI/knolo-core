@@ -182,7 +182,7 @@ function sourceSlices(text: string, markdown: boolean, digest: Hash) {
 }
 
 function hasTrailingBlankLines(text: string): boolean {
-  return /(?:\r\n|[\r\n])(?:\r\n|[\r\n])$/u.test(text);
+  return /(?:\r\n|[\r\n])$/u.test(text);
 }
 
 function sessionTimestamp(value: string) {
