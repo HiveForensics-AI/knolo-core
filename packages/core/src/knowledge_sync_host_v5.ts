@@ -325,7 +325,7 @@ function selectPeer(
   }
   const unique = [
     ...new Map(peers.map((peer) => [peer.peerId, peer])).values(),
-  ].sort((left, right) => left.peerId.localeCompare(right.peerId));
+  ].sort((left, right) => (left.peerId < right.peerId ? -1 : left.peerId > right.peerId ? 1 : 0));
   if (peerId) {
     const selected = unique.find((peer) => peer.peerId === peerId);
     if (!selected)
