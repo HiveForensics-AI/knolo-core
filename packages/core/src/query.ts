@@ -327,7 +327,7 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     docs: Math.max(1, opts.queryExpansion?.docs ?? 3),
     terms: Math.max(1, opts.queryExpansion?.terms ?? 4),
     weight: Math.max(0, opts.queryExpansion?.weight ?? 0.35),
-    minTermLength: Math.max(2, opts.queryExpansion?.minTermLength ?? 3),
+    minTermLength: opts.queryExpansion?.minTermLength ?? 3,
   };
   const semanticOpts = {
     enabled: opts.semantic?.enabled ?? false,
