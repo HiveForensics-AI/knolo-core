@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llm-knolo-example"
+version = "0.1.0"
+description = "Local Knolo evidence fragments for the LLM CLI"
+requires-python = ">=3.11"
+dependencies = ["llm==0.38", "mcp==2.3.0"]
+license = "Apache-2.0"
+
+[project.entry-points.llm]
+knolo = "llm_knolo"
+
+[tool.setuptools]
+py-modules = ["llm_knolo"]
