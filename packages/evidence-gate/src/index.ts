@@ -524,7 +524,9 @@ function applicable(
     }
   }
   if (policy.minAuthority !== undefined) {
-    const authority = hasOwn(meta, 'authority') ? meta.authority : undefined;
+    const rawAuthority = hasOwn(meta, 'authority') ? meta.authority : undefined;
+    // V5 images store integer metadata as CBOR integers, which mount back as bigint. Convert before threshold check; out-of-range bigint becomes Infinity and still fails closed.
+    const authority = typeof rawAuthority === 'bigint' ? Number(rawAuthority) : rawAuthority;
     if (
       typeof authority !== 'number' ||
       !Number.isFinite(authority) ||

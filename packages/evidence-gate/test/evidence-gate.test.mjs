@@ -188,6 +188,50 @@ test('authority thresholds fail closed for missing and nonnumeric metadata', () 
   ]);
 });
 
+test('minAuthority accepts integer authority metadata mounted as bigint', () => {
+  const knowledgePolicy = {
+    version: 1,
+    default: 'deny',
+    rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
+  };
+  const makeImage = (authority) =>
+    createKnowledgeImageV5({
+      policy: knowledgePolicy,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: encoder.encode('Refunds are available within 30 days.'),
+          meta: { authority },
+        },
+      ],
+    });
+  const policy = {
+    knowledge: knowledgePolicy,
+    minAuthority: 2,
+    onConflict: 'contested',
+    requireEvidenceFor: ['fact'],
+  };
+  const evaluate = (image) =>
+    evaluateEvidenceGateV1({
+      image,
+      policy,
+      principal: 'support-agent',
+      claims: [
+        {
+          id: 'refund-window',
+          text: 'Refunds are available within 30 days.',
+          modality: 'fact',
+          evidence: [ref(image, 0, 'supports')],
+        },
+      ],
+    });
+  const supportedImage = makeImage(3);
+  // Integer metadata is stored as a CBOR integer and mounts back as bigint.
+  assert.equal(typeof supportedImage.objects[0].meta.authority, 'bigint');
+  assert.equal(evaluate(supportedImage).claims[0].decision, 'supported');
+  assert.equal(evaluate(makeImage(1)).claims[0].decision, 'unknown');
+});
+
 test('temporal metadata bounds fail closed for non-string validFrom and validUntil', () => {
   const knowledgePolicy = {
     version: 1,
