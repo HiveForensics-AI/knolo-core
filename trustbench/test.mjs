@@ -26,3 +26,20 @@ for (const name of ['truncated.knolo', 'section-digest.knolo']) {
   await assert.rejects(async () => mountPack({ src: await readFile(path.join(root, 'conformance/packs/corrupted', name)) }), /invalid|mismatch|truncated/i, `${name} must fail closed`);
 }
 console.log('TrustBench conformance passed.');
+
+const { buildPack } = await import('../packages/core/dist/index.js');
+const edgePack = await buildPack([
+  { id: 'guide.md', namespace: 'docs', heading: 'Part 1', text: 'alpha zeta section one' },
+  { id: 'guide.md', namespace: 'docs', heading: 'Part 2', text: 'alpha theta chapter two' },
+]);
+const edgeReport = await evaluatePack(edgePack, [
+  { id: 'q-miss', query: 'nonexistentterm', relevant: ['guide.md'] },
+  { id: 'q-multi', query: 'alpha', relevant: ['guide.md'] },
+  { id: 'q-abstain-ok', query: 'nonexistentterm', relevant: [] },
+]);
+assert.equal(edgeReport.rows[0].metrics.ndcgAtK, 0);
+assert.equal(edgeReport.rows[1].metrics.recallAtK, 1);
+assert.equal(edgeReport.rows[1].metrics.ndcgAtK, 1);
+assert.equal(edgeReport.rows[1].metrics.relevantCount, 1);
+assert.equal(edgeReport.aggregate.abstentionCount, 2);
+assert.equal(edgeReport.aggregate.abstentionPrecision, 0.5);
