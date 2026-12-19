@@ -233,3 +233,114 @@ test('CLI subprocess smoke test executes bench-kar.mjs via isMainModule()', () =
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('v3 hardening: readStrictArray Proxy get traps, length bounds/TOCTOU, and readOption prototype/null-proto safety', () => {
+  // Legitimate Proxy get trap must be honored
+  const scaled = new Proxy([1, 2, 3], {
+    get(target, prop, receiver) {
+      if (prop === '0' || prop === '1' || prop === '2') {
+        return Reflect.get(target, prop, receiver) * 10;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.equal(percentile(scaled, 50), 20);
+
+  // Throwing Proxy get trap and getOwnPropertyDescriptor trap
+  const throwingGet = new Proxy([1, 2], {
+    get(target, prop, receiver) {
+      if (prop === '0') throw new Error('get trap boom');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(() => percentile(throwingGet, 50), TypeError);
+
+  const throwingHasOwn = new Proxy([1, 2], {
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === '0') throw new Error('descriptor trap boom');
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+  assert.throws(() => percentile(throwingHasOwn, 50), TypeError);
+
+  // Length exceeding uint32 max (0xffffffff)
+  const hugeLen = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return 0x100000000;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(() => percentile(hugeLen, 50), RangeError);
+
+  // TOCTOU length mutation during element read
+  const mutating = [1, 2];
+  Object.defineProperty(mutating, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      mutating.push(99);
+      return 1;
+    },
+  });
+  assert.throws(() => percentile(mutating, 50), RangeError);
+
+  // readOption: throwing getter, throwing Proxy get trap, Object.prototype pollution, and Object.create(null)
+  const throwingOpt = {};
+  Object.defineProperty(throwingOpt, 'sizes', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw new Error('opt getter boom');
+    },
+  });
+  assert.throws(() => runKarBenchmark(throwingOpt), TypeError);
+
+  const throwingOptProxy = new Proxy(
+    { sizes: [4] },
+    {
+      get() {
+        throw new Error('opt proxy boom');
+      },
+    }
+  );
+  assert.throws(() => runKarBenchmark(throwingOptProxy), TypeError);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knolo-bench-kar-v3-'));
+  try {
+    const outFile = path.join(tmpDir, 'out.json');
+    Object.defineProperty(Object.prototype, 'silent', {
+      value: 'not-a-boolean',
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(Object.prototype, 'reps', {
+      value: -1,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const report = runKarBenchmark({
+        sizes: [4],
+        families: ['chain-degree-1'],
+        reps: 1,
+        output: outFile,
+      });
+      assert.equal(report.results.length, 1);
+
+      const nullProtoOpts = Object.assign(Object.create(null), {
+        sizes: [4],
+        families: ['chain-degree-1'],
+        reps: 1,
+        output: outFile,
+        silent: true,
+      });
+      const nullReport = runKarBenchmark(nullProtoOpts);
+      assert.equal(nullReport.results.length, 1);
+    } finally {
+      delete Object.prototype.silent;
+      delete Object.prototype.reps;
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

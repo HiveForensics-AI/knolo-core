@@ -63,6 +63,8 @@ function validateSafeInt(value, label, min = 1, max = Number.MAX_SAFE_INTEGER) {
   return value;
 }
 
+const MAX_ARRAY_LENGTH = 0xffffffff;
+
 function readStrictArray(value, label) {
   let isArr = false;
   try {
@@ -83,35 +85,36 @@ function readStrictArray(value, label) {
     typeof len !== 'number' ||
     !Number.isSafeInteger(len) ||
     Object.is(len, -0) ||
-    len < 0
+    len < 0 ||
+    len > MAX_ARRAY_LENGTH
   ) {
     throw new RangeError(`Invalid ${label} length.`);
   }
   const items = [];
   for (let i = 0; i < len; i += 1) {
-    let desc;
+    let hasOwn;
     try {
-      desc = Object.getOwnPropertyDescriptor(value, i);
+      hasOwn = Object.prototype.hasOwnProperty.call(value, i);
     } catch {
       throw new TypeError(`${label}[${i}] could not be read.`);
     }
-    if (!desc) {
+    if (!hasOwn) {
       throw new RangeError(`${label} must not be sparse (missing index ${i}).`);
     }
     let item;
-    if (Object.prototype.hasOwnProperty.call(desc, 'value')) {
-      item = desc.value;
-    } else if (
-      Object.prototype.hasOwnProperty.call(desc, 'get') &&
-      typeof desc.get === 'function'
-    ) {
-      try {
-        item = desc.get.call(value);
-      } catch {
-        throw new TypeError(`${label}[${i}] getter threw.`);
-      }
-    } else {
-      throw new RangeError(`${label}[${i}] is unreadable.`);
+    try {
+      item = value[i];
+    } catch {
+      throw new TypeError(`${label}[${i}] could not be read.`);
+    }
+    let currentLen;
+    try {
+      currentLen = value.length;
+    } catch {
+      throw new TypeError(`${label} length could not be read.`);
+    }
+    if (currentLen !== len) {
+      throw new RangeError(`${label} length changed during read.`);
     }
     items.push(item);
   }
@@ -531,6 +534,15 @@ function assertOptionsObject(options) {
 }
 
 function readOption(options, key) {
+  let hasOwn;
+  try {
+    hasOwn = Object.prototype.hasOwnProperty.call(options, key);
+  } catch {
+    throw new TypeError(`options.${key} could not be read.`);
+  }
+  if (!hasOwn) {
+    return undefined;
+  }
   try {
     return options[key];
   } catch {
