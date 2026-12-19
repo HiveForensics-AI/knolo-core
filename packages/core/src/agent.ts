@@ -1,3 +1,5 @@
+export const MAX_TOOL_POLICY_ENTRIES = 10_000;
+
 import type { Pack } from './pack.js';
 import type { QueryOptions } from './query.js';
 import { validateQueryOptions } from './query.js';
@@ -295,10 +297,16 @@ function validateAgentDefinitionInternal(agent: unknown): string {
       throw new Error(`agent ${id} toolPolicy must be an object.`);
     }
     const mode = ownField(toolPolicy, 'mode');
-    const tools = snapshotDenseStringArray(ownField(toolPolicy, 'tools'), true);
+    const rawTools = ownField(toolPolicy, 'tools');
     if (mode !== 'allow' && mode !== 'deny') {
       throw new Error(`agent ${id} toolPolicy.mode must be "allow" or "deny".`);
     }
+    if (Array.isArray(rawTools) && rawTools.length > MAX_TOOL_POLICY_ENTRIES) {
+      throw new Error(
+        `agent ${id} toolPolicy.tools must not exceed ${MAX_TOOL_POLICY_ENTRIES} entries.`
+      );
+    }
+    const tools = snapshotDenseStringArray(rawTools, true);
     if (!tools) {
       throw new Error(`agent ${id} toolPolicy.tools must be a string array.`);
     }
@@ -602,14 +610,29 @@ export function isToolAllowed(
 
   const mode = ownField(policy, 'mode');
   if (mode !== 'allow' && mode !== 'deny') return false;
-  const tools = snapshotDenseStringArray(ownField(policy, 'tools'), true);
+  const rawTools = ownField(policy, 'tools');
+  if (Array.isArray(rawTools) && rawTools.length > MAX_TOOL_POLICY_ENTRIES) {
+    return false;
+  }
+  const tools = snapshotDenseStringArray(rawTools, true);
   if (!tools) return false;
 
-  const hasTool = tools.includes(toolId);
-  if (mode === 'allow') {
-    return hasTool;
+  return isToolAllowedByPolicy(mode, tools, toolId);
+}
+
+export function isToolAllowedByPolicy(
+  mode: 'allow' | 'deny',
+  tools: readonly string[],
+  toolId: string
+): boolean {
+  let hasTool = false;
+  for (let i = 0; i < tools.length; i += 1) {
+    if (tools[i] === toolId) {
+      hasTool = true;
+      break;
+    }
   }
-  return !hasTool;
+  return mode === 'allow' ? hasTool : !hasTool;
 }
 
 export function assertToolAllowed(

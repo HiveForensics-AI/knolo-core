@@ -1,11 +1,15 @@
-import type { AgentDefinitionV1 } from './agent.js';
+import {
+  isToolAllowedByPolicy,
+  MAX_TOOL_POLICY_ENTRIES,
+  type AgentDefinitionV1,
+} from './agent.js';
 import {
   isStructuredPlainObject,
   isToolCallV1,
   type ToolCallV1,
 } from './tools.js';
 
-export const MAX_TOOL_POLICY_ENTRIES = 10_000;
+export { MAX_TOOL_POLICY_ENTRIES };
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_CREATE = Object.create;
@@ -189,15 +193,7 @@ export function assertToolCallAllowed(
   const agentSnapshot = snapshotAgentForGate(agent);
   const policy = agentSnapshot.toolPolicy;
   if (policy === undefined) return;
-  let hasTool = false;
-  for (let i = 0; i < policy.tools.length; i += 1) {
-    if (policy.tools[i] === callSnapshot.tool) {
-      hasTool = true;
-      break;
-    }
-  }
-  const allowed = policy.mode === 'allow' ? hasTool : !hasTool;
-  if (!allowed) {
+  if (!isToolAllowedByPolicy(policy.mode, policy.tools, callSnapshot.tool)) {
     throw new Error(
       `agent ${agentSnapshot.id} does not allow tool: ${callSnapshot.tool}`
     );

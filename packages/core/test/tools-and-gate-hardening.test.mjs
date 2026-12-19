@@ -6,6 +6,12 @@ import {
   isToolCallV1,
   isToolResultV1,
 } from '../dist/index.js';
+import {
+  assertToolAllowed,
+  isToolAllowed,
+  MAX_TOOL_POLICY_ENTRIES,
+  validateAgentDefinition,
+} from '../dist/agent.js';
 
 function makeRevokedProxy(target = {}) {
   const { proxy, revoke } = Proxy.revocable(target, {});
@@ -200,19 +206,94 @@ test('isToolResultV1 reads ok, error, message, and code once (anti-TOCTOU) and n
   );
 });
 
-test('assertToolCallAllowed accepts cross-realm plain objects and enforces allow/deny policies', () => {
-  const crossAgent = vm.runInNewContext(
+test('assertToolCallAllowed accepts cross-realm plain objects and enforces allow/deny matrix equivalently to assertToolAllowed', () => {
+  const allowAgent = vm.runInNewContext(
     '({ id: "agent-1", toolPolicy: { mode: "allow", tools: ["search"] } })'
   );
-  const crossCall = vm.runInNewContext(
+  const denyAgent = vm.runInNewContext(
+    '({ id: "agent-2", toolPolicy: { mode: "deny", tools: ["shell"] } })'
+  );
+  const searchCall = vm.runInNewContext(
     '({ type: "tool_call", callId: "c1", tool: "search", args: { q: "x" } })'
   );
-  assert.doesNotThrow(() => assertToolCallAllowed(crossAgent, crossCall));
-
-  const deniedCall = vm.runInNewContext(
+  const shellCall = vm.runInNewContext(
     '({ type: "tool_call", callId: "c2", tool: "shell", args: {} })'
   );
-  assert.throws(() => assertToolCallAllowed(crossAgent, deniedCall));
+
+  // allow mode: listed allowed, unlisted denied
+  assert.doesNotThrow(() => assertToolCallAllowed(allowAgent, searchCall));
+  assert.throws(
+    () => assertToolCallAllowed(allowAgent, shellCall),
+    /does not allow tool: shell/
+  );
+
+  // deny mode: listed denied, unlisted allowed
+  assert.throws(
+    () => assertToolCallAllowed(denyAgent, shellCall),
+    /does not allow tool: shell/
+  );
+  assert.doesNotThrow(() => assertToolCallAllowed(denyAgent, searchCall));
+
+  // Equivalence matrix against assertToolAllowed on same-realm agents
+  for (const mode of ['allow', 'deny']) {
+    const agent = { id: 'eq-agent', toolPolicy: { mode, tools: ['search'] } };
+    for (const tool of ['search', 'shell']) {
+      const expected = isToolAllowed(agent, tool);
+      const call = { type: 'tool_call', callId: 'c-eq', tool, args: {} };
+      if (expected) {
+        assert.doesNotThrow(() => assertToolAllowed(agent, tool));
+        assert.doesNotThrow(() => assertToolCallAllowed(agent, call));
+      } else {
+        assert.throws(
+          () => assertToolAllowed(agent, tool),
+          /does not allow tool/
+        );
+        assert.throws(
+          () => assertToolCallAllowed(agent, call),
+          /does not allow tool/
+        );
+      }
+    }
+  }
+});
+
+test('MAX_TOOL_POLICY_ENTRIES (10,000) is enforced consistently across validateAgentDefinition, isToolAllowed, assertToolAllowed, and assertToolCallAllowed (v5 C1)', () => {
+  assert.equal(MAX_TOOL_POLICY_ENTRIES, 10_000);
+  const makeCompleteAgent = (count) => ({
+    version: 1,
+    id: 'full-agent',
+    name: 'Full Agent',
+    systemPrompt: { format: 'markdown', template: 'You are a test agent.' },
+    retrievalDefaults: { namespace: ['default'] },
+    toolPolicy: {
+      mode: 'allow',
+      tools: Array.from({ length: count }, (_, i) =>
+        i === 0 ? 'search' : `tool-${i}`
+      ),
+    },
+  });
+  const call = { type: 'tool_call', callId: 'c1', tool: 'search', args: {} };
+
+  const agent10k = makeCompleteAgent(10_000);
+  assert.doesNotThrow(() => validateAgentDefinition(agent10k));
+  assert.equal(isToolAllowed(agent10k, 'search'), true);
+  assert.doesNotThrow(() => assertToolAllowed(agent10k, 'search'));
+  assert.doesNotThrow(() => assertToolCallAllowed(agent10k, call));
+
+  const agent10k1 = makeCompleteAgent(10_001);
+  assert.throws(
+    () => validateAgentDefinition(agent10k1),
+    /must not exceed 10000 entries/
+  );
+  assert.equal(isToolAllowed(agent10k1, 'search'), false);
+  assert.throws(
+    () => assertToolAllowed(agent10k1, 'search'),
+    /does not allow tool/
+  );
+  assert.throws(
+    () => assertToolCallAllowed(agent10k1, call),
+    /must not exceed 10000 entries/
+  );
 });
 
 test('assertToolCallAllowed bounds toolPolicy.tools length (DoS prevention) and rejects length-mutating, sparse, or forged-error arrays', () => {
@@ -499,8 +580,8 @@ test('tool guards never run Promise constructor / Symbol.species user code', () 
   }
   // Object-valued / primitive own constructor: probe skipped (documented pure-ES
   // limit for args), so no user code runs and the guard does not throw.
-  isToolCallV1(call(speciesCtor));
-  isToolCallV1(call(numericCtor));
+  assert.equal(isToolCallV1(call(speciesCtor)), true);
+  assert.equal(isToolCallV1(call(numericCtor)), true);
 
   // Structured envelopes (call / agent / toolPolicy) reject any own constructor.
   for (const p of [getterCtor, speciesCtor, fnCtor, numericCtor]) {
