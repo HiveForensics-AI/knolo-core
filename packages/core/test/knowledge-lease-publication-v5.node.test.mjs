@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   existsSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -243,4 +244,35 @@ test('publication: "symlink" never falls back and rejects an unknown mode only t
       assert.deepEqual(records(directory), []);
     }
   });
+});
+
+test('acquire rejects lease tokens containing path separators or NUL bytes before creating files', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'knolo-v5-lease-tok-'));
+  const subdir = join(parent, 'sub');
+  mkdirSync(subdir);
+  const leasePath = join(subdir, 'knowledge.v5.lock');
+  try {
+    for (const badToken of [
+      '/../../escaped',
+      'nested/token',
+      'nested\\token',
+      'bad\0tok',
+      '',
+    ]) {
+      assert.throws(
+        () =>
+          DurableKnowledgeWriterLeaseV5.acquire(leasePath, {
+            ownerId: 'a',
+            token: badToken,
+            ttlMs: 50,
+          }),
+        /token/i
+      );
+    }
+    assert.equal(existsSync(join(parent, 'escaped.record')), false);
+    assert.equal(existsSync(leasePath), false);
+    assert.deepEqual(records(subdir), []);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
 });

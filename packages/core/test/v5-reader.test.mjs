@@ -1,13 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createKnowledgeImageV5, openKnowledgeImageV5 } from '../dist/index.js';
+import {
+  compressKnowledgeImageV5,
+  createKnowledgeImageV5,
+  openKnowledgeImageV5,
+  queryKnowledgeImageV5,
+} from '../dist/index.js';
 
-function image() {
+function image(source = 'alpha') {
   return createKnowledgeImageV5({
     objects: [
       {
         kind: 'source',
-        bytes: new TextEncoder().encode('alpha'),
+        bytes: new TextEncoder().encode(source),
         meta: { n: 1 },
       },
       {
@@ -50,6 +55,31 @@ test('openKnowledgeImageV5 owns its input and rejects corruption before reads', 
   const corrupt = original.bytes.slice();
   corrupt[corrupt.length - 1] ^= 1;
   assert.throws(() => openKnowledgeImageV5(corrupt));
+});
+
+test('openKnowledgeImageV5 keeps its snapshot when a Buffer is reused', () => {
+  const first = compressKnowledgeImageV5(image('alpha').bytes);
+  const second = compressKnowledgeImageV5(image('bravo').bytes);
+  assert.equal(first.bytes.length, second.bytes.length);
+  assert.notEqual(first.stateRoot, second.stateRoot);
+
+  const input = Buffer.from(first.bytes);
+  const reader = openKnowledgeImageV5(input);
+  input.set(second.bytes);
+
+  const snapshot = reader.materialize();
+  assert.equal(reader.stateRoot, first.stateRoot);
+  assert.equal(reader.commitDigest, first.commitDigest);
+  assert.deepEqual(reader.commit, first.commit);
+  assert.equal(snapshot.stateRoot, first.stateRoot);
+  assert.equal(snapshot.commitDigest, first.commitDigest);
+  assert.deepEqual(snapshot.commit, first.commit);
+  assert.deepEqual(snapshot.objects, first.objects);
+
+  const alpha = queryKnowledgeImageV5(snapshot, 'FROM source SEARCH "alpha"');
+  const bravo = queryKnowledgeImageV5(snapshot, 'FROM source SEARCH "bravo"');
+  assert.equal(alpha.hits.length, 1);
+  assert.equal(bravo.hits.length, 0);
 });
 
 test('openKnowledgeImageV5 protects nested metadata and commit state', () => {

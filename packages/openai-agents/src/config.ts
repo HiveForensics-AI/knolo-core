@@ -15,6 +15,14 @@ import * as z from 'zod/v4';
 const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+
+const identifierSchema = z
+  .string()
+  .regex(ID_PATTERN)
+  .refine((value) => value !== '.' && value !== '..', {
+    message: 'Identifier must not be "." or "..".',
+  });
 
 const karMountSchema = z
   .object({
@@ -25,12 +33,12 @@ const karMountSchema = z
 
 const mountSchema = z
   .object({
-    id: z.string().regex(ID_PATTERN),
+    id: identifierSchema,
     path: z.string().min(1),
     sha256: z.string().regex(SHA256_PATTERN),
     stateRoot: z.string().regex(ROOT_PATTERN),
     policyPath: z.string().min(1),
-    agents: z.array(z.string().regex(ID_PATTERN)).min(1),
+    agents: z.array(identifierSchema).min(1),
     principal: z.string().min(1),
     kar: karMountSchema.optional(),
     kite: z.object({}).strict().optional(),
@@ -42,7 +50,7 @@ const mountSchema = z
 
 export const knoloOpenAIAgentsConfigSchema = z
   .object({
-    agentId: z.string().regex(ID_PATTERN).default('mcp'),
+    agentId: identifierSchema.default('mcp'),
     grokHome: z.string().min(1).optional(),
     auditDir: z.string().min(1),
     mounts: z.array(mountSchema).min(1),
@@ -94,7 +102,17 @@ export const knoloOpenAIAgentsConfigSchema = z
         message: 'grokHome must be an absolute path.',
       });
     }
+    const seenMountIds = new Set<string>();
     config.mounts.forEach((mount, index) => {
+      if (seenMountIds.has(mount.id)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['mounts', index, 'id'],
+          message: `Duplicate mount id: ${mount.id}.`,
+        });
+      } else {
+        seenMountIds.add(mount.id);
+      }
       if (!path.isAbsolute(mount.path)) {
         context.addIssue({
           code: 'custom',
@@ -188,15 +206,24 @@ export async function loadKnoloOpenAIAgentsConfigFile(
       'Knolo config path must be absolute.'
     );
   }
-  let text: string;
+  let raw: Buffer;
   try {
-    text = await readFile(filePath, 'utf8');
+    raw = await readFile(filePath);
   } catch (error) {
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
       `Could not read Knolo config: ${
         error instanceof Error ? error.message : 'unknown error'
       }`
+    );
+  }
+  let text: string;
+  try {
+    text = UTF8.decode(raw);
+  } catch {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Knolo config is not valid UTF-8.'
     );
   }
   let parsed: unknown;

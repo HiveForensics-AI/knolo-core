@@ -1491,15 +1491,19 @@ async function cmdDiff(core, args) {
   );
 }
 
-function parseV5Args(args) {
+function parseV5Args(args, subcommand) {
   const positional = [];
   const flags = {};
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--attach-index') flags.attachIndex = true;
     else if (arg === '--json') flags.json = true;
-    else if (arg === '--receipt') flags.receipt = args[++i];
+    else if (subcommand === 'compress' && arg === '--index')
+      throw createError(
+        'v5 compress does not take --index. Use --attach-index to attach a query index.'
+      );
     else if (
+      arg === '--receipt' ||
       arg === '--image' ||
       arg === '--index' ||
       arg === '--history' ||
@@ -1507,9 +1511,12 @@ function parseV5Args(args) {
       arg === '--replay' ||
       arg === '--out' ||
       arg === '--mode'
-    )
-      flags[arg.slice(2)] = args[++i];
-    else if (arg.startsWith('--'))
+    ) {
+      const value = args[++i];
+      if (!value || value.startsWith('--'))
+        throw createError(`Missing value for ${arg}`);
+      flags[arg.slice(2)] = value;
+    } else if (arg.startsWith('--'))
       throw createError(`Unknown flag for v5: ${arg}`);
     else positional.push(arg);
   }
@@ -1529,7 +1536,8 @@ async function cmdV5(core, args) {
   if (!subcommands.includes(subcommand))
     throw createError(`Unknown V5 command: ${subcommand}`);
   const { positional, flags } = parseV5Args(
-    args.slice(subcommands.includes(args[0]) ? 1 : 0)
+    args.slice(subcommands.includes(args[0]) ? 1 : 0),
+    subcommand
   );
   if (subcommand === 'query') {
     const imagePath = path.resolve(
@@ -1756,32 +1764,28 @@ async function cmdSemanticValidate(core, args) {
   const pack = await mountPackFromBytes(core, packBytes);
   const sidecar = core.parseSidecar(readFileSync(sidecarPath, 'utf8'));
   core.validateSidecarForPack({ sidecar, pack, modelId });
-  if (!Array.isArray(sidecar.blocks))
-    throw createError('Semantic sidecar blocks must be an array.');
   if (sidecar.blocks.length !== pack.blocks.length)
     throw createError(
       `Semantic block count mismatch: sidecar=${sidecar.blocks.length}, pack=${pack.blocks.length}`
     );
-  if (!Number.isSafeInteger(sidecar.dimension) || sidecar.dimension < 1)
-    throw createError('Semantic sidecar dimension must be a positive integer.');
+  if (sidecar.dimension <= 0)
+    throw createError('Semantic sidecar dimension must be > 0.');
   // Reranking looks up vectors by blockId, independent of their file order.
-  const seen = new Set();
+  // parseSidecar/validateSidecarForPack already reject duplicate ids,
+  // mismatched vector lengths, and non-numeric values, so only the two
+  // checks core does not cover are done here.
   for (const [index, block] of sidecar.blocks.entries()) {
-    const id = block?.blockId;
-    if (!Number.isSafeInteger(id) || id < 0 || id >= pack.blocks.length)
-      throw createError(`Semantic sidecar has an invalid blockId at index ${index}.`);
-    if (seen.has(id))
-      throw createError(`Semantic sidecar has a duplicate blockId ${id}.`);
-    seen.add(id);
-    const { vector } = block;
-    if (
-      !Array.isArray(vector) ||
-      vector.length !== sidecar.dimension ||
-      !vector.every((n) => Number.isFinite(n) && Number.isFinite(Math.fround(n)))
-    )
+    const id = block.blockId;
+    if (id >= pack.blocks.length)
       throw createError(
-        `Semantic vector for block ${id} must contain ${sidecar.dimension} finite Float32 values.`
+        `Semantic sidecar has an invalid blockId ${id} at index ${index}; the pack has ${pack.blocks.length} blocks.`
       );
+    for (const value of block.vector) {
+      if (!Number.isFinite(Math.fround(value)))
+        throw createError(
+          `Semantic vector for block ${id} contains a value outside the Float32 range.`
+        );
+    }
   }
   console.log('✔ semantic sidecar validation passed');
 }

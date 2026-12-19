@@ -51,8 +51,23 @@ export function rerankCandidates(params: {
 
 function minMax(values: number[]): number[] {
   if (values.length === 0) return values;
-  const min = Math.min(...values);
-  const max = Math.max(...values);
+  const { min, max } = minMaxRange(values);
   if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return values.map(() => 1);
   return values.map((v) => Math.min(1, Math.max(0, (v - min) / (max - min))));
+}
+
+// Math.min(...values) passes every value as an argument and overflows the
+// call stack for long lists. The minimum and the maximum are folded in two
+// passes, each converting every value to a number once with unary plus in list
+// order, as Math.min(...values) and then Math.max(...values) convert their
+// arguments, and each folding with Math.min or Math.max, so NaN, signed zeros
+// and values that are not numbers give the same result as before, and a value
+// whose conversion has side effects is converted the same number of times.
+// This assumes that Math.min and Math.max are the native functions.
+function minMaxRange(values: number[]): { min: number; max: number } {
+  let min = Infinity;
+  for (const value of values) min = Math.min(min, +value);
+  let max = -Infinity;
+  for (const value of values) max = Math.max(max, +value);
+  return { min, max };
 }
