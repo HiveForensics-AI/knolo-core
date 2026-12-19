@@ -602,7 +602,49 @@ async function changedScopes(config: BoxConfig): Promise<BoxScopeName[]> {
     );
     if (digest.blocked || digest.stale) changed.push(name);
   }
+  if (changed.length === 0) {
+    const pinned = SCOPE_NAMES.filter((name) => pins.scopes[name]);
+    if (pinned.length && (await publishedPathsMoved(config, pins))) {
+      return pinned;
+    }
+  }
   return changed;
+}
+
+async function publishedPathsMoved(
+  config: BoxConfig,
+  pins: BoxPins
+): Promise<boolean> {
+  // The full config includes every pinned mount, even when no shared config exists.
+  try {
+    const file = path.join(config.output, 'knolo-mcp.json');
+    const published = JSON.parse(await readFile(file, 'utf8')) as ReturnType<
+      typeof mcpConfig
+    >;
+    if (!Array.isArray(published?.mounts)) return false;
+    const args = published.autoRebuild?.args;
+    const hookMoved =
+      config.autoRebuild === true &&
+      !!config.configPath &&
+      Array.isArray(args) &&
+      args[1] === 'ensure-fresh' &&
+      args[2] === '--config' &&
+      typeof args[3] === 'string' &&
+      args[3] !== config.configPath;
+    return SCOPE_NAMES.some((name) => {
+      const pin = pins.scopes[name];
+      if (!pin) return false;
+      const mount = published.mounts.find((item) => item?.id === name);
+      if (mount?.sha256 !== pin.sha256) return false;
+      return (
+        hookMoved ||
+        (typeof mount.path === 'string' &&
+          mount.path !== path.join(config.output, `${name}.v5`))
+      );
+    });
+  } catch {
+    return false;
+  }
 }
 
 type StoredAutoRebuild = {
