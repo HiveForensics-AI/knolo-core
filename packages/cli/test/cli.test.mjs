@@ -166,6 +166,91 @@ for (const cancellation of ['pending', 'rejecting']) {
   });
 }
 
+for (const phase of [
+  'no-body-progress',
+  'partial-diagnostic',
+  'long-diagnostic',
+]) {
+  test(`artifact error response ${phase} reports HTTP status without waiting for EOF`, async () => {
+    const { downloadBlobToTemp } =
+      await import('../bin/registry/artifacts.mjs');
+    const tempDir = mkdtempSync(
+      path.join(tmpdir(), 'knolo-artifact-http-error-')
+    );
+    let controller;
+    let cancelled = false;
+    const body = new ReadableStream({
+      start(value) {
+        controller = value;
+        if (phase !== 'no-body-progress') {
+          value.enqueue(
+            new TextEncoder().encode(
+              phase === 'long-diagnostic'
+                ? 'retry later '.repeat(800)
+                : 'retry\n later'
+            )
+          );
+        }
+      },
+      cancel() {
+        cancelled = true;
+        // Cancellation itself must not delay the known HTTP failure.
+        if (phase === 'partial-diagnostic') return new Promise(() => {});
+        if (phase === 'long-diagnostic')
+          return Promise.reject(new Error('cancel failed'));
+      },
+    });
+    const operation = downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir,
+      fetchImpl: async () => new Response(body, { status: 503 }),
+    }).then(
+      () => ({ resolved: true }),
+      (error) => ({ error })
+    );
+    let timer;
+    try {
+      const result = await Promise.race([
+        operation,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve({ timedOut: true }), 2500);
+        }),
+      ]);
+      assert.equal(
+        result.timedOut,
+        undefined,
+        'HTTP failure waited for an unfinished error body'
+      );
+      assert.match(
+        result.error?.message ?? 'no failure',
+        /Artifact download failed with HTTP 503/
+      );
+      if (phase !== 'no-body-progress')
+        assert.match(result.error.message, /retry later/);
+      assert.ok(result.error.message.length <= 285, 'diagnostic remains short');
+      assert.equal(cancelled, true);
+      assert.deepEqual(readdirSync(tempDir), []);
+    } finally {
+      clearTimeout(timer);
+      try {
+        controller.close();
+      } catch {}
+      await operation;
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
+test('artifact error response keeps a completed short diagnostic', async () => {
+  const { downloadBlobToTemp } = await import('../bin/registry/artifacts.mjs');
+  await assert.rejects(
+    downloadBlobToTemp('https://artifact.invalid/pack', {
+      tempDir: tmpdir(),
+      fetchImpl: async () => new Response('retry\n later', { status: 503 }),
+    }),
+    /Artifact download failed with HTTP 503: retry later/
+  );
+});
+
 const cliPackageJson = JSON.parse(
   readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')
 );
@@ -3179,4 +3264,203 @@ test('semantic:inspect and semantic:validate show usage without --sidecar', () =
         ) && !/paths\[1\]/.test(error.message)
     );
   }
+});
+
+test('knolo v5 rejects missing flag values instead of swallowing the next flag', async () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-flags-'));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('alpha billing policy'),
+        meta: { source: 'policy.md' },
+      },
+    ],
+  });
+  writeFileSync(path.join(cwd, 'input.v5'), image.bytes);
+
+  assert.throws(
+    () => runCli(['v5', 'compress', './input.v5', '--out', '--attach-index'], cwd),
+    /Missing value for --out/
+  );
+  assert.equal(existsSync(path.join(cwd, '--attach-index')), false);
+
+  assert.throws(
+    () =>
+      runCli(['v5', 'compress', './input.v5', '--out', './out.v5', '--mode'], cwd),
+    /Missing value for --mode/
+  );
+  assert.equal(existsSync(path.join(cwd, 'out.v5')), false);
+
+  assert.throws(
+    () =>
+      runCli(
+        [
+          'v5',
+          'query',
+          './input.v5',
+          'FROM chunk SEARCH "billing" LIMIT 5',
+          '--receipt',
+          '--json',
+        ],
+        cwd
+      ),
+    /Missing value for --receipt/
+  );
+  assert.equal(existsSync(path.join(cwd, '--json')), false);
+
+  for (const flag of ['--image', '--index', '--history', '--run', '--replay']) {
+    assert.throws(
+      () => runCli(['v5', 'info', './input.v5', flag], cwd),
+      new RegExp(`Missing value for ${flag}`)
+    );
+  }
+});
+
+test('loadCoreModule retries transient missing transitive imports, validates inputs fail-fast, and handles uppercase URL schemes', async (t) => {
+  const { loadCoreModule } = await import('../bin/load-core.mjs');
+
+  await assert.rejects(() => loadCoreModule(null, () => true), TypeError);
+  await assert.rejects(() => loadCoreModule(['node:path'], null), TypeError);
+  await assert.rejects(() => loadCoreModule([null], () => true), TypeError);
+  await assert.rejects(() => loadCoreModule(['   '], () => true), TypeError);
+
+  // Uppercase URL schemes must not be rewritten as relative file paths or given ?knolo-epoch=.
+  const loadedNode = await loadCoreModule(['NODE:path'], (m) => typeof m.join === 'function');
+  assert.equal(typeof loadedNode.join, 'function');
+  await assert.rejects(
+    () =>
+      loadCoreModule(
+        ['DATA:text/javascript,export const a = 1;'],
+        (m) => Boolean(m.missing)
+      ),
+    (err) =>
+      err instanceof Error &&
+      !(err instanceof SyntaxError) &&
+      /did not export the expected API/.test(err.message)
+  );
+
+  // An existing entry whose transitive dependency appears mid-build must retry with a new epoch.
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-load-core-transitive-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const distDir = path.join(dir, 'dist');
+  mkdirSync(distDir, { recursive: true });
+  const entryPath = path.join(distDir, 'entry.mjs');
+  const depPath = path.join(distDir, 'dep.mjs');
+  writeFileSync(entryPath, "export { ok } from './dep.mjs';\n");
+
+  const timer = setTimeout(() => {
+    writeFileSync(depPath, 'export const ok = true;\n');
+  }, 15);
+  t.after(() => clearTimeout(timer));
+
+  const loaded = await loadCoreModule([entryPath], (m) => m.ok === true);
+  assert.equal(loaded.ok, true);
+
+  // A truly missing entry still falls through immediately to the next candidate.
+  const fallbackPath = path.join(distDir, 'fallback.mjs');
+  writeFileSync(fallbackPath, 'export const ok = true;\n');
+  const fromFallback = await loadCoreModule(
+    [path.join(distDir, 'does-not-exist.mjs'), fallbackPath],
+    (m) => m.ok === true
+  );
+  assert.equal(fromFallback.ok, true);
+});
+
+test('registry http rejects CRLF headers, non-JSON bodies, non-Headers iterables, and handles null-proto URLs and bad responses', async () => {
+  const { getJson, postJson, putBytes } = await import(
+    '../bin/registry/http.mjs'
+  );
+  const { RegistryNetworkError } = await import('../bin/registry/errors.mjs');
+
+  let called = 0;
+  const trackingFetch = async (_url, init) => {
+    called += 1;
+    return new Response(JSON.stringify({ headers: init.headers }), {
+      status: 200,
+    });
+  };
+
+  // CRLF/NUL in headers must throw TypeError before fetchImpl is called.
+  await assert.rejects(
+    () =>
+      getJson('https://hub.example/api/v1/packs', {
+        headers: { 'X-Test': 'ok\r\nEvil: 1' },
+        fetchImpl: trackingFetch,
+      }),
+    TypeError
+  );
+  await assert.rejects(
+    () =>
+      putBytes('https://blob.example/p.knolo', new Uint8Array([1]), {
+        headers: { 'X-Bad\nName': 'v' },
+        fetchImpl: trackingFetch,
+      }),
+    TypeError
+  );
+
+  // Non-JSON-serializable bodies (circular, BigInt, function) must throw TypeError before fetchImpl.
+  const circular = {};
+  circular.self = circular;
+  for (const badBody of [circular, 1n, () => {}]) {
+    await assert.rejects(
+      () =>
+        postJson('https://hub.example/api/v1/packs', badBody, {
+          fetchImpl: trackingFetch,
+        }),
+      TypeError
+    );
+  }
+  assert.equal(called, 0);
+
+  // Set and Uint8Array headers must not invoke .entries() and inject bogus headers.
+  const setRes = await getJson('https://hub.example/api/v1/packs', {
+    headers: new Set(['not-a-header']),
+    fetchImpl: trackingFetch,
+  });
+  assert.deepEqual(Object.keys(setRes.headers), ['accept']);
+  const bytesRes = await getJson('https://hub.example/api/v1/packs', {
+    headers: new Uint8Array([1, 2]),
+    fetchImpl: trackingFetch,
+  });
+  assert.deepEqual(Object.keys(bytesRes.headers), ['accept']);
+
+  // Null-prototype URL must not crash error construction when fetch fails.
+  const nullProtoUrl = Object.create(null);
+  await assert.rejects(
+    () =>
+      getJson(nullProtoUrl, {
+        fetchImpl: async () => {
+          throw new Error('offline');
+        },
+      }),
+    (err) => err instanceof RegistryNetworkError && err.url === '[invalid url]'
+  );
+
+  // Non-string response.text() or missing response fails with RegistryNetworkError.
+  await assert.rejects(
+    () =>
+      getJson('https://hub.example/api/v1/packs', {
+        fetchImpl: async () => ({ ok: true, status: 200, text: async () => 123 }),
+      }),
+    RegistryNetworkError
+  );
+
+  // Non-string response.url in putBytes falls back to the request URL string.
+  const uploaded = await putBytes(
+    'https://blob.example/p.knolo',
+    new Uint8Array([1]),
+    {
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        url: { bad: true },
+        text: async () => '{}',
+      }),
+    }
+  );
+  assert.equal(uploaded.url, 'https://blob.example/p.knolo');
 });

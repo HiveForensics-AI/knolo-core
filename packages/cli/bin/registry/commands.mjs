@@ -1237,12 +1237,12 @@ export function parseLoginArgs(args) {
 }
 
 export function isHubAddInvocation(args) {
-  if (!args[0] || args[0].startsWith('--')) return false;
+  if (!args.length) return false;
   const positional = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (['--out', '--registry'].includes(arg)) {
-      i += 1;
+      if (args[i + 1] !== undefined && !args[i + 1].startsWith('--')) i += 1;
       continue;
     }
     if (arg === '--force' || arg === '--json') continue;

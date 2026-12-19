@@ -1,4 +1,8 @@
-import { parseKiteContract, resolveKiteBounds } from './contract.js';
+import {
+  collapseKiteQuestion,
+  parseKiteContract,
+  resolveKiteBounds,
+} from './contract.js';
 import { certificateFromResult } from './certificate.js';
 import { dependenciesFromDerivation } from './dependencies.js';
 import { deriveKiteWorld } from './derivation.js';
@@ -65,7 +69,15 @@ export async function evaluateKiteSession(
   session: KiteSession,
   options: { question?: string; asOf?: string | null } = {}
 ): Promise<KiteSessionResult> {
-  const question = options.question ?? session.contract.question;
+  // Compare in the contract's own whitespace form, so the question text from
+  // the contract file is accepted even when parseKiteContract collapsed it.
+  // Read once, so a getter cannot pass the type check with one value and be
+  // collapsed from another.
+  const rawQuestion = options.question;
+  const question =
+    typeof rawQuestion === 'string'
+      ? collapseKiteQuestion(rawQuestion)
+      : (rawQuestion ?? session.contract.question);
   if (question !== session.contract.question) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',

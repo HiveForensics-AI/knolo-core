@@ -9,7 +9,7 @@
 export const KITE_CONTRACT_FORMAT = 'knolo-kite-contract-1';
 export const KITE_EVALUATION_FORMAT = 'knolo-kite-evaluation-1';
 
-export const KITE_CONDITION_KINDS = [
+export const KITE_CONDITION_KINDS = Object.freeze([
   'entity',
   'relation',
   'date',
@@ -17,17 +17,17 @@ export const KITE_CONDITION_KINDS = [
   'qualification',
   'contradiction',
   'evidence',
-] as const;
+] as const);
 
 export type KiteConditionKind = (typeof KITE_CONDITION_KINDS)[number];
 
 /** Starting budget from the V7 note. This slice does not search variants. */
-export const KITE_BOUNDS = {
+export const KITE_BOUNDS = Object.freeze({
   maxGraphNodes: 5000,
   maxVariants: 2048,
   maxCounterfactualChanges: 2,
   maxRetrievals: 64,
-} as const;
+} as const);
 
 export type KiteBounds = {
   maxGraphNodes: number;
@@ -74,25 +74,25 @@ export type KiteEvaluation = {
   };
 };
 
-export const KITE_VERDICTS = [
+export const KITE_VERDICTS = Object.freeze([
   'WARRANTED_IN_SCOPE',
   'SUPPORTED_OPEN_WORLD',
   'REFUTED_IN_SCOPE',
   'CONFLICTED',
   'UNDERDETERMINED',
   'BOUND_EXCEEDED',
-] as const;
+] as const);
 
 export type KiteVerdict = (typeof KITE_VERDICTS)[number];
 
 /** Per-world label. Scope verdicts are separate. A closed world is not yet warranted. */
-export const KITE_WORLD_LABELS = [
+export const KITE_WORLD_LABELS = Object.freeze([
   'SUPPORTED_CLOSED',
   'REFUTED',
   'SUPPORTED_OPEN_WORLD',
   'CONFLICTED',
   'UNDERDETERMINED',
-] as const;
+] as const);
 
 export type KiteWorldLabel = (typeof KITE_WORLD_LABELS)[number];
 
@@ -103,7 +103,11 @@ export const KITE_WORLD_FORMAT = 'knolo-kite-world-1';
 export const KITE_CERTIFICATE_FORMAT = 'knolo-kite-certificate-1';
 export const KITE_RESULT_FORMAT = 'knolo-kite-result-1';
 export const KITE_DELTA_FORMAT = 'knolo-kite-delta-1';
-export const KITE_CHANGE_KINDS = ['retract', 'amend', 'conflict'] as const;
+export const KITE_CHANGE_KINDS = Object.freeze([
+  'retract',
+  'amend',
+  'conflict',
+] as const);
 
 export type KiteChangeKind = (typeof KITE_CHANGE_KINDS)[number];
 
