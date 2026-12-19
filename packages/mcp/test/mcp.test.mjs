@@ -35,7 +35,7 @@ import {
   compileCegSource,
   parseCegSource,
 } from '@knolo/core/kar/authoring';
-import { KnoloPluginError } from '@knolo/tools';
+import { KnoloOpenClawService, KnoloPluginError } from '@knolo/tools';
 
 let networkCalls = 0;
 function rejectNetwork() {
@@ -1231,6 +1231,58 @@ test('a config file saved with a UTF-8 byte order mark is served', async () => {
   } finally {
     await client.close();
   }
+});
+
+function afterStartupMounts(t, publish) {
+  const create = KnoloOpenClawService.create;
+  t.mock.method(
+    KnoloOpenClawService,
+    'create',
+    async (options) => {
+      const service = await create(options);
+      await publish();
+      return service;
+    },
+    { times: 1 }
+  );
+}
+
+test('the first tool call sees a config replaced while startup mounts load', async (t) => {
+  const { root, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const image = imageWith(['The new public timetable starts on Monday.']);
+  const next = structuredClone(config);
+  next.mounts[0].path = path.join(root, 'next-timetable.v5');
+  next.mounts[0].sha256 = hash(image.bytes);
+  next.mounts[0].stateRoot = image.stateRoot;
+  await writeFile(next.mounts[0].path, image.bytes);
+  afterStartupMounts(t, async () => {
+    const staged = path.join(root, 'next.json');
+    await writeFile(staged, JSON.stringify(next));
+    await rename(staged, path.join(root, 'knolo-mcp.json'));
+  });
+  const { client } = await serveFile(config, root);
+  t.after(() => client.close());
+  const status = await call(client, 'knolo_status');
+  assert.equal(status.structuredContent.mounts[0].stateRoot, image.stateRoot);
+  const result = await call(client, 'knolo_search', { query: 'timetable' });
+  assert.equal(result.structuredContent.hits[0].stateRoot, image.stateRoot);
+});
+
+test('a policy replaced during startup is checked on the first call', async (t) => {
+  const { root, config, policyPath } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  afterStartupMounts(t, () =>
+    writeFile(policyPath, JSON.stringify({ ...allowPolicy(), rules: [] }))
+  );
+  const { client } = await serveFile(config, root);
+  t.after(() => client.close());
+  const result = await call(client, 'knolo_search', { query: 'refunds' });
+  assert.equal(result.isError, true);
+  assert.match(textOf(result), /^IMAGE_INVALID: Policy for image/);
+  await writeFile(policyPath, JSON.stringify(allowPolicy(), null, 2));
+  const restored = await call(client, 'knolo_search', { query: 'refunds' });
+  assert.equal(restored.structuredContent.hits.length, 1);
 });
 
 test('a service created without a config path keeps the startup image', async () => {
