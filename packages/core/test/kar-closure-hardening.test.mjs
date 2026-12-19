@@ -229,3 +229,182 @@ test('frontierRoot and frontierWitnessRoot reject malformed, sparse, or prototyp
     /witnesses\[0\]\.frontier.*valid Frontier/i
   );
 });
+
+test('closeFrontiers reads indexes maps only once (no TOCTOU double-read)', () => {
+  const graph = makeGraph();
+  const baseIndexes = {
+    relationsByFrom: new Map([['n1', graph.relations]]),
+    bindingsByNode: new Map([['n2', graph.bindings]]),
+    bindingsByEvidence: new Map([['e1', graph.bindings]]),
+  };
+  let relReads = 0;
+  let nodeReads = 0;
+  let evReads = 0;
+  const hostileIndexes = {};
+  Object.defineProperty(hostileIndexes, 'relationsByFrom', {
+    enumerable: true,
+    get() {
+      relReads += 1;
+      return relReads === 1 ? baseIndexes.relationsByFrom : null;
+    },
+  });
+  Object.defineProperty(hostileIndexes, 'bindingsByNode', {
+    enumerable: true,
+    get() {
+      nodeReads += 1;
+      return nodeReads === 1 ? baseIndexes.bindingsByNode : null;
+    },
+  });
+  Object.defineProperty(hostileIndexes, 'bindingsByEvidence', {
+    enumerable: true,
+    get() {
+      evReads += 1;
+      return evReads === 1 ? baseIndexes.bindingsByEvidence : null;
+    },
+  });
+
+  const outcome = closeFrontiers(graph, makePlan(), ['n1'], hostileIndexes);
+  assert.equal(outcome.ok, true);
+  assert.equal(relReads, 1);
+  assert.equal(nodeReads, 1);
+  assert.equal(evReads, 1);
+  assert.deepEqual(outcome.frontiers.F_S, ['e1']);
+});
+
+test('closeFrontiers snapshots graph.bindings once to prevent maxEvidenceBindings TOCTOU bypass', () => {
+  const baseGraph = makeGraph();
+  let bindingReads = 0;
+  const hostileGraph = {
+    version: baseGraph.version,
+    knowledgeRoot: baseGraph.knowledgeRoot,
+    provenance: baseGraph.provenance,
+    nodes: baseGraph.nodes,
+    relations: baseGraph.relations,
+  };
+  Object.defineProperty(hostileGraph, 'bindings', {
+    enumerable: true,
+    get() {
+      bindingReads += 1;
+      if (bindingReads === 1) return baseGraph.bindings;
+      return [
+        ...baseGraph.bindings,
+        {
+          id: 'b2',
+          nodeId: 'n2',
+          evidenceId: 'e2',
+          requirements: [],
+          authority: 1,
+          unauthorized: false,
+          provenance: { producer: 'test' },
+        },
+      ];
+    },
+  });
+
+  const plan = makePlan({
+    bounds: {
+      maxEvidenceBindings: 1,
+      maxAnchorNodes: 10,
+      maxClosureNodes: 10,
+      maxClosureEdges: 10,
+      maxFrontierEvidence: 10,
+    },
+  });
+  const outcome = closeFrontiers(hostileGraph, plan, ['n1']);
+  assert.equal(outcome.ok, true);
+  assert.equal(bindingReads, 1);
+  assert.deepEqual(outcome.frontiers.F_S, ['e1']);
+});
+
+test('closeFrontiers allows a relation named "length" in plan.frontierMap', () => {
+  const graph = makeGraph();
+  graph.relations = [
+    {
+      id: 'r-len',
+      from: 'n1',
+      to: 'n2',
+      relation: 'length',
+      provenance: { producer: 'test' },
+    },
+  ];
+  const plan = makePlan({ frontierMap: { length: 'F_S' } });
+  const outcome = closeFrontiers(graph, plan, ['n1']);
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(outcome.frontiers.F_S, ['e1']);
+});
+
+test('closeFrontiers rejects -0 Proxy length and validates non-string binding dates in applicable()', () => {
+  const negZeroAnchors = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return -0;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () => closeFrontiers(makeGraph(), makePlan(), negZeroAnchors),
+    /anchors.*invalid length/i
+  );
+
+  const graph = makeGraph();
+  graph.bindings = [
+    {
+      ...graph.bindings[0],
+      validFrom: 12345,
+    },
+  ];
+  const outcome = closeFrontiers(graph, makePlan(), ['n1']);
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.admissions.length, 1);
+  assert.equal(outcome.admissions[0].applicable, false);
+});
+
+test('frontierWitnessRoot rejects malformed or sparse witnesses[i].path', () => {
+  const sparsePath = [];
+  sparsePath.length = 1;
+  assert.throws(
+    () =>
+      frontierWitnessRoot([
+        { evidenceId: 'e1', frontier: 'F_S', anchorId: 'n1', path: sparsePath },
+      ]),
+    /witnesses\[0\]\.path.*sparse/i
+  );
+
+  assert.throws(
+    () =>
+      frontierWitnessRoot([
+        {
+          evidenceId: 'e1',
+          frontier: 'F_S',
+          anchorId: 'n1',
+          path: ['not-an-object'],
+        },
+      ]),
+    /witnesses\[0\]\.path\[0\].*plain object/i
+  );
+
+  assert.throws(
+    () =>
+      frontierWitnessRoot([
+        {
+          evidenceId: 'e1',
+          frontier: 'F_S',
+          anchorId: 'n1',
+          path: [{ node: 42 }],
+        },
+      ]),
+    /witnesses\[0\]\.path\[0\]\.node.*string/i
+  );
+
+  assert.throws(
+    () =>
+      frontierWitnessRoot([
+        {
+          evidenceId: 'e1',
+          frontier: 'F_S',
+          anchorId: 'n1',
+          path: [{ node: 'n1', relation: 99 }],
+        },
+      ]),
+    /witnesses\[0\]\.path\[0\]\.relation.*string/i
+  );
+});

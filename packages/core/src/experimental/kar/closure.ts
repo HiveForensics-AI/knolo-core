@@ -34,7 +34,6 @@ const RESERVED_KEYS = new Set<string>([
   '__proto__',
   'constructor',
   'prototype',
-  'length',
 ]);
 const MAX_ARRAY_LEN = 500_000;
 const MAX_DEPTH = 1_024;
@@ -103,7 +102,12 @@ function readArrayLength(
   } catch {
     throw new TypeError(`Failed to read ${label} length.`);
   }
-  if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0) {
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
     throw new TypeError(`${label} has an invalid length.`);
   }
   if (len > maxLen) {
@@ -112,6 +116,51 @@ function readArrayLength(
     );
   }
   return len;
+}
+
+function snapshotDenseArray<T>(
+  value: unknown,
+  label: string,
+  maxLen: number
+): T[] {
+  const len = readArrayLength(value, label, maxLen);
+  const arr = value as readonly T[];
+  const out: T[] = [];
+  for (let i = 0; i < len; i += 1) {
+    let curLen: number;
+    let hasIdx: boolean;
+    let item: T;
+    let postLen: number;
+    try {
+      curLen = arr.length;
+      if (curLen !== len) {
+        throw new TypeError(`${label} length mutated during snapshot.`);
+      }
+      hasIdx = Object.prototype.hasOwnProperty.call(arr, i);
+      if (!hasIdx) {
+        throw new TypeError(`${label} must not contain sparse holes.`);
+      }
+      item = arr[i];
+      postLen = arr.length;
+    } catch (error) {
+      if (error instanceof TypeError) throw error;
+      throw new TypeError(`Failed to read ${label}[${i}].`);
+    }
+    if (postLen !== len) {
+      throw new TypeError(`${label} length mutated during snapshot.`);
+    }
+    out.push(item);
+  }
+  let finalLen: number;
+  try {
+    finalLen = arr.length;
+  } catch {
+    throw new TypeError(`Failed to verify ${label} length.`);
+  }
+  if (finalLen !== len) {
+    throw new TypeError(`${label} length mutated during snapshot.`);
+  }
+  return out;
 }
 
 function snapshotStringArray(
@@ -221,18 +270,24 @@ function applicable(
   asOf: string
 ): boolean {
   if (binding.unauthorized) return false;
+  const authority = binding.authority;
   if (minAuthority !== null) {
     if (
-      typeof binding.authority !== 'number' ||
-      !Number.isFinite(binding.authority) ||
-      binding.authority < minAuthority
+      typeof authority !== 'number' ||
+      !Number.isFinite(authority) ||
+      authority < minAuthority
     ) {
       return false;
     }
   }
-  if (binding.validFrom !== undefined && asOf < binding.validFrom) return false;
-  if (binding.validUntil !== undefined && asOf >= binding.validUntil)
-    return false;
+  const validFrom = binding.validFrom;
+  if (validFrom !== undefined) {
+    if (typeof validFrom !== 'string' || asOf < validFrom) return false;
+  }
+  const validUntil = binding.validUntil;
+  if (validUntil !== undefined) {
+    if (typeof validUntil !== 'string' || asOf >= validUntil) return false;
+  }
   return true;
 }
 
@@ -394,7 +449,18 @@ export function closeFrontiers(
   if (bindingsLength > maxEvidenceBindings) return { ok: false, edges: 0 };
   if (anchorList.length > maxAnchorNodes) return { ok: false, edges: 0 };
 
-  let resolved: KarIndexes;
+  const bindingsSnapshot = snapshotDenseArray<EvidenceBinding>(
+    rawBindings,
+    'graph.bindings',
+    Math.min(maxEvidenceBindings, MAX_ARRAY_LEN)
+  );
+  if (bindingsSnapshot.length > maxEvidenceBindings) {
+    return { ok: false, edges: 0 };
+  }
+
+  let outgoing: KarIndexes['relationsByFrom'];
+  let byNode: KarIndexes['bindingsByNode'];
+  let byEvidence: KarIndexes['bindingsByEvidence'];
   if (indexes !== undefined) {
     if (!isPlainObject(indexes)) {
       throw new TypeError('indexes must be a plain object when provided.');
@@ -421,14 +487,35 @@ export function closeFrontiers(
     ) {
       throw new TypeError('indexes must provide Map instances.');
     }
-    resolved = indexes;
+    outgoing = relMap as KarIndexes['relationsByFrom'];
+    byNode = nodeMap as KarIndexes['bindingsByNode'];
+    byEvidence = evMap as KarIndexes['bindingsByEvidence'];
   } else {
-    resolved = buildKarIndexes(graph, new Map());
+    const graphSnapshot: Graph = {
+      version: readOwn(graph, 'version', 'graph.version') as Graph['version'],
+      knowledgeRoot: readOwn(
+        graph,
+        'knowledgeRoot',
+        'graph.knowledgeRoot'
+      ) as Graph['knowledgeRoot'],
+      provenance: readOwn(
+        graph,
+        'provenance',
+        'graph.provenance'
+      ) as Graph['provenance'],
+      nodes: readOwn(graph, 'nodes', 'graph.nodes') as Graph['nodes'],
+      relations: readOwn(
+        graph,
+        'relations',
+        'graph.relations'
+      ) as Graph['relations'],
+      bindings: bindingsSnapshot,
+    };
+    const resolved = buildKarIndexes(graphSnapshot, new Map());
+    outgoing = resolved.relationsByFrom;
+    byNode = resolved.bindingsByNode;
+    byEvidence = resolved.bindingsByEvidence;
   }
-
-  const outgoing = resolved.relationsByFrom;
-  const byNode = resolved.bindingsByNode;
-  const byEvidence = resolved.bindingsByEvidence;
 
   const frontiers = emptyFrontiers();
   const members = new Map<string, Set<string>>();
