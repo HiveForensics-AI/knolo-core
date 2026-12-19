@@ -19,6 +19,24 @@ const COLLECTION = /^[a-z][a-z0-9-]{0,63}$/;
 const ASOF = /^(?:[0-9]{4})-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])$/u;
 const DIGEST = /^sha256-[0-9a-f]{64}$/u;
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
 /**
  * The parsers read contract.obligations or rules.completeness from their
  * second argument. A context that cannot be read is reported as an invalid
@@ -222,13 +240,17 @@ function readKnownObligationIds(
     ) {
       throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
+    let hasOwnId = false;
     let id: unknown;
     try {
-      id = readCachedProp(cache, item as object, 'id');
+      hasOwnId = Object.prototype.hasOwnProperty.call(item, 'id');
+      if (hasOwnId) {
+        id = readCachedProp(cache, item as object, 'id');
+      }
     } catch {
       throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
-    if (typeof id !== 'string') {
+    if (!hasOwnId || typeof id !== 'string' || id.length === 0) {
       throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
     known.add(id);
@@ -272,15 +294,31 @@ function readCompletenessRuleMap(
     ) {
       throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
+    let hasOwnId = false;
+    let hasOwnCollection = false;
     let id: unknown;
     let collection: unknown;
     try {
-      id = readCachedProp(cache, item as object, 'id');
-      collection = readCachedProp(cache, item as object, 'collection');
+      hasOwnId = Object.prototype.hasOwnProperty.call(item, 'id');
+      hasOwnCollection = Object.prototype.hasOwnProperty.call(
+        item,
+        'collection'
+      );
+      if (hasOwnId && hasOwnCollection) {
+        id = readCachedProp(cache, item as object, 'id');
+        collection = readCachedProp(cache, item as object, 'collection');
+      }
     } catch {
       throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
-    if (typeof id !== 'string' || typeof collection !== 'string') {
+    if (
+      !hasOwnId ||
+      !hasOwnCollection ||
+      typeof id !== 'string' ||
+      id.length === 0 ||
+      byId.has(id) ||
+      typeof collection !== 'string'
+    ) {
       throw new KiteError('KITE_RULES_INVALID', msg, itemPath);
     }
     byId.set(id, { id, collection });
@@ -761,7 +799,7 @@ function conflictsOf(
         path
       );
     }
-    const key = `${left}\0${right}`;
+    const key = `${left.length}:${left}\0${right}`;
     if (seen.has(key)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -773,7 +811,15 @@ function conflictsOf(
     conflicts.push({ left, right });
   }
   conflicts.sort((a, b) =>
-    a.left === b.left ? (a.right < b.right ? -1 : 1) : a.left < b.left ? -1 : 1
+    a.left === b.left
+      ? a.right < b.right
+        ? -1
+        : a.right > b.right
+          ? 1
+          : 0
+      : a.left < b.left
+        ? -1
+        : 1
   );
   return conflicts;
 }
@@ -926,17 +972,68 @@ function objectRecord(
   return input as Record<string, unknown>;
 }
 
+function isUint8ArrayLike(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
+  try {
+    return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: unknown): boolean {
+  if (!buffer || typeof buffer !== 'object') {
+    return false;
+  }
+  if (ARRAY_BUFFER_DETACHED_GETTER) {
+    try {
+      return ARRAY_BUFFER_DETACHED_GETTER.call(buffer) === true;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    new DataView(buffer as ArrayBufferLike);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function decodeGraph(graph: unknown): unknown {
   if (typeof graph === 'string') return parseJson(graph, 'graph');
-  if (graph instanceof Uint8Array) {
+  if (isUint8ArrayLike(graph)) {
     return parseJson(decodeGraphBytes(graph), 'graph');
   }
   return graph;
 }
 
 function decodeGraphBytes(bytes: Uint8Array): string {
+  let copy: Uint8Array;
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    const backingBuffer = TYPED_ARRAY_BUFFER_GETTER
+      ? TYPED_ARRAY_BUFFER_GETTER.call(bytes)
+      : bytes.buffer;
+    if (isDetachedArrayBuffer(backingBuffer)) {
+      throw new TypeError('Graph byte buffer is detached.');
+    }
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
+      ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(bytes))
+      : bytes.byteLength;
+    copy = new Uint8Array(byteLength);
+    copy.set(bytes);
+  } catch (error) {
+    throw new KiteError(
+      'KITE_GRAPH_INVALID',
+      'Graph bytes could not be read.',
+      'graph',
+      error
+    );
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(copy);
   } catch (error) {
     throw new KiteError(
       'KITE_GRAPH_INVALID',

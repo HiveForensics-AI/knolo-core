@@ -529,8 +529,8 @@ test('parseKiteCompleteness memoizes repeated context rules so one reference can
         { completeness: [repeatedRule, repeatedRule] }
       ),
     rulesError(
-      'A declaration must name one completeness rule once.',
-      'completeness.declarations.0.id'
+      'rules.completeness element must be an object with string id and collection.',
+      'rules.completeness.1'
     )
   );
   assert.equal(ruleIdReads, 1);
