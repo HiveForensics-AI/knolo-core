@@ -1,0 +1,40 @@
+{
+  "notice": "Fictitious vehicles, SKU, publishers and records; not a real catalog.",
+  "asOf": "2026-12-11",
+  "request": {
+    "sku": "DEMO-PANEL-L1",
+    "make": "Aster Demo",
+    "model": "Model One",
+    "year": 2019,
+    "body": "hatchback",
+    "side": "left"
+  },
+  "records": [
+    {
+      "sourceId": "DEMO-CATALOG-01",
+      "publisher": "Example Supplier (fictional)",
+      "reviewedOn": "2026-10-01",
+      "sku": "DEMO-PANEL-L1",
+      "make": "Aster Demo",
+      "model": "Model One",
+      "yearFrom": 2018,
+      "yearTo": 2019,
+      "body": "hatchback",
+      "side": "left",
+      "assertion": "supports"
+    },
+    {
+      "sourceId": "DEMO-CATALOG-02",
+      "publisher": "Example Supplier (fictional)",
+      "reviewedOn": "2026-10-01",
+      "sku": "DEMO-PANEL-L1",
+      "make": "Aster Demo",
+      "model": "Model One",
+      "yearFrom": 2021,
+      "yearTo": 2021,
+      "body": "hatchback",
+      "side": "left",
+      "assertion": "excludes"
+    }
+  ]
+}
