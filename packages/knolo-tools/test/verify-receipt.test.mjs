@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import fsPromises, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -171,6 +172,65 @@ test('verifyReceipt rejects a match the replayed result does not imply', async (
         error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
     );
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('verifyReceipt keeps the original mount when a reload finishes during the audit read', async () => {
+  const { root, service } = await fixture();
+  const originalRead = fsPromises.readFile;
+  try {
+    const { receiptId, receiptPath } = await searchAndRead(
+      root,
+      service,
+      'enterprise refunds'
+    );
+    await service.verifyReceipt(receiptId);
+    const image = createKnowledgeImageV5({
+      policy,
+      objects: [
+        { kind: 'chunk', bytes: encoder.encode('Tram timetable'), meta: {} },
+      ],
+    });
+    const nextPath = path.join(root, 'timetable.v5');
+    await writeFile(nextPath, image.bytes);
+    const next = {
+      auditDir: path.join(root, 'next-audit'),
+      maxImageBytes: image.bytes.length,
+      mounts: [
+        {
+          id: 'support',
+          path: nextPath,
+          sha256: createHash('sha256').update(image.bytes).digest('hex'),
+          stateRoot: image.stateRoot,
+          policyPath: path.join(root, 'policy.json'),
+          agents: [caller.agentId],
+          principal,
+        },
+      ],
+    };
+    let reloaded = false;
+    fsPromises.readFile = async (file, ...args) => {
+      const data = await originalRead(file, ...args);
+      if (!reloaded && file === receiptPath) {
+        reloaded = true;
+        await service.reload(next);
+      }
+      return data;
+    };
+    syncBuiltinESMExports();
+
+    await service.verifyReceipt(receiptId);
+    assert.equal(reloaded, true);
+    await assert.rejects(service.verifyReceipt(receiptId), {
+      code: 'NOT_FOUND',
+    });
+    const result = await service.search({ query: 'tram' }, caller);
+    assert.equal(result.hits.length, 1);
+    await service.verifyReceipt(result.receipts[0].receiptId);
+  } finally {
+    fsPromises.readFile = originalRead;
+    syncBuiltinESMExports();
     await rm(root, { recursive: true, force: true });
   }
 });
