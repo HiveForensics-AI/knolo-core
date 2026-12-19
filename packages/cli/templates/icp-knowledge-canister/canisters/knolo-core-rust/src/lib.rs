@@ -1618,7 +1618,7 @@ fn lex_knowledge_query(expression: &str) -> Result<Vec<QueryToken>, KnoloError> 
     let mut tokens = Vec::new();
     let mut cursor = 0usize;
     while cursor < chars.len() {
-        while chars.get(cursor).is_some_and(|ch| ch.is_whitespace()) { cursor += 1; }
+        while chars.get(cursor).is_some_and(|ch| is_query_whitespace(*ch)) { cursor += 1; }
         if cursor >= chars.len() { break; }
         if chars[cursor] == '=' { tokens.push(QueryToken::Equals); cursor += 1; continue; }
         if chars[cursor] == '"' {
@@ -1639,7 +1639,7 @@ fn lex_knowledge_query(expression: &str) -> Result<Vec<QueryToken>, KnoloError> 
             continue;
         }
         let start = cursor;
-        while cursor < chars.len() && !chars[cursor].is_whitespace() && chars[cursor] != '=' { cursor += 1; }
+        while cursor < chars.len() && !is_query_whitespace(chars[cursor]) && chars[cursor] != '=' { cursor += 1; }
         let value = chars[start..cursor].iter().collect::<String>();
         if value.is_empty() || !value.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '*' | '-')) { return Err(KnoloError::InvalidPack("invalid V5 EQL token".into())); }
         tokens.push(QueryToken::Word(value));
@@ -1680,7 +1680,20 @@ fn parse_query_literal(token: Option<&QueryToken>) -> Result<CborValue, KnoloErr
     }
 }
 
-fn normalize_query_text(value: &str) -> String { value.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ") }
+// Match the TypeScript EQL lexer and normalizer's ECMAScript \s. Rust
+// includes NEXT LINE and excludes the byte order mark, reversing both cases.
+fn is_query_whitespace(ch: char) -> bool {
+    ch == '\u{feff}' || (ch != '\u{85}' && ch.is_whitespace())
+}
+
+fn normalize_query_text(value: &str) -> String {
+    value.to_lowercase()
+        .split(is_query_whitespace)
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn query_scalars_equal(actual: Option<&CborValue>, expected: Option<&CborValue>) -> bool {
     match (actual, expected) {
         (Some(CborValue::Text(left)), Some(CborValue::Text(right))) => normalize_query_text(left) == *right,
