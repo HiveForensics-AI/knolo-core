@@ -114,3 +114,57 @@ test('BoxError does not crash on revoked Proxy options or throwing cause getter'
     false
   );
 });
+
+test('BoxError resists Object.prototype.value/get/set descriptor pollution', () => {
+  Object.defineProperty(
+    Object.prototype,
+    'value',
+    Object.assign(Object.create(null), {
+      value: 'polluted-value',
+      configurable: true,
+      writable: true,
+    })
+  );
+  Object.defineProperty(
+    Object.prototype,
+    'get',
+    Object.assign(Object.create(null), {
+      value: () => 'polluted-get',
+      configurable: true,
+      writable: true,
+    })
+  );
+  Object.defineProperty(
+    Object.prototype,
+    'set',
+    Object.assign(Object.create(null), {
+      value: () => {},
+      configurable: true,
+      writable: true,
+    })
+  );
+  try {
+    const errData = new BoxError('BOX_CONFIG', 'bad config', { cause: 'real' });
+    assert.equal(errData.cause, 'real');
+
+    const errGetter = new BoxError('BOX_EXPORT', 'export failed', {
+      get cause() {
+        return 'from-getter';
+      },
+    });
+    assert.equal(errGetter.cause, 'from-getter');
+
+    const errSetterOnly = new BoxError('BOX_BUSY', 'busy', {
+      set cause(_v) {},
+    });
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(errSetterOnly, 'cause'),
+      true
+    );
+    assert.equal(errSetterOnly.cause, undefined);
+  } finally {
+    delete Object.prototype.value;
+    delete Object.prototype.get;
+    delete Object.prototype.set;
+  }
+});
