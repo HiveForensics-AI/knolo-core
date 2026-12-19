@@ -270,6 +270,41 @@ def test_kite_rejects_invalid_changes_and_nested_formats() -> None:
         derive_kite_world(json.dumps(bad_completeness_format))
 
 
+def test_kite_rejects_invalid_rule_obligations_and_conflicts() -> None:
+    base = _base_kite_world()
+    obligation_id = base["obligations"][0]["id"]
+    other_id = base["obligations"][1]["id"]
+
+    for field in ("support", "oppose", "require"):
+        unknown = copy.deepcopy(base)
+        unknown["rules"][field] = ["no-such-obligation"]
+        with pytest.raises(ValueError, match="obligations in the world"):
+            derive_kite_world(json.dumps(unknown))
+
+        dup = copy.deepcopy(base)
+        dup["rules"][field] = [obligation_id, obligation_id]
+        with pytest.raises(ValueError, match="unique"):
+            derive_kite_world(json.dumps(dup))
+
+    self_conflict = copy.deepcopy(base)
+    self_conflict["rules"]["conflicts"] = [{"left": obligation_id, "right": obligation_id}]
+    with pytest.raises(ValueError, match="distinct"):
+        derive_kite_world(json.dumps(self_conflict))
+
+    unknown_conflict = copy.deepcopy(base)
+    unknown_conflict["rules"]["conflicts"] = [{"left": obligation_id, "right": "missing"}]
+    with pytest.raises(ValueError, match="obligations in the world"):
+        derive_kite_world(json.dumps(unknown_conflict))
+
+    dup_conflict = copy.deepcopy(base)
+    dup_conflict["rules"]["conflicts"] = [
+        {"left": obligation_id, "right": other_id},
+        {"left": other_id, "right": obligation_id},
+    ]
+    with pytest.raises(ValueError, match="unique"):
+        derive_kite_world(json.dumps(dup_conflict))
+
+
 def _strings(value, key: str) -> list[str]:
     array = value.get(key).as_array()
     return [item.as_str() for item in array]
