@@ -485,8 +485,10 @@ function matchesPlan(
   }
   if (plan.textQuery) return matchesTextQuery(object, plan.textQuery);
   if (plan.search !== null) {
+    const terms = plan.search.split(' ').filter(Boolean);
+    if (terms.length === 0) return false;
     const text = normalizeQueryText(getTextDecoder().decode(object.bytes));
-    if (!plan.search.split(' ').every((term) => text.includes(term)))
+    if (!terms.every((term) => text.includes(term)))
       return false;
   }
   return true;
