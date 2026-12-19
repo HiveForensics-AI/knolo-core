@@ -422,6 +422,132 @@ test('a missing digest does not contact add', async () => {
   }
 });
 
+test('a second sha256 mount without --id does not replace the first', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const first = imageWith(boxPolicy, 'packguide refund');
+    const second = imageWith(boxPolicy, 'packguide shipping');
+    const files = await writeImage(cwd, first);
+    const secondPath = path.join(cwd, 'second.v5');
+    await writeFile(secondPath, second.bytes);
+    const secondDigest = sha256(second.bytes);
+    const configPath = path.join(cwd, 'knolo-mcp.json');
+    const add = (digest, imagePath, extra = []) =>
+      runMountCli(
+        [
+          'add',
+          `sha256:${digest}`,
+          '--path',
+          imagePath,
+          '--policy',
+          files.policyPath,
+          '--config',
+          configPath,
+          '--audit-dir',
+          path.join(home, 'audit'),
+          ...extra,
+        ],
+        { core, cwd, homeDir: home, addPack: forbiddenAdd, print() {} }
+      );
+
+    assert.equal((await add(files.digest, files.imagePath)).id, 'pack');
+    const before = await readFile(configPath, 'utf8');
+    await assert.rejects(
+      add(secondDigest, secondPath),
+      (error) =>
+        error.message.includes(
+          `Mount pack already serves sha256:${files.digest}`
+        ) &&
+        error.message.includes('--id') &&
+        error.message.endsWith('Nothing was written.')
+    );
+    assert.equal(await readFile(configPath, 'utf8'), before);
+
+    // Adding the same image again still refreshes the mount in place.
+    assert.equal((await add(files.digest, files.imagePath)).id, 'pack');
+    // An explicit --id still adds beside it, or replaces on purpose.
+    await add(secondDigest, secondPath, ['--id', 'shipping']);
+    let config = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.deepEqual(
+      config.mounts.map((mount) => [mount.id, mount.sha256]),
+      [
+        ['pack', files.digest],
+        ['shipping', secondDigest],
+      ]
+    );
+    await add(secondDigest, secondPath, ['--id', 'pack']);
+    config = JSON.parse(await readFile(configPath, 'utf8'));
+    assert.deepEqual(
+      config.mounts.map((mount) => [mount.id, mount.sha256]),
+      [
+        ['shipping', secondDigest],
+        ['pack', secondDigest],
+      ]
+    );
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('mount add prints one JSON report on both a cache miss and a hit', async (t) => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const { digest, policyPath } = await writeImage(cwd, image);
+    const registry = 'https://hub.example.test';
+    const artifact = 'https://files.example.test/notes.v5';
+    const requests = [];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      requests.push(String(url));
+      if (String(url) === artifact) return new Response(image.bytes);
+      return Response.json({
+        name: 'acme/notes',
+        version: '1.0.0',
+        format: 'V5',
+        sha256: digest,
+        stateRoot: image.stateRoot,
+        sizeBytes: image.bytes.length,
+        url: artifact,
+      });
+    });
+
+    for (const config of ['first.json', 'second.json']) {
+      const stdout = [];
+      const report = await runMountCli(
+        [
+          'add',
+          'acme/notes@1.0.0',
+          '--config',
+          config,
+          '--policy',
+          policyPath,
+          '--audit-dir',
+          'audit',
+        ],
+        {
+          core,
+          cwd,
+          homeDir: home,
+          env: { KNOLO_HUB_URL: registry },
+          print: (line) => stdout.push(line),
+        }
+      );
+      assert.deepEqual(JSON.parse(stdout.join('\n')), report);
+      assert.equal(report.action, 'add');
+      assert.equal(report.path, cachePath(home, digest));
+      assert.equal(report.stateRoot, image.stateRoot);
+    }
+    assert.deepEqual(requests, [
+      `${registry}/api/v1/packs/acme/notes/1.0.0`,
+      artifact,
+    ]);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a missing pack reference runs add, and a failed add writes nothing', async () => {
   const { cwd, home } = await layout();
   try {

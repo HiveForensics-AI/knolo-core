@@ -72,7 +72,12 @@ export class DurableAuthorityKeyringStoreV5 {
 
   async appendRotationAsync(record: KnowledgeKeyRotationRecordV1, options: KnowledgeKeyRotationAsyncVerificationOptionsV1): Promise<KnowledgeAuthorityKeyringV1> {
     this.assertOpen();
+    const baseSequence = this.current.sequence;
     const next = await applyKnowledgeKeyRotationV5Async(this.current, record, options);
+    this.assertOpen();
+    if (this.current.sequence !== baseSequence) {
+      throw new Error('V5 authority keyring changed while rotation verification was pending.');
+    }
     this.persist(next);
     this.current = next;
     return this.snapshot();

@@ -12,6 +12,21 @@ import {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROOT = /^sha256-[0-9a-f]{64}$/;
 
+export function isValidCalendarDate(value: string): boolean {
+  if (!DATE.test(value)) return false;
+  const year = Number(value.slice(0, 4));
+  const month = Number(value.slice(5, 7));
+  const day = Number(value.slice(8, 10));
+  // Date.UTC maps years 0-99 to 1900-1999, so set the year explicitly.
+  const parsed = new Date(0);
+  parsed.setUTCFullYear(year, month - 1, day);
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day
+  );
+}
+
 function onlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
@@ -130,7 +145,7 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
     requirements,
   };
   if (row.authority !== undefined) {
-    if (typeof row.authority !== 'number' || !Number.isInteger(row.authority)) return null;
+    if (typeof row.authority !== 'number' || !Number.isSafeInteger(row.authority)) return null;
     binding.authority = row.authority;
   }
   if (row.unauthorized !== undefined) {
@@ -138,11 +153,11 @@ function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<s
     if (row.unauthorized === true) binding.unauthorized = true;
   }
   if (row.validFrom !== undefined) {
-    if (typeof row.validFrom !== 'string' || !DATE.test(row.validFrom)) return null;
+    if (typeof row.validFrom !== 'string' || !isValidCalendarDate(row.validFrom)) return null;
     binding.validFrom = row.validFrom;
   }
   if (row.validUntil !== undefined) {
-    if (typeof row.validUntil !== 'string' || !DATE.test(row.validUntil)) return null;
+    if (typeof row.validUntil !== 'string' || !isValidCalendarDate(row.validUntil)) return null;
     binding.validUntil = row.validUntil;
   }
   if (row.provenance !== undefined) {

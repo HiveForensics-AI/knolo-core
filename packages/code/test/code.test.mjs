@@ -394,6 +394,81 @@ test('export assignments keep their kind without duplicating declarations', asyn
   );
 });
 
+test('a small exported function stays expandable beside a large sibling', async () => {
+  const dir = await mkdirTemp();
+  const tiny = 'lookup = (n: number) => "pearlmarker" + n';
+  await writeFile(
+    path.join(dir, 'pair.ts'),
+    [
+      'export const',
+      '  ' + tiny + ',',
+      '  render = () => "' + 'x'.repeat(code.MAX_RESPONSE_BYTES) + '";',
+    ].join('\n')
+  );
+
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'pearlmarker',
+    type: 'function',
+  });
+  assert.equal(result.ok, true);
+  assert.notEqual(result.truncated, true);
+  assert.equal(result.receipt.verified, true);
+  assert.deepEqual(
+    result.chunks.map((chunk) => chunk.name),
+    ['lookup']
+  );
+  const [hit] = result.chunks;
+  assert.equal(hit.id, 'chunk/pair.ts#L2-L2/function/lookup');
+  assert.equal(hit.text, tiny);
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, tiny);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+  assert.equal(
+    expanded.receipt.sourceDigest,
+    'sha256-' +
+      createHash('sha256')
+        .update('pair.ts\n' + tiny)
+        .digest('hex')
+  );
+});
+
+test('mixed JavaScript exports retain individual ranges and signatures', async () => {
+  const dir = await mkdirTemp();
+  const source = [
+    'export let mode = 2,',
+    '  Parser = class {',
+    '    parse() { return "hiddenbody"; }',
+    '  },',
+    '  nameOf = function (x) { return x.name; };',
+    'export const solo = 3;',
+  ].join('\n');
+  await writeFile(path.join(dir, 'mixed.mjs'), source);
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind !== 'structure')
+      .map((chunk) => chunk.id),
+    [
+      'chunk/mixed.mjs#L2-L4/class/Parser',
+      'chunk/mixed.mjs#L3-L3/method/parse',
+      'chunk/mixed.mjs#L5-L5/function/nameOf',
+      'chunk/mixed.mjs#L1-L1/export/mode',
+      'chunk/mixed.mjs#L6-L6/export/solo',
+    ]
+  );
+  const skeleton = chunks.find((chunk) => chunk.kind === 'structure').text;
+  assert.equal(skeleton.match(/mode = 2/g)?.length, 1);
+  assert.match(skeleton, /export let nameOf = function/);
+  assert.doesNotMatch(skeleton, /hiddenbody|return x.name/);
+  assert.equal(
+    chunks.find((c) => c.name === 'solo').text,
+    'export const solo = 3;'
+  );
+});
+
 test('jsx files are scanned', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
@@ -540,6 +615,117 @@ test('dotdot-prefixed files and internal symlinks under symlinked roots scan cle
   );
   await assert.rejects(code.scanWorkspace(dir), (error) => {
     assert.equal(error.code, 'CODE_PATH_ESCAPE');
+    return true;
+  });
+});
+
+test('object-literal methods and accessors inside class bodies are not indexed as class methods', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'service.ts'),
+    [
+      'export class Service {',
+      '  config = {',
+      '    get flag() {',
+      '      return true;',
+      '    },',
+      '    build() {',
+      '      return 1;',
+      '    },',
+      '  };',
+      '',
+      '  createHandler() {',
+      '    return {',
+      '      get ready() {',
+      '        return true;',
+      '      },',
+      '      set ready(_v: boolean) {},',
+      '      handle() {',
+      '        return 2;',
+      '      },',
+      '    };',
+      '  }',
+      '}',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const methods = chunks
+    .filter((chunk) => chunk.kind === 'method')
+    .map((chunk) => chunk.name);
+  assert.deepEqual(methods, ['createHandler']);
+});
+
+test('class expressions and their methods are indexed without object-literal methods', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'expr.ts'),
+    [
+      'export const Service = (class {',
+      '  config = { build() { return "obj-marker"; } };',
+      '  static { void { fake() { return "static-marker"; } }; }',
+      '  run() { return { handle() { return "service-run-marker"; } }; }',
+      '} as any);',
+      'export const Checked = class { check() { return 1; } } satisfies object;',
+      'const Local = class { compute() { return "local-marker"; } } as any;',
+      'const Alias = class Named { get ready() { return true; } };',
+      'class Outer { Inner = class { nested() { return 2; } }; }',
+      'const holder = { Held: class { hold() { return 3; } } };',
+      'export default (class { ping() { return "default-ping-marker"; } } as any);',
+      'void Local; void Alias; void Outer; void holder;',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const nonStructure = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.kind}:${chunk.name}`)
+    .sort();
+  assert.deepEqual(nonStructure, [
+    ...['class:Checked', 'class:Held', 'class:Inner', 'class:Local'],
+    ...['class:Named', 'class:Outer', 'class:Service', 'class:default'],
+    ...['method:check', 'method:compute', 'method:hold', 'method:nested'],
+    ...['method:ping', 'method:ready', 'method:run'],
+  ]);
+  const structure = chunks.find((chunk) => chunk.kind === 'structure');
+  assert.equal(structure.text.includes('service-run-marker'), false);
+  assert.equal(structure.text.includes('static-marker'), false);
+  assert.equal(structure.text.includes('default-ping-marker'), false);
+});
+
+test('loadCodeImage rejects malformed pin digests or empty chunkers and concurrent builds stay atomic', async () => {
+  const dir = await mkdirTemp();
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    path.join(dir, 'sample.ts'),
+    'export function add(a: number, b: number) { return a + b; }\n'
+  );
+  const [pinA, pinB] = await Promise.all([
+    code.buildCodeImage(dir),
+    code.buildCodeImage(dir),
+  ]);
+  assert.equal(pinA.fileSha256, pinB.fileSha256);
+  assert.equal(pinA.packDigest, pinB.packDigest);
+
+  const pinPath = path.join(dir, '.knolo', code.PIN_NAME);
+  const badDigestPin = { ...pinA, fileSha256: 'not-a-digest' };
+  await writeFile(pinPath, JSON.stringify(badDigestPin), 'utf8');
+  await assert.rejects(code.loadCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_PIN_MISMATCH');
+    return true;
+  });
+
+  const emptyChunkersPin = { ...pinA, chunkers: [] };
+  await writeFile(pinPath, JSON.stringify(emptyChunkersPin), 'utf8');
+  await assert.rejects(code.loadCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_PIN_MISMATCH');
+    return true;
+  });
+
+  const blankChunkerPin = { ...pinA, chunkers: ['   '] };
+  await writeFile(pinPath, JSON.stringify(blankChunkerPin), 'utf8');
+  await assert.rejects(code.loadCodeImage(dir), (error) => {
+    assert.equal(error.code, 'CODE_PIN_MISMATCH');
     return true;
   });
 });

@@ -10,6 +10,15 @@ import {
   type KiteWorldLabel,
 } from './types.js';
 
+const SHA256_ROOT_PATTERN = /^sha256-[0-9a-f]{64}$/;
+const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export function certificateFromResult(
   result: Pick<
     KiteSessionResult,
@@ -29,7 +38,22 @@ export function certificateFromResult(
   derivation: KiteDerivation
 ): KiteCertificate | null {
   if (
+    !result ||
+    typeof result !== 'object' ||
+    Array.isArray(result) ||
+    !derivation ||
+    typeof derivation !== 'object' ||
+    Array.isArray(derivation)
+  ) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate source result and derivation must be objects.',
+      'certificate'
+    );
+  }
+  if (
     result.verdict === 'BOUND_EXCEEDED' ||
+    derivation.verdict === 'BOUND_EXCEEDED' ||
     derivation.baseWorld === null ||
     derivation.invarianceRoot === null
   ) {
@@ -58,14 +82,14 @@ export function certificateFromResult(
 }
 
 export function parseKiteCertificate(input: unknown): KiteCertificate {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!isPlainRecord(input)) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate must be an object.',
       'certificate'
     );
   }
-  const record = input as Record<string, unknown>;
+  const record = input;
   const keys = Object.keys(record).sort().join(',');
   if (
     keys !==
@@ -93,26 +117,59 @@ export function parseKiteCertificate(input: unknown): KiteCertificate {
   }
   const verdict = verdictOf(record.verdict);
   const baseWorld = labelOf(record.baseWorld);
+  const worldsChecked = positiveCountOf(
+    record.worldsChecked,
+    'certificate.worldsChecked'
+  );
+  const agrees = booleanOf(record.agrees, 'certificate.agrees');
+  const witness = witnessOf(record.witness);
+  const variantsChecked = positiveCountOf(
+    record.variantsChecked,
+    'certificate.variantsChecked'
+  );
+  const counterfactualChanges = countOf(
+    record.counterfactualChanges,
+    'certificate.counterfactualChanges'
+  );
+  if (worldsChecked !== variantsChecked) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate worldsChecked must match variantsChecked.',
+      'certificate.variantsChecked'
+    );
+  }
+  if (agrees && witness !== null) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'An agreeing certificate cannot include a counterfactual witness.',
+      'certificate.witness'
+    );
+  }
+  const expectedChanges = witness ? witness.length : 0;
+  if (counterfactualChanges !== expectedChanges) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate counterfactualChanges must match witness length.',
+      'certificate.counterfactualChanges'
+    );
+  }
   return {
     format: KITE_CERTIFICATE_FORMAT,
     verdict,
     baseWorld,
     question: textOf(record.question, 'certificate.question'),
-    asOf: nullableText(record.asOf, 'certificate.asOf'),
-    stateRoot: textOf(record.stateRoot, 'certificate.stateRoot'),
-    semanticRoot: nullableText(record.semanticRoot, 'certificate.semanticRoot'),
-    invarianceRoot: textOf(record.invarianceRoot, 'certificate.invarianceRoot'),
-    worldsChecked: countOf(record.worldsChecked, 'certificate.worldsChecked'),
-    agrees: record.agrees === true,
-    witness: witnessOf(record.witness),
-    variantsChecked: countOf(
-      record.variantsChecked,
-      'certificate.variantsChecked'
+    asOf: nullableIsoDateOf(record.asOf, 'certificate.asOf'),
+    stateRoot: rootOf(record.stateRoot, 'certificate.stateRoot'),
+    semanticRoot: nullableRootOf(
+      record.semanticRoot,
+      'certificate.semanticRoot'
     ),
-    counterfactualChanges: countOf(
-      record.counterfactualChanges,
-      'certificate.counterfactualChanges'
-    ),
+    invarianceRoot: rootOf(record.invarianceRoot, 'certificate.invarianceRoot'),
+    worldsChecked,
+    agrees,
+    witness,
+    variantsChecked,
+    counterfactualChanges,
     met: stringsOf(record.met, 'certificate.met'),
     unmet: stringsOf(record.unmet, 'certificate.unmet'),
     negativeCollections: stringsOf(
@@ -131,7 +188,10 @@ export function sameCertificate(
   actual: KiteCertificate,
   claimed: KiteCertificate
 ): boolean {
-  return JSON.stringify(actual) === JSON.stringify(claimed);
+  return (
+    JSON.stringify(parseKiteCertificate(actual)) ===
+    JSON.stringify(parseKiteCertificate(claimed))
+  );
 }
 
 function verdictOf(value: unknown): Exclude<KiteVerdict, 'BOUND_EXCEEDED'> {
@@ -164,7 +224,7 @@ function labelOf(value: unknown): KiteWorldLabel {
 }
 
 function textOf(value: unknown, path: string): string {
-  if (typeof value !== 'string' || value.length === 0) {
+  if (typeof value !== 'string' || value.trim().length === 0) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate text is missing.',
@@ -174,13 +234,75 @@ function textOf(value: unknown, path: string): string {
   return value;
 }
 
-function nullableText(value: unknown, path: string): string | null {
+function rootOf(value: unknown, path: string): string {
+  if (typeof value !== 'string' || !SHA256_ROOT_PATTERN.test(value)) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate root must be a sha256 digest.',
+      path
+    );
+  }
+  return value;
+}
+
+function nullableRootOf(value: unknown, path: string): string | null {
   if (value === null) return null;
-  return textOf(value, path);
+  return rootOf(value, path);
+}
+
+function nullableIsoDateOf(value: unknown, path: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string') {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate asOf must be an ISO calendar date.',
+      path
+    );
+  }
+  const match = ISO_DATE_PATTERN.exec(value);
+  if (!match) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate asOf must be an ISO calendar date.',
+      path
+    );
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() + 1 !== month ||
+    parsed.getUTCDate() !== day
+  ) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate asOf must be an ISO calendar date.',
+      path
+    );
+  }
+  return value;
+}
+
+function booleanOf(value: unknown, path: string): boolean {
+  if (typeof value !== 'boolean') {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate flag must be a boolean.',
+      path
+    );
+  }
+  return value;
 }
 
 function countOf(value: unknown, path: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    Object.is(value, -0)
+  ) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate count is invalid.',
@@ -190,18 +312,53 @@ function countOf(value: unknown, path: string): number {
   return value;
 }
 
+function positiveCountOf(value: unknown, path: string): number {
+  const count = countOf(value, path);
+  if (count < 1) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate count must be at least 1.',
+      path
+    );
+  }
+  return count;
+}
+
 function stringsOf(value: unknown, path: string): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+  if (!Array.isArray(value)) {
     throw new KiteError(
       'KITE_CERTIFICATE_MISMATCH',
       'Certificate list is invalid.',
       path
     );
   }
-  return [...value];
+  const out: string[] = [];
+  for (let index = 0; index < value.length; index += 1) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, index) ||
+      typeof value[index] !== 'string' ||
+      value[index].trim().length === 0
+    ) {
+      throw new KiteError(
+        'KITE_CERTIFICATE_MISMATCH',
+        'Certificate list is invalid.',
+        path
+      );
+    }
+    out.push(value[index]);
+  }
+  return out;
 }
 
 function witnessOf(value: unknown): string[] | null {
   if (value === null) return null;
-  return stringsOf(value, 'certificate.witness');
+  const items = stringsOf(value, 'certificate.witness');
+  if (items.length === 0) {
+    throw new KiteError(
+      'KITE_CERTIFICATE_MISMATCH',
+      'Certificate witness must not be empty.',
+      'certificate.witness'
+    );
+  }
+  return items;
 }

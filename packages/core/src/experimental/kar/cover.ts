@@ -170,19 +170,25 @@ function coverageOf(plan: Plan, chosen: readonly Candidate[], micros: Record<Fro
   return { pairs, ok, counts };
 }
 
-function maskKey(requirements: Map<Frontier, Set<string>>, nonempty: Set<Frontier>, plan: Plan): string {
+function maskKey(
+  bits: Record<Frontier, bigint>,
+  nonempty: Set<Frontier>,
+  plan: Plan
+): string {
   if (plan.coverageMode === 'nonempty') return [...nonempty].sort().join(',');
   const parts: string[] = [];
   for (const frontier of FRONTIERS) {
-    const ids = [...(requirements.get(frontier) ?? [])]
-      .filter((id) => plan.requirements[frontier].includes(id))
-      .sort();
-    if (ids.length > 0) parts.push(`${frontier}=${ids.join('+')}`);
+    if (bits[frontier] !== 0n)
+      parts.push(`${frontier}:${bits[frontier].toString(16)}`);
   }
-  return parts.join('|');
+  return parts.join(';');
 }
 
-function buildCandidates(plan: Plan, admissions: readonly Admission[], texts: ReadonlyMap<string, string>): Candidate[] {
+function buildCandidates(
+  plan: Plan,
+  admissions: readonly Admission[],
+  texts: ReadonlyMap<string, string>
+): Candidate[] {
   const grouped = new Map<string, Candidate>();
   for (const admission of admissions) {
     if (!admission.applicable) continue;
@@ -199,17 +205,22 @@ function buildCandidates(plan: Plan, admissions: readonly Admission[], texts: Re
       grouped.set(admission.evidenceId, candidate);
     }
     candidate.nonempty.add(admission.frontier);
-    const bucket = candidate.requirements.get(admission.frontier) ?? new Set<string>();
+    const bucket =
+      candidate.requirements.get(admission.frontier) ?? new Set<string>();
     for (const requirement of admission.requirements) bucket.add(requirement);
     candidate.requirements.set(admission.frontier, bucket);
   }
-  const candidates = [...grouped.values()].filter((candidate) => {
-    if (plan.coverageMode === 'nonempty') return candidate.nonempty.size > 0;
-    return maskKey(candidate.requirements, candidate.nonempty, plan).length > 0;
-  });
-  for (const candidate of candidates) {
-    candidate.mask = maskKey(candidate.requirements, candidate.nonempty, plan);
+  const candidates: Candidate[] = [];
+  for (const candidate of grouped.values()) {
     candidate.bits = requirementBits(plan, candidate.requirements);
+    candidate.mask = maskKey(candidate.bits, candidate.nonempty, plan);
+    if (
+      plan.coverageMode === 'nonempty'
+        ? candidate.nonempty.size > 0
+        : candidate.mask.length > 0
+    ) {
+      candidates.push(candidate);
+    }
   }
   candidates.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return candidates;
