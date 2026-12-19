@@ -1,0 +1,3 @@
+# Basis equality, quantum phase and gate vocabulary
+
+Audit topic: phase. The admitted vocabulary is standard CX and standard CCX on distinct wires, with no relative-phase substitutes, measurements or resets. Each is a permutation matrix with entries zero or plus one. Therefore the symbolic Boolean map equality implies exact equality of these unitary matrices on arbitrary superpositions, with no hidden input-dependent phase. This conclusion fails for relative-phase Toffoli gates even if sampled classical outputs agree. The checker rejects unknown gates and overlapping gate operands. It does not certify controlled wrappers, measurement cleanup, hardware decompositions, noise or an undocumented gate semantics.
