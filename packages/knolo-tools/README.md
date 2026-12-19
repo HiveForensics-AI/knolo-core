@@ -6,8 +6,8 @@ Knowledge Image by file SHA-256 and state root, checks the policy root at
 load, and writes a replayable query receipt before search results are
 returned.
 
-Caller identity is an argument of `search`, `get`, `verify`, `status`, and
-`readAuthorizedMount`. The host must supply that identity from its own
+Caller identity is an argument of `search`, `compareSearch`, `get`, `verify`,
+`status`, and `readAuthorizedMount`. The host must supply that identity from its own
 configuration or attestation. Tool arguments are not a caller.
 
 `readAuthorizedMount` returns the mounted image after the caller is allowed
@@ -48,3 +48,44 @@ host-supplied identity. A verdict describes the contract, not real-world
 truth. `BOUND_EXCEEDED` returns no certificate.
 A clean install resolves that range to the published 0.1.0 package, because
 `0.2.4` does not satisfy it. This tree stamps `@knolo/tools@0.2.4`. `@knolo/tools@0.2.3` stays published. `@knolo/tools@0.2.1` has no KITE evaluate or verify tools.
+
+## Check retrieval before replacing a pack
+
+Mount both releases under distinct IDs and give the same host caller access to
+both. For example, a support runbook can still return hits for “annual refunds”
+after an edit while matching only “refunds”. With an existing
+`KnoloOpenClawService` and a trusted `caller`, flag that change in CI:
+
+```js
+const report = await service.compareSearch(
+  {
+    baselineImageId: 'support-current',
+    candidateImageId: 'support-next',
+    query: 'annual refunds',
+    limit: 3,
+  },
+  caller
+);
+if (!report.samePolicy || !report.samePrincipal) {
+  throw new Error('Review the changed access rules before comparing content.');
+}
+if (report.lostAllHits || report.fellBackToPartial) {
+  console.error(report.baseline.receiptId, report.candidate.receiptId);
+  process.exitCode = 1;
+}
+```
+
+Each mount gets the full limit in its own search. `lostAllHits` means the
+caller went from at least one hit to none. `fellBackToPartial` records an
+`all` to `partial` transition. Two empty searches set neither flag.
+`ranks` lists each returned object ID once, in baseline order followed by new
+IDs in candidate order. Ranks start at 1. A null rank means the ID was absent
+from that side's returned window. An edit can change the ID, and an unchanged
+object can move below the cutoff.
+
+The report omits excerpts, query text and caller details. Ordinary local audit
+records still contain the query and caller. Both receipts are replayed after
+both writes, which re-reads each pinned image. Allow space for two records
+and their combined bytes. A missing receipt (`NOT_FOUND`), failed replay or
+reload aborts the comparison. Writes are independent and remain subject to
+normal audit rotation. Replay checks integrity and cannot judge answer quality.
