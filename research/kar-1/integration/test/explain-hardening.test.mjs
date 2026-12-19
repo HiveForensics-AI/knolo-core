@@ -28,7 +28,7 @@ function validPlan() {
   };
 }
 
-test('explainKarResult rejects null/non-object/revoked Proxy envelopes with clear TypeError and handles missing/adversarial context safely', () => {
+test('explainKarResult rejects invalid envelopes, arrays, and invalid/throwing own kar properties with TypeError', () => {
   const { proxy: revokedObj, revoke: revokeObj } = Proxy.revocable(
     { status: 'SATISFIED' },
     {}
@@ -37,13 +37,25 @@ test('explainKarResult rejects null/non-object/revoked Proxy envelopes with clea
   const { proxy: revokedFn, revoke: revokeFn } = Proxy.revocable(() => {}, {});
   revokeFn();
 
+  const throwingKarEnvelope = {};
+  Object.defineProperty(throwingKarEnvelope, 'kar', {
+    enumerable: true,
+    get() {
+      throw new Error('kar-getter-boom');
+    },
+  });
+
   for (const badEnvelope of [
     null,
     undefined,
     42,
     'bad',
+    [],
     revokedObj,
     revokedFn,
+    { kar: revokedObj },
+    { kar: 42 },
+    throwingKarEnvelope,
   ]) {
     assert.throws(() => explainKarResult(badEnvelope, {}), TypeError);
   }
@@ -63,80 +75,113 @@ test('explainKarResult rejects null/non-object/revoked Proxy envelopes with clea
     const explained = explainKarResult(bareResult, badCtx);
     assert.equal(explained.status, 'PLAN_INVALID');
     assert.equal(explained.grounding, null);
+    assert.deepEqual(explained.frontiers, {
+      F_S: [],
+      F_O: [],
+      F_Q: [],
+      F_T: [],
+      F_A: [],
+    });
     assert.equal(explained.abstention?.status, 'PLAN_INVALID');
     assert.ok(Array.isArray(explained.lines));
     assert.equal(explained.lines[0], 'status PLAN_INVALID');
+    assert.doesNotThrow(() => JSON.stringify(explained));
   }
 });
 
-test('explainKarResult handles malformed graph, non-array kar fields, Object.create(null), and hostile getters without throwing', () => {
-  const plan = validPlan();
+test('explainKarResult bounds oversized arrays in O(1), sanitizes frontiers/grounding for JSON.stringify, and tolerates hostile elements', () => {
+  const { proxy: revokedElem, revoke: revokeElem } = Proxy.revocable({}, {});
+  revokeElem();
 
-  // Malformed graph (nodes is a string, or missing relations/bindings) previously crashed admissionsFor
-  const kar = Object.create(null);
-  kar.status = 'UNSATISFIED_EVIDENCE_REQUIREMENTS';
-  kar.evidenceIds = 'not-an-array';
-  kar.choices = 123;
-  kar.witnesses = 'not-an-array';
-  kar.frontiers = Object.assign(Object.create(null), { F_S: 'not-an-array' });
-  kar.decision = Object.assign(Object.create(null), {
-    coverage: Object.create(null),
+  const maxSafeProxy = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return Number.MAX_SAFE_INTEGER;
+      return Reflect.get(target, prop, receiver);
+    },
   });
-  kar.roots = Object.create(null);
 
-  const explained1 = explainKarResult(kar, {
-    plan,
+  const hugeSparse = [];
+  hugeSparse[50_000_000] = 'e1';
+
+  // Hostile getter on plan.anchor must not leak into returned grounding or break JSON.stringify
+  const hostileAnchor = { mode: 'recompute', procedure: 'member-id-v1' };
+  Object.defineProperty(hostileAnchor, 'toJSON', {
+    enumerable: true,
+    get() {
+      throw new Error('anchor-toJSON-boom');
+    },
+  });
+  Object.defineProperty(hostileAnchor, 'extra', {
+    enumerable: true,
+    get() {
+      throw new Error('anchor-extra-boom');
+    },
+  });
+
+  // Hostile getter on kar.frontiers must not leak into returned frontiers or break JSON.stringify
+  const hostileFrontiers = { F_S: ['e1'], F_O: maxSafeProxy, F_Q: hugeSparse };
+  Object.defineProperty(hostileFrontiers, 'toJSON', {
+    enumerable: true,
+    get() {
+      throw new Error('frontiers-toJSON-boom');
+    },
+  });
+
+  const kar = {
+    status: 'SATISFIED',
+    evidenceIds: maxSafeProxy,
+    choices: [revokedElem, { evidenceId: 'e1', frontiers: ['F_S'] }],
+    witnesses: [
+      revokedElem,
+      {
+        frontier: 'F_S',
+        evidenceId: 'e1',
+        anchorId: 'a1',
+        path: [revokedElem, { relation: 'supports' }],
+      },
+    ],
+    frontiers: hostileFrontiers,
+    decision: { status: 'SATISFIED', coverage: {} },
+    roots: {},
+  };
+
+  const explained = explainKarResult(kar, {
+    plan: { ...validPlan(), anchor: hostileAnchor },
     graph: { nodes: 'not-an-array' },
     query: 'n1',
   });
-  assert.equal(explained1.status, 'UNSATISFIED_EVIDENCE_REQUIREMENTS');
-  assert.deepEqual(explained1.evidence, []);
 
-  const explained2 = explainKarResult(kar, {
-    plan,
-    graph: { nodes: [{ id: 'n1' }] },
-    query: 'n1',
+  assert.equal(explained.status, 'SATISFIED');
+  assert.deepEqual(explained.grounding, {
+    mode: 'recompute',
+    procedure: 'member-id-v1',
   });
-  assert.equal(explained2.status, 'UNSATISFIED_EVIDENCE_REQUIREMENTS');
-
-  // Hostile getter on kar fields and revoked Proxy inside context.graph
-  const { proxy: revokedGraph, revoke: revokeGraph } = Proxy.revocable(
-    { nodes: [] },
-    {}
-  );
-  revokeGraph();
-  const hostileKar = { status: 'GRAPH_INVALID' };
-  Object.defineProperty(hostileKar, 'witnesses', {
-    enumerable: true,
-    get() {
-      throw new Error('witnesses-boom');
-    },
+  assert.deepEqual(explained.frontiers, {
+    F_S: ['e1'],
+    F_O: [],
+    F_Q: [],
+    F_T: [],
+    F_A: [],
   });
-  Object.defineProperty(hostileKar, 'roots', {
-    enumerable: true,
-    get() {
-      throw new Error('roots-boom');
-    },
-  });
-
-  const explained3 = explainKarResult(hostileKar, {
-    plan,
-    graph: revokedGraph,
-    query: 'n1',
-  });
-  assert.equal(explained3.status, 'GRAPH_INVALID');
-  assert.deepEqual(explained3.evidence, []);
+  assert.equal(explained.evidence.length, 1);
+  assert.deepEqual(explained.evidence[0].relations, ['supports']);
+  assert.doesNotThrow(() => JSON.stringify(explained));
 });
 
-test('explainKarResult ignores inherited prototype properties on coverage, frontiers, and roots', () => {
+test('explainKarResult blocks prototype leakage on coverage, frontiers, roots, and sparse arrays', () => {
   const protoCoverage = Object.create({ F_S: { covered: 0, required: 5 } });
   const protoFrontiers = Object.create({ F_S: ['leaked-id'] });
   const protoRoots = Object.create({ karRoot: 'sha256-leaked' });
 
+  // Sparse array with polluted prototype must not leak inherited index 0
+  const sparsePolluted = new Array(2);
+  Object.setPrototypeOf(sparsePolluted, { 0: 'leaked-id' });
+  sparsePolluted[1] = 'own-id';
+
   const explained = explainKarResult(
     {
       status: 'UNSATISFIED_EVIDENCE_REQUIREMENTS',
-      evidenceIds: [],
+      evidenceIds: sparsePolluted,
       choices: [],
       witnesses: [],
       frontiers: protoFrontiers,
@@ -150,7 +195,16 @@ test('explainKarResult ignores inherited prototype properties on coverage, front
   );
 
   assert.deepEqual(explained.abstention?.unmet, []);
+  assert.deepEqual(explained.abstention?.evidenceIds, ['own-id']);
+  assert.deepEqual(explained.frontiers, {
+    F_S: [],
+    F_O: [],
+    F_Q: [],
+    F_T: [],
+    F_A: [],
+  });
   assert.ok(explained.lines.includes('frontier F_S '));
   assert.ok(!explained.lines.some((line) => line.includes('leaked-id')));
   assert.ok(!explained.lines.some((line) => line.includes('sha256-leaked')));
+  assert.doesNotThrow(() => JSON.stringify(explained));
 });

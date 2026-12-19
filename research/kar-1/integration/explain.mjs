@@ -4,6 +4,7 @@ import { prepareGraph } from '../dist/graph.js';
 import { validatePlan } from '../dist/plan.js';
 
 const FRONTIERS = ['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'];
+const MAX_EXPLAIN_ARRAY_LEN = 100_000;
 const ROOT_NAMES = [
   'knowledgeRoot',
   'semanticRoot',
@@ -55,11 +56,18 @@ function safeArray(value) {
   } catch {
     return [];
   }
-  if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0)
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    len > MAX_EXPLAIN_ARRAY_LEN
+  ) {
     return [];
+  }
   const out = [];
   for (let i = 0; i < len; i += 1) {
     try {
+      if (!Object.prototype.hasOwnProperty.call(value, i)) continue;
       out.push(value[i]);
     } catch {
       // Skip inaccessible elements from hostile proxies or getters.
@@ -70,6 +78,50 @@ function safeArray(value) {
 
 function safeStringArray(value) {
   return safeArray(value).filter((item) => typeof item === 'string');
+}
+
+function sanitizeFrontiers(rawFrontiers) {
+  if (!isObjectRecord(rawFrontiers)) return undefined;
+  const out = {};
+  for (const frontier of FRONTIERS) {
+    out[frontier] = safeStringArray(safeOwn(rawFrontiers, frontier));
+  }
+  return out;
+}
+
+function sanitizeGrounding(planAnchor) {
+  if (!isObjectRecord(planAnchor)) return null;
+  const mode = safeOwn(planAnchor, 'mode');
+  if (mode === 'supplied') {
+    const witness = [];
+    for (const row of safeArray(safeOwn(planAnchor, 'witness'))) {
+      if (!isObjectRecord(row)) continue;
+      const nodeId = safeOwn(row, 'nodeId');
+      if (typeof nodeId !== 'string') continue;
+      const queryTerm = safeOwn(row, 'queryTerm');
+      const entry = { nodeId };
+      if (typeof queryTerm === 'string') {
+        entry.queryTerm = queryTerm;
+      }
+      witness.push(entry);
+    }
+    return {
+      mode: 'supplied',
+      witness,
+    };
+  }
+  if (mode === 'recompute') {
+    const procedure = safeOwn(planAnchor, 'procedure');
+    return {
+      mode: 'recompute',
+      procedure: typeof procedure === 'string' ? procedure : '',
+    };
+  }
+  const procedure = safeOwn(planAnchor, 'procedure');
+  return {
+    mode: typeof mode === 'string' ? mode : null,
+    procedure: typeof procedure === 'string' ? procedure : null,
+  };
 }
 
 function admissionsFor(graph, plan, query) {
@@ -129,8 +181,35 @@ export function explainKarResult(envelope, context) {
       'explainKarResult requires an envelope or KarResult object'
     );
   }
-  const nestedKar = safeOwn(envelope, 'kar');
-  const kar = nestedKar ?? envelope;
+  let hasOwnKar = false;
+  try {
+    hasOwnKar = Object.prototype.hasOwnProperty.call(envelope, 'kar');
+  } catch {
+    throw new TypeError(
+      'explainKarResult requires an envelope or KarResult object'
+    );
+  }
+  let kar;
+  if (hasOwnKar) {
+    let nestedKar;
+    try {
+      nestedKar = envelope.kar;
+    } catch {
+      throw new TypeError('explainKarResult requires a valid KarResult object');
+    }
+    if (nestedKar === undefined || nestedKar === null) {
+      kar = envelope;
+    } else {
+      if (!isObjectRecord(nestedKar)) {
+        throw new TypeError(
+          'explainKarResult requires a valid KarResult object'
+        );
+      }
+      kar = nestedKar;
+    }
+  } else {
+    kar = envelope;
+  }
   if (!isObjectRecord(kar)) {
     throw new TypeError('explainKarResult requires a valid KarResult object');
   }
@@ -224,7 +303,8 @@ export function explainKarResult(envelope, context) {
     );
   });
 
-  const rawFrontiers = safeOwn(kar, 'frontiers');
+  const frontiers = sanitizeFrontiers(safeOwn(kar, 'frontiers'));
+  const grounding = sanitizeGrounding(safeOwn(plan, 'anchor'));
   const abstention =
     status === 'SATISFIED'
       ? null
@@ -232,31 +312,22 @@ export function explainKarResult(envelope, context) {
           status,
           evidenceIds,
           unmet,
-          reason: abstentionReason(status, unmet, rawFrontiers, evidenceIds),
+          reason: abstentionReason(status, unmet, frontiers, evidenceIds),
         };
 
   const lines = [];
   lines.push(`status ${status}`);
-  const planAnchor = safeOwn(plan, 'anchor');
-  const anchorMode = safeOwn(planAnchor, 'mode');
-  if (anchorMode === 'supplied') {
-    const witness = safeArray(safeOwn(planAnchor, 'witness'))
-      .filter(isObjectRecord)
-      .map((row) => {
-        const nodeId = safeOwn(row, 'nodeId');
-        const queryTerm = safeOwn(row, 'queryTerm');
-        if (typeof nodeId !== 'string') return null;
-        return `${nodeId}${typeof queryTerm === 'string' && queryTerm.length > 0 ? `:${queryTerm}` : ''}`;
-      })
-      .filter((entry) => entry !== null)
+  if (grounding?.mode === 'supplied') {
+    const witness = grounding.witness
+      .map(
+        (row) =>
+          `${row.nodeId}${typeof row.queryTerm === 'string' && row.queryTerm.length > 0 ? `:${row.queryTerm}` : ''}`
+      )
       .sort(compareText)
       .join(',');
     lines.push(`grounding supplied ${witness}`);
-  } else if (anchorMode === 'recompute') {
-    const procedure = safeOwn(planAnchor, 'procedure');
-    lines.push(
-      `grounding recompute ${typeof procedure === 'string' ? procedure : ''}`
-    );
+  } else if (grounding?.mode === 'recompute') {
+    lines.push(`grounding recompute ${grounding.procedure}`);
   }
   const roots = safeOwn(kar, 'roots');
   const anchorRootValue = safeOwn(roots, 'anchorRoot');
@@ -264,7 +335,7 @@ export function explainKarResult(envelope, context) {
     lines.push(`anchor-root ${anchorRootValue}`);
   }
   for (const frontier of FRONTIERS) {
-    const members = safeStringArray(safeOwn(rawFrontiers, frontier));
+    const members = frontiers ? frontiers[frontier] : [];
     lines.push(`frontier ${frontier} ${members.join(',')}`);
   }
   for (const row of evidence) {
@@ -292,11 +363,11 @@ export function explainKarResult(envelope, context) {
 
   return {
     status,
-    grounding: isObjectRecord(planAnchor) ? planAnchor : null,
+    grounding,
     evidence,
     unnecessary,
     abstention,
-    frontiers: isObjectRecord(rawFrontiers) ? rawFrontiers : undefined,
+    frontiers,
     lines,
   };
 }
@@ -305,7 +376,8 @@ function abstentionReason(status, unmet, frontiers, evidenceIds) {
   if (status === 'UNSATISFIED_EVIDENCE_REQUIREMENTS') {
     const which = unmet.length > 0 ? unmet.join(',') : 'requirements';
     const populated = FRONTIERS.filter(
-      (frontier) => safeStringArray(safeOwn(frontiers, frontier)).length > 0
+      (frontier) =>
+        Array.isArray(frontiers?.[frontier]) && frontiers[frontier].length > 0
     );
     return `unsatisfied ${which}; returned evidence count ${evidenceIds.length}; populated frontiers ${populated.join(',') || 'none'}; no top-k fallback`;
   }
