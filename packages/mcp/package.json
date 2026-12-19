@@ -40,6 +40,8 @@
   },
   "scripts": {
     "build": "npm run build --workspace @knolo/tools && tsc -p tsconfig.json",
+    "bundle:mcpb": "npm run build --workspace @knolo/box && npm run build && node scripts/build-mcpb.mjs",
+    "smoke:mcpb": "node scripts/smoke-mcpb.mjs",
     "test": "npm run build && node ../../scripts/run-node-tests.mjs test",
     "prepublishOnly": "npm run build && npm test"
   },
@@ -50,8 +52,11 @@
     "zod": "^4.2.0"
   },
   "devDependencies": {
+    "@anthropic-ai/mcpb": "2.1.2",
     "@modelcontextprotocol/client": "^2.3.1",
     "@types/node": "^20.11.0",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
     "typescript": "^5.5.0"
   }
 }

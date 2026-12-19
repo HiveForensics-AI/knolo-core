@@ -90,6 +90,7 @@ Desktop.ini
 # Archives / misc
 *.zip
 *.tgz
+*.mcpb
 .codex
 
 # Local rollout notes (not part of the public repository)
