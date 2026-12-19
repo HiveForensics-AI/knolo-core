@@ -46,6 +46,36 @@ export function coverageCasesFromDomainPack(input: {
       diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'pack', 'Domain pack must provide planTemplates.')],
     };
   }
+  const packId = ownProp(pack, 'id');
+  const packVersion = ownProp(pack, 'version');
+  if (typeof packId !== 'string' || packId.trim().length === 0 || hasControl(packId)) {
+    return {
+      ok: false,
+      diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'pack.id', 'Domain pack must provide a non-empty string id.')],
+    };
+  }
+  if (typeof packVersion !== 'string' || packVersion.trim().length === 0 || hasControl(packVersion)) {
+    return {
+      ok: false,
+      diagnostics: [diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'pack.version', 'Domain pack must provide a non-empty string version.')],
+    };
+  }
+  let root: string;
+  try {
+    root = domainPackRoot(pack);
+  } catch (error) {
+    return {
+      ok: false,
+      diagnostics: [
+        diagnostic(
+          'error',
+          'CEG_DOMAIN_PLAN_INVALID',
+          'pack',
+          `Domain pack root could not be computed: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      ],
+    };
+  }
   const selected = selectTemplates(pack, ownProp(input, 'templates'), diagnostics);
   const propositions = propositionsFor(
     selected,
@@ -67,7 +97,7 @@ export function coverageCasesFromDomainPack(input: {
   return {
     ok: true,
     cases,
-    domainPack: { id: pack.id, version: pack.version, root: domainPackRoot(pack) },
+    domainPack: { id: packId, version: packVersion, root },
   };
 }
 
@@ -134,7 +164,7 @@ function propositionsFor(
     const out: Record<string, string> = Object.create(null);
     for (const name of names) {
       const value = ownProp(queries, name);
-      if (typeof value !== 'string' || value.length === 0 || hasControl(value)) {
+      if (typeof value !== 'string' || value.trim().length === 0 || hasControl(value)) {
         diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', `queries.${name}`, `Proposition for "${name}" must be a non-empty string without control characters.`));
         continue;
       }
@@ -142,7 +172,7 @@ function propositionsFor(
     }
     return diagnostics.length > 0 ? null : out;
   }
-  if (typeof proposition !== 'string' || proposition.length === 0 || hasControl(proposition)) {
+  if (typeof proposition !== 'string' || proposition.trim().length === 0 || hasControl(proposition)) {
     diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'proposition', 'One proposition is required unless queries are supplied.'));
     return null;
   }
