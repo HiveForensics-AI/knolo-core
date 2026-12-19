@@ -255,9 +255,124 @@ function sanitizeGrounding(planAnchor, budget) {
   };
 }
 
-// Bounded snapshot of the plan that reuses the single pre-read anchor value.
+// Read context.plan.anchor into plain data exactly once. Every property and
+// witness element is read a single time; hostile or unsnapshottable parts are
+// dropped and mark the copy as damaged. The copy feeds BOTH admissionsFor
+// (only when undamaged) and sanitizeGrounding, so the two can never disagree.
+function readAnchorOnce(raw) {
+  if (!isObjectRecord(raw)) return { value: raw, damaged: raw !== undefined };
+  if (types.isProxy(raw) || types.isStringObject(raw)) {
+    return { value: undefined, damaged: true };
+  }
+  let damaged = false;
+  const budget = { remaining: MAX_EXPLAIN_ELEMENTS };
+  const copyRecord = (record, onKey) => {
+    let keys;
+    try {
+      keys = Object.keys(record);
+    } catch {
+      damaged = true;
+      return undefined;
+    }
+    if (keys.length > budget.remaining) {
+      damaged = true;
+      return undefined;
+    }
+    budget.remaining -= keys.length;
+    const out = {};
+    for (const key of keys) {
+      let prop;
+      try {
+        prop = record[key];
+      } catch {
+        damaged = true;
+        continue;
+      }
+      const copied = onKey(key, prop);
+      if (!copied.ok) {
+        damaged = true;
+        continue;
+      }
+      Object.defineProperty(out, key, {
+        value: copied.value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  };
+  const strict = (prop) =>
+    prop === undefined
+      ? { ok: true, value: undefined }
+      : snapshotBoundedJson(prop);
+  const copyRow = (row) => {
+    if (!isObjectRecord(row) || types.isProxy(row)) return { ok: false };
+    const value = copyRecord(row, (_key, prop) => strict(prop));
+    return value === undefined ? { ok: false } : { ok: true, value };
+  };
+  const copyWitness = (prop) => {
+    let isArr = false;
+    try {
+      isArr = Array.isArray(prop);
+    } catch {
+      return { ok: false };
+    }
+    if (!isArr || types.isProxy(prop)) return strict(prop);
+    let len = 0;
+    try {
+      len = prop.length;
+    } catch {
+      return { ok: false };
+    }
+    if (!Number.isSafeInteger(len) || len < 0 || len > budget.remaining) {
+      return { ok: false };
+    }
+    budget.remaining -= len;
+    const rows = [];
+    for (let i = 0; i < len; i += 1) {
+      let item;
+      try {
+        if (!Object.prototype.hasOwnProperty.call(prop, i)) {
+          damaged = true;
+          continue;
+        }
+        item = prop[i];
+      } catch {
+        damaged = true;
+        continue;
+      }
+      const row = copyRow(item);
+      if (!row.ok) {
+        damaged = true;
+        continue;
+      }
+      rows.push(row.value);
+    }
+    return { ok: true, value: rows };
+  };
+  const value = copyRecord(raw, (key, prop) =>
+    key === 'witness' ? copyWitness(prop) : strict(prop)
+  );
+  return { value, damaged: damaged || value === undefined };
+}
+
+const DAMAGED_ANCHOR = Symbol('damaged-anchor');
+
+// Bounded snapshot of the plan that reuses the single pre-read anchor value
+// (already a plain immutable snapshot, so no getter on it runs again).
 function snapshotPlan(plan, planAnchor) {
   if (!isObjectRecord(plan) || types.isProxy(plan)) return { ok: false };
+  // A plan is never a boxed String or a TypedArray/DataView; reject them in
+  // O(1) before Object.keys would enumerate millions of index keys.
+  if (types.isStringObject(plan)) return { ok: false };
+  let isView = false;
+  try {
+    isView = ArrayBuffer.isView(plan);
+  } catch {
+    return { ok: false };
+  }
+  if (isView) return { ok: false };
   let keys;
   try {
     keys = Object.keys(plan);
@@ -269,6 +384,9 @@ function snapshotPlan(plan, planAnchor) {
   for (const key of keys) {
     let prop;
     try {
+      if (key === 'anchor' && planAnchor === DAMAGED_ANCHOR) {
+        return { ok: false };
+      }
       prop = key === 'anchor' ? planAnchor : plan[key];
     } catch {
       return { ok: false };
@@ -409,8 +527,14 @@ export function explainKarResult(envelope, context) {
   const graph = safeOwn(context, 'graph');
   const query = safeOwn(context, 'query');
   // Read plan.anchor exactly once: admissions and grounding share that value.
-  const planAnchor = safeOwn(plan, 'anchor');
-  const planSnap = snapshotPlan(plan, planAnchor);
+  // Snapshot it once into plain data so admissionsFor and sanitizeGrounding
+  // both read the same values; no getter under plan.anchor runs twice.
+  const anchorOnce = readAnchorOnce(safeOwn(plan, 'anchor'));
+  const planAnchor = anchorOnce.value;
+  const planSnap = snapshotPlan(
+    plan,
+    anchorOnce.damaged ? DAMAGED_ANCHOR : planAnchor
+  );
   const admissions = admissionsFor(graph, planSnap, query);
   const admissionIndex = indexAdmissions(admissions);
 
@@ -456,11 +580,16 @@ export function explainKarResult(envelope, context) {
   });
 
   const evidence = [];
-  const seen = new Set();
+  // Nested frontier -> Set(evidenceId) avoids delimiter collisions.
+  const seen = new Map();
   for (const witness of normalizedWitnesses) {
-    const key = `${witness.frontier}\0${witness.evidenceId}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    let seenIds = seen.get(witness.frontier);
+    if (!seenIds) {
+      seenIds = new Set();
+      seen.set(witness.frontier, seenIds);
+    }
+    if (seenIds.has(witness.evidenceId)) continue;
+    seenIds.add(witness.evidenceId);
     evidence.push({
       evidenceId: witness.evidenceId,
       frontier: witness.frontier,

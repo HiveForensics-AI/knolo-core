@@ -121,3 +121,54 @@ test('explainKarResult reads context.plan.anchor exactly once (no TOCTOU between
   assert.equal(out.grounding.mode, 'supplied');
   assert.ok(out.evidence.some((row) => row.applicable === true));
 });
+
+
+test('v5: explainKarResult rejects TypedArray and boxed String plan/graph in O(1)', () => {
+  const kar = { status: 'SATISFIED', evidenceIds: [], witnesses: [] };
+  const hostile = [new Uint8Array(10_000_000), new String('a'.repeat(10_000_000))];
+  for (const value of hostile) {
+    for (const ctx of [{ plan: value, query: 'q' }, { graph: value, query: 'q', plan: {} }]) {
+      const t0 = performance.now();
+      const out = explainKarResult(kar, ctx);
+      assert.ok(performance.now() - t0 < 500, 'took ' + (performance.now() - t0));
+      assert.equal(out.status, 'SATISFIED');
+    }
+  }
+});
+
+test('v5: nested plan.anchor getters are read once and grounding matches admissions', () => {
+  const room = writeFixtures().find(
+    (row) => row.plan && row.envelope && row.built && row.plan.anchor && row.plan.anchor.mode === 'supplied'
+  );
+  assert.ok(room);
+  const real = room.plan.anchor;
+  let reads = 0;
+  const anchor = { ...real };
+  Object.defineProperty(anchor, 'witness', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      reads += 1;
+      return reads === 1 ? real.witness : [{ nodeId: 'forged-node' }];
+    },
+  });
+  const plan = { ...room.plan, anchor };
+  const out = explainKarResult(room.envelope, { query: room.built.spec.query, plan, graph: room.built.graph });
+  assert.equal(reads, 1);
+  assert.equal(out.grounding.mode, 'supplied');
+  assert.equal(out.grounding.witness.some((w) => w.nodeId === 'forged-node'), false);
+  assert.deepEqual(out.grounding.witness.map((w) => w.nodeId), real.witness.map((w) => w.nodeId));
+  assert.ok(out.evidence.some((row) => row.applicable === true));
+});
+
+test('v5: witness dedup has no NUL-delimiter collision', () => {
+  const kar = {
+    status: 'SATISFIED',
+    witnesses: [
+      { frontier: 'a\0b', evidenceId: 'c', path: [] },
+      { frontier: 'a', evidenceId: 'b\0c', path: [] },
+    ],
+  };
+  const out = explainKarResult(kar, {});
+  assert.equal(out.evidence.length, 2);
+});
