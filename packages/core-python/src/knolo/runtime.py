@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import os
@@ -123,7 +124,10 @@ def query(
     doc_count = max(pack.meta.stats.blocks, len(pack.blocks), 1)
     avg_len = _resolve_avg_block_len(pack)
 
-    hits: list[Hit] = []
+    # When pruning, keep the worst retained match at the heap root. At equal
+    # scores the larger block ID loses regardless of posting order.
+    keep_all = resolved.top_k >= len(candidates)
+    best: list[tuple[float, int]] = []
     for block_id, tf_map in candidates.items():
         block_len = _resolve_block_len(pack, block_id)
         score = 0.0
@@ -139,6 +143,19 @@ def query(
         if score < resolved.min_score:
             continue
 
+        rank = (score, -block_id)
+        if keep_all:
+            best.append(rank)
+        elif len(best) < resolved.top_k:
+            heapq.heappush(best, rank)
+        elif rank > best[0]:
+            heapq.heapreplace(best, rank)
+
+    del candidates  # Release term maps before allocating the output records.
+    best.sort(reverse=True)
+    hits: list[Hit] = []
+    for score, neg_block_id in best:
+        block_id = -neg_block_id
         hits.append(
             Hit(
                 block_id=block_id,
@@ -148,9 +165,7 @@ def query(
                 namespace=pack.namespaces[block_id] if block_id < len(pack.namespaces) else None,
             )
         )
-
-    hits.sort(key=lambda hit: (-hit.score, hit.block_id))
-    return hits[: resolved.top_k]
+    return hits
 
 
 def _merge_query_options(
