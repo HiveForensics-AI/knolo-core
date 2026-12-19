@@ -71,7 +71,7 @@ function boxDefaults(env: NodeJS.ProcessEnv, home: string) {
   };
 }
 
-function boxConfigDefaults(
+export function boxConfigDefaults(
   env: NodeJS.ProcessEnv,
   home: string,
   record: Record<string, unknown> = {}
