@@ -367,10 +367,7 @@ export function createKnowledgeImageV5(
   const eventRoot = digestDomain('event-root', canonicalCbor(eventIds));
   const views = options.commitOverrides?.views ??
     options.views ?? {
-      lexical: digestDomain(
-        'view',
-        canonicalCbor({ kind: 'lexical', objectIds })
-      ),
+      lexical: lexicalViewRootV5(objectIds),
     };
   const commit: KnowledgeCommitV1 = {
     version: 1,
@@ -1207,6 +1204,10 @@ export function knowledgeObjectIdV1(object: {
       meta: object.meta as CborValue,
     })
   );
+}
+
+export function lexicalViewRootV5(objectIds: Digest[]): Digest {
+  return digestDomain('view', canonicalCbor({ kind: 'lexical', objectIds }));
 }
 
 export function knowledgeObjectRootV1(objectIds: readonly Digest[]): Digest {

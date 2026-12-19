@@ -17,6 +17,11 @@ before it is returned. Store-level merge methods persist only after successful
 construction, so rejected, unresolved, or failed merges leave the current
 snapshot unchanged.
 
+When both branches use the default `lexical` view, either choice selects the
+same derivation. Its root is computed from the sorted, deduplicated object IDs
+of the merged image. If either branch supplies a custom lexical root, normal
+view resolution applies. Other view keys resolve independently.
+
 The authorization callback is host-injected; this KIP does not prescribe a
 transport or authority protocol. Automatic conflict selection, remote writes,
 and multi-writer coordination remain outside this release.

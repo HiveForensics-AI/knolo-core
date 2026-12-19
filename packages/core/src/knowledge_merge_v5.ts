@@ -3,6 +3,7 @@ import {
   digestBytes,
   digestDomain,
   createKnowledgeImageV5,
+  lexicalViewRootV5,
   mountKnowledgeImageV5,
   type CborValue,
   type Digest,
@@ -182,6 +183,11 @@ export function applyKnowledgeSyncMergeV5(
     })
     .map((object) => ({ id: object.id, kind: object.kind, bytes: new Uint8Array(object.bytes), meta: { ...object.meta } }));
   const views = resolveViews(localImage, remoteImage, ancestorImage, decisions);
+  // Both default roots describe the same derivation over different object sets.
+  if (usesDefaultLexicalView(localImage) && usesDefaultLexicalView(remoteImage)) {
+    const objectIds = [...ancestorImage.objects.map((object) => object.id), ...seenObjectIds];
+    views.lexical = lexicalViewRootV5(objectIds.sort((a, b) => a.localeCompare(b)));
+  }
   const commitOverrides = {
     views,
     schemaRoot: resolveCommitField('schemaRoot', localImage, remoteImage, ancestorImage, decisions),
@@ -267,6 +273,11 @@ function resolveCommitField(field: 'schemaRoot' | 'policyRoot' | 'runtimeContrac
   if (localValue === ancestorValue) return remoteValue;
   if (remoteValue === ancestorValue) return localValue;
   return decisions.get(`commit-field\0${field}`) === 'remote' ? remoteValue : localValue;
+}
+
+function usesDefaultLexicalView(image: KnowledgeImageV5): boolean {
+  const lexical = ownView(image.commit.views, 'lexical');
+  return lexical !== undefined && lexical === lexicalViewRootV5(image.objects.map((object) => object.id));
 }
 
 function resolveViews(local: KnowledgeImageV5, remote: KnowledgeImageV5, ancestor: KnowledgeImageV5, decisions: Map<string, 'local' | 'remote'>): Record<string, Digest> {

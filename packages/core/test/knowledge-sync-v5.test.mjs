@@ -144,6 +144,41 @@ test('V5 divergent merge planning is deterministic and identifies target conflic
   assert.throws(() => applyKnowledgeSyncMergeV5(local, remote, base, { plan, resolution: { decisions: [] }, authorize: () => true }, keyringRoot, keyringRoot, keyringRoot), /unresolved/i);
 });
 
+test('V5 merges derive the default lexical view from all retained objects', () => {
+  const chunk = (text) => ({ kind: 'chunk', bytes: new TextEncoder().encode(text), meta: {} });
+  const base = createKnowledgeImageV5({ objects: [chunk('Guide')] });
+  // Digest prefixes aa and b make different sort orders visible under Danish collation.
+  const local = createKnowledgeImageV5({ baseImage: base, objects: [chunk('Public schedule 148')] });
+  const remote = createKnowledgeImageV5({ baseImage: base, objects: [chunk('Public schedule 4')] });
+  const expected = createKnowledgeImageV5({ objects: [...local.objects, ...remote.objects] });
+  const plan = planKnowledgeSyncMergeV5(local, remote, base);
+  for (const choice of ['local', 'remote']) {
+    const merged = applyKnowledgeSyncMergeV5(local, remote, base, {
+      plan,
+      resolution: { decisions: [{ kind: 'view', key: 'lexical', choice }] },
+      authorize: () => true,
+    }).image;
+    assert.equal(merged.commit.objectRoot, expected.commit.objectRoot);
+    assert.equal(merged.commit.views.lexical, expected.commit.views.lexical);
+    const next = new KnowledgeImageStoreV5(merged).beginTransaction().commit();
+    assert.deepEqual(next.commit.views, merged.commit.views);
+  }
+});
+
+test('V5 merges preserve an explicit lexical view choice', () => {
+  const base = imageWith('base', 'Guide');
+  const local = imageWith('local', 'Spring timetable', base);
+  const views = { lexical: 'sha256-' + 'a'.repeat(64) };
+  const remote = createKnowledgeImageV5({ baseImage: base, objects: [], views });
+  const plan = planKnowledgeSyncMergeV5(local, remote, base);
+  const merged = applyKnowledgeSyncMergeV5(local, remote, base, {
+    plan,
+    resolution: { decisions: [{ kind: 'view', key: 'lexical', choice: 'remote' }] },
+    authorize: () => true,
+  }).image;
+  assert.equal(merged.commit.views.lexical, views.lexical);
+});
+
 test('V5 merge commits advance sequence past both parents and deduplicate shared objects', () => {
   const base = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
   const shared = { kind: 'chunk', bytes: new TextEncoder().encode('shared addition'), meta: { tag: 'same' } };
