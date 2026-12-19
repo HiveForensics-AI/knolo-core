@@ -98,7 +98,15 @@ export function verifyCortexDossier(
     const valid = validateCortexTrace(traceSnapshot);
     // Reject non-objects and arrays before snapshotting (without calling
     // Object.getPrototypeOf here, so snapshotRecord invokes it at most once).
-    if (!dossier || typeof dossier !== 'object' || Array.isArray(dossier)) {
+    // Array.isArray throws on a revoked Proxy; fail closed without leaking
+    // the raw engine message.
+    let dossierIsArray: boolean;
+    try {
+      dossierIsArray = Array.isArray(dossier);
+    } catch {
+      return fail('CORTEX_TRACE_INVALID', 'Dossier must be an object.');
+    }
+    if (!dossier || typeof dossier !== 'object' || dossierIsArray) {
       return fail('CORTEX_TRACE_INVALID', 'Dossier must be an object.');
     }
     const claimedRaw = snapshotCortexJson(

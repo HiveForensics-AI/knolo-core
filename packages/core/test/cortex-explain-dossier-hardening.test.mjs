@@ -1364,3 +1364,99 @@ test('C13: shared nested citation metadata in a DAG trace is not aliased inside 
   assert.equal(explained.finalAnswer.citations[0].meta.span[0], 0);
   assert.equal(sharedMeta.span[0], 0);
 });
+
+test('C14: nested wide arrays and objects share one cumulative node budget (reserved slots)', () => {
+  function counted(target) {
+    const counter = { reads: 0 };
+    const proxy = new Proxy(target, {
+      getOwnPropertyDescriptor(t, key) {
+        if (key !== 'length') counter.reads += 1;
+        return Reflect.getOwnPropertyDescriptor(t, key);
+      },
+    });
+    return { proxy, counter };
+  }
+  const maxNodes = 2000;
+  const width = 1500;
+  // 65 nested wide arrays: slot 0 points to the next level.
+  const arrayCounters = [];
+  let inner = 0;
+  for (let level = 0; level < 65; level += 1) {
+    const arr = new Array(width).fill(0);
+    arr[0] = inner;
+    const { proxy, counter } = counted(arr);
+    arrayCounters.push(counter);
+    inner = proxy;
+  }
+  assert.throws(
+    () => snapshotCortexJson(inner, 'x', createCortexSnapshotCache(), maxNodes),
+    (error) =>
+      error instanceof CortexError &&
+      error.code === 'CORTEX_TRACE_INVALID' &&
+      /maximum snapshot node budget/.test(error.message)
+  );
+  const arrayReads = arrayCounters.reduce((sum, c) => sum + c.reads, 0);
+  assert.ok(arrayReads <= width, 'array descriptor reads ' + arrayReads);
+
+  // 65 nested wide plain objects: key k0 points to the next level.
+  const objectCounters = [];
+  let innerObj = 0;
+  for (let level = 0; level < 65; level += 1) {
+    const obj = {};
+    obj.k0 = innerObj;
+    for (let i = 1; i < width; i += 1) obj['k' + i] = 0;
+    const { proxy, counter } = counted(obj);
+    objectCounters.push(counter);
+    innerObj = proxy;
+  }
+  assert.throws(
+    () =>
+      snapshotCortexJson(innerObj, 'x', createCortexSnapshotCache(), maxNodes),
+    (error) =>
+      error instanceof CortexError &&
+      error.code === 'CORTEX_TRACE_INVALID' &&
+      /maximum snapshot node budget/.test(error.message)
+  );
+  const objectReads = objectCounters.reduce((sum, c) => sum + c.reads, 0);
+  assert.ok(objectReads <= width, 'object descriptor reads ' + objectReads);
+
+  // Exact boundary: root + 2 nested arrays of total maxNodes nodes passes.
+  const exactInner = new Array(998).fill(0);
+  const exactOuter = new Array(1000).fill(0);
+  exactOuter[0] = exactInner;
+  // nodes = 1 (outer) + 1000 (outer children) + 998 (inner children) = 1999
+  assert.doesNotThrow(() =>
+    snapshotCortexJson(exactOuter, 'x', createCortexSnapshotCache(), 1999)
+  );
+  assert.throws(() =>
+    snapshotCortexJson(exactOuter, 'x', createCortexSnapshotCache(), 1998)
+  );
+
+  // Full-scale budget: 65 nested arrays just under MAX_TRACE_SNAPSHOT_NODES
+  // each are rejected after reading at most one level of descriptors.
+  const bigWidth = MAX_TRACE_SNAPSHOT_NODES - 100;
+  const shared = new Array(bigWidth).fill(0);
+  const bigCounters = [];
+  let big = 0;
+  for (let level = 0; level < 65; level += 1) {
+    const arr = shared.slice();
+    arr[0] = big;
+    const { proxy, counter } = counted(arr);
+    bigCounters.push(counter);
+    big = proxy;
+  }
+  assert.throws(() => explainCortexTrace(big));
+  const bigReads = bigCounters.reduce((sum, c) => sum + c.reads, 0);
+  assert.ok(bigReads <= bigWidth, 'full-scale descriptor reads ' + bigReads);
+});
+
+test('C15: verifyCortexDossier fails closed on a revoked Proxy dossier without leaking V8 messages', async () => {
+  const trace = await citedTrace();
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const result = verifyCortexDossier(proxy, trace);
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'CORTEX_TRACE_INVALID');
+  assert.equal(result.message, 'Dossier must be an object.');
+  assert.doesNotMatch(JSON.stringify(result), /revoked|Proxy/i);
+});

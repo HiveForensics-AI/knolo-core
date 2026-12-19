@@ -43,6 +43,12 @@ export function createCortexSnapshotCache(): CortexSnapshotCache {
 
 interface SnapshotState {
   visited: number;
+  /**
+   * Child slots already admitted by enclosing containers but not yet
+   * visited. Charged against maxNodes so nested wide containers cannot each
+   * pass the budget check independently.
+   */
+  reserved: number;
   maxNodes: number;
   cache: CortexSnapshotCache;
 }
@@ -130,6 +136,7 @@ export function snapshotCortexJson(
 ): unknown {
   return snapshotValue(value, path, new Set<object>(), 0, {
     visited: 0,
+    reserved: 0,
     maxNodes,
     cache,
   }).value;
@@ -143,7 +150,7 @@ function snapshotValue(
   state: SnapshotState
 ): { value: unknown; height: number } {
   state.visited += 1;
-  if (state.visited > state.maxNodes) {
+  if (state.visited + state.reserved > state.maxNodes) {
     throw invalid('Input exceeds maximum snapshot node budget.', path);
   }
   if (value === null) return { value: null, height: 0 };
@@ -179,7 +186,7 @@ function snapshotValue(
     // Current node was already counted once at entry; add the remaining
     // expanded weight of the cached subtree.
     state.visited += cached.nodes - 1;
-    if (state.visited > state.maxNodes) {
+    if (state.visited + state.reserved > state.maxNodes) {
       throw invalid('Input exceeds maximum snapshot node budget.', path);
     }
     return { value: cached.value, height: cached.height };
@@ -265,7 +272,7 @@ function snapshotArray(
   // Check node budget BEFORE enumerating own keys or reading element
   // descriptors, so an oversized dense array performs zero array element
   // descriptor reads (only reading length).
-  const remaining = state.maxNodes - state.visited;
+  const remaining = state.maxNodes - state.visited - state.reserved;
   if (length > remaining) {
     throw invalid('Input exceeds maximum snapshot node budget.', path);
   }
@@ -278,6 +285,9 @@ function snapshotArray(
   if (keys.length - 1 > remaining) {
     throw invalid('Input exceeds maximum snapshot node budget.', path);
   }
+  // Reserve one slot per element cumulatively, before reading any element
+  // descriptor, so nested wide arrays share one budget.
+  state.reserved += length;
   const descriptors = new Map<number, PropertyDescriptor>();
   for (const key of keys) {
     if (typeof key === 'symbol') {
@@ -322,6 +332,7 @@ function snapshotArray(
       throw invalid('Sparse arrays are not accepted.', elementPath);
     }
     const val = readDescriptorValue(array, descriptor, elementPath);
+    state.reserved -= 1;
     const child = snapshotValue(val, elementPath, seen, depth + 1, state);
     if (val !== null && typeof val === 'object') {
       const branchHeight = child.height + 1;
@@ -360,10 +371,13 @@ function snapshotRecord(
   }
   // Check node budget BEFORE reading property descriptors or allocating a
   // descriptor list.
-  const remaining = state.maxNodes - state.visited;
+  const remaining = state.maxNodes - state.visited - state.reserved;
   if (keys.length > remaining) {
     throw invalid('Input exceeds maximum snapshot node budget.', path);
   }
+  // Reserve one slot per key cumulatively, before reading any property
+  // descriptor, so nested wide objects share one budget.
+  state.reserved += keys.length;
   const descriptors: [string, PropertyDescriptor][] = [];
   for (const key of keys) {
     if (typeof key === 'symbol') {
@@ -389,6 +403,7 @@ function snapshotRecord(
   for (const [key, descriptor] of descriptors) {
     const valuePath = path + '.' + key;
     const val = readDescriptorValue(record, descriptor, valuePath);
+    state.reserved -= 1;
     const child = snapshotValue(val, valuePath, seen, depth + 1, state);
     if (val !== null && typeof val === 'object') {
       const branchHeight = child.height + 1;
