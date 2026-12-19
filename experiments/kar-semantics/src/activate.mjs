@@ -19,6 +19,7 @@ const FLAG_KEYS = ['aliases', 'typed', 'reverse', 'exceptions', 'temporal'];
 const MAX_ARRAY_ITEMS = 100_000;
 const MAX_TOTAL_ELEMENTS = 200_000;
 const MAX_PHRASE_STEPS = 500_000;
+const MAX_INPUT_CHARS = 2_000_000;
 const ownProp = Object.prototype.hasOwnProperty;
 
 function compareText(left, right) {
@@ -194,13 +195,17 @@ function indexTokens(tokens) {
   return starts;
 }
 
-function hasPhrase(tokens, phrase, starts, phraseBudget) {
-  // Charge the split cost up front so huge phrases cannot allocate before
-  // the work budget is checked.
+function chargePhrase(phrase, phraseBudget) {
+  // Charge the scan/split cost up front so huge phrases cannot be scanned or
+  // allocated before the work budget is checked.
   phraseBudget.remaining -= Math.max(1, phrase.length);
   if (phraseBudget.remaining < 0) {
     throw new RangeError('phrase matching exceeds maximum allowed work budget');
   }
+}
+
+function hasPhrase(tokens, phrase, starts, phraseBudget, precharged = false) {
+  if (!precharged) chargePhrase(phrase, phraseBudget);
   const parts = phrase.split(' ').filter(Boolean);
   if (parts.length === 0) return false;
   const candidates = starts.get(parts[0]);
@@ -310,6 +315,9 @@ export function activate(query, artifact, tokenize, flags = {}) {
   if (typeof query !== 'string') {
     throw new TypeError('query must be a string');
   }
+  if (query.length > MAX_INPUT_CHARS) {
+    throw new RangeError('query exceeds maximum allowed character budget');
+  }
   if (typeof tokenize !== 'function') {
     throw new TypeError('tokenize must be a function');
   }
@@ -397,20 +405,27 @@ export function activate(query, artifact, tokenize, flags = {}) {
     incoming.get(edge.to).push(edge);
   }
 
+  const textCtx = { remaining: MAX_INPUT_CHARS };
   const seeds = [];
   const seedScore = new Map();
   for (const claim of claims) {
     let score = 0;
     if (resolvedFlags.aliases !== false) {
       for (const alias of claim.aliases) {
+        chargePhrase(alias, phraseCtx.budget);
         if (alias.includes(' ')) {
-          if (hasPhrase(queryTokens, alias, phraseCtx.starts, phraseCtx.budget)) {
+          if (hasPhrase(queryTokens, alias, phraseCtx.starts, phraseCtx.budget, true)) {
             score += 2;
           }
         } else if (querySet.has(alias)) {
           score += 2;
         }
       }
+    }
+    textCtx.remaining -=
+      claim.subject.length + claim.object.length + claim.predicate.length + 2;
+    if (textCtx.remaining < 0) {
+      throw new RangeError('activate claim text exceeds maximum allowed character budget');
     }
     for (const token of contentTokens(
       `${claim.subject} ${claim.object} ${claim.predicate}`,
