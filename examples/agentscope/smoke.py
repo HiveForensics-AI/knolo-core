@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 from agentscope.mcp import MCPClient
@@ -36,12 +37,12 @@ def registered_name(tool: str) -> str:
     return f"mcp__knolo__{tool}"
 
 
-def blocked_config(config_path: Path) -> Path:
+def blocked_config(config_path: Path, work_dir: Path) -> Path:
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    blocker = config_path.parent / "not-a-directory"
+    blocker = work_dir / "not-a-directory"
     blocker.write_text("blocked", encoding="utf-8")
     config["auditDir"] = str(blocker / "audit")
-    blocked = config_path.parent / "knolo-mcp-blocked.json"
+    blocked = work_dir / "knolo-mcp-blocked.json"
     blocked.write_text(json.dumps(config), encoding="utf-8")
     return blocked
 
@@ -146,7 +147,7 @@ async def assert_narrow_registration(config_path: Path) -> None:
 
 
 async def assert_audit_unavailable(config_path: Path) -> None:
-    client = await connected_client(blocked_config(config_path))
+    client = await connected_client(config_path)
     try:
         search = await client.get_tool("knolo_search")
         text = as_text(await search(query="refunds", limit=1))
@@ -162,7 +163,8 @@ async def main() -> None:
         raise SystemExit("Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.")
     excerpt, receipt_id = await assert_search_and_verify(config_path)
     await assert_narrow_registration(config_path)
-    await assert_audit_unavailable(config_path)
+    with tempfile.TemporaryDirectory(prefix="knolo-audit-") as tmp:
+        await assert_audit_unavailable(blocked_config(config_path, Path(tmp)))
     json.dump(
         {
             "tools": EXPECTED_TOOLS,

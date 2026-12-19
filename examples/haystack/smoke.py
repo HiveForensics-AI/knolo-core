@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 import server
@@ -21,12 +22,12 @@ GRAPH_TOOLS = [
 ]
 
 
-def blocked_config(config_path: Path) -> Path:
+def blocked_config(config_path: Path, work_dir: Path) -> Path:
     config = json.loads(config_path.read_text(encoding="utf-8"))
-    blocker = config_path.parent / "not-a-directory"
+    blocker = work_dir / "not-a-directory"
     blocker.write_text("blocked", encoding="utf-8")
     config["auditDir"] = str(blocker / "audit")
-    blocked = config_path.parent / "knolo-mcp-blocked.json"
+    blocked = work_dir / "knolo-mcp-blocked.json"
     blocked.write_text(json.dumps(config), encoding="utf-8")
     return blocked
 
@@ -84,7 +85,7 @@ def assert_search(config_path: Path) -> tuple[list[str], str, str]:
 
 
 def assert_audit_unavailable(config_path: Path) -> None:
-    toolset = server.knolo_toolset(blocked_config(config_path))
+    toolset = server.knolo_toolset(config_path)
     try:
         search = next(tool for tool in toolset.tools if tool.name == "knolo_search")
         try:
@@ -104,7 +105,8 @@ def main() -> None:
     if config_path is None:
         raise SystemExit("Set KNOLO_MCP_CONFIG to an absolute knolo-mcp.json path.")
     names, excerpt, receipt_id = assert_search(config_path)
-    assert_audit_unavailable(config_path)
+    with tempfile.TemporaryDirectory(prefix="knolo-audit-") as tmp:
+        assert_audit_unavailable(blocked_config(config_path, Path(tmp)))
     json.dump(
         {
             "tools": names,

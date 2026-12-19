@@ -2,7 +2,8 @@
  * List Knolo tools through ADK and run one search. No model call.
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { MCPToolset } from '@google/adk';
 import type { Context } from '@google/adk';
@@ -15,20 +16,20 @@ const EXPECTED_TOOLS = [
   'knolo_verify',
 ];
 
-async function blockedConfig(configPath: string): Promise<string> {
+async function blockedConfig(configPath: string, dir: string): Promise<string> {
   const config = JSON.parse(await readFile(configPath, 'utf8')) as {
     auditDir?: unknown;
   };
-  const blocker = path.join(path.dirname(configPath), 'not-a-directory');
+  const blocker = path.join(dir, 'not-a-directory');
   await writeFile(blocker, 'blocked');
   config.auditDir = path.join(blocker, 'audit');
-  const blocked = path.join(path.dirname(configPath), 'knolo-mcp-blocked.json');
+  const blocked = path.join(dir, 'knolo-mcp-blocked.json');
   await writeFile(blocked, JSON.stringify(config));
   return blocked;
 }
 
 async function assertAuditUnavailable(configPath: string): Promise<void> {
-  const toolset = knoloToolset(await blockedConfig(configPath));
+  const toolset = knoloToolset(configPath);
   try {
     const tools = await toolset.getTools();
     const search = tools.find((tool) => tool.name === 'knolo_search');
@@ -141,7 +142,12 @@ try {
   if (receipt.version !== 'openclaw-knolo-query-v1') {
     throw new Error(`receipt version ${JSON.stringify(receipt.version)}`);
   }
-  await assertAuditUnavailable(configPath);
+  const dir = await mkdtemp(path.join(tmpdir(), 'knolo-audit-'));
+  try {
+    await assertAuditUnavailable(await blockedConfig(configPath, dir));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
   process.stdout.write(
     `${JSON.stringify({
       tools: names,
