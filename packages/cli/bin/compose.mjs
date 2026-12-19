@@ -127,6 +127,12 @@ export async function runComposeCli(command, args) {
   }
   if (command !== 'compose') throw new Error(`Unknown command ${command}`);
   const sub = args[0];
+  if (sub === 'help') {
+    if (args.length > 1)
+      throw new Error(`Unexpected argument "${args[1]}" for compose help.\n${COMPOSE_USAGE}`);
+    console.log(COMPOSE_USAGE);
+    return;
+  }
   if (sub === 'create') return composeCreate(parseFlags(args.slice(1), 'compose create', COMPOSE_USAGE));
   if (sub === 'verify') return composeVerify(parseFlags(args.slice(1), 'compose verify', COMPOSE_USAGE));
   if (sub === 'excerpt') return composeExcerpt(parseFlags(args.slice(1), 'compose excerpt', COMPOSE_USAGE));

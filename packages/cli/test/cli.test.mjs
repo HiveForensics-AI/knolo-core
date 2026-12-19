@@ -2946,6 +2946,27 @@ test('icp init copies the bundled scaffold', () => {
   );
 });
 
+test('icp help prints usage and exits zero', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-help-'));
+
+  const output = runCli(['icp', 'help'], cwd);
+
+  assert.match(output, /KnoLo CLI - ICP/);
+});
+
+test('icp help rejects extra arguments', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-help-extra-'));
+
+  const result = spawnSync(process.execPath, [cliPath, 'icp', 'help', '--bogus'], {
+    cwd,
+    encoding: 'utf8',
+  });
+
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr.trim(), 'knolo: Unexpected ICP help argument: --bogus');
+});
+
 test('icp build-pack produces a pack from a docs directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-build-pack-'));
   const docsDir = path.join(cwd, 'knowledge');

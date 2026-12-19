@@ -21,6 +21,21 @@ test('cortex help says verification is not a truth verdict', () => {
   assert.doesNotMatch(help.stdout, /Claim proven/);
 });
 
+test('cortex help prints usage and exits zero', () => {
+  const help = run(['cortex', 'help'], process.cwd());
+  assert.equal(help.status, 0, help.stderr);
+  assert.equal(help.stderr, '');
+  assert.match(help.stdout, /does not mean the answer is true/);
+});
+
+test('cortex help rejects extra arguments', () => {
+  const result = run(['cortex', 'help', '--bogus']);
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /^knolo: Unexpected argument "--bogus" for cortex help\./);
+  assert.match(result.stderr, /Usage:/);
+});
+
 test('cortex find, explain, verify, and refuse a tampered trace', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-cortex-'));
   try {

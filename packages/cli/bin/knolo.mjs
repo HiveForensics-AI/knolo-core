@@ -1057,6 +1057,11 @@ async function cmdIcpClear(args) {
 async function cmdIcp(args) {
   const [subcommand, ...rest] = args;
   if (!subcommand) return printIcpHelp();
+  if (subcommand === 'help') {
+    if (rest.length)
+      throw createError(`Unexpected ICP help argument: ${rest[0]}`);
+    return printIcpHelp();
+  }
   if (!ICP_SUBCOMMANDS.has(subcommand))
     throw createError(`Unknown ICP command: ${subcommand}`);
   if (rest.includes('--help') || rest.includes('-h'))
