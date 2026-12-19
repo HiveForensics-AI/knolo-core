@@ -220,15 +220,18 @@ async function verifyDirectory(flags, directory) {
   const dir = resolve(directory);
   const record = readBoundedJson(path.join(dir, 'composition.json'));
   const bundle = existsSync(path.join(dir, 'bundle.json')) ? readBoundedJson(path.join(dir, 'bundle.json')) : null;
+  const parsed = api.parseCompositionRecord(record);
   const overrides = new Map();
   for (const pair of flags.member ?? []) {
     const split = pair.indexOf('=');
-    if (split <= 0) throw new Error('--member must be alias=path.');
-    overrides.set(pair.slice(0, split), pair.slice(split + 1));
+    if (split <= 0 || split === pair.length - 1) throw new Error('--member must be alias=path.');
+    const alias = pair.slice(0, split);
+    if (!memberByAlias(parsed, alias)) throw new Error(`Unknown --member alias: ${alias}.`);
+    if (overrides.has(alias)) throw new Error(`Duplicate --member alias: ${alias}.`);
+    overrides.set(alias, pair.slice(split + 1));
   }
   const hostBytes = flags.host ? readBounded(flags.host, KAR_CLI_MAX_IMAGE_BYTES) : bundle?.host ? readBundleFile(dir, bundle, bundle.host.path) : undefined;
   const members = {};
-  const parsed = api.parseCompositionRecord(record);
   for (const member of parsed.members) {
     const loaded = loadMemberBytes(dir, bundle, member, overrides);
     if (loaded) members[member.alias] = loaded;
@@ -632,9 +635,8 @@ function subjectFrom(record, flags) {
   const kind = required(flags, 'subject');
   if (kind === 'composition') return { kind, compositionRoot: record.compositionRoot };
   if (kind === 'v5-image') {
-    const member = memberByAlias(record, flags.alias);
-    const image = member?.kind === 'v5-image' ? member : record.host.kind === 'v5-image' ? record.host : null;
-    if (!image) throw new Error('--subject v5-image needs --alias or a host image.');
+    const image = flags.alias === undefined ? record.host : memberByAlias(record, flags.alias);
+    if (image?.kind !== 'v5-image') throw new Error('--subject v5-image needs a V5 image --alias or a host image.');
     return { kind, stateRoot: image.stateRoot, objectRoot: image.objectRoot, commitDigest: image.commitDigest };
   }
   if (kind === 'excerpt') {
