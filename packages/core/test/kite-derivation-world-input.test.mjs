@@ -2217,16 +2217,23 @@ test('deriveKiteWorld reads change properties in main order (obligationId -> kin
   ]);
 });
 
-test('labelKiteWorld sparse fallback (>4096 holes) visits elements added during traversal (v18 Major 2)', () => {
-  const oppose = new Array(7000);
-  Object.defineProperty(oppose, 5000, {
-    enumerable: true,
-    configurable: true,
-    get() {
-      oppose[6000] = 'b';
-      return 'missing';
+test('labelKiteWorld sparse fallback (>4096 holes) scales in O(k log k) with single ownKeys call (v19 Major 1)', () => {
+  const holes = 4097;
+  const presentCount = 20_000;
+  const raw = new Array(holes + presentCount);
+  for (let j = 0; j < presentCount - 1; j += 1) {
+    raw[holes + j] = 'miss';
+  }
+  raw[holes + presentCount - 1] = 'b';
+
+  let ownKeysCalls = 0;
+  const oppose = new Proxy(raw, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(target);
     },
   });
+
   const w = world();
   w.obligations = [
     { id: 'a', kind: 'evidence', met: true, hitIds: [], sources: ['s1'] },
@@ -2234,7 +2241,64 @@ test('labelKiteWorld sparse fallback (>4096 holes) visits elements added during 
   ];
   w.rules.support = ['a'];
   w.rules.oppose = oppose;
-  assert.equal(labelKiteWorld(new Set(['a', 'b']), w), 'CONFLICTED');
+
+  const t0 = performance.now();
+  const label = labelKiteWorld(new Set(['a', 'b']), w);
+  const dt = performance.now() - t0;
+  assert.equal(label, 'CONFLICTED');
+  assert.equal(ownKeysCalls, 1);
+  assert.ok(
+    dt < 1000,
+    `sparse 4097-hole + 20k-present labelKiteWorld took ${dt.toFixed(1)}ms`
+  );
+});
+
+test('aliased and re-iterated sparse arrays (>4096 holes) invoke ownKeys strictly once (v19 Major 2)', () => {
+  const makeOneShotSparse = (index, value) => {
+    const raw = new Array(5000);
+    raw[index] = value;
+    let ownKeysCalls = 0;
+    const proxy = new Proxy(raw, {
+      ownKeys(target) {
+        ownKeysCalls += 1;
+        if (ownKeysCalls > 1) {
+          throw new Error('ownKeys must not be invoked more than once');
+        }
+        return Reflect.ownKeys(target);
+      },
+    });
+    return { proxy, getCalls: () => ownKeysCalls };
+  };
+
+  // Aliased rules.support === rules.oppose across labelKiteWorld
+  const aliased = makeOneShotSparse(4500, 'missing');
+  const wLabel = world();
+  wLabel.rules.support = aliased.proxy;
+  wLabel.rules.oppose = aliased.proxy;
+  assert.equal(labelKiteWorld(new Set(['a']), wLabel), 'UNDERDETERMINED');
+  assert.equal(aliased.getCalls(), 1);
+
+  // Re-iterated sparse rules.conflicts across counterfactual worlds in deriveKiteWorld
+  const conflicts = makeOneShotSparse(4500, { left: 'x', right: 'y' });
+  const wDerive = world();
+  wDerive.obligations = [
+    { id: 'a', kind: 'evidence', met: true, hitIds: [], sources: ['s1'] },
+    { id: 'b', kind: 'evidence', met: false, hitIds: [], sources: ['s2'] },
+  ];
+  wDerive.rules.conflicts = conflicts.proxy;
+  wDerive.changes = [
+    { id: 'c1', obligationId: 'a', kind: 'retract' },
+    { id: 'c2', obligationId: 'b', kind: 'amend' },
+  ];
+  wDerive.bounds.maxCounterfactualChanges = 2;
+  assert.throws(
+    () => deriveKiteWorld(wDerive),
+    graphError(
+      'world.rules.conflicts[0] must not be a sparse hole.',
+      'world.rules.conflicts.0'
+    )
+  );
+  assert.equal(conflicts.getCalls(), 1);
 });
 
 test('deriveKiteWorld rejects indirect BigInt conversion on non-array world.changes.length (v18 Minor 1)', () => {

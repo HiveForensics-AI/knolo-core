@@ -32,6 +32,7 @@ interface LazyArrayEntry {
   values: Map<number, unknown>;
   ownIndexSnapshot: Set<number> | null;
   ownIndexSnapshotFrom: number;
+  candidateIndices: number[] | null;
 }
 
 interface PropEntry {
@@ -94,6 +95,7 @@ function getArrayEntry(
       values: new Map(),
       ownIndexSnapshot: null,
       ownIndexSnapshotFrom: 0,
+      candidateIndices: null,
     };
     cache.arrays.set(arr, entry);
   }
@@ -118,11 +120,7 @@ function getPropEntry(
       hasValue: false,
       value: undefined,
     };
-    try {
-      map.set(key, entry);
-    } catch {
-      invalidWorld(key + ' could not be cached.', 'world');
-    }
+    map.set(key, entry);
   }
   return entry;
 }
@@ -354,26 +352,19 @@ function collectCandidateIndices(
   list: unknown[],
   length: number,
   path: string,
-  message: string,
-  fresh = false
+  message: string
 ): number[] {
+  const entry = getArrayEntry(cache, list);
+  if (entry.candidateIndices !== null) {
+    return entry.candidateIndices;
+  }
   const seen = new Set<number>();
   try {
     let current: object | null = list;
     const visited = new Set<object>();
     while (current !== null && !visited.has(current)) {
       visited.add(current);
-      let keys: string[];
-      if (current === list) {
-        if (fresh) {
-          keys = Object.getOwnPropertyNames(list);
-          cache.ownPropertyNames.set(list, keys);
-        } else {
-          keys = cachedOwnPropertyNames(cache, list, path, message);
-        }
-      } else {
-        keys = Object.getOwnPropertyNames(current);
-      }
+      const keys = cachedOwnPropertyNames(cache, current, path, message);
       const ownSnapshot = current === list ? new Set<number>() : null;
       for (let k = 0; k < keys.length; k += 1) {
         const key = keys[k];
@@ -384,15 +375,8 @@ function collectCandidateIndices(
           if (ownSnapshot !== null) ownSnapshot.add(idx);
         }
       }
-      if (ownSnapshot !== null) {
-        const entry = getArrayEntry(cache, list);
-        if (entry.ownIndexSnapshot === null) {
-          entry.ownIndexSnapshot = ownSnapshot;
-        } else if (fresh) {
-          for (const idx of ownSnapshot) {
-            entry.ownIndexSnapshot.add(idx);
-          }
-        }
+      if (ownSnapshot !== null && entry.ownIndexSnapshot === null) {
+        entry.ownIndexSnapshot = ownSnapshot;
       }
       current = Object.getPrototypeOf(current);
     }
@@ -400,7 +384,9 @@ function collectCandidateIndices(
     if (error instanceof KiteError) throw error;
     invalidWorld(message, path);
   }
-  return [...seen].sort((a, b) => a - b);
+  const sorted = [...seen].sort((a, b) => a - b);
+  entry.candidateIndices = sorted;
+  return sorted;
 }
 
 function copyDenseArray(
@@ -572,41 +558,24 @@ function forEachArrayElement(
     } else {
       holeCount += 1;
       if (holeCount > HOLE_BUDGET) {
-        entry.ownIndexSnapshotFrom = i + 1;
-        let indices = collectCandidateIndices(
+        if (entry.ownIndexSnapshot === null) {
+          entry.ownIndexSnapshotFrom = i + 1;
+        }
+        const indices = collectCandidateIndices(
           cache,
           list,
           length,
           path,
-          message,
-          false
+          message
         );
-        let cursor = i;
-        while (true) {
-          let nextIdx = -1;
-          for (let k = 0; k < indices.length; k += 1) {
-            if (indices[k] > cursor) {
-              nextIdx = indices[k];
-              break;
-            }
-          }
-          if (nextIdx === -1) break;
-          cursor = nextIdx;
+        for (let k = 0; k < indices.length; k += 1) {
+          const nextIdx = indices[k];
+          if (nextIdx <= i) continue;
           if (!cachedArrayHasProp(cache, list, nextIdx, path, message)) {
             continue;
           }
           const item = cachedArrayValue(cache, list, nextIdx, path, message);
           if (visit(nextIdx, item) === false) return length;
-          if (cursor + 1 < length) {
-            indices = collectCandidateIndices(
-              cache,
-              list,
-              length,
-              path,
-              message,
-              true
-            );
-          }
         }
         return length;
       }
