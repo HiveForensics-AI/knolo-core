@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +33,8 @@ const familyCatalog = [
 const familyByName = new Map(
   familyCatalog.map((family) => [family.name, family])
 );
+const MAX_NODE_COUNT = 1_000_000;
+const MAX_REPS = 10_000;
 const allowedOptions = new Set(['--sizes', '--families', '--reps', '--output']);
 
 function normalizeZero(value) {
@@ -44,15 +46,18 @@ function roundFixed(value, digits) {
   return normalizeZero(rounded);
 }
 
-function validateSafeInt(value, label, min = 1) {
+function validateSafeInt(value, label, min = 1, max = Number.MAX_SAFE_INTEGER) {
   if (
     typeof value !== 'number' ||
     !Number.isSafeInteger(value) ||
     Object.is(value, -0) ||
-    value < min
+    value < min ||
+    value > max
   ) {
+    const bounds =
+      max < Number.MAX_SAFE_INTEGER ? `in [${min}, ${max}]` : `>= ${min}`;
     throw new RangeError(
-      `Invalid ${label}: expected a safe integer >= ${min}.`
+      `Invalid ${label}: expected a safe integer ${bounds}.`
     );
   }
   return value;
@@ -96,7 +101,10 @@ function readStrictArray(value, label) {
     let item;
     if (Object.prototype.hasOwnProperty.call(desc, 'value')) {
       item = desc.value;
-    } else if (typeof desc.get === 'function') {
+    } else if (
+      Object.prototype.hasOwnProperty.call(desc, 'get') &&
+      typeof desc.get === 'function'
+    ) {
       try {
         item = desc.get.call(value);
       } catch {
@@ -187,8 +195,8 @@ export function computeSpeedup(baselineMs, candidateMs) {
 }
 
 export function build(count, degree) {
-  validateSafeInt(count, 'count', 2);
-  validateSafeInt(degree, 'degree', 1);
+  validateSafeInt(count, 'count', 2, MAX_NODE_COUNT);
+  validateSafeInt(degree, 'degree', 1, MAX_NODE_COUNT);
   const width = String(count - 1).length;
   const idOf = (index) => `n${String(index).padStart(width, '0')}`;
   const nodes = [];
@@ -224,18 +232,18 @@ export function build(count, degree) {
 }
 
 export function repsFor(count) {
-  validateSafeInt(count, 'count', 1);
+  validateSafeInt(count, 'count', 1, MAX_NODE_COUNT);
   if (count <= 100) return 15;
   if (count <= 1000) return 9;
   if (count <= 10000) return 5;
   return 3;
 }
 
-function parseIntToken(raw, label, min) {
+function parseIntToken(raw, label, min, max = Number.MAX_SAFE_INTEGER) {
   if (typeof raw !== 'string' || !/^\d+$/.test(raw)) {
     throw new RangeError(`Invalid ${label} value.`);
   }
-  return validateSafeInt(Number(raw), label, min);
+  return validateSafeInt(Number(raw), label, min, max);
 }
 
 function validateOutputPath(value) {
@@ -243,7 +251,7 @@ function validateOutputPath(value) {
     typeof value !== 'string' ||
     value.trim().length === 0 ||
     value.includes('\0') ||
-    value.startsWith('--')
+    value.trim().startsWith('-')
   ) {
     throw new RangeError('Invalid --output value.');
   }
@@ -279,15 +287,19 @@ export function parseBenchKarArgs(argv) {
     i += 1;
     if (flag === '--sizes') {
       const parts = val.split(',');
-      if (parts.length === 0) {
-        throw new RangeError('Invalid --sizes value.');
+      const selected = [];
+      const seenSizes = new Set();
+      for (const part of parts) {
+        const parsedSize = parseIntToken(part, '--sizes', 2, MAX_NODE_COUNT);
+        if (seenSizes.has(parsedSize)) {
+          throw new RangeError(`Duplicate --sizes value: ${parsedSize}`);
+        }
+        seenSizes.add(parsedSize);
+        selected.push(parsedSize);
       }
-      sizes = parts.map((part) => parseIntToken(part, '--sizes', 2));
+      sizes = selected;
     } else if (flag === '--families') {
       const parts = val.split(',');
-      if (parts.length === 0) {
-        throw new RangeError('Invalid --families value.');
-      }
       const selected = [];
       const seenFamilies = new Set();
       for (const name of parts) {
@@ -299,7 +311,7 @@ export function parseBenchKarArgs(argv) {
       }
       families = selected;
     } else if (flag === '--reps') {
-      reps = parseIntToken(val, '--reps', 1);
+      reps = parseIntToken(val, '--reps', 1, MAX_REPS);
     } else if (flag === '--output') {
       output = validateOutputPath(val);
     }
@@ -362,7 +374,7 @@ function measure(count, family, repsOverride = null) {
   );
   const reps =
     repsOverride !== null
-      ? validateSafeInt(repsOverride, 'reps', 1)
+      ? validateSafeInt(repsOverride, 'reps', 1, MAX_REPS)
       : repsFor(count);
   const buckets = {
     researchClosure: [],
@@ -503,41 +515,82 @@ function measure(count, family, repsOverride = null) {
   };
 }
 
-export function runKarBenchmark(options = {}) {
+function assertOptionsObject(options) {
   if (!options || typeof options !== 'object') {
     throw new TypeError('Options must be an object.');
   }
+  let isArr = false;
+  try {
+    isArr = Array.isArray(options);
+  } catch {
+    throw new TypeError('Options must be a readable object.');
+  }
+  if (isArr) {
+    throw new TypeError('Options must be an object, not an array.');
+  }
+}
+
+function readOption(options, key) {
+  try {
+    return options[key];
+  } catch {
+    throw new TypeError(`options.${key} could not be read.`);
+  }
+}
+
+export function runKarBenchmark(options = {}) {
+  assertOptionsObject(options);
+  const rawSizes = readOption(options, 'sizes');
   const sizes =
-    options.sizes !== undefined
-      ? readStrictArray(options.sizes, 'sizes').map((n) =>
-          validateSafeInt(n, 'size', 2)
+    rawSizes !== undefined
+      ? readStrictArray(rawSizes, 'sizes').map((n) =>
+          validateSafeInt(n, 'size', 2, MAX_NODE_COUNT)
         )
       : [...defaultSizes];
   if (sizes.length === 0) {
     throw new RangeError('sizes must be non-empty.');
   }
+  const seenSizes = new Set();
+  for (const count of sizes) {
+    if (seenSizes.has(count)) {
+      throw new RangeError(`Duplicate size: ${count}`);
+    }
+    seenSizes.add(count);
+  }
+  const rawFamilies = readOption(options, 'families');
   const familyNames =
-    options.families !== undefined
-      ? readStrictArray(options.families, 'families')
+    rawFamilies !== undefined
+      ? readStrictArray(rawFamilies, 'families')
       : familyCatalog.map((family) => family.name);
   if (familyNames.length === 0) {
     throw new RangeError('families must be non-empty.');
   }
+  const seenFamilies = new Set();
   const selectedFamilies = familyNames.map((name) => {
     if (typeof name !== 'string' || !familyByName.has(name)) {
       throw new RangeError(`Unknown family: ${String(name)}`);
     }
+    if (seenFamilies.has(name)) {
+      throw new RangeError(`Duplicate family: ${name}`);
+    }
+    seenFamilies.add(name);
     return familyByName.get(name);
   });
+  const rawReps = readOption(options, 'reps');
   const repsOverride =
-    options.reps !== undefined && options.reps !== null
-      ? validateSafeInt(options.reps, 'reps', 1)
+    rawReps !== undefined && rawReps !== null
+      ? validateSafeInt(rawReps, 'reps', 1, MAX_REPS)
       : null;
+  const rawOutput = readOption(options, 'output');
   const output =
-    options.output !== undefined
-      ? validateOutputPath(options.output)
+    rawOutput !== undefined
+      ? validateOutputPath(rawOutput)
       : path.join(defaultOutDir, 'benchmarks.json');
-  const silent = options.silent === true;
+  const rawSilent = readOption(options, 'silent');
+  if (rawSilent !== undefined && typeof rawSilent !== 'boolean') {
+    throw new TypeError('options.silent must be a boolean.');
+  }
+  const silent = rawSilent === true;
 
   const results = [];
   for (const family of selectedFamilies) {
@@ -562,12 +615,27 @@ export function runKarBenchmark(options = {}) {
   return { generatedAt: '2026-10-10', results };
 }
 
+function canonicalizePath(filePath) {
+  const resolved = path.resolve(filePath);
+  try {
+    const realpath = realpathSync.native ?? realpathSync;
+    return realpath(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
 function isMainModule() {
   try {
     if (typeof process.argv[1] !== 'string' || process.argv[1].length === 0) {
       return false;
     }
-    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+    const entry = canonicalizePath(process.argv[1]);
+    const self = canonicalizePath(fileURLToPath(import.meta.url));
+    if (process.platform === 'win32') {
+      return entry.toLowerCase() === self.toLowerCase();
+    }
+    return entry === self;
   } catch {
     return false;
   }

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   build,
   computeSpeedup,
@@ -135,6 +137,98 @@ test('runKarBenchmark executes end-to-end on tiny graph and creates nested outpu
     assert.equal(fs.existsSync(outFile), true);
     const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
     assert.equal(written.results.length, 1);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v2 hardening: readStrictArray setter-only get guard, output flag whitespace, options, duplicates, and bounds', () => {
+  // Setter-only accessor must not leak Object.prototype.get
+  const arr = [];
+  Object.defineProperty(arr, 0, {
+    set() {},
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(Object.prototype, 'get', {
+    value: () => 42,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    assert.throws(() => percentile(arr, 50), RangeError);
+  } finally {
+    delete Object.prototype.get;
+  }
+
+  // Flag-like output paths with leading whitespace or single dash
+  assert.throws(() => parseBenchKarArgs(['--output', '  --sizes']), RangeError);
+  assert.throws(() => parseBenchKarArgs(['--output', '-h']), RangeError);
+
+  // Duplicate sizes in both CLI and API, duplicate families in API
+  assert.throws(() => parseBenchKarArgs(['--sizes', '4,4']), RangeError);
+  assert.throws(
+    () => parseBenchKarArgs(['--families', 'chain-degree-1,chain-degree-1']),
+    RangeError
+  );
+  assert.throws(() => runKarBenchmark({ sizes: [4, 4] }), RangeError);
+  assert.throws(
+    () =>
+      runKarBenchmark({
+        sizes: [4],
+        families: ['chain-degree-1', 'chain-degree-1'],
+      }),
+    RangeError
+  );
+
+  // Upper bounds on count and reps
+  assert.throws(() => build(1_000_001, 1), RangeError);
+  assert.throws(() => repsFor(1_000_001), RangeError);
+  assert.throws(() => parseBenchKarArgs(['--sizes', '1000001']), RangeError);
+  assert.throws(() => parseBenchKarArgs(['--reps', '10001']), RangeError);
+  assert.throws(
+    () => runKarBenchmark({ sizes: [4], reps: 10_001 }),
+    RangeError
+  );
+
+  // Options object hardening: reject arrays, revoked Proxy, non-boolean silent
+  assert.throws(() => runKarBenchmark([]), TypeError);
+  const revokedOpts = Proxy.revocable({}, {});
+  revokedOpts.revoke();
+  assert.throws(() => runKarBenchmark(revokedOpts.proxy), TypeError);
+  assert.throws(
+    () => runKarBenchmark({ sizes: [4], silent: 'yes' }),
+    TypeError
+  );
+});
+
+test('CLI subprocess smoke test executes bench-kar.mjs via isMainModule()', () => {
+  const scriptPath = fileURLToPath(
+    new URL('../scripts/bench-kar.mjs', import.meta.url)
+  );
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knolo-bench-kar-cli-'));
+  try {
+    const outFile = path.join(tmpDir, 'cli-benchmarks.json');
+    const res = spawnSync(
+      process.execPath,
+      [
+        scriptPath,
+        '--sizes',
+        '4',
+        '--families',
+        'chain-degree-1',
+        '--reps',
+        '1',
+        '--output',
+        outFile,
+      ],
+      { encoding: 'utf8' }
+    );
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.equal(fs.existsSync(outFile), true);
+    const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+    assert.equal(written.results.length, 1);
+    assert.equal(written.results[0].nodes, 4);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
