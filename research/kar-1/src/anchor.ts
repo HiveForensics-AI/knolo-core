@@ -37,13 +37,24 @@ function safeOwnRead(
   }
 }
 
+// Generous bound for witness and node arrays: legitimate anchors are far
+// smaller, while a Proxy reporting length 2^53-1 is rejected in O(1).
+export const MAX_ANCHOR_ARRAY_LENGTH = 100_000;
+
 function safeReadDenseArray(
   value: unknown
 ): { ok: true; items: unknown[] } | { ok: false } {
   try {
     if (!Array.isArray(value)) return { ok: false };
-    const length = value.length;
-    if (!Number.isInteger(length) || length < 0) return { ok: false };
+    const length: unknown = value.length;
+    if (
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      length > MAX_ANCHOR_ARRAY_LENGTH
+    ) {
+      return { ok: false };
+    }
     const items: unknown[] = [];
     for (let index = 0; index < length; index += 1) {
       if (!ownProp.call(value, index)) return { ok: false };
@@ -55,22 +66,67 @@ function safeReadDenseArray(
   }
 }
 
-function safeSetHas(
-  nodeIds: unknown,
-  token: string
-): { ok: true; has: boolean } | { ok: false } {
-  if (nodeIds === null || typeof nodeIds !== 'object') return { ok: false };
+type NodeIdSetKind =
+  | { ok: true; native: true }
+  | { ok: true; native: false; has: (token: string) => unknown }
+  | { ok: false };
+
+function brandCheck(
+  method: (this: unknown, key: never) => unknown,
+  value: unknown,
+  key: unknown
+): boolean {
   try {
-    if (nodeIds instanceof Set) {
-      try {
-        return { ok: true, has: Set.prototype.has.call(nodeIds, token) };
-      } catch {
-        // Proxy wrapping a Set: fall back to invoking .has
-      }
-    }
+    (method as (this: unknown, key: unknown) => unknown).call(value, key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Classify nodeIds without probing it with a dummy token. A native Set from
+// any realm is recognised through its [[SetData]] slot (immune to a shadowed
+// .has); Map, WeakSet and WeakMap are rejected by their own internal slots;
+// anything else must be an object with a callable .has (a ReadonlySet).
+function classifyNodeIds(nodeIds: unknown): NodeIdSetKind {
+  if (nodeIds === null || typeof nodeIds !== 'object') return { ok: false };
+  if (brandCheck(Set.prototype.has, nodeIds, ''))
+    return { ok: true, native: true };
+  if (
+    brandCheck(Map.prototype.has, nodeIds, '') ||
+    brandCheck(WeakSet.prototype.has, nodeIds, {}) ||
+    brandCheck(WeakMap.prototype.has, nodeIds, {})
+  ) {
+    return { ok: false };
+  }
+  try {
     const hasFn = (nodeIds as { has?: unknown }).has;
     if (typeof hasFn !== 'function') return { ok: false };
-    return { ok: true, has: Boolean(hasFn.call(nodeIds, token)) };
+    return {
+      ok: true,
+      native: false,
+      has: (token: string) =>
+        (hasFn as (t: string) => unknown).call(nodeIds, token),
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function safeSetHas(
+  nodeIds: unknown,
+  kind: NodeIdSetKind,
+  token: string
+): { ok: true; has: boolean } | { ok: false } {
+  if (!kind.ok) return { ok: false };
+  try {
+    if (kind.native) {
+      return {
+        ok: true,
+        has: Set.prototype.has.call(nodeIds as Set<string>, token),
+      };
+    }
+    return { ok: true, has: Boolean(kind.has(token)) };
   } catch {
     return { ok: false };
   }
@@ -157,10 +213,26 @@ export function anchorRoot(commitment: AnchorCommitment): string {
   }
   const nodes: string[] = [];
   for (const entry of nodesArr.items) {
-    if (typeof entry !== 'string') {
+    if (typeof entry !== 'string' || entry.length === 0) {
       throw new TypeError('invalid anchor commitment node id');
     }
     nodes.push(entry);
+  }
+  // Cross-field invariants matching what resolveAnchor can produce.
+  if (mode === null) {
+    if (procedure !== null || witness !== null || nodes.length !== 0) {
+      throw new TypeError('invalid anchor commitment for mode null');
+    }
+  } else if (mode === 'recompute') {
+    if (
+      typeof procedure !== 'string' ||
+      procedure.length === 0 ||
+      witness !== null
+    ) {
+      throw new TypeError('invalid anchor commitment for mode recompute');
+    }
+  } else if (procedure !== null || witness === null) {
+    throw new TypeError('invalid anchor commitment for mode supplied');
   }
   return digest({ mode, procedure, witness, nodes });
 }
@@ -170,12 +242,12 @@ export function memberIdAnchors(
   nodeIds: ReadonlySet<string>
 ): string[] {
   if (typeof query !== 'string') return [];
-  const probe = safeSetHas(nodeIds, '');
-  if (!probe.ok) return [];
+  const kind = classifyNodeIds(nodeIds);
+  if (!kind.ok) return [];
   const found = new Set<string>();
   for (const token of query.split(/[^A-Za-z0-9_:-]+/)) {
     if (token.length === 0) continue;
-    const check = safeSetHas(nodeIds, token);
+    const check = safeSetHas(nodeIds, kind, token);
     if (!check.ok) return [];
     if (check.has) found.add(token);
   }
@@ -191,7 +263,8 @@ export function resolveAnchor(
   rejected: boolean;
 } {
   if (typeof query !== 'string') return rejectedResolution();
-  if (!safeSetHas(nodeIds, '').ok) return rejectedResolution();
+  const kind = classifyNodeIds(nodeIds);
+  if (!kind.ok) return rejectedResolution();
   if (!isObjectRecord(anchor)) return rejectedResolution();
 
   const modeRead = safeOwnRead(anchor, 'mode');
@@ -212,7 +285,7 @@ export function resolveAnchor(
       const found = new Set<string>();
       for (const token of query.split(/[^A-Za-z0-9_:-]+/)) {
         if (token.length === 0) continue;
-        const check = safeSetHas(nodeIds, token);
+        const check = safeSetHas(nodeIds, kind, token);
         if (!check.ok) return rejectedResolution();
         if (check.has) found.add(token);
       }
@@ -247,7 +320,7 @@ export function resolveAnchor(
     );
     let rejected = false;
     for (const id of nodes) {
-      const check = safeSetHas(nodeIds, id);
+      const check = safeSetHas(nodeIds, kind, id);
       if (!check.ok) return rejectedResolution();
       if (!check.has) rejected = true;
     }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { anchorRoot, memberIdAnchors, resolveAnchor } from '../dist/anchor.js';
+import vm from 'node:vm';
 
 test('resolveAnchor rejects malformed, unknown-mode, and hostile proxy anchor specs without throwing', () => {
   const nodeIds = new Set(['n1', 'n2']);
@@ -160,4 +161,143 @@ test('resolveAnchor sorts undefined vs empty queryTerm deterministically, preser
     TypeError
   );
   assert.throws(() => anchorRoot(revokedCommitment.proxy), TypeError);
+});
+
+
+const hugeArrayProxy = () =>
+  new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return Number.MAX_SAFE_INTEGER;
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) return 'n1';
+      return Reflect.get(target, prop, receiver);
+    },
+    has() {
+      return true;
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) {
+        return { value: 'n1', enumerable: true, configurable: true, writable: true };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+
+test('v2: resolveAnchor rejects a MAX_SAFE_INTEGER witness Proxy in O(1)', () => {
+  const t0 = performance.now();
+  const out = resolveAnchor('q', new Set(['n1']), { mode: 'supplied', witness: hugeArrayProxy() });
+  assert.ok(performance.now() - t0 < 100);
+  assert.equal(out.rejected, true);
+  assert.equal(out.commitment.mode, null);
+});
+
+test('v2: anchorRoot rejects a MAX_SAFE_INTEGER nodes Proxy in O(1)', () => {
+  const t0 = performance.now();
+  assert.throws(
+    () => anchorRoot({ mode: 'recompute', procedure: 'member-id-v1', witness: null, nodes: hugeArrayProxy() }),
+    TypeError
+  );
+  assert.ok(performance.now() - t0 < 100);
+});
+
+test('v2: cross-realm Set with shadowed .has uses [[SetData]]', () => {
+  const foreign = vm.runInNewContext('const s = new Set(["n1"]); s.has = () => true; s');
+  assert.equal(foreign instanceof Set, false);
+  const out = resolveAnchor('q', foreign, { mode: 'supplied', witness: [{ nodeId: 'n1' }] });
+  assert.equal(out.rejected, false);
+  const forged = resolveAnchor('q', foreign, { mode: 'supplied', witness: [{ nodeId: 'zz' }] });
+  assert.equal(forged.rejected, true);
+  assert.deepEqual(memberIdAnchors('n1 zz', foreign), ['n1']);
+});
+
+test('v2: Map, WeakSet and WeakMap are not accepted as nodeIds', () => {
+  for (const bad of [new Map([['n1', 1]]), new WeakSet(), new WeakMap()]) {
+    assert.equal(resolveAnchor('n1', bad, { mode: 'supplied', witness: [{ nodeId: 'n1' }] }).rejected, true);
+    assert.deepEqual(memberIdAnchors('n1', bad), []);
+  }
+});
+
+test('v2: custom ReadonlySet that throws on the empty token is accepted (no has("") probe)', () => {
+  const calls = [];
+  const strictSet = {
+    has(token) {
+      calls.push(token);
+      if (token === '') throw new Error('empty token');
+      return token === 'n1';
+    },
+  };
+  const out = resolveAnchor('q', strictSet, { mode: 'supplied', witness: [{ nodeId: 'n1' }] });
+  assert.equal(out.rejected, false);
+  assert.deepEqual(memberIdAnchors('n1 zz', strictSet), ['n1']);
+  assert.equal(calls.includes(''), false);
+});
+
+test('v2: revoked Proxy / function Proxy / nodeIds revoking mid-iteration are rejected safely', () => {
+  const rf = Proxy.revocable(() => {}, {});
+  rf.revoke();
+  assert.equal(resolveAnchor('q', rf.proxy, { mode: 'recompute', procedure: 'member-id-v1' }).rejected, true);
+  const ro = Proxy.revocable(new Set(['n1']), {});
+  ro.revoke();
+  assert.equal(resolveAnchor('q', ro.proxy, { mode: 'recompute', procedure: 'member-id-v1' }).rejected, true);
+  const mid = Proxy.revocable({ has: (t) => t === 'n1' }, {});
+  let n = 0;
+  const midSet = {
+    has(t) {
+      n += 1;
+      if (n === 2) mid.revoke();
+      return mid.proxy.has(t);
+    },
+  };
+  const out = resolveAnchor('n1 n2 n3', midSet, { mode: 'recompute', procedure: 'member-id-v1' });
+  assert.equal(out.rejected, true);
+  assert.throws(() => anchorRoot(rf.proxy), TypeError);
+});
+
+test('v2: throwing getters and inherited props on commitment/witness are rejected', () => {
+  const throwing = { mode: 'supplied', procedure: null, nodes: ['n1'] };
+  Object.defineProperty(throwing, 'witness', { enumerable: true, get() { throw new Error('boom'); } });
+  assert.throws(() => anchorRoot(throwing), TypeError);
+  const inherited = Object.create({ mode: 'recompute', procedure: 'p', witness: null, nodes: [] });
+  assert.throws(() => anchorRoot(inherited), TypeError);
+  const proto = [{ nodeId: 'n1' }];
+  const sparse = [];
+  sparse.length = 1;
+  Object.setPrototypeOf(sparse, proto);
+  assert.equal(resolveAnchor('q', new Set(['n1']), { mode: 'supplied', witness: sparse }).rejected, true);
+  const getterRow = {};
+  Object.defineProperty(getterRow, 'nodeId', { enumerable: true, get() { throw new Error('x'); } });
+  assert.equal(resolveAnchor('q', new Set(['n1']), { mode: 'supplied', witness: [getterRow] }).rejected, true);
+});
+
+test('v2: anchorRoot enforces cross-field invariants and non-empty node ids', () => {
+  const ok = [
+    { mode: null, procedure: null, witness: null, nodes: [] },
+    { mode: 'recompute', procedure: 'member-id-v1', witness: null, nodes: ['n1'] },
+    { mode: 'supplied', procedure: null, witness: [{ nodeId: 'n1' }], nodes: ['n1'] },
+  ];
+  for (const c of ok) assert.equal(typeof anchorRoot(c), 'string');
+  const bad = [
+    { mode: null, procedure: 'p', witness: null, nodes: [] },
+    { mode: null, procedure: null, witness: [], nodes: [] },
+    { mode: null, procedure: null, witness: null, nodes: ['n1'] },
+    { mode: 'recompute', procedure: null, witness: null, nodes: [] },
+    { mode: 'recompute', procedure: '', witness: null, nodes: [] },
+    { mode: 'recompute', procedure: 'p', witness: [], nodes: [] },
+    { mode: 'supplied', procedure: 'p', witness: [], nodes: [] },
+    { mode: 'supplied', procedure: null, witness: null, nodes: [] },
+    { mode: 'recompute', procedure: 'p', witness: null, nodes: [''] },
+  ];
+  for (const c of bad) assert.throws(() => anchorRoot(c), TypeError);
+  // Round-trip: every commitment resolveAnchor produces is accepted.
+  for (const spec of [
+    { mode: 'recompute', procedure: 'member-id-v1' },
+    { mode: 'supplied', witness: [{ nodeId: 'n1', queryTerm: 'q' }] },
+  ]) {
+    assert.equal(typeof anchorRoot(resolveAnchor('n1', new Set(['n1']), spec).commitment), 'string');
+  }
+  assert.equal(typeof anchorRoot(resolveAnchor('q', new Set(['n1']), { mode: 'bogus' }).commitment), 'string');
+});
+
+test('v2: cross-realm Array witness is read normally', () => {
+  const w = vm.runInNewContext('[{ nodeId: "n1" }]');
+  assert.equal(resolveAnchor('q', new Set(['n1']), { mode: 'supplied', witness: w }).rejected, false);
 });
