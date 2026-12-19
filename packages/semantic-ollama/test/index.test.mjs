@@ -178,3 +178,66 @@ test('rejects malformed vectors and non-fallback modern errors', async () => {
     errorRestore();
   }
 });
+
+test('normalizes endpoint URLs and rejects invalid options, endpoints, or modelId', async () => {
+  const urls = [];
+  const restore = withFetch(async (url) => {
+    urls.push(url);
+    return jsonResponse({ embeddings: [[0.5, 0.25]] });
+  });
+  try {
+    const p = new OllamaEmbeddingProvider({
+      endpoint: '  https://ollama.local:8443/proxy///  ',
+      modelId: '  custom-embed  ',
+    });
+    assert.equal(p.endpoint, 'https://ollama.local:8443/proxy');
+    assert.equal(p.modelId, 'custom-embed');
+    await p.embedQuery('hello');
+    assert.deepEqual(urls, ['https://ollama.local:8443/proxy/api/embed']);
+  } finally {
+    restore();
+  }
+
+  for (const o of [null, 'bad', []]) {
+    assert.throws(() => new OllamaEmbeddingProvider(o), /must be an object/);
+  }
+  for (const endpoint of [
+    ...['', '   ', '///', 'http://', 'https:///', 'not-a-url', 'ftp://ollama'],
+    ...['http://ollama?q=1', 'http://ollama?', 'http://ollama#x'],
+    ...['http://ol\tlama', 'http://u:p@ollama', null, 123],
+  ]) {
+    assert.throws(() => new OllamaEmbeddingProvider({ endpoint }), /http\(s\)/);
+  }
+  for (const modelId of ['', '   ', null, 123]) {
+    assert.throws(() => new OllamaEmbeddingProvider({ modelId }), /modelId/);
+  }
+});
+
+test('preserves HTTP status and legacy fallback when error body reads fail', async () => {
+  const bad = (status) => ({
+    ok: false,
+    status,
+    text: () => Promise.reject(new Error('stream reset')),
+  });
+  const urls = [];
+  const restore = withFetch(async (url) => {
+    urls.push(url);
+    if (urls.length === 1) return bad(502);
+    if (url.endsWith('/api/embed')) return bad(404);
+    return jsonResponse({ embedding: [0.75, 0.25] });
+  });
+  try {
+    await assert.rejects(
+      () => new OllamaEmbeddingProvider().embedQuery('hello'),
+      /failed \(502\): \(error body unreadable\)/
+    );
+    const vec = await new OllamaEmbeddingProvider().embedQuery('hello');
+    assert.deepEqual(Array.from(vec), [0.75, 0.25]);
+    assert.deepEqual(urls.slice(1), [
+      'http://localhost:11434/api/embed',
+      'http://localhost:11434/api/embeddings',
+    ]);
+  } finally {
+    restore();
+  }
+});
