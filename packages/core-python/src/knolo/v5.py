@@ -471,6 +471,13 @@ def _parse_image(data: bytes) -> KnowledgeImageV5:
             raise InvalidKnowledgeImageError(f"unknown non-optional V5 segment: {segment['kind']}")
         if segment["kind"] <= 3 and segment["flags"] != 0 and not (segment["kind"] in (1, 2) and segment["flags"] == 1):
             raise InvalidKnowledgeImageError("unsupported required V5 segment flags")
+        # _read_segment checks the digest only when flags are 0, and VQF-1 is
+        # defined only for object and event segments. Core rejects any other
+        # encoding, so an optional segment with flags is never left unverified.
+        if segment["kind"] >= 128 and segment["flags"] != 0:
+            raise InvalidKnowledgeImageError(
+                f"unsupported optional V5 segment flags: {segment['kind']}/{segment['flags']}"
+            )
         if segment["kind"] <= 3 and segment["schema"] != 1:
             raise InvalidKnowledgeImageError("unsupported required V5 segment schema")
         if segment["kind"] in seen and segment["kind"] < 128:
