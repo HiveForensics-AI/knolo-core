@@ -542,14 +542,14 @@ function loadMemberBytes(dir, bundle, member, overrides) {
     return { files };
   }
   if (member.kind === 'composition') {
-    const record = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
+    const record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const directory = listed.path.split('/').slice(0, -1).join('/');
     const hostPath = directory ? `${directory}/host.knolo` : 'host.knolo';
     const hostFile = (bundle.files ?? []).find((file) => file.path === hostPath);
     return { record, ...(hostFile ? { hostBytes: readBundleFile(dir, bundle, hostPath) } : {}) };
   }
   if (member.kind === 'excerpt') {
-    const excerpt = JSON.parse(new TextDecoder().decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
+    const excerpt = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readBundleFile(dir, bundle, listed.path, KAR_CLI_MAX_TEXT_BYTES)));
     const parentPath = `excerpts/${member.alias}.parent.knolo`;
     const parentFile = (bundle.files ?? []).find((file) => file.path === parentPath);
     return { excerpt, ...(parentFile ? { parentBytes: readBundleFile(dir, bundle, parentPath) } : {}) };
