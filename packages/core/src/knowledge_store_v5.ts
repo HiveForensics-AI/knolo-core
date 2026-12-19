@@ -82,6 +82,7 @@ export class KnowledgeImageStoreV5 {
     }
     const next = createKnowledgeImageV5({
       baseImage: this.current,
+      views: transaction.objects.length === 0 ? this.current.commit.views : undefined,
       objects: transaction.objects,
       actor: transaction.actor,
     });
