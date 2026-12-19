@@ -202,7 +202,7 @@ function textOf(result) {
   return result.content[0].text;
 }
 
-test('lists exactly four read-only tools and keeps caller identity in config', async () => {
+test('annotates search side effects and keeps caller identity in config', async () => {
   const { config, image, root } = await fixture();
   const { client, service } = await connected(config);
   try {
@@ -211,8 +211,16 @@ test('lists exactly four read-only tools and keeps caller identity in config', a
       listed.tools.map((tool) => tool.name).sort(),
       [...toolNames].sort()
     );
-    for (const tool of listed.tools) {
+    const listedByName = new Map(listed.tools.map((tool) => [tool.name, tool]));
+    const searchTool = listedByName.get('knolo_search');
+    assert.equal(searchTool.annotations.readOnlyHint, false);
+    assert.equal(searchTool.annotations.idempotentHint, false);
+    for (const name of toolNames.filter((tool) => tool !== 'knolo_search')) {
+      const tool = listedByName.get(name);
       assert.equal(tool.annotations.readOnlyHint, true);
+      assert.equal(tool.annotations.idempotentHint, true);
+    }
+    for (const tool of listed.tools) {
       assert.equal(tool.inputSchema.properties?.agentId, undefined);
       assert.equal(tool.inputSchema.properties?.sessionId, undefined);
     }
@@ -651,8 +659,23 @@ test('pinned graphs add read-only KAR and Cortex tools', async () => {
       listed.tools.map((tool) => tool.name).sort(),
       [...toolNames, ...evidenceToolNames].sort()
     );
-    for (const tool of listed.tools) {
+    const listedByName = new Map(listed.tools.map((tool) => [tool.name, tool]));
+    assert.equal(
+      listedByName.get('knolo_search').annotations.readOnlyHint,
+      false
+    );
+    assert.equal(
+      listedByName.get('knolo_search').annotations.idempotentHint,
+      false
+    );
+    for (const name of [...toolNames, ...evidenceToolNames].filter(
+      (tool) => tool !== 'knolo_search'
+    )) {
+      const tool = listedByName.get(name);
       assert.equal(tool.annotations.readOnlyHint, true);
+      assert.equal(tool.annotations.idempotentHint, true);
+    }
+    for (const tool of listed.tools) {
       assert.equal(tool.inputSchema.properties?.agentId, undefined);
       assert.equal(tool.inputSchema.properties?.sessionId, undefined);
     }
