@@ -2,6 +2,26 @@
 
 import { useState } from 'react';
 
+function isRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+async function readJsonPayload(response) {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function formatScore(score) {
+  return typeof score === 'number' && Number.isFinite(score)
+    ? score.toFixed(3)
+    : 'n/a';
+}
+
 export default function Home() {
   const [message, setMessage] = useState('');
   const [messages, setMessages] = useState([]);
@@ -25,19 +45,34 @@ export default function Home() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: trimmed }),
       });
-      const payload = await response.json();
+      const payload = await readJsonPayload(response);
 
       if (!response.ok) {
-        setError(payload.error || 'Request failed');
+        const messageText =
+          isRecord(payload) &&
+          typeof payload.error === 'string' &&
+          payload.error.trim()
+            ? payload.error
+            : `Request failed (HTTP ${response.status})`;
+        setError(messageText);
         return;
       }
+
+      if (!isRecord(payload) || typeof payload.answer !== 'string') {
+        setError('Invalid response from server.');
+        return;
+      }
+
+      const hits = Array.isArray(payload.hits)
+        ? payload.hits.filter(isRecord)
+        : [];
 
       setMessages([
         ...nextMessages,
         {
           role: 'assistant',
           content: payload.answer,
-          hits: payload.hits,
+          hits,
         },
       ]);
     } catch {
@@ -58,23 +93,26 @@ export default function Home() {
             <strong>{item.role === 'user' ? 'You' : 'Assistant'}</strong>
             <p>{item.content}</p>
 
-            {item.role === 'assistant' && item.hits?.length > 0 && (
-              <section className="sources">
-                <h3>Sources</h3>
-                <ul>
-                  {item.hits.map((hit, hitIndex) => (
-                    <li key={`${idx}-${hitIndex}`}>
-                      <details>
-                        <summary>
-                          {hit.title} {hit.path ? `(${hit.path})` : ''} — score {hit.score.toFixed(3)}
-                        </summary>
-                        <p>{hit.snippet}</p>
-                      </details>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            {item.role === 'assistant' &&
+              Array.isArray(item.hits) &&
+              item.hits.length > 0 && (
+                <section className="sources">
+                  <h3>Sources</h3>
+                  <ul>
+                    {item.hits.map((hit, hitIndex) => (
+                      <li key={`${idx}-${hitIndex}`}>
+                        <details>
+                          <summary>
+                            {hit.title} {hit.path ? `(${hit.path})` : ''} — score{' '}
+                            {formatScore(hit.score)}
+                          </summary>
+                          <p>{hit.snippet}</p>
+                        </details>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
           </article>
         ))}
       </div>
