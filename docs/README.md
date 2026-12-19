@@ -190,6 +190,10 @@ operational guides for Knolo.
   server for Gemini CLI and Antigravity CLI. The server does not listen on a
   port. `@knolo/mcp@0.2.5` is the published command. A missing config fails
   closed.
+- [Google GenAI JS / TS SDK](integrations/google-genai-js.md) — official
+  `@google/genai` `mcpToTool` stdio integration over published
+  `@knolo/mcp@0.2.5`. A search returns a query receipt. Verification checks the
+  image. `SATISFIED` means evidence requirements were met.
 - [Zed](integrations/zed.md) — a local stdio server for Zed. The server does
   not listen on a port. `@knolo/mcp@0.2.5` is the published command. A missing
   config fails closed.
