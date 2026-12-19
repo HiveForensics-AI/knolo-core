@@ -35,7 +35,7 @@ if (prepared.status !== 0) {
 }
 
 const configPath = prepared.stdout.trim().split('\n').at(-1);
-const config = JSON.parse(await readFile(configPath, 'utf8'));
+const config = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(configPath)));
 const imagePath = config.mounts[0].path;
 const cli = path.join(repoRoot, 'packages/cli/bin/knolo.mjs');
 
@@ -69,7 +69,7 @@ const queried = JSON.parse(
     receiptPath,
   ])
 );
-const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+const receipt = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readFile(receiptPath)));
 const hit = queried.hits?.[0];
 if (!hit?.objectId) throw new Error('query returned no object id');
 if (queried.stateRoot !== verified.stateRoot) {
