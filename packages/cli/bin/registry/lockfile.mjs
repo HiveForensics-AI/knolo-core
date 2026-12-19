@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import {
+  closeSync,
+  constants as fsConstants,
+  fstatSync,
+  openSync,
+  readSync,
+} from 'node:fs';
+import { mkdir, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export const LOCKFILE_NAME = 'knolo.lock.json';
@@ -9,9 +16,19 @@ export function lockfilePath(cwd = process.cwd()) {
 }
 
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/;
+const MAX_LOCKFILE_BYTES = 16 * 1024 * 1024;
+const LOCKFILE_CHUNK_BYTES = 65536;
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 export function cachePath(homeDir, sha256) {
+  if (
+    typeof homeDir !== 'string' ||
+    !homeDir.trim() ||
+    homeDir.includes('\0')
+  ) {
+    throw new Error('Invalid home directory for cache path.');
+  }
   if (typeof sha256 !== 'string' || !SHA256_HEX_PATTERN.test(sha256)) {
     throw new Error('Invalid sha256 digest for cache path.');
   }
@@ -24,6 +41,21 @@ export async function validateLockfileUpdate({
   manifest,
   force = false,
 } = {}) {
+  if (
+    !manifest ||
+    typeof manifest !== 'object' ||
+    Array.isArray(manifest) ||
+    !Object.hasOwn(manifest, 'name') ||
+    typeof manifest.name !== 'string' ||
+    !manifest.name.trim() ||
+    RESERVED_KEYS.has(manifest.name) ||
+    !Object.hasOwn(manifest, 'version') ||
+    typeof manifest.version !== 'string' ||
+    !Object.hasOwn(manifest, 'sha256') ||
+    typeof manifest.sha256 !== 'string'
+  ) {
+    throw new Error('Invalid pack manifest for lockfile update.');
+  }
   const targetPath = lockfilePath(cwd);
   const current = await readLockfile(targetPath);
   if (current.registry && current.registry !== registry && !force) {
@@ -41,7 +73,14 @@ export async function validateLockfileUpdate({
   const existing = Object.hasOwn(packs, manifest.name)
     ? packs[manifest.name]
     : undefined;
-  if (existing?.sha256 && existing.sha256 !== manifest.sha256 && !force) {
+  const existingSha256 =
+    existing &&
+    typeof existing === 'object' &&
+    !Array.isArray(existing) &&
+    Object.hasOwn(existing, 'sha256')
+      ? existing.sha256
+      : undefined;
+  if (existingSha256 && existingSha256 !== manifest.sha256 && !force) {
     throw new Error(
       `Lockfile already pins ${manifest.name} to a different digest; use --force to replace it.`
     );
@@ -99,15 +138,56 @@ export async function readLockfile(filePath, options = {}) {
       ? options.required
       : false
   );
+  if (
+    typeof filePath !== 'string' ||
+    !filePath.trim() ||
+    filePath.includes('\0')
+  ) {
+    throw new Error(`${LOCKFILE_NAME} path must be a non-empty string.`);
+  }
+  let fd;
   let bytes;
   try {
-    bytes = await readFile(filePath);
+    const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+    fd = openSync(filePath, openFlags);
   } catch (error) {
     if (error?.code === 'ENOENT') {
       if (required) throw new Error(`${LOCKFILE_NAME} is missing.`);
       return { packs: {} };
     }
     throw error;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) {
+      throw new Error(`${LOCKFILE_NAME} must be a regular file.`);
+    }
+    if (info.size > MAX_LOCKFILE_BYTES) {
+      throw new Error(
+        `${LOCKFILE_NAME} exceeds the maximum size limit (${MAX_LOCKFILE_BYTES} bytes).`
+      );
+    }
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const want = Math.min(
+        LOCKFILE_CHUNK_BYTES,
+        MAX_LOCKFILE_BYTES - total + 1
+      );
+      const buffer = Buffer.allocUnsafe(want);
+      const bytesRead = readSync(fd, buffer, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_LOCKFILE_BYTES) {
+        throw new Error(
+          `${LOCKFILE_NAME} exceeds the maximum size limit (${MAX_LOCKFILE_BYTES} bytes).`
+        );
+      }
+      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+    }
+    bytes = Buffer.concat(chunks, total);
+  } finally {
+    closeSync(fd);
   }
   let text;
   try {
@@ -123,6 +203,9 @@ export async function readLockfile(filePath, options = {}) {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`${LOCKFILE_NAME} must be a JSON object.`);
+  }
+  if (Object.hasOwn(value, '__proto__')) {
+    throw new Error(`${LOCKFILE_NAME} must not contain __proto__.`);
   }
   if (
     Object.hasOwn(value, 'registry') &&
@@ -140,6 +223,9 @@ export async function readLockfile(filePath, options = {}) {
   ) {
     throw new Error(`${LOCKFILE_NAME}.packs must be an object.`);
   }
+  if (value.packs && Object.hasOwn(value.packs, '__proto__')) {
+    throw new Error(`${LOCKFILE_NAME}.packs must not contain __proto__.`);
+  }
   return value;
 }
 
@@ -149,6 +235,7 @@ async function writeJsonTemp(filePath, value) {
   try {
     await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
       mode: 0o644,
+      flag: 'wx',
     });
     return tempPath;
   } catch (error) {
