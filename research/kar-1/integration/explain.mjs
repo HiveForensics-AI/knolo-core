@@ -255,10 +255,37 @@ function sanitizeGrounding(planAnchor, budget) {
   };
 }
 
-function admissionsFor(graph, plan, query) {
+// Bounded snapshot of the plan that reuses the single pre-read anchor value.
+function snapshotPlan(plan, planAnchor) {
+  if (!isObjectRecord(plan) || types.isProxy(plan)) return { ok: false };
+  let keys;
+  try {
+    keys = Object.keys(plan);
+  } catch {
+    return { ok: false };
+  }
+  if (keys.length > MAX_EXPLAIN_ELEMENTS) return { ok: false };
+  const shallow = {};
+  for (const key of keys) {
+    let prop;
+    try {
+      prop = key === 'anchor' ? planAnchor : plan[key];
+    } catch {
+      return { ok: false };
+    }
+    Object.defineProperty(shallow, key, {
+      value: prop,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return snapshotBoundedJson(shallow);
+}
+
+function admissionsFor(graph, planSnap, query) {
   if (typeof query !== 'string') return [];
-  const planSnap = snapshotBoundedJson(plan);
-  if (!planSnap.ok) return [];
+  if (!planSnap || !planSnap.ok) return [];
   const graphSnap = snapshotBoundedJson(graph);
   if (!graphSnap.ok) return [];
   let validated;
@@ -282,28 +309,55 @@ function admissionsFor(graph, plan, query) {
   return closed.ok ? closed.admissions : [];
 }
 
-function requirementHits(admissions, evidenceId) {
-  const hits = [];
+// Index admissions once in O(A log A) so the witness loop stays linear.
+// Nested Maps keep arbitrary ids (including '\0' and '__proto__') safe.
+function indexAdmissions(admissions) {
+  const applicableByEvidenceId = new Map();
+  const requirementsByFrontierAndEvidenceId = new Map();
   for (const admission of admissions) {
-    if (admission.evidenceId !== evidenceId || !admission.applicable) continue;
-    for (const requirement of admission.requirements) {
-      hits.push({ frontier: admission.frontier, requirement });
+    const { evidenceId, frontier } = admission;
+    applicableByEvidenceId.set(
+      evidenceId,
+      applicableByEvidenceId.get(evidenceId) === true ||
+        admission.applicable === true
+    );
+    if (!admission.applicable) continue;
+    let byEvidence = requirementsByFrontierAndEvidenceId.get(frontier);
+    if (!byEvidence) {
+      byEvidence = new Map();
+      requirementsByFrontierAndEvidenceId.set(frontier, byEvidence);
     }
+    let list = byEvidence.get(evidenceId);
+    if (!list) {
+      list = [];
+      byEvidence.set(evidenceId, list);
+    }
+    for (const requirement of admission.requirements) list.push(requirement);
   }
-  hits.sort(
-    (left, right) =>
-      compareText(left.frontier, right.frontier) ||
-      compareText(left.requirement, right.requirement)
-  );
-  return hits;
+  for (const byEvidence of requirementsByFrontierAndEvidenceId.values()) {
+    for (const list of byEvidence.values()) list.sort(compareText);
+  }
+  return { applicableByEvidenceId, requirementsByFrontierAndEvidenceId };
 }
 
-function applicableEvidence(admissions, evidenceId) {
-  const rows = admissions.filter(
-    (admission) => admission.evidenceId === evidenceId
-  );
-  if (rows.length === 0) return null;
-  return rows.some((admission) => admission.applicable);
+// Fresh per-row copy that charges the shared budget; truncates when spent.
+function chargeClone(list, budget, map) {
+  const n = Math.min(list.length, Math.max(0, budget.remaining));
+  budget.remaining -= n;
+  const out = new Array(n);
+  for (let i = 0; i < n; i += 1) out[i] = map ? map(list[i]) : list[i];
+  return out;
+}
+
+function uniqueStrings(list) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out;
 }
 
 /**
@@ -354,7 +408,11 @@ export function explainKarResult(envelope, context) {
   const plan = safeOwn(context, 'plan');
   const graph = safeOwn(context, 'graph');
   const query = safeOwn(context, 'query');
-  const admissions = admissionsFor(graph, plan, query);
+  // Read plan.anchor exactly once: admissions and grounding share that value.
+  const planAnchor = safeOwn(plan, 'anchor');
+  const planSnap = snapshotPlan(plan, planAnchor);
+  const admissions = admissionsFor(graph, planSnap, query);
+  const admissionIndex = indexAdmissions(admissions);
 
   const rawStatus = safeOwn(kar, 'status');
   const status = typeof rawStatus === 'string' ? rawStatus : 'UNKNOWN';
@@ -368,7 +426,7 @@ export function explainKarResult(envelope, context) {
     if (typeof choiceEvidenceId === 'string') {
       choiceById.set(
         choiceEvidenceId,
-        safeStringArray(safeOwn(choice, 'frontiers'), budget)
+        uniqueStrings(safeStringArray(safeOwn(choice, 'frontiers'), budget))
       );
     }
   }
@@ -409,11 +467,20 @@ export function explainKarResult(envelope, context) {
       selected: selected.has(witness.evidenceId),
       anchorId: witness.anchorId,
       relations: witness.relations,
-      applicable: applicableEvidence(admissions, witness.evidenceId),
-      requirements: requirementHits(admissions, witness.evidenceId).filter(
-        (hit) => hit.frontier === witness.frontier
+      applicable: admissionIndex.applicableByEvidenceId.has(witness.evidenceId)
+        ? admissionIndex.applicableByEvidenceId.get(witness.evidenceId)
+        : null,
+      requirements: chargeClone(
+        admissionIndex.requirementsByFrontierAndEvidenceId
+          .get(witness.frontier)
+          ?.get(witness.evidenceId) ?? [],
+        budget,
+        (requirement) => ({ frontier: witness.frontier, requirement })
       ),
-      satisfiedFrontiers: choiceById.get(witness.evidenceId) ?? [],
+      satisfiedFrontiers: chargeClone(
+        choiceById.get(witness.evidenceId) ?? [],
+        budget
+      ),
     });
   }
 
@@ -441,7 +508,7 @@ export function explainKarResult(envelope, context) {
   });
 
   const frontiers = sanitizeFrontiers(safeOwn(kar, 'frontiers'), budget);
-  const grounding = sanitizeGrounding(safeOwn(plan, 'anchor'), budget);
+  const grounding = sanitizeGrounding(planAnchor, budget);
   const abstention =
     status === 'SATISFIED'
       ? null
