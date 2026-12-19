@@ -36,9 +36,14 @@ function hasOwn(record: object, key: PropertyKey): boolean {
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -80,19 +85,31 @@ export function createKnowledgeStudioServiceV5(
   if (!isPlainRecord(options)) {
     throw new Error('V5 Studio service options must be a plain object.');
   }
-  const rawLoad = hasOwn(options, 'load') ? options.load : undefined;
+  let rawLoad: unknown;
+  try {
+    rawLoad = hasOwn(options, 'load') ? options.load : undefined;
+  } catch {
+    throw new Error('V5 Studio service requires an own load function.');
+  }
   if (typeof rawLoad !== 'function') {
     throw new Error('V5 Studio service requires an own load function.');
   }
   const load = rawLoad as KnowledgeStudioServiceOptionsV1['load'];
 
-  const hasOwnPath = hasOwn(options, 'path');
-  if (!hasOwnPath && 'path' in options && options.path !== undefined) {
+  let rawPath: unknown;
+  try {
+    const hasOwnPath = hasOwn(options, 'path');
+    if (!hasOwnPath && 'path' in options && options.path !== undefined) {
+      throw new Error(
+        'V5 Studio service path must be an absolute, normalized path.'
+      );
+    }
+    rawPath = hasOwnPath ? options.path : undefined;
+  } catch {
     throw new Error(
       'V5 Studio service path must be an absolute, normalized path.'
     );
   }
-  const rawPath = hasOwnPath ? options.path : undefined;
   const path = rawPath === undefined ? DEFAULT_STUDIO_PATH : rawPath;
   if (!isNormalizedAbsolutePath(path)) {
     throw new Error(
@@ -100,19 +117,24 @@ export function createKnowledgeStudioServiceV5(
     );
   }
 
-  const hasOwnAuthorizeRead = hasOwn(options, 'authorizeRead');
-  if (
-    !hasOwnAuthorizeRead &&
-    'authorizeRead' in options &&
-    options.authorizeRead !== undefined
-  ) {
+  let rawAuthorizeRead: unknown;
+  try {
+    const hasOwnAuthorizeRead = hasOwn(options, 'authorizeRead');
+    if (
+      !hasOwnAuthorizeRead &&
+      'authorizeRead' in options &&
+      options.authorizeRead !== undefined
+    ) {
+      throw new Error(
+        'V5 Studio service authorizeRead must be an own function when provided.'
+      );
+    }
+    rawAuthorizeRead = hasOwnAuthorizeRead ? options.authorizeRead : undefined;
+  } catch {
     throw new Error(
       'V5 Studio service authorizeRead must be an own function when provided.'
     );
   }
-  const rawAuthorizeRead = hasOwnAuthorizeRead
-    ? options.authorizeRead
-    : undefined;
   if (
     rawAuthorizeRead !== undefined &&
     typeof rawAuthorizeRead !== 'function'
@@ -143,13 +165,23 @@ export function createKnowledgeStudioServiceV5(
       return json({ error: 'invalid_request' }, 400, 'GET');
     }
 
-    const rawMethod: unknown = (request as { method?: unknown }).method;
+    let rawMethod: unknown;
+    try {
+      rawMethod = (request as { method?: unknown }).method;
+    } catch {
+      return json({ error: 'invalid_request_method' }, 400, 'GET');
+    }
     if (typeof rawMethod !== 'string' || rawMethod.trim().length === 0) {
       return json({ error: 'invalid_request_method' }, 400, 'GET');
     }
     const method = rawMethod.trim().toUpperCase();
 
-    const rawUrl: unknown = (request as { url?: unknown }).url;
+    let rawUrl: unknown;
+    try {
+      rawUrl = (request as { url?: unknown }).url;
+    } catch {
+      return json({ error: 'invalid_request_url' }, 400, method);
+    }
     if (typeof rawUrl !== 'string') {
       return json({ error: 'invalid_request_url' }, 400, method);
     }
@@ -176,7 +208,10 @@ export function createKnowledgeStudioServiceV5(
     if (authorizeRead) {
       let allowed = false;
       try {
-        allowed = (await authorizeRead({ method, url: rawUrl })) === true;
+        allowed =
+          (await Reflect.apply(authorizeRead, options, [
+            { method, url: rawUrl },
+          ])) === true;
       } catch {
         allowed = false;
       }
