@@ -28,7 +28,7 @@ export type CegLimits = {
   maxLines: number;
 };
 
-export const CEG_LIMITS: CegLimits = {
+export const CEG_LIMITS: Readonly<CegLimits> = Object.freeze({
   maxSourceBytes: 32 * 1024 * 1024,
   maxConcepts: 200_000,
   maxRelations: 400_000,
@@ -39,11 +39,34 @@ export const CEG_LIMITS: CegLimits = {
   maxLabelLength: 2_000,
   maxDepth: 32,
   maxLines: 2_000_000,
-};
+});
+
+function isBuiltInNonRecord(value: object): boolean {
+  return (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof WeakMap ||
+    value instanceof WeakSet ||
+    value instanceof Error ||
+    value instanceof Promise ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
+    value instanceof Number ||
+    value instanceof String ||
+    value instanceof Boolean
+  );
+}
 
 export function resolveLimits(override?: Partial<CegLimits>): CegLimits {
   if (override === undefined) return { ...CEG_LIMITS };
-  if (override === null || typeof override !== 'object' || Array.isArray(override)) {
+  if (
+    override === null ||
+    typeof override !== 'object' ||
+    Array.isArray(override) ||
+    isBuiltInNonRecord(override)
+  ) {
     throw new Error('CEG limits override must be an object.');
   }
   const record = override as Record<string, unknown>;
