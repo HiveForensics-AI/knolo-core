@@ -559,7 +559,6 @@ function cloneSnapshotValue(
         typeof length !== 'number' ||
         !Number.isSafeInteger(length) ||
         length < 0 ||
-        Object.is(length, -0) ||
         length > 0xffffffff
       ) {
         throw invalid('Snapshot array length is invalid.', path);
