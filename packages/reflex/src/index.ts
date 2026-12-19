@@ -67,10 +67,35 @@ export type ReflexBundleV1 = {
 
 const DIGEST_PATTERN = /^sha256-[0-9a-f]{64}$/;
 
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function isDenseArrayMatching(
+  value: unknown,
+  predicate: (item: unknown) => boolean
+): value is unknown[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, i) ||
+      !predicate(value[i])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function validateReflexManifestV1(
   value: unknown
 ): asserts value is ReflexManifestV1 {
-  if (!isRecord(value) || value.schema !== REFLEX_SCHEMA_VERSIONS.manifest) {
+  if (
+    !isRecord(value) ||
+    ownProp(value, 'schema') !== REFLEX_SCHEMA_VERSIONS.manifest
+  ) {
     throw new Error('Invalid Reflex manifest schema.');
   }
   const required = [
@@ -87,17 +112,17 @@ export function validateReflexManifestV1(
     if (!allowed.has(key))
       throw new Error(`Unknown Reflex manifest field: ${key}`);
   }
-  if (
-    typeof value.behaviorRoot !== 'string' ||
-    !DIGEST_PATTERN.test(value.behaviorRoot)
-  ) {
+  const behaviorRoot = ownProp(value, 'behaviorRoot');
+  if (typeof behaviorRoot !== 'string' || !DIGEST_PATTERN.test(behaviorRoot)) {
     throw new Error('Invalid Reflex behavior root.');
   }
   for (const key of required.slice(1)) {
-    const ids = value[key];
+    const ids = ownProp(value, key);
     if (
-      !Array.isArray(ids) ||
-      ids.some((id) => typeof id !== 'string' || !DIGEST_PATTERN.test(id))
+      !isDenseArrayMatching(
+        ids,
+        (id) => typeof id === 'string' && DIGEST_PATTERN.test(id)
+      )
     ) {
       throw new Error(`Invalid Reflex manifest IDs: ${key}.`);
     }
@@ -110,7 +135,10 @@ export function validateReflexManifestV1(
 export function validateReflexAtomV1(
   value: unknown
 ): asserts value is ReflexAtomV1 {
-  if (!isRecord(value) || value.schema !== REFLEX_SCHEMA_VERSIONS.atom) {
+  if (
+    !isRecord(value) ||
+    ownProp(value, 'schema') !== REFLEX_SCHEMA_VERSIONS.atom
+  ) {
     throw new Error('Invalid Reflex atom schema.');
   }
   assertKnownFields(
@@ -127,8 +155,9 @@ export function validateReflexAtomV1(
     ]),
     'atom'
   );
+  const atomType = ownProp(value, 'type');
   if (
-    typeof value.type !== 'string' ||
+    typeof atomType !== 'string' ||
     ![
       'intent',
       'fact',
@@ -138,56 +167,55 @@ export function validateReflexAtomV1(
       'schema',
       'exemplar',
       'counterexample',
-    ].includes(value.type)
+    ].includes(atomType)
   ) {
     throw new Error('Invalid Reflex atom type.');
   }
-  if (typeof value.key !== 'string' || !value.key.trim()) {
+  const atomKey = ownProp(value, 'key');
+  if (typeof atomKey !== 'string' || !atomKey.trim()) {
     throw new Error('Invalid Reflex atom key.');
   }
-  if (
-    !isRecord(value.scope) ||
-    typeof value.scope.namespace !== 'string' ||
-    !value.scope.namespace.trim()
-  ) {
+  const scope = ownProp(value, 'scope');
+  const namespace = isRecord(scope) ? ownProp(scope, 'namespace') : undefined;
+  if (!isRecord(scope) || typeof namespace !== 'string' || !namespace.trim()) {
     throw new Error('Invalid Reflex atom scope.');
   }
   assertKnownFields(
-    value.scope,
+    scope,
     new Set(['namespace', 'productVersion', 'locale', 'requiredInputs']),
     'atom scope'
   );
   for (const key of ['productVersion', 'locale']) {
-    if (
-      value.scope[key] !== undefined &&
-      (typeof value.scope[key] !== 'string' || !value.scope[key].trim())
-    )
+    const field = ownProp(scope, key);
+    if (field !== undefined && (typeof field !== 'string' || !field.trim()))
       throw new Error(`Invalid Reflex atom scope ${key}.`);
   }
-  if (value.scope.requiredInputs !== undefined) {
+  const requiredInputs = ownProp(scope, 'requiredInputs');
+  if (requiredInputs !== undefined) {
     if (
-      !Array.isArray(value.scope.requiredInputs) ||
-      value.scope.requiredInputs.some(
-        (input) => typeof input !== 'string' || !input.trim()
+      !isDenseArrayMatching(
+        requiredInputs,
+        (input) => typeof input === 'string' && Boolean(input.trim())
       )
     )
       throw new Error('Invalid Reflex atom requiredInputs.');
-    if (
-      new Set(value.scope.requiredInputs).size !==
-      value.scope.requiredInputs.length
-    )
+    if (new Set(requiredInputs).size !== requiredInputs.length)
       throw new Error('Duplicate Reflex atom requiredInputs.');
   }
-  assertRelationArray(value.requires, 'atom requires');
-  assertRelationArray(value.conflicts, 'atom conflicts');
-  assertDigestArray(value.sourceIds, 'atom sourceIds');
-  if (!isRecord(value.body)) throw new Error('Invalid Reflex atom body.');
+  assertRelationArray(ownProp(value, 'requires'), 'atom requires');
+  assertRelationArray(ownProp(value, 'conflicts'), 'atom conflicts');
+  assertDigestArray(ownProp(value, 'sourceIds'), 'atom sourceIds');
+  if (!isRecord(ownProp(value, 'body')))
+    throw new Error('Invalid Reflex atom body.');
 }
 
 export function validateReflexBundleV1(
   value: unknown
 ): asserts value is ReflexBundleV1 {
-  if (!isRecord(value) || value.schema !== REFLEX_SCHEMA_VERSIONS.bundle) {
+  if (
+    !isRecord(value) ||
+    ownProp(value, 'schema') !== REFLEX_SCHEMA_VERSIONS.bundle
+  ) {
     throw new Error('Invalid Reflex bundle schema.');
   }
   assertKnownFields(
@@ -207,47 +235,56 @@ export function validateReflexBundleV1(
     'bundle'
   );
   for (const key of ['key', 'namespace', 'renderer']) {
-    if (typeof value[key] !== 'string' || !value[key].trim()) {
+    const field = ownProp(value, key);
+    if (typeof field !== 'string' || !field.trim()) {
       throw new Error(`Invalid Reflex bundle ${key}.`);
     }
   }
-  if (value.renderer !== REFLEX_RENDERER_V1)
-    throw new Error(`Unsupported Reflex renderer: ${String(value.renderer)}.`);
-  const requiredAtomIds = value.requiredAtomIds ?? value.atomIds;
+  const renderer = ownProp(value, 'renderer');
+  if (renderer !== REFLEX_RENDERER_V1)
+    throw new Error(`Unsupported Reflex renderer: ${String(renderer)}.`);
+  const ownRequired = ownProp(value, 'requiredAtomIds');
+  const ownLegacy = ownProp(value, 'atomIds');
+  const requiredAtomIds = ownRequired ?? ownLegacy;
   if (requiredAtomIds === undefined)
     throw new Error('Reflex bundle requiredAtomIds are required.');
   assertDigestArray(requiredAtomIds, 'bundle requiredAtomIds');
-  if (value.requiredAtomIds !== undefined && value.atomIds !== undefined) {
-    const canonicalRequiredAtomIds = value.requiredAtomIds;
-    const legacyAtomIds = value.atomIds;
-    assertDigestArray(canonicalRequiredAtomIds, 'bundle requiredAtomIds');
-    assertDigestArray(legacyAtomIds, 'bundle atomIds');
-    if (!sameStringArray(canonicalRequiredAtomIds, legacyAtomIds))
+  if (ownRequired !== undefined && ownLegacy !== undefined) {
+    assertDigestArray(ownRequired, 'bundle requiredAtomIds');
+    assertDigestArray(ownLegacy, 'bundle atomIds');
+    if (!sameStringArray(ownRequired, ownLegacy))
       throw new Error('Reflex bundle required atom aliases disagree.');
   }
-  if (value.triggerAtomIds !== undefined)
-    assertDigestArray(value.triggerAtomIds, 'bundle triggerAtomIds');
+  const triggerAtomIds = ownProp(value, 'triggerAtomIds');
+  if (triggerAtomIds !== undefined)
+    assertDigestArray(triggerAtomIds, 'bundle triggerAtomIds');
+  const triggerMode = ownProp(value, 'triggerMode');
   if (
-    value.triggerMode !== undefined &&
-    value.triggerMode !== 'any' &&
-    value.triggerMode !== 'all'
+    triggerMode !== undefined &&
+    triggerMode !== 'any' &&
+    triggerMode !== 'all'
   )
     throw new Error('Invalid Reflex bundle triggerMode.');
-  if (value.atomIds !== undefined && value.requiredAtomIds === undefined)
-    assertDigestArray(value.atomIds, 'bundle atomIds');
-  if (value.optionalAtomIds !== undefined)
-    assertDigestArray(value.optionalAtomIds, 'bundle optionalAtomIds');
-  if (value.optionalAtomIds?.some((id) => requiredAtomIds.includes(id)))
+  if (ownLegacy !== undefined && ownRequired === undefined)
+    assertDigestArray(ownLegacy, 'bundle atomIds');
+  const optionalAtomIds = ownProp(value, 'optionalAtomIds');
+  if (optionalAtomIds !== undefined)
+    assertDigestArray(optionalAtomIds, 'bundle optionalAtomIds');
+  if (optionalAtomIds?.some((id) => requiredAtomIds.includes(id)))
     throw new Error('Reflex bundle optional atoms overlap required atoms.');
-  if (!isRecord(value.outputSchema))
+  const outputSchema = ownProp(value, 'outputSchema');
+  if (!isRecord(outputSchema))
     throw new Error('Invalid Reflex bundle output schema.');
-  validateReflexOutputSchemaV1(value.outputSchema);
+  validateReflexOutputSchemaV1(outputSchema);
 }
 
 /** Validate the deliberately small, fail-closed output-schema subset. */
 export function validateReflexOutputSchemaV1(
   schema: Record<string, unknown>
 ): void {
+  if (!isRecord(schema)) {
+    throw new Error('Invalid Reflex output schema.');
+  }
   const allowed = new Set([
     'type',
     'required',
@@ -261,7 +298,8 @@ export function validateReflexOutputSchemaV1(
     if (!allowed.has(key))
       throw new Error(`Unsupported Reflex output schema keyword: ${key}.`);
   }
-  if (schema.type !== undefined) {
+  const schemaType = ownProp(schema, 'type');
+  if (schemaType !== undefined) {
     const types = new Set([
       'object',
       'array',
@@ -271,36 +309,38 @@ export function validateReflexOutputSchemaV1(
       'boolean',
       'null',
     ]);
-    if (typeof schema.type !== 'string' || !types.has(schema.type))
+    if (typeof schemaType !== 'string' || !types.has(schemaType))
       throw new Error('Invalid Reflex output schema type.');
   }
-  if (schema.required !== undefined) {
-    if (
-      !Array.isArray(schema.required) ||
-      schema.required.some((field) => typeof field !== 'string')
-    )
+  const required = ownProp(schema, 'required');
+  if (required !== undefined) {
+    if (!isDenseArrayMatching(required, (field) => typeof field === 'string'))
       throw new Error('Invalid Reflex output schema required fields.');
   }
-  if (schema.properties !== undefined) {
-    if (!isRecord(schema.properties))
+  const properties = ownProp(schema, 'properties');
+  if (properties !== undefined) {
+    if (!isRecord(properties))
       throw new Error('Invalid Reflex output schema properties.');
-    for (const child of Object.values(schema.properties)) {
+    for (const child of Object.values(properties)) {
       if (!isRecord(child))
         throw new Error('Invalid Reflex output property schema.');
       validateReflexOutputSchemaV1(child);
     }
   }
+  const additionalProperties = ownProp(schema, 'additionalProperties');
   if (
-    schema.additionalProperties !== undefined &&
-    typeof schema.additionalProperties !== 'boolean'
+    additionalProperties !== undefined &&
+    typeof additionalProperties !== 'boolean'
   )
     throw new Error('Invalid Reflex output additionalProperties flag.');
-  if (schema.items !== undefined) {
-    if (!isRecord(schema.items))
+  const items = ownProp(schema, 'items');
+  if (items !== undefined) {
+    if (!isRecord(items))
       throw new Error('Invalid Reflex output array item schema.');
-    validateReflexOutputSchemaV1(schema.items);
+    validateReflexOutputSchemaV1(items);
   }
-  if (schema.enum !== undefined && !Array.isArray(schema.enum))
+  const enumValues = ownProp(schema, 'enum');
+  if (enumValues !== undefined && !isDenseArrayMatching(enumValues, () => true))
     throw new Error('Invalid Reflex output enum.');
 }
 
@@ -320,8 +360,10 @@ function assertDigestArray(
   label: string
 ): asserts value is string[] {
   if (
-    !Array.isArray(value) ||
-    value.some((id) => typeof id !== 'string' || !DIGEST_PATTERN.test(id))
+    !isDenseArrayMatching(
+      value,
+      (id) => typeof id === 'string' && DIGEST_PATTERN.test(id)
+    )
   ) {
     throw new Error(`Invalid Reflex ${label}.`);
   }
@@ -334,11 +376,11 @@ function assertRelationArray(
   label: string
 ): asserts value is string[] {
   if (
-    !Array.isArray(value) ||
-    value.some(
+    !isDenseArrayMatching(
+      value,
       (id) =>
-        typeof id !== 'string' ||
-        (!DIGEST_PATTERN.test(id) && !LOGICAL_KEY_PATTERN.test(id))
+        typeof id === 'string' &&
+        (DIGEST_PATTERN.test(id) || LOGICAL_KEY_PATTERN.test(id))
     )
   ) {
     throw new Error(`Invalid Reflex ${label}.`);
