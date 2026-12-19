@@ -65,7 +65,7 @@ export async function watchBox(
   for (const root of roots) {
     const parent = path.dirname(root);
     const names = parentNames.get(parent) ?? new Set<string>();
-    names.add(path.basename(root));
+    names.add(watchedNameKey(path.basename(root)));
     parentNames.set(parent, names);
   }
   let recursiveUnsupported = false;
@@ -205,7 +205,7 @@ export async function watchBox(
       // A nonrecursive parent watch observes deletion and recreation of a
       // configured root, including a root absent for longer than the debounce.
       if (names) {
-        if (!name || matchesWatchedName(names, String(name))) schedule();
+        if (!name || names.has(watchedNameKey(String(name)))) schedule();
         return;
       }
       if (name && insideOutput(path.resolve(root, String(name)), output)) {
@@ -292,14 +292,11 @@ function checkedMs(value: number, label: string): number {
   return value;
 }
 
-function matchesWatchedName(names: ReadonlySet<string>, name: string): boolean {
-  if (names.has(name)) return true;
-  if (process.platform !== 'win32' && process.platform !== 'darwin') {
-    return false;
-  }
-  const lower = name.toLowerCase();
-  for (const candidate of names) {
-    if (candidate.toLowerCase() === lower) return true;
-  }
-  return false;
+// Only fold the parent event filter. The configured paths used to open
+// directories stay intact, even on volumes with case-sensitive names.
+function watchedNameKey(name: string): string {
+  // macOS can report a different canonical spelling of the same basename.
+  if (process.platform === 'darwin') return name.normalize('NFC').toLowerCase();
+  if (process.platform === 'win32') return name.toLowerCase();
+  return name;
 }
