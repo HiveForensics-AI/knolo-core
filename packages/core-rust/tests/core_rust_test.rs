@@ -221,6 +221,28 @@ fn v5_authority_envelope_root_and_injected_verifier_match() {
     let anchored_verified = verify_knowledge_authority_envelope_with_keyring_root_v5(&image, &query_result, &KnowledgePolicyV1 { default: "deny".into(), rules: Vec::new() }, &authorization, &anchored, 100, Some("sha256-100546c50640211880e55a9b4bbb8d45c5df1f126576eb18db39133805886182"), |_principal, _algorithm, _key_id| Some(vec![1]), |algorithm, key, _message, signature| algorithm == "test-v1" && key == [1] && signature == [7, 8]).expect("anchored verifier should accept");
     assert_eq!(anchored_verified.keyring_root.as_deref(), Some("sha256-100546c50640211880e55a9b4bbb8d45c5df1f126576eb18db39133805886182"));
     assert!(verify_knowledge_authority_envelope_with_keyring_root_v5(&image, &query_result, &KnowledgePolicyV1 { default: "deny".into(), rules: Vec::new() }, &authorization, &anchored, 100, Some("sha256-"), |_principal, _algorithm, _key_id| Some(vec![1]), |algorithm, key, _message, signature| algorithm == "test-v1" && key == [1] && signature == [7, 8]).is_err());
+    // Fail closed when expected_keyring_root is pinned but envelope omits keyring_root,
+    // when keyring_root is malformed even if expected matches, or when signature bytes are empty.
+    assert!(verify_knowledge_authority_envelope_with_keyring_root_v5(&image, &query_result, &KnowledgePolicyV1 { default: "deny".into(), rules: Vec::new() }, &authorization, &envelope, 100, Some("sha256-100546c50640211880e55a9b4bbb8d45c5df1f126576eb18db39133805886182"), |_principal, _algorithm, _key_id| Some(vec![1]), |_algorithm, _key, _message, _signature| true).is_err());
+    let bad_root_envelope = KnowledgeAuthorityEnvelopeV1 { keyring_root: Some("not-a-digest".into()), ..envelope.clone() };
+    assert!(verify_knowledge_authority_envelope_with_keyring_root_v5(&image, &query_result, &KnowledgePolicyV1 { default: "deny".into(), rules: Vec::new() }, &authorization, &bad_root_envelope, 100, Some("not-a-digest"), |_principal, _algorithm, _key_id| Some(vec![1]), |_algorithm, _key, _message, _signature| true).is_err());
+    let unsigned_envelope = KnowledgeAuthorityEnvelopeV1 { signature: Vec::new(), ..envelope.clone() };
+    assert!(verify_knowledge_authority_envelope_v5(&image, &query_result, &KnowledgePolicyV1 { default: "deny".into(), rules: Vec::new() }, &authorization, &unsigned_envelope, 100, |_principal, _algorithm, _key_id| Some(vec![1]), |_algorithm, _key, _message, _signature| true).is_err());
+    let unsigned_delegation = KnowledgeAuthorityEnvelopeV1 {
+        delegations: vec![knolo_core_rust::KnowledgeDelegationV1 {
+            version: 1,
+            delegator: "root".into(),
+            delegatee: "anonymous".into(),
+            action: "query".into(),
+            issued_at: 0,
+            expires_at: 200,
+            algorithm: "test-v1".into(),
+            key_id: None,
+            signature: Vec::new(),
+        }],
+        ..envelope.clone()
+    };
+    assert!(verify_knowledge_authority_envelope_v5(&image, &query_result, &KnowledgePolicyV1 { default: "deny".into(), rules: Vec::new() }, &authorization, &unsigned_delegation, 100, |_principal, _algorithm, _key_id| Some(vec![1]), |_algorithm, _key, _message, _signature| true).is_err());
 }
 
 #[test]
