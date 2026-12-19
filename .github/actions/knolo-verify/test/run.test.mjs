@@ -8,12 +8,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { expandPattern } from '../run.mjs';
 import {
   buildPack,
   canonicalCbor,
@@ -906,6 +908,162 @@ test('an empty selection fails closed', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('glob expansion with trailing literal segments ignores empty dirs, files, and symlinks', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-verify-glob-'));
+  try {
+    const image = createKnowledgeImageV5({
+      actor: 'knolo-verify-glob',
+      sequence: 1,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: encoder.encode('Glob verification target chunk.'),
+          meta: { source: 'step.txt' },
+        },
+      ],
+    });
+    mkdirSync(path.join(dir, 'nested', 'a'), { recursive: true });
+    mkdirSync(path.join(dir, 'nested', 'empty'), { recursive: true });
+    mkdirSync(path.join(dir, 'nested', 'b'), { recursive: true });
+    mkdirSync(path.join(dir, 'packages', 'pkg-a', 'kar-package'), {
+      recursive: true,
+    });
+    mkdirSync(path.join(dir, 'packages', 'empty-pkg'), { recursive: true });
+
+    writeFileSync(path.join(dir, 'nested', 'a', 'image.v5'), image.bytes);
+    writeFileSync(path.join(dir, 'nested', 'README.md'), 'not a directory\n');
+    try {
+      symlinkSync(
+        path.join(dir, 'nested', 'a', 'image.v5'),
+        path.join(dir, 'nested', 'b', 'image.v5')
+      );
+    } catch (error) {
+      if (!error || (error.code !== 'EPERM' && error.code !== 'EACCES')) {
+        throw error;
+      }
+    }
+
+    const star = runRunner(dir, { images: 'nested/*/image.v5' });
+    assert.equal(star.status, 0, star.stderr || JSON.stringify(star.results));
+    assert.equal(star.results.length, 1);
+    assert.equal(star.results[0].artifact, 'nested/a/image.v5');
+    assert.equal(star.results[0].status, 'pass');
+
+    const globstar = runRunner(dir, { images: 'nested/**/image.v5' });
+    assert.equal(
+      globstar.status,
+      0,
+      globstar.stderr || JSON.stringify(globstar.results)
+    );
+    assert.equal(globstar.results.length, 1);
+    assert.equal(globstar.results[0].artifact, 'nested/a/image.v5');
+    assert.equal(globstar.results[0].status, 'pass');
+
+    const unmatched = runRunner(dir, { images: 'nested/**/missing.v5' });
+    assert.equal(unmatched.status, 1);
+    assert.equal(unmatched.results.length, 1);
+    assert.equal(unmatched.results[0].status, 'fail');
+
+    const pkgMatches = expandPattern('packages/*/kar-package', {
+      workspace: dir,
+    });
+    assert.deepEqual(pkgMatches, [
+      path.join(dir, 'packages', 'pkg-a', 'kar-package'),
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('expandPattern preserves Windows drive and UNC roots without duplication', () => {
+  const dirs = new Map([
+    [
+      'C:\\a\\repo\\packs',
+      [
+        {
+          name: 'b.knolo',
+          isDirectory: () => false,
+          isSymbolicLink: () => false,
+        },
+        {
+          name: 'a.knolo',
+          isDirectory: () => false,
+          isSymbolicLink: () => false,
+        },
+        {
+          name: 'note.txt',
+          isDirectory: () => false,
+          isSymbolicLink: () => false,
+        },
+      ],
+    ],
+    [
+      '\\\\server\\share\\repo\\packs',
+      [
+        { name: 'sub', isDirectory: () => true, isSymbolicLink: () => false },
+        { name: 'empty', isDirectory: () => true, isSymbolicLink: () => false },
+        {
+          name: 'README.md',
+          isDirectory: () => false,
+          isSymbolicLink: () => false,
+        },
+      ],
+    ],
+    [
+      '\\\\server\\share\\repo\\packs\\sub',
+      [
+        {
+          name: 'image.v5',
+          isDirectory: () => false,
+          isSymbolicLink: () => false,
+        },
+      ],
+    ],
+    ['\\\\server\\share\\repo\\packs\\empty', []],
+  ]);
+  const files = new Set([
+    'C:\\a\\repo\\packs\\a.knolo',
+    'C:\\a\\repo\\packs\\b.knolo',
+    'C:\\a\\repo\\packs\\note.txt',
+    '\\\\server\\share\\repo\\packs\\README.md',
+    '\\\\server\\share\\repo\\packs\\sub\\image.v5',
+  ]);
+  const mockReaddir = (target) => {
+    const entries = dirs.get(target);
+    if (!entries) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+    return entries;
+  };
+  const mockLstat = (target) => {
+    if (dirs.has(target)) {
+      return { isDirectory: () => true, isSymbolicLink: () => false };
+    }
+    if (files.has(target)) {
+      return { isDirectory: () => false, isSymbolicLink: () => false };
+    }
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  };
+
+  assert.deepEqual(
+    expandPattern('packs/*.knolo', {
+      workspace: 'C:\\a\\repo',
+      pathApi: path.win32,
+      readdir: mockReaddir,
+      lstat: mockLstat,
+    }),
+    ['C:\\a\\repo\\packs\\a.knolo', 'C:\\a\\repo\\packs\\b.knolo']
+  );
+
+  assert.deepEqual(
+    expandPattern('packs/**/**/image.v5', {
+      workspace: '\\\\server\\share\\repo',
+      pathApi: path.win32,
+      readdir: mockReaddir,
+      lstat: mockLstat,
+    }),
+    ['\\\\server\\share\\repo\\packs\\sub\\image.v5']
+  );
 });
 
 function spawnRunner(workspace, temp, inputs) {
