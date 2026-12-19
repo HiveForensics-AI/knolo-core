@@ -12,6 +12,36 @@ import {
 } from '@knolo/exchange';
 import { registryApiUrl, resolveRegistryUrl } from './registry/config.mjs';
 
+// The options each command reads, besides the global --config and --now, and
+// the positional arguments it takes. Anything else used to be ignored.
+const COMMAND_OPTIONS = Object.assign(Object.create(null), {
+  serve: { flags: ['home'], positional: 0 },
+  relay: { flags: [], positional: 0 },
+  offer: { flags: ['to', 'via', 'ttl'], positional: 1 },
+  pull: { flags: ['from', 'home', 'ttl'], positional: 1 },
+  export: { flags: ['to', 'out', 'ttl'], positional: 1 },
+  import: { flags: ['home'], positional: 1 },
+  adopt: { flags: ['store', 'home'], positional: 1 },
+  discover: { flags: ['registry'], positional: 1 },
+  inspect: { flags: ['home'], positional: 1 },
+});
+
+function assertCommandArguments(command, flags, positional) {
+  // Own entries only: 'constructor' or '__proto__' is an unknown command.
+  if (typeof command !== 'string' || !Object.hasOwn(COMMAND_OPTIONS, command))
+    return;
+  const options = COMMAND_OPTIONS[command];
+  for (const name of Object.keys(flags)) {
+    if (name === 'config' || name === 'now' || options.flags.includes(name))
+      continue;
+    throw new Error(`exchange ${command} does not take --${name}.`);
+  }
+  if (positional.length > options.positional)
+    throw new Error(
+      `exchange ${command} got an unexpected argument: ${positional[options.positional]}.`
+    );
+}
+
 export async function runExchangeCli(argv) {
   const { command, flags, positional } = parse(argv);
   const now =
@@ -32,16 +62,14 @@ export async function runExchangeCli(argv) {
         );
   if (ttlMs !== undefined && !Number.isSafeInteger(now + ttlMs))
     throw new Error('V5 exchange --now plus --ttl exceeds safe integer range.');
+  assertCommandArguments(command, flags, positional);
   if (command === 'relay') {
     if (!flags.config)
       throw new Error('Usage: knolo exchange relay --config <relay.json>');
     const relayConfig = loadRelayConfig(flags.config);
     const server = await startExchangeRelay(relayConfig);
     console.log(server.url);
-    await new Promise((resolve) => {
-      process.once('SIGINT', resolve);
-      process.once('SIGTERM', resolve);
-    });
+    await waitForShutdownSignal();
     await server.close();
     return;
   }
@@ -58,16 +86,13 @@ export async function runExchangeCli(argv) {
       ...(truncateAfter === undefined ? {} : { truncateAfter }),
     });
     console.log(server.url);
-    await new Promise((resolve) => {
-      process.once('SIGINT', resolve);
-      process.once('SIGTERM', resolve);
-    });
+    await waitForShutdownSignal();
     await server.close();
     return;
   }
   if (command === 'offer') {
     const imagePath = positional[0];
-    if (!imagePath || !flags.to)
+    if (!isNonEmptyText(imagePath) || !flags.to)
       throw new Error(
         'Usage: knolo exchange offer <image.knolo> --to <peer> [--via <https-url>] --config <exchange.json>'
       );
@@ -83,7 +108,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'pull') {
     const offerId = positional[0];
-    if (!offerId || !flags.from)
+    if (!isNonEmptyText(offerId) || !flags.from)
       throw new Error(
         'Usage: knolo exchange pull <offer-id> --from <peer-or-https-url> --config <exchange.json>'
       );
@@ -102,7 +127,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'export') {
     const imagePath = positional[0];
-    if (!imagePath || !flags.to || !flags.out)
+    if (!isNonEmptyText(imagePath) || !flags.to || !flags.out)
       throw new Error(
         'Usage: knolo exchange export <image.knolo> --to <peer> --out <dir> --config <exchange.json>'
       );
@@ -121,7 +146,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'import') {
     const directory = positional[0];
-    if (!directory)
+    if (!isNonEmptyText(directory))
       throw new Error(
         'Usage: knolo exchange import <dir> --config <exchange.json>'
       );
@@ -138,7 +163,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'adopt') {
     const receiptId = positional[0];
-    if (!receiptId || !flags.store || !flags.home)
+    if (!isNonEmptyText(receiptId) || !flags.store || !flags.home)
       throw new Error(
         'Usage: knolo exchange adopt <receipt-id> --store <file> --home <dir> --config <exchange.json>'
       );
@@ -167,11 +192,41 @@ export async function runExchangeCli(argv) {
       throw new Error(
         `V5 exchange discover failed with status ${response.status}.`
       );
-    const body = await response.json();
-    const exchange = body?.publisher?.exchange;
+    let body;
+    try {
+      body = await response.json();
+    } catch {
+      throw new Error('V5 exchange discover returned invalid JSON.');
+    }
+    const publisher =
+      isPlainRecord(body) && Object.hasOwn(body, 'publisher')
+        ? body.publisher
+        : undefined;
+    const exchange =
+      isPlainRecord(publisher) && Object.hasOwn(publisher, 'exchange')
+        ? publisher.exchange
+        : undefined;
     if (!Array.isArray(exchange) || exchange.length === 0)
       throw new Error('V5 exchange advertisement is missing.');
-    for (const endpoint of exchange) {
+    const validated = [];
+    for (let i = 0; i < exchange.length; i += 1) {
+      const endpoint = Object.hasOwn(exchange, i) ? exchange[i] : undefined;
+      if (
+        !isPlainRecord(endpoint) ||
+        !Object.hasOwn(endpoint, 'url') ||
+        !Object.hasOwn(endpoint, 'keyId') ||
+        !Object.hasOwn(endpoint, 'keyringRoot') ||
+        !isValidAdvertisementUrl(endpoint.url) ||
+        typeof endpoint.keyId !== 'string' ||
+        !/^[\x21-\x7e]{1,256}$/.test(endpoint.keyId) ||
+        typeof endpoint.keyringRoot !== 'string' ||
+        !/^sha256-[0-9a-f]{64}$/.test(endpoint.keyringRoot)
+      ) {
+        throw new Error('V5 exchange advertisement entry is invalid.');
+      }
+      validated.push(endpoint);
+    }
+    for (const endpoint of validated) {
       console.log(`url: ${endpoint.url}`);
       console.log(`keyId: ${endpoint.keyId}`);
       console.log(`keyringRoot: ${endpoint.keyringRoot}`);
@@ -180,7 +235,7 @@ export async function runExchangeCli(argv) {
   }
   if (command === 'inspect') {
     const receiptId = positional[0];
-    if (!receiptId || !flags.home)
+    if (!isNonEmptyText(receiptId) || !flags.home)
       throw new Error(
         'Usage: knolo exchange inspect <receipt-id> --home <dir> [--config <exchange.json>]'
       );
@@ -201,6 +256,52 @@ export async function runExchangeCli(argv) {
   throw new Error(
     'Usage: knolo exchange <serve|offer|pull|export|import|adopt|discover|inspect|relay>'
   );
+}
+
+function isNonEmptyText(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isValidAdvertisementUrl(value) {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > 2048 ||
+    /[\u0000-\u0020\u007f\\]/.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname.length > 0 &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+function waitForShutdownSignal() {
+  return new Promise((resolve) => {
+    const done = () => {
+      process.off('SIGINT', done);
+      process.off('SIGTERM', done);
+      resolve();
+    };
+    process.on('SIGINT', done);
+    process.on('SIGTERM', done);
+  });
 }
 
 function parseStrictInteger(raw, min, message) {
@@ -234,12 +335,21 @@ function parse(argv) {
       arg === '--via'
     ) {
       // A missing value must not drop the flag or swallow the next one.
+      const key = arg.slice(2);
+      if (Object.hasOwn(flags, key))
+        throw new Error(`Duplicate flag for exchange: ${arg}`);
       const value = argv[i + 1];
-      if (!value || value.startsWith('--'))
+      const numericFlag = arg === '--now' || arg === '--ttl';
+      if (
+        !value ||
+        (!numericFlag &&
+          (!value.trim() || (value.startsWith('-') && value.length > 1))) ||
+        value.startsWith('--')
+      )
         throw new Error(`Missing value for ${arg}`);
-      flags[arg.slice(2)] = value;
+      flags[key] = value;
       i += 1;
-    } else if (arg.startsWith('--')) {
+    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
       throw new Error(`Unknown flag for exchange: ${arg}`);
     } else positional.push(arg);
   }

@@ -50,7 +50,12 @@ export function syncSummaryRootV1(summary: Omit<KnowledgeSyncSummaryV1, 'summary
   } as unknown as CborValue));
 }
 
+const SHA256_DIGEST = /^sha256-[0-9a-f]{64}$/;
+
 export function createKnowledgeSyncSummaryV1(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, keyringRoot?: Digest): KnowledgeSyncSummaryV1 {
+  if (keyringRoot !== undefined && !isValidDigest(keyringRoot)) {
+    throw new Error('Malformed V5 sync keyring root.');
+  }
   const image = isKnowledgeImage(input) ? input : mountKnowledgeImageV5(input);
   const summary = {
     version: 1 as const,
@@ -66,8 +71,34 @@ export function createKnowledgeSyncSummaryV1(input: KnowledgeImageV5 | ArrayBuff
 }
 
 export function verifyKnowledgeSyncSummaryV5(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, summary: KnowledgeSyncSummaryV1): void {
-  const expected = createKnowledgeSyncSummaryV1(input, summary.keyringRoot);
-  if (summary.version !== 1 || summary.summaryRoot !== expected.summaryRoot || summary.stateRoot !== expected.stateRoot || summary.commitDigest !== expected.commitDigest || summary.sequence !== expected.sequence || !sameStrings(summary.parents, expected.parents) || summary.objectRoot !== expected.objectRoot || summary.eventRoot !== expected.eventRoot) throw new Error('V5 sync summary root mismatch.');
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) {
+    throw new Error('V5 sync summary root mismatch.');
+  }
+  const hasOwnKeyringRoot = Object.prototype.hasOwnProperty.call(summary, 'keyringRoot');
+  const keyringRoot = hasOwnKeyringRoot ? (summary as Record<string, unknown>).keyringRoot : undefined;
+  if (hasOwnKeyringRoot && keyringRoot !== undefined && !isValidDigest(keyringRoot)) {
+    throw new Error('Malformed V5 sync keyring root.');
+  }
+  if (!hasOwnKeyringRoot && 'keyringRoot' in summary && summary.keyringRoot !== undefined) {
+    throw new Error('V5 sync summary root mismatch.');
+  }
+  const parents = ownProp(summary, 'parents');
+  if (!Array.isArray(parents)) {
+    throw new Error('V5 sync summary root mismatch.');
+  }
+  const expected = createKnowledgeSyncSummaryV1(input, keyringRoot as Digest | undefined);
+  if (
+    ownProp(summary, 'version') !== 1
+    || ownProp(summary, 'summaryRoot') !== expected.summaryRoot
+    || ownProp(summary, 'stateRoot') !== expected.stateRoot
+    || ownProp(summary, 'commitDigest') !== expected.commitDigest
+    || ownProp(summary, 'sequence') !== expected.sequence
+    || !sameStrings(parents, expected.parents)
+    || ownProp(summary, 'objectRoot') !== expected.objectRoot
+    || ownProp(summary, 'eventRoot') !== expected.eventRoot
+  ) {
+    throw new Error('V5 sync summary root mismatch.');
+  }
 }
 
 export function compareKnowledgeSyncImagesV5(
@@ -109,3 +140,5 @@ export function fastForwardKnowledgeImageV5(
 function sameStrings(left: string[], right: string[]): boolean { return left.length === right.length && left.every((value, index) => value === right[index]); }
 function compareUtf8(left: string, right: string): number { const a = new TextEncoder().encode(left); const b = new TextEncoder().encode(right); for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i]; return a.length - b.length; }
 function isKnowledgeImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): input is KnowledgeImageV5 { return typeof input === 'object' && input !== null && 'stateRoot' in input && 'objects' in input; }
+function isValidDigest(value: unknown): value is Digest { return typeof value === 'string' && SHA256_DIGEST.test(value); }
+function ownProp<T extends object>(record: T, key: string): unknown { return Object.prototype.hasOwnProperty.call(record, key) ? (record as Record<string, unknown>)[key] : undefined; }
