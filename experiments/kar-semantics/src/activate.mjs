@@ -18,6 +18,7 @@ const TEMPORAL = new Set([
 const FLAG_KEYS = ['aliases', 'typed', 'reverse', 'exceptions', 'temporal'];
 const MAX_ARRAY_ITEMS = 100_000;
 const MAX_TOTAL_ELEMENTS = 200_000;
+const MAX_PHRASE_STEPS = 500_000;
 const ownProp = Object.prototype.hasOwnProperty;
 
 function compareText(left, right) {
@@ -56,6 +57,9 @@ function safeReadArray(value, budget, maxLength = MAX_ARRAY_ITEMS) {
     if (!Number.isSafeInteger(length) || length < 0) {
       return { ok: false, reason: 'not-array', items: [] };
     }
+    if (length > 0 && !ownProp.call(value, 0)) {
+      return { ok: false, reason: 'sparse', items: [] };
+    }
     if (length > maxLength) {
       return { ok: false, reason: 'limit', items: [] };
     }
@@ -90,7 +94,7 @@ function readStringArray(record, key, budget) {
   }
   const list = safeReadArray(field.value, budget);
   if (!list.ok) {
-    if (list.reason === 'budget') {
+    if (list.reason === 'budget' || list.reason === 'limit') {
       throw new RangeError(
         `artifact.${key} exceeds maximum allowed element budget`
       );
@@ -176,18 +180,40 @@ function tokensOf(text, tokenize, budget) {
   return terms;
 }
 
-function hasPhrase(tokens, phrase) {
+function indexTokens(tokens) {
+  const starts = new Map();
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    let list = starts.get(token);
+    if (!list) {
+      list = [];
+      starts.set(token, list);
+    }
+    list.push(index);
+  }
+  return starts;
+}
+
+function hasPhrase(tokens, phrase, starts, phraseBudget) {
   const parts = phrase.split(' ').filter(Boolean);
   if (parts.length === 0) return false;
-  outer: for (
-    let index = 0;
-    index <= tokens.length - parts.length;
-    index += 1
-  ) {
-    for (let offset = 0; offset < parts.length; offset += 1) {
-      if (tokens[index + offset] !== parts[offset]) continue outer;
+  const candidates = starts.get(parts[0]);
+  if (!candidates) return false;
+  const lastStart = tokens.length - parts.length;
+  for (const index of candidates) {
+    if (index > lastStart) break;
+    let matched = true;
+    for (let offset = 1; offset < parts.length; offset += 1) {
+      if (phraseBudget.remaining <= 0) {
+        throw new RangeError('phrase matching exceeds maximum allowed work budget');
+      }
+      phraseBudget.remaining -= 1;
+      if (tokens[index + offset] !== parts[offset]) {
+        matched = false;
+        break;
+      }
     }
-    return true;
+    if (matched) return true;
   }
   return false;
 }
@@ -338,6 +364,10 @@ export function activate(query, artifact, tokenize, flags = {}) {
 
   const queryTokens = tokensOf(query, tokenize, budget);
   const querySet = new Set(queryTokens);
+  const phraseCtx = {
+    starts: indexTokens(queryTokens),
+    budget: { remaining: MAX_PHRASE_STEPS },
+  };
   const claims = sanitizeClaims(rawClaims, budget);
   const edges = sanitizeEdges(rawEdges);
   const byId = new Map(claims.map((claim) => [claim.id, claim]));
@@ -368,7 +398,9 @@ export function activate(query, artifact, tokenize, flags = {}) {
     if (resolvedFlags.aliases !== false) {
       for (const alias of claim.aliases) {
         if (alias.includes(' ')) {
-          if (hasPhrase(queryTokens, alias)) score += 2;
+          if (hasPhrase(queryTokens, alias, phraseCtx.starts, phraseCtx.budget)) {
+            score += 2;
+          }
         } else if (querySet.has(alias)) {
           score += 2;
         }

@@ -103,7 +103,7 @@ test('activate validates top-level inputs, handles nullish artifact/claims/edges
   );
 });
 
-test('activate rejects oversized arrays with RangeError and resists sparse-array amplification DoS', () => {
+test('activate rejects oversized sparse arrays fast and resists sparse-array amplification DoS', () => {
   assert.throws(
     () =>
       activate(
@@ -111,7 +111,7 @@ test('activate rejects oversized arrays with RangeError and resists sparse-array
         { claims: new Array(1_000_001), edges: [] },
         simpleTokenize
       ),
-    RangeError
+    TypeError
   );
   assert.throws(
     () =>
@@ -120,7 +120,7 @@ test('activate rejects oversized arrays with RangeError and resists sparse-array
         { claims: [], edges: new Array(1_000_001) },
         simpleTokenize
       ),
-    RangeError
+    TypeError
   );
 
   // 300 claims with 1,000,000-length and 50,000-length sparse aliases/evidenceIds must finish in milliseconds
