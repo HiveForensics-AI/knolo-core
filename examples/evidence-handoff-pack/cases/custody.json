@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "caseId": "CASE-DEMO-001",
+  "events": [
+    {
+      "sequence": 1,
+      "itemId": "ITEM-001",
+      "from": "demo-collector",
+      "to": "demo-handler",
+      "at": "2026-12-01T10:00:00.000Z",
+      "purpose": "Synthetic transfer for an offline handoff exercise.",
+      "receivedSha256": "766404df56300981e30d4b140e24d16adc11a34b22e3b60abd81593c02ee1f8f"
+    },
+    {
+      "sequence": 2,
+      "itemId": "ITEM-002",
+      "from": "demo-collector",
+      "to": "demo-handler",
+      "at": "2026-12-01T10:00:00.000Z",
+      "purpose": "Synthetic transfer for an offline handoff exercise.",
+      "receivedSha256": "a73f5b3447123ae0cf97886a53a9f7bbf317a77b773c2a70afcb3c03e3933d20"
+    },
+    {
+      "sequence": 3,
+      "itemId": "ITEM-001",
+      "from": "demo-handler",
+      "to": "demo-reviewer",
+      "at": "2026-12-01T11:00:00.000Z",
+      "purpose": "Synthetic transfer for an offline handoff exercise.",
+      "receivedSha256": "766404df56300981e30d4b140e24d16adc11a34b22e3b60abd81593c02ee1f8f"
+    },
+    {
+      "sequence": 4,
+      "itemId": "ITEM-002",
+      "from": "demo-handler",
+      "to": "demo-reviewer",
+      "at": "2026-12-01T11:00:00.000Z",
+      "purpose": "Synthetic transfer for an offline handoff exercise.",
+      "receivedSha256": "a73f5b3447123ae0cf97886a53a9f7bbf317a77b773c2a70afcb3c03e3933d20"
+    }
+  ]
+}

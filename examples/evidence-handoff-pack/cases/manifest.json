@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "caseId": "CASE-DEMO-001",
+  "algorithm": "sha256",
+  "scope": "Exactly two synthetic text files from a prepared fixture directory.",
+  "limitations": "No real device, account, disk image or incident was acquired. The manifest pin and custody statements are test inputs, not authenticated identities.",
+  "items": [
+    {
+      "id": "ITEM-001",
+      "path": "service-log.txt",
+      "bytes": 185,
+      "sha256": "766404df56300981e30d4b140e24d16adc11a34b22e3b60abd81593c02ee1f8f",
+      "initialCustodian": "demo-collector",
+      "collectedAt": "2026-12-01T09:05:00.000Z"
+    },
+    {
+      "id": "ITEM-002",
+      "path": "collection-note.txt",
+      "bytes": 190,
+      "sha256": "a73f5b3447123ae0cf97886a53a9f7bbf317a77b773c2a70afcb3c03e3933d20",
+      "initialCustodian": "demo-collector",
+      "collectedAt": "2026-12-01T09:05:00.000Z"
+    }
+  ]
+}

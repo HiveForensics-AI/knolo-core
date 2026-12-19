@@ -23,6 +23,9 @@ operational guides for Knolo.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.
+- [Offline evidence handoff pack](../examples/evidence-handoff-pack/README.md):
+  original procedures, synthetic file and custody checks, and an exported V5
+  image with five MCP query receipts that verify and cite locally.
 - [Persona packs](guides/persona-packs.md) — `knolo persona` builds a signed
   voice pack on the current image and KITE. Knolo core does not call a model.
   The host owns the model. npm `latest` for the CLI is `6.2.12` and includes

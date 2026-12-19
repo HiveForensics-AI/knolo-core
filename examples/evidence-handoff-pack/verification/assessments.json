@@ -1,0 +1,166 @@
+[
+  {
+    "name": "complete-transfer",
+    "version": 1,
+    "status": "READY_FOR_REVIEW",
+    "checks": {
+      "manifestPin": "pass",
+      "inventory": "pass",
+      "byteIntegrity": "pass",
+      "custody": "pass"
+    },
+    "issues": [],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  },
+  {
+    "name": "same-length-byte-change",
+    "version": 1,
+    "status": "HOLD",
+    "checks": {
+      "manifestPin": "pass",
+      "inventory": "pass",
+      "byteIntegrity": "fail",
+      "custody": "pass"
+    },
+    "issues": [
+      {
+        "code": "DIGEST_MISMATCH",
+        "itemId": "ITEM-001"
+      }
+    ],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  },
+  {
+    "name": "missing-file",
+    "version": 1,
+    "status": "HOLD",
+    "checks": {
+      "manifestPin": "pass",
+      "inventory": "fail",
+      "byteIntegrity": "fail",
+      "custody": "pass"
+    },
+    "issues": [
+      {
+        "code": "MISSING_FILE",
+        "itemId": "ITEM-002"
+      }
+    ],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  },
+  {
+    "name": "unexpected-file",
+    "version": 1,
+    "status": "HOLD",
+    "checks": {
+      "manifestPin": "pass",
+      "inventory": "fail",
+      "byteIntegrity": "pass",
+      "custody": "pass"
+    },
+    "issues": [
+      {
+        "code": "UNEXPECTED_FILE"
+      }
+    ],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  },
+  {
+    "name": "replaced-file-and-manifest",
+    "version": 1,
+    "status": "HOLD",
+    "checks": {
+      "manifestPin": "fail",
+      "inventory": "not-run",
+      "byteIntegrity": "not-run",
+      "custody": "not-run"
+    },
+    "issues": [
+      {
+        "code": "MANIFEST_PIN_MISMATCH"
+      }
+    ],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  },
+  {
+    "name": "custody-gap-with-intact-bytes",
+    "version": 1,
+    "status": "HOLD",
+    "checks": {
+      "manifestPin": "pass",
+      "inventory": "pass",
+      "byteIntegrity": "pass",
+      "custody": "fail"
+    },
+    "issues": [
+      {
+        "code": "CUSTODY_GAP",
+        "itemId": "ITEM-001"
+      }
+    ],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  },
+  {
+    "name": "missing-final-transfer",
+    "version": 1,
+    "status": "HOLD",
+    "checks": {
+      "manifestPin": "pass",
+      "inventory": "pass",
+      "byteIntegrity": "pass",
+      "custody": "fail"
+    },
+    "issues": [
+      {
+        "code": "INCOMPLETE_HANDOFF",
+        "itemId": "ITEM-002"
+      }
+    ],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  },
+  {
+    "name": "out-of-order-custody",
+    "version": 1,
+    "status": "HOLD",
+    "checks": {
+      "manifestPin": "pass",
+      "inventory": "pass",
+      "byteIntegrity": "pass",
+      "custody": "fail"
+    },
+    "issues": [
+      {
+        "code": "CUSTODY_TIME_ORDER",
+        "itemId": "ITEM-001"
+      }
+    ],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  },
+  {
+    "name": "wrong-received-digest",
+    "version": 1,
+    "status": "HOLD",
+    "checks": {
+      "manifestPin": "pass",
+      "inventory": "pass",
+      "byteIntegrity": "pass",
+      "custody": "fail"
+    },
+    "issues": [
+      {
+        "code": "CUSTODY_DIGEST_MISMATCH",
+        "itemId": "ITEM-001"
+      }
+    ],
+    "originAuthenticated": false,
+    "claimTruthEstablished": false
+  }
+]

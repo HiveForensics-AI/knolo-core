@@ -1,0 +1,37 @@
+[
+  {
+    "name": "manifest",
+    "query": "enumerate received inventory",
+    "source": "skills/manifest-inventory/SKILL.md",
+    "objectId": "sha256-ec0f7da074e8d25b98989345e800b5303689f02d0bded25237c6fa0fca7a6870",
+    "content": "source: skills/manifest-inventory/SKILL.md\nlocator: lines 10-22\n\n## Manifest inventory procedure\n\nObtain the expected manifest pin through a separately controlled review record.\nCompare the manifest's exact bytes with that pin before using its entries.\nEnumerate the received files and compare the complete inventory with the listed\npaths. A missing file, an unexpected file, a duplicate item or an ambiguous path\nrequires a discrepancy record. Do not silently remove an unexpected attachment\nand report that the original transfer matched.\n\nKeep the collection boundary specific. A directory export containing two files\ndoes not establish that a disk, account or incident was captured completely.\nAn empty limitation field supplies no evidence about collection completeness."
+  },
+  {
+    "name": "bytes",
+    "query": "bytes decoding decompression",
+    "source": "skills/byte-integrity/SKILL.md",
+    "objectId": "sha256-d5b89366b1d403d61723774c8866b0bda9680e52db93f3f25790556edf2136ff",
+    "content": "source: skills/byte-integrity/SKILL.md\nlocator: lines 9-20\n\n## Byte integrity procedure\n\nPreserve the received transfer and its original manifest. Work on a copy when\nperforming analysis. Compare bytes without text decoding, line-ending changes,\nreformatting or decompression. Treat a normalized text file as a derivative\nwith its own identifier, digest and transformation note.\n\nFor each listed item, calculate SHA-256 over the complete received byte string\nand compare its length and digest with the pinned manifest. Record the check\nresult even when another item fails. A same-length change still requires a\ndigest comparison. Filenames and timestamps alone do not establish equality."
+  },
+  {
+    "name": "custody",
+    "query": "releasing custodian previous",
+    "source": "skills/custody-continuity/SKILL.md",
+    "objectId": "sha256-70e84f6be42c7385dfa236e37ed00b9a2769ec7f89fd33e621f562e897f7c592",
+    "content": "source: skills/custody-continuity/SKILL.md\nlocator: lines 9-21\n\n## Custody continuity procedure\n\nRecord each transfer with a sequence, item identifier, releasing custodian,\nreceiving custodian, UTC timestamp, purpose and the digest observed on receipt.\nThe releasing custodian must match the previous recorded holder of that item.\nKeep distinct transfers distinct even if their timestamps are equal. Preserve\ntheir explicit sequence rather than using a timestamp sort to invent history.\n\nCheck every item, including items with correct current bytes. A missing transfer\nor a jump between unrelated custodians requires review. A later good checksum\ndoes not fill a gap in the supplied transfer record. Do not invent a transfer\nto connect the two names."
+  },
+  {
+    "name": "hold",
+    "query": "preserve discrepancy correction",
+    "source": "skills/discrepancy-hold/SKILL.md",
+    "objectId": "sha256-01560f88a084fd0eccd85fd36cc19005b03e650c9df2ffa6ab2b4ea53cf4b1c9",
+    "content": "source: skills/discrepancy-hold/SKILL.md\nlocator: lines 9-20\n\n## Discrepancy hold procedure\n\nKeep the received files, the expected manifest pin, the supplied manifest and\nthe transfer record. Record which check failed, which item it concerns and\nwhat further information is needed. Request a fresh transfer or an authorized\ncorrection through the organization's existing process. Preserve the earlier\nversion and explanation rather than overwriting the discrepancy.\n\nIf all enumerated checks pass, label the fixture READY_FOR_REVIEW. That label\npermits the next human review step in this demonstration. It is not an evidence\nadmission decision, a statement about a real investigation or proof of origin."
+  },
+  {
+    "name": "trust",
+    "query": "receipt authenticate collector",
+    "source": "skills/trust-limits/SKILL.md",
+    "objectId": "sha256-7f6a9735de0aa625f7eff229f5781e8fabb6452f582c956e032fcb6f0e3d3b06",
+    "content": "source: skills/trust-limits/SKILL.md\nlocator: lines 3-9\n\n## Receipt limits\n\nA Knolo receipt records which query and authorization result replay against a\npinned Knowledge Image. It does not authenticate the collector, establish that\na custody event happened or prove that the retrieved guidance is correct.\nKeep receipt verification and evidence-handoff assessment as separate results."
+  }
+]
