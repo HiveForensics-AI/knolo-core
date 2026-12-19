@@ -96,7 +96,7 @@ node packages/cli/bin/knolo.mjs receipt cite \
 ```json
 {
   "version": "knolo-verified-answer-v1",
-  "bundleSha256": "sha256-1de31fb567659ec539145f3c48083adb8eac0d5e56b5d50aa181120b64330bc3",
+  "bundleSha256": "sha256-f3aa64ff51fb196ce5aea81a3d6b22c272f0f34927b41291bb7c74f9d77c1d22",
   "pack": {
     "byteSha256": "8efea5583bffd97de370691e82b4065df22babb38f27a86450c58321dfe5de88",
     "stateRoot": "sha256-1a22cdc6fa917e68a6f4bcad64d0a7a9783211c45b2f35636bace9f8d33598ff"
@@ -106,12 +106,17 @@ node packages/cli/bin/knolo.mjs receipt cite \
 
 A receipt is an integrity check. It does not mean a claim is proven.
 
+The committed receipt is produced deterministically by `verify.mjs` as a local
+`auditor-demo` replay, then checked and cited through the repository CLI.
+
+
 ## Compliance and challenge notes
 
 - **Lane:** Lane 3 — reusable open Knowledge Pack with verified receipt demo.
 - **License:** Apache-2.0. The pack, its skills, and its scripts are
-  contributed under the repository's Apache-2.0 terms; the entrant stands
-  behind the Apache-2.0 confirmation.
+  contributed under the repository's Apache-2.0 terms; a copy of the license
+  text is included in `LICENSE`; the entrant stands behind the Apache-2.0
+  confirmation.
 - **Private data:** none. No secrets, credentials, private memory, or private
   transcripts are included; the public submission does not use
   `--allow-private`.
