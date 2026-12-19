@@ -232,9 +232,13 @@ function lines(value) {
 function expandPattern(entry) {
   if (!/[*?]/.test(entry)) return [path.resolve(workspace, entry)];
   const absolute = path.resolve(workspace, entry);
-  const segments = absolute.split(path.sep).filter((part) => part.length > 0);
+  const root = path.parse(absolute).root;
+  const segments = absolute
+    .slice(root.length)
+    .split(path.sep)
+    .filter((part) => part.length > 0);
   const found = [];
-  walk(path.parse(absolute).root, segments, 0, found);
+  walk(root, segments, 0, found);
   return found.length > 0 ? found.sort() : [absolute];
 }
 
@@ -362,7 +366,11 @@ function diffAgainstBase(file, ref) {
     );
   }
   const relative = path.relative(workspace, path.resolve(workspace, file));
-  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
     return failed(
       file,
       'pack diff',
@@ -630,7 +638,12 @@ function failed(artifact, checkName, error) {
 function display(file) {
   const absolute = path.resolve(workspace, String(file));
   const relative = path.relative(workspace, absolute);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative))
+  if (
+    !relative ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  )
     return String(file);
   return relative.split(path.sep).join('/');
 }
