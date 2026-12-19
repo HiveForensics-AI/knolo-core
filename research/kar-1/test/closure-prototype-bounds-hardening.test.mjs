@@ -62,19 +62,26 @@ test('closeFrontiers ignores Object.prototype keys in plan.frontierMap instead o
   assert.deepEqual(outcome.frontiers.F_S, []);
 });
 
-test('closeFrontiers does not collide state/witness keys when nodeId or evidenceId contains ::', () => {
+test('closeFrontiers separates Map<string, Set<string>> keys cleanly when nodeId or evidenceId contains NUL (\\0)', () => {
   const graph = baseGraph({
-    nodes: [{ id: 'a' }, { id: 'x::b' }],
-    relations: [{ id: 'r1', from: 'a', relation: 'supports', to: 'x::b' }],
+    nodes: [{ id: 'root' }, { id: 'a\0b' }, { id: 'a' }],
+    relations: [
+      { id: 'r1', from: 'root', relation: 'supports', to: 'a\0b' },
+      { id: 'r2', from: 'root', relation: 'supports', to: 'a' },
+    ],
     bindings: [
-      { id: 'b1', nodeId: 'x::b', evidenceId: 'e::1', requirements: ['r'] },
-      { id: 'b2', nodeId: 'x::b', evidenceId: 'e::2', requirements: ['r'] },
+      { id: 'b1', nodeId: 'a\0b', evidenceId: 'c', requirements: ['r'] },
+      { id: 'b2', nodeId: 'a', evidenceId: 'b\0c', requirements: ['r'] },
     ],
   });
-  const outcome = closeFrontiers(graph, basePlan(), ['a']);
+  const outcome = closeFrontiers(graph, basePlan(), ['root']);
   assert.equal(outcome.ok, true);
-  assert.deepEqual(outcome.frontiers.F_S, ['e::1', 'e::2']);
+  assert.deepEqual(outcome.frontiers.F_S, ['b\0c', 'c']);
   assert.equal(outcome.witnesses.length, 2);
+  assert.deepEqual(outcome.witnesses.map((w) => w.evidenceId).sort(), [
+    'b\0c',
+    'c',
+  ]);
 });
 
 test('closeFrontiers fails closed on NaN, negative, non-integer, or -0 bounds and depth', () => {

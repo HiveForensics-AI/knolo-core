@@ -2,7 +2,6 @@ import { digest } from './canonicalize.js';
 import {
   FRONTIERS,
   emptyFrontiers,
-  type EvidenceBinding,
   type Frontier,
   type Graph,
   type PathStep,
