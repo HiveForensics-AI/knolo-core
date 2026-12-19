@@ -2,7 +2,8 @@ export const DEFAULT_PRODUCTION_REGISTRY = 'https://hub.knolo.dev';
 export const DEFAULT_DEVELOPMENT_REGISTRY = 'http://localhost:3000';
 
 export function resolveRegistryUrl({ value, env = process.env } = {}) {
-  const configured = value || env.KNOLO_HUB_URL;
+  if (value !== undefined) return normalizeRegistryUrl(value);
+  const configured = env.KNOLO_HUB_URL;
   if (configured) return normalizeRegistryUrl(configured);
 
   const development = env.NODE_ENV === 'development' || env.KNOLO_ENV === 'development';
