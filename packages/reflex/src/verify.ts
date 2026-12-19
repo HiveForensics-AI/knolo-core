@@ -1,3 +1,4 @@
+import { types as NODE_UTIL_TYPES } from 'node:util';
 import {
   decodeCanonicalCbor,
   mountKnowledgeImageV5,
@@ -30,31 +31,6 @@ export type ReflexVerificationResult = {
   projections: number;
 };
 
-type NodeUtilTypes = {
-  isProxy?: (value: unknown) => boolean;
-  isPromise?: (value: unknown) => boolean;
-  isNativeError?: (value: unknown) => boolean;
-  isBoxedPrimitive?: (value: unknown) => boolean;
-};
-
-const NODE_UTIL_TYPES: NodeUtilTypes | undefined = (() => {
-  try {
-    const maybeProcess = (
-      globalThis as {
-        process?: { getBuiltinModule?: (id: string) => unknown };
-      }
-    ).process;
-    if (typeof maybeProcess?.getBuiltinModule !== 'function') {
-      return undefined;
-    }
-    const utilModule = maybeProcess.getBuiltinModule('node:util') as
-      { types?: NodeUtilTypes } | undefined;
-    return utilModule?.types;
-  } catch {
-    return undefined;
-  }
-})();
-
 const REFLECT_APPLY = Reflect.apply;
 const REFLECT_GET_OWN_PROPERTY_DESCRIPTOR = Reflect.getOwnPropertyDescriptor;
 const REFLECT_GET_PROTOTYPE_OF = Reflect.getPrototypeOf;
@@ -74,22 +50,10 @@ const ERROR_IS_ERROR =
   typeof (Error as unknown as { isError?: unknown }).isError === 'function'
     ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
     : undefined;
-const NODE_IS_PROXY =
-  typeof NODE_UTIL_TYPES?.isProxy === 'function'
-    ? NODE_UTIL_TYPES.isProxy
-    : undefined;
-const NODE_IS_PROMISE =
-  typeof NODE_UTIL_TYPES?.isPromise === 'function'
-    ? NODE_UTIL_TYPES.isPromise
-    : undefined;
-const NODE_IS_NATIVE_ERROR =
-  typeof NODE_UTIL_TYPES?.isNativeError === 'function'
-    ? NODE_UTIL_TYPES.isNativeError
-    : undefined;
-const NODE_IS_BOXED_PRIMITIVE =
-  typeof NODE_UTIL_TYPES?.isBoxedPrimitive === 'function'
-    ? NODE_UTIL_TYPES.isBoxedPrimitive
-    : undefined;
+const NODE_IS_PROXY = NODE_UTIL_TYPES.isProxy;
+const NODE_IS_PROMISE = NODE_UTIL_TYPES.isPromise;
+const NODE_IS_NATIVE_ERROR = NODE_UTIL_TYPES.isNativeError;
+const NODE_IS_BOXED_PRIMITIVE = NODE_UTIL_TYPES.isBoxedPrimitive;
 const NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const STRING_TRIM = String.prototype.trim;
 const UINT8_ARRAY = Uint8Array;

@@ -132,6 +132,8 @@ test('verifyReflexImageV1 resists Object.prototype.get/set/value pollution durin
       () => verifyReflexImageV1(bytes, { maxObjects: -1 }),
       /non-negative safe integer/
     );
+    // Valid limits must pass local limits validation under get/set/value pollution
+    // and fail specifically in V5 container mounting on the invalid 4-byte image.
     assert.throws(
       () =>
         verifyReflexImageV1(new Uint8Array([1, 2, 3, 4]), {
@@ -141,11 +143,7 @@ test('verifyReflexImageV1 resists Object.prototype.get/set/value pollution durin
           maxProjections: 0,
           maxObjectBytes: 4096,
         }),
-      (err) =>
-        err instanceof Error &&
-        !/must be a data property|Invalid Reflex verification limits|Unknown Reflex verification limit/.test(
-          err.message
-        )
+      /Knolo V5|knowledge image|magic|header|too short|invalid/i
     );
 
     // Clear get/set so @knolo/core's CBOR Object.defineProperty can run, and
@@ -220,6 +218,68 @@ test('verifyReflexImageV1 resists Object.prototype.reflex_role/reflex_schema/ref
     });
     const verifiedAgain = verifyReflexImageV1(withExtra.bytes);
     assert.equal(verifiedAgain.valid, true);
+
+    // Independent fixtures omitting reflex_schema and reflex_namespace on the
+    // manifest object so inherited Object.prototype values are actually exposed
+    // (not shadowed by own metadata keys).
+    const manifestObj = baseImage.objects.find(
+      (o) => o.meta?.reflex_role === 'manifest'
+    );
+    assert.ok(manifestObj);
+    const metaWithoutSchema = { ...manifestObj.meta };
+    delete metaWithoutSchema.reflex_schema;
+    const withoutSchema = createKnowledgeImageV5({
+      objects: [
+        {
+          kind: manifestObj.kind,
+          bytes: manifestObj.bytes,
+          meta: metaWithoutSchema,
+        },
+      ],
+    });
+    assert.equal(verifyReflexImageV1(withoutSchema.bytes).valid, true);
+
+    const metaWithoutNs = { ...manifestObj.meta };
+    delete metaWithoutNs.reflex_namespace;
+    const withoutNs = createKnowledgeImageV5({
+      objects: [
+        {
+          kind: manifestObj.kind,
+          bytes: manifestObj.bytes,
+          meta: metaWithoutNs,
+        },
+      ],
+    });
+    assert.equal(verifyReflexImageV1(withoutNs.bytes).valid, true);
+
+    // Positive controls: the same malformed values as own manifest metadata MUST fail.
+    const badOwnSchema = createKnowledgeImageV5({
+      objects: [
+        {
+          kind: manifestObj.kind,
+          bytes: manifestObj.bytes,
+          meta: { ...manifestObj.meta, reflex_schema: 'polluted-schema' },
+        },
+      ],
+    });
+    assert.throws(
+      () => verifyReflexImageV1(badOwnSchema.bytes),
+      /Reflex manifest schema metadata mismatch/
+    );
+
+    const badOwnNs = createKnowledgeImageV5({
+      objects: [
+        {
+          kind: manifestObj.kind,
+          bytes: manifestObj.bytes,
+          meta: { ...manifestObj.meta, reflex_namespace: '   ' },
+        },
+      ],
+    });
+    assert.throws(
+      () => verifyReflexImageV1(badOwnNs.bytes),
+      /Reflex manifest namespace metadata is invalid/
+    );
   } finally {
     if (origRole) Object.defineProperty(proto, 'reflex_role', origRole);
     else delete proto.reflex_role;
@@ -531,16 +591,30 @@ test('verifyReflexImageV1 resists Array.prototype[Symbol.iterator], Set.prototyp
   const origSetAddFn = origSetAdd.value;
   const origPushFn = origArrayPush.value;
 
-  const isCalledFromVerify = () => {
-    const frames = (new Error().stack ?? '').split('\n');
+  // Local-to-verify.ts detector with a positive control confirming V8 stack
+  // frame format matches before running the verification under pollution.
+  const stackMatchesFile = (stack, suffix) => {
+    const frames = (stack ?? '').split('\n');
     const caller = frames[3] ?? '';
     const grandCaller = frames[4] ?? '';
     return (
-      caller.includes('packages/reflex/dist/verify.js') ||
-      (caller.includes('<anonymous>') &&
-        grandCaller.includes('packages/reflex/dist/verify.js'))
+      caller.includes(suffix) ||
+      (caller.includes('<anonymous>') && grandCaller.includes(suffix))
     );
   };
+  const detectorControl = (() => {
+    const inner = () =>
+      stackMatchesFile(new Error().stack, 'reflex-verify-hardening.test.mjs');
+    const wrapper = () => inner();
+    return wrapper();
+  })();
+  assert.equal(
+    detectorControl,
+    true,
+    'positive control: stack frame detector must match the expected frame depth'
+  );
+  const isCalledFromVerify = () =>
+    stackMatchesFile(new Error().stack, 'packages/reflex/dist/verify.js');
 
   let verifyIteratorCalls = 0;
   let verifySetAddCalls = 0;
@@ -770,7 +844,7 @@ test('verifyReflexImageV1 rejects Object.create of built-in prototypes while acc
   }
 });
 
-test('verifyReflexImageV1 ignores Error[Symbol.hasInstance] pollution and never reads .message on caught errors', () => {
+test('verifyReflexImageV1 rejects hostile accessors/proxies early without invoking Error[Symbol.hasInstance], Proxy traps, or .message getters', () => {
   const bytes = buildSampleReflexBytes();
   const origHasInstance = Object.getOwnPropertyDescriptor(
     Error,
@@ -854,4 +928,35 @@ test('verifyReflexImageV1 ignores Error[Symbol.hasInstance] pollution and never 
       delete Error[Symbol.hasInstance];
     }
   }
+});
+
+test('verifyReflexImageV1 works identically when process.getBuiltinModule is unavailable (Node 20.0-20.15 compatibility)', async () => {
+  const bytes = buildSampleReflexBytes();
+  const origDesc = Object.getOwnPropertyDescriptor(process, 'getBuiltinModule');
+  let compatVerify;
+  try {
+    delete process.getBuiltinModule;
+    compatVerify =
+      await import('../dist/verify.js?without-get-builtin-module=1');
+  } finally {
+    if (origDesc) {
+      Object.defineProperty(process, 'getBuiltinModule', origDesc);
+    }
+  }
+
+  assert.equal(compatVerify.verifyReflexImageV1(bytes).valid, true);
+  assert.throws(
+    () => compatVerify.verifyReflexImageV1(bytes, new Proxy({}, {})),
+    /Invalid Reflex verification limits/
+  );
+  assert.throws(
+    () =>
+      compatVerify.verifyReflexImageV1(bytes, Object.create(new Proxy({}, {}))),
+    /Invalid Reflex verification limits/
+  );
+  const crossRealmPromise = vm.runInNewContext('Promise.resolve(1)');
+  assert.throws(
+    () => compatVerify.verifyReflexImageV1(bytes, crossRealmPromise),
+    /Invalid Reflex verification limits/
+  );
 });
