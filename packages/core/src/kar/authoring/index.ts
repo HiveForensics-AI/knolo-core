@@ -39,6 +39,7 @@ export type {
 
 const DEFAULT_CEG_LIMITS = Object.freeze({ ...CEG_LIMITS });
 const MAX_ARRAY_LENGTH = 0xffffffff;
+const SNAPSHOT_FUNCTION_PLACEHOLDER = Object.freeze(() => undefined);
 
 function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
@@ -80,37 +81,30 @@ function defineOwnDataProperty(
   Object.defineProperty(target, key, descriptor);
 }
 
-type OwnDescriptorReadResult =
+type OwnSnapshotReadResult =
   { ok: true; value: unknown } | { ok: false; reason: 'missing' | 'threw' };
 
-function readOwnDescriptorValue(
+function readOwnSnapshotValue(
   target: object,
   key: PropertyKey
-): OwnDescriptorReadResult {
-  let descriptor: PropertyDescriptor | undefined;
+): OwnSnapshotReadResult {
+  let own: boolean;
   try {
-    descriptor = Object.getOwnPropertyDescriptor(target, key);
+    own = hasOwn(target, key);
   } catch {
     return { ok: false, reason: 'threw' };
   }
-  if (descriptor === undefined) {
+  if (!own) {
     return { ok: false, reason: 'missing' };
   }
-  if (hasOwn(descriptor, 'get') || hasOwn(descriptor, 'set')) {
-    const getter = hasOwn(descriptor, 'get') ? descriptor.get : undefined;
-    if (typeof getter !== 'function') {
-      return { ok: true, value: undefined };
-    }
-    try {
-      return { ok: true, value: getter.call(target) };
-    } catch {
-      return { ok: false, reason: 'threw' };
-    }
+  try {
+    return {
+      ok: true,
+      value: (target as Record<PropertyKey, unknown>)[key],
+    };
+  } catch {
+    return { ok: false, reason: 'threw' };
   }
-  return {
-    ok: true,
-    value: hasOwn(descriptor, 'value') ? descriptor.value : undefined,
-  };
 }
 
 function readArrayLength(
@@ -173,7 +167,7 @@ function snapshotPlainStructure(
         message: 'CEG Source value threw while inspecting.',
       };
     }
-    return { ok: true, value, height: 0 };
+    return { ok: true, value: SNAPSHOT_FUNCTION_PLACEHOLDER, height: 0 };
   }
   if (value === null || typeof value !== 'object') {
     return { ok: true, value, height: 0 };
@@ -238,7 +232,7 @@ function snapshotPlainStructure(
           };
         }
         const elemPath = `${path}[${i}]`;
-        const elemRead = readOwnDescriptorValue(arrayValue, i);
+        const elemRead = readOwnSnapshotValue(arrayValue, i);
         if (!elemRead.ok) {
           if (elemRead.reason === 'missing') {
             return {
@@ -324,7 +318,7 @@ function snapshotPlainStructure(
   try {
     for (const key of keys) {
       const childPath = path ? `${path}.${key}` : key;
-      const childRead = readOwnDescriptorValue(value, key);
+      const childRead = readOwnSnapshotValue(value, key);
       if (!childRead.ok) {
         if (childRead.reason === 'missing') {
           continue;

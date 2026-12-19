@@ -242,10 +242,92 @@ test('validateCegSource survives Object.prototype/Array.prototype pollution and 
     };
     const res = validateCegSource(toctou);
     // Missing requirements must not silently inherit Object.prototype.requirements.
-    if (res.ok) {
-      assert.deepEqual(res.source.requirements, []);
-    }
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.source.requirements, []);
   } finally {
     delete Object.prototype.requirements;
   }
+});
+
+test('validateCegSource isolates sibling-getter revocation of a nested function Proxy', () => {
+  const rf = Proxy.revocable(() => {}, {});
+  const src = {
+    format: 'ceg-source-1',
+    concepts: { contract: { label: 'Contract' } },
+    evidence: {},
+    relations: rf.proxy,
+    get bindings() {
+      rf.revoke();
+      return [];
+    },
+    requirements: [],
+  };
+  const res = validateCegSource(src);
+  assert.equal(res.ok, false);
+  assert.ok(res.diagnostics.length > 0);
+  assert.equal(res.diagnostics[0].path, 'relations');
+});
+
+test('validateCegSource honors legitimate Proxy get traps and catches throwing Proxy get traps on objects and arrays', () => {
+  let objTrapCalls = 0;
+  let arrTrapCalls = 0;
+  const trappedArray = new Proxy(['placeholder'], {
+    get(target, prop, receiver) {
+      if (prop === '0') {
+        arrTrapCalls += 1;
+        return 'trapped-req';
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const trappedObj = new Proxy(
+    {
+      ...validSource(),
+      requirements: trappedArray,
+    },
+    {
+      get(target, prop, receiver) {
+        if (prop === 'concepts') {
+          objTrapCalls += 1;
+          return { trapped: { label: 'Trapped Concept' } };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }
+  );
+  const okRes = validateCegSource(trappedObj);
+  assert.equal(okRes.ok, true);
+  assert.equal(objTrapCalls, 1);
+  assert.equal(arrTrapCalls, 1);
+  assert.equal(okRes.source.concepts.trapped.label, 'Trapped Concept');
+  assert.deepEqual(okRes.source.requirements, ['trapped-req']);
+
+  const throwingObj = new Proxy(validSource(), {
+    get(target, prop, receiver) {
+      if (prop === 'evidence') {
+        throw new Error('boom object proxy get');
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const throwObjRes = validateCegSource(throwingObj);
+  assert.equal(throwObjRes.ok, false);
+  assert.equal(throwObjRes.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+  assert.equal(throwObjRes.diagnostics[0].path, 'evidence');
+
+  const throwingArr = new Proxy(['req'], {
+    get(target, prop, receiver) {
+      if (prop === '0') {
+        throw new Error('boom array proxy get');
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const throwArrRes = validateCegSource({
+    ...validSource(),
+    requirements: throwingArr,
+  });
+  assert.equal(throwArrRes.ok, false);
+  assert.equal(throwArrRes.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+  assert.equal(throwArrRes.diagnostics[0].path, 'requirements[0]');
 });
