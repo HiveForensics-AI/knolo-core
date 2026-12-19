@@ -25,15 +25,46 @@ import { pinConfiguredGraphs, type PinnedKarGraph } from './graphs.js';
 
 export type { KnoloMastraConfig };
 
-// Zod's z.record() silently skips own "__proto__" keys when building its output
-// object, which would hide tampered fields from KITE, KAR, and Cortex checks.
-const jsonObject = z.preprocess(
-  (value, context) => {
+function hasOwnProtoKey(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) {
+      continue;
+    }
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        if (Object.prototype.hasOwnProperty.call(current, index)) {
+          stack.push(current[index]);
+        }
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+      return true;
+    }
+    for (const key of Object.keys(current)) {
+      stack.push((current as Record<string, unknown>)[key]);
+    }
+  }
+  return false;
+}
+
+// Zod's z.record() and z.object() silently strip own "__proto__" keys when
+// building their output object, hiding unexpected fields from KITE and KAR
+// validation and mutating tool payloads before verification.
+function guardProto<T extends z.ZodType>(schema: T) {
+  return z.preprocess((value, context) => {
     if (
       typeof value === 'object' &&
       value !== null &&
       !Array.isArray(value) &&
-      Object.prototype.hasOwnProperty.call(value, '__proto__')
+      hasOwnProtoKey(value)
     ) {
       context.addIssue({
         code: 'custom',
@@ -42,11 +73,19 @@ const jsonObject = z.preprocess(
       return z.NEVER;
     }
     return value;
-  },
-  z.record(z.string(), z.unknown())
-);
+  }, schema);
+}
 
+const jsonObject = guardProto(z.record(z.string(), z.unknown()));
 const planSchema = jsonObject;
+const dossierSchema = guardProto(
+  z.object({
+    manifest: z.unknown(),
+    certificate: z.unknown(),
+    evaluation: z.unknown().optional(),
+    evidenceMarkdown: z.string().optional(),
+  })
+);
 
 type MastraTool = Tool<any, any, any, any, any, string, any>;
 
@@ -249,14 +288,7 @@ function knoloToolSet(
         proposition: z.string().min(1),
         plan: planSchema,
         result: jsonObject.optional(),
-        dossier: z
-          .object({
-            manifest: z.unknown(),
-            certificate: z.unknown(),
-            evaluation: z.unknown().optional(),
-            evidenceMarkdown: z.string().optional(),
-          })
-          .optional(),
+        dossier: dossierSchema.optional(),
       })
       .superRefine((value, context) => {
         const selected =
