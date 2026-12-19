@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkKnowledgePublishV5,
@@ -134,6 +134,22 @@ export async function exportBox(input: {
     findings,
   };
   if (!report.ok) return report;
+
+  // A new report replaces the old one, but an unselected image would survive.
+  for (const scope of SCOPE_NAMES) {
+    if (selected.includes(scope)) continue;
+    const name = `${scope}.v5`;
+    try {
+      await lstat(path.join(out, name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    throw new BoxError(
+      'BOX_EXPORT',
+      `The export directory contains ${name}, which is not selected. Move it or choose a fresh --out directory. Nothing was written.`
+    );
+  }
 
   await mkdir(out, { recursive: true, mode: 0o700 });
   for (const copy of copies) {
