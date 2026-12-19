@@ -30,6 +30,7 @@ export async function createImageRefresh(options: {
   graphs: Map<string, PinnedKarGraph>;
   pluginConfig: KnoloPluginConfig;
   graphPaths: readonly string[];
+  onConfigReload?: (config: KnoloMcpConfig) => void;
 }): Promise<ImageRefresh> {
   // Stamps move only after the new files match the pins in the config.
   // A rejected reload leaves the previous image loaded and unserved.
@@ -83,6 +84,7 @@ export async function createImageRefresh(options: {
     options.graphs.clear();
     for (const [id, graph] of pinned) options.graphs.set(id, graph);
     loaded = { config: configStamp, images, policies, graphs };
+    options.onConfigReload?.(config);
   };
 
   return () => {

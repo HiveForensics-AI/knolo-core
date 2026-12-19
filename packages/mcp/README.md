@@ -61,6 +61,12 @@ A config file that cannot be read fails that call. `agentId`, `sessionId`, and
 `maxHits` stay at the values from process start. KAR graphs are authorized with
 that same startup `agentId`.
 
+`tools/list` checks for changes without running the rebuild hook. When a reload
+succeeds, connected clients can discover or lose KAR, Cortex and KITE tools as
+mounts visible to the startup agent change. Clients can list tools again without
+reconnecting. If a reload fails, discovery keeps the last verified tool list.
+Tool calls retry the checks and fail while the files are invalid.
+
 An optional top-level `autoRebuild` object, `{ "command", "args" }`, runs a
 local command without a shell before `knolo_search` and `knolo_status`. A run
 is killed after `timeoutMs`, default 60000 and at most 600000, together with
