@@ -11,6 +11,11 @@ export const fixtureRoot = path.join(here, 'fixtures');
 const ownProp = Object.prototype.hasOwnProperty;
 const FRONTIER_KEYS = ['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'];
 const MAX_MATERIALIZE_ITEMS = 100_000;
+const MAX_TOTAL_MATERIALIZE_ITEMS = 200_000;
+
+function createItemBudget() {
+  return { remaining: MAX_TOTAL_MATERIALIZE_ITEMS };
+}
 
 function compareText(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -20,6 +25,16 @@ function isObjectRecord(value) {
   if (value === null || typeof value !== 'object') return false;
   try {
     return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isPlainRecord(value) {
+  if (!isObjectRecord(value)) return false;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
   } catch {
     return false;
   }
@@ -39,7 +54,7 @@ function safeOwnRead(record, key, context) {
   }
 }
 
-function readDenseArray(value, label) {
+function readDenseArray(value, label, budget) {
   try {
     if (!Array.isArray(value)) {
       throw new TypeError(`expected array for ${label}`);
@@ -58,6 +73,14 @@ function readDenseArray(value, label) {
       if (!ownProp.call(value, index)) {
         throw new TypeError(`sparse array not allowed for ${label}`);
       }
+      if (budget) {
+        if (budget.remaining <= 0) {
+          throw new RangeError(
+            `cumulative element budget (${MAX_TOTAL_MATERIALIZE_ITEMS}) exceeded at ${label}`
+          );
+        }
+        budget.remaining -= 1;
+      }
       items.push(value[index]);
     }
     return items;
@@ -67,12 +90,12 @@ function readDenseArray(value, label) {
   }
 }
 
-function readOwnArray(record, key, context) {
+function readOwnArray(record, key, context, budget) {
   const read = safeOwnRead(record, key, context);
   if (!read.present) {
     throw new TypeError(`missing required array "${key}" on ${context}`);
   }
-  return readDenseArray(read.value, `${context}.${key}`);
+  return readDenseArray(read.value, `${context}.${key}`, budget);
 }
 
 function readOwnString(record, key, context, allowEmpty = false) {
@@ -183,13 +206,13 @@ function snapshotDocument(doc, index) {
   return snapshot;
 }
 
-function snapshotBinding(binding, index) {
+function snapshotBinding(binding, index, budget) {
   const ctx = `scenario.bindings[${index}]`;
   const copy = copyOwnRecord(binding, ctx);
   const id = readOwnString(copy, 'id', ctx);
   const nodeId = readOwnString(copy, 'nodeId', ctx);
   const evidence = readOwnString(copy, 'evidence', ctx);
-  const requirements = readOwnArray(copy, 'requirements', ctx).map(
+  const requirements = readOwnArray(copy, 'requirements', ctx, budget).map(
     (req, reqIndex) => {
       if (typeof req !== 'string') {
         throw new TypeError(
@@ -230,7 +253,11 @@ function snapshotCaseSpec(caseSpec, index) {
 }
 
 function snapshotScenarioSpec(spec, options = {}) {
-  const { requireQuery = false, requireCases = false } = options;
+  const {
+    requireQuery = false,
+    requireCases = false,
+    budget = createItemBudget(),
+  } = options;
   const copy = copyOwnRecord(spec, 'scenario spec');
   const id = readOwnString(copy, 'id', 'scenario spec');
   defineOwnDataProperty(copy, 'id', id);
@@ -248,7 +275,7 @@ function snapshotScenarioSpec(spec, options = {}) {
     }
   }
 
-  const rawDocuments = readOwnArray(copy, 'documents', 'scenario spec');
+  const rawDocuments = readOwnArray(copy, 'documents', 'scenario spec', budget);
   const seenDocLabels = new Set();
   const documents = rawDocuments.map((doc, index) => {
     const snapDoc = snapshotDocument(doc, index);
@@ -260,7 +287,7 @@ function snapshotScenarioSpec(spec, options = {}) {
   });
   defineOwnDataProperty(copy, 'documents', documents);
 
-  const rawNodes = readOwnArray(copy, 'nodes', 'scenario spec');
+  const rawNodes = readOwnArray(copy, 'nodes', 'scenario spec', budget);
   const nodes = rawNodes.map((nodeId, index) => {
     if (typeof nodeId !== 'string' || nodeId.length === 0) {
       throw new TypeError(`invalid node id at index ${index}`);
@@ -269,31 +296,39 @@ function snapshotScenarioSpec(spec, options = {}) {
   });
   defineOwnDataProperty(copy, 'nodes', nodes);
 
-  const rawRelations = readOwnArray(copy, 'relations', 'scenario spec');
+  const rawRelations = readOwnArray(copy, 'relations', 'scenario spec', budget);
   const relations = rawRelations.map((relation, index) =>
     copyOwnRecord(relation, `scenario.relations[${index}]`)
   );
   defineOwnDataProperty(copy, 'relations', relations);
 
-  const rawBindings = readOwnArray(copy, 'bindings', 'scenario spec');
-  const bindings = rawBindings.map((binding, index) =>
-    snapshotBinding(binding, index)
-  );
+  const rawBindings = readOwnArray(copy, 'bindings', 'scenario spec', budget);
+  const bindings = rawBindings.map((binding, index) => {
+    const snapBinding = snapshotBinding(binding, index, budget);
+    if (!seenDocLabels.has(snapBinding.evidence)) {
+      throw new Error(
+        `unknown evidence label "${snapBinding.evidence}" in binding ${snapBinding.id}`
+      );
+    }
+    return snapBinding;
+  });
   defineOwnDataProperty(copy, 'bindings', bindings);
 
   for (const mapKey of ['frontierMap', 'requirements', 'floors']) {
     const mapRead = safeOwnRead(copy, mapKey, 'scenario spec');
-    if (mapRead.present && isObjectRecord(mapRead.value)) {
-      defineOwnDataProperty(
-        copy,
-        mapKey,
-        copyOwnRecord(mapRead.value, `scenario.${mapKey}`)
-      );
+    if (!mapRead.present || mapRead.value === undefined) continue;
+    if (!isPlainRecord(mapRead.value)) {
+      throw new TypeError(`expected plain object "${mapKey}" on scenario spec`);
     }
+    defineOwnDataProperty(
+      copy,
+      mapKey,
+      copyOwnRecord(mapRead.value, `scenario.${mapKey}`)
+    );
   }
 
   if (requireCases) {
-    const rawCases = readOwnArray(copy, 'cases', 'scenario spec');
+    const rawCases = readOwnArray(copy, 'cases', 'scenario spec', budget);
     const seenCaseNames = new Set();
     const cases = rawCases.map((caseSpec, index) => {
       const snapCase = snapshotCaseSpec(caseSpec, index);
@@ -465,7 +500,8 @@ export function normalizedCase(built, caseSpec, plan, envelope) {
 }
 
 export function writeFixtures(scenarios = SCENARIOS) {
-  const scenarioList = readDenseArray(scenarios, 'scenarios');
+  const budget = createItemBudget();
+  const scenarioList = readDenseArray(scenarios, 'scenarios', budget);
   const normalizedDir = path.join(fixtureRoot, 'normalized');
   const seenScenarioIds = new Set();
   const seenNormalizedCases = new Set();
@@ -477,6 +513,7 @@ export function writeFixtures(scenarios = SCENARIOS) {
     const specSnapshot = snapshotScenarioSpec(rawSpec, {
       requireQuery: true,
       requireCases: true,
+      budget,
     });
     const specId = assertSafeSegment(specSnapshot.id, 'scenario id');
     if (specId === 'normalized') {
