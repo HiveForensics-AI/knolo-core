@@ -1,12 +1,13 @@
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+
 function isNumericVector(value: unknown): value is ArrayLike<number> {
   if (Array.isArray(value)) return true;
   if (!ArrayBuffer.isView(value)) return false;
-  const tag = Object.prototype.toString.call(value);
-  return (
-    tag !== '[object DataView]' &&
-    tag !== '[object BigInt64Array]' &&
-    tag !== '[object BigUint64Array]'
-  );
+  const tag = typedArrayTagGetter ? typedArrayTagGetter.call(value) : undefined;
+  return typeof tag === 'string' && tag !== 'BigInt64Array' && tag !== 'BigUint64Array';
 }
 
 export function normalizeVector(vector: Float32Array): Float32Array {
@@ -34,8 +35,8 @@ export function normalizeVector(vector: Float32Array): Float32Array {
   }
   const out = new Float32Array(vector.length);
   for (let i = 0; i < vector.length; i++) {
-    const normalized = vector[i] / maxAbs / scaledNorm;
-    out[i] = normalized === 0 ? 0 : normalized;
+    const rounded = Math.fround(vector[i] / maxAbs / scaledNorm);
+    out[i] = rounded === 0 ? 0 : rounded;
   }
   return out;
 }
@@ -45,15 +46,34 @@ export function cosineSimilarity(a: Float32Array, b: Float32Array): number {
     throw new TypeError('Cosine similarity inputs must be numeric arrays or typed arrays.');
   }
   if (a.length !== b.length || a.length === 0) return 0;
-  let dot = 0;
+  let maxAbsA = 0;
+  let maxAbsB = 0;
   for (let i = 0; i < a.length; i++) {
     const av = a[i];
     const bv = b[i];
     if (typeof av !== 'number' || typeof bv !== 'number' || !Number.isFinite(av) || !Number.isFinite(bv)) {
       return 0;
     }
-    dot += av * bv;
+    const absA = Math.abs(av);
+    const absB = Math.abs(bv);
+    if (absA > maxAbsA) maxAbsA = absA;
+    if (absB > maxAbsB) maxAbsB = absB;
   }
-  if (!Number.isFinite(dot)) return 0;
-  return dot === 0 ? 0 : dot;
+  if (maxAbsA === 0 || maxAbsB === 0) return 0;
+  let dot = 0;
+  let normSqA = 0;
+  let normSqB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const sa = a[i] / maxAbsA;
+    const sb = b[i] / maxAbsB;
+    dot += sa * sb;
+    normSqA += sa * sa;
+    normSqB += sb * sb;
+  }
+  const denom = Math.sqrt(normSqA) * Math.sqrt(normSqB);
+  if (!Number.isFinite(dot) || !Number.isFinite(denom) || denom === 0) return 0;
+  const raw = dot / denom;
+  if (!Number.isFinite(raw)) return 0;
+  const clamped = raw > 1 ? 1 : raw < -1 ? -1 : raw;
+  return clamped === 0 ? 0 : clamped;
 }
