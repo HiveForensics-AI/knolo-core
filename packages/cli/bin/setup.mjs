@@ -57,7 +57,8 @@ export async function runKnoloSetup(
   const hubPresent =
     existing && (await configHasHubRoot(configPath, hubSkills, homeDir));
   const replace = !existing || parsed.reset === true;
-  const merge = existing && !parsed.reset && (requestsNewConfig(parsed) || !hubPresent);
+  const merge =
+    existing && !parsed.reset && (requestsNewConfig(parsed) || !hubPresent);
 
   let built = false;
   if (!box) {
@@ -89,7 +90,8 @@ export async function runKnoloSetup(
     if (parsed.agent) initArgs.push('--agent', parsed.agent);
     if (parsed.autoRebuild) initArgs.push('--auto-rebuild');
     if (parsed.skills) initArgs.push('--skills', parsed.skills);
-    if (parsed.managedSkills) initArgs.push('--managed-skills', parsed.managedSkills);
+    if (parsed.managedSkills)
+      initArgs.push('--managed-skills', parsed.managedSkills);
     if (parsed.memory) initArgs.push('--memory', parsed.memory);
     if (parsed.transcripts) initArgs.push('--transcripts', parsed.transcripts);
     const initStatus = await spawnImpl(box, initArgs, { env });
@@ -106,7 +108,9 @@ export async function runKnoloSetup(
     }
     built = true;
     if (existing && !parsed.reset) printError('Kept the existing config.');
-    if ((await skillRootsBesideHub(configPath, hubSkills, homeDir)).length === 0) {
+    if (
+      (await skillRootsBesideHub(configPath, hubSkills, homeDir)).length === 0
+    ) {
       printError('No Grok skill folder was found.');
       const scanned = roots.length > 0 ? roots.join(', ') : grokHome;
       printError(
@@ -123,10 +127,12 @@ export async function runKnoloSetup(
 }
 
 export function resolveGrokHome(env, homeDir) {
-  const configured = typeof env.GROK_HOME === 'string' ? env.GROK_HOME.trim() : '';
+  const configured =
+    typeof env.GROK_HOME === 'string' ? env.GROK_HOME.trim() : '';
   const raw = configured || path.join(homeDir, '.grok');
   if (raw === '~') return homeDir;
-  if (raw.startsWith('~/')) return path.resolve(path.join(homeDir, raw.slice(2)));
+  if (raw.startsWith('~/'))
+    return path.resolve(path.join(homeDir, raw.slice(2)));
   return path.resolve(raw);
 }
 
@@ -267,7 +273,9 @@ async function skillRootsBesideHub(configPath, hubSkills, homeDir) {
 async function skillRoots(configPath) {
   let config;
   try {
-    config = JSON.parse(await readFile(configPath, 'utf8'));
+    config = JSON.parse(
+      (await readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')
+    );
   } catch {
     return [];
   }
