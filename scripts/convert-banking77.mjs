@@ -1,5 +1,10 @@
 import fs from 'node:fs/promises';
 
+if (process.argv.length > 4) {
+  throw new Error(
+    'Usage: node scripts/convert-banking77.mjs [source.csv] [output.json]'
+  );
+}
 const sourcePath =
   process.argv[2] ?? '/tmp/knolo-banking77-source/banking_data/test.csv';
 const outputPath = process.argv[3] ?? './tasks-500.json';
@@ -36,7 +41,7 @@ const tasks = selected.map(({ category, text }, index) => ({
   expectedIntent: category,
   expectation: {
     mode: 'answer',
-    requiredTerms: category.replaceAll('_', ' ').split(' '),
+    requiredTerms: category.split(/[\s_]+/u).filter(Boolean),
   },
 }));
 const dataset = {
@@ -60,13 +65,14 @@ console.log(
 );
 
 function parseCsv(value) {
+  const input = value.replace(/^\uFEFF/u, '');
   const records = [];
   let field = '';
   let record = [];
   let quoted = false;
-  for (let index = 0; index < value.length; index++) {
-    const character = value[index];
-    const next = value[index + 1];
+  for (let index = 0; index < input.length; index++) {
+    const character = input[index];
+    const next = input[index + 1];
     if (character === '"' && quoted && next === '"') {
       field += '"';
       index++;
@@ -77,19 +83,37 @@ function parseCsv(value) {
       field = '';
     } else if (character === '\n' && !quoted) {
       record.push(field.replace(/\r$/u, ''));
-      if (record.length) records.push(record);
+      if (record.length > 1 || record[0] !== '') records.push(record);
       field = '';
       record = [];
     } else {
       field += character;
     }
   }
+  if (quoted) {
+    throw new Error('BANKING77 CSV contains an unterminated quoted field.');
+  }
   if (field || record.length) {
     record.push(field.replace(/\r$/u, ''));
-    records.push(record);
+    if (record.length > 1 || record[0] !== '') records.push(record);
   }
-  const [header, ...data] = records;
-  return data.map((row) =>
-    Object.fromEntries(header.map((name, index) => [name, row[index] ?? '']))
-  );
+  const [rawHeader, ...data] = records;
+  if (!rawHeader) {
+    throw new Error(
+      'BANKING77 CSV header must include text and category columns.'
+    );
+  }
+  const header = rawHeader.map((name) => name.trim());
+  if (!header.includes('text') || !header.includes('category')) {
+    throw new Error(
+      'BANKING77 CSV header must include text and category columns.'
+    );
+  }
+  return data.map((row) => {
+    const entry = Object.create(null);
+    header.forEach((name, index) => {
+      if (name) entry[name] = row[index] ?? '';
+    });
+    return entry;
+  });
 }
