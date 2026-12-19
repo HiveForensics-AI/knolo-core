@@ -233,7 +233,7 @@ function matchMetadata(rule: DomainRule, evidence: EvidenceObject): Hit[] {
       if (evidence.meta[key] !== expected) return [];
     }
   }
-  if (rule.metadataExists && !evidence.meta[rule.metadataExists]) return [];
+  if (rule.metadataExists && !Object.prototype.hasOwnProperty.call(evidence.meta, rule.metadataExists)) return [];
   if (!rule.metadata && !rule.metadataExists) return [];
   return [hitOf(rule, evidence, 0, 0, '')];
 }
