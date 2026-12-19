@@ -43,7 +43,7 @@ function assertTupleLength(tuple: unknown[]): void {
   } catch {
     throw new TypeError(TUPLE_ERROR_MESSAGE);
   }
-  if (typeof len !== 'number' || len !== PRIMES.length || Object.is(len, -0)) {
+  if (typeof len !== 'number' || len !== PRIMES.length) {
     throw new TypeError(TUPLE_ERROR_MESSAGE);
   }
 }

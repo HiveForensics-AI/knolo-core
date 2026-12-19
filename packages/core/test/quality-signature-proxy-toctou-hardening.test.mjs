@@ -48,7 +48,7 @@ test('knsDistance reads each tuple element at most once (no TOCTOU double-read)'
   assert.equal(readsB1, 1);
 });
 
-test('knsDistance wraps throwing length/element getters into contract errors and rejects forged -0 length', () => {
+test('knsDistance wraps throwing length/element getters into contract errors and rejects forged -0 or non-3 length', () => {
   const throwingLength = new Proxy([0, 0, 0], {
     get(target, prop, receiver) {
       if (prop === 'length') throw new Error('length boom');
@@ -61,6 +61,21 @@ test('knsDistance wraps throwing length/element getters into contract errors and
       err instanceof TypeError &&
       err.message === 'KNS signatures must be 3-element numeric tuples.'
   );
+
+  for (const forgedLength of [-0, 2, 4, Number.NaN]) {
+    const forged = new Proxy([0, 0, 0], {
+      get(target, prop, receiver) {
+        if (prop === 'length') return forgedLength;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assert.throws(
+      () => knsDistance(forged, [0, 0, 0]),
+      (err) =>
+        err instanceof TypeError &&
+        err.message === 'KNS signatures must be 3-element numeric tuples.'
+    );
+  }
 
   const throwingElem = [0, 0, 0];
   Object.defineProperty(throwingElem, '1', {
@@ -78,7 +93,7 @@ test('knsDistance wraps throwing length/element getters into contract errors and
   );
 });
 
-test('knsDistance preserves getter this-binding and resists Object.prototype.value pollution', () => {
+test('knsDistance preserves getter this-binding and resists Object.prototype.value and Object.prototype.get pollution', () => {
   const tuple = [0, 0, 0];
   let seenThis = null;
   Object.defineProperty(tuple, '0', {
@@ -89,15 +104,40 @@ test('knsDistance preserves getter this-binding and resists Object.prototype.val
       return 0;
     },
   });
+
+  const setterOnlyTuple = [0, 0, 0];
+  Object.defineProperty(setterOnlyTuple, '0', {
+    enumerable: true,
+    configurable: true,
+    set() {},
+  });
+
+  let pollutedGetCalls = 0;
   Object.defineProperty(Object.prototype, 'value', {
     value: 999,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(Object.prototype, 'get', {
+    value: () => {
+      pollutedGetCalls += 1;
+      return 0;
+    },
     configurable: true,
     writable: true,
   });
   try {
     assert.equal(knsDistance(tuple, [0, 0, 0]), 0);
     assert.equal(seenThis, tuple);
+    assert.throws(
+      () => knsDistance(setterOnlyTuple, [0, 0, 0]),
+      (err) =>
+        err instanceof RangeError &&
+        err.message === 'KNS signature elements must be finite numbers.'
+    );
+    assert.equal(pollutedGetCalls, 0);
   } finally {
     delete Object.prototype.value;
+    delete Object.prototype.get;
   }
 });
