@@ -10,47 +10,162 @@ const DIGEST_FIELD = 80;
 const FIXED_HEADER = 32 + DIGEST_FIELD * 2;
 const MAX_HEADER = 16 * 1024 * 1024;
 const MAX_SECTION = 512 * 1024 * 1024;
-const REQUIRED_SECTIONS = ['metadata', 'lexicon', 'postings', 'chunks', 'manifest'] as const;
-const KNOWN_SECTIONS = new Set<string>([...REQUIRED_SECTIONS, 'semantic', 'claims']);
+const REQUIRED_SECTIONS = [
+  'metadata',
+  'lexicon',
+  'postings',
+  'chunks',
+  'manifest',
+] as const;
+const REQUIRED_SECTION_SET = new Set<string>(REQUIRED_SECTIONS);
+const MAX_UINT32 = 0xffffffff;
+const KNOWN_SECTIONS = new Set<string>([
+  ...REQUIRED_SECTIONS,
+  'semantic',
+  'claims',
+]);
 
-type Section = { name: string; schema: number; encoding: 'json' | 'raw'; required: boolean; capabilities: string[]; bytes: Uint8Array };
-type DirectoryEntry = Omit<Section, 'bytes'> & { offset: number; length: number; digest: string };
+type Section = {
+  name: string;
+  schema: number;
+  encoding: 'json' | 'raw';
+  required: boolean;
+  capabilities: string[];
+  bytes: Uint8Array;
+};
+type DirectoryEntry = Omit<Section, 'bytes'> & {
+  offset: number;
+  length: number;
+  digest: string;
+};
 
 export type PackManifestV4 = {
   version: 4;
-  sources: Array<{ id: string; digest: string; mediaType: string; namespace?: string; parserVersion: string; analyzerVersion: string; chunking: { strategy: string; version: string } }>;
+  sources: Array<{
+    id: string;
+    digest: string;
+    mediaType: string;
+    namespace?: string;
+    parserVersion: string;
+    analyzerVersion: string;
+    chunking: { strategy: string; version: string };
+  }>;
 };
 
 export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   const enc = getTextEncoder();
-  const manifest: PackManifestV4 = { version: 4, sources: docs.map((doc, i) => ({
-    id: doc.id ?? `block-${i}`,
-    digest: `sha256-${sha256Hex(enc.encode(doc.text))}`,
-    mediaType: 'text/plain',
-    ...(doc.namespace ? { namespace: doc.namespace } : {}),
-    parserVersion: 'knolo-raw-v1', analyzerVersion: `${resolveAnalyzerProfile(pack.meta.analyzer?.id as any).id}@${analyzerProfileDigest(resolveAnalyzerProfile(pack.meta.analyzer?.id as any))}`,
-    chunking: { strategy: 'document', version: '1' },
-  })) };
+  const manifest: PackManifestV4 = {
+    version: 4,
+    sources: docs.map((doc, i) => ({
+      id: doc.id ?? `block-${i}`,
+      digest: `sha256-${sha256Hex(enc.encode(doc.text))}`,
+      mediaType: 'text/plain',
+      ...(doc.namespace ? { namespace: doc.namespace } : {}),
+      parserVersion: 'knolo-raw-v1',
+      analyzerVersion: `${resolveAnalyzerProfile(pack.meta.analyzer?.id as any).id}@${analyzerProfileDigest(resolveAnalyzerProfile(pack.meta.analyzer?.id as any))}`,
+      chunking: { strategy: 'document', version: '1' },
+    })),
+  };
   const sections: Section[] = [
-    { name: 'metadata', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify({ ...pack.meta, version: 4, format: 'v4' })) },
-    { name: 'lexicon', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify([...pack.lexicon.entries()])) },
-    { name: 'postings', schema: 1, encoding: 'raw', required: true, capabilities: [], bytes: u32Bytes(pack.postings) },
-    { name: 'chunks', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify(pack.blocks.map((text, i) => analyzeChunk(text, i, pack)))) },
-    { name: 'manifest', schema: 1, encoding: 'json', required: true, capabilities: [], bytes: enc.encode(JSON.stringify(manifest)) },
+    {
+      name: 'metadata',
+      schema: 1,
+      encoding: 'json',
+      required: true,
+      capabilities: [],
+      bytes: enc.encode(
+        JSON.stringify({ ...pack.meta, version: 4, format: 'v4' })
+      ),
+    },
+    {
+      name: 'lexicon',
+      schema: 1,
+      encoding: 'json',
+      required: true,
+      capabilities: [],
+      bytes: enc.encode(JSON.stringify([...pack.lexicon.entries()])),
+    },
+    {
+      name: 'postings',
+      schema: 1,
+      encoding: 'raw',
+      required: true,
+      capabilities: [],
+      bytes: u32Bytes(pack.postings),
+    },
+    {
+      name: 'chunks',
+      schema: 1,
+      encoding: 'json',
+      required: true,
+      capabilities: [],
+      bytes: enc.encode(
+        JSON.stringify(
+          pack.blocks.map((text, i) => analyzeChunk(text, i, pack))
+        )
+      ),
+    },
+    {
+      name: 'manifest',
+      schema: 1,
+      encoding: 'json',
+      required: true,
+      capabilities: [],
+      bytes: enc.encode(JSON.stringify(manifest)),
+    },
   ];
   if (pack.semantic) {
-    sections.push({ name: 'semantic', schema: 1, encoding: 'json', required: false, capabilities: ['semantic'], bytes: enc.encode(JSON.stringify({ ...pack.semantic, vecs: Array.from(pack.semantic.vecs), scales: pack.semantic.scales ? Array.from(pack.semantic.scales) : undefined })) });
+    sections.push({
+      name: 'semantic',
+      schema: 1,
+      encoding: 'json',
+      required: false,
+      capabilities: ['semantic'],
+      bytes: enc.encode(
+        JSON.stringify({
+          ...pack.semantic,
+          vecs: Array.from(pack.semantic.vecs),
+          scales: pack.semantic.scales
+            ? Array.from(pack.semantic.scales)
+            : undefined,
+        })
+      ),
+    });
   }
-  if (pack.claimGraph) sections.push({ name: 'claims', schema: 1, encoding: 'json', required: false, capabilities: ['claims'], bytes: enc.encode(JSON.stringify(pack.claimGraph)) });
+  if (pack.claimGraph)
+    sections.push({
+      name: 'claims',
+      schema: 1,
+      encoding: 'json',
+      required: false,
+      capabilities: ['claims'],
+      bytes: enc.encode(JSON.stringify(pack.claimGraph)),
+    });
 
   const manifestDigest = `sha256-${sha256Hex(sections.find((s) => s.name === 'manifest')!.bytes)}`;
   let directory: DirectoryEntry[] = [];
   let headerLength = FIXED_HEADER;
   for (let attempt = 0; attempt < 4; attempt++) {
     let offset = headerLength;
-    directory = sections.map((s) => { const entry = { name: s.name, schema: s.schema, encoding: s.encoding, required: s.required, capabilities: s.capabilities, offset, length: s.bytes.byteLength, digest: `sha256-${sha256Hex(s.bytes)}` }; offset += s.bytes.byteLength; return entry; });
+    directory = sections.map((s) => {
+      const entry = {
+        name: s.name,
+        schema: s.schema,
+        encoding: s.encoding,
+        required: s.required,
+        capabilities: s.capabilities,
+        offset,
+        length: s.bytes.byteLength,
+        digest: `sha256-${sha256Hex(s.bytes)}`,
+      };
+      offset += s.bytes.byteLength;
+      return entry;
+    });
     const dirBytes = enc.encode(JSON.stringify(directory));
-    const next = FIXED_HEADER + enc.encode(JSON.stringify(manifest)).byteLength + dirBytes.byteLength;
+    const next =
+      FIXED_HEADER +
+      enc.encode(JSON.stringify(manifest)).byteLength +
+      dirBytes.byteLength;
     if (next === headerLength) break;
     headerLength = next;
   }
@@ -61,10 +176,22 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   const out = new Uint8Array(total);
   const dv = new DataView(out.buffer);
   for (let i = 0; i < 8; i++) out[i] = PACK_V4_MAGIC.charCodeAt(i);
-  dv.setUint16(8, 4, true); dv.setUint16(10, 0, true); dv.setUint32(12, headerLength, true);
-  dv.setUint32(16, sections.length, true); dv.setUint32(20, manifestBytes.byteLength, true); dv.setUint32(24, dirBytes.byteLength, true); dv.setUint32(28, 0, true);
-  let at = FIXED_HEADER; out.set(manifestBytes, at); at += manifestBytes.byteLength; out.set(dirBytes, at); at += dirBytes.byteLength;
-  for (const section of sections) { out.set(section.bytes, at); at += section.bytes.byteLength; }
+  dv.setUint16(8, 4, true);
+  dv.setUint16(10, 0, true);
+  dv.setUint32(12, headerLength, true);
+  dv.setUint32(16, sections.length, true);
+  dv.setUint32(20, manifestBytes.byteLength, true);
+  dv.setUint32(24, dirBytes.byteLength, true);
+  dv.setUint32(28, 0, true);
+  let at = FIXED_HEADER;
+  out.set(manifestBytes, at);
+  at += manifestBytes.byteLength;
+  out.set(dirBytes, at);
+  at += dirBytes.byteLength;
+  for (const section of sections) {
+    out.set(section.bytes, at);
+    at += section.bytes.byteLength;
+  }
   const packDigest = `sha256-${sha256Hex(out.slice(headerLength))}`;
   writeAscii(out, 32, manifestDigest, DIGEST_FIELD);
   writeAscii(out, 32 + DIGEST_FIELD, packDigest, DIGEST_FIELD);
@@ -77,7 +204,23 @@ export function isPackV4(buf: ArrayBuffer): boolean {
   return String.fromCharCode(...bytes) === PACK_V4_MAGIC;
 }
 
-export function inspectPackV4(buf: ArrayBuffer): { format: 4; version: number; flags: number; sections: Array<{ name: string; schema: number; encoding: string; required: boolean; offset: number; length: number; digest: string }>; manifest: PackManifestV4; manifestDigest: string; packDigest: string } {
+export function inspectPackV4(buf: ArrayBuffer): {
+  format: 4;
+  version: number;
+  flags: number;
+  sections: Array<{
+    name: string;
+    schema: number;
+    encoding: string;
+    required: boolean;
+    offset: number;
+    length: number;
+    digest: string;
+  }>;
+  manifest: PackManifestV4;
+  manifestDigest: string;
+  packDigest: string;
+} {
   const container = readVerifiedContainer(buf);
   return {
     format: 4,
@@ -91,7 +234,11 @@ export function inspectPackV4(buf: ArrayBuffer): { format: 4; version: number; f
 }
 
 export function parsePackV4(buf: ArrayBuffer): Pack {
-  const { sections, manifestDigest, packDigest: storedPackDigest } = readVerifiedContainer(buf);
+  const {
+    sections,
+    manifestDigest,
+    packDigest: storedPackDigest,
+  } = readVerifiedContainer(buf);
   const json = (name: string) => {
     try {
       return JSON.parse(decodeStrictUtf8(sections.get(name)!));
@@ -102,50 +249,82 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
   const meta = json('metadata');
   const entries = json('lexicon');
   const chunks = json('chunks');
-  if (!isPlainObject(meta) || meta.version !== 4 || !Array.isArray(entries) || !Array.isArray(chunks)) {
+  if (
+    !isPlainObject(meta) ||
+    !hasOwn(meta, 'version') ||
+    meta.version !== 4 ||
+    !Array.isArray(entries) ||
+    !Array.isArray(chunks)
+  ) {
     throw new Error('Invalid v4 required section schema.');
   }
   const postingsBytes = sections.get('postings')!;
-  if (postingsBytes.byteLength % 4) throw new Error('Invalid v4 postings section length.');
+  if (postingsBytes.byteLength % 4)
+    throw new Error('Invalid v4 postings section length.');
   const postings = new Uint32Array(postingsBytes.byteLength / 4);
-  const pdv = new DataView(postingsBytes.buffer, postingsBytes.byteOffset, postingsBytes.byteLength);
-  for (let i = 0; i < postings.length; i++) postings[i] = pdv.getUint32(i * 4, true);
-  if (
-    chunks.some(
-      (x: unknown) =>
-        !isPlainObject(x) ||
-        typeof x.text !== 'string' ||
-        !isOptionalNullableString(x.heading) ||
-        !isOptionalNullableString(x.docId) ||
-        !isOptionalNullableString(x.namespace) ||
-        (x.len !== undefined &&
-          (typeof x.len !== 'number' ||
-            !Number.isSafeInteger(x.len) ||
-            x.len < 0 ||
-            Object.is(x.len, -0)))
-    )
-  ) {
-    throw new Error('Invalid v4 chunk or lexicon schema.');
+  const pdv = new DataView(
+    postingsBytes.buffer,
+    postingsBytes.byteOffset,
+    postingsBytes.byteLength
+  );
+  for (let i = 0; i < postings.length; i++)
+    postings[i] = pdv.getUint32(i * 4, true);
+  const parsedChunks: PackChunk[] = [];
+  const blocks: string[] = [];
+  const headings: (string | null)[] = [];
+  const docIds: (string | null)[] = [];
+  const namespaces: (string | null)[] = [];
+  const blockTokenLens: number[] = [];
+  for (let i = 0; i < chunks.length; i += 1) {
+    if (!hasOwn(chunks, i)) {
+      throw new Error('Invalid v4 chunk or lexicon schema.');
+    }
+    const x = chunks[i];
+    if (!isPlainObject(x) || !hasOwn(x, 'text') || typeof x.text !== 'string') {
+      throw new Error('Invalid v4 chunk or lexicon schema.');
+    }
+    const heading = hasOwn(x, 'heading') ? x.heading : undefined;
+    const docId = hasOwn(x, 'docId') ? x.docId : undefined;
+    const namespace = hasOwn(x, 'namespace') ? x.namespace : undefined;
+    const len = hasOwn(x, 'len') ? x.len : undefined;
+    if (
+      !isOptionalNullableString(heading) ||
+      !isOptionalNullableString(docId) ||
+      !isOptionalNullableString(namespace) ||
+      (len !== undefined && !isNonNegativeSafeInt(len))
+    ) {
+      throw new Error('Invalid v4 chunk or lexicon schema.');
+    }
+    parsedChunks.push(x as PackChunk);
+    blocks.push(x.text);
+    headings.push((heading as string | null | undefined) ?? null);
+    docIds.push((docId as string | null | undefined) ?? null);
+    namespaces.push((namespace as string | null | undefined) ?? null);
+    blockTokenLens.push((len as number | undefined) ?? 0);
   }
-  const parsedChunks = chunks as PackChunk[];
-  const blocks = parsedChunks.map((x) => x.text);
-  const headings = parsedChunks.map((x) => x.heading ?? null);
-  const docIds = parsedChunks.map((x) => x.docId ?? null);
-  const namespaces = parsedChunks.map((x) => x.namespace ?? null);
-  const blockTokenLens = parsedChunks.map((x) => x.len ?? 0);
-  if (blocks.length !== (meta.stats as { blocks?: unknown } | undefined)?.blocks) {
+  const rawStats = hasOwn(meta, 'stats') ? meta.stats : undefined;
+  const declaredBlocks =
+    isPlainObject(rawStats) && hasOwn(rawStats, 'blocks')
+      ? rawStats.blocks
+      : undefined;
+  if (blocks.length !== declaredBlocks) {
     throw new Error('Invalid v4 chunk or lexicon schema.');
   }
   const lexicon = new Map<string, number>();
   const seenTermIds = new Set<number>();
-  for (const x of entries) {
+  for (let i = 0; i < entries.length; i += 1) {
+    if (!hasOwn(entries, i)) {
+      throw new Error('Invalid v4 chunk or lexicon schema.');
+    }
+    const x = entries[i];
     if (
       !Array.isArray(x) ||
       x.length !== 2 ||
+      !hasOwn(x, 0) ||
+      !hasOwn(x, 1) ||
       typeof x[0] !== 'string' ||
-      typeof x[1] !== 'number' ||
-      !Number.isSafeInteger(x[1]) ||
-      x[1] < 1 ||
+      !isPositiveSafeInt(x[1]) ||
+      x[1] > MAX_UINT32 ||
       lexicon.has(x[0]) ||
       seenTermIds.has(x[1])
     ) {
@@ -157,31 +336,56 @@ export function parsePackV4(buf: ArrayBuffer): Pack {
   let semantic: Pack['semantic'];
   if (sections.has('semantic')) {
     const value = json('semantic');
+    if (!isPlainObject(value)) {
+      throw new Error('Invalid v4 semantic section schema.');
+    }
+    const encoding = hasOwn(value, 'encoding') ? value.encoding : undefined;
+    const modelId = hasOwn(value, 'modelId') ? value.modelId : undefined;
+    const perVectorScale = hasOwn(value, 'perVectorScale')
+      ? value.perVectorScale
+      : undefined;
+    const dims = hasOwn(value, 'dims') ? value.dims : undefined;
+    const rawVecs = hasOwn(value, 'vecs') ? value.vecs : undefined;
+    const rawScales = hasOwn(value, 'scales') ? value.scales : undefined;
     if (
-      !isPlainObject(value) ||
-      value.encoding !== 'int8_l2norm' ||
-      (value.modelId !== undefined && typeof value.modelId !== 'string') ||
-      (value.perVectorScale !== undefined && typeof value.perVectorScale !== 'boolean') ||
-      !Array.isArray(value.vecs) ||
-      !Number.isSafeInteger(value.dims) ||
-      (value.dims as number) < 1 ||
-      value.vecs.length !== blocks.length * (value.dims as number) ||
-      value.vecs.some((v: unknown) => typeof v !== 'number' || !Number.isInteger(v) || v < -128 || v > 127) ||
-      (value.scales !== undefined &&
-        (!Array.isArray(value.scales) ||
-          value.scales.length !== blocks.length ||
-          value.scales.some((v: unknown) => typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 65535)))
+      encoding !== 'int8_l2norm' ||
+      (modelId !== undefined && typeof modelId !== 'string') ||
+      (perVectorScale !== undefined && typeof perVectorScale !== 'boolean') ||
+      !isPositiveSafeInt(dims) ||
+      !Array.isArray(rawVecs)
     ) {
+      throw new Error('Invalid v4 semantic section schema.');
+    }
+    const expectedVecLen = blocks.length * dims;
+    if (
+      !Number.isSafeInteger(expectedVecLen) ||
+      rawVecs.length !== expectedVecLen ||
+      !isValidIntArray(rawVecs, -128, 127)
+    ) {
+      throw new Error('Invalid v4 semantic section schema.');
+    }
+    if (rawScales !== undefined) {
+      if (
+        !Array.isArray(rawScales) ||
+        rawScales.length !== blocks.length ||
+        !isValidIntArray(rawScales, 0, 65535)
+      ) {
+        throw new Error('Invalid v4 semantic section schema.');
+      }
+    } else if (perVectorScale === true) {
       throw new Error('Invalid v4 semantic section schema.');
     }
     semantic = {
       version: 1,
-      modelId: value.modelId ?? '',
-      dims: value.dims as number,
+      modelId: modelId ?? '',
+      dims,
       encoding: 'int8_l2norm',
-      perVectorScale: value.perVectorScale ?? false,
-      vecs: Int8Array.from(value.vecs as number[]),
-      scales: Array.isArray(value.scales) ? Uint16Array.from(value.scales as number[]) : undefined,
+      perVectorScale: perVectorScale ?? false,
+      vecs: Int8Array.from(rawVecs as number[]),
+      scales:
+        rawScales !== undefined
+          ? Uint16Array.from(rawScales as number[])
+          : undefined,
     };
   }
   let claimGraph: Pack['claimGraph'];
@@ -238,11 +442,18 @@ function readVerifiedContainer(buf: ArrayBuffer): {
   }
   const manifestStart = FIXED_HEADER;
   const dirStart = manifestStart + manifestLength;
-  if (dirStart + directoryLength !== headerLength || headerLength > buf.byteLength) {
+  if (
+    dirStart + directoryLength !== headerLength ||
+    headerLength > buf.byteLength
+  ) {
     throw new Error('Invalid v4 pack header length.');
   }
   const raw = new Uint8Array(buf);
-  const headerManifestBytes = new Uint8Array(buf, manifestStart, manifestLength);
+  const headerManifestBytes = new Uint8Array(
+    buf,
+    manifestStart,
+    manifestLength
+  );
   const manifestDigest = readAscii(raw, 32, DIGEST_FIELD);
   if (manifestDigest !== `sha256-${sha256Hex(headerManifestBytes)}`) {
     throw new Error('v4 manifest digest mismatch.');
@@ -251,13 +462,17 @@ function readVerifiedContainer(buf: ArrayBuffer): {
   let directory: unknown;
   try {
     manifest = JSON.parse(decodeStrictUtf8(headerManifestBytes));
-    directory = JSON.parse(decodeStrictUtf8(new Uint8Array(buf, dirStart, directoryLength)));
+    directory = JSON.parse(
+      decodeStrictUtf8(new Uint8Array(buf, dirStart, directoryLength))
+    );
   } catch {
     throw new Error('Invalid v4 pack manifest or section directory.');
   }
   if (
     !isPlainObject(manifest) ||
+    !hasOwn(manifest, 'version') ||
     manifest.version !== 4 ||
+    !hasOwn(manifest, 'sources') ||
     !Array.isArray(manifest.sources) ||
     !Array.isArray(directory) ||
     directory.length !== sectionCount
@@ -266,45 +481,72 @@ function readVerifiedContainer(buf: ArrayBuffer): {
   }
   const sections = new Map<string, Uint8Array>();
   const ranges: Array<{ start: number; end: number; name: string }> = [];
-  for (const entry of directory) {
+  for (let i = 0; i < directory.length; i += 1) {
+    if (!hasOwn(directory, i)) {
+      throw new Error('Invalid v4 section: .');
+    }
+    const entry = directory[i];
+    if (!isPlainObject(entry)) {
+      throw new Error('Invalid v4 section: .');
+    }
+    const name = hasOwn(entry, 'name') ? entry.name : undefined;
+    const schema = hasOwn(entry, 'schema') ? entry.schema : undefined;
+    const encoding = hasOwn(entry, 'encoding') ? entry.encoding : undefined;
+    const required = hasOwn(entry, 'required') ? entry.required : undefined;
+    const capabilities = hasOwn(entry, 'capabilities')
+      ? entry.capabilities
+      : undefined;
+    const digest = hasOwn(entry, 'digest') ? entry.digest : undefined;
+    const rawOffset = hasOwn(entry, 'offset') ? entry.offset : undefined;
+    const rawLength = hasOwn(entry, 'length') ? entry.length : undefined;
     if (
-      !isPlainObject(entry) ||
-      typeof entry.name !== 'string' ||
-      entry.name.length === 0 ||
-      typeof entry.required !== 'boolean' ||
-      typeof entry.digest !== 'string' ||
-      !Number.isSafeInteger(entry.offset) ||
-      !Number.isSafeInteger(entry.length) ||
-      (entry.offset as number) < headerLength ||
-      (entry.offset as number) > buf.byteLength ||
-      (entry.length as number) < 0 ||
-      (entry.length as number) > MAX_SECTION ||
-      (entry.length as number) > buf.byteLength - (entry.offset as number) ||
-      sections.has(entry.name)
+      typeof name !== 'string' ||
+      name.length === 0 ||
+      !isPositiveSafeInt(schema) ||
+      (encoding !== 'json' && encoding !== 'raw') ||
+      typeof required !== 'boolean' ||
+      !isStringArray(capabilities) ||
+      typeof digest !== 'string' ||
+      !isNonNegativeSafeInt(rawOffset) ||
+      !isNonNegativeSafeInt(rawLength) ||
+      rawOffset < headerLength ||
+      rawOffset > buf.byteLength ||
+      rawLength > MAX_SECTION ||
+      rawLength > buf.byteLength - rawOffset ||
+      sections.has(name) ||
+      (REQUIRED_SECTION_SET.has(name) && !required)
     ) {
-      throw new Error(`Invalid v4 section: ${String(isPlainObject(entry) ? entry.name ?? '' : '')}.`);
+      throw new Error(
+        `Invalid v4 section: ${typeof name === 'string' ? name : ''}.`
+      );
     }
-    if (entry.required && !KNOWN_SECTIONS.has(entry.name)) {
-      throw new Error(`Unsupported required v4 section: ${entry.name}.`);
+    if (required && !KNOWN_SECTIONS.has(name)) {
+      throw new Error(`Unsupported required v4 section: ${name}.`);
     }
-    const offset = entry.offset as number;
-    const length = entry.length as number;
-    const bytes = new Uint8Array(buf, offset, length);
-    ranges.push({ start: offset, end: offset + length, name: entry.name });
-    if (entry.digest !== `sha256-${sha256Hex(bytes)}`) {
-      throw new Error(`v4 section digest mismatch: ${entry.name}.`);
+    const bytes = new Uint8Array(buf, rawOffset, rawLength);
+    ranges.push({ start: rawOffset, end: rawOffset + rawLength, name });
+    if (digest !== `sha256-${sha256Hex(bytes)}`) {
+      throw new Error(`v4 section digest mismatch: ${name}.`);
     }
-    sections.set(entry.name, bytes);
+    sections.set(name, bytes);
   }
   ranges.sort((a, b) => a.start - b.start);
   for (let i = 1; i < ranges.length; i++) {
     if (ranges[i].start < ranges[i - 1].end) {
-      throw new Error(`Overlapping v4 sections: ${ranges[i - 1].name} and ${ranges[i].name}.`);
+      throw new Error(
+        `Overlapping v4 sections: ${ranges[i - 1].name} and ${ranges[i].name}.`
+      );
     }
   }
   const storedPackDigest = readAscii(raw, 32 + DIGEST_FIELD, DIGEST_FIELD);
-  const sectionEnd = ranges.reduce((end, range) => Math.max(end, range.end), headerLength);
-  if (storedPackDigest !== `sha256-${sha256Hex(new Uint8Array(buf, headerLength, sectionEnd - headerLength))}`) {
+  const sectionEnd = ranges.reduce(
+    (end, range) => Math.max(end, range.end),
+    headerLength
+  );
+  if (
+    storedPackDigest !==
+    `sha256-${sha256Hex(new Uint8Array(buf, headerLength, sectionEnd - headerLength))}`
+  ) {
     throw new Error('v4 pack digest mismatch.');
   }
   for (const required of REQUIRED_SECTIONS) {
@@ -327,7 +569,53 @@ function readVerifiedContainer(buf: ArrayBuffer): {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasOwn(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+  return isNonNegativeSafeInt(value) && value >= 1;
+}
+
+function isStringArray(value: unknown): value is string[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!hasOwn(value, i) || typeof value[i] !== 'string') return false;
+  }
+  return true;
+}
+
+function isValidIntArray(value: unknown[], min: number, max: number): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    if (!hasOwn(value, i)) return false;
+    const item = value[i];
+    if (
+      typeof item !== 'number' ||
+      !Number.isInteger(item) ||
+      Object.is(item, -0) ||
+      item < min ||
+      item > max
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function isOptionalNullableString(value: unknown): boolean {
@@ -353,16 +641,68 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
   return true;
 }
 
-function u32Bytes(values: Uint32Array): Uint8Array { const out = new Uint8Array(values.length * 4); const dv = new DataView(out.buffer); for (let i=0;i<values.length;i++) dv.setUint32(i*4, values[i], true); return out; }
-function writeAscii(out: Uint8Array, offset: number, value: string, length: number): void { const bytes = new TextEncoder().encode(value); if (bytes.length > length) throw new Error('Digest exceeds v4 header field.'); out.set(bytes, offset); }
-function readAscii(out: Uint8Array, offset: number, length: number): string { return new TextDecoder('utf-8', { fatal: true }).decode(out.slice(offset, offset + length)).replace(/\0+$/, ''); }
+function u32Bytes(values: Uint32Array): Uint8Array {
+  const out = new Uint8Array(values.length * 4);
+  const dv = new DataView(out.buffer);
+  for (let i = 0; i < values.length; i++) dv.setUint32(i * 4, values[i], true);
+  return out;
+}
+function writeAscii(
+  out: Uint8Array,
+  offset: number,
+  value: string,
+  length: number
+): void {
+  const bytes = new TextEncoder().encode(value);
+  if (bytes.length > length) throw new Error('Digest exceeds v4 header field.');
+  out.set(bytes, offset);
+}
+function readAscii(out: Uint8Array, offset: number, length: number): string {
+  return new TextDecoder('utf-8', { fatal: true })
+    .decode(out.slice(offset, offset + length))
+    .replace(/\0+$/, '');
+}
 
 function analyzeChunk(text: string, id: number, pack: Pack): PackChunk {
   const lines = text.split(/\r?\n/);
-  const codeSymbols = [...text.matchAll(/\b(?:class|interface|function|const|let|var|def|fn)\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1]);
-  const paths = [...text.matchAll(/(?:^|[\s"'`])((?:\.\.?\/|[A-Za-z]:[\\/])[\w./\\-]+)/g)].map((m) => m[1]);
+  const codeSymbols = [
+    ...text.matchAll(
+      /\b(?:class|interface|function|const|let|var|def|fn)\s+([A-Za-z_$][\w$]*)/g
+    ),
+  ].map((m) => m[1]);
+  const paths = [
+    ...text.matchAll(/(?:^|[\s"'`])((?:\.\.?\/|[A-Za-z]:[\\/])[\w./\\-]+)/g),
+  ].map((m) => m[1]);
   const tableLines = lines.filter((line) => /^\s*\|.*\|\s*$/.test(line));
-  const tableHeaders = tableLines[0] ? tableLines[0].split('|').map((x) => x.trim()).filter(Boolean) : [];
-  const kind: PackChunk['kind'] = codeSymbols.length || /```/.test(text) ? 'code' : tableLines.length > 1 ? 'table' : /^\s*#/.test(text) ? 'markdown' : 'document';
-  return { id, text, displayText: text, fieldedText: [pack.headings?.[id] ?? '', text, ...codeSymbols, ...paths].filter(Boolean).join(' '), heading: pack.headings?.[id] ?? null, docId: pack.docIds?.[id] ?? null, namespace: pack.namespaces?.[id] ?? null, len: pack.blockTokenLens?.[id] ?? 0, span: { start: 0, end: text.length, lineStart: 1, lineEnd: lines.length }, kind, codeSymbols: [...new Set(codeSymbols)].sort(), paths: [...new Set(paths)].sort(), tableHeaders };
+  const tableHeaders = tableLines[0]
+    ? tableLines[0]
+        .split('|')
+        .map((x) => x.trim())
+        .filter(Boolean)
+    : [];
+  const kind: PackChunk['kind'] =
+    codeSymbols.length || /```/.test(text)
+      ? 'code'
+      : tableLines.length > 1
+        ? 'table'
+        : /^\s*#/.test(text)
+          ? 'markdown'
+          : 'document';
+  return {
+    id,
+    text,
+    displayText: text,
+    fieldedText: [pack.headings?.[id] ?? '', text, ...codeSymbols, ...paths]
+      .filter(Boolean)
+      .join(' '),
+    heading: pack.headings?.[id] ?? null,
+    docId: pack.docIds?.[id] ?? null,
+    namespace: pack.namespaces?.[id] ?? null,
+    len: pack.blockTokenLens?.[id] ?? 0,
+    span: { start: 0, end: text.length, lineStart: 1, lineEnd: lines.length },
+    kind,
+    codeSymbols: [...new Set(codeSymbols)].sort(),
+    paths: [...new Set(paths)].sort(),
+    tableHeaders,
+  };
 }
