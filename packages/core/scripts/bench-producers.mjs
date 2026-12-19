@@ -179,12 +179,23 @@ function assertObject(value, label) {
 }
 
 function readProp(obj, key, label) {
+  let hasOwn;
+  try {
+    hasOwn = Object.prototype.hasOwnProperty.call(obj, key);
+  } catch {
+    throw new TypeError(`${label}.${key} could not be read.`);
+  }
+  if (!hasOwn) {
+    return undefined;
+  }
   try {
     return obj[key];
   } catch {
     throw new TypeError(`${label}.${key} could not be read.`);
   }
 }
+
+const MAX_ARRAY_LENGTH = 0xffffffff;
 
 function readStrictArray(value, label) {
   let isArr = false;
@@ -202,32 +213,32 @@ function readStrictArray(value, label) {
   } catch {
     throw new TypeError(`${label} length could not be read.`);
   }
-  validateSafeInt(len, `${label}.length`, 0);
+  validateSafeInt(len, `${label}.length`, 0, MAX_ARRAY_LENGTH);
   const items = [];
   for (let i = 0; i < len; i += 1) {
-    let desc;
+    let hasOwn;
     try {
-      desc = Object.getOwnPropertyDescriptor(value, i);
+      hasOwn = Object.prototype.hasOwnProperty.call(value, i);
     } catch {
       throw new TypeError(`${label}[${i}] could not be read.`);
     }
-    if (!desc) {
+    if (!hasOwn) {
       throw new RangeError(`${label} must not be sparse (missing index ${i}).`);
     }
     let item;
-    if (Object.prototype.hasOwnProperty.call(desc, 'value')) {
-      item = desc.value;
-    } else if (
-      Object.prototype.hasOwnProperty.call(desc, 'get') &&
-      typeof desc.get === 'function'
-    ) {
-      try {
-        item = desc.get.call(value);
-      } catch {
-        throw new TypeError(`${label}[${i}] getter threw.`);
-      }
-    } else {
-      throw new RangeError(`${label}[${i}] is unreadable.`);
+    try {
+      item = value[i];
+    } catch {
+      throw new TypeError(`${label}[${i}] could not be read.`);
+    }
+    let currentLen;
+    try {
+      currentLen = value.length;
+    } catch {
+      throw new TypeError(`${label} length could not be read.`);
+    }
+    if (currentLen !== len) {
+      throw new RangeError(`${label} length changed during read.`);
     }
     items.push(item);
   }

@@ -334,7 +334,7 @@ test('v2 hardening: referenceOf tuple/binding validation & no-aliasing, finish b
   try {
     assert.throws(
       () => score({ proposed: setterArr, reference: [] }),
-      RangeError
+      TypeError
     );
   } finally {
     delete Object.prototype.get;
@@ -418,6 +418,125 @@ test('CLI subprocess smoke test executes bench-producers.mjs via isMainModule()'
     const written = JSON.parse(fs.readFileSync(outFile, 'utf8'));
     assert.equal(written.scenariosPerDomain, 1);
     assert.equal(written.producers.length, 3);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('v3 hardening: readStrictArray Proxy get traps, length bounds/TOCTOU, and readProp prototype/null-proto safety', () => {
+  // Legitimate Proxy get trap must be honored
+  const mapped = new Proxy(['x', 'y'], {
+    get(target, prop, receiver) {
+      if (prop === '0') return 'a';
+      if (prop === '1') return 'b';
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const res = score({ proposed: mapped, reference: ['a', 'b'] });
+  assert.equal(res.hit, 2);
+  assert.equal(res.proposed, 2);
+  assert.equal(res.reference, 2);
+
+  // Throwing Proxy get trap and getOwnPropertyDescriptor trap
+  const throwingGet = new Proxy(['a'], {
+    get(target, prop, receiver) {
+      if (prop === '0') throw new Error('get trap boom');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () => score({ proposed: throwingGet, reference: [] }),
+    TypeError
+  );
+
+  const throwingHasOwn = new Proxy(['a'], {
+    getOwnPropertyDescriptor(target, prop) {
+      if (prop === '0') throw new Error('descriptor trap boom');
+      return Reflect.getOwnPropertyDescriptor(target, prop);
+    },
+  });
+  assert.throws(
+    () => score({ proposed: throwingHasOwn, reference: [] }),
+    TypeError
+  );
+
+  // Length exceeding uint32 max (0xffffffff)
+  const hugeLen = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return 0x100000000;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(() => score({ proposed: hugeLen, reference: [] }), RangeError);
+
+  // TOCTOU length mutation during element read
+  const mutating = ['a', 'b'];
+  Object.defineProperty(mutating, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      mutating.push('c');
+      return 'a';
+    },
+  });
+  assert.throws(() => score({ proposed: mutating, reference: [] }), RangeError);
+
+  // readProp: throwing getter, throwing Proxy get trap, Object.prototype pollution, and Object.create(null)
+  const throwingOpt = {};
+  Object.defineProperty(throwingOpt, 'scenarios', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      throw new Error('opt getter boom');
+    },
+  });
+  assert.throws(() => runProducersBenchmark(throwingOpt), TypeError);
+
+  const throwingOptProxy = new Proxy(
+    { scenarios: 1 },
+    {
+      get() {
+        throw new Error('opt proxy boom');
+      },
+    }
+  );
+  assert.throws(() => runProducersBenchmark(throwingOptProxy), TypeError);
+
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'knolo-bench-producers-v3-')
+  );
+  try {
+    const outFile = path.join(tmpDir, 'out.json');
+    Object.defineProperty(Object.prototype, 'silent', {
+      value: 'not-a-boolean',
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(Object.prototype, 'scenarios', {
+      value: -1,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const report = runProducersBenchmark({
+        scenarios: 1,
+        domains: ['generic'],
+        output: outFile,
+      });
+      assert.equal(report.scenariosPerDomain, 1);
+
+      const nullProtoOpts = Object.assign(Object.create(null), {
+        scenarios: 1,
+        domains: ['generic'],
+        output: outFile,
+        silent: true,
+      });
+      const nullReport = runProducersBenchmark(nullProtoOpts);
+      assert.equal(nullReport.scenariosPerDomain, 1);
+    } finally {
+      delete Object.prototype.silent;
+      delete Object.prototype.scenarios;
+    }
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
