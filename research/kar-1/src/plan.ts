@@ -1,8 +1,18 @@
 import { floorMicros } from './cover.js';
 import { isFrontier } from './graph.js';
-import { FRONTIERS, PROFILES, type Bounds, type Frontier, type Plan, type WitnessRecord } from './types.js';
+import {
+  FRONTIERS,
+  PROFILES,
+  type Bounds,
+  type Frontier,
+  type Plan,
+  type WitnessRecord,
+} from './types.js';
 
-function onlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+function onlyKeys(
+  value: Record<string, unknown>,
+  allowed: readonly string[]
+): boolean {
   return Object.keys(value).every((key) => allowed.includes(key));
 }
 
@@ -11,7 +21,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function integer(value: unknown): value is number {
-  return typeof value === 'number' && Number.isInteger(value) && Number.isSafeInteger(value);
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    Number.isSafeInteger(value)
+  );
 }
 
 function stringList(value: unknown): string[] | null {
@@ -19,7 +33,8 @@ function stringList(value: unknown): string[] | null {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const item of value) {
-    if (typeof item !== 'string' || item.length === 0 || seen.has(item)) return null;
+    if (typeof item !== 'string' || item.length === 0 || seen.has(item))
+      return null;
     seen.add(item);
     out.push(item);
   }
@@ -28,16 +43,40 @@ function stringList(value: unknown): string[] | null {
 
 export function validatePlan(input: unknown): Plan | null {
   if (!isRecord(input)) return null;
-  if (!onlyKeys(input, [
-    'version', 'anchor', 'frontierMap', 'depth', 'cardinalityBound', 'coverageMode',
-    'requirements', 'floors', 'profile', 'asOf', 'minAuthority', 'bounds', 'lexical',
-  ])) return null;
+  if (
+    !onlyKeys(input, [
+      'version',
+      'anchor',
+      'frontierMap',
+      'depth',
+      'cardinalityBound',
+      'coverageMode',
+      'requirements',
+      'floors',
+      'profile',
+      'asOf',
+      'minAuthority',
+      'bounds',
+      'lexical',
+    ])
+  )
+    return null;
   if (input.version !== 1) return null;
   if (!integer(input.depth) || input.depth < 0) return null;
-  if (!integer(input.cardinalityBound) || input.cardinalityBound < 0) return null;
-  if (input.coverageMode !== 'requirements' && input.coverageMode !== 'nonempty') return null;
-  if (typeof input.profile !== 'string' || !(PROFILES as readonly string[]).includes(input.profile)) return null;
-  if (typeof input.asOf !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.asOf)) return null;
+  if (!integer(input.cardinalityBound) || input.cardinalityBound < 0)
+    return null;
+  if (
+    input.coverageMode !== 'requirements' &&
+    input.coverageMode !== 'nonempty'
+  )
+    return null;
+  if (
+    typeof input.profile !== 'string' ||
+    !(PROFILES as readonly string[]).includes(input.profile)
+  )
+    return null;
+  if (typeof input.asOf !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(input.asOf))
+    return null;
   if (input.minAuthority !== null && !integer(input.minAuthority)) return null;
   const anchor = validateAnchor(input.anchor);
   const frontierMap = validateFrontierMap(input.frontierMap);
@@ -45,9 +84,18 @@ export function validatePlan(input: unknown): Plan | null {
   const floors = validateFloors(input.floors);
   const bounds = validateBounds(input.bounds);
   const lexical = validateLexical(input.lexical);
-  if (!anchor || !frontierMap || !requirements || !floors || !bounds || lexical === undefined) return null;
+  if (
+    !anchor ||
+    !frontierMap ||
+    !requirements ||
+    !floors ||
+    !bounds ||
+    lexical === undefined
+  )
+    return null;
   for (const frontier of FRONTIERS) {
-    if (requirements[frontier].length > bounds.maxRequirementsPerFrontier) return null;
+    if (requirements[frontier].length > bounds.maxRequirementsPerFrontier)
+      return null;
   }
   return {
     version: 1,
@@ -74,11 +122,14 @@ function validateAnchor(input: unknown): Plan['anchor'] | null {
     return { mode: 'recompute', procedure: input.procedure };
   }
   if (input.mode === 'supplied') {
-    if (!onlyKeys(input, ['mode', 'witness']) || !Array.isArray(input.witness)) return null;
+    if (!onlyKeys(input, ['mode', 'witness']) || !Array.isArray(input.witness))
+      return null;
     const witness: WitnessRecord[] = [];
     for (const item of input.witness) {
-      if (!isRecord(item) || !onlyKeys(item, ['nodeId', 'queryTerm'])) return null;
-      if (typeof item.nodeId !== 'string' || item.nodeId.length === 0) return null;
+      if (!isRecord(item) || !onlyKeys(item, ['nodeId', 'queryTerm']))
+        return null;
+      if (typeof item.nodeId !== 'string' || item.nodeId.length === 0)
+        return null;
       const record: WitnessRecord = { nodeId: item.nodeId };
       if (item.queryTerm !== undefined) {
         if (typeof item.queryTerm !== 'string') return null;
@@ -101,11 +152,14 @@ function validateFrontierMap(input: unknown): Record<string, Frontier> | null {
   return map;
 }
 
-function validateFrontierRecord<T>(input: unknown, parse: (value: unknown) => T | null): Record<Frontier, T> | null {
+function validateFrontierRecord<T>(
+  input: unknown,
+  parse: (value: unknown) => T | null
+): Record<Frontier, T> | null {
   if (!isRecord(input) || !onlyKeys(input, FRONTIERS)) return null;
   const out = {} as Record<Frontier, T>;
   for (const frontier of FRONTIERS) {
-    if (!(frontier in input)) return null;
+    if (!Object.prototype.hasOwnProperty.call(input, frontier)) return null;
     const parsed = parse(input[frontier]);
     if (parsed === null) return null;
     out[frontier] = parsed;
@@ -123,8 +177,13 @@ function validateFloors(input: unknown): Record<Frontier, string> | null {
 function validateBounds(input: unknown): Bounds | null {
   if (!isRecord(input)) return null;
   const names = [
-    'maxAnchorNodes', 'maxClosureNodes', 'maxClosureEdges', 'maxFrontierEvidence',
-    'maxRequirementsPerFrontier', 'maxEvidenceBindings', 'maxCoverVisits',
+    'maxAnchorNodes',
+    'maxClosureNodes',
+    'maxClosureEdges',
+    'maxFrontierEvidence',
+    'maxRequirementsPerFrontier',
+    'maxEvidenceBindings',
+    'maxCoverVisits',
   ] as const;
   if (!onlyKeys(input, names)) return null;
   const bounds = {} as Bounds;
@@ -137,8 +196,10 @@ function validateBounds(input: unknown): Bounds | null {
 
 function validateLexical(input: unknown): Plan['lexical'] | null | undefined {
   if (input === null) return null;
-  if (!isRecord(input) || !onlyKeys(input, ['frontier', 'evidenceIds'])) return undefined;
-  if (!isFrontier(input.frontier) || !Array.isArray(input.evidenceIds)) return undefined;
+  if (!isRecord(input) || !onlyKeys(input, ['frontier', 'evidenceIds']))
+    return undefined;
+  if (!isFrontier(input.frontier) || !Array.isArray(input.evidenceIds))
+    return undefined;
   for (const id of input.evidenceIds) {
     if (typeof id !== 'string' || id.length === 0) return undefined;
   }
