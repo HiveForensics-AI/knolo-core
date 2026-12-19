@@ -11,6 +11,9 @@ export type KiteVerification =
   | { ok: true; invarianceRoot: string; verdict: KiteCertificate['verdict'] }
   | { ok: false; code: string; message: string };
 
+const hasOwn = Object.prototype.hasOwnProperty;
+const reflectApply = Reflect.apply;
+
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
@@ -20,25 +23,112 @@ const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer'
 )?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_COPY_WITHIN = TYPED_ARRAY_PROTO.copyWithin;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
 
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
+}
+function readOwnField(record: Record<string, unknown>, key: string): unknown {
+  const desc = Object.getOwnPropertyDescriptor(record, key);
+  if (!desc) return undefined;
+  if (reflectApply(hasOwn, desc, ['value'])) return desc.value;
+  if (typeof desc.get === 'function') {
+    return reflectApply(desc.get, record, []);
+  }
+  return undefined;
 }
 
-function isValidBinaryImage(value: unknown): value is Uint8Array | ArrayBuffer {
-  if (!value || typeof value !== 'object') return false;
-  if (TYPED_ARRAY_TO_STRING_TAG && TYPED_ARRAY_BUFFER) {
+function readBufferByteLength(buffer: unknown): number {
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      if (TYPED_ARRAY_TO_STRING_TAG.call(value) === 'Uint8Array') {
-        const buffer = TYPED_ARRAY_BUFFER.call(value);
-        new Uint8Array(buffer, 0, 0);
-        return true;
+      return reflectApply(ARRAY_BUFFER_BYTE_LENGTH, buffer, []) as number;
+    } catch {
+      // Not an ArrayBuffer; fall through to SharedArrayBuffer.
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    return reflectApply(SHARED_ARRAY_BUFFER_BYTE_LENGTH, buffer, []) as number;
+  }
+  throw new TypeError('unsupported buffer');
+}
+
+function copyBytes(
+  buffer: ArrayBufferLike,
+  byteOffset: number,
+  byteLength: number
+): Uint8Array {
+  const view = new Uint8Array(buffer, byteOffset, byteLength);
+  const copy = new Uint8Array(byteLength);
+  copy.set(view);
+  return copy;
+}
+
+function snapshotValidBinaryImage(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object') return null;
+  if (
+    TYPED_ARRAY_TO_STRING_TAG &&
+    TYPED_ARRAY_BUFFER &&
+    TYPED_ARRAY_BYTE_OFFSET &&
+    TYPED_ARRAY_BYTE_LENGTH &&
+    typeof TYPED_ARRAY_COPY_WITHIN === 'function'
+  ) {
+    try {
+      if (reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) === 'Uint8Array') {
+        // ValidateTypedArray: rejects detached AND out-of-bounds views on resized buffers without invoking Symbol.species.
+        reflectApply(TYPED_ARRAY_COPY_WITHIN, value, [0, 0, 0]);
+        const buffer = reflectApply(
+          TYPED_ARRAY_BUFFER,
+          value,
+          []
+        ) as ArrayBufferLike;
+        const bufferByteLength = readBufferByteLength(buffer);
+        const byteOffset = reflectApply(
+          TYPED_ARRAY_BYTE_OFFSET,
+          value,
+          []
+        ) as number;
+        const byteLength = reflectApply(
+          TYPED_ARRAY_BYTE_LENGTH,
+          value,
+          []
+        ) as number;
+        if (
+          !Number.isSafeInteger(bufferByteLength) ||
+          !Number.isSafeInteger(byteOffset) ||
+          !Number.isSafeInteger(byteLength) ||
+          byteOffset < 0 ||
+          byteLength < 0 ||
+          byteOffset + byteLength > bufferByteLength
+        ) {
+          return null;
+        }
+        // The Uint8Array constructor re-validates bounds natively for both ArrayBuffer and SharedArrayBuffer.
+        return copyBytes(buffer, byteOffset, byteLength);
       }
     } catch {
       // Not a valid non-detached Uint8Array.
@@ -46,20 +136,58 @@ function isValidBinaryImage(value: unknown): value is Uint8Array | ArrayBuffer {
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
-      ARRAY_BUFFER_BYTE_LENGTH.call(value);
-      new Uint8Array(value as ArrayBuffer, 0, 0);
-      return true;
+      const byteLength = reflectApply(
+        ARRAY_BUFFER_BYTE_LENGTH,
+        value,
+        []
+      ) as number;
+      if (!Number.isSafeInteger(byteLength) || byteLength < 0) {
+        return null;
+      }
+      return copyBytes(value as ArrayBuffer, 0, byteLength);
     } catch {
       // Not a valid non-detached ArrayBuffer.
     }
   }
-  return false;
+  return null;
 }
 
-function ownField(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+function normalizeVerificationError(error: unknown): {
+  ok: false;
+  code: string;
+  message: string;
+} {
+  try {
+    if (error && typeof error === 'object') {
+      const isKite = error instanceof KiteError;
+      const isErr = isKite || error instanceof Error;
+      const record = error as { code?: unknown; message?: unknown };
+      const code = isKite ? record.code : undefined;
+      const message = isErr ? record.message : undefined;
+      if (
+        isKite &&
+        typeof code === 'string' &&
+        code.length > 0 &&
+        typeof message === 'string'
+      ) {
+        return { ok: false, code, message };
+      }
+      if (isErr && typeof message === 'string' && message.length > 0) {
+        return {
+          ok: false,
+          code: 'KITE_CERTIFICATE_MISMATCH',
+          message,
+        };
+      }
+    }
+  } catch {
+    // Fall through to safe default.
+  }
+  return {
+    ok: false,
+    code: 'KITE_CERTIFICATE_MISMATCH',
+    message: 'Certificate verification failed.',
+  };
 }
 
 export async function verifyKiteCertificate(input: {
@@ -83,7 +211,7 @@ export async function verifyKiteCertificate(input: {
       };
     }
     const record = input;
-    const question = ownField(record, 'question');
+    const question = readOwnField(record, 'question');
     if (question !== undefined && typeof question !== 'string') {
       return {
         ok: false,
@@ -91,27 +219,27 @@ export async function verifyKiteCertificate(input: {
         message: 'Question must be a string.',
       };
     }
-    const image = ownField(record, 'image');
-    if (!isValidBinaryImage(image)) {
+    const image = snapshotValidBinaryImage(readOwnField(record, 'image'));
+    if (!image) {
       return {
         ok: false,
         code: 'KITE_IMAGE_INVALID',
         message: 'Image must be a Uint8Array or ArrayBuffer.',
       };
     }
-    const claimed = parseKiteCertificate(ownField(record, 'certificate'));
+    const claimed = parseKiteCertificate(readOwnField(record, 'certificate'));
     const session: KiteSession = createKiteSession({
       image,
-      graph: ownField(record, 'graph'),
-      contract: ownField(record, 'contract'),
-      rules: ownField(record, 'rules'),
-      completeness: ownField(record, 'completeness'),
-      changes: ownField(record, 'changes'),
-      bounds: ownField(record, 'bounds'),
+      graph: readOwnField(record, 'graph'),
+      contract: readOwnField(record, 'contract'),
+      rules: readOwnField(record, 'rules'),
+      completeness: readOwnField(record, 'completeness'),
+      changes: readOwnField(record, 'changes'),
+      bounds: readOwnField(record, 'bounds'),
     });
     const fresh = await evaluateKiteSession(session, {
       question,
-      asOf: ownField(record, 'asOf') as string | null | undefined,
+      asOf: readOwnField(record, 'asOf') as string | null | undefined,
     });
     if (!fresh.certificate) {
       return {
@@ -133,16 +261,6 @@ export async function verifyKiteCertificate(input: {
       verdict: fresh.certificate.verdict,
     };
   } catch (error) {
-    if (error instanceof KiteError) {
-      return { ok: false, code: error.code, message: error.message };
-    }
-    return {
-      ok: false,
-      code: 'KITE_CERTIFICATE_MISMATCH',
-      message:
-        error instanceof Error
-          ? error.message
-          : 'Certificate verification failed.',
-    };
+    return normalizeVerificationError(error);
   }
 }
