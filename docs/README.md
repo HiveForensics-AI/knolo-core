@@ -136,6 +136,8 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.5` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
+- [Apache Burr](../examples/burr/README.md) — a Python workflow that resumes
+  a Knolo lookup from SQLite and checks the query again before quoting a chunk.
 - [CrewAI](integrations/crewai.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.5` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
