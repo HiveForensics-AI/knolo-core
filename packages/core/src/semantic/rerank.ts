@@ -24,10 +24,13 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
 )?.get;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (value === null || typeof value !== 'object') {
     return false;
   }
   try {
+    if (Array.isArray(value)) {
+      return false;
+    }
     const proto = Object.getPrototypeOf(value);
     return proto === Object.prototype || proto === null;
   } catch {
@@ -79,12 +82,20 @@ function readOptionalOwnData(
   return desc.value;
 }
 
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function readDenseArray(
   value: unknown,
   maxLength: number,
   label: string
 ): unknown[] {
-  if (!Array.isArray(value)) {
+  if (!safeIsArray(value)) {
     throw new TypeError(`${label} must be an array.`);
   }
   let length: number;
@@ -280,6 +291,9 @@ export function rerankCandidates(params: {
         `params.lexical[${i}].blockId must be a non-negative safe integer.`
       );
     }
+    // Keep score as-is: existing semantic-rerank-large-lists.test.mjs pins
+    // Math.min/Math.max coercion, valueOf() call order, TypeError on Symbol/BigInt,
+    // and fallback-to-1 on NaN/Infinity in minMaxRange().
     lexical.push({ blockId, score: score as number });
   }
 
@@ -364,9 +378,25 @@ function minMax(values: number[]): number[] {
   if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) {
     return values.map(() => 1);
   }
-  return values.map((v) => Math.min(1, Math.max(0, (v - min) / (max - min))));
+  const span = max - min;
+  if (!Number.isFinite(span)) {
+    const halfMin = min * 0.5;
+    const halfSpan = max * 0.5 - halfMin;
+    return values.map((v) =>
+      Math.min(1, Math.max(0, (v * 0.5 - halfMin) / halfSpan))
+    );
+  }
+  return values.map((v) => Math.min(1, Math.max(0, (v - min) / span)));
 }
 
+// Math.min(...values) passes every value as an argument and overflows the
+// call stack for long lists. The minimum and the maximum are folded in two
+// passes, each converting every value to a number once with unary plus in list
+// order, as Math.min(...values) and then Math.max(...values) convert their
+// arguments, and each folding with Math.min or Math.max, so NaN, signed zeros
+// and values that are not numbers give the same result as before, and a value
+// whose conversion has side effects is converted the same number of times.
+// This assumes that Math.min and Math.max are the native functions.
 function minMaxRange(values: number[]): { min: number; max: number } {
   let min = Infinity;
   for (const value of values) min = Math.min(min, +value);

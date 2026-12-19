@@ -127,3 +127,71 @@ test('rerankCandidates preserves valid reranking behavior and handles topN=0', (
   assert.deepEqual(zero.reranked, makeValidParams().lexical);
   assert.equal(zero.semanticScores.size, 0);
 });
+
+test('rerankCandidates handles extreme finite lexical scores [-1e308, 1e308] without NaN', () => {
+  const res = rerankCandidates(
+    makeValidParams({
+      lexical: [
+        { blockId: 1, score: -1e308 },
+        { blockId: 2, score: 0 },
+        { blockId: 3, score: 1e308 },
+      ],
+      topN: 3,
+      blend: { enabled: true, wLex: 1, wSem: 0 },
+    })
+  );
+  for (const item of res.reranked) {
+    assert.equal(Number.isFinite(item.score), true);
+    assert.ok(item.score >= 0 && item.score <= 1);
+  }
+  const byId = new Map(res.reranked.map((r) => [r.blockId, r.score]));
+  assert.equal(byId.get(1), 0);
+  assert.equal(byId.get(2), 0.5);
+  assert.equal(byId.get(3), 1);
+});
+
+test('rerankCandidates rejects revoked Proxy inputs, detached Float32Array, and keeps first duplicate sidecar blockId', () => {
+  const revokedParams = Proxy.revocable(makeValidParams(), {});
+  revokedParams.revoke();
+  assert.throws(() => rerankCandidates(revokedParams.proxy), TypeError);
+
+  const revokedLex = Proxy.revocable([], {});
+  revokedLex.revoke();
+  assert.throws(
+    () => rerankCandidates(makeValidParams({ lexical: revokedLex.proxy })),
+    TypeError
+  );
+
+  const buf = new ArrayBuffer(8);
+  const detached = new Float32Array(buf);
+  detached[0] = 1;
+  detached[1] = 0;
+  structuredClone(buf, { transfer: [buf] });
+  assert.throws(
+    () => rerankCandidates(makeValidParams({ queryEmbedding: detached })),
+    TypeError
+  );
+
+  // Duplicate blockId in sidecar keeps first vector
+  const sidecar = makeValidParams().sidecar;
+  sidecar.blocks = [
+    { blockId: 1, vector: [1, 0] },
+    { blockId: 1, vector: [0, 1] },
+    { blockId: 2, vector: [0, 1] },
+  ];
+  const dupRes = rerankCandidates(
+    makeValidParams({
+      lexical: [
+        { blockId: 1, score: 10 },
+        { blockId: 2, score: 10 },
+      ],
+      sidecar,
+      queryEmbedding: new Float32Array([1, 0]),
+      topN: 2,
+      blend: { enabled: false, wLex: 0, wSem: 1 },
+    })
+  );
+  assert.equal(dupRes.reranked[0].blockId, 1);
+  assert.equal(dupRes.semanticScores.get(1), 1);
+  assert.equal(dupRes.semanticScores.get(2), 0);
+});
