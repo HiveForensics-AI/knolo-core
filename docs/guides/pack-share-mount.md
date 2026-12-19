@@ -183,6 +183,10 @@ A start with no config fails closed:
 node packages/mcp/bin/knolo-mcp.mjs
 ```
 
+`mount add` and `mount remove` write a short temporary file beside the config
+and rename it into place. The config filename can use the filesystem's full
+filename limit. Its directory must allow the receiver to create files.
+
 Start the receiver against the copied image:
 
 ```bash

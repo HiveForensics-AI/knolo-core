@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   access,
   mkdir,
@@ -499,11 +499,9 @@ async function readLock(cwd) {
 async function writeConfig(configPath, value) {
   const directory = path.dirname(configPath);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const tempPath = path.join(
-    directory,
-    `.${path.basename(configPath)}.${process.pid}.next`
-  );
+  const tempPath = path.join(directory, `.knolo-${randomUUID()}.next`);
   await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
+    flag: 'wx',
     mode: 0o600,
   });
   try {
