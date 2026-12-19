@@ -25,7 +25,67 @@ import { pinConfiguredGraphs, type PinnedKarGraph } from './graphs.js';
 
 export type { KnoloAiSdkConfig };
 
-const planSchema = z.record(z.string(), z.unknown());
+function hasOwnProtoKey(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) {
+      continue;
+    }
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        if (Object.prototype.hasOwnProperty.call(current, index)) {
+          stack.push(current[index]);
+        }
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+      return true;
+    }
+    for (const key of Object.keys(current)) {
+      stack.push((current as Record<string, unknown>)[key]);
+    }
+  }
+  return false;
+}
+
+// Zod's z.record() and z.object() silently strip own "__proto__" keys when
+// building their output object, hiding unexpected fields from KITE and KAR
+// validation and mutating tool payloads before verification.
+function guardProto<T extends z.ZodType>(schema: T) {
+  return z.preprocess((value, context) => {
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      hasOwnProtoKey(value)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'JSON objects must not contain an own __proto__ property.',
+      });
+      return z.NEVER;
+    }
+    return value;
+  }, schema);
+}
+
+const jsonObject = guardProto(z.record(z.string(), z.unknown()));
+const planSchema = jsonObject;
+const dossierSchema = guardProto(
+  z.object({
+    manifest: z.unknown(),
+    certificate: z.unknown(),
+    evaluation: z.unknown().optional(),
+    evidenceMarkdown: z.string().optional(),
+  })
+);
 
 function toolFailure(error: unknown): Error {
   if (error instanceof KarError) {
@@ -155,7 +215,6 @@ function knoloToolSet(
         mount.kite !== undefined && mount.agents.includes(config.agentId)
     )
   ) {
-    const jsonObject = z.record(z.string(), z.unknown());
     const kiteSchema = {
       mountId: z.string().min(1),
       contract: jsonObject,
@@ -216,15 +275,8 @@ function knoloToolSet(
         mountId: z.string().min(1),
         proposition: z.string().min(1),
         plan: planSchema,
-        result: z.record(z.string(), z.unknown()).optional(),
-        dossier: z
-          .object({
-            manifest: z.unknown(),
-            certificate: z.unknown(),
-            evaluation: z.unknown().optional(),
-            evidenceMarkdown: z.string().optional(),
-          })
-          .optional(),
+        result: jsonObject.optional(),
+        dossier: dossierSchema.optional(),
       })
       .superRefine((value, context) => {
         const selected =
@@ -257,7 +309,7 @@ function knoloToolSet(
     inputSchema: z.object({
       mountId: z.string().min(1),
       question: z.string().min(1).optional(),
-      answer: z.record(z.string(), z.unknown()),
+      answer: jsonObject,
     }),
     execute: async ({ mountId, question, answer }) =>
       run(() =>
