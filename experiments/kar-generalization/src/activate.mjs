@@ -140,6 +140,12 @@ function indexTokens(tokens) {
 }
 
 function hasPhrase(tokens, phrase, starts, phraseBudget) {
+  // Charge the split cost up front so huge phrases cannot allocate before
+  // the work budget is checked.
+  phraseBudget.remaining -= Math.max(1, phrase.length);
+  if (phraseBudget.remaining < 0) {
+    throw new RangeError('phrase matching exceeds maximum allowed work budget');
+  }
   const parts = phrase.split(' ').filter(Boolean);
   if (parts.length === 0) return false;
   const candidates = starts.get(parts[0]);
