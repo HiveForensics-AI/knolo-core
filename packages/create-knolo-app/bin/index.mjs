@@ -28,7 +28,7 @@ function scaffold(projectName) {
   renameSync(path.join(destination, 'gitignore'), path.join(destination, '.gitignore'));
 
   const packageJsonPath = path.join(destination, 'package.json');
-  const parsed = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
+  const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(packageJsonPath)));
   parsed.name = projectName;
   writeFileSync(packageJsonPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
 
