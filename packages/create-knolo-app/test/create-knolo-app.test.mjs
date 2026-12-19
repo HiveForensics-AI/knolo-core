@@ -25,11 +25,26 @@ function npmOptions(options = {}) {
   };
 }
 
+// Windows exposes npm as a `.cmd` shim, and Node refuses to spawn a `.cmd`
+// without a shell. A shell would re-split the tarball paths this test passes,
+// so prefer the npm entry point npm reports while a test runs, and fall back to
+// the shim elsewhere.
+function runNpm(args, options = {}) {
+  const execPath = process.env.npm_execpath;
+  if (execPath && /npm-cli\.js$/i.test(execPath)) {
+    return execFileSync(process.execPath, [execPath, ...args], npmOptions(options));
+  }
+  return execFileSync('npm', args, {
+    shell: process.platform === 'win32',
+    ...npmOptions(options),
+  });
+}
+
 const canSpawnNpm = process.env.CODEX_SANDBOX_NETWORK_DISABLED
   ? false
   : (() => {
       try {
-        execFileSync('npm', ['--version'], npmOptions({ stdio: 'ignore' }));
+        runNpm(['--version'], { stdio: 'ignore' });
         return true;
       } catch {
         return false;
@@ -39,14 +54,10 @@ const canSpawnNpm = process.env.CODEX_SANDBOX_NETWORK_DISABLED
 function npmPack(workdir, destination) {
   let out;
   try {
-    out = execFileSync(
-      'npm',
-      ['pack', '--json', '--pack-destination', destination],
-      npmOptions({
-        cwd: workdir,
-        encoding: 'utf8',
-      })
-    );
+    out = runNpm(['pack', '--json', '--pack-destination', destination], {
+      cwd: workdir,
+      encoding: 'utf8',
+    });
   } catch (error) {
     process.stderr.write(
       error.stderr?.toString() || `${error.stack || error}\n`
@@ -70,16 +81,8 @@ test(
 
     const coreDir = path.resolve(process.cwd(), '../core');
     const exchangeDir = path.resolve(process.cwd(), '../exchange');
-    execFileSync(
-      'npm',
-      ['run', 'build', '--prefix', coreDir],
-      npmOptions({ stdio: 'inherit' })
-    );
-    execFileSync(
-      'npm',
-      ['run', 'build', '--prefix', exchangeDir],
-      npmOptions({ stdio: 'inherit' })
-    );
+    runNpm(['run', 'build', '--prefix', coreDir], { stdio: 'inherit' });
+    runNpm(['run', 'build', '--prefix', exchangeDir], { stdio: 'inherit' });
     const coreTarball = npmPack(coreDir, packDir);
     const exchangeTarball = npmPack(exchangeDir, packDir);
     const cliTarball = npmPack(path.resolve(process.cwd(), '../cli'), packDir);
@@ -93,8 +96,7 @@ test(
       `${JSON.stringify({ name: 'launcher', private: true, type: 'module' }, null, 2)}\n`,
       'utf8'
     );
-    execFileSync(
-      'npm',
+    runNpm(
       [
         'install',
         '--ignore-scripts',
@@ -102,10 +104,10 @@ test(
         '--no-fund',
         createAppTarball,
       ],
-      npmOptions({
+      {
         cwd: launcherDir,
         stdio: 'inherit',
-      })
+      }
     );
 
     execFileSync(
@@ -168,23 +170,15 @@ test(
       'utf8'
     );
 
-    execFileSync(
-      'npm',
-      ['install', '--ignore-scripts', '--no-audit', '--no-fund'],
-      npmOptions({
-        cwd: target,
-        stdio: 'inherit',
-      })
-    );
+    runNpm(['install', '--ignore-scripts', '--no-audit', '--no-fund'], {
+      cwd: target,
+      stdio: 'inherit',
+    });
 
-    execFileSync(
-      'npm',
-      ['run', 'knolo:build'],
-      npmOptions({
-        cwd: target,
-        stdio: 'inherit',
-      })
-    );
+    runNpm(['run', 'knolo:build'], {
+      cwd: target,
+      stdio: 'inherit',
+    });
 
     assert.ok(existsSync(path.join(target, 'dist', 'knowledge.knolo')));
   }
