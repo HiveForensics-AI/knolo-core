@@ -1,6 +1,72 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { KiteError, verifyKiteCertificate } from '../dist/kite/index.js';
+import { createKnowledgeImageV5 } from '../dist/index.js';
+import {
+  KiteError,
+  createKiteSession,
+  evaluateKiteSession,
+  verifyKiteCertificate,
+} from '../dist/kite/index.js';
+
+const SNAPSHOT_DIGEST = 'sha256-' + 'ab'.repeat(32);
+
+async function snapshotFixture() {
+  const packed = createKnowledgeImageV5({
+    actor: 'kite-snapshot',
+    sequence: 1,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from(
+          'The contractor exception allows restricted access.\n'
+        ),
+        meta: { source: 'exception.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('The contractor approval was granted.\n'),
+        meta: { source: 'approval.md' },
+      },
+    ],
+  });
+  const inputs = {
+    image: packed.bytes,
+    graph: { semanticRoot: SNAPSHOT_DIGEST },
+    contract: {
+      format: 'knolo-kite-contract-1',
+      question: 'Can contractor A access production?',
+      obligations: [
+        { id: 'policy', kind: 'authority', term: 'security policy' },
+        {
+          id: 'exception',
+          kind: 'qualification',
+          term: 'contractor exception',
+        },
+        { id: 'approval', kind: 'evidence', term: 'contractor approval' },
+      ],
+    },
+    rules: {
+      format: 'knolo-kite-rules-1',
+      proposition: 'contractor access',
+      support: ['exception'],
+      oppose: ['policy'],
+      require: ['approval'],
+      conflicts: [{ left: 'exception', right: 'policy' }],
+      completeness: [
+        { id: 'register', collection: 'approvals', obligationId: 'approval' },
+      ],
+    },
+    completeness: {
+      format: 'knolo-kite-completeness-1',
+      declarations: [{ id: 'register', collection: 'approvals', signed: true }],
+    },
+    asOf: '2026-11-10',
+  };
+  const fresh = await evaluateKiteSession(createKiteSession(inputs), {
+    asOf: inputs.asOf,
+  });
+  return { inputs, certificate: fresh.certificate, bytes: packed.bytes };
+}
 
 test('verifyKiteCertificate: revoked Proxy and throwing getPrototypeOf Proxy return clean object error', async () => {
   const { proxy: revoked, revoke } = Proxy.revocable({}, {});
@@ -114,4 +180,72 @@ test('verifyKiteCertificate: out-of-bounds Uint8Array on resized ArrayBuffer is 
   });
   assert.equal(res.ok, false);
   assert.equal(res.code, 'KITE_IMAGE_INVALID');
+});
+
+test('verifyKiteCertificate: image snapshot is isolated from caller mutation inside a later getter', async () => {
+  const { inputs, certificate, bytes } = await snapshotFixture();
+  const baseline = await verifyKiteCertificate({ ...inputs, certificate });
+  assert.equal(baseline.ok, true);
+
+  const callerView = new Uint8Array(bytes);
+  const res1 = await verifyKiteCertificate({
+    ...inputs,
+    image: callerView,
+    get certificate() {
+      callerView.fill(0);
+      return certificate;
+    },
+  });
+  assert.equal(res1.ok, true);
+
+  const callerBuffer = new Uint8Array(bytes).buffer;
+  const res2 = await verifyKiteCertificate({
+    ...inputs,
+    image: callerBuffer,
+    get certificate() {
+      new Uint8Array(callerBuffer).fill(0);
+      return certificate;
+    },
+  });
+  assert.equal(res2.ok, true);
+});
+
+test('verifyKiteCertificate: detached ArrayBuffer and views over it are rejected cleanly', async (t) => {
+  if (typeof ArrayBuffer.prototype.transfer !== 'function') {
+    t.skip('ArrayBuffer.prototype.transfer unavailable');
+    return;
+  }
+  const buffer = new ArrayBuffer(8);
+  const view = new Uint8Array(buffer);
+  buffer.transfer();
+  for (const image of [buffer, view]) {
+    const res = await verifyKiteCertificate({
+      image,
+      contract: {},
+      rules: {},
+      certificate: {},
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'KITE_IMAGE_INVALID');
+  }
+});
+
+test('verifyKiteCertificate: Uint8Array view over SharedArrayBuffer is accepted and snapshotted', async (t) => {
+  if (typeof SharedArrayBuffer !== 'function') {
+    t.skip('SharedArrayBuffer unavailable');
+    return;
+  }
+  const { inputs, certificate, bytes } = await snapshotFixture();
+  const shared = new SharedArrayBuffer(bytes.byteLength + 8);
+  const sharedView = new Uint8Array(shared, 4, bytes.byteLength);
+  sharedView.set(bytes);
+  const res = await verifyKiteCertificate({
+    ...inputs,
+    image: sharedView,
+    get certificate() {
+      sharedView.fill(0);
+      return certificate;
+    },
+  });
+  assert.equal(res.ok, true);
 });
