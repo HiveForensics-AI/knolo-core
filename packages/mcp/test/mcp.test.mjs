@@ -1816,6 +1816,53 @@ test('knolo_search ignores sentence punctuation around unquoted terms', async ()
   }
 });
 
+test('knolo_search handles multilingual sentence marks without changing literals', async () => {
+  const { config, root } = await fixture({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          '交接清单 الفاتورة factura node.js c++ .env #docs'
+        ),
+        meta: { path: 'handoff.md' },
+      },
+    ],
+  });
+  const { client, service } = await connected(config);
+  try {
+    for (const [query, text, match, phrase = false] of [
+      ['「交接清单」。', '交接清单', 'all'],
+      ['الفاتورة؟', 'الفاتورة', 'all'],
+      ['¿«factura»?', 'factura', 'all'],
+      ['《node.js》、', 'node.js', 'all'],
+      ['【c++】', 'c++', 'all'],
+      ['«.env»', '.env', 'all'],
+      ['『#docs』', '#docs', 'all'],
+      ['"「交接清单」。"', '「交接清单」。', 'none', true],
+      ['交接、清单', '交接、清单', 'none'],
+      ['「」。', null, 'none'],
+    ]) {
+      const { hits, receipts } = (await call(client, 'knolo_search', { query }))
+        .structuredContent;
+      assert.equal(hits.length, match === 'all' ? 1 : 0, query);
+      assert.equal(receipts[0].match, match, query);
+      const id = receipts[0].receiptId;
+      const receipt = JSON.parse(
+        await readFile(path.join(root, 'audit', `${id}.json`), 'utf8')
+      );
+      assert.equal(receipt.query, query);
+      assert.deepEqual(
+        receipt.queryResult.plan.textQuery.terms,
+        text === null ? [] : [{ text, phrase }],
+        query
+      );
+      await service.verifyReceipt(id);
+    }
+  } finally {
+    await client.close();
+  }
+});
+
 test('receipts record hit count, duration, and the startup caller', async () => {
   const { config, root } = await fixture();
   const { client, service } = await connected(config);

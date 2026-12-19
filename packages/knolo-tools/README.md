@@ -22,8 +22,10 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
-term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
-searches for `ledger`, while `node.js` and `c++` stay whole. Unquoted
+term. Sentence punctuation around an unquoted word is dropped. For example,
+`ledger?`, `「交接清单」。`, and `الفاتورة؟` search for `ledger`, `交接清单`, and
+`الفاتورة`. Internal punctuation and terms like `.env`, `node.js`, and `c++`
+stay whole. Use double quotes to search for literal punctuation. Unquoted
 stopwords and terms shorter than 3 characters are dropped. A query that drops
 every term matches nothing. Each kept term must appear as a
 whole word. The stored plan uses `rank: relevance`. If every term misses and

@@ -120,8 +120,11 @@ export const KNOLO_SEARCH_STOPWORDS = [
 ] as const;
 const SEARCH_STOPWORDS = new Set<string>(KNOLO_SEARCH_STOPWORDS);
 const MIN_SEARCH_TERM_LENGTH = 3;
-const SEARCH_LEADING_PUNCTUATION = /^[(\[{'\u2018\u201c]+/u;
-const SEARCH_TRAILING_PUNCTUATION = /[)\]}'\u2019\u201d?!.,;:]+$/u;
+// Keep the edges directional: stripping all Unicode punctuation would also
+// erase meaningful marks in terms such as .env and #docs.
+const SEARCH_LEADING_PUNCTUATION = /^[(\[{'\u2018\u201c«¿¡「『【《〈]+/u;
+const SEARCH_TRAILING_PUNCTUATION =
+  /[)\]}'\u2019\u201d?!.,;:»」』】》〉。、؟،؛]+$/u;
 
 export type KnoloSearchMatch = 'all' | 'any' | 'partial' | 'none';
 const SEARCH_MATCHES = new Set<unknown>(['all', 'any', 'partial', 'none']);
