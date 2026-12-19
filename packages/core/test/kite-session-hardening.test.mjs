@@ -338,12 +338,11 @@ test('evaluateKiteSession rejects non-plain session/options, revoked Proxies, an
 
   // Object.prototype['0'] throwing setter and Object.prototype.get must not break
   // session.ts snapshotDenseArray / defineIndex. Pollution stays active through
-  // every session.ts read and snapshot write that precedes mountKiteImage
-  // (options, contract, obligations list + obligationsInput, image copy, rules,
-  // completeness, changes list) and is only removed by the semanticRoot getter,
-  // the last session read before mountKiteImage. The post-mount met / unmet /
-  // retrievals / witness writes reuse the same null-prototype defineIndex, and
-  // the downstream discover.ts / errors.ts modules are outside this change.
+  // the options, contract, and obligation snapshot reads/writes that precede
+  // semanticRoot, and is removed by the semanticRoot getter before downstream
+  // parsers and mountKiteImage run. The post-mount met / unmet / retrievals /
+  // witness writes reuse the same null-prototype defineIndex, and the downstream
+  // discover.ts / errors.ts modules are outside this change.
   Object.defineProperty(Object.prototype, '0', {
     configurable: true,
     set() {
@@ -805,4 +804,81 @@ test('evaluateKiteSession deep-revalidates contract, rules, completeness, and ch
   });
   assert.equal(supportReads, 1);
   assert.equal(res.verdict, baseline.verdict);
+});
+
+test('evaluateKiteSession normalizes obligation Proxy traps, mid-read revocation, and Object.prototype setters', async () => {
+  const session = createKiteSession(makeInput());
+  const baseOb = session.contract.obligations[0];
+
+  // 1. Proxy whose getOwnPropertyDescriptor trap throws on 'id' (passes isPlainRecord which only checks 'constructor')
+  const throwingDescProxy = new Proxy(
+    { ...baseOb },
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === 'id') {
+          throw new Error('trap boom on id');
+        }
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
+    }
+  );
+  await assert.rejects(
+    () =>
+      evaluateKiteSession({
+        ...session,
+        contract: {
+          ...session.contract,
+          obligations: [throwingDescProxy],
+        },
+      }),
+    (err) =>
+      err instanceof KiteError &&
+      err.code === 'KITE_CONTRACT_INVALID' &&
+      err.path === 'session.contract.obligations.0.id'
+  );
+
+  // 2. Revocable Proxy revoked inside its id getter before kind is checked
+  const revocable = Proxy.revocable(
+    {
+      get id() {
+        revocable.revoke();
+        return baseOb.id;
+      },
+      kind: baseOb.kind,
+      term: baseOb.term,
+    },
+    {}
+  );
+  await assert.rejects(
+    () =>
+      evaluateKiteSession({
+        ...session,
+        contract: {
+          ...session.contract,
+          obligations: [revocable.proxy],
+        },
+      }),
+    (err) =>
+      err instanceof KiteError &&
+      err.code === 'KITE_CONTRACT_INVALID' &&
+      err.path === 'session.contract.obligations.0.kind'
+  );
+
+  // 3. Polluted throwing setters on Object.prototype.id / kind / term must not break obligation snapshotting
+  for (const prop of ['id', 'kind', 'term']) {
+    Object.defineProperty(Object.prototype, prop, {
+      configurable: true,
+      set() {
+        throw new Error(`Object.prototype.${prop} setter must not run`);
+      },
+    });
+  }
+  try {
+    const res = await evaluateKiteSession(session);
+    assert.equal(typeof res.verdict, 'string');
+  } finally {
+    delete Object.prototype.id;
+    delete Object.prototype.kind;
+    delete Object.prototype.term;
+  }
 });

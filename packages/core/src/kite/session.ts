@@ -50,6 +50,7 @@ const OBJ_TO_STRING = Object.prototype.toString;
 const ARRAY_IS_ARRAY = Array.isArray;
 const NUMBER_IS_SAFE_INTEGER = Number.isSafeInteger;
 const STRING_TRIM = String.prototype.trim;
+const REGEXP_TEST = RegExp.prototype.test;
 const REFLECT_APPLY = Reflect.apply;
 const REFLECT_GET_OWN_PROPERTY_DESCRIPTOR = Reflect.getOwnPropertyDescriptor;
 
@@ -107,7 +108,7 @@ const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
 const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
   DataView.prototype,
   'buffer'
-)!.get!;
+)?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
@@ -234,10 +235,12 @@ function isExoticBuiltin(value: object, proto: object | null): boolean {
       return true;
     }
   } catch {}
-  try {
-    REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
-    return true;
-  } catch {}
+  if (DATA_VIEW_BUFFER) {
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {}
+  }
   if (isPromiseProbeSideEffectFree(proto)) {
     try {
       REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
@@ -326,6 +329,25 @@ function ownField(
 ): unknown {
   try {
     return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
+  } catch {
+    // Any throw here comes from a user getter or Proxy trap (including a
+    // forged KiteError): always normalize it to this field's own error.
+    throw new KiteError(code, message, path);
+  }
+}
+
+function readOwnField(
+  record: Record<string, unknown>,
+  key: string,
+  code: KiteErrorCode,
+  message: string,
+  path: string
+): { present: boolean; value: unknown } {
+  try {
+    if (!REFLECT_APPLY(HAS_OWN, record, [key])) {
+      return { present: false, value: undefined };
+    }
+    return { present: true, value: record[key] };
   } catch {
     // Any throw here comes from a user getter or Proxy trap (including a
     // forged KiteError): always normalize it to this field's own error.
@@ -691,16 +713,17 @@ export async function evaluateKiteSession(
     const rawOb = rawObligationsList[i];
     if (isPlainRecord(rawOb)) {
       const obPath = `session.contract.obligations.${i}`;
-      const obSnap: Record<string, unknown> = {};
+      const obSnap = OBJ_CREATE(null) as Record<string, unknown>;
       for (const key of ['id', 'kind', 'term'] as const) {
-        if (REFLECT_APPLY(HAS_OWN, rawOb, [key])) {
-          obSnap[key] = ownField(
-            rawOb,
-            key,
-            'KITE_CONTRACT_INVALID',
-            `Session contract obligation ${i} ${key} could not be read.`,
-            `${obPath}.${key}`
-          );
+        const field = readOwnField(
+          rawOb,
+          key,
+          'KITE_CONTRACT_INVALID',
+          `Session contract obligation ${i} ${key} could not be read.`,
+          `${obPath}.${key}`
+        );
+        if (field.present) {
+          obSnap[key] = field.value;
         }
       }
       defineIndex(snapshottedObligations, i, obSnap);
@@ -718,7 +741,8 @@ export async function evaluateKiteSession(
   );
   if (
     semanticRoot !== null &&
-    (typeof semanticRoot !== 'string' || !SEMANTIC_ROOT_RE.test(semanticRoot))
+    (typeof semanticRoot !== 'string' ||
+      !REFLECT_APPLY(REGEXP_TEST, SEMANTIC_ROOT_RE, [semanticRoot]))
   ) {
     throw new KiteError(
       'KITE_GRAPH_INVALID',
