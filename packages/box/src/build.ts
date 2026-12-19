@@ -514,13 +514,22 @@ async function readPins(output: string): Promise<BoxPins> {
         ''
       )
     ) as BoxPins;
-    if (!parsed || parsed.version !== 1 || !parsed.scopes) {
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      parsed.version !== 1 ||
+      !parsed.scopes ||
+      typeof parsed.scopes !== 'object' ||
+      Array.isArray(parsed.scopes)
+    ) {
       return { version: 1, scopes: {}, skipped: [] };
     }
+    const scopes = checkedPinnedScopes(parsed.scopes);
     const emptyDigests = checkedEmptyDigests(parsed.emptyDigests);
     return {
       version: 1,
-      scopes: parsed.scopes,
+      scopes,
       skipped: Array.isArray(parsed.skipped) ? parsed.skipped : [],
       ...(Object.keys(emptyDigests).length > 0 ? { emptyDigests } : {}),
     };
@@ -529,12 +538,44 @@ async function readPins(output: string): Promise<BoxPins> {
   }
 }
 
+function checkedPinnedScopes(
+  value: BoxPins['scopes']
+): Partial<Record<BoxScopeName, BoxPin>> {
+  const scopes: Partial<Record<BoxScopeName, BoxPin>> = {};
+  for (const name of SCOPE_NAMES) {
+    if (!Object.prototype.hasOwnProperty.call(value, name)) continue;
+    const raw = value[name] as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const record = raw as Record<string, unknown>;
+    if (
+      !Object.prototype.hasOwnProperty.call(record, 'sha256') ||
+      !Object.prototype.hasOwnProperty.call(record, 'stateRoot') ||
+      !Object.prototype.hasOwnProperty.call(record, 'builtAt') ||
+      !Object.prototype.hasOwnProperty.call(record, 'sourceDigest') ||
+      typeof record.sha256 !== 'string' ||
+      typeof record.stateRoot !== 'string' ||
+      typeof record.builtAt !== 'string' ||
+      typeof record.sourceDigest !== 'string'
+    ) {
+      continue;
+    }
+    scopes[name] = {
+      sha256: record.sha256,
+      stateRoot: record.stateRoot,
+      builtAt: record.builtAt,
+      sourceDigest: record.sourceDigest,
+    };
+  }
+  return scopes;
+}
+
 function checkedEmptyDigests(
   value: BoxPins['emptyDigests']
 ): Partial<Record<BoxScopeName, string>> {
-  if (!value || typeof value !== 'object') return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const digests: Partial<Record<BoxScopeName, string>> = {};
   for (const name of SCOPE_NAMES) {
+    if (!Object.prototype.hasOwnProperty.call(value, name)) continue;
     const digest = value[name];
     if (typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)) {
       digests[name] = digest;
@@ -667,5 +708,7 @@ function withinAutoRebuildInterval(record: BoxAutoRebuild, now: Date): boolean {
 function rebuildReason(error: unknown): string {
   const message = error instanceof Error ? error.message : 'rebuild failed';
   const flat = message.replace(/\s+/g, ' ').trim() || 'rebuild failed';
-  return flat.length > 180 ? `${flat.slice(0, 177)}...` : flat;
+  if (flat.length <= 180) return flat;
+  const end = (flat.codePointAt(176) ?? 0) > 0xffff ? 176 : 177;
+  return `${flat.slice(0, end)}...`;
 }
