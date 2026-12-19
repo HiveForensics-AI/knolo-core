@@ -583,6 +583,8 @@ const hits = query(pack, 'react native throttling issue', {
 });
 ```
 
+`semantic.minSemanticScore` applies to the normalized semantic score within the reranked candidates. A candidate below the threshold keeps its normalized lexical score. This works with both embedded vectors and sidecars, including when `force` enables reranking.
+
 Design principles:
 
 - Lexical-first
