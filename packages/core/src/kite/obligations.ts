@@ -109,6 +109,75 @@ function snapshotBoundsInput(input: unknown): unknown {
   return snapshotOwnEnumerableRecord(input);
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function isUint8ArrayLike(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return false;
+  }
+  if (!TYPED_ARRAY_TAG_GETTER) {
+    return false;
+  }
+  try {
+    return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function isArrayBufferLike(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+    return false;
+  }
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER
+  ) {
+    return false;
+  }
+  try {
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function assertNotDetachedBuffer(buffer: ArrayBufferLike): void {
   try {
     // Works across Node 18/20/22+, ArrayBuffer, and SharedArrayBuffer without ArrayBuffer.prototype.detached.
@@ -123,24 +192,45 @@ function assertNotDetachedBuffer(buffer: ArrayBufferLike): void {
 }
 
 function snapshotImageBytes(input: unknown): Uint8Array {
-  const tag = Object.prototype.toString.call(input);
-  if (tag === '[object Uint8Array]' && ArrayBuffer.isView(input)) {
-    const view = input as Uint8Array;
-    assertNotDetachedBuffer(view.buffer);
+  if (isUint8ArrayLike(input)) {
+    let buffer: ArrayBufferLike;
+    let byteOffset: number;
+    let byteLength: number;
     try {
-      const slice = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-      const out = new Uint8Array(slice.byteLength);
-      out.set(slice);
-      return out;
-    } catch {
+      if (
+        !TYPED_ARRAY_BUFFER_GETTER ||
+        !TYPED_ARRAY_BYTE_OFFSET_GETTER ||
+        !TYPED_ARRAY_BYTE_LENGTH_GETTER
+      ) {
+        throw new Error('TypedArray intrinsic getters are unavailable.');
+      }
+      buffer = TYPED_ARRAY_BUFFER_GETTER.call(input) as ArrayBufferLike;
+      byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER.call(input) as number;
+      byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER.call(input) as number;
+    } catch (error) {
       throw new KiteError(
         'KITE_IMAGE_INVALID',
         'Image buffer is detached or unreadable.',
-        'image'
+        'image',
+        error
+      );
+    }
+    assertNotDetachedBuffer(buffer);
+    try {
+      const slice = new Uint8Array(buffer, byteOffset, byteLength);
+      const out = new Uint8Array(byteLength);
+      out.set(slice);
+      return out;
+    } catch (error) {
+      throw new KiteError(
+        'KITE_IMAGE_INVALID',
+        'Image buffer is detached or unreadable.',
+        'image',
+        error
       );
     }
   }
-  if (tag === '[object ArrayBuffer]' || tag === '[object SharedArrayBuffer]') {
+  if (isArrayBufferLike(input) || isSharedArrayBufferLike(input)) {
     const buffer = input as ArrayBufferLike;
     assertNotDetachedBuffer(buffer);
     try {
@@ -148,11 +238,12 @@ function snapshotImageBytes(input: unknown): Uint8Array {
       const out = new Uint8Array(view.byteLength);
       out.set(view);
       return out;
-    } catch {
+    } catch (error) {
       throw new KiteError(
         'KITE_IMAGE_INVALID',
         'Image buffer is detached or unreadable.',
-        'image'
+        'image',
+        error
       );
     }
   }
