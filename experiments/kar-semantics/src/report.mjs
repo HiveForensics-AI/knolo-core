@@ -1,3 +1,5 @@
+import { types } from 'node:util';
+
 const MAX_ENTRIES = 10_000;
 const hasOwnProp = Object.prototype.hasOwnProperty;
 
@@ -9,7 +11,13 @@ function compareCodeUnits(left, right) {
 function isPlainObjectLike(value) {
   if (value === null || typeof value !== 'object') return false;
   try {
-    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    if (
+      Array.isArray(value) ||
+      ArrayBuffer.isView(value) ||
+      types.isBoxedPrimitive(value)
+    ) {
+      return false;
+    }
     hasOwnProp.call(value, '__probe__');
     return true;
   } catch {
@@ -107,13 +115,18 @@ function pct(point) {
   if (!isPlainObjectLike(point)) return 'n/a';
   const mean = readOwn(point, 'mean');
   if (typeof mean !== 'number' || !Number.isFinite(mean)) return 'n/a';
+  const scaledMean = mean * 100;
+  if (!Number.isFinite(scaledMean)) return 'n/a';
   const ciBounds = readCi95(point);
-  const ci = ciBounds
-    ? ` [${formatFixed(ciBounds[0] * 100, 1)}, ${formatFixed(ciBounds[1] * 100, 1)}]`
-    : '';
+  const ci =
+    ciBounds &&
+    Number.isFinite(ciBounds[0] * 100) &&
+    Number.isFinite(ciBounds[1] * 100)
+      ? ` [${formatFixed(ciBounds[0] * 100, 1)}, ${formatFixed(ciBounds[1] * 100, 1)}]`
+      : '';
   const n = readOwn(point, 'n');
   const nStr = typeof n === 'number' && Number.isFinite(n) ? String(n) : 'n/a';
-  return `${formatFixed(mean * 100, 1)}%${ci} n=${nStr}`;
+  return `${formatFixed(scaledMean, 1)}%${ci} n=${nStr}`;
 }
 
 function num(point, digits = 1) {
@@ -127,7 +140,9 @@ function num(point, digits = 1) {
 
 function gainPoints(value) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 'n/a';
-  return `${formatFixed(value * 100, 1)} points`;
+  const scaled = value * 100;
+  if (!Number.isFinite(scaled)) return 'n/a';
+  return `${formatFixed(scaled, 1)} points`;
 }
 
 function formatRelations(audit) {

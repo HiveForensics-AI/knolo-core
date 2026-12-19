@@ -127,3 +127,16 @@ test('renders real results/summary.json cleanly without NaN or undefined', () =>
   assert.equal(report.includes('NaN'), false);
   assert.equal(report.includes('undefined'), false);
 });
+
+test('rejects boxed primitives and handles scaling overflow to Infinity safely', () => {
+  assert.throws(() => renderReport(new String('a'.repeat(50_000))), TypeError);
+  assert.throws(() => renderReport(new Number(1)), TypeError);
+  const report = renderReport({
+    decision: { label: 'TEST', oppGain: 1e308 },
+    development: {
+      b0: { support: { mean: 1e308, ci95: [-1e308, 1e308], n: 5 } },
+    },
+    ablations: new String('b'.repeat(50_000)),
+  });
+  assert.equal(report.includes('Infinity'), false);
+});
