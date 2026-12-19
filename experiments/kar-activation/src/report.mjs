@@ -1,9 +1,17 @@
+import { types } from 'node:util';
+
 const MAX_SECTION_ENTRIES = 10_000;
 
 function isRecordObject(value) {
   if (typeof value !== 'object' || value === null) return false;
   try {
-    if (Array.isArray(value)) return false;
+    if (
+      Array.isArray(value) ||
+      ArrayBuffer.isView(value) ||
+      types.isBoxedPrimitive(value)
+    ) {
+      return false;
+    }
     Reflect.getPrototypeOf(value);
     return true;
   } catch {
@@ -73,6 +81,12 @@ function safeCount(value) {
   return String(Object.is(value, -0) ? 0 : value);
 }
 
+function sanitizeCell(value) {
+  return String(value)
+    .replace(/\|/g, '\\|')
+    .replace(/[\r\n]+/g, ' ');
+}
+
 function safeText(value, fallback = 'n/a') {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -134,12 +148,12 @@ export function renderReport(summary) {
     const d10 = readOwnRecord(row, '10');
     const d20 = readOwnRecord(row, '20');
     lines.push(
-      `| ${name} | ${statPct(readOwn(d50, 'opposition'))} | ${statPct(readOwn(d50, 'qualifier'))} | ${statPct(readOwn(d50, 'support'))} | ${statPct(readOwn(d10, 'opposition'))} | ${statPct(readOwn(d20, 'opposition'))} |`
+      `| ${sanitizeCell(name)} | ${statPct(readOwn(d50, 'opposition'))} | ${statPct(readOwn(d50, 'qualifier'))} | ${statPct(readOwn(d50, 'support'))} | ${statPct(readOwn(d10, 'opposition'))} | ${statPct(readOwn(d20, 'opposition'))} |`
     );
   }
 
   const byScenario = readOwnRecord(summary, 'byScenario');
-  const scenarioHeader = ['Scenario', ...names];
+  const scenarioHeader = ['Scenario', ...names.map((name) => sanitizeCell(name))];
   const scenarioLines = [
     `| ${scenarioHeader.join(' | ')} |`,
     `| ${scenarioHeader.map(() => '---').join(' | ')} |`,
@@ -147,7 +161,7 @@ export function renderReport(summary) {
   for (const scenario of ownKeysBounded(byScenario, 'summary.byScenario')) {
     const row = readOwnRecord(byScenario, scenario);
     scenarioLines.push(
-      `| ${scenario} | ${names.map((name) => statPct(readOwn(row, name))).join(' | ')} |`
+      `| ${sanitizeCell(scenario)} | ${names.map((name) => statPct(readOwn(row, name))).join(' | ')} |`
     );
   }
 
@@ -155,7 +169,7 @@ export function renderReport(summary) {
   const activityLines = ownKeysBounded(activity, 'summary.activity').map(
     (name) => {
       const row = readOwnRecord(activity, name);
-      return `| ${name} | ${num(readOwn(row, 'meanTerms'))} | ${num(readOwn(row, 'meanAnchored'))} | ${num(readOwn(row, 'meanEdges'))} | ${safeCount(readOwn(row, 'queriesChanged'))} |`;
+      return `| ${sanitizeCell(name)} | ${num(readOwn(row, 'meanTerms'))} | ${num(readOwn(row, 'meanAnchored'))} | ${num(readOwn(row, 'meanEdges'))} | ${safeCount(readOwn(row, 'queriesChanged'))} |`;
     }
   );
 

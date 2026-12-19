@@ -230,3 +230,14 @@ test('renderReport sorts predicateTotals deterministically by UTF-16 code units,
   assert.ok(realMd.includes('Commit: `' + realSummary.commit + '`'));
   assert.ok(!realMd.includes('NaN') && !realMd.includes('undefined'));
 });
+
+test('rejects TypedArrays and boxed primitives and sanitizes markdown table cells', () => {
+  assert.throws(() => renderReport(new Uint8Array(50_000)), TypeError);
+  assert.throws(() => renderReport(new String('a'.repeat(50_000))), TypeError);
+  const md = renderReport({
+    methods: { 'bad|strat\nnext': { 50: { opposition: { mean: 0.5, n: 1 } } } },
+    byScenario: new Uint8Array(50_000),
+    activity: new String('b'.repeat(50_000)),
+  });
+  assert.ok(md.includes('| bad\\|strat next |'));
+});
