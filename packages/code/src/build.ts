@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { mkdir, open, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   buildPack,
@@ -18,6 +19,128 @@ import {
 export const PACK_NAME = 'workspace.knolo';
 export const PIN_NAME = 'workspace.pin.json';
 const SHA256_DIGEST_PATTERN = /^sha256-[a-f0-9]{64}$/u;
+const MAX_PIN_BYTES = 1024 * 1024;
+const MAX_PACK_BYTES = 256 * 1024 * 1024;
+const READ_CHUNK_BYTES = 64 * 1024;
+const VALID_KINDS = new Set([
+  'structure',
+  'class',
+  'method',
+  'function',
+  'export',
+]);
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function resolveWorkspaceRoot(root: string): string {
+  if (typeof root !== 'string' || !root.trim() || root.includes('\0')) {
+    throw new CodeImageError(
+      'CODE_QUERY',
+      'Workspace root must be a non-empty path string.'
+    );
+  }
+  return path.resolve(root);
+}
+
+function toUint8ArrayView(bytes: unknown): Uint8Array {
+  let isU8 = false;
+  if (ArrayBuffer.isView(bytes)) {
+    if (TYPED_ARRAY_TAG) {
+      try {
+        isU8 = TYPED_ARRAY_TAG.call(bytes) === 'Uint8Array';
+      } catch {
+        isU8 = false;
+      }
+    } else {
+      isU8 = bytes instanceof Uint8Array;
+    }
+  }
+  if (!isU8) {
+    throw new CodeImageError(
+      'CODE_PACK_INVALID',
+      'bytes must be a Uint8Array.'
+    );
+  }
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(bytes) as ArrayBufferLike)
+      : (bytes as Uint8Array).buffer;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? (TYPED_ARRAY_BYTE_OFFSET.call(bytes) as number)
+      : (bytes as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? (TYPED_ARRAY_BYTE_LENGTH.call(bytes) as number)
+      : (bytes as Uint8Array).byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength);
+  } catch {
+    throw new CodeImageError(
+      'CODE_PACK_INVALID',
+      'bytes must be a non-detached Uint8Array.'
+    );
+  }
+}
+
+async function readBoundedRegularFile(
+  filePath: string,
+  maxBytes: number,
+  tooLargeCode: string
+): Promise<Buffer> {
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+  const handle = await open(filePath, openFlags);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new CodeImageError(
+        tooLargeCode,
+        'Code image artifact must be a regular file.'
+      );
+    }
+    if (info.size > maxBytes) {
+      throw new CodeImageError(
+        tooLargeCode,
+        'Code image artifact exceeds maximum allowed size.'
+      );
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (true) {
+      const want = Math.min(READ_CHUNK_BYTES, maxBytes - total + 1);
+      const buffer = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(buffer, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new CodeImageError(
+          tooLargeCode,
+          'Code image artifact exceeds maximum allowed size.'
+        );
+      }
+      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    await handle.close();
+  }
+}
 
 export type CodePin = {
   version: 1;
@@ -35,7 +158,7 @@ export type LoadedCodeImage = {
 };
 
 export async function buildCodeImage(root: string): Promise<CodePin> {
-  const resolved = path.resolve(root);
+  const resolved = resolveWorkspaceRoot(root);
   const chunks = await scanWorkspace(resolved);
   const bytes = await buildPack(
     chunks.map((chunk) => ({
@@ -64,16 +187,27 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
 }
 
 export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
-  const resolved = path.resolve(root);
+  const resolved = resolveWorkspaceRoot(root);
   const directory = path.join(resolved, '.knolo');
   let packBytes: Buffer;
   let pinBytes: Buffer;
   try {
     [packBytes, pinBytes] = await Promise.all([
-      readFile(path.join(directory, PACK_NAME)),
-      readFile(path.join(directory, PIN_NAME)),
+      readBoundedRegularFile(
+        path.join(directory, PACK_NAME),
+        MAX_PACK_BYTES,
+        'CODE_IMAGE_FAILED'
+      ),
+      readBoundedRegularFile(
+        path.join(directory, PIN_NAME),
+        MAX_PIN_BYTES,
+        'CODE_PIN_MISMATCH'
+      ),
     ]);
   } catch (error) {
+    if (error instanceof CodeImageError) {
+      throw error;
+    }
     if (isNotFound(error)) {
       throw new CodeImageError(
         'CODE_NOT_BUILT',
@@ -119,15 +253,54 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
       'The code image digest does not match the pin.'
     );
   }
+  if (pack.blocks.length !== pin.docs) {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      'The code image document count does not match the pin.'
+    );
+  }
   return { root: resolved, pack, pin, chunksByHeading: new Map() };
 }
 
 export function headingFor(chunk: CodeChunk): string {
-  return `[${chunk.id}] ${chunk.kind} ${chunk.name} L${chunk.start}-L${chunk.end}`;
+  if (!chunk || typeof chunk !== 'object' || Array.isArray(chunk)) {
+    throw new CodeImageError('CODE_PACK_INVALID', 'chunk must be an object.');
+  }
+  const record = chunk as unknown as Record<string, unknown>;
+  const id = hasOwn(record, 'id') ? record.id : undefined;
+  const kind = hasOwn(record, 'kind') ? record.kind : undefined;
+  const name = hasOwn(record, 'name') ? record.name : undefined;
+  const start = hasOwn(record, 'start') ? record.start : undefined;
+  const end = hasOwn(record, 'end') ? record.end : undefined;
+  if (
+    typeof id !== 'string' ||
+    !id.trim() ||
+    /[[\]\r\n\0]/u.test(id) ||
+    typeof kind !== 'string' ||
+    !VALID_KINDS.has(kind) ||
+    typeof name !== 'string' ||
+    !name.trim() ||
+    /[\s\r\n\0]/u.test(name) ||
+    typeof start !== 'number' ||
+    !Number.isSafeInteger(start) ||
+    Object.is(start, -0) ||
+    start < 1 ||
+    typeof end !== 'number' ||
+    !Number.isSafeInteger(end) ||
+    Object.is(end, -0) ||
+    end < start
+  ) {
+    throw new CodeImageError(
+      'CODE_PACK_INVALID',
+      'chunk metadata is malformed.'
+    );
+  }
+  return `[${id}] ${kind} ${name} L${start}-L${end}`;
 }
 
 export function sha256(bytes: Uint8Array): string {
-  return `sha256-${createHash('sha256').update(bytes).digest('hex')}`;
+  const view = toUint8ArrayView(bytes);
+  return `sha256-${createHash('sha256').update(view).digest('hex')}`;
 }
 
 function mountBytes(bytes: Uint8Array): Pack {
@@ -153,17 +326,15 @@ function parsePin(text: string): CodePin {
     );
   }
   const record = value as Record<string, unknown>;
-  const version = Object.hasOwn(record, 'version') ? record.version : undefined;
-  const fileSha256 = Object.hasOwn(record, 'fileSha256')
+  const version = hasOwn(record, 'version') ? record.version : undefined;
+  const fileSha256 = hasOwn(record, 'fileSha256')
     ? record.fileSha256
     : undefined;
-  const packDigest = Object.hasOwn(record, 'packDigest')
+  const packDigest = hasOwn(record, 'packDigest')
     ? record.packDigest
     : undefined;
-  const docs = Object.hasOwn(record, 'docs') ? record.docs : undefined;
-  const chunkers = Object.hasOwn(record, 'chunkers')
-    ? record.chunkers
-    : undefined;
+  const docs = hasOwn(record, 'docs') ? record.docs : undefined;
+  const chunkers = hasOwn(record, 'chunkers') ? record.chunkers : undefined;
   if (
     version !== 1 ||
     typeof fileSha256 !== 'string' ||
@@ -178,7 +349,7 @@ function parsePin(text: string): CodePin {
     chunkers.length === 0 ||
     !chunkers.every(
       (item, index) =>
-        Object.hasOwn(chunkers, index) &&
+        hasOwn(chunkers, index) &&
         typeof item === 'string' &&
         item.trim().length > 0
     )
