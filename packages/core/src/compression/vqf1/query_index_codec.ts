@@ -20,6 +20,57 @@ import {
 } from './table_utils.js';
 
 const QUERY_INDEX_CODEC_VERSION = 1;
+const KNOWN_QUERY_INDEX_KEYS = new Set([
+  'version',
+  'stateRoot',
+  'objectIds',
+  'kindPostings',
+  'fieldPostings',
+  'indexRoot',
+]);
+const DIGEST_CBOR_BYTES = 73; // 2-byte CBOR text head + 71-byte "sha256-<64 hex>"
+const TOP_LEVEL_FIXED_CBOR_BYTES =
+  1 + // 6-entry CBOR map head
+  8 + // "version"
+  10 + // "stateRoot"
+  10 + // "objectIds"
+  13 + // "kindPostings"
+  14 + // "fieldPostings"
+  10 + // "indexRoot"
+  1 + // version = 1
+  DIGEST_CBOR_BYTES * 2; // stateRoot + indexRoot
+
+type LogicalByteBudget = { used: number; limit: number };
+
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function ownValue(record: Record<string, unknown>, key: string): unknown {
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    !(value instanceof Uint8Array)
+  );
+}
+
+function rejectNegativeZero(value: unknown, label: string): void {
+  if (Object.is(value, -0)) {
+    throw new RangeError(`Invalid VQF query-index codec ${label} limit.`);
+  }
+}
+
+function reserveLogicalBytes(budget: LogicalByteBudget, delta: number): void {
+  if (delta < 0 || delta > budget.limit - budget.used) {
+    throw new RangeError('VQF logical query-index payload exceeds its limit.');
+  }
+  budget.used += delta;
+}
 
 export type VqfQueryIndexCodecLimits = VqfTableLimits & {
   maxLogicalBytes?: number;
@@ -60,15 +111,60 @@ type IndexLimits = Required<
   Omit<VqfQueryIndexCodecLimits, 'maxEntries' | 'maxBytes'>
 > & { maxTableBytes: number };
 
+function resolveLimits(options: unknown): IndexLimits {
+  if (options === undefined) return codecLimits({});
+  if (!isPlainRecord(options)) {
+    throw new TypeError('Invalid VQF query-index codec options.');
+  }
+  const rawLimits = ownValue(options, 'limits');
+  if (rawLimits === undefined) return codecLimits({});
+  if (!isPlainRecord(rawLimits)) {
+    throw new TypeError('Invalid VQF query-index codec limits.');
+  }
+  return codecLimits(rawLimits as VqfQueryIndexCodecLimits);
+}
+
 function codecLimits(options: VqfQueryIndexCodecLimits = {}): IndexLimits {
-  const table = tableLimits(options);
-  const maxLogicalBytes = options.maxLogicalBytes ?? 512 * 1024 * 1024;
-  const maxPhysicalBytes = options.maxPhysicalBytes ?? 512 * 1024 * 1024;
-  const maxObjects = options.maxObjects ?? table.maxEntries;
-  const maxPostings = options.maxPostings ?? table.maxEntries;
-  const maxKeys = options.maxKeys ?? table.maxEntries;
-  const maxDigests = options.maxDigests ?? table.maxEntries;
-  const maxStrings = options.maxStrings ?? table.maxEntries;
+  const raw = options as Record<string, unknown>;
+  const rawMaxEntries = ownValue(raw, 'maxEntries');
+  const rawMaxBytes = ownValue(raw, 'maxBytes');
+  rejectNegativeZero(rawMaxEntries, 'maxEntries');
+  rejectNegativeZero(rawMaxBytes, 'maxBytes');
+  const table = tableLimits({
+    ...(rawMaxEntries === undefined
+      ? {}
+      : { maxEntries: rawMaxEntries as number }),
+    ...(rawMaxBytes === undefined ? {} : { maxBytes: rawMaxBytes as number }),
+  });
+  const rawMaxLogicalBytes = ownValue(raw, 'maxLogicalBytes');
+  const rawMaxPhysicalBytes = ownValue(raw, 'maxPhysicalBytes');
+  rejectNegativeZero(rawMaxLogicalBytes, 'maxLogicalBytes');
+  rejectNegativeZero(rawMaxPhysicalBytes, 'maxPhysicalBytes');
+  const maxLogicalBytes =
+    rawMaxLogicalBytes === undefined
+      ? 512 * 1024 * 1024
+      : (rawMaxLogicalBytes as number);
+  const maxPhysicalBytes =
+    rawMaxPhysicalBytes === undefined
+      ? 512 * 1024 * 1024
+      : (rawMaxPhysicalBytes as number);
+  const rawMaxObjects = ownValue(raw, 'maxObjects');
+  const rawMaxPostings = ownValue(raw, 'maxPostings');
+  const rawMaxKeys = ownValue(raw, 'maxKeys');
+  const rawMaxDigests = ownValue(raw, 'maxDigests');
+  const rawMaxStrings = ownValue(raw, 'maxStrings');
+  const maxObjects =
+    rawMaxObjects === undefined ? table.maxEntries : (rawMaxObjects as number);
+  const maxPostings =
+    rawMaxPostings === undefined
+      ? table.maxEntries
+      : (rawMaxPostings as number);
+  const maxKeys =
+    rawMaxKeys === undefined ? table.maxEntries : (rawMaxKeys as number);
+  const maxDigests =
+    rawMaxDigests === undefined ? table.maxEntries : (rawMaxDigests as number);
+  const maxStrings =
+    rawMaxStrings === undefined ? table.maxEntries : (rawMaxStrings as number);
   checkBufferLimit(maxLogicalBytes);
   checkBufferLimit(maxPhysicalBytes);
   for (const [name, value] of Object.entries({
@@ -78,7 +174,12 @@ function codecLimits(options: VqfQueryIndexCodecLimits = {}): IndexLimits {
     maxDigests,
     maxStrings,
   })) {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000) {
+    if (
+      Object.is(value, -0) ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      value > 1_000_000
+    ) {
       throw new RangeError(`Invalid VQF query-index codec ${name} limit.`);
     }
   }
@@ -153,7 +254,7 @@ function asPostings(
   const keys = Object.keys(record).sort(compareUtf8);
   if (keys.length > limits.maxKeys)
     throw new RangeError(`VQF ${label} exceed their key limit.`);
-  const out: Record<string, string[]> = {};
+  const out = Object.create(null) as Record<string, string[]>;
   for (const key of keys) {
     encodeString(key, limits.maxLogicalBytes);
     const ids = asSortedDigests(
@@ -180,6 +281,13 @@ function parseIndex(
     decodeCanonicalCbor(logicalPayload),
     'query-index payload'
   );
+  const recordKeys = Object.keys(record);
+  if (
+    recordKeys.length !== KNOWN_QUERY_INDEX_KEYS.size ||
+    recordKeys.some((key) => !KNOWN_QUERY_INDEX_KEYS.has(key))
+  ) {
+    throw new Error('Invalid VQF query-index fields.');
+  }
   const version = record.version;
   if (version !== 1 && version !== 1n)
     throw new Error('Unsupported VQF query-index version.');
@@ -279,15 +387,24 @@ function readPostings(
   objectIds: string[],
   stringTable: VqfStringTable,
   limits: IndexLimits,
-  postingCount: { value: number }
+  postingCount: { value: number },
+  logicalBudget: LogicalByteBudget
 ): Record<string, string[]> {
   const keyCount = reader.readUVarintNumber(limits.maxKeys);
-  const out: Record<string, string[]> = {};
+  if (keyCount > reader.remaining)
+    throw new Error('Truncated VQF query-index postings.');
+  reserveLogicalBytes(logicalBudget, cborHeadLength(keyCount));
+  const out = Object.create(null) as Record<string, string[]>;
   let previousKey: string | undefined;
   for (let i = 0; i < keyCount; i++) {
     const key = stringTable.readValue(reader);
     if (previousKey !== undefined && compareUtf8(previousKey, key) >= 0)
       throw new Error('VQF query-index posting keys are not strictly sorted.');
+    const keyLength = encodeString(
+      key,
+      logicalBudget.limit - logicalBudget.used
+    ).length;
+    reserveLogicalBytes(logicalBudget, cborHeadLength(keyLength) + keyLength);
     const remaining = limits.maxPostings - postingCount.value;
     const maxCount =
       objectIds.length === 0 ? 0 : Math.min(remaining, objectIds.length);
@@ -298,6 +415,10 @@ function readPostings(
     postingCount.value += ordinals.length;
     if (postingCount.value > limits.maxPostings)
       throw new RangeError('VQF query-index postings exceed their limit.');
+    reserveLogicalBytes(
+      logicalBudget,
+      cborHeadLength(ordinals.length) + ordinals.length * DIGEST_CBOR_BYTES
+    );
     out[key] = ordinals.map((ordinal) => {
       if (ordinal >= objectIds.length)
         throw new RangeError('Invalid VQF query-index object ordinal.');
@@ -364,11 +485,11 @@ function encodeIndex(
 
 export function encodeVqfQueryIndexPayload(
   logicalPayload: Uint8Array,
-  options: { limits?: VqfQueryIndexCodecLimits } = {}
+  options?: { limits?: VqfQueryIndexCodecLimits }
 ): VqfEncodedQueryIndexPayload {
   if (!(logicalPayload instanceof Uint8Array))
     throw new Error('Expected VQF logical query-index bytes.');
-  return encodeIndex(logicalPayload, codecLimits(options.limits));
+  return encodeIndex(logicalPayload, resolveLimits(options));
 }
 
 function cborHeadLength(value: number | bigint): number {
@@ -410,16 +531,21 @@ function cborLength(value: CborValue, maximum: number): number {
 
 export function decodeVqfQueryIndexPayload(
   physicalBody: Uint8Array,
-  options: { limits?: VqfQueryIndexCodecLimits } = {}
+  options?: { limits?: VqfQueryIndexCodecLimits }
 ): { logicalPayload: Uint8Array; statistics: VqfQueryIndexStatistics } {
   if (!(physicalBody instanceof Uint8Array))
     throw new Error('Expected VQF query-index body bytes.');
-  const limits = codecLimits(options.limits);
+  const limits = resolveLimits(options);
   const reader = new VqfByteReader(physicalBody, limits.maxPhysicalBytes);
   if (reader.readByte() !== QUERY_INDEX_CODEC_VERSION)
     throw new Error('Unsupported VQF query-index codec version.');
   if (reader.readByte() !== 0)
     throw new Error('Unsupported VQF query-index codec flags.');
+  const logicalBudget: LogicalByteBudget = {
+    used: 0,
+    limit: limits.maxLogicalBytes,
+  };
+  reserveLogicalBytes(logicalBudget, TOP_LEVEL_FIXED_CBOR_BYTES);
   const digestTable = VqfDigestTable.decode(
     readLengthDelimited(reader, limits.maxTableBytes),
     { maxEntries: limits.maxDigests, maxBytes: limits.maxTableBytes }
@@ -431,6 +557,10 @@ export function decodeVqfQueryIndexPayload(
   const objectCount = reader.readUVarintNumber(limits.maxObjects);
   if (objectCount > reader.remaining)
     throw new Error('Truncated VQF query-index object IDs.');
+  reserveLogicalBytes(
+    logicalBudget,
+    cborHeadLength(objectCount) + objectCount * DIGEST_CBOR_BYTES
+  );
   const objectIds: string[] = [];
   for (let i = 0; i < objectCount; i++) {
     const id = digestTable.digestAt(reader.readUVarintNumber());
@@ -444,14 +574,16 @@ export function decodeVqfQueryIndexPayload(
     objectIds,
     stringTable,
     limits,
-    postingCount
+    postingCount,
+    logicalBudget
   );
   const fieldPostings = readPostings(
     reader,
     objectIds,
     stringTable,
     limits,
-    postingCount
+    postingCount,
+    logicalBudget
   );
   const stateRoot = digestTable.digestAt(reader.readUVarintNumber());
   const indexRoot = digestTable.digestAt(reader.readUVarintNumber());
@@ -463,8 +595,6 @@ export function decodeVqfQueryIndexPayload(
     stateRoot,
     version: 1 as const,
   };
-  if (digestDomain('query-index', canonicalCbor(body)) !== indexRoot)
-    throw new Error('VQF query-index root mismatch.');
   const reconstructed: Record<string, CborValue> = {
     fieldPostings,
     indexRoot,
@@ -476,6 +606,8 @@ export function decodeVqfQueryIndexPayload(
   const logicalLength = cborLength(reconstructed, limits.maxLogicalBytes);
   if (logicalLength > limits.maxLogicalBytes)
     throw new RangeError('VQF logical query-index payload exceeds its limit.');
+  if (digestDomain('query-index', canonicalCbor(body)) !== indexRoot)
+    throw new Error('VQF query-index root mismatch.');
   const logicalPayload = canonicalCbor(reconstructed);
   if (logicalPayload.length !== logicalLength)
     throw new Error('VQF query-index payload length accounting mismatch.');
