@@ -324,3 +324,213 @@ test('rebuildCegSource rejects revoked Proxy input and throwing getters/traps, r
     delete Object.prototype.previous;
   }
 });
+
+test('produceCegSource hardens produced arrays against invalid/throwing/mutating length, sparse holes, and Array.prototype[0] pollution', async () => {
+  // Invalid array length (negative, NaN, > uint32 max)
+  for (const badLen of [-1, Number.NaN, 0x100000000]) {
+    const badLenArr = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === 'length') return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const res = await produceCegSource({
+      id: 'p-bad-len',
+      version: '1',
+      async produce() {
+        return { ...validFragment(), requirements: badLenArr };
+      },
+    });
+    assert.equal(res.diagnostics.length > 0, true);
+    assert.equal(res.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+    assert.equal(res.diagnostics[0].path, 'source.requirements');
+  }
+
+  // Throwing array length
+  const throwingLenArr = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') throw new Error('boom length');
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const throwLenRes = await produceCegSource({
+    id: 'p-throw-len',
+    version: '1',
+    async produce() {
+      return { ...validFragment(), requirements: throwingLenArr };
+    },
+  });
+  assert.equal(throwLenRes.diagnostics.length > 0, true);
+  assert.equal(throwLenRes.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+  assert.equal(throwLenRes.diagnostics[0].path, 'source.requirements');
+
+  // Mutating array length during iteration
+  const mutatingArr = ['a', 'b'];
+  Object.defineProperty(mutatingArr, 0, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      mutatingArr.push('c');
+      return 'a';
+    },
+  });
+  const mutRes = await produceCegSource({
+    id: 'p-mut-len',
+    version: '1',
+    async produce() {
+      return { ...validFragment(), requirements: mutatingArr };
+    },
+  });
+  assert.equal(mutRes.diagnostics.length > 0, true);
+  assert.equal(mutRes.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+  assert.equal(mutRes.diagnostics[0].path, 'source.requirements');
+
+  // Sparse hole
+  const sparseArr = new Array(2);
+  sparseArr[1] = 'second';
+  const sparseRes = await produceCegSource({
+    id: 'p-sparse',
+    version: '1',
+    async produce() {
+      return { ...validFragment(), requirements: sparseArr };
+    },
+  });
+  assert.equal(sparseRes.diagnostics.length > 0, true);
+  assert.equal(sparseRes.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+  assert.equal(sparseRes.diagnostics[0].path, 'source.requirements[0]');
+
+  // Array.prototype[0] setter pollution must not be invoked
+  let protoSetterCalled = false;
+  Object.defineProperty(Array.prototype, 0, {
+    configurable: true,
+    set() {
+      protoSetterCalled = true;
+    },
+    get() {
+      return 'polluted';
+    },
+  });
+  try {
+    const arr = ['req-0'];
+    Object.defineProperty(arr, 1, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        throw new Error('stop after index 0');
+      },
+    });
+    const pollRes = await produceCegSource({
+      id: 'p-proto-arr',
+      version: '1',
+      async produce() {
+        return { ...validFragment(), requirements: arr };
+      },
+    });
+    assert.equal(pollRes.diagnostics.length > 0, true);
+    assert.equal(pollRes.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+    assert.equal(protoSetterCalled, false);
+  } finally {
+    delete Array.prototype[0];
+  }
+});
+
+test('produceCegSource honors legitimate Proxy get traps and catches throwing Proxy get traps on produced objects and arrays', async () => {
+  let objTrapCalls = 0;
+  let arrTrapCalls = 0;
+  const trappedArray = new Proxy(['placeholder'], {
+    get(target, prop, receiver) {
+      if (prop === '0') {
+        arrTrapCalls += 1;
+        return 'trapped-req';
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const trappedObj = new Proxy(
+    {
+      ...validFragment(),
+      requirements: trappedArray,
+    },
+    {
+      get(target, prop, receiver) {
+        if (prop === 'concepts') {
+          objTrapCalls += 1;
+          return { trapped: { label: 'Trapped Concept' } };
+        }
+        return Reflect.get(target, prop, receiver);
+      },
+    }
+  );
+  const okRes = await produceCegSource({
+    id: 'p-proxy-ok',
+    version: '1',
+    async produce() {
+      return trappedObj;
+    },
+  });
+  assert.deepEqual(okRes.diagnostics, []);
+  assert.equal(objTrapCalls, 1);
+  assert.equal(arrTrapCalls, 1);
+  assert.equal(okRes.source.concepts.trapped.label, 'Trapped Concept');
+  assert.deepEqual(okRes.source.requirements, ['trapped-req']);
+
+  const throwingObj = new Proxy(validFragment(), {
+    get(target, prop, receiver) {
+      if (prop === 'evidence') {
+        throw new Error('boom object proxy get');
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const throwObjRes = await produceCegSource({
+    id: 'p-proxy-throw-obj',
+    version: '1',
+    async produce() {
+      return throwingObj;
+    },
+  });
+  assert.equal(throwObjRes.diagnostics.length > 0, true);
+  assert.equal(throwObjRes.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+  assert.equal(throwObjRes.diagnostics[0].path, 'source.evidence');
+
+  const throwingArr = new Proxy(['req'], {
+    get(target, prop, receiver) {
+      if (prop === '0') {
+        throw new Error('boom array proxy get');
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const throwArrRes = await produceCegSource({
+    id: 'p-proxy-throw-arr',
+    version: '1',
+    async produce() {
+      return { ...validFragment(), requirements: throwingArr };
+    },
+  });
+  assert.equal(throwArrRes.diagnostics.length > 0, true);
+  assert.equal(throwArrRes.diagnostics[0].code, 'CEG_SOURCE_INVALID');
+  assert.equal(throwArrRes.diagnostics[0].path, 'source.requirements[0]');
+});
+
+test('produceCegSource isolates sibling-getter revocation of a nested function Proxy', async () => {
+  const rf = Proxy.revocable(() => {}, {});
+  const res = await produceCegSource({
+    id: 'p-sibling-fn-revoke',
+    version: '1',
+    async produce() {
+      return {
+        concepts: {},
+        evidence: {},
+        relations: rf.proxy,
+        get bindings() {
+          rf.revoke();
+          return [];
+        },
+        requirements: [],
+      };
+    },
+  });
+  assert.equal(res.diagnostics.length > 0, true);
+  assert.equal(res.diagnostics[0].path, 'relations');
+});
