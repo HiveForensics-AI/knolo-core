@@ -1,4 +1,4 @@
-import { readFile, stat } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -102,14 +102,17 @@ export const knoloMcpConfigSchema = z
   })
   .strict()
   .superRefine((config, context) => {
-    if (!path.isAbsolute(config.auditDir)) {
+    if (config.auditDir.includes('\0') || !path.isAbsolute(config.auditDir)) {
       context.addIssue({
         code: 'custom',
         path: ['auditDir'],
         message: 'auditDir must be an absolute path.',
       });
     }
-    if (config.grokHome && !path.isAbsolute(config.grokHome)) {
+    if (
+      config.grokHome &&
+      (config.grokHome.includes('\0') || !path.isAbsolute(config.grokHome))
+    ) {
       context.addIssue({
         code: 'custom',
         path: ['grokHome'],
@@ -127,21 +130,28 @@ export const knoloMcpConfigSchema = z
       } else {
         seenMountIds.add(mount.id);
       }
-      if (!path.isAbsolute(mount.path)) {
+      if (mount.path.includes('\0') || !path.isAbsolute(mount.path)) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'path'],
           message: 'mount path must be an absolute path.',
         });
       }
-      if (!path.isAbsolute(mount.policyPath)) {
+      if (
+        mount.policyPath.includes('\0') ||
+        !path.isAbsolute(mount.policyPath)
+      ) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'policyPath'],
           message: 'policyPath must be an absolute path.',
         });
       }
-      if (mount.kar && !path.isAbsolute(mount.kar.graphPath)) {
+      if (
+        mount.kar &&
+        (mount.kar.graphPath.includes('\0') ||
+          !path.isAbsolute(mount.kar.graphPath))
+      ) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'kar', 'graphPath'],
@@ -149,7 +159,7 @@ export const knoloMcpConfigSchema = z
         });
       }
       mount.sourceRoots?.forEach((root, rootIndex) => {
-        if (!path.isAbsolute(root)) {
+        if (root.includes('\0') || !path.isAbsolute(root)) {
           context.addIssue({
             code: 'custom',
             path: ['mounts', index, 'sourceRoots', rootIndex],
@@ -206,7 +216,87 @@ export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
 }
 
 const MAX_MCP_CONFIG_BYTES = 1024 * 1024;
+const MAX_CONFIG_JSON_DEPTH = 32;
+const CONFIG_READ_CHUNK_BYTES = 64 * 1024;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function assertBoundedJsonDepth(value: unknown, maxDepth: number): void {
+  const stack: Array<{ node: unknown; depth: number }> = [
+    { node: value, depth: 0 },
+  ];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.depth > maxDepth) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo MCP config exceeds maximum JSON nesting depth (${maxDepth}).`
+      );
+    }
+    const { node, depth } = current;
+    if (!node || typeof node !== 'object') continue;
+    if (Array.isArray(node)) {
+      for (let i = 0; i < node.length; i += 1) {
+        stack.push({ node: node[i], depth: depth + 1 });
+      }
+      continue;
+    }
+    for (const key of Object.keys(node as Record<string, unknown>)) {
+      stack.push({
+        node: (node as Record<string, unknown>)[key],
+        depth: depth + 1,
+      });
+    }
+  }
+}
+
+async function readRegularFileBounded(
+  filePath: string,
+  maxBytes: number
+): Promise<Uint8Array> {
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(filePath, 'r');
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo MCP config path must point to a regular file.'
+      );
+    }
+    if (info.size > maxBytes) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo MCP config exceeds the maximum size limit (${maxBytes} bytes).`
+      );
+    }
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const scratch = new Uint8Array(CONFIG_READ_CHUNK_BYTES);
+    while (true) {
+      const remaining = maxBytes + 1 - total;
+      const toRead = Math.min(scratch.length, remaining);
+      const { bytesRead } = await handle.read(scratch, 0, toRead, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `Knolo MCP config exceeds the maximum size limit (${maxBytes} bytes).`
+        );
+      }
+      chunks.push(scratch.slice(0, bytesRead));
+    }
+    const result = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      result.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return result;
+  } finally {
+    await handle?.close();
+  }
+}
 
 export function configPathFromArgs(
   argv: readonly string[],
@@ -223,7 +313,12 @@ export function configPathFromArgs(
         );
       }
       const value = argv[index + 1];
-      if (!value || value.startsWith('--')) {
+      if (
+        typeof value !== 'string' ||
+        !value ||
+        value.startsWith('--') ||
+        value.includes('\0')
+      ) {
         throw new KnoloPluginError(
           'QUERY_INVALID',
           '--config requires an absolute path.'
@@ -242,7 +337,11 @@ export function configPathFromArgs(
       ? env.KNOLO_MCP_CONFIG
       : undefined;
   const selected = fromFlag ?? envConfig;
-  if (typeof selected !== 'string' || !selected.trim()) {
+  if (
+    typeof selected !== 'string' ||
+    !selected.trim() ||
+    selected.includes('\0')
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Set --config or KNOLO_MCP_CONFIG to an absolute config path.'
@@ -260,7 +359,12 @@ export function configPathFromArgs(
 export async function loadKnoloMcpConfigFile(
   filePath: string
 ): Promise<KnoloMcpConfig> {
-  if (!path.isAbsolute(filePath)) {
+  if (
+    typeof filePath !== 'string' ||
+    !filePath ||
+    filePath.includes('\0') ||
+    !path.isAbsolute(filePath)
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP config path must be absolute.'
@@ -268,14 +372,7 @@ export async function loadKnoloMcpConfigFile(
   }
   let bytes: Uint8Array;
   try {
-    const info = await stat(filePath);
-    if (info.size > MAX_MCP_CONFIG_BYTES) {
-      throw new KnoloPluginError(
-        'IMAGE_INVALID',
-        `Knolo MCP config exceeds the maximum size limit (${MAX_MCP_CONFIG_BYTES} bytes).`
-      );
-    }
-    bytes = new Uint8Array(await readFile(filePath));
+    bytes = await readRegularFileBounded(filePath, MAX_MCP_CONFIG_BYTES);
   } catch (error) {
     if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
@@ -303,5 +400,6 @@ export async function loadKnoloMcpConfigFile(
       'Knolo MCP config is not valid JSON.'
     );
   }
+  assertBoundedJsonDepth(parsed, MAX_CONFIG_JSON_DEPTH);
   return parseKnoloMcpConfig(parsed);
 }
