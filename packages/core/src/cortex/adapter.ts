@@ -67,6 +67,7 @@ function snapshotArray(
     typeof len !== 'number' ||
     !Number.isSafeInteger(len) ||
     len < 0 ||
+    Object.is(len, -0) ||
     len > maxItems
   ) {
     throw new CortexError(code, message, path);
@@ -782,7 +783,7 @@ export function citationsFor(
 }
 
 export function statusForHits(count: number): CortexAnswerStatus {
-  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || Object.is(count, -0)) {
     throw new CortexError(
       'CORTEX_POLICY_INVALID',
       'Hit count must be a non-negative safe integer.',

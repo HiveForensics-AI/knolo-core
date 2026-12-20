@@ -330,6 +330,8 @@ test('rankHits sorts extreme finite scores without overflow, rejects non-finite 
   assert.equal(statusForHits(3), 'ANSWERED');
   assert.throws(() => statusForHits(NaN), CortexError);
   assert.throws(() => statusForHits(-1), CortexError);
+  assert.throws(() => statusForHits(-0), CortexError);
+  assert.equal(statusForHits(0), statusForHits(+0));
   assert.throws(() => statusForHits(Infinity), CortexError);
 });
 
