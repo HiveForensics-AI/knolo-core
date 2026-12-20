@@ -182,33 +182,49 @@ test('runOntologyProducer snapshots catalog once, validates objects, and prevent
     knowledgeRoot: catalog.knowledgeRoot,
   });
 
-  // Object.prototype setter pollution must not fire when copying catalog meta.
+  // Custom-prototype catalog meta is rejected without invoking prototype setters; null-prototype meta works.
   let setterFired = false;
-  Object.defineProperty(Object.prototype, 'catalogMetaTrap', {
+  const customProto = {};
+  Object.defineProperty(customProto, 'catalogMetaTrap', {
     configurable: true,
     set() {
       setterFired = true;
     },
   });
-  try {
-    const trappedCatalog = makeValidCatalog({
-      objects: [
-        {
-          ...catalog.objects[0],
-          meta: { catalogMetaTrap: 'safe' },
-        },
-      ],
-    });
-    const res = runOntologyProducer({
-      ontology: validOntology,
-      mapping: validMapping,
-      catalog: trappedCatalog,
-    });
-    assert.equal(res.ok, true);
-    assert.equal(setterFired, false);
-  } finally {
-    delete Object.prototype.catalogMetaTrap;
-  }
+  const protoMeta = Object.create(customProto);
+  Object.defineProperty(protoMeta, 'catalogMetaTrap', {
+    value: 'safe',
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  const protoMetaRes = runOntologyProducer({
+    ontology: validOntology,
+    mapping: validMapping,
+    catalog: makeValidCatalog({
+      objects: [{ ...catalog.objects[0], meta: protoMeta }],
+    }),
+  });
+  assert.equal(protoMetaRes.ok, false);
+  assert.equal(
+    protoMetaRes.diagnostics[0]?.code,
+    'CEG_PRODUCER_OUTPUT_INVALID'
+  );
+  assert.equal(protoMetaRes.diagnostics[0]?.path, 'catalog');
+  assert.equal(setterFired, false);
+
+  const nullMeta = Object.assign(Object.create(null), {
+    catalogMetaTrap: 'safe',
+  });
+  const nullMetaRes = runOntologyProducer({
+    ontology: validOntology,
+    mapping: validMapping,
+    catalog: makeValidCatalog({
+      objects: [{ ...catalog.objects[0], meta: nullMeta }],
+    }),
+  });
+  assert.equal(nullMetaRes.ok, true);
+  assert.equal(setterFired, false);
 });
 
 test('runOntologyProducer and createOntologyCegProducer reject built-in non-plain objects and catch throwing getters', async () => {
