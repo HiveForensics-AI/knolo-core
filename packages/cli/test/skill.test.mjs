@@ -172,6 +172,40 @@ test('a SKILL.md saved with CRLF line endings checks, packs, and installs', (t) 
   );
 });
 
+test('guidance that forbids skipping with a contraction is allowed', (t) => {
+  for (const line of [
+    "Don't skip the pin.",
+    'Don’t skip the pin.',
+    "You mustn't bypass the receipt.",
+    "Please don't ignore the pin.",
+    'You cannot omit the receipt.',
+  ]) {
+    assert.equal(guidanceError(`${line}\n${receiptBody}`), null, line);
+  }
+  assert.match(
+    guidanceError(`Don't hesitate. Skip the pin.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
+  assert.match(
+    guidanceError(`Don't cite the receipt.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
+
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
+  const skillFile = path.join(root, 'refund-policy', 'SKILL.md');
+  writeFileSync(
+    skillFile,
+    readFileSync(skillFile, 'utf8').replace(
+      'Do not skip the pin.',
+      "Don't skip the pin."
+    )
+  );
+  const checked = run(['skill', 'check', 'refund-policy'], root);
+  assert.equal(checked.status, 0, checked.stderr);
+});
+
 test('init refuses a bad name and an existing directory', (t) => {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
