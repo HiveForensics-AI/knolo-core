@@ -2,6 +2,7 @@ import { readFile, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { BoxError } from './errors.js';
+import { resolvePath } from './paths.js';
 
 export const SCOPE_NAMES = [
   'files',
@@ -63,7 +64,7 @@ export function defaultBoxConfig(
   if (envGrokHome && envGrokHome.includes('\0')) {
     throw new BoxError('BOX_CONFIG', 'GROK_HOME must not contain NUL bytes.');
   }
-  const grokHome = path.resolve(
+  const grokHome = resolvePath(
     expandPath(envGrokHome || path.join(home, '.grok'), home, '')
   );
   const identity = resolveIdentity({}, env);
@@ -140,11 +141,11 @@ export async function loadBoxConfig(
   // Relative paths in the file are relative to the file, not to the shell
   // that runs the command. The MCP autoRebuild hook and a background watch
   // start from another working directory with the same --config path.
-  const configDir = path.dirname(path.resolve(configPath));
+  const configDir = path.dirname(resolvePath(configPath));
   const rawGrokHome = Object.hasOwn(record, 'grokHome')
     ? checkedPathString(record.grokHome, 'grokHome')
     : base.grokHome;
-  const grokHome = path.resolve(
+  const grokHome = resolvePath(
     configDir,
     expandPath(rawGrokHome, home, base.grokHome)
   );
@@ -180,13 +181,13 @@ export async function loadBoxConfig(
     ? checkedPathString(record.output, 'output')
     : base.output;
   return {
-    output: path.resolve(configDir, expandPath(rawOutput, home, grokHome)),
+    output: resolvePath(configDir, expandPath(rawOutput, home, grokHome)),
     grokHome,
     agents,
     agentId: identity.agentId,
     ...(identity.sessionId ? { sessionId: identity.sessionId } : {}),
     autoRebuild: identity.autoRebuild,
-    configPath: path.resolve(configPath),
+    configPath: resolvePath(configPath),
     scopes,
   };
 }
@@ -324,7 +325,7 @@ function rootList(
     if (typeof item !== 'string' || !item.trim() || item.includes('\0')) {
       throw new BoxError('BOX_CONFIG', 'Scope roots must be paths.');
     }
-    resolved.push(path.resolve(configDir, expandPath(item, home, grokHome)));
+    resolved.push(resolvePath(configDir, expandPath(item, home, grokHome)));
   }
   return resolved;
 }

@@ -8,6 +8,7 @@ import {
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { BoxError } from './errors.js';
 import type { BoxPins } from './build.js';
+import { resolvePath } from './paths.js';
 
 const SHAREABLE_SCOPES: BoxScopeName[] = ['skills', 'files'];
 
@@ -59,7 +60,7 @@ export async function exportBox(input: {
   }
   const pins = await readPins(input.config.output);
   const selected = selectScopes(input.scopes, pins);
-  const out = path.resolve(input.out);
+  const out = resolvePath(input.out);
   const findings: BoxExportFinding[] = [];
   const images: BoxExportImage[] = [];
   const overrides = new Set<string>();

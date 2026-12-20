@@ -4,6 +4,7 @@ import path from 'node:path';
 import { SCOPE_NAMES, type BoxConfig } from './config.js';
 import { rebuildChanged, type BoxRebuild } from './build.js';
 import { BoxError } from './errors.js';
+import { resolvePath } from './paths.js';
 
 export const DEFAULT_WATCH_DEBOUNCE_MS = 1_000;
 export const DEFAULT_WATCH_INTERVAL_MS = 30_000;
@@ -56,7 +57,7 @@ export async function watchBox(
 
   const log = options.onLog ?? (() => undefined);
   const now = options.now ?? (() => new Date());
-  const output = path.resolve(config.output);
+  const output = resolvePath(config.output);
   const roots = watchRoots(config);
   type WatchedDirectory = { watcher: FSWatcher; dev: number; ino: number };
   const watchers = new Map<string, WatchedDirectory>();
@@ -208,7 +209,7 @@ export async function watchBox(
         if (!name || matchesWatchedName(names, String(name))) schedule();
         return;
       }
-      if (name && insideOutput(path.resolve(root, String(name)), output)) {
+      if (name && insideOutput(resolvePath(root, String(name)), output)) {
         return;
       }
       schedule();
@@ -266,7 +267,7 @@ export function watchRoots(config: BoxConfig): string[] {
   const roots = new Set<string>();
   for (const name of SCOPE_NAMES) {
     for (const root of config.scopes[name].roots) {
-      roots.add(path.resolve(root));
+      roots.add(resolvePath(root));
     }
   }
   return [...roots].sort();

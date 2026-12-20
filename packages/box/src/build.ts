@@ -11,6 +11,7 @@ import {
   scopeRootsAllMissing,
   utf8,
 } from './sources.js';
+import { resolvePath } from './paths.js';
 
 export const MAX_AUDIT_RECORDS = 10_000;
 export const MAX_AUDIT_BYTES = 256 * 1024 * 1024;
@@ -380,9 +381,7 @@ export function mcpConfig(
         principal: 'box:reader',
         builtAt: pin.builtAt,
         sourceDigest: pin.sourceDigest,
-        sourceRoots: config.scopes[name].roots.map((root) =>
-          path.resolve(root)
-        ),
+        sourceRoots: config.scopes[name].roots.map((root) => resolvePath(root)),
       },
     ];
   });
@@ -619,10 +618,7 @@ function autoRebuildPath(output: string): string {
 async function readAutoRebuild(output: string): Promise<BoxAutoRebuild | null> {
   try {
     const parsed = JSON.parse(
-      (await readFile(autoRebuildPath(output), 'utf8')).replace(
-        /^\uFEFF/,
-        ''
-      )
+      (await readFile(autoRebuildPath(output), 'utf8')).replace(/^\uFEFF/, '')
     ) as StoredAutoRebuild;
     if (
       !parsed ||
