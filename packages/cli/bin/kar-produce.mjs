@@ -39,8 +39,10 @@ const DOMAIN_USAGE = `Usage: knolo kar domain <validate|inspect|test> <domain-di
 `;
 
 export async function runKarProduce(command, positionals, flags) {
-  if (command === 'domain') return runDomain(positionals, flags);
-  return runProduce(positionals, flags);
+  const safePositionals = snapshotPositionals(positionals);
+  const safeFlags = snapshotFlags(flags);
+  if (command === 'domain') return runDomain(safePositionals, safeFlags);
+  return runProduce(safePositionals, safeFlags);
 }
 
 async function runProduce(positionals, flags) {
@@ -82,21 +84,24 @@ async function produceRules(authoring, flags) {
   const ran = authoring.runRuleProducer({ pack: loaded.pack, image });
   if (!ran.ok) return fail(flags, ran.diagnostics);
   if (flags.auto) return writeAutoSource(authoring, flags, ran.run);
-  writeRun(required(flags, 'out'), ran.run);
+  const out = required(flags, 'out');
+  writeRun(out, ran.run);
   if (flags.json) console.log(JSON.stringify({ ok: true, proposals: ran.run.proposals.length, domainPackRoot: ran.run.provenance.domainPackRoot }, null, 2));
-  else console.log(`CEG PRODUCER RUN\nproposals        ${ran.run.proposals.length}\ndomain pack      ${ran.run.provenance.domainPackRoot}\nwrote            ${flags.out}`);
+  else console.log(`CEG PRODUCER RUN\nproposals        ${ran.run.proposals.length}\ndomain pack      ${ran.run.provenance.domainPackRoot}\nwrote            ${out}`);
 }
 
 async function produceOntology(authoring, flags) {
   const ontology = readJson(required(flags, 'input'));
   const mapping = readJson(required(flags, 'mapping'));
   const image = flags.image ? readBytes(flags.image) : undefined;
-  const ran = authoring.runOntologyProducer({ ontology, mapping, image, auto: flags.auto === true });
+  const auto = flags.auto === true;
+  const ran = authoring.runOntologyProducer({ ontology, mapping, image, auto });
   if (!ran.ok) return fail(flags, ran.diagnostics);
-  if (flags.auto) return writeAutoSource(authoring, flags, ran.run);
-  writeRun(required(flags, 'out'), ran.run);
+  if (auto) return writeAutoSource(authoring, flags, ran.run);
+  const out = required(flags, 'out');
+  writeRun(out, ran.run);
   if (flags.json) console.log(JSON.stringify({ ok: true, proposals: ran.run.proposals.length }, null, 2));
-  else console.log(`CEG PRODUCER RUN\nproposals        ${ran.run.proposals.length}\nwrote            ${flags.out}`);
+  else console.log(`CEG PRODUCER RUN\nproposals        ${ran.run.proposals.length}\nwrote            ${out}`);
 }
 
 async function produceModel(authoring, flags) {
@@ -118,9 +123,10 @@ async function produceModel(authoring, flags) {
   }
   const ran = authoring.validateModelProposals({ output, catalog, domainPack });
   if (!ran.ok) return fail(flags, ran.diagnostics);
-  writeRun(required(flags, 'out'), ran.run);
+  const out = required(flags, 'out');
+  writeRun(out, ran.run);
   if (flags.json) console.log(JSON.stringify({ ok: true, proposals: ran.run.proposals.length, autoAcceptModelOutput: false }, null, 2));
-  else console.log(`CEG PRODUCER RUN\nproposals        ${ran.run.proposals.length}\nmodel output     PROPOSED\nwrote            ${flags.out}`);
+  else console.log(`CEG PRODUCER RUN\nproposals        ${ran.run.proposals.length}\nmodel output     PROPOSED\nwrote            ${out}`);
 }
 
 function reviewProposals(authoring, positionals, flags) {
@@ -309,9 +315,42 @@ function fail(flags, diagnostics) {
   process.exitCode = 1;
 }
 
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function isPlainObject(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function snapshotFlags(flags) {
+  if (!isPlainObject(flags)) {
+    throw new Error('KAR produce flags must be a plain object.');
+  }
+  const snapshot = Object.create(null);
+  for (const key of Object.keys(flags)) {
+    snapshot[key] = flags[key];
+  }
+  return snapshot;
+}
+
+function snapshotPositionals(positionals) {
+  if (!Array.isArray(positionals)) {
+    throw new Error('KAR produce positionals must be an array.');
+  }
+  const snapshot = [];
+  for (let index = 0; index < positionals.length; index += 1) {
+    snapshot.push(hasOwn(positionals, index) ? positionals[index] : undefined);
+  }
+  return snapshot;
+}
+
 function required(flags, name) {
-  if (!flags[name]) throw new Error(`Missing --${name}`);
-  return flags[name];
+  const value = hasOwn(flags, name) ? flags[name] : undefined;
+  if (!value) throw new Error(`Missing --${name}`);
+  return value;
 }
 
 function resolve(file) {
