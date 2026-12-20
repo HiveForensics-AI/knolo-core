@@ -167,3 +167,59 @@ test('kar domain validate returns CEG_DOMAIN_INVALID when rules or plans is a fi
   assert.equal(body.ok, false);
   assert.ok(body.diagnostics.some((d) => d.code === 'CEG_DOMAIN_INVALID' && d.path === 'rules'));
 });
+
+test('kar produce rules and ontology honor --json when --auto is set', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'kar-produce-auto-json-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const image = createKnowledgeImageV5({
+    actor: 'kar-produce-auto-json',
+    sequence: 1,
+    objects: [{
+      kind: 'chunk',
+      bytes: encoder.encode('The agreement may terminate after notice.\n'),
+      meta: { source: 'terms.md', type: 'contract' },
+    }],
+  });
+  const imagePath = path.join(dir, 'knowledge.knolo');
+  writeFileSync(imagePath, image.bytes);
+
+  const rulesOut = path.join(dir, 'rules.ceg.yaml');
+  const rulesRes = run([
+    'kar', 'produce', 'rules',
+    '--image', imagePath,
+    '--domain', 'domains/contracts',
+    '--out', rulesOut,
+    '--auto',
+    '--json',
+  ]);
+  assert.equal(rulesRes.status, 0, rulesRes.stderr || rulesRes.stdout);
+  const rulesReport = JSON.parse(rulesRes.stdout);
+  const rulesProdPath = path.join(dir, 'rules.ceg.production.json');
+  const rulesRun = JSON.parse(readFileSync(rulesProdPath, 'utf8'));
+  assert.equal(rulesReport.ok, true);
+  assert.equal(rulesReport.proposals, rulesRun.proposals.length);
+  assert.equal(rulesReport.domainPackRoot, rulesRun.provenance.domainPackRoot);
+  assert.equal(rulesReport.output, rulesOut);
+  assert.equal(rulesReport.production, rulesProdPath);
+  assert.equal(existsSync(rulesOut), true);
+
+  const ontOut = path.join(dir, 'ontology.ceg.yaml');
+  const ontRes = run([
+    'kar', 'produce', 'ontology',
+    '--input', 'examples/kar-ceg/json-import/ontology.json',
+    '--mapping', 'examples/kar-ceg/json-import/mapping.json',
+    '--out', ontOut,
+    '--auto',
+    '--json',
+  ]);
+  assert.equal(ontRes.status, 0, ontRes.stderr || ontRes.stdout);
+  const ontReport = JSON.parse(ontRes.stdout);
+  const ontProdPath = path.join(dir, 'ontology.ceg.production.json');
+  const ontRun = JSON.parse(readFileSync(ontProdPath, 'utf8'));
+  assert.equal(ontReport.ok, true);
+  assert.equal(ontReport.proposals, ontRun.proposals.length);
+  assert.equal(ontReport.output, ontOut);
+  assert.equal(ontReport.production, ontProdPath);
+  assert.equal('domainPackRoot' in ontReport, false);
+  assert.equal(existsSync(ontOut), true);
+});
