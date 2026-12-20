@@ -56,8 +56,14 @@ impl Json {
     }
 }
 
+const MAX_JSON_DEPTH: usize = 128;
+
 pub fn parse_json(input: &str) -> Result<Json, String> {
-    let mut parser = Parser { input, index: 0 };
+    let mut parser = Parser {
+        input,
+        index: 0,
+        depth: 0,
+    };
     parser.skip();
     let value = parser.value()?;
     parser.skip();
@@ -95,6 +101,7 @@ pub fn utf16_cmp(left: &str, right: &str) -> Ordering {
 struct Parser<'a> {
     input: &'a str,
     index: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -136,17 +143,28 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn enter_container(&mut self) -> Result<(), String> {
+        if self.depth >= MAX_JSON_DEPTH {
+            return Err("JSON nesting depth limit exceeded".into());
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     fn array(&mut self) -> Result<Json, String> {
+        self.enter_container()?;
         self.index += 1;
         let mut items = Vec::new();
         self.skip();
         if self.eat(b']') {
+            self.depth -= 1;
             return Ok(Json::Array(items));
         }
         loop {
             items.push(self.value()?);
             self.skip();
             if self.eat(b']') {
+                self.depth -= 1;
                 return Ok(Json::Array(items));
             }
             if !self.eat(b',') {
@@ -156,10 +174,12 @@ impl<'a> Parser<'a> {
     }
 
     fn object(&mut self) -> Result<Json, String> {
+        self.enter_container()?;
         self.index += 1;
         let mut pairs = Vec::new();
         self.skip();
         if self.eat(b'}') {
+            self.depth -= 1;
             return Ok(Json::Object(pairs));
         }
         loop {
@@ -179,6 +199,7 @@ impl<'a> Parser<'a> {
             pairs.push((key, value));
             self.skip();
             if self.eat(b'}') {
+                self.depth -= 1;
                 return Ok(Json::Object(pairs));
             }
             if !self.eat(b',') {
@@ -482,5 +503,31 @@ mod tests {
         let value = Json::String("\u{2028}\u{2029}".into());
         assert_eq!(canonicalize(&value), "\"\u{2028}\u{2029}\"");
         assert_eq!(stringify(&value), "\"\u{2028}\u{2029}\"");
+    }
+
+    #[test]
+    fn rejects_excessive_nesting_depth() {
+        let ok_arrays = format!("{}{}", "[".repeat(MAX_JSON_DEPTH), "]".repeat(MAX_JSON_DEPTH));
+        assert!(parse_json(&ok_arrays).is_ok());
+
+        let deep_arrays = format!(
+            "{}{}",
+            "[".repeat(MAX_JSON_DEPTH + 1),
+            "]".repeat(MAX_JSON_DEPTH + 1)
+        );
+        assert_eq!(
+            parse_json(&deep_arrays).unwrap_err(),
+            "JSON nesting depth limit exceeded"
+        );
+
+        let deep_objects = format!(
+            "{}0{}",
+            r#"{"a":"#.repeat(MAX_JSON_DEPTH + 1),
+            "}".repeat(MAX_JSON_DEPTH + 1)
+        );
+        assert_eq!(
+            parse_json(&deep_objects).unwrap_err(),
+            "JSON nesting depth limit exceeded"
+        );
     }
 }
