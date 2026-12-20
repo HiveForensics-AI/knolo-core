@@ -94,7 +94,14 @@ function hasBuiltinBrand(value: object): boolean {
       // not TypedArray
     }
   }
-  return value instanceof Error;
+  const errorIsError = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
+  if (typeof errorIsError === 'function' && errorIsError(value)) return true;
+  if (value instanceof Error) return true;
+  try {
+    return REFLECT_APPLY(OBJ_TO_STRING, value, []) === '[object Error]';
+  } catch {
+    return true;
+  }
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
