@@ -114,7 +114,7 @@ knolo kar domain inspect domains/contracts
 knolo kar domain test domains/contracts
 ```
 
-`domain test` runs every fixture, compiles the expected fragment, and evaluates the named plan template. It exits 1 when a fixture fails or when a rule never matches. The report lists rules executed, rules matched, rules never matched, fixture pass/fail, proposal counts, and diagnostic counts.
+`domain test` runs every fixture, compiles the expected fragment, and evaluates the named plan template. If any fixture fails or any rule never matches, the CLI exits 1 and reports `CEG DOMAIN FAIL` (or `"ok": false` with `--json`). The report lists rules executed, rules matched, rules never matched, fixture pass/fail, proposal counts, and diagnostic counts.
 
 ## What a pack leaves alone
 
