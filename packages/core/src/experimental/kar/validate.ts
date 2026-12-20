@@ -97,6 +97,13 @@ function hasBuiltinBrand(value: object): boolean {
   const errorIsError = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
   if (typeof errorIsError === 'function' && errorIsError(value)) return true;
   if (value instanceof Error) return true;
+  if (typeof errorIsError !== 'function' && typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value) instanceof Error;
+    } catch {
+      // fall through
+    }
+  }
   try {
     return REFLECT_APPLY(OBJ_TO_STRING, value, []) === '[object Error]';
   } catch {
