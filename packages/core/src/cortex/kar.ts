@@ -11,19 +11,88 @@ function ownField(record: object, key: string): unknown {
     : undefined;
 }
 
+const OBJECT_TO_STRING = Object.prototype.toString;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const EXOTIC_BRAND_CHECKS: readonly ((value: object) => void)[] = [
+  (v) => Date.prototype.getTime.call(v),
+  ...(REGEXP_SOURCE ? [(v: object) => REGEXP_SOURCE.call(v)] : []),
+  (v) => Map.prototype.has.call(v, undefined),
+  (v) => Set.prototype.has.call(v, undefined),
+  (v) => WeakMap.prototype.has.call(v, {}),
+  (v) => WeakSet.prototype.has.call(v, {}),
+  (v) => Number.prototype.valueOf.call(v),
+  (v) => String.prototype.valueOf.call(v),
+  (v) => Boolean.prototype.valueOf.call(v),
+  (v) => BigInt.prototype.valueOf.call(v),
+  (v) => Symbol.prototype.valueOf.call(v),
+];
+
+function hasExoticInternalSlot(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // not an ArrayBuffer
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // not a SharedArrayBuffer
+    }
+  }
+  const isErrorFn = (Error as unknown as { isError?: (input: unknown) => boolean }).isError;
+  if (typeof isErrorFn === 'function' && isErrorFn(value)) return true;
+  if (
+    !Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) &&
+    OBJECT_TO_STRING.call(value) !== '[object Object]'
+  ) {
+    return true;
+  }
+  for (const check of EXOTIC_BRAND_CHECKS) {
+    try {
+      check(value);
+      return true;
+    } catch {
+      // expected TypeError on plain objects
+    }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !hasExoticInternalSlot(value);
 }
 
 const MAX_KAR_PLAN_DEPTH = 128;
+const MAX_KAR_PLAN_NODES = 50_000;
 
 function cloneJsonValue(
   value: unknown,
   seen: Set<object>,
-  depth: number
+  depth: number,
+  budget: { remaining: number }
 ): unknown {
+  budget.remaining -= 1;
+  if (budget.remaining < 0) {
+    throw new CortexError(
+      'CORTEX_KAR_UNBOUND',
+      'KAR plan exceeds maximum node count.',
+      'plan'
+    );
+  }
   if (depth > MAX_KAR_PLAN_DEPTH) {
     throw new CortexError(
       'CORTEX_KAR_UNBOUND',
@@ -56,10 +125,18 @@ function cloneJsonValue(
         'plan'
       );
     }
+    const len = value.length;
+    if (len > budget.remaining) {
+      throw new CortexError(
+        'CORTEX_KAR_UNBOUND',
+        'KAR plan exceeds maximum node count.',
+        'plan'
+      );
+    }
     seen.add(value);
     const out: unknown[] = [];
     try {
-      for (let i = 0; i < value.length; i += 1) {
+      for (let i = 0; i < len; i += 1) {
         if (!Object.prototype.hasOwnProperty.call(value, i)) {
           throw new CortexError(
             'CORTEX_KAR_UNBOUND',
@@ -67,7 +144,15 @@ function cloneJsonValue(
             'plan'
           );
         }
-        out.push(cloneJsonValue(value[i], seen, depth + 1));
+        const entry = value[i];
+        if (value.length !== len) {
+          throw new CortexError(
+            'CORTEX_KAR_UNBOUND',
+            'KAR plan array mutated during snapshot.',
+            'plan'
+          );
+        }
+        out.push(cloneJsonValue(entry, seen, depth + 1, budget));
       }
     } finally {
       seen.delete(value);
@@ -82,12 +167,20 @@ function cloneJsonValue(
         'plan'
       );
     }
+    const keys = Object.keys(value);
+    if (keys.length > budget.remaining) {
+      throw new CortexError(
+        'CORTEX_KAR_UNBOUND',
+        'KAR plan exceeds maximum node count.',
+        'plan'
+      );
+    }
     seen.add(value);
     const out: Record<string, unknown> = {};
     try {
-      for (const key of Object.keys(value)) {
+      for (const key of keys) {
         Object.defineProperty(out, key, {
-          value: cloneJsonValue(value[key], seen, depth + 1),
+          value: cloneJsonValue(value[key], seen, depth + 1, budget),
           enumerable: true,
           writable: true,
           configurable: true,
@@ -113,7 +206,9 @@ function snapshotJsonPlan(plan: unknown): Record<string, unknown> {
       'plan'
     );
   }
-  return cloneJsonValue(plan, new Set<object>(), 0) as Record<string, unknown>;
+  return cloneJsonValue(plan, new Set<object>(), 0, {
+    remaining: MAX_KAR_PLAN_NODES,
+  }) as Record<string, unknown>;
 }
 
 export function evaluateCortexKar(
