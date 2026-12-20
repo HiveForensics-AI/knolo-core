@@ -31,6 +31,29 @@ test('V5 query index is deterministic, state-root-bound, and preserves query roo
   assert.equal(createKnowledgeQueryIndexV5(current).indexRoot, index.indexRoot);
 });
 
+test('V5 query indexes preserve bytes and scan results without TextEncoder', () => {
+  const current = image();
+  const index = createKnowledgeQueryIndexV5(current);
+  const bytes = serializeKnowledgeQueryIndexV1(index);
+  const expression = 'FROM * WHERE meta.owner = "team a"';
+  const scanned = queryKnowledgeImageV5(current, expression);
+  assert.equal(scanned.hits.length, 2);
+
+  const original = globalThis.TextEncoder;
+  try {
+    globalThis.TextEncoder = undefined;
+    assert.deepEqual(
+      queryKnowledgeImageV5(current, expression, index),
+      scanned
+    );
+    const rebuilt = createKnowledgeQueryIndexV5(current);
+    assert.deepEqual(serializeKnowledgeQueryIndexV1(rebuilt), bytes);
+    assert.deepEqual(deserializeKnowledgeQueryIndexV1(bytes), index);
+  } finally {
+    globalThis.TextEncoder = original;
+  }
+});
+
 test('V5 query index rejects stale, corrupted, and malformed indexes', () => {
   const current = image();
   const index = createKnowledgeQueryIndexV5(current);
