@@ -67,7 +67,9 @@ export async function runExchangeCli(argv) {
     if (!flags.config)
       throw new Error('Usage: knolo exchange relay --config <relay.json>');
     const relayConfig = loadRelayConfig(flags.config);
-    const server = await startExchangeRelay(relayConfig);
+    const server = await startExchangeRelay(relayConfig, {
+      ...(flags.now === undefined ? {} : { now: () => now }),
+    });
     console.log(server.url);
     await waitForShutdownSignal();
     await server.close();
@@ -349,7 +351,10 @@ function parse(argv) {
         throw new Error(`Missing value for ${arg}`);
       flags[key] = value;
       i += 1;
-    } else if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+    } else if (
+      arg.startsWith('--') ||
+      (arg.startsWith('-') && arg.length > 1)
+    ) {
       throw new Error(`Unknown flag for exchange: ${arg}`);
     } else positional.push(arg);
   }
