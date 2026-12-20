@@ -23,6 +23,10 @@ operational guides for Knolo.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.
+- [Claim-level freshness receipt](guides/freshness-receipt.md) — audit
+  `review_by`, `owner`, and `source` metadata before packing or on a V5 image
+  with `knolo freshness`. A freshness receipt checks declared metadata and does
+  not verify claim truth.
 - [Persona packs](guides/persona-packs.md) — `knolo persona` builds a signed
   voice pack on the current image and KITE. Knolo core does not call a model.
   The host owns the model. npm `latest` for the CLI is `6.2.12` and includes
