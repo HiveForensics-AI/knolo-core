@@ -1,0 +1,8 @@
+{
+  "name": "knolo",
+  "server_type": "streamable-http",
+  "url": "http://127.0.0.1:9383/mcp",
+  "headers": {
+    "Authorization": "Bearer <set-a-local-bridge-token>"
+  }
+}

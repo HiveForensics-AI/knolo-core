@@ -155,6 +155,11 @@ operational guides for Knolo.
   an http or https URL. A Python smoke calls published `@knolo/mcp@0.2.5`
   over stdio. Knolo does not call a model. A search returns a query
   receipt. `SATISFIED` means evidence requirements were met.
+- [RAGFlow](integrations/ragflow.md) — RAGFlow registers external MCP servers
+  over `streamable-http` or `sse`. An offline smoke validates the pinned
+  `@knolo/mcp@0.2.5` stdio command, runs `knolo_search` and `knolo_get`, and
+  checks portable receipt export, verify, cite, and tamper rejection. Knolo
+  does not call a model or listen on a port.
 - [Docker](integrations/docker.md) — a stdio image of `@knolo/mcp` built
   from this repository. It does not listen on a port. A bad pin exits before
   the server accepts a tool call. An unwritable audit directory returns no
