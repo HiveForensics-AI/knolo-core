@@ -1986,9 +1986,14 @@ function parseSimpleYaml(content) {
   return root;
 }
 
+function parseDirectJson(text) {
+  // Windows editors can prefix a UTF-8 file with a single byte order mark.
+  return JSON.parse(text.replace(/^\uFEFF/, ''));
+}
+
 function parseAgentFileContent(content, filePath) {
   const ext = path.extname(filePath).toLowerCase();
-  if (ext === '.json') return JSON.parse(content);
+  if (ext === '.json') return parseDirectJson(content);
   if (ext === '.yaml' || ext === '.yml') return parseSimpleYaml(content);
   throw createError(`Unsupported agent file extension: ${filePath}`);
 }
@@ -2036,7 +2041,7 @@ function loadAgentsFromDir(agentsDir, core) {
 }
 
 function loadEmbeddingsFromJson(filePath, expectedCount) {
-  const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
+  const parsed = parseDirectJson(readFileSync(filePath, 'utf8'));
   const vectors = Array.isArray(parsed?.embeddings)
     ? parsed.embeddings
     : parsed;
@@ -2089,7 +2094,7 @@ async function runDirectMode(core, firstArg, restArgs) {
   const outFile = positional[1] || 'knowledge.knolo';
   if (!inFile) throw createError('Usage: knolo <input.json> [output.knolo]');
 
-  const docs = JSON.parse(
+  const docs = parseDirectJson(
     readFileSync(path.resolve(process.cwd(), inFile), 'utf8')
   );
   if (!Array.isArray(docs))
