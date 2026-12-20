@@ -261,7 +261,12 @@ fn empty_bound(
 fn label(world: &World, met: &std::collections::HashSet<String>) -> String {
     let support = world.rules.support.iter().any(|id| met.contains(id));
     let oppose = world.rules.oppose.iter().any(|id| met.contains(id));
-    let signed: std::collections::HashSet<&str> = world.declarations.iter().map(|item| item.id.as_str()).collect();
+    let signed: std::collections::HashSet<&str> = world
+        .declarations
+        .iter()
+        .filter(|item| item.signed)
+        .map(|item| item.id.as_str())
+        .collect();
     let mut covered = std::collections::HashSet::new();
     for rule in &world.rules.completeness {
         if !met.contains(&rule.obligation_id) && signed.contains(rule.id.as_str()) {
@@ -568,20 +573,99 @@ fn parse_world(value: &Json) -> Result<World, String> {
             "support",
         ],
     )?;
+    let rules_format = text(rules_json, "format")?;
+    if rules_format != "knolo-kite-rules-1" {
+        return Err("rules format is not knolo-kite-rules-1".into());
+    }
     let completeness_json = get(value, "completeness")?;
     expect_keys(completeness_json, &["declarations", "format"])?;
+    let completeness_format = text(completeness_json, "format")?;
+    if completeness_format != "knolo-kite-completeness-1" {
+        return Err("completeness format is not knolo-kite-completeness-1".into());
+    }
+    let obligations = array(get(value, "obligations")?)?
+        .iter()
+        .map(parse_obligation)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut known_obligations = std::collections::HashSet::new();
+    for obligation in &obligations {
+        if !known_obligations.insert(obligation.id.as_str()) {
+            return Err("obligation id must be unique".into());
+        }
+    }
+    let mut rules_by_id = std::collections::HashMap::new();
+    let completeness_rules = array(get(rules_json, "completeness")?)?
+        .iter()
+        .map(|rule| {
+            expect_keys(rule, &["collection", "id", "obligationId"])?;
+            let parsed = CompletenessRule {
+                id: text(rule, "id")?,
+                collection: text(rule, "collection")?,
+                obligation_id: text(rule, "obligationId")?,
+            };
+            if rules_by_id.contains_key(&parsed.id) {
+                return Err("completeness rule id must be unique".into());
+            }
+            if !known_obligations.contains(parsed.obligation_id.as_str()) {
+                return Err("completeness rule must name an obligation in the world".into());
+            }
+            rules_by_id.insert(parsed.id.clone(), parsed.collection.clone());
+            Ok(parsed)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let mut seen_declarations = std::collections::HashSet::new();
+    let declarations = array(get(completeness_json, "declarations")?)?
+        .iter()
+        .map(|item| {
+            expect_keys(item, &["collection", "id", "signed"])?;
+            let declaration = Declaration {
+                id: text(item, "id")?,
+                collection: text(item, "collection")?,
+                signed: boolean(item, "signed")?,
+            };
+            let Some(expected_collection) = rules_by_id.get(&declaration.id) else {
+                return Err("a declaration must name one completeness rule once".into());
+            };
+            if !seen_declarations.insert(declaration.id.clone()) {
+                return Err("a declaration must name one completeness rule once".into());
+            }
+            if declaration.collection != *expected_collection || !declaration.signed {
+                return Err("a declaration must repeat the rule collection and be signed".into());
+            }
+            Ok(declaration)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let mut seen_changes = std::collections::HashSet::new();
+    let changes = array(get(value, "changes")?)?
+        .iter()
+        .map(|change| {
+            expect_keys(change, &["id", "kind", "obligationId"])?;
+            let parsed = Change {
+                id: text(change, "id")?,
+                kind: text(change, "kind")?,
+                obligation_id: text(change, "obligationId")?,
+            };
+            if !seen_changes.insert(parsed.id.clone()) {
+                return Err("change id must be unique".into());
+            }
+            if !matches!(parsed.kind.as_str(), "retract" | "amend" | "conflict") {
+                return Err("change kind must be retract, amend, or conflict".into());
+            }
+            if !known_obligations.contains(parsed.obligation_id.as_str()) {
+                return Err("a change must name an obligation in the world".into());
+            }
+            Ok(parsed)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     Ok(World {
         format: text(value, "format")?,
         question: text(value, "question")?,
         as_of: optional_text_json(get(value, "asOf")?)?,
         state_root: text(value, "stateRoot")?,
         semantic_root: optional_text_json(get(value, "semanticRoot")?)?,
-        obligations: array(get(value, "obligations")?)?
-            .iter()
-            .map(parse_obligation)
-            .collect::<Result<Vec<_>, _>>()?,
+        obligations,
         rules: Rules {
-            format: text(rules_json, "format")?,
+            format: rules_format,
             proposition: text(rules_json, "proposition")?,
             support: string_array(get(rules_json, "support")?)?,
             oppose: string_array(get(rules_json, "oppose")?)?,
@@ -596,40 +680,10 @@ fn parse_world(value: &Json) -> Result<World, String> {
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()?,
-            completeness: array(get(rules_json, "completeness")?)?
-                .iter()
-                .map(|rule| {
-                    expect_keys(rule, &["collection", "id", "obligationId"])?;
-                    Ok(CompletenessRule {
-                        id: text(rule, "id")?,
-                        collection: text(rule, "collection")?,
-                        obligation_id: text(rule, "obligationId")?,
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()?,
+            completeness: completeness_rules,
         },
-        declarations: array(get(completeness_json, "declarations")?)?
-            .iter()
-            .map(|item| {
-                expect_keys(item, &["collection", "id", "signed"])?;
-                Ok(Declaration {
-                    id: text(item, "id")?,
-                    collection: text(item, "collection")?,
-                    signed: boolean(item, "signed")?,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?,
-        changes: array(get(value, "changes")?)?
-            .iter()
-            .map(|change| {
-                expect_keys(change, &["id", "kind", "obligationId"])?;
-                Ok(Change {
-                    id: text(change, "id")?,
-                    kind: text(change, "kind")?,
-                    obligation_id: text(change, "obligationId")?,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?,
+        declarations,
+        changes,
         bounds: Bounds {
             max_graph_nodes: integer(bounds_json, "maxGraphNodes")?,
             max_variants: integer(bounds_json, "maxVariants")?,
@@ -710,9 +764,8 @@ fn expect_keys(value: &Json, expected: &[&str]) -> Result<(), String> {
         .map(|(key, _)| key.as_str())
         .collect::<Vec<_>>();
     keys.sort();
-    let actual = keys.join(",");
-    let wanted = expected.join(",");
-    if actual != wanted {
+    if keys.as_slice() != expected {
+        let wanted = expected.join(",");
         return Err(format!("fields must be {wanted}"));
     }
     Ok(())
@@ -876,6 +929,74 @@ mod tests {
 
     fn int_of(value: &Json, key: &str) -> u64 {
         u64::try_from(value.get(key).and_then(Json::as_int).unwrap()).unwrap()
+    }
+
+
+    #[test]
+    fn rejects_unsigned_declarations_invalid_changes_and_nested_formats() {
+        let base = include_str!("../../tests/fixtures/kite-v1/cases.json");
+        let parsed = parse_json(base).expect("fixtures");
+        let cases = match parsed.get("cases") {
+            Some(Json::Array(items)) => items,
+            _ => panic!("cases"),
+        };
+        let signed_case = cases
+            .iter()
+            .find(|case| case.get("id").and_then(Json::as_str) == Some("warranted"))
+            .expect("warranted fixture");
+        let world_text = crate::kar::json::stringify(signed_case.get("world").unwrap());
+        let valid = derive_kite_world(&world_text).expect("valid warranted world");
+        let valid_cert = certificate_json(signed_case.get("world").unwrap(), &valid);
+
+        let unsigned = world_text.replacen("\"signed\":true", "\"signed\":false", 1);
+        assert!(derive_kite_world(&unsigned)
+            .unwrap_err()
+            .contains("signed"));
+        assert!(!verify_kite_certificate(&unsigned, &valid_cert).ok);
+
+        let mismatched_collection = world_text.replacen(
+            "\"id\":\"register\",\"collection\":\"approvals\",\"signed\":true",
+            "\"id\":\"register\",\"collection\":\"other\",\"signed\":true",
+            1,
+        );
+        assert_ne!(mismatched_collection, world_text);
+        assert!(derive_kite_world(&mismatched_collection)
+            .unwrap_err()
+            .contains("collection"));
+
+        let bad_rules_format =
+            world_text.replacen("knolo-kite-rules-1", "knolo-kite-rules-999", 1);
+        assert!(derive_kite_world(&bad_rules_format)
+            .unwrap_err()
+            .contains("rules format"));
+
+        let bad_completeness_format =
+            world_text.replacen("knolo-kite-completeness-1", "knolo-kite-completeness-999", 1);
+        assert!(derive_kite_world(&bad_completeness_format)
+            .unwrap_err()
+            .contains("completeness format"));
+
+        let bad_change = world_text.replacen(
+            "\"changes\":[]",
+            "\"changes\":[{\"id\":\"chg-1\",\"kind\":\"noop\",\"obligationId\":\"approval\"}]",
+            1,
+        );
+        assert!(derive_kite_world(&bad_change)
+            .unwrap_err()
+            .contains("change kind"));
+
+        let unknown_obligation = world_text.replacen(
+            "\"changes\":[]",
+            "\"changes\":[{\"id\":\"chg-1\",\"kind\":\"retract\",\"obligationId\":\"missing\"}]",
+            1,
+        );
+        assert!(derive_kite_world(&unknown_obligation)
+            .unwrap_err()
+            .contains("obligation"));
+
+        let comma_key = r#"{"a,b":1}"#;
+        let parsed_comma = parse_json(comma_key).expect("comma key");
+        assert!(expect_keys(&parsed_comma, &["a", "b"]).is_err());
     }
 
     fn strings_of(value: &Json, key: &str) -> Vec<String> {
