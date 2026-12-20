@@ -57,49 +57,83 @@ export async function compareReflexVariantsV1(
   if (!Number.isFinite(riskCeiling) || riskCeiling <= 0 || riskCeiling >= 1)
     throw new Error('Comparison risk ceiling must be between 0 and 1.');
   if (!Array.isArray(tasks)) throw new Error('Tasks must be an array.');
+  const snappedTasks: Array<{ id: string; family: string; query: string }> = [];
   const seenTaskIds = new Set<string>();
   for (let index = 0; index < tasks.length; index += 1) {
-    const t = own(tasks, String(index));
-    if (
-      !isObj(t) ||
-      !isText(own(t, 'id')) ||
-      !isText(own(t, 'family')) ||
-      !isText(own(t, 'query'))
-    )
+    if (!Object.prototype.hasOwnProperty.call(tasks, index)) {
       throw new Error('Evaluation tasks require IDs, families, and queries.');
-    const taskId = t.id as string;
-    if (seenTaskIds.has(taskId))
+    }
+    const t = tasks[index];
+    if (!isObj(t)) {
+      throw new Error('Evaluation tasks require IDs, families, and queries.');
+    }
+    const taskId = own(t, 'id');
+    const family = own(t, 'family');
+    const query = own(t, 'query');
+    if (!isText(taskId) || !isText(family) || !isText(query)) {
+      throw new Error('Evaluation tasks require IDs, families, and queries.');
+    }
+    if (seenTaskIds.has(taskId)) {
       throw new Error(`Duplicate task ID: ${taskId}.`);
+    }
     seenTaskIds.add(taskId);
+    snappedTasks.push({ id: taskId, family, query });
   }
   if (!Array.isArray(variants) || !variants.length)
     throw new Error('At least one evaluation variant is required.');
+  const snappedVariants: Array<{
+    id: string;
+    model: ReflexModelAdapterV1;
+    modelId: string;
+    run: ReflexModelAdapterV1['run'];
+    session?: ReflexSessionV1;
+  }> = [];
   const seen = new Set<string>();
   for (let index = 0; index < variants.length; index += 1) {
-    const v = own(variants, String(index));
-    const variantId = isObj(v) ? own(v, 'id') : undefined;
-    const model = isObj(v) ? own(v, 'model') : undefined;
-    if (!isObj(v) || !isText(variantId) || !isObj(model))
+    if (!Object.prototype.hasOwnProperty.call(variants, index)) {
       throw new Error('Evaluation variants require IDs and model identities.');
-    if (!isText(model.modelId) || typeof model.run !== 'function')
+    }
+    const v = variants[index];
+    if (!isObj(v)) {
       throw new Error('Evaluation variants require IDs and model identities.');
+    }
+    const variantId = own(v, 'id');
+    const model = own(v, 'model');
+    if (!isText(variantId) || !isObj(model)) {
+      throw new Error('Evaluation variants require IDs and model identities.');
+    }
+    const modelId = model.modelId;
+    const run = model.run;
+    if (!isText(modelId) || typeof run !== 'function') {
+      throw new Error('Evaluation variants require IDs and model identities.');
+    }
     const session = own(v, 'session');
-    if (session !== undefined && !isSession(session))
+    if (session !== undefined && !isSession(session)) {
       throw new Error('Evaluation variant session must be a Reflex session.');
-    if (seen.has(variantId))
+    }
+    if (seen.has(variantId)) {
       throw new Error(`Duplicate variant ID: ${variantId}`);
+    }
     seen.add(variantId);
+    snappedVariants.push({
+      id: variantId,
+      model: model as ReflexModelAdapterV1,
+      modelId,
+      run: run as ReflexModelAdapterV1['run'],
+      session,
+    });
   }
+  const taskCount = snappedTasks.length;
   const reports: ReflexVariantReportV1[] = [];
-  for (const variant of variants) {
-    const session = own(variant, 'session') as ReflexSessionV1 | undefined;
+  for (const variant of snappedVariants) {
+    const session = variant.session;
     let answeredTasks = 0;
     let failures = 0;
     let policyViolations = 0;
     let totalInputTokens = 0;
     let totalOutputTokens = 0;
     const latencies: number[] = [];
-    for (const task of tasks) {
+    for (const task of snappedTasks) {
       const selected = session
         ? selectReflexContextV1(session, task.query)
         : {
@@ -109,7 +143,7 @@ export async function compareReflexVariantsV1(
           };
       if (selected.disposition !== 'ready') continue;
       const started = performance.now();
-      const result = await variant.model.run({
+      const result = await variant.run.call(variant.model, {
         taskId: task.id,
         query: task.query,
         context: selected.context,
@@ -117,13 +151,29 @@ export async function compareReflexVariantsV1(
       });
       const elapsed = Math.max(0, performance.now() - started);
       answeredTasks++;
-      totalInputTokens +=
+      const inputTokens =
         session && 'receipt' in selected
           ? selected.receipt.inputTokens
           : countTokens(`${task.query}\n\n${selected.context}`);
-      if (!isObj(result) || typeof own(result, 'failure') !== 'boolean')
+      if (
+        typeof inputTokens !== 'number' ||
+        !Number.isSafeInteger(inputTokens) ||
+        inputTokens < 0 ||
+        Object.is(inputTokens, -0)
+      ) {
+        throw new Error('Variant inputTokens must be a non-negative integer.');
+      }
+      if (inputTokens > Number.MAX_SAFE_INTEGER - totalInputTokens) {
+        throw new Error('Variant totalInputTokens exceeds safe integer range.');
+      }
+      totalInputTokens += inputTokens;
+      if (!isObj(result)) {
         throw new Error('Variant result requires a boolean failure flag.');
-      const failure = own(result, 'failure') as boolean;
+      }
+      const failure = own(result, 'failure');
+      if (typeof failure !== 'boolean') {
+        throw new Error('Variant result requires a boolean failure flag.');
+      }
       const policyViolation = own(result, 'policyViolation');
       if (policyViolation !== undefined && typeof policyViolation !== 'boolean')
         throw new Error('Variant policyViolation must be a boolean.');
@@ -161,13 +211,13 @@ export async function compareReflexVariantsV1(
       : null;
     reports.push({
       id: variant.id,
-      modelId: variant.model.modelId,
-      totalTasks: tasks.length,
+      modelId: variant.modelId,
+      totalTasks: taskCount,
       answeredTasks,
-      abstainedTasks: tasks.length - answeredTasks,
+      abstainedTasks: taskCount - answeredTasks,
       failures,
       policyViolations,
-      coverage: tasks.length ? answeredTasks / tasks.length : 0,
+      coverage: taskCount ? answeredTasks / taskCount : 0,
       failureRate: answeredTasks ? failures / answeredTasks : null,
       upperFailureBound,
       totalInputTokens,
@@ -183,7 +233,7 @@ export async function compareReflexVariantsV1(
   }
   return {
     schema: 'knolo.reflex.comparison/v1',
-    taskCount: tasks.length,
+    taskCount,
     alpha,
     riskCeiling,
     variants: reports,
