@@ -154,7 +154,7 @@ test('inspectCegQuality and inspectKarReadiness verify sidecar knowledgeRoot onc
   }
 });
 
-test('inspectKarReadiness deep-snapshots plans, preserves own __proto__ frontier mappings, and avoids Object.prototype setters', () => {
+test('inspectKarReadiness deep-snapshots plans, preserves own __proto__ frontier mappings, and rejects unknown fields and non-plain prototype setters', () => {
   const graph = makeGraph();
 
   const cyclicPlan = makePlan();
@@ -234,28 +234,50 @@ test('inspectKarReadiness deep-snapshots plans, preserves own __proto__ frontier
     false
   );
 
-  // Object.prototype setter pollution must not fire during graph/plan snapshotting.
+  // Unknown own fields and custom-prototype setters fail closed without mutating Object.prototype.
+  const unknownGraph = makeGraph({ qualitySnapshotTrap: 'x' });
+  assert.equal(inspectCegQuality(unknownGraph).ok, false);
+  const unknownPlanRes = inspectKarReadiness(graph, [
+    makePlan({ qualitySnapshotTrap: 'y' }),
+  ]);
+  assert.equal(unknownPlanRes.ok, true);
+  assert.ok(
+    unknownPlanRes.readiness.diagnostics.some(
+      (d) => d.code === 'CEG_PLAN_INVALID' && d.path === 'plans[0]'
+    )
+  );
   let setterFired = false;
-  Object.defineProperty(Object.prototype, 'qualitySnapshotTrap', {
+  const customProto = {};
+  Object.defineProperty(customProto, 'qualitySnapshotTrap', {
     configurable: true,
     set() {
       setterFired = true;
     },
   });
-  try {
-    const trappedGraph = makeGraph({ qualitySnapshotTrap: 'x' });
-    assert.equal(inspectCegQuality(trappedGraph).ok, false);
-    const trappedPlanRes = inspectKarReadiness(graph, [
-      makePlan({ qualitySnapshotTrap: 'y' }),
-    ]);
-    assert.equal(trappedPlanRes.ok, true);
-    assert.ok(
-      trappedPlanRes.readiness.diagnostics.some(
-        (d) => d.code === 'CEG_PLAN_INVALID' && d.path === 'plans[0]'
-      )
-    );
-    assert.equal(setterFired, false);
-  } finally {
-    delete Object.prototype.qualitySnapshotTrap;
-  }
+  const protoTrappedGraph = Object.assign(Object.create(customProto), graph);
+  Object.defineProperty(protoTrappedGraph, 'qualitySnapshotTrap', {
+    value: 'x',
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  assert.equal(inspectCegQuality(protoTrappedGraph).ok, false);
+  const protoTrappedPlan = Object.assign(
+    Object.create(customProto),
+    makePlan()
+  );
+  Object.defineProperty(protoTrappedPlan, 'qualitySnapshotTrap', {
+    value: 'y',
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  const trappedPlanRes = inspectKarReadiness(graph, [protoTrappedPlan]);
+  assert.equal(trappedPlanRes.ok, true);
+  assert.ok(
+    trappedPlanRes.readiness.diagnostics.some(
+      (d) => d.code === 'CEG_PLAN_INVALID' && d.path === 'plans[0]'
+    )
+  );
+  assert.equal(setterFired, false);
 });
