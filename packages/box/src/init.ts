@@ -1,15 +1,9 @@
-import {
-  lstat,
-  mkdir,
-  readFile,
-  realpath,
-  stat,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { defaultBoxConfig, expandPath, type BoxConfig } from './config.js';
 import { isDeniedInitPath } from './deny.js';
 import { BoxError } from './errors.js';
+import { canonicalRoot, resolvePath } from './paths.js';
 
 export const WORKFLOW_CANDIDATES = [
   'agent-data/workflows',
@@ -81,7 +75,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   const base = defaultBoxConfig(request.env ?? process.env, request.home);
   const scanRoots = [
     ...new Set([
-      ...request.roots.map((root) => path.resolve(root)),
+      ...request.roots.map((root) => resolvePath(root)),
       base.grokHome,
     ]),
   ];
@@ -119,7 +113,7 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   const skillRoots = [...workflows.roots, ...managed.roots];
   if (request.hubSkills !== undefined) {
     await mkdir(request.hubSkills, { recursive: true, mode: 0o700 });
-    const real = await realpath(request.hubSkills);
+    const real = await canonicalRoot(request.hubSkills);
     if (!hubSkillsAllowed(real)) {
       throw new BoxError(
         'BOX_CONFIG',
@@ -280,9 +274,9 @@ async function mergeConfig(
   const scopes: Record<string, unknown> = { ...priorScopes };
   // Resolve stored paths exactly as loadBoxConfig does. Discovered roots
   // are already absolute and keep their original meaning.
-  const configDir = path.dirname(path.resolve(configPath));
+  const configDir = path.dirname(resolvePath(configPath));
   const rawGrokHome = ownField(existing, 'grokHome');
-  const grokHome = path.resolve(
+  const grokHome = resolvePath(
     configDir,
     expandPath(
       typeof rawGrokHome === 'string' ? rawGrokHome : fresh.grokHome,
@@ -371,9 +365,9 @@ async function rootKey(
   grokHome: string,
   configDir: string
 ): Promise<string> {
-  const resolved = path.resolve(configDir, expandPath(root, home, grokHome));
+  const resolved = resolvePath(configDir, expandPath(root, home, grokHome));
   try {
-    return await realpath(resolved);
+    return await canonicalRoot(resolved);
   } catch {
     return resolved;
   }
@@ -525,7 +519,7 @@ async function resolveRole(
 function emptySkillReport(label: string, roots: readonly string[]): string {
   const scanned =
     roots.length > 0
-      ? roots.map((root) => path.resolve(root)).join(', ')
+      ? roots.map((root) => resolvePath(root)).join(', ')
       : '(none)';
   return `${label}: no directory found. Scanned ${scanned}. A root needs to contain agent-data or sand-data, or be the skill folder itself.`;
 }
@@ -534,12 +528,12 @@ async function pathsForCandidate(
   root: string,
   relative: string
 ): Promise<string[]> {
-  const resolved = path.resolve(root);
+  const resolved = resolvePath(root);
   const paths = [path.join(resolved, relative)];
   let real = resolved;
   try {
     await lstat(resolved);
-    real = await realpath(resolved);
+    real = await canonicalRoot(resolved);
   } catch {
     return paths;
   }
@@ -558,7 +552,7 @@ async function resolveCandidate(
 ): Promise<{ real: string; denied: boolean } | undefined> {
   try {
     await lstat(candidate);
-    const real = await realpath(candidate);
+    const real = await canonicalRoot(candidate);
     if (!(await stat(real)).isDirectory()) return undefined;
     return { real, denied: isDeniedInitPath(real) };
   } catch {
