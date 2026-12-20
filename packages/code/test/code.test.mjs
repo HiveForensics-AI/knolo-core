@@ -3,7 +3,15 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { cp, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import fs, {
+  cp,
+  mkdir,
+  readFile,
+  readdir,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -691,6 +699,42 @@ test('class expressions and their methods are indexed without object-literal met
   assert.equal(structure.text.includes('service-run-marker'), false);
   assert.equal(structure.text.includes('static-marker'), false);
   assert.equal(structure.text.includes('default-ping-marker'), false);
+});
+
+test('buildCodeImage retries transient rename failures only on Windows', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(path.join(dir, 'sample.ts'), 'export const n = 1;\n');
+  const output = path.join(dir, '.knolo');
+  const rename = fs.rename;
+  let calls = 0;
+  let failures = 1;
+  const denied = Object.assign(new Error('rename denied'), { code: 'EPERM' });
+  fs.rename = async (from, to) => {
+    if (to === path.join(output, code.PACK_NAME) && ++calls <= failures) {
+      throw denied;
+    }
+    return rename(from, to);
+  };
+  try {
+    syncBuiltinESMExports();
+    if (process.platform === 'win32') {
+      const pin = await code.buildCodeImage(dir);
+      assert.equal(calls, 2);
+      assert.deepEqual((await code.loadCodeImage(dir)).pin, pin);
+    }
+
+    calls = 0;
+    failures = 4;
+    await assert.rejects(code.buildCodeImage(dir), (error) => error === denied);
+    assert.equal(calls, process.platform === 'win32' ? 4 : 1);
+    assert.equal(
+      (await readdir(output)).some((name) => name.endsWith('.tmp')),
+      false
+    );
+  } finally {
+    fs.rename = rename;
+    syncBuiltinESMExports();
+  }
 });
 
 test('loadCodeImage rejects malformed pin digests or empty chunkers and concurrent builds stay atomic', async () => {
