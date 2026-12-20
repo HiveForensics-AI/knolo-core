@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -213,6 +220,84 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
       await readFile(path.join(out, 'export-report.json'), 'utf8')
     );
     assert.equal(saved.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('export rejects symlinked image and report destinations before writing', async (t) => {
+  for (const name of ['skills.v5', 'export-report.json']) {
+    const { home, configPath } = await builtBox();
+    const out = path.join(home, 'export');
+    const target = path.join(home, 'unrelated.txt');
+    try {
+      await mkdir(out);
+      await writeFile(target, 'keep this file');
+      if (name === 'export-report.json') {
+        await writeFile(path.join(out, 'skills.v5'), 'keep the previous image');
+      }
+      try {
+        await symlink(target, path.join(out, name), 'file');
+      } catch (error) {
+        if (['EPERM', 'EACCES', 'ENOSYS'].includes(error.code)) {
+          t.skip('This account cannot create file symlinks.');
+          return;
+        }
+        throw error;
+      }
+      const result = await runExport(home, [
+        'export',
+        '--config',
+        configPath,
+        '--out',
+        out,
+        '--license',
+        'Apache-2.0',
+      ]);
+      assert.equal(result.code, 1, name);
+      assert.match(result.stderr, /BOX_EXPORT/);
+      assert.ok(result.stderr.includes(name));
+      assert.equal(await readFile(target, 'utf8'), 'keep this file');
+      if (name === 'skills.v5') {
+        await assert.rejects(readFile(path.join(out, 'export-report.json')));
+      } else {
+        assert.equal(
+          await readFile(path.join(out, 'skills.v5'), 'utf8'),
+          'keep the previous image'
+        );
+      }
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+});
+
+test('export replaces existing regular image and report files', async () => {
+  const { home, output, configPath } = await builtBox();
+  const out = path.join(home, 'export');
+  try {
+    await mkdir(out);
+    await writeFile(path.join(out, 'skills.v5'), 'previous image');
+    await writeFile(path.join(out, 'export-report.json'), 'previous report');
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'Apache-2.0',
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(
+      await readFile(path.join(out, 'skills.v5')),
+      await readFile(path.join(output, 'skills.v5'))
+    );
+    assert.equal(
+      JSON.parse(await readFile(path.join(out, 'export-report.json'), 'utf8'))
+        .ok,
+      true
+    );
   } finally {
     await rm(home, { recursive: true, force: true });
   }
