@@ -1,0 +1,2 @@
+llama-stack-client==0.2.23
+mcp==1.26.0
