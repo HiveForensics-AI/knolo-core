@@ -285,3 +285,80 @@ test('deny path filters strip NTFS alternate data streams and avoid quadratic tr
   assert.equal(isDeniedInitPath(adversarial), false);
   assert.ok(performance.now() - started < 500);
 });
+
+test('skipped oversized sources are reported, and --strict fails on them', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-skipped-'));
+  try {
+    const skills = path.join(home, 'skills');
+    await mkdir(path.join(skills, 'big'), { recursive: true });
+    await mkdir(path.join(skills, 'small'), { recursive: true });
+    // Over the 256 KiB per-file cap: this skill cannot enter the image.
+    await writeFile(
+      path.join(skills, 'big', 'SKILL.md'),
+      `# Big\n${'zebraunicorn '.repeat(30_000)}`
+    );
+    await writeFile(path.join(skills, 'small', 'SKILL.md'), '# Small\nhello\n');
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: home,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [skills] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    const configPath = path.join(home, 'box.config.json');
+    await writeFile(configPath, JSON.stringify(config));
+
+    // The build must say what it left out, on stderr, not only in pins.json.
+    const errors = [];
+    const error = console.error;
+    console.error = (line) => errors.push(String(line));
+    let buildCode;
+    try {
+      buildCode = await main(['build', '--config', configPath], {}, home);
+    } finally {
+      console.error = error;
+    }
+    assert.equal(buildCode, 0);
+    assert.ok(
+      errors.some(
+        (line) => line.includes('skipped') && line.includes('too-large')
+      ),
+      `build warns about the skipped file: ${errors.join(' | ')}`
+    );
+
+    const relaxed = await verifyBox(config);
+    assert.equal(relaxed.ok, true);
+    assert.equal(relaxed.skipped.length, 1);
+    assert.equal(relaxed.skipped[0].reason, 'too-large');
+
+    const strict = await verifyBox(config, { strict: true });
+    assert.equal(strict.ok, false);
+    assert.match(strict.reason, /too-large/);
+    assert.equal(
+      (await quietMain(['verify', '--strict', '--config', configPath])).code,
+      1
+    );
+
+    // The export report carries the omission into the published pack.
+    const { exportBox } = await import('../dist/index.js');
+    const report = await exportBox({
+      config,
+      out: path.join(home, 'export'),
+      license: 'Apache-2.0',
+      scopes: ['skills'],
+    });
+    assert.equal(report.ok, true);
+    assert.equal(report.skipped.length, 1);
+    assert.equal(report.skipped[0].reason, 'too-large');
+    const written = JSON.parse(
+      await readFile(path.join(home, 'export', 'export-report.json'), 'utf8')
+    );
+    assert.deepEqual(written.skipped, report.skipped);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

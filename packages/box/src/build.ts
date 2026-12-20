@@ -201,12 +201,20 @@ export type BoxVerifyScope = {
   stale: boolean;
 };
 
+export type BoxSkippedPath = BoxPins['skipped'][number];
+
 export type BoxVerifyReport = {
   ok: boolean;
   strict: boolean;
   scopes: BoxVerifyScope[];
+  skipped: BoxSkippedPath[];
   reason?: string;
 };
+
+/** Files the last build left out of every image, as recorded in pins.json. */
+export async function boxSkipped(config: BoxConfig): Promise<BoxSkippedPath[]> {
+  return (await readPins(config.output)).skipped;
+}
 
 /**
  * Checks every pinned image against `pins.json` without writing anything.
@@ -242,6 +250,7 @@ export async function verifyBox(
       ok: false,
       strict,
       scopes,
+      skipped: pins.skipped,
       reason: 'No pinned images. Run knolo-box build first.',
     };
   }
@@ -251,12 +260,13 @@ export async function verifyBox(
       ok: false,
       strict,
       scopes,
+      skipped: pins.skipped,
       reason: `Image does not match its pin: ${mismatched
         .map((scope) => scope.id)
         .join(', ')}.`,
     };
   }
-  if (!strict) return { ok: true, strict, scopes };
+  if (!strict) return { ok: true, strict, scopes, skipped: pins.skipped };
   // A scope with no image is still stale once it gains text, the same way
   // changedScopes (watch, ensure-fresh) decides to rebuild it.
   const stale: BoxScopeName[] = [];
@@ -279,10 +289,27 @@ export async function verifyBox(
       ok: false,
       strict,
       scopes,
+      skipped: pins.skipped,
       reason: `Sources changed since the last build: ${stale.join(', ')}.`,
     };
   }
-  return { ok: true, strict, scopes };
+  // Strict means the images hold everything the sources offered. A file the
+  // build skipped for size or readability is missing content, so a strict
+  // check must not pass over it in silence. A missing root is different:
+  // optional roots are absent on most machines and hold nothing to lose.
+  const dropped = pins.skipped.filter((item) => item.reason !== 'missing-root');
+  if (dropped.length > 0) {
+    return {
+      ok: false,
+      strict,
+      scopes,
+      skipped: pins.skipped,
+      reason: `Build skipped ${dropped.length} source path(s): ${dropped
+        .map((item) => `${item.path} (${item.reason})`)
+        .join(', ')}.`,
+    };
+  }
+  return { ok: true, strict, scopes, skipped: pins.skipped };
 }
 
 export async function ensureFresh(

@@ -7,7 +7,7 @@ import {
 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { BoxError } from './errors.js';
-import type { BoxPins } from './build.js';
+import type { BoxPins, BoxSkippedPath } from './build.js';
 
 const SHAREABLE_SCOPES: BoxScopeName[] = ['skills', 'files'];
 
@@ -35,6 +35,7 @@ export type BoxExportReport = {
   confirmations: string[];
   images: BoxExportImage[];
   findings: BoxExportFinding[];
+  skipped: BoxSkippedPath[];
 };
 
 export async function exportBox(input: {
@@ -132,6 +133,9 @@ export async function exportBox(input: {
     confirmations,
     images: ok ? images : images.map(({ path: _omitted, ...image }) => image),
     findings,
+    // Source paths the build left out, so a published pack's report shows
+    // what is missing instead of presenting a partial image as complete.
+    skipped: pins.skipped,
   };
   if (!report.ok) return report;
 
