@@ -84,6 +84,11 @@ Watcher checks retry contention after the configured debounce even with
 `--interval 0`. Shutdown closes watchers and waits for the in-flight check;
 a contended check can take up to the 10 second lock wait to finish.
 
+After validation, `knolo-box export` holds `.build.lock` in the `--out`
+directory while copying the selected images and writing `export-report.json`.
+Exports to different directories can proceed independently. Wait for the
+export to finish before reading the copies.
+
 The lock is removed on normal completion, including a handled build failure.
 Release errors are reported and can leave a lock requiring recovery. If both
 the locked operation throws and release fails, both exceptions and the original

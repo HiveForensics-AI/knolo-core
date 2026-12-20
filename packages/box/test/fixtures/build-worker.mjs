@@ -53,7 +53,8 @@ fs.writeFile = async (...args) => {
   if (
     spec.pauseStage &&
     !paused &&
-    String(args[0]) === path.join(spec.config.output, spec.pauseStage)
+    String(args[0]) ===
+      path.join(spec.out ?? spec.config.output, spec.pauseStage)
   )
     await pause();
   return writeFile(...args);
@@ -123,6 +124,14 @@ try {
       },
       spec.lockOptions
     );
+  } else if (spec.operation === 'export') {
+    const { exportBox } = await import('../../dist/export.js');
+    result = await exportBox({
+      config: spec.config,
+      out: spec.out,
+      license: 'Apache-2.0',
+      scopes: ['skills', 'files'],
+    });
   } else if (spec.operation === 'watch') {
     await watchBox(spec.config, {
       debounceMs: 20,

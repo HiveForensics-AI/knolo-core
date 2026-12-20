@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   checkKnowledgePublishV5,
@@ -7,6 +7,7 @@ import {
 } from '@knolo/core';
 import { SCOPE_NAMES, type BoxConfig, type BoxScopeName } from './config.js';
 import { BoxError } from './errors.js';
+import { withBuildLock } from './build-lock.js';
 import type { BoxPins } from './build.js';
 
 const SHAREABLE_SCOPES: BoxScopeName[] = ['skills', 'files'];
@@ -135,15 +136,16 @@ export async function exportBox(input: {
   };
   if (!report.ok) return report;
 
-  await mkdir(out, { recursive: true, mode: 0o700 });
-  for (const copy of copies) {
-    await writeFile(copy.destination, copy.bytes, { mode: 0o600 });
-  }
-  await writeFile(
-    path.join(out, 'export-report.json'),
-    `${JSON.stringify(report, null, 2)}\n`,
-    { mode: 0o600 }
-  );
+  await withBuildLock(out, async () => {
+    for (const copy of copies) {
+      await writeFile(copy.destination, copy.bytes, { mode: 0o600 });
+    }
+    await writeFile(
+      path.join(out, 'export-report.json'),
+      `${JSON.stringify(report, null, 2)}\n`,
+      { mode: 0o600 }
+    );
+  });
   return report;
 }
 
