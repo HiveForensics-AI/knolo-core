@@ -1,0 +1,23 @@
+{
+  "jobId": "job-thin-abs-bracket-02",
+  "partName": "Open-Frame ABS Cantilever Hinge Bracket",
+  "material": "ABS",
+  "nozzleDiameterMm": 0.4,
+  "layerHeightMm": 0.2,
+  "nozzleTempC": 255,
+  "bedTempC": 75,
+  "enclosed": false,
+  "vented": false,
+  "supportsEnabled": false,
+  "brimEnabled": false,
+  "structural": true,
+  "primaryLoadAxis": "Z",
+  "minWallThicknessMm": 0.6,
+  "maxOverhangDeg": 62,
+  "maxBridgeMm": 34,
+  "hasMatingParts": true,
+  "printInPlace": true,
+  "matingClearanceMm": 0.12,
+  "heightMm": 140,
+  "minBaseWidthMm": 28
+}

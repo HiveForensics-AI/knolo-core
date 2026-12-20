@@ -1,0 +1,64 @@
+{
+  "passExample": {
+    "jobId": "job-fluted-desk-cup-01",
+    "partName": "Fluted Minimalist Desk Pen Cup",
+    "decision": "PASS",
+    "findings": []
+  },
+  "rejectExample": {
+    "jobId": "job-thin-abs-bracket-02",
+    "partName": "Open-Frame ABS Cantilever Hinge Bracket",
+    "decision": "REJECT",
+    "findings": [
+      {
+        "gate": "overhang",
+        "severity": "REJECT",
+        "skill": "fdm-overhang-and-bridge-limits",
+        "query": "overhang 45 degrees stepover bridge",
+        "message": "Unsupported overhang 62 deg exceeds 45 deg limit at 0.2 mm layer height."
+      },
+      {
+        "gate": "bridge",
+        "severity": "REJECT",
+        "skill": "fdm-overhang-and-bridge-limits",
+        "query": "bridge 25 mm supports",
+        "message": "Unsupported bridge span 34 mm exceeds 25 mm limit."
+      },
+      {
+        "gate": "wall-thickness",
+        "severity": "REJECT",
+        "skill": "fdm-wall-thickness-and-nozzle-multiples",
+        "query": "minimum printable wall nozzle diameter",
+        "message": "Wall thickness 0.6 mm is below 2x nozzle floor (0.80 mm)."
+      },
+      {
+        "gate": "clearance",
+        "severity": "REJECT",
+        "skill": "fdm-clearance-and-fit-tolerances",
+        "query": "print-in-place hinge radial clearance",
+        "message": "Print-in-place clearance 0.12 mm is below 0.30 mm fusion floor."
+      },
+      {
+        "gate": "material-enclosure",
+        "severity": "REJECT",
+        "skill": "fdm-material-bed-and-enclosure-matrix",
+        "query": "ABS enclosed bed temperature",
+        "message": "ABS requires a closed enclosure and bed >= 90 C (got enclosed=false, bedTempC=75)."
+      },
+      {
+        "gate": "anisotropy",
+        "severity": "WARN",
+        "skill": "fdm-orientation-and-anisotropy",
+        "query": "Z axis interlayer adhesion XY plane",
+        "message": "Primary structural load aligns with weak Z interlayer axis; re-orient to XY plane."
+      },
+      {
+        "gate": "stability",
+        "severity": "WARN",
+        "skill": "fdm-orientation-and-anisotropy",
+        "query": "height minBaseWidth brim",
+        "message": "Height-to-base ratio 5.00 exceeds 4.0 without a brim."
+      }
+    ]
+  }
+}

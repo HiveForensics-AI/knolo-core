@@ -1,0 +1,23 @@
+{
+  "jobId": "job-fluted-desk-cup-01",
+  "partName": "Fluted Minimalist Desk Pen Cup",
+  "material": "PLA",
+  "nozzleDiameterMm": 0.4,
+  "layerHeightMm": 0.2,
+  "nozzleTempC": 210,
+  "bedTempC": 60,
+  "enclosed": false,
+  "vented": true,
+  "supportsEnabled": false,
+  "brimEnabled": false,
+  "structural": true,
+  "primaryLoadAxis": "XY",
+  "minWallThicknessMm": 3.2,
+  "maxOverhangDeg": 35,
+  "maxBridgeMm": 0,
+  "hasMatingParts": false,
+  "printInPlace": false,
+  "matingClearanceMm": null,
+  "heightMm": 105,
+  "minBaseWidthMm": 82
+}
