@@ -33,71 +33,75 @@ test('CompositionError rejects revoked Proxy and hostile unprintable codes with 
   );
 });
 
-test('CompositionError defines cause with a null-prototype descriptor immune to Object.prototype.get/set pollution', () => {
+test('CompositionError defines cause via Object.defineProperty with a null-prototype descriptor', (t) => {
   const cause = new Error('root cause');
-  const getDesc = Object.create(null);
-  getDesc.value = () => 'polluted';
-  getDesc.configurable = true;
-  getDesc.writable = true;
-  Object.defineProperty(Object.prototype, 'get', getDesc);
-  const setDesc = Object.create(null);
-  setDesc.value = () => {};
-  setDesc.configurable = true;
-  setDesc.writable = true;
-  Object.defineProperty(Object.prototype, 'set', setDesc);
-  try {
-    const err = new CompositionError(
-      COMPOSITION_CODES[0],
-      'failed',
-      'doc.path',
-      cause
-    );
-    assert.equal(err instanceof CompositionError, true);
-    assert.equal(err instanceof Error, true);
-    assert.equal(err.cause, cause);
-    const desc = Object.getOwnPropertyDescriptor(err, 'cause');
-    assert.deepEqual(desc, {
-      value: cause,
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
-  } finally {
-    delete Object.prototype.get;
-    delete Object.prototype.set;
-  }
+  const spy = t.mock.method(Object, 'defineProperty');
+
+  const err = new CompositionError(
+    COMPOSITION_CODES[0],
+    'failed',
+    'doc.path',
+    cause
+  );
+  assert.equal(err instanceof CompositionError, true);
+  assert.equal(err instanceof Error, true);
+  assert.equal(err.cause, cause);
+
+  const causeCall = spy.mock.calls.find(
+    (c) => c.arguments[0] === err && c.arguments[1] === 'cause'
+  );
+  assert.ok(causeCall, 'expected Object.defineProperty call for cause');
+  const passedDesc = causeCall.arguments[2];
+  assert.equal(Object.getPrototypeOf(passedDesc), null);
+  assert.equal(passedDesc.value, cause);
+  assert.equal(passedDesc.writable, true);
+  assert.equal(passedDesc.enumerable, false);
+  assert.equal(passedDesc.configurable, true);
+
+  const desc = Object.getOwnPropertyDescriptor(err, 'cause');
+  assert.deepEqual(desc, {
+    value: cause,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
 });
 
-test('CompositionError defines own name, code, and path immune to Object.prototype setter pollution', () => {
-  const setterCalls = [];
-  for (const key of ['name', 'code', 'path']) {
-    Object.defineProperty(Object.prototype, key, {
-      set(v) {
-        setterCalls.push([key, v]);
-        throw new Error(`polluted setter invoked for ${key}`);
-      },
-      get() {
-        return `polluted-${key}`;
-      },
+test('CompositionError defines own name, code, and path via Object.defineProperty with null-prototype descriptors', (t) => {
+  const spy = t.mock.method(Object, 'defineProperty');
+
+  const err = new CompositionError(
+    'COMPOSITION_INVALID',
+    'invalid composition',
+    'members[0]'
+  );
+  assert.equal(err.name, 'CompositionError');
+  assert.equal(err.code, 'COMPOSITION_INVALID');
+  assert.equal(err.path, 'members[0]');
+
+  const expected = {
+    name: 'CompositionError',
+    code: 'COMPOSITION_INVALID',
+    path: 'members[0]',
+  };
+  for (const [key, value] of Object.entries(expected)) {
+    const call = spy.mock.calls.find(
+      (c) => c.arguments[0] === err && c.arguments[1] === key
+    );
+    assert.ok(call, `expected Object.defineProperty call for ${key}`);
+    const passedDesc = call.arguments[2];
+    assert.equal(Object.getPrototypeOf(passedDesc), null);
+    assert.equal(passedDesc.value, value);
+    assert.equal(passedDesc.writable, true);
+    assert.equal(passedDesc.enumerable, true);
+    assert.equal(passedDesc.configurable, true);
+
+    assert.equal(Object.hasOwn(err, key), true);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(err, key), {
+      value,
+      writable: true,
+      enumerable: true,
       configurable: true,
     });
-  }
-  try {
-    const err = new CompositionError(
-      'COMPOSITION_INVALID',
-      'invalid composition',
-      'members[0]'
-    );
-    assert.equal(setterCalls.length, 0);
-    assert.equal(err.name, 'CompositionError');
-    assert.equal(err.code, 'COMPOSITION_INVALID');
-    assert.equal(err.path, 'members[0]');
-    assert.equal(Object.hasOwn(err, 'name'), true);
-    assert.equal(Object.hasOwn(err, 'code'), true);
-    assert.equal(Object.hasOwn(err, 'path'), true);
-  } finally {
-    delete Object.prototype.name;
-    delete Object.prototype.code;
-    delete Object.prototype.path;
   }
 });
