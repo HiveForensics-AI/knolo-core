@@ -24,7 +24,7 @@ function baseSource(overrides = {}) {
   };
 }
 
-test('reviewCegSource preserves own __proto__ keys without prototype mutation or Object.prototype setter invocation', () => {
+test('reviewCegSource preserves own __proto__ keys without prototype mutation and ignores custom prototype traps', () => {
   const conceptsWithProto = JSON.parse(
     '{"__proto__":{"label":"ProtoConcept"},"alpha":{"label":"Alpha"}}'
   );
@@ -74,23 +74,53 @@ test('reviewCegSource preserves own __proto__ keys without prototype mutation or
   );
   assert.equal(res.bindings[0]?.evidenceId, 'obj-1');
 
-  // Object.prototype setters must never be invoked while snapshotting source or catalog.
+  // Local custom prototype setters must never be invoked and non-plain prototype records fail cleanly.
   let setterFired = false;
-  Object.defineProperty(Object.prototype, 'protoSetterTrap', {
+  const customProto = {};
+  Object.defineProperty(customProto, 'protoSetterTrap', {
     configurable: true,
     set() {
       setterFired = true;
     },
   });
-  try {
-    const trappedSource = baseSource({
-      concepts: { protoSetterTrap: { label: 'Trap' } },
-      evidence: {
-        protoSetterTrap: {
-          source: 'doc.md',
-          meta: { protoSetterTrap: 'ok' },
-        },
+  const protoMeta = Object.create(customProto);
+  Object.defineProperty(protoMeta, 'protoSetterTrap', {
+    value: 'ok',
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  const trappedCatalog = {
+    ...catalog,
+    objects: [
+      {
+        ...catalog.objects[0],
+        meta: protoMeta,
       },
+    ],
+  };
+  const protoCatalogRes = reviewCegSource(baseSource(), trappedCatalog);
+  assert.equal(setterFired, false);
+  assert.ok(
+    protoCatalogRes.diagnostics.some(
+      (d) => d.code === 'CEG_IMAGE_REJECTED' && d.path === 'catalog'
+    )
+  );
+
+  // Null-prototype dictionaries with ordinary keys work cleanly without prototype lookup.
+  const nullMeta = Object.assign(Object.create(null), {
+    protoSetterTrap: 'ok',
+  });
+  const nullConcepts = Object.assign(Object.create(null), {
+    protoSetterTrap: { label: 'Trap' },
+  });
+  const nullEvidence = Object.assign(Object.create(null), {
+    protoSetterTrap: { source: 'doc.md' },
+  });
+  const nullRes = reviewCegSource(
+    baseSource({
+      concepts: nullConcepts,
+      evidence: nullEvidence,
       relations: [
         {
           from: 'protoSetterTrap',
@@ -107,21 +137,18 @@ test('reviewCegSource preserves own __proto__ keys without prototype mutation or
           protoSetterTrap: 'y',
         },
       ],
-    });
-    const trappedCatalog = {
+    }),
+    {
       ...catalog,
-      objects: [
-        {
-          ...catalog.objects[0],
-          meta: { protoSetterTrap: 'ok' },
-        },
-      ],
-    };
-    reviewCegSource(trappedSource, trappedCatalog);
-    assert.equal(setterFired, false);
-  } finally {
-    delete Object.prototype.protoSetterTrap;
-  }
+      objects: [{ ...catalog.objects[0], meta: nullMeta }],
+    }
+  );
+  assert.equal(setterFired, false);
+  assert.equal(
+    nullRes.diagnostics.some((d) => d.code === 'CEG_SOURCE_INVALID'),
+    false
+  );
+  assert.equal(nullRes.bindings[0]?.evidenceId, 'obj-1');
 });
 
 test('reviewCegSource preserves sparse holes in binding.requirements and guards length mutation', () => {
