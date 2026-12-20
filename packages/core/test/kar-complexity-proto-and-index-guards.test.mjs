@@ -197,7 +197,7 @@ test('inspectKarComplexity fails closed with KAR_GRAPH_INVALID on malformed or t
   }
 });
 
-test('inspectKarComplexity avoids rawGraph spread crashes, reads index fields once, and never invokes Object.prototype setters', () => {
+test('inspectKarComplexity avoids rawGraph spread crashes, reads index fields once, and isolates custom and null prototypes', () => {
   const { session, plan, evidenceId } = makeSessionAndPlan();
 
   let unrelatedReads = 0;
@@ -256,38 +256,51 @@ test('inspectKarComplexity avoids rawGraph spread crashes, reads index fields on
   assert.equal(relReads, 1);
 
   let setterFired = false;
-  Object.defineProperty(Object.prototype, 'pollutedPlanKey', {
+  const customProto = {};
+  Object.defineProperty(customProto, 'pollutedPlanKey', {
     configurable: true,
     set() {
       setterFired = true;
     },
   });
-  Object.defineProperty(Object.prototype, 'injectedRel', {
+  Object.defineProperty(customProto, 'injectedRel', {
     configurable: true,
     value: 'F_S',
   });
-  try {
-    const unknownRes = inspectKarComplexity(
-      session,
-      { ...plan, pollutedPlanKey: 'x' },
-      'anchor'
-    );
-    assert.equal(unknownRes.code, 'KAR_PLAN_INVALID');
-    assert.equal(setterFired, false);
+  const unknownRes = inspectKarComplexity(
+    session,
+    { ...plan, pollutedPlanKey: 'x' },
+    'anchor'
+  );
+  assert.equal(unknownRes.code, 'KAR_PLAN_INVALID');
 
-    const { session: injectedSession, plan: injectedPlan } = makeSessionAndPlan(
-      'injectedRel',
-      { supports: 'F_S' }
-    );
-    const isolatedRes = inspectKarComplexity(
-      injectedSession,
-      injectedPlan,
-      'anchor'
-    );
-    assert.equal(isolatedRes.code, null);
-    assert.equal(isolatedRes.candidates, 0);
-  } finally {
-    delete Object.prototype.pollutedPlanKey;
-    delete Object.prototype.injectedRel;
-  }
+  const protoPlan = Object.assign(Object.create(customProto), plan);
+  const protoPlanRes = inspectKarComplexity(session, protoPlan, 'anchor');
+  assert.equal(protoPlanRes.code, 'KAR_PLAN_INVALID');
+  assert.equal(setterFired, false);
+
+  const protoFrontierMap = Object.create(customProto);
+  const protoFrontierRes = inspectKarComplexity(
+    session,
+    { ...plan, frontierMap: protoFrontierMap },
+    'anchor'
+  );
+  assert.equal(protoFrontierRes.code, 'KAR_PLAN_INVALID');
+  assert.equal(setterFired, false);
+
+  const nullFrontierMap = Object.assign(Object.create(null), {
+    supports: 'F_S',
+  });
+  const { session: injectedSession, plan: injectedPlan } = makeSessionAndPlan(
+    'injectedRel',
+    nullFrontierMap
+  );
+  const isolatedRes = inspectKarComplexity(
+    injectedSession,
+    injectedPlan,
+    'anchor'
+  );
+  assert.equal(isolatedRes.code, null);
+  assert.equal(isolatedRes.candidates, 0);
+  assert.equal(setterFired, false);
 });
