@@ -390,21 +390,19 @@ function bodyRanges(
 ): Array<{ start: number; end: number }> {
   const ranges: Array<{ start: number; end: number }> = [];
   const visit = (current: ts.Node) => {
-    if (isFunctionLike(current) && current.body) {
-      ranges.push({
-        start: current.body.getStart(source),
-        end: current.body.getEnd(),
-      });
+    const body =
+      isFunctionLike(current) || ts.isClassStaticBlockDeclaration(current)
+        ? current.body
+        : undefined;
+    if (!body) {
+      ts.forEachChild(current, visit);
       return;
     }
-    if (ts.isClassStaticBlockDeclaration(current)) {
-      ranges.push({
-        start: current.body.getStart(source),
-        end: current.body.getEnd(),
-      });
-      return;
-    }
-    ts.forEachChild(current, visit);
+    ranges.push({ start: body.getStart(source), end: body.getEnd() });
+    // Parameter defaults can contain callbacks. Skip only the body we removed.
+    ts.forEachChild(current, (child) => {
+      if (child !== body) visit(child);
+    });
   };
   visit(node);
   ranges.sort((left, right) => left.start - right.start);
