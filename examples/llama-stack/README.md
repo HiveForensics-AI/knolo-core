@@ -89,7 +89,6 @@ Run the registration argument unit tests without a Llama Stack server:
 ```bash
 python -m unittest discover -s examples/llama-stack/tests -v
 ```
-```
 
 The smoke initializes the SSE MCP session, checks that the four read-only
 Knolo tools are present, searches the fixture, and checks the hit, state root,
