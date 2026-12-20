@@ -84,6 +84,13 @@ With the bridge running, in another terminal:
 KNOLO_MCP_SSE_URL=http://127.0.0.1:8002/sse python examples/llama-stack/smoke.py
 ```
 
+Run the registration argument unit tests without a Llama Stack server:
+
+```bash
+python -m unittest discover -s examples/llama-stack/tests -v
+```
+```
+
 The smoke initializes the SSE MCP session, checks that the four read-only
 Knolo tools are present, searches the fixture, and checks the hit, state root,
 and receipt id. It does not call a model or the Llama Stack agent API.
