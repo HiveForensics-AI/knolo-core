@@ -147,7 +147,26 @@ export function hasSemantic(pack: Pack): boolean {
   if (isArrayBuffer(view.buffer) && !isAttachedArrayBuffer(view.buffer)) {
     return false;
   }
-  return view.length > 0 && view.length % dims === 0;
+  if (view.length === 0 || view.length % dims !== 0) {
+    return false;
+  }
+  const perVectorScale = ownField(sem, 'perVectorScale');
+  if (perVectorScale !== undefined && typeof perVectorScale !== 'boolean') {
+    return false;
+  }
+  const scales = ownField(sem, 'scales');
+  if (scales === undefined) {
+    return perVectorScale !== true;
+  }
+  if (!isTypedArrayWithTag(scales, 'Uint16Array')) return false;
+  const scaleView = scales as Uint16Array;
+  if (
+    isArrayBuffer(scaleView.buffer) &&
+    !isAttachedArrayBuffer(scaleView.buffer)
+  ) {
+    return false;
+  }
+  return scaleView.length === view.length / dims;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -224,7 +243,7 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   if (!isNonNegativeSafeInt(metaVersion) || metaVersion < 1 || metaVersion > 3)
     throw new Error(`Unsupported legacy pack version: ${String(metaVersion)}.`);
   const metaAgents = ownField(meta, 'agents');
-  if (metaAgents) {
+  if (metaAgents !== undefined) {
     validateAgentRegistry(metaAgents);
   }
 
@@ -328,6 +347,10 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     }
   }
 
+  if (blocks.length > 10_000_000) {
+    throw new Error('Invalid legacy pack block count.');
+  }
+
   let semantic: Pack['semantic'];
   let claimGraph: ClaimGraph | undefined;
 
@@ -393,9 +416,6 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
     ) {
       throw new Error('Invalid legacy pack block count.');
     }
-  }
-  if (blocks.length > 10_000_000) {
-    throw new Error('Invalid legacy pack block count.');
   }
   return {
     meta,
@@ -464,7 +484,14 @@ function parseSemanticSection(
   }
 
   const dims = ownField(sem, 'dims');
-  if (!isNonNegativeSafeInt(dims) || dims < 1 || vecLen !== blockCount * dims) {
+  const expectedVecLen =
+    isNonNegativeSafeInt(dims) && dims >= 1 ? blockCount * dims : -1;
+  if (
+    !isNonNegativeSafeInt(dims) ||
+    dims < 1 ||
+    !Number.isSafeInteger(expectedVecLen) ||
+    vecLen !== expectedVecLen
+  ) {
     throw new Error(
       'Invalid legacy pack semantic dimensions or vector alignment.'
     );
@@ -480,7 +507,8 @@ function parseSemanticSection(
     throw new Error('Invalid legacy pack semantic perVectorScale.');
   }
 
-  const vecs = new Int8Array(blob.buffer, blob.byteOffset + vecOffset, vecLen);
+  const vecs = new Int8Array(vecLen);
+  vecs.set(new Int8Array(blob.buffer, blob.byteOffset + vecOffset, vecLen));
 
   let scaleView: Uint16Array | undefined;
   if (scales !== undefined) {
@@ -489,15 +517,25 @@ function parseSemanticSection(
     }
     const scaleLen = ownField(scales, 'length');
     const scaleOffset = ownField(scales, 'byteOffset');
+    const scaleByteLen = isNonNegativeSafeInt(scaleLen) ? scaleLen * 2 : -1;
     if (
       !isNonNegativeSafeInt(scaleOffset) ||
       !isNonNegativeSafeInt(scaleLen) ||
-      scaleOffset + scaleLen * 2 > blob.byteLength
+      !Number.isSafeInteger(scaleByteLen) ||
+      scaleOffset + scaleByteLen > blob.byteLength
     ) {
       throw new Error('Invalid legacy pack semantic scale bounds.');
     }
     if (scaleLen !== blockCount) {
       throw new Error('Invalid legacy pack semantic scale alignment.');
+    }
+    if (
+      vecOffset + vecLen > scaleOffset &&
+      scaleOffset + scaleByteLen > vecOffset
+    ) {
+      throw new Error(
+        'Invalid legacy pack semantic bounds: vectors and scales overlap.'
+      );
     }
     const dv = new DataView(
       blob.buffer,
@@ -527,10 +565,36 @@ function parseSemanticSection(
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
-    if (!src.trim() || src.includes('\0')) {
+    if (
+      !src.trim() ||
+      src.includes('\0') ||
+      /[\u0000-\u001f\u007f]/.test(src)
+    ) {
       throw new TypeError(
-        'mountPack({src}) URL must be a non-empty string without NUL bytes.'
+        'mountPack({src}) URL must be a non-empty string without NUL or control characters.'
       );
+    }
+    let parsedUrl: URL | undefined;
+    try {
+      parsedUrl = new URL(src);
+    } catch {
+      parsedUrl = undefined;
+    }
+    if (parsedUrl) {
+      if (
+        parsedUrl.protocol === 'javascript:' ||
+        parsedUrl.protocol === 'vbscript:' ||
+        parsedUrl.protocol === 'file:'
+      ) {
+        throw new TypeError(
+          `Unsupported mountPack URL protocol: ${parsedUrl.protocol}`
+        );
+      }
+      if (parsedUrl.username || parsedUrl.password) {
+        throw new TypeError(
+          'mountPack URL must not include embedded credentials.'
+        );
+      }
     }
     let res: Response;
     try {
