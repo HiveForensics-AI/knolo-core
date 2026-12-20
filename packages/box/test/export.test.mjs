@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -206,13 +213,77 @@ test('export copies the pinned skills bytes and leaves memory behind', async () 
     const pins = JSON.parse(
       await readFile(path.join(output, 'pins.json'), 'utf8')
     );
+    assert.equal(report.images[0].path, path.join(out, 'skills.v5'));
     assert.equal(report.images[0].sha256, pins.scopes.skills.sha256);
     assert.equal(report.images[0].stateRoot, pins.scopes.skills.stateRoot);
     await assert.rejects(readFile(path.join(out, 'memory.v5')));
     const saved = JSON.parse(
       await readFile(path.join(out, 'export-report.json'), 'utf8')
     );
-    assert.equal(saved.ok, true);
+    assert.deepEqual(saved, report);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('export report travels with the directory when relative paths are requested', async () => {
+  const { home, output, configPath } = await builtBox();
+  try {
+    const out = path.join(home, 'sender copy');
+    const result = await runExport(home, [
+      'export',
+      '--config',
+      configPath,
+      '--out',
+      out,
+      '--license',
+      'Apache-2.0',
+      '--relative-report-paths',
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.images[0].path, 'skills.v5');
+
+    const moved = path.join(home, 'receiver');
+    await rename(out, moved);
+    const saved = JSON.parse(
+      await readFile(path.join(moved, 'export-report.json'), 'utf8')
+    );
+    assert.deepEqual(saved, report);
+    const bytes = await readFile(path.resolve(moved, saved.images[0].path));
+    assert.deepEqual(bytes, await readFile(path.join(output, 'skills.v5')));
+    assert.equal(
+      createHash('sha256').update(bytes).digest('hex'),
+      saved.images[0].sha256
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('relative report paths are stable across destinations and scopes', async () => {
+  const { home, configPath } = await builtBox();
+  try {
+    const notes = path.join(home, 'notes');
+    await mkdir(notes);
+    await writeFile(path.join(notes, 'sample.md'), 'A public field note.\n');
+    const config = JSON.parse(await readFile(configPath, 'utf8'));
+    config.scopes.files.roots = [notes];
+    await buildBox(config);
+    const options = {
+      config,
+      license: 'Apache-2.0',
+      scopes: [],
+      relativeReportPaths: true,
+    };
+    const first = await exportBox({ ...options, out: path.join(home, 'a') });
+    const second = await exportBox({ ...options, out: path.join(home, 'b') });
+    assert.equal(first.ok, true);
+    assert.deepEqual(
+      first.images.map((image) => image.path),
+      ['skills.v5', 'files.v5']
+    );
+    assert.deepEqual(second, first);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
@@ -474,7 +545,7 @@ test('blocked multi-scope export omits path from every image entry because nothi
   });
   const out = path.join(home, 'export-blocked');
   try {
-    const result = await runExport(home, [
+    const args = [
       'export',
       '--config',
       configPath,
@@ -486,7 +557,8 @@ test('blocked multi-scope export omits path from every image entry because nothi
       'skills',
       '--scope',
       'memory',
-    ]);
+    ];
+    const result = await runExport(home, args);
     assert.equal(result.code, 1);
     const report = JSON.parse(result.stdout);
     assert.equal(report.ok, false);
@@ -494,6 +566,12 @@ test('blocked multi-scope export omits path from every image entry because nothi
     for (const image of report.images) {
       assert.equal(Object.hasOwn(image, 'path'), false);
     }
+    const relative = await runExport(home, [
+      ...args,
+      '--relative-report-paths',
+    ]);
+    assert.equal(relative.code, 1);
+    assert.deepEqual(JSON.parse(relative.stdout), report);
     await assert.rejects(readFile(path.join(out, 'skills.v5')));
     await assert.rejects(readFile(path.join(out, 'memory.v5')));
     await assert.rejects(readFile(path.join(out, 'export-report.json')));

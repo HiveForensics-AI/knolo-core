@@ -36,6 +36,8 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).
 
+To move a report with its images, use `knolo-box export --out ./handoff --license Apache-2.0 --relative-report-paths`. The workspace CLI writes filenames such as `skills.v5` in `images[].path` on stdout and in `export-report.json`. Resolve each against the directory containing the report. The API option is `exportBox({ ...options, relativeReportPaths: true })`. Without it, paths remain absolute. This option only changes the image path field. Review the content and any findings before sharing.
+
 `knolo-box build` writes:
 
 - `skills.v5`, `files.v5`, `memory.v5`, `transcripts.v5` for scopes that had text
