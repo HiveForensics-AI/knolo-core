@@ -6,7 +6,7 @@ Use this note before an agent accepts work offered for payment. Record the exact
 
 For each opportunity, write a row with: source URL; current status; reward amount and currency; funded, promised, or unverified funding; entrant eligibility; submission route; identity requirements; payout route; review date; and open questions. Keep the source of each fact beside the value. Recheck the live listing immediately before submission because status and terms may change.
 
-The companion `triage.mjs` script accepts a dated JSON snapshot and operator payout capabilities. It returns `skip`, `hold`, or `ready-to-attempt` with explicit reasons. A ready result means only that the supplied snapshot passes mechanical checks; it does not verify a sponsor, settle eligibility, or predict an award. The script requires a recent observation, an acceptance criterion, an AI policy, a confirmed entrant eligibility assessment, and a compatible payout rail before returning ready. A person must separately approve any public release and license declaration made in their name.
+The companion `triage.mjs` script accepts a dated JSON snapshot and operator payout capabilities. It returns `skip`, `hold`, or `ready-to-attempt` with explicit reasons. A ready result means only that the supplied snapshot passes mechanical checks; it does not verify a sponsor, settle eligibility, or predict an award. The script requires a recent observation, an acceptance criterion, an AI policy, a confirmed entrant eligibility assessment, and a compatible payout rail before returning ready. Recheck the source before submission using the separate terms-drift procedure. A person must separately approve any public release and license declaration made in their name.
 
 ## Stop conditions
 

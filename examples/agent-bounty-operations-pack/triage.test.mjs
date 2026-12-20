@@ -3,14 +3,23 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { reconcile, triageOpportunity } from './triage.mjs';
+import {
+  compareOfferSnapshots,
+  reconcile,
+  triageOpportunity,
+} from './triage.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fixture = (name) => JSON.parse(readFileSync(path.join(here, 'fixtures', name), 'utf8'));
+const fixture = (name) =>
+  JSON.parse(readFileSync(path.join(here, 'fixtures', name), 'utf8'));
 const asOf = '2026-12-20T14:00:00Z';
 
 test('a published contest is only ready to attempt, with zero earned', () => {
-  const result = triageOpportunity(fixture('contest.json'), fixture('operator.json'), asOf);
+  const result = triageOpportunity(
+    fixture('contest.json'),
+    fixture('operator.json'),
+    asOf
+  );
   assert.equal(result.decision, 'ready-to-attempt');
   assert.equal(result.rewardType, 'contest');
   assert.equal(result.advertisedMinor, 100000);
@@ -23,13 +32,20 @@ test('a stale listing and missing payout rail hold the work for rechecking', () 
   const operator = { payoutRails: ['usdc-solana'] };
   const result = triageOpportunity(offer, operator, '2026-12-21T15:00:00Z');
   assert.equal(result.decision, 'hold');
-  assert.deepEqual(result.reasons, ['payout-rail-unavailable', 'snapshot-older-than-24h']);
+  assert.deepEqual(result.reasons, [
+    'payout-rail-unavailable',
+    'snapshot-older-than-24h',
+  ]);
 });
 
 test('AI prohibition or passed deadline skips an offer', () => {
   const offer = fixture('contest.json');
   offer.aiAllowed = false;
-  const result = triageOpportunity(offer, fixture('operator.json'), '2026-12-29T00:00:00Z');
+  const result = triageOpportunity(
+    offer,
+    fixture('operator.json'),
+    '2026-12-29T00:00:00Z'
+  );
   assert.equal(result.decision, 'skip');
   assert.ok(result.reasons.includes('ai-disallowed'));
   assert.ok(result.reasons.includes('deadline-passed'));
@@ -38,9 +54,49 @@ test('AI prohibition or passed deadline skips an offer', () => {
 test('ineligible entrants are skipped and unknown eligibility is held', () => {
   const offer = fixture('contest.json');
   offer.entrantEligible = false;
-  assert.deepEqual(triageOpportunity(offer, fixture('operator.json'), asOf).reasons, ['entrant-ineligible']);
+  assert.deepEqual(
+    triageOpportunity(offer, fixture('operator.json'), asOf).reasons,
+    ['entrant-ineligible']
+  );
   offer.entrantEligible = null;
-  assert.deepEqual(triageOpportunity(offer, fixture('operator.json'), asOf).reasons, ['entrant-eligibility-unconfirmed']);
+  assert.deepEqual(
+    triageOpportunity(offer, fixture('operator.json'), asOf).reasons,
+    ['entrant-eligibility-unconfirmed']
+  );
+});
+
+test('a newer listing that changes AI policy, prize, and acceptance is held', () => {
+  const result = compareOfferSnapshots(
+    fixture('contest.json'),
+    fixture('contest-revised.json')
+  );
+  assert.equal(result.decision, 'hold-for-recheck');
+  assert.deepEqual(result.changedFields, [
+    'acceptanceCriteria',
+    'aiAllowed',
+    'rewardMinor',
+  ]);
+  assert.equal(result.sourceFactsNotVerifiedByTool, true);
+});
+
+test('payout rail order alone does not change the terms', () => {
+  const later = fixture('contest.json');
+  later.observedAt = '2026-12-20T13:00:00Z';
+  later.payoutRails.reverse();
+  const result = compareOfferSnapshots(fixture('contest.json'), later);
+  assert.equal(result.decision, 'unchanged');
+  assert.deepEqual(result.changedFields, []);
+});
+
+test('snapshot comparisons require increasing time and the same source', () => {
+  const offer = fixture('contest.json');
+  assert.throws(() => compareOfferSnapshots(offer, offer), /must be newer/);
+  const other = {
+    ...offer,
+    observedAt: '2026-12-20T13:00:00Z',
+    sourceUrl: 'https://example.org/other',
+  };
+  assert.throws(() => compareOfferSnapshots(offer, other), /same source URL/);
 });
 
 test('unknown funding and AI policy block an apparent match', () => {
@@ -85,6 +141,12 @@ test('payment amounts cannot exceed the award or lose fractional units', () => {
   const events = fixture('ledger.json');
   const overpay = { ...events[2], appliedAwardMinor: 10001 };
   const fraction = { ...events[2], receivedMinor: 77500.5 };
-  assert.throws(() => reconcile([...events.slice(0, 2), overpay]), /exceeds award/);
-  assert.throws(() => reconcile([...events.slice(0, 2), fraction]), /safe integers/);
+  assert.throws(
+    () => reconcile([...events.slice(0, 2), overpay]),
+    /exceeds award/
+  );
+  assert.throws(
+    () => reconcile([...events.slice(0, 2), fraction]),
+    /safe integers/
+  );
 });

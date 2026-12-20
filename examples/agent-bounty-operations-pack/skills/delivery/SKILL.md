@@ -9,7 +9,8 @@ Produce the smallest complete artifact that satisfies the task. Save the source 
 3. Build the artifact in a clean workspace without customer secrets.
 4. Run a test that exercises the requested behavior and record its exit status.
 5. Inspect the diff for credentials, personal data, unrelated changes, and copied material.
-6. Submit through the official route, then save its receipt and current review status.
+6. Recheck the live source against the intake snapshot and resolve material changes with the entrant.
+7. Submit through the official route, then save its receipt and current review status.
 
 For code work, a passing regression test must fail against the original defect and pass after the fix. For a Knowledge Image, verify the byte pin and state root, perform a real local query, export its query receipt, and replay that receipt. A verified receipt proves which pinned bytes were queried; it does not prove every statement in those bytes is true.
 
