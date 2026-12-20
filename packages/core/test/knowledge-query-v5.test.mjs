@@ -314,6 +314,37 @@ test('V5 EQL ORDER BY keeps objects missing the field last in both directions', 
   assert.doesNotThrow(() => verifyKnowledgeQueryResultV5(image, descending));
 });
 
+test('an id-ordered SEARCH stops at LIMIT after skipping unmatched joins', (t) => {
+  const chunks = Array.from({ length: 6 }, (_, i) => ({
+    kind: 'chunk',
+    bytes: new TextEncoder().encode(`limit probe ${i}`),
+    meta: { ref: `doc-${i}` },
+  }));
+  // Make the first chunk in id order miss its join, and the next two match.
+  const [, first, second] = createKnowledgeImageV5({ objects: chunks }).objects;
+  const sources = [first, second].map((chunk) => ({
+    kind: 'source',
+    bytes: new TextEncoder().encode(chunk.meta.ref),
+    meta: { ref: chunk.meta.ref },
+  }));
+  const image = createKnowledgeImageV5({ objects: [...chunks, ...sources] });
+  const query = 'FROM chunk JOIN source ON meta.ref = meta.ref SEARCH "probe"';
+  const full = queryKnowledgeImageV5(image, query);
+  assert.deepEqual(
+    full.hits.map((hit) => hit.objectId),
+    [first.id, second.id]
+  );
+
+  const decode = t.mock.method(TextDecoder.prototype, 'decode');
+  const limited = queryKnowledgeImageV5(image, `${query} LIMIT 1`);
+  assert.deepEqual(limited.hits, full.hits.slice(0, 1));
+  const decodedChunks = decode.mock.calls.filter((call) =>
+    call.result?.startsWith('limit probe ')
+  );
+  assert.equal(decodedChunks.length, 2);
+  verifyKnowledgeQueryResultV5(image, limited);
+});
+
 test('V5 EQL equality joins return stable joined identities', () => {
   const image = createKnowledgeImageV5({
     objects: [
@@ -566,6 +597,8 @@ test('relevance rank puts a path match ahead of an earlier object id', () => {
   assert.ok(named.id > earlier.id);
   const ranked = queryKnowledgeImageV5(image, textPlan(['billing']));
   assert.equal(ranked.hits[0].objectId, named.id);
+  const best = queryKnowledgeImageV5(image, { ...textPlan(['billing']), limit: 1 });
+  assert.deepEqual(best.hits, ranked.hits.slice(0, 1));
   const byId = queryKnowledgeImageV5(image, textPlan(['billing'], 'all', 'id'));
   assert.equal(byId.hits[0].objectId, earlier.id);
   assert.notEqual(ranked.resultRoot, byId.resultRoot);
