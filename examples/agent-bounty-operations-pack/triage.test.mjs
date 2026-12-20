@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { reconcile, triageOpportunity } from './triage.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const fixture = (name) => JSON.parse(readFileSync(path.join(here, 'fixtures', name), 'utf8'));
+const asOf = '2026-12-20T14:00:00Z';
+
+test('a published contest is only ready to attempt, with zero earned', () => {
+  const result = triageOpportunity(fixture('contest.json'), fixture('operator.json'), asOf);
+  assert.equal(result.decision, 'ready-to-attempt');
+  assert.equal(result.rewardType, 'contest');
+  assert.equal(result.advertisedMinor, 100000);
+  assert.equal(result.earnedMinor, 0);
+  assert.deepEqual(result.commonRails, ['wise-hkd-bank']);
+});
+
+test('a stale listing and missing payout rail hold the work for rechecking', () => {
+  const offer = fixture('contest.json');
+  const operator = { payoutRails: ['usdc-solana'] };
+  const result = triageOpportunity(offer, operator, '2026-12-21T15:00:00Z');
+  assert.equal(result.decision, 'hold');
+  assert.deepEqual(result.reasons, ['payout-rail-unavailable', 'snapshot-older-than-24h']);
+});
+
+test('AI prohibition or passed deadline skips an offer', () => {
+  const offer = fixture('contest.json');
+  offer.aiAllowed = false;
+  const result = triageOpportunity(offer, fixture('operator.json'), '2026-12-29T00:00:00Z');
+  assert.equal(result.decision, 'skip');
+  assert.ok(result.reasons.includes('ai-disallowed'));
+  assert.ok(result.reasons.includes('deadline-passed'));
+});
+
+test('unknown funding and AI policy block an apparent match', () => {
+  const offer = fixture('contest.json');
+  offer.funding = 'unverified';
+  offer.aiAllowed = null;
+  offer.acceptanceCriteria = '';
+  const result = triageOpportunity(offer, fixture('operator.json'), asOf);
+  assert.equal(result.decision, 'hold');
+  assert.deepEqual(result.reasons, [
+    'ai-policy-unconfirmed',
+    'acceptance-criteria-missing',
+    'funding-unverified',
+  ]);
+});
+
+test('the ledger keeps a USD award distinct from an HKD credit', () => {
+  const result = reconcile(fixture('ledger.json'));
+  assert.equal(result.state, 'paid');
+  assert.equal(result.awardCurrency, 'USD');
+  assert.equal(result.awardedMinor, 10000);
+  assert.equal(result.appliedAwardMinor, 10000);
+  assert.deepEqual(result.received, { HKD: 77500 });
+  assert.equal(result.evidenceNotVerifiedByTool, true);
+});
+
+test('an announcement without a credit stays awarded and unpaid', () => {
+  const events = fixture('ledger.json').slice(0, 2);
+  const result = reconcile(events);
+  assert.equal(result.state, 'awarded-unpaid');
+  assert.deepEqual(result.received, {});
+  assert.equal(result.outstandingAwardMinor, 10000);
+});
+
+test('a payment without an award and duplicate credit references fail closed', () => {
+  const events = fixture('ledger.json');
+  assert.throws(() => reconcile([events[2]]), /prior award/);
+  assert.throws(() => reconcile([...events, events[2]]), /recorded twice/);
+});
+
+test('payment amounts cannot exceed the award or lose fractional units', () => {
+  const events = fixture('ledger.json');
+  const overpay = { ...events[2], appliedAwardMinor: 10001 };
+  const fraction = { ...events[2], receivedMinor: 77500.5 };
+  assert.throws(() => reconcile([...events.slice(0, 2), overpay]), /exceeds award/);
+  assert.throws(() => reconcile([...events.slice(0, 2), fraction]), /safe integers/);
+});

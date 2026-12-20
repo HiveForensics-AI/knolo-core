@@ -1,0 +1,20 @@
+{
+  "ok": true,
+  "query": "agent bounty payout",
+  "hitCount": 5,
+  "fetchedPinnedRule": true,
+  "imageSha256": "ebf0681a50c5b55ca6bf318edfcd0cd8729e49644ae757219c7c06666aa12bb9",
+  "stateRoot": "sha256-46f1185c480135053d96edce071b14cd1ae6ddd35868b75018f19b59a1b5d0fc",
+  "receiptVerify": true,
+  "receiptIntegrity": "record-and-replay",
+  "callerRedacted": true,
+  "citeVersion": "knolo-verified-answer-v1",
+  "modifiedReceiptRejected": true,
+  "revisedImageRejectedOldReceipt": true,
+  "syntheticDecision": "ready-to-attempt",
+  "syntheticEarnedMinor": 0,
+  "syntheticReceived": {
+    "HKD": 77500
+  },
+  "evidenceNotVerifiedByTool": true
+}

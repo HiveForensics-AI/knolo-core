@@ -6,6 +6,8 @@ Use this note before an agent accepts work offered for payment. Record the exact
 
 For each opportunity, write a row with: source URL; current status; reward amount and currency; funded, promised, or unverified funding; entrant eligibility; submission route; identity requirements; payout route; review date; and open questions. Keep the source of each fact beside the value. Recheck the live listing immediately before submission because status and terms may change.
 
+The companion `triage.mjs` script accepts a dated JSON snapshot and operator payout capabilities. It returns `skip`, `hold`, or `ready-to-attempt` with explicit reasons. A ready result means only that the supplied snapshot passes mechanical checks; it does not verify a sponsor, settle eligibility, or predict an award. The script requires a recent observation, an acceptance criterion, an AI policy, and a compatible payout rail before returning ready.
+
 ## Stop conditions
 
 Pause before committing resources if the task requires an upfront fee, credential sharing, a private customer's data, a payment rail the operator cannot use, or a claim that an AI agent is a human. Do not interpret a public issue's open state as proof that a reward is still funded or that a maintainer will accept a duplicate solution. Ask the sponsor for a narrow acceptance criterion when the issue has competing work or unclear terms.

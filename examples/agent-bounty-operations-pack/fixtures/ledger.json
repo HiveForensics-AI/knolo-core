@@ -1,0 +1,19 @@
+[
+  {
+    "type": "submitted",
+    "reference": "https://example.org/submission/synthetic-1"
+  },
+  {
+    "type": "awarded",
+    "reference": "https://example.org/results/synthetic-1",
+    "amountMinor": 10000,
+    "currency": "USD"
+  },
+  {
+    "type": "payment",
+    "reference": "synthetic-bank-credit-1",
+    "appliedAwardMinor": 10000,
+    "receivedMinor": 77500,
+    "receivedCurrency": "HKD"
+  }
+]

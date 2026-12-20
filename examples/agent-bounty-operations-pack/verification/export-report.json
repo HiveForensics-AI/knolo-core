@@ -6,9 +6,9 @@
   "images": [
     {
       "scope": "skills",
-      "sha256": "6db954b15c9b1cd9c2ba7cf1d057e09bbea0811a852b820bba953272bdd6bbc5",
-      "stateRoot": "sha256-fdf345b55b126dc8829af41b1f05961fde793fe0b55e9cff1e5490400f0fcbac",
-      "bytes": 13311,
+      "sha256": "ebf0681a50c5b55ca6bf318edfcd0cd8729e49644ae757219c7c06666aa12bb9",
+      "stateRoot": "sha256-46f1185c480135053d96edce071b14cd1ae6ddd35868b75018f19b59a1b5d0fc",
+      "bytes": 14206,
       "chunks": 10,
       "path": "verification/skills.v5"
     }

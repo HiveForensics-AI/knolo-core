@@ -6,6 +6,8 @@ Track each opportunity through separate states: found, eligible, work started, s
 
 Keep the submission URL and ID, reviewer decision, expected gross amount, currency, platform fees, payout method, expected settlement date, actual receipt date, actual amount, and evidence reference. Never put account numbers or wallet recovery material in a public ledger. Reconcile one award to one payout transaction to avoid counting a prize announcement and its later transfer twice.
 
+The companion `reconcile` function in `triage.mjs` uses integer minor units. Record submission, award, and received payment as separate evidence-backed events. A payment can be recorded only after an award, and duplicate payment references or amounts above the award are rejected. The function cannot inspect a bank account or prove that an input event occurred; independent bank evidence is required before reporting real income.
+
 ## Reporting examples
 
 - Submitted PR, awaiting review: earned and received both zero.
