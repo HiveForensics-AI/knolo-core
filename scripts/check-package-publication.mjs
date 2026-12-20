@@ -62,6 +62,11 @@ const npmPackages = [
     expected: ['README.md', 'dist/index.js', 'dist/index.d.ts'],
   },
   {
+    name: '@knolo/box',
+    directory: 'box',
+    expected: ['README.md', 'dist/index.js', 'dist/index.d.ts', 'bin/knolo-box.mjs'],
+  },
+  {
     name: '@knolo/mcp',
     directory: 'mcp',
     expected: [
