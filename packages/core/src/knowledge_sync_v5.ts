@@ -131,10 +131,31 @@ export function fastForwardKnowledgeImageV5(
   remoteKeyringRoot?: Digest,
 ): KnowledgeFastForwardResultV1 {
   if ((localKeyringRoot !== undefined || remoteKeyringRoot !== undefined) && localKeyringRoot !== remoteKeyringRoot) throw new Error('V5 fast-forward keyring roots do not match.');
-  const plan = compareKnowledgeSyncImagesV5(localInput, remoteInput, localKeyringRoot, remoteKeyringRoot);
+  const remoteImage = mountVerifiedRemoteImage(remoteInput);
+  const plan = compareKnowledgeSyncImagesV5(localInput, remoteImage, localKeyringRoot, remoteKeyringRoot);
   if (plan.relation !== 'remote-ahead') throw new Error(`V5 fast-forward requires a direct remote-ahead state, received ${plan.relation}.`);
-  const remoteImage = isKnowledgeImage(remoteInput) ? remoteInput : mountKnowledgeImageV5(remoteInput);
-  return { image: mountKnowledgeImageV5(remoteImage.bytes), plan };
+  return { image: remoteImage, plan };
+}
+
+function mountVerifiedRemoteImage(input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 {
+  if (isKnowledgeImage(input)) {
+    const bytes = ownProp(input, 'bytes');
+    const stateRoot = ownProp(input, 'stateRoot');
+    const commitDigest = ownProp(input, 'commitDigest');
+    if (
+      !(bytes instanceof Uint8Array)
+      && !(bytes instanceof ArrayBuffer)
+      && (typeof SharedArrayBuffer === 'undefined' || !(bytes instanceof SharedArrayBuffer))
+    ) {
+      throw new Error('Malformed V5 remote knowledge image bytes.');
+    }
+    const mounted = mountKnowledgeImageV5(bytes);
+    if (mounted.stateRoot !== stateRoot || mounted.commitDigest !== commitDigest) {
+      throw new Error('V5 fast-forward remote image does not match its bytes.');
+    }
+    return mounted;
+  }
+  return mountKnowledgeImageV5(input);
 }
 
 function sameStrings(left: string[], right: string[]): boolean { return left.length === right.length && left.every((value, index) => value === right[index]); }

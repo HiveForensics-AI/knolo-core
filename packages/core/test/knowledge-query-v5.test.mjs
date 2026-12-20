@@ -187,6 +187,14 @@ test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   verifyKnowledgeQueryResultV5(image, result);
 });
 
+test('V5 executable plans reject empty searches', () => {
+  const plan = parseKnowledgeQueryV5('FROM metadata');
+  assert.throws(
+    () => queryKnowledgeImageV5(fixtureImage(), { ...plan, search: '' }),
+    /malformed.*plan/i
+  );
+});
+
 test('V5 EQL rejects unsupported or unbounded expressions', () => {
   assert.throws(
     () => parseKnowledgeQueryV5('SELECT * FROM chunk'),

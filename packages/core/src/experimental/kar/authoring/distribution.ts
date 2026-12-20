@@ -155,7 +155,9 @@ export function validateCegBuild(input: {
     diagnostics.push(diagnostic('error', 'CEG_IMAGE_MISMATCH', 'identity.sidecarDigest', 'Build record sidecar digest does not match the graph.'));
   }
   if (build.value.identity.image.knowledgeRoot !== sidecar.value.knowledgeRoot
-    || build.value.identity.image.stateRoot !== sidecar.value.stateRoot) {
+    || build.value.identity.image.stateRoot !== sidecar.value.stateRoot
+    || build.value.identity.image.objectRoot !== sidecar.value.objectRoot
+    || build.value.identity.image.commitDigest !== sidecar.value.commitDigest) {
     diagnostics.push(diagnostic('error', 'CEG_IMAGE_MISMATCH', 'identity.image', 'Build record image identity does not match the sidecar.'));
   }
   if (diagnostics.length > 0) return { ok: false, diagnostics };
@@ -235,7 +237,7 @@ function interpretBuild(value: unknown): { ok: true; value: CegBuildRecord } | {
   const identity = value.identity;
   const image = isPlain(identity) ? identity.image : undefined;
   if (!isPlain(identity) || typeof identity.semanticRoot !== 'string' || typeof identity.sidecarDigest !== 'string'
-    || !isPlain(image) || typeof image.knowledgeRoot !== 'string' || typeof image.stateRoot !== 'string') {
+    || !isPlain(image) || !isDigest(image.knowledgeRoot) || !isDigest(image.stateRoot) || !isDigest(image.objectRoot) || !isDigest(image.commitDigest)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'build.identity', 'Build record identity is missing or incomplete.')] };
   }
   return { ok: true, value: value as CegBuildRecord };
