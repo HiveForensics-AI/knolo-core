@@ -408,9 +408,15 @@ function clonePlainRecord(value: unknown, seen: Set<object>): unknown {
     if (!isPlainRecord(value)) {
       throw new Error('Malformed V5 authority session expression.');
     }
-    const out: Record<string, unknown> = {};
+    const out: Record<string, unknown> =
+      Object.getPrototypeOf(value) === null ? Object.create(null) : {};
     for (const key of Object.keys(value)) {
-      out[key] = clonePlainRecord(value[key], seen);
+      Object.defineProperty(out, key, {
+        value: clonePlainRecord(value[key], seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   } finally {
