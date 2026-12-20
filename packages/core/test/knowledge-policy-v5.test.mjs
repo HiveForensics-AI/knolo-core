@@ -66,24 +66,24 @@ test('V5 policy evaluation is root-bound and deny-precedence', () => {
       }),
     /authorization result root mismatch/
   );
-  const reorderedHits = {
-    ...result,
-    allowedHits: [...result.allowedHits].reverse(),
-  };
+  const denied = evaluateKnowledgeQueryPolicyV5(
+    image,
+    query,
+    equivalentPolicy,
+    'bob'
+  );
+  assert.equal(denied.decision, 'deny');
+  assert.equal(denied.deniedHits.length, 2);
+  verifyKnowledgeAuthorizationResultV5(image, query, equivalentPolicy, denied);
+  const reversed = [...denied.deniedHits].reverse();
+  assert.notDeepEqual(reversed, denied.deniedHits);
   assert.throws(
     () =>
-      verifyKnowledgeAuthorizationResultV5(
-        image,
-        query,
-        equivalentPolicy,
-        reorderedHits
-      ),
+      verifyKnowledgeAuthorizationResultV5(image, query, equivalentPolicy, {
+        ...denied,
+        deniedHits: reversed,
+      }),
     /authorization result root mismatch/
-  );
-  assert.equal(
-    evaluateKnowledgeQueryPolicyV5(image, query, equivalentPolicy, 'bob')
-      .decision,
-    'deny'
   );
   assert.throws(
     () =>
