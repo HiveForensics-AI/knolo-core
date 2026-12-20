@@ -67,31 +67,36 @@ test('CortexError validates message and path types with TypeError', () => {
   }
 });
 
-test('CortexError defines cause with a null-prototype descriptor immune to Object.prototype.get pollution', () => {
+test('CortexError defines cause via Object.defineProperty with a null-prototype descriptor', (t) => {
   const rootCause = new Error('underlying failure');
-  Object.defineProperty(Object.prototype, 'get', {
-    value: () => 'polluted-getter',
-    configurable: true,
+  const spy = t.mock.method(Object, 'defineProperty');
+
+  const err = new CortexError(
+    'CORTEX_ROOT_MISMATCH',
+    'mismatch',
+    'root',
+    rootCause
+  );
+  assert.equal(err.code, 'CORTEX_ROOT_MISMATCH');
+  assert.equal(err.message, 'mismatch');
+  assert.equal(err.path, 'root');
+
+  const causeCall = spy.mock.calls.find(
+    (c) => c.arguments[0] === err && c.arguments[1] === 'cause'
+  );
+  assert.ok(causeCall, 'expected Object.defineProperty call for cause');
+  const passedDesc = causeCall.arguments[2];
+  assert.equal(Object.getPrototypeOf(passedDesc), null);
+  assert.equal(passedDesc.value, rootCause);
+  assert.equal(passedDesc.writable, true);
+  assert.equal(passedDesc.enumerable, false);
+  assert.equal(passedDesc.configurable, true);
+
+  const desc = Object.getOwnPropertyDescriptor(err, 'cause');
+  assert.deepEqual(desc, {
+    value: rootCause,
     writable: true,
+    enumerable: false,
+    configurable: true,
   });
-  try {
-    const err = new CortexError(
-      'CORTEX_ROOT_MISMATCH',
-      'mismatch',
-      'root',
-      rootCause
-    );
-    assert.equal(err.code, 'CORTEX_ROOT_MISMATCH');
-    assert.equal(err.message, 'mismatch');
-    assert.equal(err.path, 'root');
-    const desc = Object.getOwnPropertyDescriptor(err, 'cause');
-    assert.deepEqual(desc, {
-      value: rootCause,
-      writable: true,
-      enumerable: false,
-      configurable: true,
-    });
-  } finally {
-    delete Object.prototype.get;
-  }
 });
