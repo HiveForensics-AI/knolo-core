@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { KnoloPluginError } from '@knolo/tools';
-import { configPathFromArgs, loadKnoloMcpConfigFile } from '../dist/config.js';
+import {
+  configPathFromArgs,
+  knoloPluginConfig,
+  loadKnoloMcpConfigFile,
+  parseKnoloMcpConfig,
+} from '../dist/config.js';
 
 test('configPathFromArgs ignores inherited or whitespace-only KNOLO_MCP_CONFIG', () => {
   const inheritedEnv = Object.create({ KNOLO_MCP_CONFIG: '/etc/knolo.json' });
@@ -73,4 +78,95 @@ test('loadKnoloMcpConfigFile rejects oversized files and invalid UTF-8 while acc
   const loaded = await loadKnoloMcpConfigFile(bomPath);
   assert.equal(loaded.agentId, 'mcp');
   assert.equal(loaded.mounts[0].id, 'docs');
+});
+
+test('parseKnoloMcpConfig rejects own __proto__ keys, NUL bytes, and clones arrays in knoloPluginConfig', () => {
+  const dir = path.resolve('knolo-mcp-proto-test');
+  const valid = {
+    agentId: 'mcp',
+    auditDir: path.join(dir, 'audit'),
+    mounts: [
+      {
+        id: 'docs',
+        path: path.join(dir, 'docs.v5'),
+        sha256: 'a'.repeat(64),
+        stateRoot: `sha256-${'b'.repeat(64)}`,
+        policyPath: path.join(dir, 'policy.json'),
+        agents: ['mcp'],
+        principal: 'agent:mcp',
+        sourceRoots: [path.join(dir, 'src')],
+      },
+    ],
+  };
+
+  const withRootProto = JSON.parse(
+    `${JSON.stringify(valid).slice(0, -1)},"__proto__":{"polluted":true}}`
+  );
+  assert.throws(
+    () => parseKnoloMcpConfig(withRootProto),
+    (err) =>
+      err instanceof KnoloPluginError &&
+      err.code === 'IMAGE_INVALID' &&
+      /__proto__/.test(err.message)
+  );
+
+  const withMountProto = structuredClone(valid);
+  withMountProto.mounts[0] = JSON.parse(
+    `${JSON.stringify(valid.mounts[0]).slice(0, -1)},"__proto__":{"x":1}}`
+  );
+  assert.throws(
+    () => parseKnoloMcpConfig(withMountProto),
+    (err) =>
+      err instanceof KnoloPluginError &&
+      err.code === 'IMAGE_INVALID' &&
+      /__proto__/.test(err.message)
+  );
+
+  const withNulPath = structuredClone(valid);
+  withNulPath.auditDir = path.join(dir, 'audit\0evil');
+  assert.throws(
+    () => parseKnoloMcpConfig(withNulPath),
+    (err) =>
+      err instanceof KnoloPluginError &&
+      err.code === 'IMAGE_INVALID' &&
+      /NUL/.test(err.message)
+  );
+
+  const parsed = parseKnoloMcpConfig(valid);
+  const pluginCfg = knoloPluginConfig(parsed);
+  pluginCfg.mounts[0].agents.push('mutated');
+  pluginCfg.mounts[0].sourceRoots.push(path.join(dir, 'other'));
+  assert.deepEqual(parsed.mounts[0].agents, ['mcp']);
+  assert.deepEqual(parsed.mounts[0].sourceRoots, [path.join(dir, 'src')]);
+});
+
+test('configPathFromArgs and loadKnoloMcpConfigFile reject sparse argv, NUL bytes, and directories', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-mcp-dir-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const sparse = [];
+  sparse[1] = '--config';
+  assert.throws(
+    () => configPathFromArgs(sparse, {}),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
+  assert.throws(
+    () => configPathFromArgs(['--config', path.join(dir, 'a\0b.json')], {}),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
+  assert.throws(
+    () => configPathFromArgs([], { KNOLO_MCP_CONFIG: `${dir}\0cfg.json` }),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
+  await assert.rejects(
+    () => loadKnoloMcpConfigFile(dir),
+    (err) =>
+      err instanceof KnoloPluginError &&
+      err.code === 'IMAGE_INVALID' &&
+      /regular file/.test(err.message)
+  );
+  await assert.rejects(
+    () => loadKnoloMcpConfigFile(path.join(dir, 'a\0b.json')),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
 });

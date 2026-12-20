@@ -1,4 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -102,6 +103,20 @@ export const knoloMcpConfigSchema = z
   })
   .strict()
   .superRefine((config, context) => {
+    const rejectNul = (
+      value: string,
+      issuePath: (string | number)[],
+      label: string
+    ): void => {
+      if (value.includes('\0')) {
+        context.addIssue({
+          code: 'custom',
+          path: issuePath,
+          message: `${label} must not contain NUL bytes.`,
+        });
+      }
+    };
+    rejectNul(config.auditDir, ['auditDir'], 'auditDir');
     if (!path.isAbsolute(config.auditDir)) {
       context.addIssue({
         code: 'custom',
@@ -109,11 +124,28 @@ export const knoloMcpConfigSchema = z
         message: 'auditDir must be an absolute path.',
       });
     }
-    if (config.grokHome && !path.isAbsolute(config.grokHome)) {
-      context.addIssue({
-        code: 'custom',
-        path: ['grokHome'],
-        message: 'grokHome must be an absolute path.',
+    if (config.grokHome) {
+      rejectNul(config.grokHome, ['grokHome'], 'grokHome');
+      if (!path.isAbsolute(config.grokHome)) {
+        context.addIssue({
+          code: 'custom',
+          path: ['grokHome'],
+          message: 'grokHome must be an absolute path.',
+        });
+      }
+    }
+    if (config.autoRebuild) {
+      rejectNul(
+        config.autoRebuild.command,
+        ['autoRebuild', 'command'],
+        'autoRebuild.command'
+      );
+      config.autoRebuild.args.forEach((arg, argIndex) => {
+        rejectNul(
+          arg,
+          ['autoRebuild', 'args', argIndex],
+          `autoRebuild.args[${argIndex}]`
+        );
       });
     }
     const seenMountIds = new Set<string>();
@@ -127,6 +159,7 @@ export const knoloMcpConfigSchema = z
       } else {
         seenMountIds.add(mount.id);
       }
+      rejectNul(mount.path, ['mounts', index, 'path'], 'mount path');
       if (!path.isAbsolute(mount.path)) {
         context.addIssue({
           code: 'custom',
@@ -134,6 +167,11 @@ export const knoloMcpConfigSchema = z
           message: 'mount path must be an absolute path.',
         });
       }
+      rejectNul(
+        mount.policyPath,
+        ['mounts', index, 'policyPath'],
+        'policyPath'
+      );
       if (!path.isAbsolute(mount.policyPath)) {
         context.addIssue({
           code: 'custom',
@@ -141,14 +179,26 @@ export const knoloMcpConfigSchema = z
           message: 'policyPath must be an absolute path.',
         });
       }
-      if (mount.kar && !path.isAbsolute(mount.kar.graphPath)) {
-        context.addIssue({
-          code: 'custom',
-          path: ['mounts', index, 'kar', 'graphPath'],
-          message: 'graphPath must be an absolute path.',
-        });
+      if (mount.kar) {
+        rejectNul(
+          mount.kar.graphPath,
+          ['mounts', index, 'kar', 'graphPath'],
+          'graphPath'
+        );
+        if (!path.isAbsolute(mount.kar.graphPath)) {
+          context.addIssue({
+            code: 'custom',
+            path: ['mounts', index, 'kar', 'graphPath'],
+            message: 'graphPath must be an absolute path.',
+          });
+        }
       }
       mount.sourceRoots?.forEach((root, rootIndex) => {
+        rejectNul(
+          root,
+          ['mounts', index, 'sourceRoots', rootIndex],
+          'source root'
+        );
         if (!path.isAbsolute(root)) {
           context.addIssue({
             code: 'custom',
@@ -162,7 +212,43 @@ export const knoloMcpConfigSchema = z
 
 export type KnoloMcpConfig = z.infer<typeof knoloMcpConfigSchema>;
 
+function hasOwnProtoKey(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) {
+      continue;
+    }
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+      return true;
+    }
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        if (Object.prototype.hasOwnProperty.call(current, index)) {
+          stack.push(current[index]);
+        }
+      }
+      continue;
+    }
+    for (const key of Object.keys(current)) {
+      stack.push((current as Record<string, unknown>)[key]);
+    }
+  }
+  return false;
+}
+
 export function parseKnoloMcpConfig(input: unknown): KnoloMcpConfig {
+  if (hasOwnProtoKey(input)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Knolo MCP config is invalid: must not contain an own __proto__ property.'
+    );
+  }
   const parsed = knoloMcpConfigSchema.safeParse(input);
   if (!parsed.success) {
     const detail = parsed.error.issues
@@ -188,12 +274,12 @@ export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
       sha256: mount.sha256,
       stateRoot: mount.stateRoot,
       policyPath: mount.policyPath,
-      agents: mount.agents,
+      agents: [...mount.agents],
       principal: mount.principal,
       ...(mount.kite ? { kite: true as const } : {}),
       ...(mount.builtAt ? { builtAt: mount.builtAt } : {}),
       ...(mount.sourceDigest ? { sourceDigest: mount.sourceDigest } : {}),
-      ...(mount.sourceRoots ? { sourceRoots: mount.sourceRoots } : {}),
+      ...(mount.sourceRoots ? { sourceRoots: [...mount.sourceRoots] } : {}),
     })),
     auditDir: config.auditDir,
     maxImageBytes: config.maxImageBytes,
@@ -206,15 +292,29 @@ export function knoloPluginConfig(config: KnoloMcpConfig): KnoloPluginConfig {
 }
 
 const MAX_MCP_CONFIG_BYTES = 1024 * 1024;
+const MCP_CONFIG_CHUNK_BYTES = 65536;
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 export function configPathFromArgs(
   argv: readonly string[],
   env: NodeJS.ProcessEnv
 ): string {
+  if (!Array.isArray(argv)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP argv must be an array of argument strings.'
+    );
+  }
   let fromFlag: string | undefined;
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
+    const hasArg = Object.prototype.hasOwnProperty.call(argv, index);
+    const arg = hasArg ? argv[index] : undefined;
+    if (!hasArg || typeof arg !== 'string') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `Unknown argument ${String(arg)}.`
+      );
+    }
     if (arg === '--config') {
       if (fromFlag !== undefined) {
         throw new KnoloPluginError(
@@ -222,8 +322,16 @@ export function configPathFromArgs(
           '--config may only be specified once.'
         );
       }
-      const value = argv[index + 1];
-      if (!value || value.startsWith('--')) {
+      const hasValue = Object.prototype.hasOwnProperty.call(argv, index + 1);
+      const value = hasValue ? argv[index + 1] : undefined;
+      if (
+        !hasValue ||
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value.includes('\0') ||
+        value === '-h' ||
+        value.startsWith('--')
+      ) {
         throw new KnoloPluginError(
           'QUERY_INVALID',
           '--config requires an absolute path.'
@@ -238,11 +346,16 @@ export function configPathFromArgs(
   const envConfig =
     env &&
     typeof env === 'object' &&
+    !Array.isArray(env) &&
     Object.prototype.hasOwnProperty.call(env, 'KNOLO_MCP_CONFIG')
       ? env.KNOLO_MCP_CONFIG
       : undefined;
   const selected = fromFlag ?? envConfig;
-  if (typeof selected !== 'string' || !selected.trim()) {
+  if (
+    typeof selected !== 'string' ||
+    !selected.trim() ||
+    selected.includes('\0')
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Set --config or KNOLO_MCP_CONFIG to an absolute config path.'
@@ -260,22 +373,55 @@ export function configPathFromArgs(
 export async function loadKnoloMcpConfigFile(
   filePath: string
 ): Promise<KnoloMcpConfig> {
-  if (!path.isAbsolute(filePath)) {
+  if (
+    typeof filePath !== 'string' ||
+    !filePath.trim() ||
+    filePath.includes('\0') ||
+    !path.isAbsolute(filePath)
+  ) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP config path must be absolute.'
     );
   }
   let bytes: Uint8Array;
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    const info = await stat(filePath);
+    const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+    handle = await open(filePath, openFlags);
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        'Knolo MCP config path must be a regular file.'
+      );
+    }
     if (info.size > MAX_MCP_CONFIG_BYTES) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         `Knolo MCP config exceeds the maximum size limit (${MAX_MCP_CONFIG_BYTES} bytes).`
       );
     }
-    bytes = new Uint8Array(await readFile(filePath));
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (true) {
+      const want = Math.min(
+        MCP_CONFIG_CHUNK_BYTES,
+        MAX_MCP_CONFIG_BYTES - total + 1
+      );
+      const buffer = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(buffer, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_MCP_CONFIG_BYTES) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `Knolo MCP config exceeds the maximum size limit (${MAX_MCP_CONFIG_BYTES} bytes).`
+        );
+      }
+      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+    }
+    bytes = Buffer.concat(chunks, total);
   } catch (error) {
     if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
@@ -284,6 +430,8 @@ export async function loadKnoloMcpConfigFile(
         error instanceof Error ? error.message : 'unknown error'
       }`
     );
+  } finally {
+    await handle?.close();
   }
   let text: string;
   try {
