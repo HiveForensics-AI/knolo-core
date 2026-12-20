@@ -134,7 +134,7 @@ async function readBoundedRegularFile(
           'Code image artifact exceeds maximum allowed size.'
         );
       }
-      chunks.push(bytesRead === want ? buffer : buffer.subarray(0, bytesRead));
+      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
     }
     return Buffer.concat(chunks, total);
   } finally {
