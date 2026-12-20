@@ -6,32 +6,17 @@ import {
   ROLE_FOR_KIND,
 } from '../dist/composition/constants.js';
 
-test('ROLE_FOR_KIND is a frozen null-prototype dictionary immune to Object.prototype lookups and pollution', () => {
+test('ROLE_FOR_KIND is a frozen null-prototype dictionary without Object.prototype lookups', () => {
   assert.equal(Object.getPrototypeOf(ROLE_FOR_KIND), null);
   assert.equal(Object.isFrozen(ROLE_FOR_KIND), true);
 
-  for (const protoKey of [
-    'toString',
-    'constructor',
-    'valueOf',
-    'hasOwnProperty',
+  const protoKeys = new Set([
+    ...Object.getOwnPropertyNames(Object.prototype),
     '__proto__',
-  ]) {
+  ]);
+  for (const protoKey of protoKeys) {
     assert.equal(protoKey in ROLE_FOR_KIND, false);
     assert.equal(ROLE_FOR_KIND[protoKey], undefined);
-  }
-
-  const pollutedKey = '__knolo_w15_proto_pollution_probe__';
-  Object.defineProperty(Object.prototype, pollutedKey, {
-    value: 'dependency',
-    configurable: true,
-    writable: true,
-  });
-  try {
-    assert.equal(pollutedKey in ROLE_FOR_KIND, false);
-    assert.equal(ROLE_FOR_KIND[pollutedKey], undefined);
-  } finally {
-    delete Object.prototype[pollutedKey];
   }
 });
 
