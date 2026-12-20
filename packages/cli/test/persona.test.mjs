@@ -14,7 +14,15 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createKnowledgeImageV5, mountKnowledgeImageV5 } from '../../core/dist/index.js';
+import {
+  canonicalCbor,
+  createKnowledgeImageV5,
+  digestBytes,
+  digestDomain,
+  knowledgeCommitStateV1,
+  knowledgeObjectRootV1,
+  mountKnowledgeImageV5,
+} from '../../core/dist/index.js';
 import { answerPersona, buildPersonaPack } from '../bin/persona.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -224,6 +232,125 @@ test('eval prints a score and a receipt without a model', (t) => {
   assert.match(body.receiptId, /^pr_[0-9a-f]{24}$/);
   assert.ok(body.excerpts.length >= 2);
   assert.match(body.note, /integrity check/);
+});
+
+// The V5 builder sorts objects. Reverse the stored array and refresh its
+// segment and commit digests without changing any signed source or object ID.
+function reversePackObjects(bytes) {
+  const { objects, segments, commit, activeSuperblock } = mountKnowledgeImageV5(bytes);
+  function replaceSegment(kind, value) {
+    const { offset, length } = segments.find((segment) => segment.kind === kind);
+    const payload = canonicalCbor(value);
+    assert.equal(payload.length, length - 48);
+    const digest = digestDomain('segment', payload);
+    bytes.set(digestBytes(digest), offset + 16);
+    bytes.set(payload, offset + 48);
+    return digest;
+  }
+  objects.reverse();
+  commit.objectSegmentDigest = replaceSegment(1, objects);
+  commit.objectRoot = knowledgeObjectRootV1(objects.map((object) => object.id));
+  replaceSegment(3, commit);
+  const { commitDigest, stateRoot } = knowledgeCommitStateV1(commit);
+  const offset = activeSuperblock === 'A' ? 16 : 144;
+  bytes.set(digestBytes(commitDigest), offset + 32);
+  bytes.set(digestBytes(stateRoot), offset + 64);
+  const header = bytes.subarray(offset, offset + 96);
+  bytes.set(digestBytes(digestDomain('superblock', header)), offset + 96);
+}
+
+test('chat and eval limit matching exemplars, preserving exact situations', async (t) => {
+  const parent = tempDir();
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const created = run(['persona', 'init', 'ada-voice'], parent);
+  assert.equal(created.status, 0, created.stderr);
+  const dir = path.join(parent, 'ada-voice');
+  const consentPath = path.join(dir, 'consent.json');
+  const consent = readJson(consentPath);
+  function add(situation, count, text = situation, role = 'exemplar') {
+    for (let i = 0; i < count; i++) {
+      const id = 'exemplars/reply-' + consent.sources.length + '.md';
+      consent.sources.push({ id, owner: 'creator', role, situation });
+      writeFileSync(path.join(dir, id), text + '\n\nReply ' + i);
+    }
+  }
+  const multiline = 'order\nreturns';
+  const special = 'FAQ "returns" \\ exchanges';
+  const trailing = 'faq\\';
+  add('FAQ', 45);
+  add('faq', 21, 'faq', 'note');
+  add('order returns', 30);
+  add(multiline, 24, 'Returns for your ORDER');
+  add(multiline, 4, 'order');
+  add(multiline, 4, 'returns');
+  add(special, 1);
+  add(trailing, 1);
+  writeFileSync(consentPath, JSON.stringify(consent));
+  const { bytes } = await buildPersonaPack(dir);
+  reversePackObjects(bytes);
+  const { objects } = mountKnowledgeImageV5(bytes);
+  const image = path.join(parent, 'one.knolo');
+  writeFileSync(image, bytes);
+  const evidence = async (...args) => {
+    const result = await answerPersona([image, '--prompt', 'faq', '--evidence', ...args], {
+      print() {},
+      printError: assert.fail,
+    });
+    return result.exemplars;
+  };
+  const ids = (items) => items.map((item) => item.id);
+  const exemplars = objects.filter((item) => item.meta.role === 'exemplar');
+  const forLabel = (label) => exemplars.filter((item) => item.meta.situation === label);
+  const faq = forLabel('faq');
+
+  await t.test('prompt alone returns 20 exemplars and no notes', async () => {
+    const found = await evidence();
+    assert.equal(found.length, 20);
+    const sources = new Set(exemplars.map((item) => item.meta.source));
+    assert.ok(found.every((item) => sources.has(item.source)));
+  });
+
+  await t.test('20 earlier case variants cannot hide the exact situation', async () => {
+    assert.equal(faq.length, 1);
+    assert.ok(forLabel('FAQ').filter((item) => item.id < faq[0].id).length >= 20);
+    assert.deepEqual(ids(await evidence('--situation', 'faq')), ids(faq));
+  });
+
+  await t.test('newline differs from space and every search term is required', async () => {
+    const found = await evidence('--situation', multiline);
+    assert.equal(found.length, 20);
+    assert.ok(found.every((item) => item.situation === multiline));
+    assert.ok(found.every((item) => item.excerpt.includes('Returns for your ORDER')));
+  });
+
+  for (const label of [special, trailing]) {
+    await t.test('literal situation ' + JSON.stringify(label), async () => {
+      assert.deepEqual(ids(await evidence('--situation', label)), ids(forLabel(label)));
+    });
+  }
+
+  await t.test('reverse storage returns the lowest 20 IDs in ascending order', async () => {
+    const matching = forLabel(multiline).filter((item) =>
+      Buffer.from(item.bytes).toString().startsWith('Returns for your ORDER')
+    );
+    const sorted = ids(matching).sort();
+    assert.ok(sorted.length > 20);
+    assert.deepEqual(ids(matching), [...sorted].reverse());
+    assert.deepEqual(ids(await evidence('--situation', multiline)), sorted.slice(0, 20));
+    assert.deepEqual(
+      ids(await evidence('--situation', 'FAQ')),
+      ids(forLabel('FAQ')).sort().slice(0, 20)
+    );
+  });
+
+  await t.test('eval excerpts contain the exact FAQ object', () => {
+    const fixtures = path.join(dir, 'fixtures.json');
+    const cases = readJson(fixtures).cases.filter((item) => item.situation === 'faq');
+    writeFileSync(fixtures, JSON.stringify({ cases }));
+    const result = run(['persona', 'eval', image, '--fixtures', fixtures, '--json'], parent);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).excerpts, ids(faq));
+  });
 });
 
 test('the adapter blocks a banned topic and missing evidence without a model', async (t) => {
