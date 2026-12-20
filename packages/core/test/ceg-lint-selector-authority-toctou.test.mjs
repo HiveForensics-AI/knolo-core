@@ -281,23 +281,33 @@ test('lintCegSource snapshots source without spread and deep-snapshots planInput
     );
   }
 
-  // Own __proto__ frontier mapping is preserved and Object.prototype setters are not invoked.
+  // Own unknown plan keys and custom-prototype plans are rejected without invoking prototype setters.
+  const unknownKeyDiags = lintCegSource(baseSource(), {
+    plan: { ...validPlan(), lintPlanSetterTrap: 1 },
+  });
+  assert.ok(unknownKeyDiags.some((d) => d.code === 'CEG_PLAN_INVALID'));
+
   let setterFired = false;
-  Object.defineProperty(Object.prototype, 'lintPlanSetterTrap', {
+  const customProto = {};
+  Object.defineProperty(customProto, 'lintPlanSetterTrap', {
     configurable: true,
     set() {
       setterFired = true;
     },
   });
-  try {
-    const trapDiags = lintCegSource(baseSource(), {
-      plan: { ...validPlan(), lintPlanSetterTrap: 1 },
-    });
-    assert.ok(trapDiags.some((d) => d.code === 'CEG_PLAN_INVALID'));
-    assert.equal(setterFired, false);
-  } finally {
-    delete Object.prototype.lintPlanSetterTrap;
-  }
+  const protoPlanInput = Object.assign(Object.create(customProto), validPlan());
+  const trapDiags = lintCegSource(baseSource(), { plan: protoPlanInput });
+  assert.ok(trapDiags.some((d) => d.code === 'CEG_PLAN_INVALID'));
+  assert.equal(setterFired, false);
+
+  const nullMapPlan = validPlan({
+    frontierMap: Object.assign(Object.create(null), { supports: 'F_S' }),
+  });
+  const nullMapDiags = lintCegSource(baseSource(), { plan: nullMapPlan });
+  assert.equal(
+    nullMapDiags.some((d) => d.code === 'CEG_PLAN_UNMAPPED_RELATION'),
+    false
+  );
 
   const protoPlan = validPlan({
     frontierMap: JSON.parse('{"__proto__":"F_S"}'),
