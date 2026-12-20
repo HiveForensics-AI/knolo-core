@@ -151,23 +151,37 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
 export function parseExcerpt(value: unknown): ExcerptRecord {
   if (!isRecord(value)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt must be an object.');
   exactKeys(value, ['format', 'version', 'excerptRoot', 'parent', 'inclusion', 'objects'], 'excerpt', 'EXCERPT_INVALID');
-  if (value.format !== EXCERPT_FORMAT || value.version !== 1) {
+  const format = ownField(value, 'format');
+  const version = ownField(value, 'version');
+  if (format !== EXCERPT_FORMAT || version !== 1) {
     throw new CompositionError('COMPOSITION_UNSUPPORTED', 'Unsupported excerpt format.', 'format');
   }
-  if (value.inclusion !== 'included' && value.inclusion !== 'digest-bound') {
+  const inclusion = ownField(value, 'inclusion');
+  if (inclusion !== 'included' && inclusion !== 'digest-bound') {
     throw new CompositionError('EXCERPT_INVALID', 'inclusion must be included or digest-bound.', 'inclusion');
   }
-  if (!isRecord(value.parent)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt parent must be an object.', 'parent');
-  exactKeys(value.parent, ['stateRoot', 'objectRoot', 'commitDigest'], 'parent', 'EXCERPT_INVALID');
-  if (!Array.isArray(value.objects) || value.objects.length === 0 || value.objects.length > EXCERPT_MAX_OBJECTS) {
+  const rawParent = ownField(value, 'parent');
+  if (!isRecord(rawParent)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt parent must be an object.', 'parent');
+  exactKeys(rawParent, ['stateRoot', 'objectRoot', 'commitDigest'], 'parent', 'EXCERPT_INVALID');
+  const parent = {
+    stateRoot: requireDigest(ownField(rawParent, 'stateRoot'), 'parent.stateRoot', 'EXCERPT_INVALID'),
+    objectRoot: requireDigest(ownField(rawParent, 'objectRoot'), 'parent.objectRoot', 'EXCERPT_INVALID'),
+    commitDigest: requireDigest(ownField(rawParent, 'commitDigest'), 'parent.commitDigest', 'EXCERPT_INVALID'),
+  };
+  const rawObjects = ownField(value, 'objects');
+  if (!Array.isArray(rawObjects)) {
+    throw new CompositionError('EXCERPT_INVALID', `An excerpt contains 1–${EXCERPT_MAX_OBJECTS} objects.`, 'objects');
+  }
+  const objectCount = rawObjects.length;
+  if (!Number.isInteger(objectCount) || objectCount === 0 || objectCount > EXCERPT_MAX_OBJECTS) {
     throw new CompositionError('EXCERPT_INVALID', `An excerpt contains 1–${EXCERPT_MAX_OBJECTS} objects.`, 'objects');
   }
   const objects: ExcerptObject[] = [];
-  for (let index = 0; index < value.objects.length; index += 1) {
-    if (!hasOwn(value.objects, index)) {
+  for (let index = 0; index < objectCount; index += 1) {
+    if (!hasOwn(rawObjects, index)) {
       throw new CompositionError('EXCERPT_INVALID', 'Excerpt objects must not be sparse.', `objects[${index}]`);
     }
-    objects.push(parseObject(value.objects[index], index));
+    objects.push(parseObject(rawObjects[index], index));
   }
   const sorted = [...objects].sort((left, right) => compareUtf16(left.id, right.id));
   if (objects.some((object, index) => object.id !== sorted[index].id)) {
@@ -179,13 +193,9 @@ export function parseExcerpt(value: unknown): ExcerptRecord {
   return {
     format: EXCERPT_FORMAT,
     version: 1,
-    excerptRoot: requireDigest(value.excerptRoot, 'excerptRoot', 'EXCERPT_INVALID'),
-    parent: {
-      stateRoot: requireDigest(value.parent.stateRoot, 'parent.stateRoot', 'EXCERPT_INVALID'),
-      objectRoot: requireDigest(value.parent.objectRoot, 'parent.objectRoot', 'EXCERPT_INVALID'),
-      commitDigest: requireDigest(value.parent.commitDigest, 'parent.commitDigest', 'EXCERPT_INVALID'),
-    },
-    inclusion: value.inclusion,
+    excerptRoot: requireDigest(ownField(value, 'excerptRoot'), 'excerptRoot', 'EXCERPT_INVALID'),
+    parent,
+    inclusion,
     objects,
   };
 }
@@ -193,10 +203,11 @@ export function parseExcerpt(value: unknown): ExcerptRecord {
 function parseObject(value: unknown, index: number): ExcerptObject {
   if (!isRecord(value)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt object must be an object.', `objects[${index}]`);
   exactKeys(value, ['id', 'kind'], `objects[${index}]`, 'EXCERPT_INVALID');
-  if (typeof value.kind !== 'string' || !OBJECT_KINDS.includes(value.kind as ExcerptObject['kind'])) {
+  const kind = ownField(value, 'kind');
+  if (typeof kind !== 'string' || !OBJECT_KINDS.includes(kind as ExcerptObject['kind'])) {
     throw new CompositionError('EXCERPT_INVALID', 'Excerpt object kind is invalid.', `objects[${index}].kind`);
   }
-  return { id: requireDigest(value.id, `objects[${index}].id`, 'EXCERPT_INVALID'), kind: value.kind as ExcerptObject['kind'] };
+  return { id: requireDigest(ownField(value, 'id'), `objects[${index}].id`, 'EXCERPT_INVALID'), kind: kind as ExcerptObject['kind'] };
 }
 
 function finish(parts: Omit<ExcerptRecord, 'format' | 'version' | 'excerptRoot'>): ExcerptRecord {
