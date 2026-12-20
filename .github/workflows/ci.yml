@@ -470,11 +470,17 @@ jobs:
           npx --yes supergateway@3.3.2 --port 8002 --stdio "node packages/mcp/bin/knolo-mcp.mjs --config $KNOLO_MCP_CONFIG" > /tmp/knolo-supergateway.log 2>&1 &
           bridge_pid=$!
           trap 'kill "$bridge_pid" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl --silent --show-error --max-time 1 http://127.0.0.1:8002/sse >/dev/null 2>&1; then
-              break
-            fi
-            sleep 1
-          done
+          python - <<'PY'
+          import socket
+          import time
+          for attempt in range(30):
+              try:
+                  with socket.create_connection(("127.0.0.1", 8002), timeout=1):
+                      break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit("Supergateway did not open port 8002")
+          PY
           KNOLO_MCP_SSE_URL=http://127.0.0.1:8002/sse python examples/llama-stack/smoke.py
           cat /tmp/knolo-supergateway.log
