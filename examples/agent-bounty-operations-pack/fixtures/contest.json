@@ -4,6 +4,7 @@
   "deadline": "2026-12-28T23:59:00Z",
   "acceptanceCriteria": "Publish an original pack with a reproducible local receipt verification.",
   "aiAllowed": true,
+  "entrantEligible": true,
   "funding": "promised",
   "rewardType": "contest",
   "rewardMinor": 100000,

@@ -2,10 +2,10 @@
   "version": 1,
   "scopes": {
     "skills": {
-      "sha256": "ebf0681a50c5b55ca6bf318edfcd0cd8729e49644ae757219c7c06666aa12bb9",
-      "stateRoot": "sha256-46f1185c480135053d96edce071b14cd1ae6ddd35868b75018f19b59a1b5d0fc",
-      "builtAt": "2026-12-20T14:49:41.516Z",
-      "sourceDigest": "3c5421cd91d690664d47595ebbb44df31f2a028d4e3f05e124bdbb45bd4bcd43"
+      "sha256": "dc7e1c23f1b908f3ba4caa275d2996b28bfad42fda7693c6b43c35a835466b6f",
+      "stateRoot": "sha256-95bf47293cac4c714b69c6386165b5461aca1d82bdf084df7ec0884ee9b62246",
+      "builtAt": "2026-12-20T14:57:43.200Z",
+      "sourceDigest": "1716a2e4890b6b6fa7ed870ce0ffab9198fe826c819045d79672d6d6b3dfe2a2"
     }
   },
   "skipped": []

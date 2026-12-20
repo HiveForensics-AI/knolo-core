@@ -35,6 +35,14 @@ test('AI prohibition or passed deadline skips an offer', () => {
   assert.ok(result.reasons.includes('deadline-passed'));
 });
 
+test('ineligible entrants are skipped and unknown eligibility is held', () => {
+  const offer = fixture('contest.json');
+  offer.entrantEligible = false;
+  assert.deepEqual(triageOpportunity(offer, fixture('operator.json'), asOf).reasons, ['entrant-ineligible']);
+  offer.entrantEligible = null;
+  assert.deepEqual(triageOpportunity(offer, fixture('operator.json'), asOf).reasons, ['entrant-eligibility-unconfirmed']);
+});
+
 test('unknown funding and AI policy block an apparent match', () => {
   const offer = fixture('contest.json');
   offer.funding = 'unverified';

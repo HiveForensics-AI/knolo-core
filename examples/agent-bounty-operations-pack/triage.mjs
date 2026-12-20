@@ -48,6 +48,9 @@ export function triageOpportunity(input, operator, asOf) {
   if (![true, false, null].includes(offer.aiAllowed)) {
     throw new TypeError('aiAllowed must be true, false, or null');
   }
+  if (![true, false, null].includes(offer.entrantEligible)) {
+    throw new TypeError('entrantEligible must be true, false, or null');
+  }
   if (!['fixed', 'contest'].includes(offer.rewardType)) {
     throw new TypeError('rewardType must be fixed or contest');
   }
@@ -62,8 +65,10 @@ export function triageOpportunity(input, operator, asOf) {
   const hold = [];
   const commonRails = offer.payoutRails.filter((rail) => person.payoutRails.includes(rail));
   if (offer.aiAllowed === false) skip.push('ai-disallowed');
+  if (offer.entrantEligible === false) skip.push('entrant-ineligible');
   if (deadline <= clock) skip.push('deadline-passed');
   if (offer.aiAllowed === null) hold.push('ai-policy-unconfirmed');
+  if (offer.entrantEligible === null) hold.push('entrant-eligibility-unconfirmed');
   if (!/^https:\/\//.test(text(offer.sourceUrl))) hold.push('source-url-missing');
   if (!text(offer.acceptanceCriteria)) hold.push('acceptance-criteria-missing');
   if (offer.funding === 'unverified') hold.push('funding-unverified');
