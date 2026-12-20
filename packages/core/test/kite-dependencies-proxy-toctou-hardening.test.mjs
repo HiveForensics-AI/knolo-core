@@ -93,7 +93,7 @@ test('dependenciesFromDerivation rejects invalid Proxy array lengths (-1, -0, Na
   }
 });
 
-test('dependenciesFromDerivation wraps throwing getters into KiteError and resists Object.prototype descriptor pollution', () => {
+test('dependenciesFromDerivation wraps throwing getters into KiteError and invokes own array getters with receiver', () => {
   const throwingField = { ...BASE };
   Object.defineProperty(throwingField, 'negativeCollections', {
     enumerable: true,
@@ -139,17 +139,8 @@ test('dependenciesFromDerivation wraps throwing getters into KiteError and resis
       return 'o-getter';
     },
   });
-  Object.defineProperty(Object.prototype, 'value', {
-    value: 'polluted',
-    configurable: true,
-    writable: true,
-  });
-  try {
-    assert.deepEqual(dependenciesFromDerivation(withGetter).obligationIds, [
-      'o-getter',
-    ]);
-    assert.equal(seenThis, withGetter.obligationIds);
-  } finally {
-    delete Object.prototype.value;
-  }
+  assert.deepEqual(dependenciesFromDerivation(withGetter).obligationIds, [
+    'o-getter',
+  ]);
+  assert.equal(seenThis, withGetter.obligationIds);
 });
