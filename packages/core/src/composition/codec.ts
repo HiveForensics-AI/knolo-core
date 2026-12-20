@@ -71,6 +71,10 @@ const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
   'buffer'
 )?.get;
 const WEAK_PROBE: object = {};
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
 
 function hasBuiltinBrand(value: object): boolean {
   try {
@@ -158,6 +162,13 @@ function hasBuiltinBrand(value: object): boolean {
       // not this boxed primitive
     }
   }
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      // not an Error
+    }
+  }
   if (value instanceof Error) return true;
   return false;
 }
@@ -225,13 +236,12 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) {
-      // Allow cross-realm plain objects whose prototype chain terminates at null
-      // and whose intrinsic toString tag is [object Object].
+      // Allow cross-realm plain objects whose prototype chain terminates at null.
       const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
       if (grandProto !== null) return false;
-      if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
-        return false;
-      }
+    }
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
     }
     if (hasBuiltinBrand(value)) return false;
     return true;
