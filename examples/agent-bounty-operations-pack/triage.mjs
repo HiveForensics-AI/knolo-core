@@ -233,6 +233,61 @@ export function reconcile(events) {
   };
 }
 
+/** Aggregate separately identified opportunities without reusing evidence. */
+export function reconcilePortfolio(entries) {
+  if (!Array.isArray(entries)) throw new TypeError('entries must be an array');
+  const ids = new Set();
+  const paymentOwners = new Map();
+  const awardedByCurrency = new Map();
+  const receivedByCurrency = new Map();
+  const opportunities = [];
+  const add = (totals, currency, amount) => {
+    const next = (totals.get(currency) ?? 0) + amount;
+    if (!Number.isSafeInteger(next))
+      throw new Error('portfolio amount overflow');
+    totals.set(currency, next);
+  };
+  for (const rawEntry of entries) {
+    const entry = requireObject(rawEntry, 'opportunity');
+    const id = text(entry.id);
+    if (!id || ids.has(id))
+      throw new Error('opportunity ID missing or repeated');
+    ids.add(id);
+    const result = reconcile(entry.events);
+    for (const event of entry.events) {
+      if (event.type !== 'payment') continue;
+      const reference = text(event.reference);
+      const owner = paymentOwners.get(reference);
+      if (owner && owner !== id)
+        throw new Error('payment reference reused across opportunities');
+      paymentOwners.set(reference, id);
+    }
+    if (result.awardCurrency)
+      add(awardedByCurrency, result.awardCurrency, result.awardedMinor);
+    for (const [currency, amount] of Object.entries(result.received)) {
+      add(receivedByCurrency, currency, amount);
+    }
+    opportunities.push({
+      id,
+      state: result.state,
+      awardedMinor: result.awardedMinor,
+      awardCurrency: result.awardCurrency,
+      received: result.received,
+    });
+  }
+  return {
+    version: 'agent-bounty-portfolio-v1',
+    opportunities,
+    awardedByCurrency: Object.fromEntries(
+      [...awardedByCurrency].sort(([a], [b]) => a.localeCompare(b))
+    ),
+    receivedByCurrency: Object.fromEntries(
+      [...receivedByCurrency].sort(([a], [b]) => a.localeCompare(b))
+    ),
+    evidenceNotVerifiedByTool: true,
+  };
+}
+
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href

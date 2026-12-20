@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import {
   compareOfferSnapshots,
   reconcile,
+  reconcilePortfolio,
   triageOpportunity,
 } from './triage.mjs';
 
@@ -339,6 +340,23 @@ try {
   assert.equal(laterAttempt.decision, 'skip');
   const settlement = reconcile(readFixture('ledger.json'));
   assert.deepEqual(settlement.received, { HKD: 77500 });
+  const portfolio = reconcilePortfolio([
+    {
+      id: 'pending-example',
+      events: [
+        {
+          type: 'submitted',
+          reference: 'https://example.org/submission/pending',
+        },
+      ],
+    },
+    { id: 'paid-example', events: readFixture('ledger.json') },
+  ]);
+  assert.deepEqual(
+    portfolio.opportunities.map((item) => item.state),
+    ['submitted', 'paid']
+  );
+  assert.deepEqual(portfolio.receivedByCurrency, { HKD: 77500 });
 
   console.log(
     JSON.stringify(
@@ -366,6 +384,10 @@ try {
         syntheticChangedFields: drift.changedFields,
         syntheticLatestDecision: laterAttempt.decision,
         syntheticReceived: settlement.received,
+        syntheticPortfolioStates: portfolio.opportunities.map(
+          (item) => item.state
+        ),
+        syntheticPortfolioReceived: portfolio.receivedByCurrency,
         evidenceNotVerifiedByTool: settlement.evidenceNotVerifiedByTool,
       },
       null,

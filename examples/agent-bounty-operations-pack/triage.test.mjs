@@ -6,6 +6,7 @@ import test from 'node:test';
 import {
   compareOfferSnapshots,
   reconcile,
+  reconcilePortfolio,
   triageOpportunity,
 } from './triage.mjs';
 
@@ -148,5 +149,84 @@ test('payment amounts cannot exceed the award or lose fractional units', () => {
   assert.throws(
     () => reconcile([...events.slice(0, 2), fraction]),
     /safe integers/
+  );
+});
+
+test('portfolio totals keep an unpaid submission separate from a paid award', () => {
+  const result = reconcilePortfolio([
+    {
+      id: 'still-under-review',
+      events: [
+        {
+          type: 'submitted',
+          reference: 'https://example.org/submission/second',
+        },
+      ],
+    },
+    { id: 'synthetic-winner', events: fixture('ledger.json') },
+  ]);
+  assert.deepEqual(
+    result.opportunities.map((item) => item.state),
+    ['submitted', 'paid']
+  );
+  assert.deepEqual(result.awardedByCurrency, { USD: 10000 });
+  assert.deepEqual(result.receivedByCurrency, { HKD: 77500 });
+  assert.equal(result.evidenceNotVerifiedByTool, true);
+});
+
+test('portfolio refuses duplicate IDs and one credit reused for two jobs', () => {
+  const events = fixture('ledger.json');
+  const first = { id: 'first', events };
+  assert.throws(
+    () => reconcilePortfolio([first, { id: 'first', events }]),
+    /ID missing or repeated/
+  );
+  const second = {
+    id: 'second',
+    events: [
+      { ...events[0], reference: 'https://example.org/submission/second' },
+      { ...events[1], reference: 'https://example.org/results/second' },
+      events[2],
+    ],
+  };
+  assert.throws(() => reconcilePortfolio([first, second]), /reference reused/);
+});
+
+test('two awards may cite the same public results page', () => {
+  const shared = 'https://example.org/results/contest-round';
+  const entry = (id) => ({
+    id,
+    events: [
+      { type: 'submitted', reference: `https://example.org/submission/${id}` },
+      {
+        type: 'awarded',
+        reference: shared,
+        amountMinor: 10000,
+        currency: 'USD',
+      },
+    ],
+  });
+  const result = reconcilePortfolio([entry('first'), entry('second')]);
+  assert.deepEqual(result.awardedByCurrency, { USD: 20000 });
+  assert.deepEqual(result.receivedByCurrency, {});
+});
+
+test('portfolio rejects totals beyond safe integer minor units', () => {
+  const award = (id, amountMinor) => ({
+    id,
+    events: [
+      { type: 'submitted', reference: `https://example.org/submission/${id}` },
+      {
+        type: 'awarded',
+        reference: `https://example.org/results/${id}`,
+        amountMinor,
+        currency: 'USD',
+      },
+    ],
+  });
+  assert.throws(
+    () =>
+      reconcilePortfolio([award('a', Number.MAX_SAFE_INTEGER), award('b', 1)]),
+    /overflow/
   );
 });
