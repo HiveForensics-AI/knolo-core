@@ -112,13 +112,23 @@ python -m twine upload dist/*
 
 See [`RELEASE.md`](./RELEASE.md) for the release checklist.
 
+## Legacy terms
+
+Legacy `query()` looks up the terms written by the TypeScript builder. It uses
+NFKD, drops Unicode marks, lowercases the result and keeps letters, numbers
+and ASCII hyphens. For example, `Cà-phê` and `ca-phe` name one term.
+`Cà phê` names two. Returned blocks keep their original spelling.
+This applies to V1–V3 pack queries and inferred block lengths. The standalone
+`tokenize()`, filters and V5 object queries keep their existing behavior.
+
 ## Fixture Regeneration
 
-The committed fixture at `tests/fixtures/simple.knolo` is what tests use, so the test suite does not need Node.js at runtime.
+The committed V3 fixture at `tests/fixtures/simple.knolo` is what tests use, so the test suite does not need Node.js at runtime.
 
 To regenerate the fixture from the checked-in corpus, run the root helper script from the repo root:
 
 ```bash
+npm run build --workspace @knolo/core
 node scripts/regenerate-python-fixture.mjs
 ```
 

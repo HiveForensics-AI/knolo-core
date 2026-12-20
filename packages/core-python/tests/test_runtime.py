@@ -187,6 +187,45 @@ def _encode_legacy_pack(meta: dict, lexicon: list, postings: list[int], blocks: 
     )
 
 
+@pytest.mark.parametrize("spelling", ["ÁLPHA", "a\u0301lpha", "ＡＬＰＨＡ", "alpha\ufe0f"])
+def test_legacy_query_uses_builder_normalization(fixture_pack, spelling):
+    # simple.knolo comes from buildPack({format: 3}). Keep scores and filters too.
+    expected = query(fixture_pack, "alpha", namespace="docs.alpha", top_k=1)
+    assert expected
+    assert query(fixture_pack, spelling, namespace="docs.alpha", top_k=1) == expected
+
+
+def test_legacy_query_distinguishes_hyphens_from_separators(fixture_pack):
+    assert query(fixture_pack, "beta-gamma") == []
+    assert query(fixture_pack, "beta_gamma") == query(fixture_pack, "beta gamma")
+
+
+def test_legacy_compound_does_not_match_its_parts():
+    # "Cà-phê" indexes one term, "Cà phê" indexes two. Block IDs in V3 start at 1.
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 2, "blocks": 2, "terms": 3}},
+        [["ca-phe", 1], ["ca", 2], ["phe", 3]],
+        [1, 1, 1, 0, 0, 2, 2, 1, 0, 0, 3, 2, 2, 0, 0],
+        ["Cà-phê", "Cà phê"],
+    )
+    pack = mount_pack_from_bytes(payload)
+    assert pack.block_token_lens == (1, 2)
+    for q in ("Cà-phê", "CA-PHE", "Ca\u0300-phe\u0302"):
+        assert [hit.text for hit in query(pack, q)] == ["Cà-phê"]
+    assert [hit.text for hit in query(pack, "Cà phê")] == ["Cà phê"]
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_older_packs_use_unshifted_postings_with_folded_terms(version):
+    pack = mount_pack_from_bytes(_encode_legacy_pack(
+        {"version": version, "stats": {"docs": 2, "blocks": 2, "terms": 1}},
+        [["cafe", 1]],
+        [1, 1, 1, 0, 0],
+        ["", "café"],
+    ))
+    assert [hit.block_id for hit in query(pack, "CAFÉ")] == [1]
+
+
 def test_rejects_unsupported_legacy_pack_version():
     payload = _encode_legacy_pack(
         {"version": 4, "stats": {"docs": 1, "blocks": 1, "terms": 1}},

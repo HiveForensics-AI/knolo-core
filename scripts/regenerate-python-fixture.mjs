@@ -51,7 +51,7 @@ async function loadDocs() {
   return docs;
 }
 
-const bytes = await buildPack(await loadDocs(), { graph: { enabled: true } });
+const bytes = await buildPack(await loadDocs(), { format: 3, graph: { enabled: true } });
 
 if (checkOnly) {
   const existing = await readFile(target);
