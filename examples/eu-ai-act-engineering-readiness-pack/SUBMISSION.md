@@ -14,7 +14,7 @@ node examples/eu-ai-act-engineering-readiness-pack/build.mjs
 node examples/eu-ai-act-engineering-readiness-pack/verify.mjs
 ```
 
-Expected verification result: `ok: true`, `verifyOk: true`, and `tamperedRejected: true`. The script prints the image SHA-256 and stateRoot and checks them against the README and `verification/pins.json`. CI runs this verifier after `npm run release:check`.
+Expected verification result: `ok: true`, `verifyOk: true`, and `tamperedRejected: true` with a digest-mismatch failure for the altered pack hash. The script prints the image SHA-256 and stateRoot and checks the live receipt against the pin, README, and `verification/pins.json`. It writes per-run receipts/reports only to an OS temporary directory, leaving the checkout clean. CI runs this verifier in a separate step after `npm run release:check`.
 
 ## Scope and limitations
 

@@ -164,8 +164,20 @@ try {
   );
   assert.equal(rawReceipt.version, 'openclaw-knolo-query-v1');
 
-  const bundleOut = path.join(verifyDir, 'search.receipt.json');
-  rmSync(bundleOut, { force: true });
+  assert.equal(
+    rawReceipt.byteSha256,
+    byteSha256,
+    'live MCP receipt uses pinned image bytes'
+  );
+  assert.equal(
+    rawReceipt.stateRoot,
+    stateRoot,
+    'live MCP receipt uses pinned stateRoot'
+  );
+
+  // Keep every per-run receipt/report in the OS temp directory so CI never dirties
+  // the checkout with a freshly minted receipt id or timestamp.
+  const bundleOut = path.join(tmp, 'search.receipt.json');
   const exported = runCli(
     [
       'receipt',
@@ -190,8 +202,18 @@ try {
   assert.equal(verifyReport.ok, true);
   assert.equal(verifyReport.integrity, 'record-and-replay');
   assert.equal(verifyReport.redactedCaller, true);
+  assert.equal(
+    verifyReport.byteSha256,
+    byteSha256,
+    'verified receipt uses pinned bytes'
+  );
+  assert.equal(
+    verifyReport.stateRoot,
+    stateRoot,
+    'verified receipt uses pinned stateRoot'
+  );
   writeFileSync(
-    path.join(verifyDir, 'search.verify.json'),
+    path.join(tmp, 'search.verify.json'),
     `${JSON.stringify(verifyReport, null, 2)}\n`
   );
 
@@ -205,21 +227,27 @@ try {
   assert.equal(citeReport.pack.byteSha256, byteSha256);
   assert.equal(citeReport.pack.stateRoot, stateRoot);
   writeFileSync(
-    path.join(verifyDir, 'search.cite.json'),
+    path.join(tmp, 'search.cite.json'),
     `${JSON.stringify(citeReport, null, 2)}\n`
   );
 
   const tamperedPath = path.join(tmp, 'tampered.receipt.json');
   const tamperedBundle = JSON.parse(readFileSync(bundleOut, 'utf8'));
-  tamperedBundle.receipt.queryResult.plan.search = 'nonexistentterm';
+  tamperedBundle.pack.byteSha256 = '0'.repeat(64);
+  assert.notEqual(tamperedBundle.pack.byteSha256, byteSha256);
   writeFileSync(tamperedPath, `${JSON.stringify(tamperedBundle, null, 2)}\n`);
   const tampered = runCli(
     ['receipt', 'verify', tamperedPath, '--pack', imagePath],
     repo
   );
   assert.notEqual(tampered.status, 0, 'tampered bundle must fail verify');
+  assert.match(
+    tampered.stderr,
+    /receipt bundle pack byte digest mismatch/i,
+    'tampered pack digest must fail the integrity check'
+  );
   writeFileSync(
-    path.join(verifyDir, 'search.verify-tampered.json'),
+    path.join(tmp, 'search.verify-tampered.json'),
     `${JSON.stringify(
       {
         ok: false,
@@ -244,6 +272,8 @@ try {
         bundleSha256: citeReport.bundleSha256,
         verifyOk: verifyReport.ok,
         tamperedRejected: tampered.status !== 0,
+        tamperFailure: tampered.stderr.trim(),
+        generatedArtifacts: 'temporary directory only',
       },
       null,
       2
