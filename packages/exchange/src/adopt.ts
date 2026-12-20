@@ -135,6 +135,22 @@ export async function adoptExchangeReceipt(
     throw new Error(`V5 exchange adopt refused a ${plan.relation} store.`);
   const store = DurableKnowledgeImageStoreV5.open(storePath);
   try {
+    // Re-evaluate the sync relation under the store lock so a concurrent
+    // writer updating storePath after the unlocked read above is observed
+    // consistently (returning equal or refusing with the adopt error).
+    const lockedPlan = store.syncPlan(imageBytes);
+    if (lockedPlan.relation === 'equal') {
+      return {
+        storePath,
+        relation: 'equal',
+        stateRoot: lockedPlan.local.stateRoot,
+      };
+    }
+    if (lockedPlan.relation !== 'remote-ahead') {
+      throw new Error(
+        `V5 exchange adopt refused a ${lockedPlan.relation} store.`
+      );
+    }
     const snapshot = store.fastForward(imageBytes);
     return {
       storePath,
