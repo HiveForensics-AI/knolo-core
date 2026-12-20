@@ -4,6 +4,7 @@ import importlib.util
 import json
 import struct
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -90,6 +91,37 @@ def test_top_k_limits_results(fixture_pack):
     hits = query(fixture_pack, "beta", top_k=1)
     assert len(hits) == 1
     assert hits[0].source == "intro.md"
+
+
+def test_top_k_keeps_late_winner_and_lower_id_at_cutoff(fixture_pack):
+    # Block 2 arrives before tied block 0. Block 1 has a second matching term.
+    pack = replace(fixture_pack, postings=(
+        2, 3, 2, 0, 1, 2, 0, 2, 1, 0, 0,
+        3, 2, 2, 0, 0,
+    ))
+    all_hits = query(pack, "beta gamma", top_k=10)
+    assert [hit.block_id for hit in all_hits] == [1, 0, 2]
+    assert all_hits[1].score == all_hits[2].score
+    for k in (1, 2, 3):
+        assert query(pack, "beta gamma", top_k=k) == all_hits[:k]
+    assert query(pack, "beta gamma", top_k=2, min_score=all_hits[0].score) == all_hits[:1]
+
+
+def test_top_k_only_materializes_returned_hits(fixture_pack, monkeypatch):
+    import knolo.runtime as runtime
+
+    constructed = []
+    make_hit = runtime.Hit
+
+    def track_hit(**kwargs):
+        hit = make_hit(**kwargs)
+        constructed.append(hit.block_id)
+        return hit
+
+    monkeypatch.setattr(runtime, "Hit", track_hit)
+    hits = query(fixture_pack, "beta gamma", top_k=1)
+    assert [hit.block_id for hit in hits] == [1]
+    assert constructed == [1]
 
 
 def test_min_score_filters_results(fixture_pack):
