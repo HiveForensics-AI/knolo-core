@@ -31,7 +31,9 @@ export type KnowledgeQueryIndexV1 = {
 export function createKnowledgeQueryIndexV5(
   image: KnowledgeImageV5
 ): KnowledgeQueryIndexV1 {
-  const objectIds = image.objects.map((object) => object.id).sort(compareUtf8);
+  const objectIds = image.objects
+    .map((object) => object.id)
+    .sort(compareDigest);
   const kindPostings = Object.create(null) as Record<string, Digest[]>;
   const fieldPostings = Object.create(null) as Record<string, Digest[]>;
   for (const object of image.objects) {
@@ -401,7 +403,7 @@ function addFieldPosting(
 function normalizePostings(postings: Record<string, Digest[]>): void {
   for (const key of Object.keys(postings)) {
     const ids = postings[key];
-    ids.sort(compareUtf8);
+    ids.sort(compareDigest);
     let write = 0;
     for (let read = 0; read < ids.length; read += 1) {
       if (write === 0 || ids[read] !== ids[write - 1]) {
@@ -438,12 +440,9 @@ function isScalar(
     typeof value === 'bigint'
   );
 }
-function compareUtf8(left: string, right: string): number {
-  const a = new TextEncoder().encode(left);
-  const b = new TextEncoder().encode(right);
-  for (let i = 0; i < Math.min(a.length, b.length); i++)
-    if (a[i] !== b[i]) return a[i] - b[i];
-  return a.length - b.length;
+function compareDigest(left: Digest, right: Digest): number {
+  // Object IDs are ASCII digests, so string order is also UTF-8 byte order.
+  return left === right ? 0 : left < right ? -1 : 1;
 }
 function isDigest(value: unknown): value is Digest {
   if (typeof value !== 'string') return false;
@@ -550,7 +549,7 @@ function snapshotSortedIds(ids: unknown, label: string): Digest[] {
   for (let i = 0; i < ids.length; i += 1) {
     if (!hasOwn(ids, i)) throw new Error(`${label} are not strictly sorted.`);
     const item = ids[i];
-    if (!isDigest(item) || (i > 0 && compareUtf8(out[i - 1], item) >= 0)) {
+    if (!isDigest(item) || (i > 0 && compareDigest(out[i - 1], item) >= 0)) {
       throw new Error(`${label} are not strictly sorted.`);
     }
     out.push(item);
