@@ -39,20 +39,15 @@ test('memoryToClaimOps rejects non-array, non-string, and sparse labels instead 
     /sparse/i
   );
 
-  // Even if Array.prototype has an indexed property, a sparse labels array must fail closed.
-  Object.defineProperty(Array.prototype, 0, {
-    value: 'leaked.label',
-    configurable: true,
-    writable: true,
-  });
-  try {
-    assert.throws(
-      () => memoryToClaimOps(makeMemory({ labels: new Array(1) })),
-      /sparse/i
-    );
-  } finally {
-    delete Array.prototype[0];
-  }
+  // Even if a prototype in the chain has an indexed property, a sparse labels array must fail closed.
+  const sparseWithInherited = Object.setPrototypeOf(
+    new Array(1),
+    Object.assign(Object.create(Array.prototype), { 0: 'leaked.label' })
+  );
+  assert.throws(
+    () => memoryToClaimOps(makeMemory({ labels: sparseWithInherited })),
+    /sparse/i
+  );
 
   assert.throws(
     () => memoryToClaimOps(makeMemory({ labels: ['alpha', 42] })),
