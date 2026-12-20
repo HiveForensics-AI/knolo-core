@@ -66,6 +66,7 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
     : undefined;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
 const WEAK_PROBE: object = {};
 
 const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
@@ -81,8 +82,21 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [BIGINT_VALUE_OF, []],
 ];
 
-function hasBuiltinBrand(value: object): boolean {
+function hasErrorBrand(value: object): boolean {
   if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  // Error.isError is missing on Node 20 and Node 22. A prototype-stripped Error
+  // can also spoof Symbol.toStringTag, so instanceof and Object.prototype.toString
+  // both miss it. structuredClone restores a real Error for that brand.
+  if (ERROR_IS_ERROR || !STRUCTURED_CLONE) return false;
+  try {
+    return STRUCTURED_CLONE(value) instanceof Error;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  if (hasErrorBrand(value)) return true;
   for (const [fn, args] of BUILTIN_BRAND_CALLS) {
     try {
       REFLECT_APPLY(fn, value, args);
