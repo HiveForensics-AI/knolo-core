@@ -67,10 +67,65 @@ function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+const OBJECT_TO_STRING = Object.prototype.toString;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const EXOTIC_BRAND_CHECKS: readonly ((value: object) => void)[] = [
+  (v) => Date.prototype.getTime.call(v),
+  (v) => RegExp.prototype.exec.call(v, ''),
+  (v) => Map.prototype.has.call(v, undefined),
+  (v) => Set.prototype.has.call(v, undefined),
+  (v) => WeakMap.prototype.has.call(v, {}),
+  (v) => WeakSet.prototype.has.call(v, {}),
+  (v) => Number.prototype.valueOf.call(v),
+  (v) => String.prototype.valueOf.call(v),
+  (v) => Boolean.prototype.valueOf.call(v),
+  (v) => BigInt.prototype.valueOf.call(v),
+  (v) => Symbol.prototype.valueOf.call(v),
+];
+
+function hasExoticInternalSlot(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // not an ArrayBuffer
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return true;
+    } catch {
+      // not a SharedArrayBuffer
+    }
+  }
+  const isErrorFn = (Error as unknown as { isError?: (input: unknown) => boolean }).isError;
+  if (typeof isErrorFn === 'function' && isErrorFn(value)) return true;
+  if (!hasOwn(value, Symbol.toStringTag) && OBJECT_TO_STRING.call(value) !== '[object Object]') {
+    return true;
+  }
+  for (const check of EXOTIC_BRAND_CHECKS) {
+    try {
+      check(value);
+      return true;
+    } catch {
+      // expected TypeError on plain objects
+    }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !hasExoticInternalSlot(value);
 }
 
 function setOwn<T>(obj: Record<string, T>, key: string, value: T): void {
@@ -154,71 +209,88 @@ function copyStringProps(value: unknown): Record<string, string> | undefined {
 
 export function validateClaimGraph(input: unknown): ClaimGraph | null {
   if (!isPlainObject(input)) return null;
-  if (
-    !hasOwn(input, 'version') ||
-    input.version !== 1 ||
-    !hasOwn(input, 'nodes') ||
-    !Array.isArray(input.nodes) ||
-    !hasOwn(input, 'edges') ||
-    !Array.isArray(input.edges)
-  ) {
+  if (!hasOwn(input, 'version') || !hasOwn(input, 'nodes') || !hasOwn(input, 'edges')) {
+    return null;
+  }
+  const version = input.version;
+  const rawNodes = input.nodes;
+  const rawEdges = input.edges;
+  if (version !== 1 || !Array.isArray(rawNodes) || !Array.isArray(rawEdges)) {
     return null;
   }
   const nodes: ClaimNode[] = [];
-  for (let i = 0; i < input.nodes.length; i++) {
-    if (!hasOwn(input.nodes, i)) return null;
-    const raw = input.nodes[i];
-    if (
-      !isPlainObject(raw) ||
-      !hasOwn(raw, 'id') ||
-      typeof raw.id !== 'string' ||
-      !hasOwn(raw, 'label') ||
-      typeof raw.label !== 'string'
-    ) {
+  const nodeCount = rawNodes.length;
+  for (let i = 0; i < nodeCount; i++) {
+    if (!hasOwn(rawNodes, i)) return null;
+    const raw = rawNodes[i];
+    if (rawNodes.length !== nodeCount) return null;
+    if (!isPlainObject(raw) || !hasOwn(raw, 'id') || !hasOwn(raw, 'label')) {
       return null;
     }
-    const node: ClaimNode = { id: raw.id, label: raw.label };
-    if (hasOwn(raw, 'props') && raw.props !== undefined) {
-      const props = copyStringProps(raw.props);
-      if (!props) return null;
-      node.props = props;
+    const id = raw.id;
+    const label = raw.label;
+    if (typeof id !== 'string' || typeof label !== 'string') {
+      return null;
+    }
+    const node: ClaimNode = { id, label };
+    if (hasOwn(raw, 'props')) {
+      const rawProps = raw.props;
+      if (rawProps !== undefined) {
+        const props = copyStringProps(rawProps);
+        if (!props) return null;
+        node.props = props;
+      }
     }
     nodes.push(node);
   }
   const edges: ClaimEdge[] = [];
-  for (let i = 0; i < input.edges.length; i++) {
-    if (!hasOwn(input.edges, i)) return null;
-    const raw = input.edges[i];
+  const edgeCount = rawEdges.length;
+  for (let i = 0; i < edgeCount; i++) {
+    if (!hasOwn(rawEdges, i)) return null;
+    const raw = rawEdges[i];
+    if (rawEdges.length !== edgeCount) return null;
     if (
       !isPlainObject(raw) ||
       !hasOwn(raw, 'id') ||
-      typeof raw.id !== 'string' ||
       !hasOwn(raw, 'from') ||
-      typeof raw.from !== 'string' ||
       !hasOwn(raw, 'p') ||
-      typeof raw.p !== 'string' ||
-      !hasOwn(raw, 'to') ||
-      typeof raw.to !== 'string'
+      !hasOwn(raw, 'to')
     ) {
       return null;
     }
-    const edge: ClaimEdge = {
-      id: raw.id,
-      from: raw.from,
-      p: raw.p,
-      to: raw.to,
-    };
-    if (hasOwn(raw, 'evidence') && raw.evidence !== undefined) {
-      if (!Array.isArray(raw.evidence)) return null;
-      edge.evidence = canonicalEvidence(raw.evidence as number[]);
+    const id = raw.id;
+    const from = raw.from;
+    const p = raw.p;
+    const to = raw.to;
+    if (
+      typeof id !== 'string' ||
+      typeof from !== 'string' ||
+      typeof p !== 'string' ||
+      typeof to !== 'string'
+    ) {
+      return null;
     }
-    if (hasOwn(raw, 'actor') && raw.actor !== undefined) {
-      if (typeof raw.actor !== 'string') return null;
-      edge.actor = raw.actor;
+    const edge: ClaimEdge = { id, from, p, to };
+    if (hasOwn(raw, 'evidence')) {
+      const rawEvidence = raw.evidence;
+      if (rawEvidence !== undefined) {
+        if (!Array.isArray(rawEvidence)) return null;
+        edge.evidence = canonicalEvidence(rawEvidence as number[]);
+      }
     }
-    if (hasOwn(raw, 'ts') && raw.ts !== undefined) {
-      if (typeof raw.ts !== 'number' || !Number.isFinite(raw.ts)) return null;
-      edge.ts = raw.ts;
+    if (hasOwn(raw, 'actor')) {
+      const actor = raw.actor;
+      if (actor !== undefined) {
+        if (typeof actor !== 'string') return null;
+        edge.actor = actor;
+      }
+    }
+    if (hasOwn(raw, 'ts')) {
+      const ts = raw.ts;
+      if (ts !== undefined) {
+        if (typeof ts !== 'number' || !Number.isFinite(ts) || Object.is(ts, -0)) return null;
+        edge.ts = ts;
+      }
     }
     edges.push(edge);
   }
