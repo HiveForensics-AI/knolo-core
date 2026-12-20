@@ -33,7 +33,20 @@ export type ClaimGraph = {
 
 export function normalizeClaimLabel(label: string, maxLen = 200): string {
   const compact = normalize(label).replace(/\s+/g, ' ').trim();
-  return compact.slice(0, maxLen);
+  if (!Number.isFinite(maxLen)) {
+    return maxLen === Infinity ? compact : '';
+  }
+  let limit = Math.trunc(maxLen);
+  if (limit <= 0) return '';
+  if (limit >= compact.length) return compact;
+  const lastCode = compact.charCodeAt(limit - 1);
+  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+    const nextCode = compact.charCodeAt(limit);
+    if (nextCode >= 0xdc00 && nextCode <= 0xdfff) {
+      limit -= 1;
+    }
+  }
+  return compact.slice(0, limit).trimEnd();
 }
 
 export function computeNodeId(label: string): string {
