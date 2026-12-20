@@ -1,5 +1,5 @@
 import { createHash, type Hash } from 'node:crypto';
-import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { lstat, open, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   matchKnowledgePublishSecretsV5,
@@ -9,6 +9,7 @@ import { citationHeader, sliceText } from './chunk.js';
 import type { BoxConfig, BoxScopeName } from './config.js';
 import { isDeniedPath, isInsideRoot } from './deny.js';
 import {
+  CHAT_FILE_BYTE_CAP,
   chatFileTooLarge,
   FILE_BYTE_CAP,
   SESSION_BYTE_CAP,
@@ -40,7 +41,57 @@ export type ScopeCorpus = {
 
 const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
 const PRIVATE_BUNDLED_SCOPES = new Set(['memory', 'transcripts']);
+const VALID_SCOPES = new Set<BoxScopeName>([
+  'files',
+  'skills',
+  'memory',
+  'transcripts',
+]);
+const MAX_JSON_TEXT_DEPTH = 64;
+const READ_CHUNK_BYTES = 65_536;
 const encoder = new TextEncoder();
+
+class FileTooLargeError extends Error {
+  constructor() {
+    super('Source file exceeded byte cap.');
+  }
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+async function readBoundedBytes(
+  filePath: string,
+  maxBytes: number
+): Promise<Buffer> {
+  const handle = await open(filePath, 'r');
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      const error = new Error(
+        'Source path is not a regular file.'
+      ) as NodeJS.ErrnoException;
+      error.code = 'ENOTDIR';
+      throw error;
+    }
+    if (info.size > maxBytes) throw new FileTooLargeError();
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(READ_CHUNK_BYTES, maxBytes - total + 1);
+      const chunk = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(chunk, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) throw new FileTooLargeError();
+      chunks.push(bytesRead === want ? chunk : chunk.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    await handle.close();
+  }
+}
 
 export async function digestScopeSources(input: {
   scope: BoxScopeName;
@@ -51,26 +102,52 @@ export async function digestScopeSources(input: {
   missingRoot: boolean;
   blocked?: boolean;
 }> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('digestScopeSources input must be an object.');
+  }
+  const scope = hasOwn(input, 'scope') ? input.scope : undefined;
+  if (typeof scope !== 'string' || !VALID_SCOPES.has(scope as BoxScopeName)) {
+    throw new RangeError('digestScopeSources scope must be a valid box scope.');
+  }
+  const rawRoots = hasOwn(input, 'roots') ? input.roots : undefined;
+  if (!Array.isArray(rawRoots)) {
+    throw new TypeError(
+      'digestScopeSources roots must be an array of strings.'
+    );
+  }
+  const roots: string[] = [];
+  for (let index = 0; index < rawRoots.length; index += 1) {
+    if (!hasOwn(rawRoots, index) || typeof rawRoots[index] !== 'string') {
+      throw new TypeError(
+        'digestScopeSources roots must be a dense string array.'
+      );
+    }
+    roots.push(rawRoots[index]);
+  }
+  const grokHome = hasOwn(input, 'grokHome') ? input.grokHome : undefined;
+  if (typeof grokHome !== 'string') {
+    throw new TypeError('digestScopeSources grokHome must be a string.');
+  }
   const scopes: BoxConfig['scopes'] = {
     files: { roots: [] },
     skills: { roots: [] },
     memory: { roots: [] },
     transcripts: { roots: [] },
   };
-  scopes[input.scope] = { roots: [...input.roots] };
+  scopes[scope as BoxScopeName] = { roots };
   const config: BoxConfig = {
-    output: input.grokHome,
-    grokHome: input.grokHome,
+    output: grokHome,
+    grokHome,
     agents: ['box'],
     scopes,
   };
   try {
     const corpora = await collectCorpora(config);
-    const corpus = corpora.find((item) => item.scope === input.scope);
+    const corpus = corpora.find((item) => item.scope === scope);
     if (!corpus) return { sourceDigest: null, missingRoot: true };
     return {
       sourceDigest: corpus.sourceDigest,
-      missingRoot: scopeMissingRoot(input.roots, corpus),
+      missingRoot: scopeMissingRoot(roots, corpus),
     };
   } catch (error) {
     if (error instanceof BoxError && error.code === 'BOX_SECRET') {
@@ -151,14 +228,51 @@ export async function collectCorpora(
 export function selectNewestSessions<
   T extends { updatedAt: string; path: string },
 >(sessions: readonly T[], limit = SESSION_COUNT_CAP): T[] {
+  if (!Array.isArray(sessions)) {
+    throw new TypeError('sessions must be an array.');
+  }
+  if (
+    typeof limit !== 'number' ||
+    !Number.isSafeInteger(limit) ||
+    limit < 0 ||
+    Object.is(limit, -0)
+  ) {
+    throw new RangeError(
+      'session selection limit must be a non-negative safe integer.'
+    );
+  }
+  const snapped: Array<{
+    session: T;
+    time: number | null;
+    timeKey: Buffer;
+    pathKey: Buffer;
+  }> = [];
+  for (let index = 0; index < sessions.length; index += 1) {
+    if (!hasOwn(sessions, index)) {
+      throw new TypeError('sessions array must not be sparse.');
+    }
+    const session = sessions[index];
+    if (!session || typeof session !== 'object' || Array.isArray(session)) {
+      throw new TypeError('Each session entry must be an object.');
+    }
+    const updatedAt = hasOwn(session, 'updatedAt')
+      ? session.updatedAt
+      : undefined;
+    const sessionPath = hasOwn(session, 'path') ? session.path : undefined;
+    if (typeof updatedAt !== 'string' || typeof sessionPath !== 'string') {
+      throw new TypeError(
+        'Each session entry requires string updatedAt and path.'
+      );
+    }
+    snapped.push({
+      session,
+      ...sessionTimestamp(updatedAt),
+      pathKey: Buffer.from(sessionPath),
+    });
+  }
   // A tie at the cap decides which sessions enter the image. Compare UTF-8
   // bytes so changing the host locale cannot change that selection.
-  return sessions
-    .map((session) => ({
-      session,
-      ...sessionTimestamp(session.updatedAt),
-      pathKey: Buffer.from(session.path),
-    }))
+  return snapped
     .sort((left, right) => {
       if (left.time !== right.time) {
         if (left.time === null) return 1;
@@ -237,7 +351,16 @@ async function collectFiles(
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
-    const text = await readFile(file.abs, 'utf8');
+    let text: string;
+    try {
+      text = (await readBoundedBytes(file.abs, FILE_BYTE_CAP)).toString('utf8');
+    } catch (error) {
+      if (error instanceof FileTooLargeError) {
+        skipped.push({ path: file.source, reason: 'too-large' });
+        continue;
+      }
+      throw error;
+    }
     digest.update(file.key);
     digest.update('\0');
     digest.update(text);
@@ -303,8 +426,11 @@ async function bundledSkillChunks(
   }
   let bytes: Buffer;
   try {
-    bytes = await readFile(imageFile.realPath);
-  } catch {
+    bytes = await readBoundedBytes(imageFile.realPath, FILE_BYTE_CAP);
+  } catch (error) {
+    if (error instanceof FileTooLargeError) {
+      skipped.push({ path: imageSource, reason: 'too-large' });
+    }
     return [];
   }
   digest.update(imageSource);
@@ -324,8 +450,13 @@ async function bundledSkillChunks(
   }
   for (const object of objects) {
     if (object.kind !== 'chunk') continue;
-    const objectScope =
-      typeof object.meta?.scope === 'string' ? object.meta.scope : '';
+    const rawScope =
+      object.meta &&
+      typeof object.meta === 'object' &&
+      hasOwn(object.meta, 'scope')
+        ? object.meta.scope
+        : undefined;
+    const objectScope = typeof rawScope === 'string' ? rawScope : '';
     if (PRIVATE_BUNDLED_SCOPES.has(objectScope)) {
       throw new BoxError(
         'BOX_SECRET',
@@ -435,7 +566,9 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
         });
       } else {
         try {
-          const raw = await readFile(chatFile.realPath, 'utf8');
+          const raw = (
+            await readBoundedBytes(chatFile.realPath, CHAT_FILE_BYTE_CAP)
+          ).toString('utf8');
           let turn = 0;
           let keptBytes = 0;
           for (const line of raw.split('\n')) {
@@ -446,9 +579,12 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
             } catch {
               continue;
             }
-            if (row.type !== 'user' && row.type !== 'assistant') continue;
+            if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+            const rowType = hasOwn(row, 'type') ? row.type : undefined;
+            if (rowType !== 'user' && rowType !== 'assistant') continue;
             turn += 1;
-            const text = textFromContent(row.content).trim();
+            const rowContent = hasOwn(row, 'content') ? row.content : undefined;
+            const text = textFromContent(rowContent).trim();
             if (!text || turnTooLarge(text)) continue;
             const size = Buffer.byteLength(text);
             if (keptBytes + size > SESSION_BYTE_CAP) break;
@@ -470,7 +606,10 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
               })
             );
           }
-        } catch {
+        } catch (error) {
+          if (error instanceof FileTooLargeError) {
+            skipped.push({ path: chatSource, reason: 'too-large' });
+          }
           // A session chat file may become unreadable between stat and read.
         }
       }
@@ -526,17 +665,20 @@ type SessionSummary = {
 async function readSummary(filePath: string): Promise<SessionSummary> {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await readFile(filePath, 'utf8'));
+    const raw = (await readBoundedBytes(filePath, FILE_BYTE_CAP))
+      .toString('utf8')
+      .replace(/^\uFEFF/, '');
+    parsed = JSON.parse(raw);
   } catch {
-    return {};
+    return Object.create(null) as SessionSummary;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return {};
+    return Object.create(null) as SessionSummary;
   }
-  // Keep only string fields. A number or object here (an epoch timestamp, a
-  // hand-edited file) must not reach the session sort or the citation text.
+  // Keep only own string fields on a null-prototype object so Object.prototype
+  // properties never leak into session sorting or citation text.
   const record = parsed as Record<string, unknown>;
-  const summary: SessionSummary = {};
+  const summary: SessionSummary = Object.create(null) as SessionSummary;
   for (const key of [
     'agent_name',
     'generated_title',
@@ -544,12 +686,14 @@ async function readSummary(filePath: string): Promise<SessionSummary> {
     'created_at',
     'updated_at',
   ] as const) {
-    const value = record[key];
+    const value = hasOwn(record, key) ? record[key] : undefined;
     if (typeof value === 'string') summary[key] = value;
   }
-  const info = record.info;
+  const info = hasOwn(record, 'info') ? record.info : undefined;
   if (info && typeof info === 'object' && !Array.isArray(info)) {
-    const cwd = (info as Record<string, unknown>).cwd;
+    const cwd = hasOwn(info, 'cwd')
+      ? (info as Record<string, unknown>).cwd
+      : undefined;
     if (typeof cwd === 'string') summary.info = { cwd };
   }
   return summary;
@@ -560,25 +704,29 @@ function textFromContent(content: unknown): string {
   const trimmed = content.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return content;
   try {
-    return textFromJson(JSON.parse(trimmed));
+    return textFromJson(JSON.parse(trimmed), 0);
   } catch {
     return content;
   }
 }
 
-function textFromJson(value: unknown): string {
+function textFromJson(value: unknown, depth: number): string {
+  if (depth > MAX_JSON_TEXT_DEPTH) return '';
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) {
     return value
-      .map((item) => textFromJson(item))
+      .map((item) => textFromJson(item, depth + 1))
       .filter((item) => item.length > 0)
       .join('\n');
   }
   if (!value || typeof value !== 'object') return '';
   const record = value as Record<string, unknown>;
-  if (record.type === 'tool_use' || record.type === 'tool_result') return '';
+  const type = hasOwn(record, 'type') ? record.type : undefined;
+  if (type === 'tool_use' || type === 'tool_result') return '';
   return ['text', 'content']
-    .map((key) => textFromJson(record[key]))
+    .map((key) =>
+      hasOwn(record, key) ? textFromJson(record[key], depth + 1) : ''
+    )
     .filter((item) => item.length > 0)
     .join('\n');
 }
@@ -629,7 +777,12 @@ async function walk(
         if (!isInsideRoot(root, target) || deniedResolvedPath(root, target)) {
           continue;
         }
-        const info = await stat(target);
+        let info;
+        try {
+          info = await stat(target);
+        } catch {
+          continue;
+        }
         if (info.isDirectory()) await descend(target);
         else if (info.isFile()) await visit(target);
         continue;
