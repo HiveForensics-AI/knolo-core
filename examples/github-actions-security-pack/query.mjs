@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url';
 
 const configPath = process.env.KNOLO_MCP_CONFIG;
 if (!configPath) {
-  console.error('Set KNOLO_MCP_CONFIG to an absolute knolo-mcp-shared.json path.');
+  console.error(
+    'Set KNOLO_MCP_CONFIG to an absolute knolo-mcp-shared.json path.'
+  );
   process.exit(1);
 }
 
@@ -16,7 +18,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const mcpBin = path.join(repo, 'packages/mcp/bin/knolo-mcp.mjs');
 if (!existsSync(mcpBin)) {
-  console.error('Missing MCP binary. Run npm run build --workspace @knolo/mcp first.');
+  console.error(
+    'Missing MCP binary. Run npm run build --workspace @knolo/mcp first.'
+  );
   process.exit(1);
 }
 
@@ -28,7 +32,10 @@ child.stderr.on('data', (chunk) => {
   stderr += chunk.toString('utf8');
 });
 
-const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
+const rl = readline.createInterface({
+  input: child.stdout,
+  crlfDelay: Infinity,
+});
 const pending = new Map();
 let nextId = 1;
 rl.on('line', (line) => {
@@ -65,7 +72,9 @@ function request(method, params = {}) {
         reject(error);
       },
     });
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    child.stdin.write(
+      `${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`
+    );
   });
 }
 
@@ -79,17 +88,20 @@ try {
     `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`
   );
 
-  const query = process.argv.slice(2).join(' ') || 'pull_request_target workflow_run';
+  const query =
+    process.argv.slice(2).join(' ') || 'pull_request_target workflow_run';
   const search = await request('tools/call', {
     name: 'knolo_search',
     arguments: { query, limit: 3 },
   });
   if (search.isError) throw new Error(JSON.stringify(search));
 
-  const text = (search.content || []).find((part) => part.type === 'text')?.text || '';
+  const text =
+    (search.content || []).find((part) => part.type === 'text')?.text || '';
   const payload = search.structuredContent || JSON.parse(text);
   const hits = payload.hits || [];
-  const receiptId = payload.receipts?.[0]?.receiptId || hits[0]?.receiptId || '';
+  const receiptId =
+    payload.receipts?.[0]?.receiptId || hits[0]?.receiptId || '';
 
   console.log(
     JSON.stringify(

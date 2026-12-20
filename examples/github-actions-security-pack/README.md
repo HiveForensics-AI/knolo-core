@@ -12,14 +12,14 @@ not mean a claim is proven.
 
 ## Pin
 
-| Field   | Value                                                                   |
-| ------- | ----------------------------------------------------------------------- |
-| Scope   | `skills`                                                                |
-| SHA-256 | `7acb91b5e408360fd3b0e53eff37677e730261d089e254938a933c28a30b99d5` |
+| Field   | Value                                                                     |
+| ------- | ------------------------------------------------------------------------- |
+| Scope   | `skills`                                                                  |
+| SHA-256 | `7acb91b5e408360fd3b0e53eff37677e730261d089e254938a933c28a30b99d5`        |
 | State   | `sha256-3d8c8f0af655cb3c61abadbd61c2274a21b33aa04b0bcdab52faf44375076669` |
-| Bytes   | 20789                                                        |
-| Chunks  | 16                                                       |
-| License | Apache-2.0                                                              |
+| Bytes   | 20789                                                                     |
+| Chunks  | 16                                                                        |
+| License | Apache-2.0                                                                |
 
 The committed image is `verification/skills.v5`; `verification/pins.json`
 records the same pin and `verification/export-report.json` records the clean
@@ -27,13 +27,13 @@ records the same pin and `verification/export-report.json` records the clean
 
 ## Contents
 
-| Skill                              | What it covers                                                                |
-| ---------------------------------- | ----------------------------------------------------------------------------- |
-| `gha-pin-actions-by-sha`           | 40-char commit SHA pinning and `persist-credentials: false` on checkout       |
-| `gha-pull-request-target`          | Avoiding fork checkout in `pull_request_target`; two-workflow artifact split  |
-| `gha-script-injection`             | Passing untrusted `github.event.*` fields through `env:` instead of `run:`    |
-| `gha-least-privilege-token`        | Top-level `permissions: {}` with per-job minimal write scopes                 |
-| `gha-cache-and-artifact-isolation` | Lockfile-bound cache keys and safe parsing of `workflow_run` artifacts        |
+| Skill                              | What it covers                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------------- |
+| `gha-pin-actions-by-sha`           | 40-char commit SHA pinning and `persist-credentials: false` on checkout      |
+| `gha-pull-request-target`          | Avoiding fork checkout in `pull_request_target`; two-workflow artifact split |
+| `gha-script-injection`             | Passing untrusted `github.event.*` fields through `env:` instead of `run:`   |
+| `gha-least-privilege-token`        | Top-level `permissions: {}` with per-job minimal write scopes                |
+| `gha-cache-and-artifact-isolation` | Lockfile-bound cache keys and safe parsing of `workflow_run` artifacts       |
 
 ## Verify and run the offline smoke test
 

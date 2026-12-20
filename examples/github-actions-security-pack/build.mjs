@@ -1,7 +1,13 @@
 // Rebuild the GitHub Actions Security pack and export the shareable image.
 // Usage: node examples/github-actions-security-pack/build.mjs
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, rmSync } from 'node:fs';
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -68,6 +74,15 @@ copyFileSync(
   path.join(publisher, '.knolo/box/policy.json'),
   path.join(exportDir, 'policy.json')
 );
+
+// Keep the committed export report portable: record verification/skills.v5
+// instead of the absolute path on the machine that ran the export.
+const reportPath = path.join(exportDir, 'export-report.json');
+const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+for (const image of report.images ?? []) {
+  if (image.path) image.path = `verification/${image.scope}.v5`;
+}
+writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
 
 console.log(`\nPublisher home: ${publisher}`);
 console.log(`Config: ${configPath}`);

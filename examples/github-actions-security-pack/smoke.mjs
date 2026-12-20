@@ -36,13 +36,19 @@ function runNode(scriptPath, args, env = {}, allowFail = false) {
   return result;
 }
 
-const tempDir = mkdtempSync(path.join(os.tmpdir(), 'knolo-gha-security-smoke-'));
+const tempDir = mkdtempSync(
+  path.join(os.tmpdir(), 'knolo-gha-security-smoke-')
+);
 try {
   // 1. Check committed image bytes against pins.json and knolo verify.
   const pins = JSON.parse(readFileSync(pinsPath, 'utf8'));
   const imageBytes = readFileSync(imagePath);
   const actualSha256 = createHash('sha256').update(imageBytes).digest('hex');
-  assert.equal(actualSha256, pins.scopes.skills.sha256, 'skills.v5 sha256 pin mismatch');
+  assert.equal(
+    actualSha256,
+    pins.scopes.skills.sha256,
+    'skills.v5 sha256 pin mismatch'
+  );
 
   const imageVerify = JSON.parse(runNode(cliBin, ['verify', imagePath]).stdout);
   assert.equal(imageVerify.verified, true);
@@ -50,7 +56,13 @@ try {
 
   // 2. Replay knolo receipt verify and cite on the committed receipt bundle.
   const committedVerify = JSON.parse(
-    runNode(cliBin, ['receipt', 'verify', committedReceiptPath, '--pack', imagePath]).stdout
+    runNode(cliBin, [
+      'receipt',
+      'verify',
+      committedReceiptPath,
+      '--pack',
+      imagePath,
+    ]).stdout
   );
   const expectedVerify = JSON.parse(readFileSync(committedVerifyPath, 'utf8'));
   assert.deepEqual(committedVerify, expectedVerify);
@@ -58,7 +70,13 @@ try {
   assert.equal(committedVerify.redactedCaller, true);
 
   const committedCite = JSON.parse(
-    runNode(cliBin, ['receipt', 'cite', committedReceiptPath, '--pack', imagePath]).stdout
+    runNode(cliBin, [
+      'receipt',
+      'cite',
+      committedReceiptPath,
+      '--pack',
+      imagePath,
+    ]).stdout
   );
   const expectedCite = JSON.parse(readFileSync(committedCitePath, 'utf8'));
   assert.deepEqual(committedCite, expectedCite);
@@ -75,7 +93,11 @@ try {
     {},
     true
   );
-  assert.notEqual(tamperResult.status, 0, 'tampered image must fail receipt verify');
+  assert.notEqual(
+    tamperResult.status,
+    0,
+    'tampered image must fail receipt verify'
+  );
 
   // 4. Run a live stdio MCP query, export a fresh redacted receipt, verify and cite it.
   const auditDir = path.join(tempDir, 'audit');
@@ -104,13 +126,14 @@ try {
   );
 
   const liveQuery = JSON.parse(
-    runNode(
-      queryScript,
-      ['persist-credentials 40-character SHA'],
-      { KNOLO_MCP_CONFIG: configPath }
-    ).stdout
+    runNode(queryScript, ['persist-credentials 40-character SHA'], {
+      KNOLO_MCP_CONFIG: configPath,
+    }).stdout
   );
-  assert.ok(liveQuery.paths.length >= 1, 'live MCP query should return at least one hit');
+  assert.ok(
+    liveQuery.paths.length >= 1,
+    'live MCP query should return at least one hit'
+  );
   assert.match(liveQuery.receiptId, /^qr_[a-f0-9]{24}$/);
 
   const liveReceiptPath = path.join(tempDir, 'live.receipt.json');
@@ -125,7 +148,8 @@ try {
     liveReceiptPath,
   ]);
   const liveVerify = JSON.parse(
-    runNode(cliBin, ['receipt', 'verify', liveReceiptPath, '--pack', imagePath]).stdout
+    runNode(cliBin, ['receipt', 'verify', liveReceiptPath, '--pack', imagePath])
+      .stdout
   );
   assert.equal(liveVerify.ok, true);
   assert.equal(liveVerify.byteSha256, pins.scopes.skills.sha256);
@@ -133,7 +157,8 @@ try {
   assert.equal(liveVerify.redactedCaller, true);
 
   const liveCite = JSON.parse(
-    runNode(cliBin, ['receipt', 'cite', liveReceiptPath, '--pack', imagePath]).stdout
+    runNode(cliBin, ['receipt', 'cite', liveReceiptPath, '--pack', imagePath])
+      .stdout
   );
   assert.equal(liveCite.version, 'knolo-verified-answer-v1');
   assert.equal(liveCite.pack.byteSha256, pins.scopes.skills.sha256);
