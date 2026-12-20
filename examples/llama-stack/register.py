@@ -6,7 +6,7 @@ import os
 from urllib.parse import urlparse
 
 
-def registration_args(endpoint: str) -> dict[str, str]:
+def registration_args(endpoint: str) -> dict[str, object]:
     parsed = urlparse(endpoint)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("KNOLO_MCP_SSE_URL must be an absolute HTTP(S) URL")
