@@ -185,6 +185,7 @@ export function buildIndex(blocks: Block[]): IndexBuildResult {
     for (const tk of toks) {
       if (
         !Number.isSafeInteger(tk.pos) ||
+        Object.is(tk.pos, -0) ||
         tk.pos < 0 ||
         tk.pos > MAX_TOKEN_POS
       ) {
