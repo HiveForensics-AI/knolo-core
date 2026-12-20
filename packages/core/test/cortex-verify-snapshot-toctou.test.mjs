@@ -136,20 +136,14 @@ test('verifyCortexAnswer reads input options once and rejects polluted prototype
   assert.equal(ok.ok, true, ok.message);
   assert.equal(retrieverReads, 1);
 
-  Object.defineProperty(Object.prototype, 'retriever', {
-    value: () => ({ hits: [] }),
-    configurable: true,
+  const pollutedInput = Object.create({
+    retriever: () => ({ hits: [] }),
   });
-  try {
-    const polluted = await verifyCortexAnswer({
-      image: bytes,
-      question: trace.question,
-      result: trace,
-    });
-    assert.equal(polluted.ok, true, polluted.message);
-  } finally {
-    delete Object.prototype.retriever;
-  }
+  pollutedInput.image = bytes;
+  pollutedInput.question = trace.question;
+  pollutedInput.result = trace;
+  const polluted = await verifyCortexAnswer(pollutedInput);
+  assert.equal(polluted.ok, true, polluted.message);
 });
 
 test('verifyCortexAnswer normalizes thrown errors and handles revoked proxy inputs safely', async () => {
