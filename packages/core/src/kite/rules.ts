@@ -146,6 +146,7 @@ function readArrayLength(
       typeof rawLength !== 'number' ||
       !Number.isSafeInteger(rawLength) ||
       rawLength < 0 ||
+      Object.is(rawLength, -0) ||
       rawLength > 0xffffffff
     ) {
       throw new KiteError(code, message, path);

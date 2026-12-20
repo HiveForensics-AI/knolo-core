@@ -417,6 +417,30 @@ test('rules parsers safely handle getters throwing a revoked Proxy, Symbol lengt
     rulesError('contract.obligations must be an array.', 'contract.obligations')
   );
 
+  // Proxy returning negative zero length must be rejected like any negative length.
+  const negZeroLengthArray = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return -0;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () =>
+      parseKiteRules(
+        {
+          format: 'knolo-kite-rules-1',
+          proposition: 'Claim.',
+          support: ['a'],
+          oppose: [],
+          require: [],
+          completeness: [],
+          conflicts: [],
+        },
+        { obligations: negZeroLengthArray }
+      ),
+    rulesError('contract.obligations must be an array.', 'contract.obligations')
+  );
+
   // Mid-loop length truncation in tokenList must be rejected instead of silently truncating.
   const shrinkingSupport = ['a', 'b'];
   Object.defineProperty(shrinkingSupport, 0, {
