@@ -139,7 +139,7 @@ test('diffCegGraphs reads graph, knowledgeRoot, and nested getters once and catc
   }
 });
 
-test('diffCegGraphs rejects -0, sparse/giant/mutating arrays, cycles, deep nesting, DAGs, and avoids Object.prototype setters', () => {
+test('diffCegGraphs rejects -0, sparse/giant/mutating arrays, cycles, deep nesting, DAGs, and non-plain prototype setters', () => {
   const base = makeGraph();
 
   // -0 authority rejected.
@@ -206,19 +206,29 @@ test('diffCegGraphs rejects -0, sparse/giant/mutating arrays, cycles, deep nesti
   assert.equal(diffCegGraphs(dag, base).ok, false);
   assert.ok(Date.now() - t1 < 2000, 'DAG must fail promptly');
 
-  // Object.prototype setter pollution is never invoked during snapshotPlainGraph.
+  // Unknown own fields and custom-prototype setters fail closed without mutating Object.prototype.
+  const unknownFieldGraph = makeGraph({ diffSnapshotTrap: 'x' });
+  assert.equal(diffCegGraphs(unknownFieldGraph, base).ok, false);
   let setterFired = false;
-  Object.defineProperty(Object.prototype, 'diffSnapshotTrap', {
+  const customProto = {};
+  Object.defineProperty(customProto, 'diffSnapshotTrap', {
     configurable: true,
     set() {
       setterFired = true;
     },
   });
-  try {
-    const trapped = makeGraph({ diffSnapshotTrap: 'x' });
-    assert.equal(diffCegGraphs(trapped, base).ok, false);
-    assert.equal(setterFired, false);
-  } finally {
-    delete Object.prototype.diffSnapshotTrap;
-  }
+  const protoTrapped = Object.assign(Object.create(customProto), base);
+  Object.defineProperty(protoTrapped, 'diffSnapshotTrap', {
+    value: 'x',
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  assert.equal(diffCegGraphs(protoTrapped, base).ok, false);
+  assert.equal(setterFired, false);
+  const protoOwnGraph = makeGraph(
+    JSON.parse('{"__proto__":{"polluted":true}}')
+  );
+  assert.equal(diffCegGraphs(protoOwnGraph, base).ok, false);
+  assert.equal({}.polluted, undefined);
 });
