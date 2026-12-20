@@ -140,6 +140,9 @@ export function createKnowledgeExchangeOfferV1(
   input: KnowledgeExchangeOfferDraftV1
 ): KnowledgeExchangeOfferV1 {
   if (!isPlainObject(input)) throw new Error('Malformed V5 exchange offer.');
+  const namespace = ownField(input, 'namespace');
+  const keyId = ownField(input, 'keyId');
+  const keyringRoot = ownField(input, 'keyringRoot');
   const snap = snapshotOffer(
     {
       version: 1,
@@ -151,16 +154,10 @@ export function createKnowledgeExchangeOfferV1(
       sha256: ownField(input, 'sha256'),
       stateRoot: ownField(input, 'stateRoot'),
       sizeBytes: ownField(input, 'sizeBytes'),
-      ...(ownField(input, 'namespace') === undefined
-        ? {}
-        : { namespace: ownField(input, 'namespace') }),
+      ...(namespace === undefined ? {} : { namespace }),
       algorithm: ownField(input, 'algorithm'),
-      ...(ownField(input, 'keyId') === undefined
-        ? {}
-        : { keyId: ownField(input, 'keyId') }),
-      ...(ownField(input, 'keyringRoot') === undefined
-        ? {}
-        : { keyringRoot: ownField(input, 'keyringRoot') }),
+      ...(keyId === undefined ? {} : { keyId }),
+      ...(keyringRoot === undefined ? {} : { keyringRoot }),
       nonce: ownField(input, 'nonce'),
       issuedAt: ownField(input, 'issuedAt'),
       expiresAt: ownField(input, 'expiresAt'),
