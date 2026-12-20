@@ -156,55 +156,90 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
 }
 
 function normalizeMemoryLog(log: MemoryLogV1): MemoryLogV1 {
+  const ops: MemoryOpV1[] = [];
+  for (let i = 0; i < log.ops.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(log.ops, i)) {
+      throw new Error('Invalid MemoryOp payload');
+    }
+    ops.push(normalizeMemoryOp(log.ops[i]));
+  }
   return {
     version: 1,
-    ops: [...log.ops].sort(compareMemoryOps).map((op) => normalizeMemoryOp(op)),
+    ops: ops.sort(compareMemoryOps),
   };
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownField(obj: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
 function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
-  if (op.op === 'remember') {
-    const memory = normalizeMemoryInput(op.memory, {
-      actor: op.actor,
-      ts: op.ts,
+  if (!isPlainObject(op)) {
+    throw new Error('Invalid MemoryOp payload');
+  }
+
+  const record = op as Record<string, unknown>;
+  const opKind = ownField(record, 'op');
+  const rawTs = ownField(record, 'ts') as number;
+  const rawActor = ownField(record, 'actor') as string;
+
+  if (opKind === 'remember') {
+    const memory = normalizeMemoryInput(ownField(record, 'memory') as MemoryEngramV1, {
+      actor: rawActor,
+      ts: rawTs,
     });
     return {
       op: 'remember',
-      ts: normalizeMemoryTimestamp(op.ts),
-      actor: normalizeMemoryActor(op.actor),
+      ts: normalizeMemoryTimestamp(rawTs),
+      actor: normalizeMemoryActor(rawActor),
       // normalizeMemoryInput() validates labels in host-locale order.
       memory: { ...memory, labels: [...memory.labels].sort(compareCodeUnits) },
     };
   }
 
-  if (op.op === 'forget') {
+  if (opKind === 'forget') {
     return {
       op: 'forget',
-      ts: normalizeMemoryTimestamp(op.ts),
-      actor: normalizeMemoryActor(op.actor),
-      id: String(op.id),
+      ts: normalizeMemoryTimestamp(rawTs),
+      actor: normalizeMemoryActor(rawActor),
+      id: String(ownField(record, 'id')),
     };
   }
 
-  if (op.op === 'label') {
+  if (opKind === 'label') {
     return {
       op: 'label',
-      ts: normalizeMemoryTimestamp(op.ts),
-      actor: normalizeMemoryActor(op.actor),
-      id: String(op.id),
-      labels: validateMemoryLabelsInCodeUnitOrder(op.labels),
+      ts: normalizeMemoryTimestamp(rawTs),
+      actor: normalizeMemoryActor(rawActor),
+      id: String(ownField(record, 'id')),
+      labels: validateMemoryLabelsInCodeUnitOrder(
+        ownField(record, 'labels') as Parameters<
+          typeof validateMemoryLabelsInHostOrder
+        >[0]
+      ),
     };
   }
 
-  return {
-    op: 'link',
-    ts: normalizeMemoryTimestamp(op.ts),
-    actor: normalizeMemoryActor(op.actor),
-    from: String(op.from),
-    to: String(op.to),
-    relation: normalizeMemoryKind(op.relation),
-    confidence: op.confidence === undefined ? undefined : clamp01(op.confidence),
-  };
+  if (opKind === 'link') {
+    const confidence = ownField(record, 'confidence') as number | undefined;
+    return {
+      op: 'link',
+      ts: normalizeMemoryTimestamp(rawTs),
+      actor: normalizeMemoryActor(rawActor),
+      from: String(ownField(record, 'from')),
+      to: String(ownField(record, 'to')),
+      relation: normalizeMemoryKind(ownField(record, 'relation') as string),
+      confidence: confidence === undefined ? undefined : clamp01(confidence),
+    };
+  }
+
+  throw new Error('Invalid MemoryOp payload');
 }
 
 // Order by UTF-16 code units, the same order as Array.prototype.sort() with no
