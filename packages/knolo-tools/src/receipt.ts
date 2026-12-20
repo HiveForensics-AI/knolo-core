@@ -36,22 +36,68 @@ const MAX_JSON_DEPTH = 64;
 const MAX_RAW_BUNDLE_BYTES = 16 * 1024 * 1024;
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
-const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+const REFLECT_APPLY = Reflect.apply;
+const OBJ_TO_STRING = Object.prototype.toString;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ERROR_IS_ERROR =
+  typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError ===
+  'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
-const sharedArrayBufferByteLengthGetter =
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const ARRAY_BUFFER_SLICE = ArrayBuffer.prototype.slice;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer !== 'undefined'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
-const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag
 )?.get;
-const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_SET = TYPED_ARRAY_PROTO.set as (
+  array: ArrayLike<number>,
+  offset?: number
+) => void;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
 
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -61,53 +107,112 @@ function ownProperty(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
 
-function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
-  try {
-    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
-  } catch {
-    return false;
+function readArrayBufferByteLength(value: unknown): number | null {
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH) {
+    return null;
   }
+  try {
+    const length = REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+    return typeof length === 'number' ? length : null;
+  } catch {
+    return null;
+  }
+}
+
+function readSharedArrayBufferByteLength(value: unknown): number | null {
+  if (!value || typeof value !== 'object' || !SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    return null;
+  }
+  try {
+    const length = REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+    return typeof length === 'number' ? length : null;
+  } catch {
+    return null;
+  }
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  return readArrayBufferByteLength(value) !== null;
 }
 
 function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
-  if (
-    !sharedArrayBufferByteLengthGetter ||
-    !value ||
-    typeof value !== 'object'
-  ) {
-    return false;
-  }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
-  try {
-    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
-  } catch {
-    return false;
-  }
+  return readSharedArrayBufferByteLength(value) !== null;
 }
 
-function isUint8Array(value: unknown): value is Uint8Array {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
+function isDetachedArrayBuffer(buf: ArrayBuffer): boolean {
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      return Boolean(REFLECT_APPLY(ARRAY_BUFFER_DETACHED, buf, []));
+    } catch {
+      return true;
+    }
+  }
   try {
-    return typedArrayTagGetter?.call(value) === 'Uint8Array';
-  } catch {
+    REFLECT_APPLY(ARRAY_BUFFER_SLICE, buf, [0, 0]);
     return false;
+  } catch {
+    return true;
   }
 }
 
 function assertAttachedArrayBuffer(buf: ArrayBuffer, label: string): void {
-  try {
-    arrayBufferSlice.call(buf, 0, 0);
-  } catch {
+  if (isDetachedArrayBuffer(buf)) {
     throw new Error(`${label} buffer is detached.`);
   }
+}
+
+function snapshotUint8Array(
+  input: unknown,
+  label: string,
+  maxBytes?: number
+): Uint8Array | null {
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    !TYPED_ARRAY_TO_STRING_TAG ||
+    !TYPED_ARRAY_BUFFER ||
+    !TYPED_ARRAY_BYTE_OFFSET ||
+    !TYPED_ARRAY_BYTE_LENGTH
+  ) {
+    return null;
+  }
+  let tag: unknown;
+  try {
+    tag = REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, input, []);
+  } catch {
+    return null;
+  }
+  if (tag !== 'Uint8Array') {
+    return null;
+  }
+  const buffer = REFLECT_APPLY(
+    TYPED_ARRAY_BUFFER,
+    input,
+    []
+  ) as ArrayBufferLike;
+  if (isArrayBuffer(buffer)) {
+    assertAttachedArrayBuffer(buffer, label);
+  } else if (!isSharedArrayBuffer(buffer)) {
+    throw new Error(`${label} must be a Uint8Array or ArrayBuffer.`);
+  }
+  const byteOffset = REFLECT_APPLY(
+    TYPED_ARRAY_BYTE_OFFSET,
+    input,
+    []
+  ) as number;
+  const byteLength = REFLECT_APPLY(
+    TYPED_ARRAY_BYTE_LENGTH,
+    input,
+    []
+  ) as number;
+  if (maxBytes !== undefined && byteLength > maxBytes) {
+    throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+  }
+  const copy = new Uint8Array(byteLength);
+  REFLECT_APPLY(TYPED_ARRAY_SET, copy, [
+    new Uint8Array(buffer, byteOffset, byteLength),
+  ]);
+  return copy;
 }
 
 function copyBytesOf(
@@ -115,29 +220,32 @@ function copyBytesOf(
   label: string,
   maxBytes?: number
 ): Uint8Array {
-  if (isUint8Array(input)) {
-    if (isArrayBuffer(input.buffer)) {
-      assertAttachedArrayBuffer(input.buffer, label);
-    } else if (!isSharedArrayBuffer(input.buffer)) {
-      throw new Error(`${label} must be a Uint8Array or ArrayBuffer.`);
-    }
-    if (maxBytes !== undefined && input.byteLength > maxBytes) {
-      throw new Error(`${label} exceeds ${maxBytes} bytes.`);
-    }
-    return Uint8Array.from(input);
+  const fromUint8 = snapshotUint8Array(input, label, maxBytes);
+  if (fromUint8 !== null) {
+    return fromUint8;
   }
-  if (isArrayBuffer(input)) {
-    assertAttachedArrayBuffer(input, label);
-    if (maxBytes !== undefined && input.byteLength > maxBytes) {
+  const abLength = readArrayBufferByteLength(input);
+  if (abLength !== null) {
+    assertAttachedArrayBuffer(input as ArrayBuffer, label);
+    if (maxBytes !== undefined && abLength > maxBytes) {
       throw new Error(`${label} exceeds ${maxBytes} bytes.`);
     }
-    return Uint8Array.from(new Uint8Array(input));
+    const copy = new Uint8Array(abLength);
+    REFLECT_APPLY(TYPED_ARRAY_SET, copy, [
+      new Uint8Array(input as ArrayBuffer, 0, abLength),
+    ]);
+    return copy;
   }
-  if (isSharedArrayBuffer(input)) {
-    if (maxBytes !== undefined && input.byteLength > maxBytes) {
+  const sabLength = readSharedArrayBufferByteLength(input);
+  if (sabLength !== null) {
+    if (maxBytes !== undefined && sabLength > maxBytes) {
       throw new Error(`${label} exceeds ${maxBytes} bytes.`);
     }
-    return Uint8Array.from(new Uint8Array(input));
+    const copy = new Uint8Array(sabLength);
+    REFLECT_APPLY(TYPED_ARRAY_SET, copy, [
+      new Uint8Array(input as SharedArrayBuffer, 0, sabLength),
+    ]);
+    return copy;
   }
   throw new Error(`${label} must be a Uint8Array or ArrayBuffer.`);
 }
@@ -151,16 +259,95 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isExoticObject(value: object): boolean {
-  return (
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof Error ||
-    ArrayBuffer.isView(value) ||
-    isArrayBuffer(value) ||
-    isSharedArrayBuffer(value)
-  );
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    // not a Date
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    // not a Map
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    // not a Set
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not a WeakMap
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not a WeakSet
+  }
+  if (REGEXP_SOURCE) {
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      // not a RegExp
+    }
+  }
+  if (isArrayBuffer(value) || isSharedArrayBuffer(value)) {
+    return true;
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) {
+        return true;
+      }
+    } catch {
+      // not a TypedArray
+    }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      // not a DataView
+    }
+  }
+  for (const fn of [
+    STRING_VALUE_OF,
+    NUMBER_VALUE_OF,
+    BOOLEAN_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    BIGINT_VALUE_OF,
+  ]) {
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      // not this boxed primitive
+    }
+  }
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      // ignore
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    const tag = REFLECT_APPLY(OBJ_TO_STRING, value, []);
+    if (tag === '[object Error]' || tag === '[object Arguments]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  return false;
 }
 
 function snapshotJsonLike(
