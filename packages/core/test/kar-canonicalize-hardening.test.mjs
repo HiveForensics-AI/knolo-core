@@ -94,3 +94,14 @@ test('canonicalize preserves legitimate shared references, key sorting, and dige
   assert.equal(canonicalize(nullProto), '{"a":1,"b":2}');
   assert.equal(digest(nullProto), digest(shared));
 });
+
+test('canonicalize rejects negative zero array length while allowing real zero', () => {
+  const negZeroArray = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return -0;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(() => canonicalize(negZeroArray), TypeError);
+  assert.equal(canonicalize([]), '[]');
+});

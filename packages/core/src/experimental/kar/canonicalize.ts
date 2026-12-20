@@ -75,6 +75,7 @@ function canonicalizeValue(
       typeof len !== 'number' ||
       !Number.isInteger(len) ||
       len < 0 ||
+      Object.is(len, -0) ||
       len > MAX_NODES
     ) {
       throw new TypeError('Invalid array length in KAR canonicalize.');
