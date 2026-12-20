@@ -729,3 +729,28 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
     return true;
   });
 });
+
+test('dot-relative paths select the indexed file for structure and query', async () => {
+  const root = await tempSample();
+  await writeFile(
+    path.join(root, '__routes.ts'),
+    'export function addRouteHandler() { return "other"; }\n'
+  );
+  await code.buildCodeImage(root);
+  const relative = `.${path.sep}routes.ts`;
+  const structure = await code.codeImageStructure(relative, root);
+  const result = await code.codeImageQuery({
+    root,
+    query: 'addRouteHandler',
+    path: relative,
+    type: 'function',
+  });
+  assert.deepEqual(
+    [
+      structure.ok ? structure.chunks[0].path : structure.error,
+      result.ok ? result.chunks.map((chunk) => chunk.path) : result.error,
+    ],
+    ['routes.ts', ['routes.ts']]
+  );
+  assert.equal(result.receipt.verified, true);
+});
