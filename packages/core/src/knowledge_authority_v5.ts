@@ -8,7 +8,7 @@ import {
   type KnowledgeImageV5,
 } from './knowledge_image_v5.js';
 import { verifyKnowledgeAuthorizationResultV5, type KnowledgeAuthorizationResultV1, type KnowledgePolicyActionV1 } from './knowledge_policy_v5.js';
-import type { KnowledgePolicyV1 } from './knowledge_image_v5.js';
+import type { KnowledgePolicyRuleV1, KnowledgePolicyV1 } from './knowledge_image_v5.js';
 import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
 
 const MAX_DELEGATION_DEPTH = 8;
@@ -136,8 +136,10 @@ export function verifyKnowledgeAuthorityEnvelopeV5(
   const opts = validateVerificationOptions(options) as SnapshotSyncOptions;
   const image = resolveVerifiedImage(input);
   const snapshot = snapshotAuthorityEnvelope(envelope, opts.now, opts.maxDepth);
+  const querySnapshot = snapshotQueryResult(queryResult);
+  const policySnapshot = snapshotPolicy(policy);
   const authSnapshot = snapshotAuthorizationResult(authorization);
-  verifyKnowledgeAuthorizationResultV5(image, queryResult, policy, authSnapshot);
+  verifyKnowledgeAuthorizationResultV5(image, querySnapshot, policySnapshot, authSnapshot);
   if (authSnapshot.stateRoot !== image.stateRoot || snapshot.envelope.authorizationRoot !== authSnapshot.authorizationRoot) throw new Error('V5 authority authorization root mismatch.');
   if (snapshot.envelope.keyringRoot !== opts.expectedKeyringRoot) throw new Error('V5 authority keyring root mismatch.');
   if (snapshot.envelope.subject !== authSnapshot.principal) throw new Error('V5 authority subject does not match the authorization principal.');
@@ -168,8 +170,10 @@ export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   const opts = validateVerificationOptions(options) as SnapshotAsyncOptions;
   const image = resolveVerifiedImage(input);
   const snapshot = snapshotAuthorityEnvelope(envelope, opts.now, opts.maxDepth);
+  const querySnapshot = snapshotQueryResult(queryResult);
+  const policySnapshot = snapshotPolicy(policy);
   const authSnapshot = snapshotAuthorizationResult(authorization);
-  verifyKnowledgeAuthorizationResultV5(image, queryResult, policy, authSnapshot);
+  verifyKnowledgeAuthorizationResultV5(image, querySnapshot, policySnapshot, authSnapshot);
   if (authSnapshot.stateRoot !== image.stateRoot || snapshot.envelope.authorizationRoot !== authSnapshot.authorizationRoot) throw new Error('V5 authority authorization root mismatch.');
   if (snapshot.envelope.keyringRoot !== opts.expectedKeyringRoot) throw new Error('V5 authority keyring root mismatch.');
   if (snapshot.envelope.subject !== authSnapshot.principal) throw new Error('V5 authority subject does not match the authorization principal.');
@@ -337,6 +341,79 @@ function snapshotEnvelopeForPayload(
   };
 }
 
+function snapshotQueryResult(raw: unknown): KnowledgeQueryResultV1 {
+  if (!isPlainRecord(raw)) throw new Error('Malformed V5 query result.');
+  if ('toJSON' in raw) throw new Error('Malformed V5 query result.');
+  const cloned = clonePlainJsonValue(raw, new Set(), 'Malformed V5 query result.') as Record<string, unknown>;
+  const version = cloned.version;
+  const stateRoot = cloned.stateRoot;
+  const plan = cloned.plan;
+  const planRoot = cloned.planRoot;
+  const hits = cloned.hits;
+  const resultRoot = cloned.resultRoot;
+  if (
+    version !== 1 ||
+    !isNonBlankString(stateRoot) ||
+    !isPlainRecord(plan) ||
+    !isNonBlankString(planRoot) ||
+    !Array.isArray(hits) ||
+    !isNonBlankString(resultRoot)
+  ) {
+    throw new Error('Malformed V5 query result.');
+  }
+  return cloned as unknown as KnowledgeQueryResultV1;
+}
+
+function snapshotPolicy(raw: unknown): KnowledgePolicyV1 {
+  if (!isPlainRecord(raw)) throw new Error('Malformed V5 authority policy.');
+  const version = ownValue(raw, 'version');
+  const defaultEffect = ownValue(raw, 'default');
+  if (version !== 1 || (defaultEffect !== 'allow' && defaultEffect !== 'deny')) {
+    throw new Error('Unsupported V5 policy.');
+  }
+  const rawRules = ownValue(raw, 'rules');
+  if (rawRules === undefined) {
+    return { version: 1, default: defaultEffect };
+  }
+  if (!Array.isArray(rawRules)) {
+    throw new Error('Malformed V5 authority policy.');
+  }
+  const rules: KnowledgePolicyRuleV1[] = [];
+  const length = rawRules.length;
+  for (let index = 0; index < length; index += 1) {
+    if (!hasOwn(rawRules, String(index))) {
+      throw new Error('Malformed V5 authority policy.');
+    }
+    const rawRule = rawRules[index];
+    if (!isPlainRecord(rawRule)) {
+      throw new Error('Malformed V5 authority policy.');
+    }
+    const effect = ownValue(rawRule, 'effect');
+    const action = ownValue(rawRule, 'action');
+    const principal = ownValue(rawRule, 'principal');
+    const kind = ownValue(rawRule, 'kind');
+    if (
+      (effect !== 'allow' && effect !== 'deny') ||
+      (action !== 'query' && action !== 'read')
+    ) {
+      throw new Error('Invalid V5 policy rule.');
+    }
+    if (principal !== undefined && (typeof principal !== 'string' || principal.length === 0)) {
+      throw new Error('Invalid V5 policy principal.');
+    }
+    if (kind !== undefined && (typeof kind !== 'string' || kind.length === 0)) {
+      throw new Error('Invalid V5 policy kind.');
+    }
+    rules.push({
+      effect,
+      action,
+      ...(principal === undefined ? {} : { principal }),
+      ...(kind === undefined ? {} : { kind }),
+    });
+  }
+  return { version: 1, default: defaultEffect, rules };
+}
+
 function snapshotAuthorizationResult(raw: unknown): KnowledgeAuthorizationResultV1 {
   if (!isPlainRecord(raw)) throw new Error('Malformed V5 authorization result.');
   if ('toJSON' in raw) throw new Error('Malformed V5 authorization result.');
@@ -356,31 +433,41 @@ function snapshotAuthorizationResult(raw: unknown): KnowledgeAuthorizationResult
   return cloned as unknown as KnowledgeAuthorizationResultV1;
 }
 
-function clonePlainJsonValue(value: unknown, seen: Set<object>): unknown {
+function clonePlainJsonValue(
+  value: unknown,
+  seen: Set<object>,
+  errorMessage = 'Malformed V5 authorization result.',
+): unknown {
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw new Error('Malformed V5 authorization result.');
+    if (!Number.isFinite(value)) throw new Error(errorMessage);
     return value;
   }
   if (value === undefined) return undefined;
-  if (typeof value !== 'object') throw new Error('Malformed V5 authorization result.');
-  if (seen.has(value)) throw new Error('Malformed V5 authorization result.');
-  if ('toJSON' in value) throw new Error('Malformed V5 authorization result.');
+  if (typeof value !== 'object') throw new Error(errorMessage);
+  if (seen.has(value)) throw new Error(errorMessage);
+  if ('toJSON' in value) throw new Error(errorMessage);
   seen.add(value);
   try {
     if (Array.isArray(value)) {
       const length = value.length;
       const out = new Array<unknown>(length);
       for (let i = 0; i < length; i += 1) {
-        if (!hasOwn(value, String(i))) throw new Error('Malformed V5 authorization result.');
-        out[i] = clonePlainJsonValue(value[i], seen);
+        if (!hasOwn(value, String(i))) throw new Error(errorMessage);
+        out[i] = clonePlainJsonValue(value[i], seen, errorMessage);
       }
       return out;
     }
-    if (!isPlainRecord(value)) throw new Error('Malformed V5 authorization result.');
-    const out: Record<string, unknown> = {};
+    if (!isPlainRecord(value)) throw new Error(errorMessage);
+    const out: Record<string, unknown> =
+      Object.getPrototypeOf(value) === null ? Object.create(null) : {};
     for (const key of Object.keys(value)) {
-      out[key] = clonePlainJsonValue(value[key], seen);
+      Object.defineProperty(out, key, {
+        value: clonePlainJsonValue(value[key], seen, errorMessage),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
     }
     return out;
   } finally {
