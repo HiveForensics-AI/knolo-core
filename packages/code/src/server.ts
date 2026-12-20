@@ -25,9 +25,11 @@ export function createCodeMcpServer(): McpServer {
     {
       description:
         'Report whether the local code Knowledge Image pin exists. Call this before reading whole source files.',
-      inputSchema: z.object({
-        root: z.string().min(1).optional(),
-      }),
+      inputSchema: z
+        .object({
+          root: z.string().min(1).optional(),
+        })
+        .strict(),
       annotations: readOnly,
     },
     async ({ root }) => respond(await codeImageStatus(root))
@@ -38,9 +40,11 @@ export function createCodeMcpServer(): McpServer {
     {
       description:
         'Rebuild the local V4 code Knowledge Image for a workspace. The raw sources stay on disk. The image stores chunks and structure skeletons.',
-      inputSchema: z.object({
-        root: z.string().min(1).optional(),
-      }),
+      inputSchema: z
+        .object({
+          root: z.string().min(1).optional(),
+        })
+        .strict(),
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
@@ -56,13 +60,15 @@ export function createCodeMcpServer(): McpServer {
     {
       description:
         'Search the code image for a few lexical chunks. Prefer this after code_image_structure. Query expansion and embeddings are off.',
-      inputSchema: z.object({
-        query: z.string().min(1),
-        root: z.string().min(1).optional(),
-        topK: z.number().int().min(1).max(20).optional(),
-        path: z.string().min(1).optional(),
-        type: kinds.optional(),
-      }),
+      inputSchema: z
+        .object({
+          query: z.string().min(1),
+          root: z.string().min(1).optional(),
+          topK: z.number().int().min(1).max(20).optional(),
+          path: z.string().min(1).optional(),
+          type: kinds.optional(),
+        })
+        .strict(),
       annotations: readOnly,
     },
     async (input) => respond(await codeImageQuery(input))
@@ -73,10 +79,12 @@ export function createCodeMcpServer(): McpServer {
     {
       description:
         'Return the signature skeleton for one file path or symbol. It is much smaller than the file.',
-      inputSchema: z.object({
-        pathOrSymbol: z.string().min(1),
-        root: z.string().min(1).optional(),
-      }),
+      inputSchema: z
+        .object({
+          pathOrSymbol: z.string().min(1),
+          root: z.string().min(1).optional(),
+        })
+        .strict(),
       annotations: readOnly,
     },
     async ({ pathOrSymbol, root }) =>
@@ -88,12 +96,14 @@ export function createCodeMcpServer(): McpServer {
     {
       description:
         'Return one chunk, or a UTF-8 byte range inside that chunk, after the agent has chosen an id.',
-      inputSchema: z.object({
-        chunkId: z.string().min(1),
-        root: z.string().min(1).optional(),
-        start: z.number().int().min(0).optional(),
-        end: z.number().int().min(0).optional(),
-      }),
+      inputSchema: z
+        .object({
+          chunkId: z.string().min(1),
+          root: z.string().min(1).optional(),
+          start: z.number().int().min(0).optional(),
+          end: z.number().int().min(0).optional(),
+        })
+        .strict(),
       annotations: readOnly,
     },
     async (input) => respond(await codeImageExpand(input))
