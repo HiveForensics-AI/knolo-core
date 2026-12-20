@@ -28,22 +28,47 @@ function ownField(record: Record<string, unknown>, key: string, path: string): u
   return record[key];
 }
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (i + 1 >= value.length) return true;
+      const next = value.charCodeAt(i + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function assertString(value: unknown, path: string): string {
   if (typeof value !== 'string') {
     throw new KiteError('KITE_GRAPH_INVALID', `${path} must be a string.`, path);
+  }
+  if (hasLoneSurrogate(value)) {
+    throw new KiteError(
+      'KITE_GRAPH_INVALID',
+      `${path} must not contain lone surrogates.`,
+      path
+    );
   }
   return value;
 }
 
 function assertNullableString(value: unknown, path: string): string | null {
-  if (value !== null && typeof value !== 'string') {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value !== 'string') {
     throw new KiteError(
       'KITE_GRAPH_INVALID',
       `${path} must be a string or null.`,
       path
     );
   }
-  return value;
+  return assertString(value, path);
 }
 
 function assertBoolean(value: unknown, path: string): boolean {
