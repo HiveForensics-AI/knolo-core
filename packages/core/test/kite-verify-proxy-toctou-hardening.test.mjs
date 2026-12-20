@@ -249,3 +249,22 @@ test('verifyKiteCertificate: Uint8Array view over SharedArrayBuffer is accepted 
   });
   assert.equal(res.ok, true);
 });
+
+test('verifyKiteCertificate: accepts real zero byteOffset Uint8Array and ArrayBuffer snapshots', async () => {
+  const { inputs, certificate, bytes } = await snapshotFixture();
+  const rawBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const zeroOffsetView = new Uint8Array(rawBuffer, 0, bytes.byteLength);
+  const viewRes = await verifyKiteCertificate({
+    ...inputs,
+    image: zeroOffsetView,
+    certificate,
+  });
+  assert.equal(viewRes.ok, true);
+
+  const bufRes = await verifyKiteCertificate({
+    ...inputs,
+    image: rawBuffer,
+    certificate,
+  });
+  assert.equal(bufRes.ok, true);
+});

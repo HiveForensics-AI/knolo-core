@@ -121,6 +121,10 @@ function snapshotValidBinaryImage(value: unknown): Uint8Array | null {
           !Number.isSafeInteger(bufferByteLength) ||
           !Number.isSafeInteger(byteOffset) ||
           !Number.isSafeInteger(byteLength) ||
+          Object.is(bufferByteLength, -0) ||
+          Object.is(byteOffset, -0) ||
+          Object.is(byteLength, -0) ||
+          bufferByteLength < 0 ||
           byteOffset < 0 ||
           byteLength < 0 ||
           byteOffset + byteLength > bufferByteLength
@@ -141,7 +145,7 @@ function snapshotValidBinaryImage(value: unknown): Uint8Array | null {
         value,
         []
       ) as number;
-      if (!Number.isSafeInteger(byteLength) || byteLength < 0) {
+      if (!Number.isSafeInteger(byteLength) || Object.is(byteLength, -0) || byteLength < 0) {
         return null;
       }
       return copyBytes(value as ArrayBuffer, 0, byteLength);
