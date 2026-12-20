@@ -173,15 +173,28 @@ async function readFlightLogBinding(imagePath) {
 const FATAL_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 
 export function readEvents(file) {
-  const resolved = path.resolve(process.cwd(), file);
-  const stat = statSync(resolved);
-  if (!stat.isFile()) throw new Error(`FLIGHT_EVENTS_INVALID: ${file} is not a file.`);
-  if (stat.size > MAX_FLIGHT_EVENT_BYTES) {
-    throw new Error(`FLIGHT_EVENTS_TOO_LARGE: ${file} is ${stat.size} bytes; limit is ${MAX_FLIGHT_EVENT_BYTES}.`);
+  let rawBytes;
+  try {
+    rawBytes = readBounded(file, MAX_FLIGHT_EVENT_BYTES);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.startsWith('KAR_INPUT_TOO_LARGE:')) {
+      throw new Error(
+        message.replace(/^KAR_INPUT_TOO_LARGE:/, 'FLIGHT_EVENTS_TOO_LARGE:'),
+        { cause: error }
+      );
+    }
+    if (message.startsWith('KAR_INPUT_NOT_A_FILE:')) {
+      throw new Error(`FLIGHT_EVENTS_INVALID: ${file} is not a file.`, { cause: error });
+    }
+    if (message.startsWith('KAR_INPUT_PATH_INVALID:')) {
+      throw new Error(`FLIGHT_EVENTS_INVALID: ${message}`, { cause: error });
+    }
+    throw error;
   }
   let parsed;
   try {
-    const text = FATAL_UTF8_DECODER.decode(readBounded(file, MAX_FLIGHT_EVENT_BYTES));
+    const text = FATAL_UTF8_DECODER.decode(rawBytes);
     parsed = JSON.parse(text);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
