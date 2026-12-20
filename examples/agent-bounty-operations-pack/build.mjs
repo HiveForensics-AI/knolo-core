@@ -19,12 +19,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../..');
 const box = path.join(repo, 'packages/box/bin/knolo-box.mjs');
 const cli = path.join(repo, 'packages/cli/bin/knolo.mjs');
-const scratch = mkdtempSync(path.join(os.tmpdir(), 'knolo-bounty-ops-'));
 const verification = path.join(here, 'verification');
 const mode = process.argv[2] ?? '--write';
 if (!['--write', '--check'].includes(mode) || process.argv.length > 3) {
   throw new Error('usage: node build.mjs [--write|--check]');
 }
+const scratch = mkdtempSync(path.join(os.tmpdir(), 'knolo-bounty-ops-'));
 
 function run(bin, args) {
   const result = spawnSync(process.execPath, [bin, ...args], {

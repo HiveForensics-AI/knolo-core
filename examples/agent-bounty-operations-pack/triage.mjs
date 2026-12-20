@@ -3,12 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const rails = new Set([
-  'wise-hkd-bank',
-  'wise-cny-alipay',
-  'paypal',
-  'usdc-solana',
-]);
+const rails = new Set(['wise-hkd-bank', 'wise-cny-alipay', 'paypal']);
 const fundingStates = new Set(['escrowed', 'promised', 'unverified']);
 
 function isoDate(value, field) {

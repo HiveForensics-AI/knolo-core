@@ -29,7 +29,7 @@ test('a published contest is only ready to attempt, with zero earned', () => {
 
 test('a stale listing and missing payout rail hold the work for rechecking', () => {
   const offer = fixture('contest.json');
-  const operator = { payoutRails: ['usdc-solana'] };
+  const operator = { payoutRails: ['wise-cny-alipay'] };
   const result = triageOpportunity(offer, operator, '2026-12-21T15:00:00Z');
   assert.equal(result.decision, 'hold');
   assert.deepEqual(result.reasons, [
