@@ -706,3 +706,21 @@ test('Cortex verify uses the pinned graph for a trace from a bound session', asy
   assert.equal(verified.traceRoot, found.receipt.traceRoot);
   assert.equal(verified.receipt.graphSha256, loaded.parameters.karGraphSha256);
 });
+
+test('Cortex verify prefers the trace question over an unrelated item question', async () => {
+  const { image, parameters } = await fixture({ operation: 'cortexVerify' });
+  const session = await createCortexSession({ image: image.bytes });
+  const trace = await askCortex(session, {
+    question: 'refunds',
+    mode: 'find_relevant',
+  });
+  parameters.trace = JSON.stringify(trace);
+  const items = [{ json: { question: 'monthly plans' } }];
+  const [output] = await execute(parameters, items);
+  assert.equal(output[0].json.status, 'verified');
+  assert.equal(output[0].json.traceRoot, trace.receipt.traceRoot);
+
+  parameters.question = 'monthly plans';
+  const [explicit] = await execute(parameters, items);
+  assert.equal(explicit[0].json.status, 'CORTEX_ROOT_MISMATCH');
+});
