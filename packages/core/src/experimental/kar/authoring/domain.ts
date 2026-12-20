@@ -257,7 +257,7 @@ function planFromTemplate(template: Record<string, unknown>, _path: string): Ret
   let anchor: unknown;
   if (template.anchor.mode === 'recompute') {
     anchor = { mode: 'recompute', procedure: template.anchor.procedure };
-  } else if (template.anchor.mode === 'supplied' && typeof template.anchor.concept === 'string') {
+  } else if (template.anchor.mode === 'supplied' && typeof template.anchor.concept === 'string' && template.anchor.concept.length > 0) {
     const witness: { nodeId: string; queryTerm?: string } = { nodeId: cegNodeId(template.anchor.concept) };
     if (template.anchor.queryTerm !== undefined) {
       if (typeof template.anchor.queryTerm !== 'string') return null;
