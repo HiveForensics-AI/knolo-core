@@ -36,7 +36,7 @@ function fakeService() {
   };
 }
 
-test('KITE jsonObject snapshots getters once, preserves cycles, handles typed arrays fast, and skips Object.prototype setters', () => {
+test('KITE jsonObject snapshots getters once, preserves cycles, handles typed arrays fast, and defines own data descriptors cleanly', () => {
   const srv = fakeServer();
   registerKiteTools(srv, {
     service: fakeService(),
@@ -189,7 +189,7 @@ test('KITE jsonObject snapshots getters once, preserves cycles, handles typed ar
   assert.equal(topContractReads, 1);
   assert.deepEqual(topToctouRes.data.contract, { ok: true });
 
-  // 6) Object.prototype setters are not invoked when snapshotting nested plain objects.
+  // 6) Nested plain objects are cloned as fresh own data descriptors and non-plain prototype setters are not invoked.
   const probeInput = {};
   Object.defineProperty(probeInput, '__knoloKiteSetterProbe__', {
     value: 'clean',
@@ -197,25 +197,60 @@ test('KITE jsonObject snapshots getters once, preserves cycles, handles typed ar
     writable: true,
     configurable: true,
   });
+  const res = evalSchema.safeParse({
+    mountId: 'm1',
+    contract: { nested: probeInput },
+    rules: {},
+  });
+  assert.equal(res.success, true);
+  assert.notEqual(res.data.contract.nested, probeInput);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(
+      res.data.contract.nested,
+      '__knoloKiteSetterProbe__'
+    ),
+    {
+      value: 'clean',
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    }
+  );
   let setterCalls = 0;
-  Object.defineProperty(Object.prototype, '__knoloKiteSetterProbe__', {
+  const customProto = {};
+  Object.defineProperty(customProto, '__knoloKiteSetterProbe__', {
     configurable: true,
     set() {
       setterCalls += 1;
     },
   });
-  try {
-    const res = evalSchema.safeParse({
-      mountId: 'm1',
-      contract: { nested: probeInput },
-      rules: {},
-    });
-    assert.equal(res.success, true);
-    assert.equal(res.data.contract.nested.__knoloKiteSetterProbe__, 'clean');
-    assert.equal(setterCalls, 0);
-  } finally {
-    delete Object.prototype.__knoloKiteSetterProbe__;
-  }
+  const protoInput = Object.create(customProto);
+  Object.defineProperty(protoInput, '__knoloKiteSetterProbe__', {
+    value: 'clean',
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+  const protoRes = evalSchema.safeParse({
+    mountId: 'm1',
+    contract: { nested: protoInput },
+    rules: {},
+  });
+  assert.equal(protoRes.success, true);
+  assert.equal(setterCalls, 0);
+  const protoOwnRes = evalSchema.safeParse({
+    mountId: 'm1',
+    contract: {
+      nested: Object.defineProperty(Object.create(customProto), '__proto__', {
+        value: { polluted: true },
+        enumerable: true,
+        configurable: true,
+      }),
+    },
+    rules: {},
+  });
+  assert.equal(protoOwnRes.success, false);
+  assert.equal(setterCalls, 0);
 });
 
 test('KITE MCP tools preserve valid listTools JSON schemas and round-trip evaluate/verify over MCP transport', async () => {
