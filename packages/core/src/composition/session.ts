@@ -115,7 +115,32 @@ export function openComposedSession(record: unknown, material: CompositionVerify
 }
 
 export function queryComposedSession(session: ComposedSession, input: ComposedQueryInput): ComposedQueryResult {
-  if (!isPlainObject(session) || !hasOwn(session, 'record') || !isPlainObject(session.record) || !Array.isArray(session.record.members)) {
+  if (!isPlainObject(session)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
+  }
+  const record = ownField(session, 'record');
+  const rawMembers = isPlainObject(record) ? ownField(record, 'members') : undefined;
+  if (!isPlainObject(record) || !Array.isArray(rawMembers)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
+  }
+  const compositionRoot = ownField(session, 'compositionRoot') as Digest;
+  const material = ownField(session, 'material') as Record<string, MemberMaterial> | undefined;
+  const membersLen = rawMembers.length;
+  const members: Array<{ alias: string; kind: MemberKind }> = [];
+  for (let i = 0; i < membersLen; i += 1) {
+    if (!hasOwn(rawMembers, i)) {
+      throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
+    }
+    const item = rawMembers[i];
+    if (!isPlainObject(item)) {
+      throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
+    }
+    members.push({
+      alias: ownField(item, 'alias') as string,
+      kind: ownField(item, 'kind') as MemberKind,
+    });
+  }
+  if (rawMembers.length !== membersLen) {
     throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
   }
   if (!isPlainObject(input)) {
@@ -156,19 +181,27 @@ export function queryComposedSession(session: ComposedSession, input: ComposedQu
     ...(rawRequireQueryable !== undefined ? { requireQueryable: rawRequireQueryable } : {}),
   };
   const results: ComposedQueryMemberResult[] = [];
-  for (const member of session.record.members) {
-    results.push(queryMember(session, member.alias, member.kind, eql, question, snapInput));
+  for (const member of members) {
+    results.push(queryMember(material, member.alias, member.kind, eql, question, snapInput));
   }
-  return { compositionRoot: session.compositionRoot, results };
+  return { compositionRoot, results };
 }
 
 export function evaluateComposedKar(
   session: ComposedSession,
   input: { alias: string; proposition: string; plan: unknown },
 ): { compositionRoot: Digest; alias: string; evaluation: KarEvaluation } {
-  if (!isPlainObject(session) || !hasOwn(session, 'record') || !isPlainObject(session.record) || !Array.isArray(session.record.members)) {
+  if (!isPlainObject(session)) {
     throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
   }
+  const record = ownField(session, 'record');
+  const rawMembers = isPlainObject(record) ? ownField(record, 'members') : undefined;
+  if (!isPlainObject(record) || !Array.isArray(rawMembers)) {
+    throw new CompositionError('COMPOSITION_INVALID', 'Composed session is malformed.', 'session');
+  }
+  const compositionRoot = ownField(session, 'compositionRoot') as Digest;
+  const material = ownField(session, 'material') as Record<string, MemberMaterial> | undefined;
+  const rawHostBytes = ownField(session, 'hostBytes');
   if (!isPlainObject(input)) {
     throw new CompositionError('COMPOSITION_INVALID', 'KAR evaluation input must be an object.', 'kar');
   }
@@ -181,34 +214,48 @@ export function evaluateComposedKar(
   if (typeof proposition !== 'string' || !proposition.trim()) {
     throw new CompositionError('COMPOSITION_INVALID', 'KAR proposition must be a non-empty string.', alias);
   }
-  const member = session.record.members.find((item) => item.alias === alias);
-  if (!member || member.kind !== 'kar-sidecar') {
+  let matchedMember: { alias: string; kind: unknown; bindsTo: unknown } | undefined;
+  for (let i = 0; i < rawMembers.length; i += 1) {
+    if (!hasOwn(rawMembers, i)) continue;
+    const item = rawMembers[i];
+    if (!isPlainObject(item)) continue;
+    const itemAlias = ownField(item, 'alias');
+    if (itemAlias === alias) {
+      matchedMember = { alias: itemAlias, kind: ownField(item, 'kind'), bindsTo: ownField(item, 'bindsTo') };
+      break;
+    }
+  }
+  if (!matchedMember || matchedMember.kind !== 'kar-sidecar') {
     throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'Alias is not a KAR sidecar.', alias);
   }
-  const graphBytes = bytesOf(ownMaterial(session.material, member.alias));
-  if (!graphBytes) throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'KAR sidecar bytes are missing.', member.alias);
-  const imageBytes = member.bindsTo === 'host' ? copyNonDetachedBytes(ownField(session, 'hostBytes')) : bytesOf(ownMaterial(session.material, member.bindsTo));
-  if (!imageBytes) throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR image bytes are missing.', member.alias);
+  const graphBytes = bytesOf(ownMaterial(material, matchedMember.alias));
+  if (!graphBytes) throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'KAR sidecar bytes are missing.', matchedMember.alias);
+  const imageBytes = matchedMember.bindsTo === 'host'
+    ? copyNonDetachedBytes(rawHostBytes)
+    : typeof matchedMember.bindsTo === 'string'
+      ? bytesOf(ownMaterial(material, matchedMember.bindsTo))
+      : undefined;
+  if (!imageBytes) throw new CompositionError('COMPOSITION_KAR_UNBOUND', 'KAR image bytes are missing.', matchedMember.alias);
   try {
-    const kar = createKarSession({ image: imageBytes, graph: parseGraph(graphBytes, member.alias) });
+    const kar = createKarSession({ image: imageBytes, graph: parseGraph(graphBytes, matchedMember.alias) });
     const evaluation = evaluateKar(kar, { proposition, plan });
-    return { compositionRoot: session.compositionRoot, alias: member.alias, evaluation };
+    return { compositionRoot, alias: matchedMember.alias, evaluation };
   } catch (error) {
     if (error instanceof CompositionError) throw error;
-    if (error instanceof KarError) throw new CompositionError('COMPOSITION_KAR_UNBOUND', error.message, member.alias, error);
-    throw new CompositionError('COMPOSITION_KAR_UNBOUND', error instanceof Error ? error.message : String(error), member.alias, error);
+    if (error instanceof KarError) throw new CompositionError('COMPOSITION_KAR_UNBOUND', error.message, matchedMember.alias, error);
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', error instanceof Error ? error.message : String(error), matchedMember.alias, error);
   }
 }
 
 function queryMember(
-  session: ComposedSession,
+  material: Record<string, MemberMaterial> | undefined,
   alias: string,
   kind: MemberKind,
   eql: string | undefined,
   question: string | undefined,
   input: ComposedQueryInput,
 ): ComposedQueryMemberResult {
-  const bytes = bytesOf(ownMaterial(session.material, alias));
+  const bytes = bytesOf(ownMaterial(material, alias));
   if (kind === 'v5-image' && eql && bytes) return queryImage(alias, bytes, eql, input);
   if (kind === 'v4-pack' && question && bytes) return queryPack(alias, bytes, question);
   if (input.requireQueryable) {
@@ -266,15 +313,72 @@ function queryPack(alias: string, bytes: Uint8Array, question: string): Composed
   }
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag
 )?.get;
-const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
 const sharedArrayBufferByteLength =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
     : undefined;
+const dataViewByteLengthGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const mapSizeGetter = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const setSizeGetter = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const dateValueOf = Date.prototype.valueOf;
+const regExpSourceGetter = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const promiseThen = Promise.prototype.then;
+const numberValueOf = Number.prototype.valueOf;
+const stringValueOf = String.prototype.valueOf;
+const booleanValueOf = Boolean.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const bigIntValueOf = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const objectToString = Object.prototype.toString;
+const errorIsError = (Error as { isError?: (value: unknown) => boolean }).isError;
+const noop = (): void => {};
+
+function hasErrorBrand(value: object): boolean {
+  if (errorIsError?.(value)) return true;
+  if (hasOwn(value, Symbol.toStringTag)) return true;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype && Symbol.toStringTag in value) return true;
+    return objectToString.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
+
+function hasInternalSlot(fn: (() => unknown) | undefined, value: unknown): boolean {
+  if (!fn) return false;
+  try {
+    fn.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -286,37 +390,61 @@ function ownField(value: Record<string, unknown>, key: string): unknown {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  if (typedArrayTagGetter) {
+    try {
+      if (typedArrayTagGetter.call(value) !== undefined) return false;
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  if (hasInternalSlot(dataViewByteLengthGetter, value)) return false;
+  if (hasInternalSlot(arrayBufferByteLengthGetter, value)) return false;
+  if (hasInternalSlot(sharedArrayBufferByteLength, value)) return false;
+  if (hasInternalSlot(mapSizeGetter, value)) return false;
+  if (hasInternalSlot(setSizeGetter, value)) return false;
+  if (hasInternalSlot(dateValueOf, value)) return false;
+  if (hasInternalSlot(regExpSourceGetter, value)) return false;
+  if (hasInternalSlot(numberValueOf, value)) return false;
+  if (hasInternalSlot(stringValueOf, value)) return false;
+  if (hasInternalSlot(booleanValueOf, value)) return false;
+  if (hasInternalSlot(symbolValueOf, value)) return false;
+  if (hasInternalSlot(bigIntValueOf, value)) return false;
+  try { weakMapHas.call(value, value); return false; } catch { /* not a WeakMap */ }
+  try { weakSetHas.call(value, value); return false; } catch { /* not a WeakSet */ }
+  try { promiseThen.call(value, noop, noop); return false; } catch { /* not a Promise */ }
+  if (hasErrorBrand(value)) return false;
+  const tag = objectToString.call(value);
+  if (tag === '[object Arguments]') return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
-  try {
-    return typedArrayTagGetter?.call(value) === 'Uint8Array';
-  } catch {
-    return false;
+  if (typedArrayTagGetter) {
+    try {
+      return typedArrayTagGetter.call(value) === 'Uint8Array';
+    } catch {
+      return false;
+    }
   }
+  return value instanceof Uint8Array;
 }
 
 function copyNonDetachedBytes(value: unknown): Uint8Array | undefined {
   if (!isUint8Array(value)) return undefined;
   try {
-    const buffer = value.buffer;
-    let isShared = false;
-    if (sharedArrayBufferByteLength) {
-      try {
-        sharedArrayBufferByteLength.call(buffer);
-        isShared = true;
-      } catch {
-        isShared = false;
-      }
-    }
-    if (!isShared) {
-      arrayBufferSlice.call(buffer, 0, 0);
-    }
-    return Uint8Array.from(value);
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
+    const byteOffset = typedArrayByteOffsetGetter
+      ? (typedArrayByteOffsetGetter.call(value) as number)
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? (typedArrayByteLengthGetter.call(value) as number)
+      : value.byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength).slice();
   } catch {
     return undefined;
   }
@@ -388,17 +516,25 @@ function snapshotMemberEntry(entry: unknown, path: string): MemberMaterial {
     } else if (key === 'members' && val !== undefined) {
       out[key] = snapshotMembersMap(val, path);
     } else if (key === 'files' && Array.isArray(val)) {
+      const filesLen = val.length;
       const filesCopy: { path: string; bytes: Uint8Array }[] = [];
-      for (let i = 0; i < val.length; i += 1) {
-        if (!hasOwn(val, i) || !isPlainObject(val[i])) {
+      for (let i = 0; i < filesLen; i += 1) {
+        if (!hasOwn(val, i)) {
           throw new CompositionError('COMPOSITION_INVALID', 'Composition file entry is malformed.', path);
         }
-        const fPath = ownField(val[i], 'path');
-        const fBytes = copyNonDetachedBytes(ownField(val[i], 'bytes'));
+        const fileEntry = val[i];
+        if (!isPlainObject(fileEntry)) {
+          throw new CompositionError('COMPOSITION_INVALID', 'Composition file entry is malformed.', path);
+        }
+        const fPath = ownField(fileEntry, 'path');
+        const fBytes = copyNonDetachedBytes(ownField(fileEntry, 'bytes'));
         if (typeof fPath !== 'string' || !fBytes) {
           throw new CompositionError('COMPOSITION_INVALID', 'Composition file entry is malformed.', path);
         }
         filesCopy.push({ path: fPath, bytes: fBytes });
+      }
+      if (val.length !== filesLen) {
+        throw new CompositionError('COMPOSITION_INVALID', 'Composition file entry is malformed.', path);
       }
       out[key] = filesCopy;
     } else {
