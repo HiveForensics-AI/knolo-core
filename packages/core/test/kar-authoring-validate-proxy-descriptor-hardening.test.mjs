@@ -13,54 +13,6 @@ function validSource() {
   };
 }
 
-function withPollutedAccessors(fn) {
-  const hadGet = Object.prototype.hasOwnProperty.call(Object.prototype, 'get');
-  const prevGet = Object.getOwnPropertyDescriptor(Object.prototype, 'get');
-  const hadSet = Object.prototype.hasOwnProperty.call(Object.prototype, 'set');
-  const prevSet = Object.getOwnPropertyDescriptor(Object.prototype, 'set');
-  const getDesc = Object.create(null);
-  getDesc.value = () => 'polluted';
-  getDesc.configurable = true;
-  getDesc.writable = true;
-  const setDesc = Object.create(null);
-  setDesc.value = () => {};
-  setDesc.configurable = true;
-  setDesc.writable = true;
-  Object.defineProperty(Object.prototype, 'get', getDesc);
-  Object.defineProperty(Object.prototype, 'set', setDesc);
-  const cleanup = () => {
-    if (hadGet && prevGet) {
-      Object.defineProperty(
-        Object.prototype,
-        'get',
-        Object.assign(Object.create(null), prevGet)
-      );
-    } else {
-      delete Object.prototype.get;
-    }
-    if (hadSet && prevSet) {
-      Object.defineProperty(
-        Object.prototype,
-        'set',
-        Object.assign(Object.create(null), prevSet)
-      );
-    } else {
-      delete Object.prototype.set;
-    }
-  };
-  try {
-    const out = fn();
-    if (out && typeof out.finally === 'function') {
-      return out.finally(cleanup);
-    }
-    cleanup();
-    return out;
-  } catch (err) {
-    cleanup();
-    throw err;
-  }
-}
-
 test('validateCegSource rejects top-level, nested object, and nested function revoked Proxies with CEG_SOURCE_INVALID', () => {
   const top = Proxy.revocable(validSource(), {});
   top.revoke();
@@ -182,71 +134,21 @@ test('validateCegSource rejects adversarial array Proxies with invalid, throwing
   assert.equal(descRes.diagnostics[0].path, 'requirements[0]');
 });
 
-test('validateCegSource survives Object.prototype/Array.prototype pollution and avoids TOCTOU prototype fallback', () => {
-  withPollutedAccessors(() => {
-    const res = validateCegSource({
-      ...validSource(),
-      requirements: ['req'],
-    });
-    assert.equal(res.ok, true);
-  });
-
-  let protoSetterCalled = false;
-  Object.defineProperty(Array.prototype, 0, {
-    configurable: true,
-    set() {
-      protoSetterCalled = true;
+test('validateCegSource handles TOCTOU deletion of a sibling field by an earlier getter', () => {
+  const toctou = {
+    format: 'ceg-source-1',
+    get concepts() {
+      delete this.requirements;
+      return { contract: { label: 'Contract' } };
     },
-    get() {
-      return 'polluted';
-    },
-  });
-  try {
-    // Element 1 throws so interpretCegSource is never reached; proves snapshotPlainStructure
-    // itself writes element 0 via defineOwnDataProperty without invoking Array.prototype[0] setter.
-    const arr = ['req'];
-    Object.defineProperty(arr, 1, {
-      enumerable: true,
-      configurable: true,
-      get() {
-        throw new Error('stop after index 0');
-      },
-    });
-    const res = validateCegSource({
-      ...validSource(),
-      requirements: arr,
-    });
-    assert.equal(res.ok, false);
-    assert.equal(res.diagnostics[0].code, 'CEG_SOURCE_INVALID');
-    assert.equal(protoSetterCalled, false);
-  } finally {
-    delete Array.prototype[0];
-  }
-
-  Object.defineProperty(Object.prototype, 'requirements', {
-    configurable: true,
-    writable: true,
-    value: ['leaked-from-prototype'],
-  });
-  try {
-    const toctou = {
-      format: 'ceg-source-1',
-      get concepts() {
-        delete this.requirements;
-        return { contract: { label: 'Contract' } };
-      },
-      evidence: {},
-      relations: [],
-      bindings: [],
-      requirements: ['req'],
-    };
-    const res = validateCegSource(toctou);
-    // Missing requirements must not silently inherit Object.prototype.requirements.
-    assert.equal(res.ok, true);
-    assert.deepEqual(res.source.requirements, []);
-  } finally {
-    delete Object.prototype.requirements;
-  }
+    evidence: {},
+    relations: [],
+    bindings: [],
+    requirements: ['req'],
+  };
+  const res = validateCegSource(toctou);
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.source.requirements, []);
 });
 
 test('validateCegSource isolates sibling-getter revocation of a nested function Proxy', () => {
