@@ -1464,7 +1464,7 @@ export function renderSearchTable(packs) {
       pack.license ?? '',
       pack.pulls ?? 0,
       pack.description ?? '',
-    ].map((value) => String(value))
+    ].map((v) => String(v).replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/gu, ' '))
   );
   const widths = [24, 9, 6, 11, 8];
   const header = [
