@@ -101,6 +101,24 @@ test('V5 query verification rejects an extra hit field', () => {
   );
 });
 
+test('V5 query verification preserves own __proto__ fields from JSON when comparing hits', () => {
+  const image = fixtureImage();
+  const result = queryKnowledgeImageV5(
+    image,
+    'FROM metadata SEARCH "hello" LIMIT 10'
+  );
+  for (const value of [null, 'extra', { joinedObjectIds: ['unexpected'] }]) {
+    const hit = JSON.parse(
+      JSON.stringify({ ...result.hits[0], ['__proto__']: value })
+    );
+    assert.ok(Object.hasOwn(hit, '__proto__'));
+    assert.throws(
+      () => verifyKnowledgeQueryResultV5(image, { ...result, hits: [hit] }),
+      /V5 query result root mismatch/
+    );
+  }
+});
+
 test('V5 EQL filters scalar metadata and normalize AND order', () => {
   const image = createKnowledgeImageV5({
     objects: [
@@ -129,6 +147,30 @@ test('V5 EQL filters scalar metadata and normalize AND order', () => {
   assert.equal(first.hits[0].kind, 'chunk');
 });
 
+test('an executable plan object is validated before it runs', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('Alpha'), meta: { rank: 1 } },
+    ],
+  });
+  const base = {
+    version: 1,
+    source: 'knowledge-image-v5',
+    kind: null,
+    filters: [],
+    search: null,
+    limit: 10,
+  };
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: 0 }), /limit/i);
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: 1001 }), /limit/i);
+  assert.throws(() => queryKnowledgeImageV5(image, { ...base, limit: -1 }), /limit/i);
+  assert.throws(
+    () => queryKnowledgeImageV5(image, { ...base, orderBy: { field: 'rank', direction: 'DESC' } }),
+    /ordering/i
+  );
+  assert.equal(queryKnowledgeImageV5(image, base).hits.length, 1);
+});
+
 test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   const image = createKnowledgeImageV5({
     objects: [
@@ -143,6 +185,14 @@ test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   );
   assert.equal(result.hits.length, 1);
   verifyKnowledgeQueryResultV5(image, result);
+});
+
+test('V5 executable plans reject empty searches', () => {
+  const plan = parseKnowledgeQueryV5('FROM metadata');
+  assert.throws(
+    () => queryKnowledgeImageV5(fixtureImage(), { ...plan, search: '' }),
+    /malformed.*plan/i
+  );
 });
 
 test('V5 EQL rejects unsupported or unbounded expressions', () => {

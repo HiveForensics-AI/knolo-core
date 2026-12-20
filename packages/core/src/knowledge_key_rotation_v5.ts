@@ -120,7 +120,7 @@ export function verifyKnowledgeKeyRotationV5(
   }
   if (keyring.keys.some((existing) => existing.principal === record.principal && existing.keyId === record.keyId)) throw new Error('V5 key rotation key ID already exists.');
   const key = options.resolveKey(record.issuer, record.algorithm, record.issuerKeyId);
-  if (!(key instanceof Uint8Array) || !bytesEqual(key, issuerKey.publicKey) || !options.verifySignature(record.algorithm, key, keyRotationPayloadV1(record), record.signature)) throw new Error('V5 key rotation signature verification failed.');
+  if (!(key instanceof Uint8Array) || !bytesEqual(key, issuerKey.publicKey) || options.verifySignature(record.algorithm, key, keyRotationPayloadV1(record), record.signature) !== true) throw new Error('V5 key rotation signature verification failed.');
 }
 
 export async function verifyKnowledgeKeyRotationV5Async(
@@ -139,7 +139,7 @@ export async function verifyKnowledgeKeyRotationV5Async(
   }
   if (keyring.keys.some((existing) => existing.principal === record.principal && existing.keyId === record.keyId)) throw new Error('V5 key rotation key ID already exists.');
   const key = options.resolveKey(record.issuer, record.algorithm, record.issuerKeyId);
-  if (!(key instanceof Uint8Array) || !bytesEqual(key, issuerKey.publicKey) || !await options.verifySignature(record.algorithm, key, keyRotationPayloadV1(record), record.signature)) throw new Error('V5 key rotation signature verification failed.');
+  if (!(key instanceof Uint8Array) || !bytesEqual(key, issuerKey.publicKey) || (await options.verifySignature(record.algorithm, key, keyRotationPayloadV1(record), record.signature)) !== true) throw new Error('V5 key rotation signature verification failed.');
 }
 
 export function applyKnowledgeKeyRotationV5(
@@ -168,7 +168,9 @@ function applyVerifiedKeyRotation(keyring: KnowledgeAuthorityKeyringV1, record: 
   const keys = keyring.keys.map((key) => ({ ...key, publicKey: new Uint8Array(key.publicKey) }));
   if (record.previousKeyId !== undefined) {
     const previous = keys.find((key) => key.principal === record.principal && key.keyId === record.previousKeyId);
-    if (previous && previous.revokedAt === undefined) previous.revokedAt = record.notBefore;
+    // The predecessor stops at the new key's notBefore. A later scheduled
+    // revocation must not keep the rotated-away key usable past the rotation.
+    if (previous && (previous.revokedAt === undefined || previous.revokedAt > record.notBefore)) previous.revokedAt = record.notBefore;
   }
   keys.push({
     version: 1,
@@ -184,7 +186,7 @@ function applyVerifiedKeyRotation(keyring: KnowledgeAuthorityKeyringV1, record: 
 }
 
 function validateKeyring(keyring: KnowledgeAuthorityKeyringV1): void {
-  if (keyring.version !== 1 || !Number.isSafeInteger(keyring.sequence) || keyring.sequence < 0 || !Array.isArray(keyring.keys) || !Array.isArray(keyring.rotations)) throw new Error('Malformed V5 authority keyring.');
+  if (!keyring || typeof keyring !== 'object' || keyring.version !== 1 || !isNonNegativeSafeInteger(keyring.sequence) || !Array.isArray(keyring.keys) || !Array.isArray(keyring.rotations)) throw new Error('Malformed V5 authority keyring.');
   const ids = new Set<string>();
   for (const key of keyring.keys) {
     validateKey(key);

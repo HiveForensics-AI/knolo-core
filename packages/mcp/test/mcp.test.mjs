@@ -2877,6 +2877,31 @@ test('kite tools evaluate a certificate and fail closed', async () => {
   }
 });
 
+test('KITE evaluation rejects certificates larger than the verification limit', async () => {
+  const docs = await kiteDocs();
+  const largeObjects = Array.from({ length: 20 }, (_, index) => ({
+    ...kiteObjects()[index % 2],
+    meta: { source: `${String(index).padStart(2, '0')}-${'x'.repeat(3300)}` },
+  }));
+  const { config, root } = await fixture({ objects: largeObjects });
+  config.mounts[0].kite = {};
+  const { client } = await connected(config);
+  try {
+    const result = await call(client, 'knolo_kite_evaluate', {
+      mountId: 'support-policy',
+      contract: docs.contract,
+      rules: docs.rules,
+      completeness: docs.completeness,
+      asOf: '2026-11-10',
+    });
+    assert.equal(result.isError, true);
+    assert.match(textOf(result), /^QUERY_INVALID: certificate exceeds /);
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a mount without kite is not a KITE target', async () => {
   const docs = await kiteDocs();
   const opted = await fixture({ objects: kiteObjects() });

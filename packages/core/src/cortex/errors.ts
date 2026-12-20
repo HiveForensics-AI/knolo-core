@@ -21,6 +21,14 @@ export class CortexError extends Error {
     this.name = 'CortexError';
     this.code = code;
     this.path = path;
-    if (cause !== undefined) Object.defineProperty(this, 'cause', { value: cause });
+    if (cause !== undefined) {
+      // Same descriptor as the cause that the Error constructor defines.
+      Object.defineProperty(this, 'cause', {
+        value: cause,
+        writable: true,
+        enumerable: false,
+        configurable: true,
+      });
+    }
   }
 }

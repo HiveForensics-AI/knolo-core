@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { KnoloPluginError } from '@knolo/tools';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { configPathFromArgs } from './config.js';
@@ -8,13 +9,76 @@ const USAGE = `knolo-mcp --config <absolute-path>
 Reads a pinned Knowledge Image config from --config or KNOLO_MCP_CONFIG.
 Logs go to stderr. Stdout is MCP JSON-RPC only.`;
 
+function formatArg(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 export async function startKnoloMcpCli(
   argv: readonly string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env
 ): Promise<void> {
-  if (argv.includes('--help') || argv.includes('-h')) {
+  if (!Array.isArray(argv)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP argv must be an array of argument strings.'
+    );
+  }
+  let help = false;
+  let seenConfig = false;
+  for (let index = 0; index < argv.length; index += 1) {
+    const hasArg = Object.prototype.hasOwnProperty.call(argv, index);
+    const arg = hasArg ? argv[index] : undefined;
+    if (!hasArg || typeof arg !== 'string') {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        `Unknown argument ${formatArg(arg)}.`
+      );
+    }
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+      continue;
+    }
+    if (arg === '--config') {
+      if (seenConfig) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          '--config may only be specified once.'
+        );
+      }
+      const hasValue = Object.prototype.hasOwnProperty.call(argv, index + 1);
+      const value = hasValue ? argv[index + 1] : undefined;
+      if (
+        !hasValue ||
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value === '-h' ||
+        value.startsWith('--') ||
+        !path.isAbsolute(value)
+      ) {
+        throw new KnoloPluginError(
+          'QUERY_INVALID',
+          '--config requires an absolute path.'
+        );
+      }
+      seenConfig = true;
+      index += 1;
+      continue;
+    }
+    throw new KnoloPluginError('QUERY_INVALID', `Unknown argument ${arg}.`);
+  }
+  if (help) {
     console.error(USAGE);
     return;
+  }
+  if (!env || typeof env !== 'object' || Array.isArray(env)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'Knolo MCP environment must be an object.'
+    );
   }
   const configPath = configPathFromArgs(argv, env);
   const opened = await openKnoloMcp(configPath);
@@ -28,7 +92,7 @@ export async function startKnoloMcpCli(
       `agentId ${opened.config.agentId} is not listed in any mount's agents array.`
     );
   }
-  serveStdio(() => opened.server);
+  serveStdio(() => opened.createServer());
   console.error('knolo-mcp: serving stdio');
 }
 

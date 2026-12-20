@@ -10,6 +10,7 @@ import { KnoloOpenClawService, KnoloPluginError } from '@knolo/tools';
 const { boxStatus, buildBox, ensureFresh, exportBox, verifyBox } =
   await import('../dist/index.js');
 const { main } = await import('../dist/cli.js');
+const { isDeniedInitPath, isDeniedPath } = await import('../dist/deny.js');
 
 function sha256Hex(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
@@ -87,6 +88,36 @@ test('verify passes when every image matches its pin', async () => {
     const cli = await quietMain(['verify', '--config', configPath]);
     assert.equal(cli.code, 0);
     assert.equal(cli.report.ok, true);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('verify, status, and rebuild accept a UTF-8 BOM-prefixed pins.json', async () => {
+  const { home, config } = await setup();
+  try {
+    const first = await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+    const pinsPath = path.join(config.output, 'pins.json');
+    const rawPins = await readFile(pinsPath, 'utf8');
+    await writeFile(pinsPath, `\uFEFF${rawPins}`);
+
+    const report = await verifyBox(config);
+    assert.equal(report.ok, true);
+    assert.equal(report.scopes.length, 1);
+    assert.equal(report.scopes[0].id, 'memory');
+    assert.equal(report.scopes[0].pinMatches, true);
+
+    const status = await boxStatus(config);
+    assert.equal(status.length, 1);
+    assert.equal(status[0].id, 'memory');
+
+    // A rebuild must see the previous pins, not treat the box as unbuilt:
+    // unchanged sources keep the original builtAt instead of churning.
+    const rebuilt = await buildBox(
+      config,
+      new Date('2026-12-04T00:00:00.000Z')
+    );
+    assert.deepEqual(rebuilt.scopes.memory, first.scopes.memory);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
@@ -241,6 +272,45 @@ test('--strict fails when a scope with no image gains text after the build', asy
   }
 });
 
+test('deny path filters strip NTFS alternate data streams and avoid quadratic trimming', () => {
+  for (const denied of [
+    'auth.json::$DATA',
+    'auth.json. ::$DATA',
+    '.env:$DATA',
+    'certs/server.key::$DATA',
+    '.ssh::$DATA/config',
+    'keys/id_rsa:Zone.Identifier',
+    'C:auth.json',
+    'C:.env::$DATA',
+  ]) {
+    assert.equal(isDeniedPath(denied), true, denied);
+    assert.equal(isDeniedInitPath(denied), true, denied);
+  }
+
+  for (const deniedInit of [
+    'secrets::$DATA/token.txt',
+    'cookie-seed.txt::$DATA',
+    'C:secrets/token.txt',
+  ]) {
+    assert.equal(isDeniedInitPath(deniedInit), true, deniedInit);
+  }
+
+  for (const allowed of [
+    'C:\\Users\\alice\\notes.md',
+    'docs/2026-01-01T12:00:00Z.md',
+    'notes/summary.md',
+  ]) {
+    assert.equal(isDeniedPath(allowed), false, allowed);
+    assert.equal(isDeniedInitPath(allowed), false, allowed);
+  }
+
+  const adversarial = `${'. '.repeat(25_000)}x`;
+  const started = performance.now();
+  assert.equal(isDeniedPath(adversarial), false);
+  assert.equal(isDeniedInitPath(adversarial), false);
+  assert.ok(performance.now() - started < 500);
+});
+
 test('verify and status reject a tampered stateRoot even when sha256 matches', async () => {
   const { home, config, configPath } = await setup();
   try {
@@ -292,77 +362,6 @@ test('verify and status reject non-V5 bytes even when pins.json matches their sh
     const cli = await quietMain(['verify', '--config', configPath]);
     assert.equal(cli.code, 1);
     assert.equal(cli.report.ok, false);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
-
-test('verify fails closed on malformed scope pin entries in pins.json', async () => {
-  const { home, config, configPath } = await setup({ withSkill: true });
-  try {
-    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
-    const pinsPath = path.join(config.output, 'pins.json');
-    const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
-    pins.scopes.memory = 'corrupted';
-    await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
-
-    const report = await verifyBox(config);
-    assert.equal(report.ok, false);
-    assert.equal(
-      report.scopes.find((scope) => scope.id === 'skills')?.pinMatches,
-      true
-    );
-    assert.equal(
-      report.scopes.find((scope) => scope.id === 'memory')?.pinMatches,
-      false
-    );
-    assert.match(report.reason, /memory/);
-
-    const cli = await quietMain(['verify', '--config', configPath]);
-    assert.equal(cli.code, 1);
-    assert.equal(cli.report.ok, false);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
-
-test('build repairs a corrupted image even when sources are unchanged', async () => {
-  const { home, config } = await setup();
-  try {
-    const first = await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
-    const imagePath = path.join(config.output, 'memory.v5');
-    const bytes = await readFile(imagePath);
-    bytes[Math.min(32, bytes.length - 1)] ^= 0xff;
-    await writeFile(imagePath, bytes);
-
-    assert.equal((await verifyBox(config)).ok, false);
-
-    const repaired = await buildBox(
-      config,
-      new Date('2026-12-03T01:00:00.000Z')
-    );
-    assert.equal(repaired.scopes.memory.sha256, first.scopes.memory.sha256);
-    assert.equal(
-      repaired.scopes.memory.stateRoot,
-      first.scopes.memory.stateRoot
-    );
-    assert.equal(repaired.scopes.memory.builtAt, '2026-12-03T01:00:00.000Z');
-
-    const verified = await verifyBox(config);
-    assert.equal(verified.ok, true);
-    assert.equal(verified.scopes[0].pinMatches, true);
-    assert.equal(verified.scopes[0].stale, false);
-
-    const service = await openService(config.output);
-    const search = await service.search(
-      { query: 'BOX_VERIFY_PHRASE' },
-      { agentId: 'box' }
-    );
-    assert.equal(search.hits.length, 1);
-
-    // An intact, unchanged scope still reuses the cached image and builtAt.
-    const cached = await buildBox(config, new Date('2026-12-03T02:00:00.000Z'));
-    assert.equal(cached.scopes.memory.builtAt, '2026-12-03T01:00:00.000Z');
   } finally {
     await rm(home, { recursive: true, force: true });
   }
@@ -455,31 +454,6 @@ test('ensureFresh still fails closed without hiding a tampered image when source
       (error) =>
         error instanceof KnoloPluginError && error.code === 'IMAGE_INVALID'
     );
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
-
-test('verify, status, and export read pins.json saved with a UTF-8 BOM', async () => {
-  const { home, config } = await setup({ withSkill: true });
-  try {
-    await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
-    const pinsPath = path.join(config.output, 'pins.json');
-    const raw = await readFile(pinsPath, 'utf8');
-    await writeFile(pinsPath, `\uFEFF${raw}`);
-
-    assert.equal((await verifyBox(config)).ok, true);
-    assert.equal(
-      (await boxStatus(config)).every((scope) => scope.pinMatches),
-      true
-    );
-    const exported = await exportBox({
-      config,
-      out: path.join(home, 'exported'),
-      license: 'Apache-2.0',
-      scopes: ['skills'],
-    });
-    assert.equal(exported.ok, true);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

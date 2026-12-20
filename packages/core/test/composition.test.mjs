@@ -10,6 +10,7 @@ import {
   createBoundedExcerpt,
   createCompositionAttestation,
   createCompositionRecord,
+  karCompositionBinder,
   openComposedSession,
   queryComposedSession,
   verifyCompositionAttestation,
@@ -270,4 +271,34 @@ test('composition verification rejects mismatched excerpt bindings and forged v4
   });
   assert.equal(badV4.ok, false);
   assert.equal(badV4.code, 'COMPOSITION_DIGEST_MISMATCH');
+});
+
+test('karCompositionBinder rejects invalid UTF-8 KAR sidecar bytes and composed session queries require own material entries', () => {
+  const encoder = new TextEncoder();
+  const img = createKnowledgeImageV5({
+    actor: 'kar-utf8-test',
+    sequence: 1,
+    objects: [{ kind: 'chunk', bytes: encoder.encode('evidence'), meta: { source: 'a.txt' } }],
+  });
+
+  // Valid JSON structure containing an invalid UTF-8 byte (0xff) inside a string must fail closed.
+  const badGraphBytes = Uint8Array.from([
+    ...encoder.encode('{"note":"'),
+    0xff,
+    ...encoder.encode('"}'),
+  ]);
+  assert.throws(
+    () => karCompositionBinder(img.bytes, badGraphBytes),
+    (error) => error.code === 'COMPOSITION_KAR_UNBOUND',
+  );
+
+  // Composed session query must ignore prototype-inherited material keys like constructor/toString.
+  const composed = createCompositionRecord({
+    availability: 'digest',
+    members: [{ alias: 'toString', kind: 'v5-image', bytes: img.bytes }],
+  }).record;
+  const session = openComposedSession(composed);
+  const queried = queryComposedSession(session, { eql: 'FROM chunk LIMIT 1' });
+  assert.equal(queried.results[0].alias, 'toString');
+  assert.equal(queried.results[0].status, 'not-queryable');
 });
