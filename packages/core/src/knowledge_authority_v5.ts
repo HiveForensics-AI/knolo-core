@@ -9,7 +9,7 @@ import {
 } from './knowledge_image_v5.js';
 import { verifyKnowledgeAuthorizationResultV5, type KnowledgeAuthorizationResultV1, type KnowledgePolicyActionV1 } from './knowledge_policy_v5.js';
 import type { KnowledgePolicyV1 } from './knowledge_image_v5.js';
-import type { KnowledgeQueryResultV1 } from './knowledge_query_v5.js';
+import type { KnowledgeQueryResultV5 } from './knowledge_query_v5.js';
 
 const MAX_DELEGATION_DEPTH = 8;
 const SHA256_DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
@@ -127,7 +127,7 @@ export function delegationRootV1(delegation: KnowledgeDelegationV1): Digest {
 
 export function verifyKnowledgeAuthorityEnvelopeV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
-  queryResult: KnowledgeQueryResultV1,
+  queryResult: KnowledgeQueryResultV5,
   policy: KnowledgePolicyV1,
   authorization: KnowledgeAuthorizationResultV1,
   envelope: KnowledgeAuthorityEnvelopeV1,
@@ -159,7 +159,7 @@ export function verifyKnowledgeAuthorityEnvelopeV5(
 
 export async function verifyKnowledgeAuthorityEnvelopeV5Async(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
-  queryResult: KnowledgeQueryResultV1,
+  queryResult: KnowledgeQueryResultV5,
   policy: KnowledgePolicyV1,
   authorization: KnowledgeAuthorizationResultV1,
   envelope: KnowledgeAuthorityEnvelopeV1,

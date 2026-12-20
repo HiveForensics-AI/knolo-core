@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knolo.dev/schemas/receipts/openclaw-knolo-query-v2.schema.json",
+  "title": "OpenClaw Knolo query receipt (unicode-nfkc-v2 text matcher)",
+  "description": "Written when the search plan sets textQuery.matcher to unicode-nfkc-v2. openclaw-knolo-query-v1 records never carry textQuery.matcher.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "receiptId",
+    "recordDigest",
+    "createdAt",
+    "imageId",
+    "byteSha256",
+    "stateRoot",
+    "caller",
+    "query",
+    "queryResult",
+    "authorization",
+    "returned"
+  ],
+  "properties": {
+    "version": { "const": "openclaw-knolo-query-v2" },
+    "receiptId": { "type": "string", "pattern": "^qr_[a-f0-9]{24}$" },
+    "recordDigest": { "$ref": "#/$defs/stateRoot" },
+    "createdAt": { "type": "string", "minLength": 1 },
+    "imageId": { "type": "string", "minLength": 1 },
+    "byteSha256": { "$ref": "#/$defs/hex64" },
+    "stateRoot": { "$ref": "#/$defs/stateRoot" },
+    "caller": { "$ref": "#/$defs/caller" },
+    "query": { "type": "string", "minLength": 1 },
+    "match": { "enum": ["all", "any", "partial", "none"] },
+    "hitCount": { "type": "integer", "minimum": 0 },
+    "durationMs": { "type": "integer", "minimum": 0 },
+    "queryResult": { "$ref": "#/$defs/queryResult" },
+    "authorization": { "$ref": "#/$defs/authorization" },
+    "returned": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/span" }
+    }
+  },
+  "$defs": {
+    "hex64": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "stateRoot": { "type": "string", "pattern": "^sha256-[0-9a-f]{64}$" },
+    "caller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agentId"],
+      "properties": {
+        "agentId": { "type": "string", "minLength": 1 },
+        "runId": { "type": "string" },
+        "sessionId": { "type": "string" }
+      }
+    },
+    "span": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["objectId", "start", "end"],
+      "properties": {
+        "objectId": { "$ref": "#/$defs/stateRoot" },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "hit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["objectId", "kind"],
+      "properties": {
+        "objectId": { "$ref": "#/$defs/stateRoot" },
+        "kind": {
+          "enum": ["source", "chunk", "claims", "agents", "metadata"]
+        },
+        "joinedObjectIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/stateRoot" }
+        }
+      }
+    },
+    "queryResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "stateRoot",
+        "plan",
+        "planRoot",
+        "hits",
+        "resultRoot"
+      ],
+      "properties": {
+        "version": { "const": 1 },
+        "stateRoot": { "$ref": "#/$defs/stateRoot" },
+        "plan": { "$ref": "#/$defs/plan" },
+        "planRoot": { "$ref": "#/$defs/stateRoot" },
+        "hits": { "type": "array", "items": { "$ref": "#/$defs/hit" } },
+        "resultRoot": { "$ref": "#/$defs/stateRoot" }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "source",
+        "kind",
+        "filters",
+        "search",
+        "limit",
+        "textQuery"
+      ],
+      "properties": {
+        "version": { "const": 2 },
+        "source": { "const": "knowledge-image-v5" },
+        "kind": { "type": ["string", "null"] },
+        "filters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["field", "op", "value"],
+            "properties": {
+              "field": { "type": "string" },
+              "op": { "const": "=" },
+              "value": {
+                "oneOf": [
+                  { "type": ["string", "boolean", "null"] },
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "search": { "type": "null" },
+        "limit": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "orderBy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["field", "direction"],
+          "properties": {
+            "field": { "type": "string" },
+            "direction": { "enum": ["asc", "desc"] }
+          }
+        },
+        "joins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "leftField", "rightField"],
+            "properties": {
+              "kind": { "type": ["string", "null"] },
+              "leftField": { "type": "string" },
+              "rightField": { "type": "string" }
+            }
+          }
+        },
+        "textQuery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "terms", "rank", "matcher"],
+          "properties": {
+            "mode": { "enum": ["all", "any", "partial"] },
+            "rank": { "enum": ["id", "relevance"] },
+            "matcher": { "const": "unicode-nfkc-v2" },
+            "terms": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["text", "phrase"],
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "pattern": "[^\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\u00ad\\u034f\\u200b-\\u200f\\u2060\\ufeff]"
+                  },
+                  "phrase": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "authorization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "stateRoot",
+        "policyRoot",
+        "planRoot",
+        "principal",
+        "action",
+        "decision",
+        "allowedHits",
+        "deniedHits",
+        "authorizationRoot"
+      ],
+      "properties": {
+        "version": { "const": 1 },
+        "stateRoot": { "$ref": "#/$defs/stateRoot" },
+        "policyRoot": { "$ref": "#/$defs/stateRoot" },
+        "planRoot": { "$ref": "#/$defs/stateRoot" },
+        "principal": { "type": "string", "minLength": 1 },
+        "action": { "enum": ["query", "read"] },
+        "decision": { "enum": ["allow", "partial", "deny"] },
+        "allowedHits": { "type": "array", "items": { "$ref": "#/$defs/hit" } },
+        "deniedHits": { "type": "array", "items": { "$ref": "#/$defs/hit" } },
+        "authorizationRoot": { "$ref": "#/$defs/stateRoot" }
+      }
+    }
+  }
+}

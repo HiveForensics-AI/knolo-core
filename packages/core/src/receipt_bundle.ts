@@ -7,18 +7,53 @@ import {
   type KnowledgePolicyV1,
 } from './knowledge_image_v5.js';
 import {
+  textQueryMatcherOfV1,
   verifyKnowledgeQueryResultV5,
-  type KnowledgeQueryResultV1,
+  type KnowledgeQueryResultV5,
 } from './knowledge_query_v5.js';
 import {
+  collapseUnicode17WhiteSpace,
+  foldUnicodeNfkcCasefoldV2,
+} from './unicode_nfkc_casefold_v2.js';
+import {
+  assertPolicyRuleRecords,
   evaluateKnowledgeQueryPolicyV5,
   type KnowledgeAuthorizationResultV1,
 } from './knowledge_policy_v5.js';
+import { assertWithinSerializationBudget } from './cbor.js';
 import { sha256Hex } from './utils/sha256.js';
 import { getTextEncoder } from './utils/utf8.js';
 
+// References to built-ins taken when the module loads, as in
+// knowledge_query_v5.ts (built-ins are assumed not polluted; a convention, not
+// a defence).
+const hasOwnPropertyV1 = Function.prototype.call.bind(
+  Object.prototype.hasOwnProperty
+) as (value: object, key: PropertyKey) => boolean;
+const rbReflectGetOwnPropertyDescriptorV1 = Reflect.getOwnPropertyDescriptor;
+const arrayIsArrayV1 = Array.isArray;
+
+// The value of an own data property of a record (an object that is not an
+// array), read from its descriptor; undefined for anything else. Nothing is
+// read from a prototype and no getter runs.
+function ownRecordField(value: unknown, key: string): unknown {
+  if (value === null || typeof value !== 'object' || arrayIsArrayV1(value))
+    return undefined;
+  const descriptor = rbReflectGetOwnPropertyDescriptorV1(value, key);
+  return descriptor !== undefined && hasOwnPropertyV1(descriptor, 'value')
+    ? descriptor.value
+    : undefined;
+}
+
 export const KNOLO_RECEIPT_BUNDLE_VERSION = 'knolo-receipt-bundle-v1';
 export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION = 'openclaw-knolo-query-v1';
+/**
+ * A query record whose plan sets textQuery.matcher to 'unicode-nfkc-v2'.
+ * openclaw-knolo-query-v1 records never carry textQuery.matcher, so their
+ * digest-covered bytes stay the same (docs/guides/receipt-bundle.md).
+ */
+export const OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2 =
+  'openclaw-knolo-query-v2';
 export const KNOLO_MCP_EVIDENCE_RECEIPT_VERSION =
   'knolo-mcp-evidence-receipt-v1';
 
@@ -71,6 +106,7 @@ export type KnoloReceiptBundleV1 = {
   version: typeof KNOLO_RECEIPT_BUNDLE_VERSION;
   type:
     | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+    | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2
     | typeof KNOLO_MCP_EVIDENCE_RECEIPT_VERSION;
   pack: {
     byteSha256: string;
@@ -127,7 +163,7 @@ export function verifyKnoloReceiptBundleV1(
   if (knowledgePolicyRootV5(parsed.policy) !== mounted.commit.policyRoot) {
     throw new Error('Receipt bundle policy root mismatch.');
   }
-  if (parsed.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION) {
+  if (isQueryReceiptType(parsed.type)) {
     return verifyQuery(parsed, mounted);
   }
   return verifyEvidence(parsed, mounted);
@@ -143,6 +179,46 @@ type ParsedBundle = {
   receiptByteSha256: string;
   receiptStateRoot: string;
 };
+
+function isQueryReceiptType(
+  type: unknown
+): type is
+  | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
+  | typeof OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2 {
+  return (
+    type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION ||
+    type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2
+  );
+}
+
+// An openclaw-knolo-query-v1 record predates textQuery.matcher and never
+// carries it. An openclaw-knolo-query-v2 record always carries
+// matcher 'unicode-nfkc-v2'. Any other combination is rejected.
+function assertQueryVersionMatchesPlan(
+  type: KnoloReceiptBundleV1['type'],
+  queryResult: KnowledgeQueryResultV5
+): void {
+  // Own data fields of records only: a plan or textQuery that is an array or
+  // a primitive has no matcher, and no prototype is consulted.
+  const textQuery = ownRecordField(
+    ownRecordField(queryResult, 'plan'),
+    'textQuery'
+  );
+  const hasMatcher =
+    textQuery !== null &&
+    typeof textQuery === 'object' &&
+    !arrayIsArrayV1(textQuery) &&
+    hasOwnPropertyV1(textQuery, 'matcher');
+  const matcher = ownRecordField(textQuery, 'matcher');
+  const ok =
+    type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2
+      ? matcher === 'unicode-nfkc-v2'
+      : !hasMatcher;
+  if (!ok)
+    throw new Error(
+      'Query receipt version does not match the text query matcher.'
+    );
+}
 
 function verifyQuery(
   bundle: ParsedBundle,
@@ -168,7 +244,13 @@ function verifyQuery(
   }
   const query = stringField(receipt, 'query', 'Query receipt');
   if (!query) throw new Error('Query receipt is missing the query text.');
-  const queryResult = receipt.queryResult as KnowledgeQueryResultV1;
+  // The receipt's query result is part of the bundle snapshot: the replay,
+  // the authorization, the query-text check and the match check all see this
+  // one copy. The replay runs first, for both receipt versions, so a query
+  // result or plan that is not a record (null, a primitive, an array, an EQL
+  // string) gets the replay message; after it, the query result and its plan
+  // are records and hits is an array of records.
+  const queryResult = receipt.queryResult as KnowledgeQueryResultV5;
   try {
     verifyKnowledgeQueryResultV5(image, queryResult);
   } catch (error) {
@@ -176,6 +258,7 @@ function verifyQuery(
       `Receipt bundle query result mismatch: ${messageOf(error)}`
     );
   }
+  assertQueryVersionMatchesPlan(bundle.type, queryResult);
   let expected: KnowledgeAuthorizationResultV1;
   try {
     expected = evaluateKnowledgeQueryPolicyV5(
@@ -204,7 +287,7 @@ function verifyQuery(
   return {
     ok: true,
     version: KNOLO_RECEIPT_BUNDLE_VERSION,
-    type: OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
+    type: bundle.type,
     receiptId: stringField(receipt, 'receiptId', 'Query receipt'),
     byteSha256: bundle.pack.byteSha256,
     stateRoot: image.stateRoot,
@@ -273,12 +356,22 @@ function verifyEvidence(
   };
 }
 
+const BUNDLE_TOP_LEVEL_KEYS_V1 = new Set([
+  'version',
+  'type',
+  'pack',
+  'principal',
+  'policy',
+  'redacted',
+  'receipt',
+]);
+
 function parseBundle(value: unknown): ParsedBundle {
   record(value, 'Receipt bundle');
-  const bundle = snapshotBundleValue(value, new Set(), '') as Record<
-    string,
-    unknown
-  >;
+  const bundle = snapshotBundleValue(value, new Set(), '', 0, {
+    visits: 0,
+    primitives: 0,
+  }) as Record<string, unknown>;
   rejectUnknown(
     bundle,
     ['version', 'type', 'pack', 'principal', 'policy', 'redacted', 'receipt'],
@@ -292,7 +385,7 @@ function parseBundle(value: unknown): ParsedBundle {
   }
   if (
     !own(bundle, 'type') ||
-    (bundle.type !== OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION &&
+    (!isQueryReceiptType(bundle.type) &&
       bundle.type !== KNOLO_MCP_EVIDENCE_RECEIPT_VERSION)
   ) {
     throw new Error('Unsupported receipt bundle type.');
@@ -323,6 +416,9 @@ function parseBundle(value: unknown): ParsedBundle {
     own(bundle, 'policy') ? bundle.policy : undefined
   ) as KnowledgePolicyV1;
   try {
+    // A record first (an array or a primitive is rejected before any field
+    // is read), then rules that are an array of records.
+    assertPolicyRuleRecords(policy);
     knowledgePolicyRootV5(policy);
   } catch (error) {
     throw new Error(`Receipt bundle policy is invalid: ${messageOf(error)}`);
@@ -339,10 +435,7 @@ function parseBundle(value: unknown): ParsedBundle {
     throw new Error('Receipt version does not match the bundle type.');
   }
   const receiptId = stringField(receipt, 'receiptId', 'Receipt');
-  const idPattern =
-    bundle.type === OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION
-      ? QUERY_ID
-      : EVIDENCE_ID;
+  const idPattern = isQueryReceiptType(bundle.type) ? QUERY_ID : EVIDENCE_ID;
   if (!idPattern.test(receiptId)) throw new Error('Receipt id is invalid.');
   const createdAt = stringField(receipt, 'createdAt', 'Receipt');
   if (!createdAt) throw new Error('Receipt createdAt is empty.');
@@ -386,7 +479,7 @@ function checkQueryExtras(
   receipt: Record<string, unknown>,
   image: KnowledgeImageV5,
   authorization: KnowledgeAuthorizationResultV1,
-  queryResult: KnowledgeQueryResultV1
+  queryResult: KnowledgeQueryResultV5
 ): void {
   checkQueryText(receipt, queryResult);
   checkQueryMatch(receipt, queryResult, authorization.allowedHits.length);
@@ -408,8 +501,19 @@ function checkQueryExtras(
   if (!Array.isArray(receipt.returned)) {
     throw new Error('Query receipt returned entries are invalid.');
   }
+  // The snapshot copy is an ordinary array whose holes are absent indices.
+  // Walking its own keys, not its length, keeps this bounded when a Proxy
+  // reported a huge length and no index.
+  const returnedKeys = Reflect.ownKeys(receipt.returned);
+  const returnedPresent =
+    returnedKeys[returnedKeys.length - 1] === 'length'
+      ? returnedKeys.length - 1
+      : returnedKeys.length;
   for (let index = 0; index < receipt.returned.length; index += 1) {
-    if (!own(receipt.returned, index)) {
+    if (
+      (index >= returnedPresent || returnedKeys[index] !== `${index}`) &&
+      (index >= returnedPresent || !own(receipt.returned, index))
+    ) {
       throw new Error('Query receipt returned entries are invalid.');
     }
     const entry = receipt.returned[index];
@@ -439,29 +543,94 @@ function checkQueryExtras(
  * could be shown "refund policy" next to a plan that searched for something
  * else, and the bundle would still verify.
  *
- * Every term the plan searched for must come from the query text. Words the
- * search drops (stopwords, short words, `or`) may be absent from the plan, so
- * this does not prove the text has no extra words; it proves the text cannot
- * name a different search.
+ * Necessary consistency check: every term in the plan must appear (after
+ * folding) as a substring of the recorded query text (or its unescaped form).
+ * Words the search drops (stopwords, short words, `or`) may be absent from the
+ * plan, so this does not prove the plan was derived from the query; it catches
+ * obvious query/plan mismatches while replay verifies the plan and hits.
  */
 function checkQueryText(
   receipt: Record<string, unknown>,
-  queryResult: KnowledgeQueryResultV1
+  queryResult: KnowledgeQueryResultV5
 ): void {
   const query = receipt.query;
-  const terms = queryResult.plan.textQuery?.terms;
+  const textQuery = queryResult.plan.textQuery;
+  const terms = textQuery?.terms;
   if (typeof query !== 'string' || terms === undefined) return;
-  const raw = foldQueryText(query);
-  const unescaped = foldQueryText(query.replace(/\\(["\\])/g, '$1'));
-  for (const term of terms) {
-    if (!raw.includes(term.text) && !unescaped.includes(term.text)) {
+  // Cap receipt.query before Unicode folding so untrusted external bundles
+  // cannot trigger multi-megabyte folding work during verification.
+  const MAX_RECEIPT_QUERY_BYTES = 64 * 1024;
+  if (
+    query.length > MAX_RECEIPT_QUERY_BYTES ||
+    getTextEncoder().encode(query).byteLength > MAX_RECEIPT_QUERY_BYTES
+  ) {
+    throw new Error('Receipt bundle query text exceeds maximum byte length.');
+  }
+  const unescaped = query.replace(/\\(["\\])/g, '$1');
+  const v2 = textQueryMatcherOfV1(textQuery) === 'unicode-nfkc-v2';
+  // The recorded query and its unescaped form are folded once each, before
+  // the loop. A legacy-v1 term is compared as written, as on main. A
+  // unicode-nfkc-v2 term is folded once, and its folded form once more only
+  // when it is not found (the non-idempotent case in queryTextHasTermV2).
+  const fold = v2 ? foldTextV2 : foldTextLegacy;
+  const foldedQuery = fold(query);
+  const foldedUnescaped = fold(unescaped);
+  for (let index = 0; index < terms.length; index++) {
+    const text = terms[index].text;
+    const found = v2
+      ? queryTextHasTermV2(query, unescaped, foldedQuery, foldedUnescaped, text)
+      : foldedQuery.includes(text) || foldedUnescaped.includes(text);
+    if (!found)
       throw new Error('Receipt bundle query text does not match its plan.');
-    }
   }
 }
 
-function foldQueryText(text: string): string {
+function foldTextLegacy(text: string): string {
   return text.toLowerCase().replace(/\s+/gu, ' ');
+}
+
+// unicode-nfkc-v2 compares with the frozen Unicode 17.0 fold, never the
+// host's toLowerCase or normalize. A term matches when its fold is in the fold
+// of the recorded query or of its unescaped form (\" and \\ escapes
+// removed). The one other case is a word that folding changes again (more
+// than 30 combining marks in a row, see KIP-0007): the plan then holds the
+// word as the caller wrote it and the recorded query may hold it folded; the
+// folded term may then appear in the recorded query or in its unescaped
+// form, without further folding.
+// Contract of the unicode-nfkc-v2 query-text check: it is a necessary
+// consistency check, not a proof that the plan was derived from the query.
+// It guarantees that every plan term appears, after folding, as a substring of
+// the folded recorded query or of its folded unescaped form, or, when folding
+// the folded term changes it again, as a substring of the recorded query or of
+// its unescaped form without further folding; a term that folds to nothing is
+// rejected. It does not guarantee that the term is a whole word,
+// nor that the mode, the phrase flags or the set of terms are those the query
+// would produce. The result itself is checked by replaying the plan.
+function queryTextHasTermV2(
+  query: string,
+  unescaped: string,
+  foldedQuery: string,
+  foldedUnescaped: string,
+  term: string
+): boolean {
+  const folded = foldTextV2(term);
+  // A term that folds to nothing matches nothing, so it never comes from a
+  // query word.
+  if (folded === '') return false;
+  if (foldedQuery.includes(folded) || foldedUnescaped.includes(folded))
+    return true;
+  // The plan may hold the word as the caller wrote it, because folding the
+  // folded word again would change it (more than 30 combining marks in a
+  // row). The recorded query is already folded. Only then is the folded form
+  // of the term compared with the recorded text as it is.
+  return (
+    foldTextV2(folded) !== folded &&
+    (query.includes(folded) || unescaped.includes(folded))
+  );
+}
+
+function foldTextV2(text: string): string {
+  return collapseUnicode17WhiteSpace(foldUnicodeNfkcCasefoldV2(text));
 }
 
 /**
@@ -472,7 +641,7 @@ function foldQueryText(text: string): string {
  */
 function checkQueryMatch(
   receipt: Record<string, unknown>,
-  queryResult: KnowledgeQueryResultV1,
+  queryResult: KnowledgeQueryResultV5,
   allowedHitCount: number
 ): void {
   const match = own(receipt, 'match') ? receipt.match : undefined;
@@ -510,8 +679,17 @@ function evidenceRecordDigest(receipt: Record<string, unknown>): string {
   );
 }
 
-function canonicalizeJson(value: unknown, seen = new Set<object>()): unknown {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+function canonicalizeJson(value: unknown): unknown {
+  assertWithinSerializationBudget(value);
+  return canonicalizeJsonInner(value, new Set<object>());
+}
+
+function canonicalizeJsonInner(value: unknown, seen: Set<object>): unknown {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
     return value;
   }
   if (typeof value === 'number') {
@@ -542,7 +720,7 @@ function canonicalizeJson(value: unknown, seen = new Set<object>()): unknown {
         if (!own(value, i)) {
           throw new Error('Receipt bundle contains sparse array.');
         }
-        out[i] = canonicalizeJson(value[i], seen);
+        out[i] = canonicalizeJsonInner(value[i], seen);
       }
       return out;
     }
@@ -559,7 +737,7 @@ function canonicalizeJson(value: unknown, seen = new Set<object>()): unknown {
       const entry = source[key];
       if (entry !== undefined) {
         Object.defineProperty(sorted, key, {
-          value: canonicalizeJson(entry, seen),
+          value: canonicalizeJsonInner(entry, seen),
           enumerable: true,
           configurable: true,
           writable: true,
@@ -590,11 +768,7 @@ function parseCaller(value: unknown): void {
 
 function parseOutcome(value: unknown): void {
   const outcome = record(value, 'Evidence outcome');
-  rejectUnknown(
-    outcome,
-    ['status', 'ok', 'code', 'roots'],
-    'Evidence outcome'
-  );
+  rejectUnknown(outcome, ['status', 'ok', 'code', 'roots'], 'Evidence outcome');
   if (
     own(outcome, 'status') &&
     outcome.status !== undefined &&
@@ -642,8 +816,11 @@ function rejectFields(
   fields: string[],
   label: string
 ): void {
-  for (const field of fields) {
-    if (own(value, field)) throw new Error(`${label} still contains ${field}.`);
+  // An indexed loop over the field list.
+  for (let index = 0; index < fields.length; index++) {
+    const field = fields[index];
+    if (hasOwnPropertyV1(value, field))
+      throw new Error(`${label} still contains ${field}.`);
   }
 }
 
@@ -694,10 +871,8 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer !== 'undefined'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
@@ -718,10 +893,16 @@ function isExoticObject(value: object): boolean {
   );
 }
 
+const BUNDLE_SNAPSHOT_MAX_VISITS = 1_000_000;
+const BUNDLE_SNAPSHOT_MAX_PRIMITIVES = 5_000_000;
+const BUNDLE_SNAPSHOT_MAX_DEPTH = 1024;
+
 function snapshotBundleValue(
   value: unknown,
   seen: Set<object>,
-  path: string
+  path: string,
+  depth: number,
+  state: { visits: number; primitives: number }
 ): unknown {
   if (
     value === null ||
@@ -729,11 +910,19 @@ function snapshotBundleValue(
     typeof value === 'string' ||
     typeof value === 'boolean'
   ) {
+    state.primitives += 1;
+    if (state.primitives > BUNDLE_SNAPSHOT_MAX_PRIMITIVES) {
+      throw new Error('Receipt bundle must be a plain object.');
+    }
     return value;
   }
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
       throw new Error('Receipt bundle contains non-finite number.');
+    }
+    state.primitives += 1;
+    if (state.primitives > BUNDLE_SNAPSHOT_MAX_PRIMITIVES) {
+      throw new Error('Receipt bundle must be a plain object.');
     }
     return value;
   }
@@ -745,21 +934,76 @@ function snapshotBundleValue(
   ) {
     throw new Error('Receipt bundle contains non-JSON value.');
   }
+  if (depth >= BUNDLE_SNAPSHOT_MAX_DEPTH) {
+    throw new Error('Receipt bundle must be a plain object.');
+  }
+  state.visits += 1;
+  if (state.visits > BUNDLE_SNAPSHOT_MAX_VISITS) {
+    throw new Error('Receipt bundle must be a plain object.');
+  }
   if (seen.has(value)) {
     throw new Error('Receipt bundle contains circular reference.');
   }
   seen.add(value);
   try {
-    if (Array.isArray(value)) {
-      const out: unknown[] = new Array(value.length);
-      for (let i = 0; i < value.length; i += 1) {
-        if (!own(value, i)) {
+    let isArr: boolean;
+    try {
+      isArr = Array.isArray(value);
+    } catch {
+      throw new Error('Receipt bundle must be a plain object.');
+    }
+    if (isArr) {
+      let length: number;
+      try {
+        length = (value as unknown[]).length;
+      } catch {
+        throw new Error('Receipt bundle must be a plain object.');
+      }
+      if (path === 'receipt.returned' && length > 0) {
+        let hasZero: boolean;
+        try {
+          hasZero = own(value, 0);
+        } catch {
+          throw new Error('Receipt bundle must be a plain object.');
+        }
+        if (!hasZero) {
+          throw new Error('Query receipt returned entries are invalid.');
+        }
+      }
+      const remaining =
+        BUNDLE_SNAPSHOT_MAX_PRIMITIVES -
+        state.primitives +
+        (BUNDLE_SNAPSHOT_MAX_VISITS - state.visits);
+      if (length > remaining) {
+        throw new Error('Receipt bundle must be a plain object.');
+      }
+      const out: unknown[] = new Array(length);
+      for (let i = 0; i < length; i += 1) {
+        let hasIdx: boolean;
+        try {
+          hasIdx = own(value, i);
+        } catch {
+          throw new Error('Receipt bundle must be a plain object.');
+        }
+        if (!hasIdx) {
           if (path === 'receipt.returned') {
             throw new Error('Query receipt returned entries are invalid.');
           }
           throw new Error('Receipt bundle contains sparse array.');
         }
-        const item = snapshotBundleValue(value[i], seen, `${path}[${i}]`);
+        let rawItem: unknown;
+        try {
+          rawItem = (value as unknown[])[i];
+        } catch {
+          throw new Error('Receipt bundle must be a plain object.');
+        }
+        const item = snapshotBundleValue(
+          rawItem,
+          seen,
+          `${path}[${i}]`,
+          depth + 1,
+          state
+        );
         if (item === undefined) {
           throw new Error('Receipt bundle contains non-JSON value.');
         }
@@ -767,17 +1011,75 @@ function snapshotBundleValue(
       }
       return out;
     }
-    if (
-      isExoticObject(value) ||
-      typeof (value as { toJSON?: unknown }).toJSON === 'function'
-    ) {
+    let exoticOrToJson: boolean;
+    try {
+      const toJsonDesc = Object.getOwnPropertyDescriptor(value, 'toJSON');
+      const hasOwnToJson =
+        toJsonDesc !== undefined &&
+        ('get' in toJsonDesc ||
+          'set' in toJsonDesc ||
+          typeof toJsonDesc.value === 'function');
+      const proto = Object.getPrototypeOf(value);
+      const hasInheritedToJson =
+        proto !== null &&
+        proto !== Object.prototype &&
+        typeof (proto as { toJSON?: unknown }).toJSON === 'function';
+      exoticOrToJson =
+        isExoticObject(value) || hasOwnToJson || hasInheritedToJson;
+    } catch {
+      throw new Error('Receipt bundle must be a plain object.');
+    }
+    if (exoticOrToJson) {
       throw new Error('Receipt bundle contains non-plain object.');
     }
     const source = value as Record<string, unknown>;
+    let ownKeys: (string | symbol)[];
+    try {
+      ownKeys = Reflect.ownKeys(source);
+    } catch {
+      throw new Error('Receipt bundle must be a plain object.');
+    }
+    const entries: Array<[string, PropertyDescriptor]> = [];
+    for (const key of ownKeys) {
+      if (typeof key !== 'string') continue;
+      let desc: PropertyDescriptor | undefined;
+      try {
+        desc = Reflect.getOwnPropertyDescriptor(source, key);
+      } catch {
+        throw new Error('Receipt bundle must be a plain object.');
+      }
+      if (!desc || !desc.enumerable) continue;
+      if (path === '' && !BUNDLE_TOP_LEVEL_KEYS_V1.has(key)) {
+        throw new Error(`Receipt bundle has unknown field ${key}.`);
+      }
+      entries.push([key, desc]);
+    }
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(source)) {
+    for (const [key, desc] of entries) {
       const childPath = path ? `${path}.${key}` : key;
-      const child = snapshotBundleValue(source[key], seen, childPath);
+      let rawChild: unknown;
+      if ('get' in desc || 'set' in desc) {
+        // Preserve origin/main #1598 single-read getter TOCTOU contract on receipt.query;
+        // reject accessors everywhere else without invoking caller getters.
+        if (childPath === 'receipt.query') {
+          try {
+            rawChild = source[key];
+          } catch {
+            throw new Error('Receipt bundle must be a plain object.');
+          }
+        } else {
+          throw new Error('Receipt bundle must be a plain object.');
+        }
+      } else {
+        rawChild = desc.value;
+      }
+      const child = snapshotBundleValue(
+        rawChild,
+        seen,
+        childPath,
+        depth + 1,
+        state
+      );
       Object.defineProperty(out, key, {
         value: child,
         enumerable: true,

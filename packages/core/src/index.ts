@@ -129,6 +129,7 @@ export {
   verifyKnowledgeSyncExchangeV5Async,
 } from './knowledge_sync_exchange_v5.js';
 export {
+  KNOWLEDGE_TEXT_QUERY_MATCHERS_V1,
   parseKnowledgeQueryV5,
   queryKnowledgeImageV5,
   verifyKnowledgeQueryResultV5,
@@ -255,6 +256,7 @@ export {
   KNOLO_MCP_EVIDENCE_RECEIPT_VERSION,
   KNOLO_RECEIPT_BUNDLE_VERSION,
   OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION,
+  OPENCLAW_KNOLO_QUERY_RECEIPT_VERSION_V2,
   verifyKnoloReceiptBundleV1,
 } from './receipt_bundle.js';
 export type {
@@ -346,12 +348,19 @@ export type {
   KnowledgeQueryHitV1,
   KnowledgeQueryOrderV1,
   KnowledgeQueryPlanV1,
+  KnowledgeQueryPlanV2,
+  KnowledgeQueryPlanV5,
   KnowledgeQueryResultV1,
+  KnowledgeQueryResultV2,
+  KnowledgeQueryResultV5,
   KnowledgeQueryScalarV1,
+  KnowledgeTextQueryMatcherV1,
   KnowledgeTextQueryModeV1,
   KnowledgeTextQueryRankV1,
   KnowledgeTextQueryTermV1,
   KnowledgeTextQueryV1,
+  KnowledgeTextQueryV2,
+  KnowledgeTextQueryV5,
 } from './knowledge_query_v5.js';
 export type { KnowledgeQueryIndexV1 } from './knowledge_query_index_v5.js';
 export type {
@@ -529,3 +538,11 @@ export type {
 export type { TraceEventV1 } from './trace.js';
 export type { AgentRoutingProfileV1 } from './routing_profile.js';
 export type { RouteCandidateV1, RouteDecisionV1 } from './router.js';
+export { UNICODE17_VERSION } from './unicode17_tables.js';
+export {
+  collapseUnicode17WhiteSpace,
+  foldUnicodeNfkcCasefoldV2,
+  isUnicode17WhiteSpace,
+  isUnicode17WordCodePoint,
+} from './unicode_nfkc_casefold_v2.js';
+export { textQueryMatcherOfV1 } from './knowledge_query_v5.js';

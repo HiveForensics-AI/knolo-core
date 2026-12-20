@@ -37,6 +37,25 @@ not replay the clock. Receipts written before those fields still verify.
 set it. EQL plans with no `textQuery` stay substring matches in object id
 order. The stopword list is `KNOLO_SEARCH_STOPWORDS`.
 
+`textMatcher` in the plugin config sets the matcher `search` writes into its
+plans. The default, `legacy-v1`, keeps plans and `openclaw-knolo-query-v1`
+receipts byte-for-byte as before. `unicode-nfkc-v2` folds text with Unicode
+17.0 `NFKC_Casefold`, so text stored decomposed (macOS file names, PDF
+extraction, NFD-normalized pipelines) matches a composed query and a
+combining mark never ends a word. Its receipts use the record version
+`openclaw-knolo-query-v2`, and `verifyReceipt` rejects a receipt whose version
+and matcher disagree. `unicode-nfkc-v2` requires an @knolo/core release that exports `KNOWLEDGE_TEXT_QUERY_MATCHERS_V1`;
+with an older core, `KNOLO_CORE_SUPPORTS_UNICODE_NFKC_V2` is `false` and
+`create` fails with a message that names the required core, while the default
+matcher keeps working. In `unicode-nfkc-v2` mode the query is folded with the
+frozen Unicode 17.0 fold that @knolo/core exports, never the host's
+`normalize('NFKC')` or `toLowerCase()`, and `verifyReceipt` checks the query
+text the same way. The public `KnoloTextMatcher`, `KnoloTextQueryV2`, `KnoloQueryPlanV2`,
+and `KnoloQueryResultV2` types are declared here from `KnowledgeQueryPlanV1`
+and `KnowledgeQueryResultV1`, so the generated type declarations compile
+against an older @knolo/core with `skipLibCheck` off. Version skew: older @knolo/core releases without matcher support reject the `version: 2` plans that
+`unicode-nfkc-v2` uses (see the [@knolo/core README](../core/README.md)).
+
 The package requires Node 20 or newer and `@knolo/core` `^6.2.3`. It does not
 download images, open a network connection, or import KAR, Cortex, coverage,
 or composition. `@knolo/openclaw@0.1.0` stays on `@knolo/tools` `^0.1.0`.
