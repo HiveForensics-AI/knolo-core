@@ -46,6 +46,8 @@ test('rerankCandidates rejects invalid blend weights and minSemanticScore', () =
     { enabled: 'yes', wLex: 0.7, wSem: 0.3 },
     { enabled: true, wLex: -1, wSem: 2 },
     { enabled: true, wLex: 1, wSem: -0.5 },
+    { enabled: true, wLex: -0, wSem: 1 },
+    { enabled: true, wLex: 1, wSem: -0 },
     { enabled: true, wLex: Number.NaN, wSem: 0.3 },
     { enabled: true, wLex: Number.POSITIVE_INFINITY, wSem: 1 },
     { enabled: true, wLex: 1e308, wSem: 1e308 },

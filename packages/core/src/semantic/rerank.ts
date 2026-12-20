@@ -238,12 +238,12 @@ export function rerankCandidates(params: {
   if (typeof blendEnabled !== 'boolean') {
     throw new TypeError('params.blend.enabled must be a boolean.');
   }
-  if (typeof rawWLex !== 'number' || !Number.isFinite(rawWLex) || rawWLex < 0) {
+  if (typeof rawWLex !== 'number' || !Number.isFinite(rawWLex) || rawWLex < 0 || Object.is(rawWLex, -0)) {
     throw new RangeError(
       'params.blend.wLex must be a non-negative finite number.'
     );
   }
-  if (typeof rawWSem !== 'number' || !Number.isFinite(rawWSem) || rawWSem < 0) {
+  if (typeof rawWSem !== 'number' || !Number.isFinite(rawWSem) || rawWSem < 0 || Object.is(rawWSem, -0)) {
     throw new RangeError(
       'params.blend.wSem must be a non-negative finite number.'
     );
