@@ -23,4 +23,4 @@ The build exports `verification/skills.v5` with no private scopes. The verifier 
 
 The committed `verification/skills.v5` has SHA-256 `dc7e1c23f1b908f3ba4caa275d2996b28bfad42fda7693c6b43c35a835466b6f` and stateRoot `sha256-95bf47293cac4c714b69c6386165b5461aca1d82bdf084df7ec0884ee9b62246`. The pin is also recorded in `verification/pins.json`.
 
-A local run is recorded in [verification/sample-run.json](verification/sample-run.json). It records the pinned image digest, successful receipt replay, and the two rejection checks. The receipt ID and bundle digest change between runs; the pinned image digest remains stable until the skills content changes.
+A local run is recorded in [verification/sample-run.json](verification/sample-run.json). It includes the actual `knolo receipt verify` and `knolo receipt cite` JSON output, the pinned image digest, and the two rejection checks. The receipt ID and bundle digest change between runs; the pinned image digest remains stable until the skills content changes.

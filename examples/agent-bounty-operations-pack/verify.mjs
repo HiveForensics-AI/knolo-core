@@ -219,6 +219,8 @@ try {
     receiptIntegrity: replay.integrity,
     callerRedacted: replay.redactedCaller,
     citeVersion: citation.version,
+    receiptVerifyOutput: replay,
+    receiptCiteOutput: citation,
     modifiedReceiptRejected: true,
     revisedImageRejectedOldReceipt: true,
     syntheticDecision: attempt.decision,

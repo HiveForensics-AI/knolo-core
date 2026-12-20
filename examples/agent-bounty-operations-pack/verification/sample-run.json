@@ -9,6 +9,26 @@
   "receiptIntegrity": "record-and-replay",
   "callerRedacted": true,
   "citeVersion": "knolo-verified-answer-v1",
+  "receiptVerifyOutput": {
+    "ok": true,
+    "version": "knolo-receipt-bundle-v1",
+    "type": "openclaw-knolo-query-v1",
+    "receiptId": "qr_daa2631c4a7844f6b21c55ad",
+    "byteSha256": "dc7e1c23f1b908f3ba4caa275d2996b28bfad42fda7693c6b43c35a835466b6f",
+    "stateRoot": "sha256-95bf47293cac4c714b69c6386165b5461aca1d82bdf084df7ec0884ee9b62246",
+    "principal": "box:reader",
+    "redactedCaller": true,
+    "integrity": "record-and-replay",
+    "decision": "allow"
+  },
+  "receiptCiteOutput": {
+    "version": "knolo-verified-answer-v1",
+    "bundleSha256": "sha256-85bd4753209186387e788a3b88dee6ea1c5301c9b450d91116a1ede3511a68ba",
+    "pack": {
+      "byteSha256": "dc7e1c23f1b908f3ba4caa275d2996b28bfad42fda7693c6b43c35a835466b6f",
+      "stateRoot": "sha256-95bf47293cac4c714b69c6386165b5461aca1d82bdf084df7ec0884ee9b62246"
+    }
+  },
   "modifiedReceiptRejected": true,
   "revisedImageRejectedOldReceipt": true,
   "syntheticDecision": "ready-to-attempt",
