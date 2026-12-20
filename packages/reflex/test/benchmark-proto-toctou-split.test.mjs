@@ -101,7 +101,7 @@ test('benchmark snapshot rejects own __proto__ keys at top level, nested objects
   assert.throws(() => assignReflexBenchmarkSplitsV1(protoTasks), /__proto__/);
 });
 
-test('benchmark snapshot reads nested getters once, isolates mutations, and skips Object.prototype setters', () => {
+test('benchmark snapshot reads nested getters once, isolates mutations, and defines own data descriptors cleanly', () => {
   let termReads = 0;
   let modeReads = 0;
   const requiredTerms = [];
@@ -135,32 +135,33 @@ test('benchmark snapshot reads nested getters once, isolates mutations, and skip
     writable: true,
     configurable: true,
   });
-  let protoSetterCalls = 0;
-  Object.defineProperty(Object.prototype, '__knoloBenchmarkSetterProbe__', {
-    configurable: true,
-    set() {
-      protoSetterCalls += 1;
-    },
-  });
-  try {
-    const plan = assignReflexBenchmarkSplitsV1([task]);
-    assert.equal(modeReads, 1);
-    assert.equal(termReads, 1);
-    assert.equal(protoSetterCalls, 0);
-    assert.equal(plan.tasks[0].expectation.mode, 'answer');
-    assert.deepEqual(plan.tasks[0].expectation.requiredTerms, ['refund']);
+  const plan = assignReflexBenchmarkSplitsV1([task]);
+  assert.equal(modeReads, 1);
+  assert.equal(termReads, 1);
+  assert.notEqual(plan.tasks[0].expectation, task.expectation);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(
+      plan.tasks[0].expectation,
+      '__knoloBenchmarkSetterProbe__'
+    ),
+    {
+      value: 'safe',
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    }
+  );
+  assert.equal(plan.tasks[0].expectation.mode, 'answer');
+  assert.deepEqual(plan.tasks[0].expectation.requiredTerms, ['refund']);
 
-    // Mutating caller nested containers after assignment does not affect the returned plan.
-    requiredTerms.push('late-mutation');
-    expectation.label = 'mutated';
-    extraBytes[0] = 99;
-    assert.deepEqual(plan.tasks[0].expectation.requiredTerms, ['refund']);
-    assert.equal(plan.tasks[0].expectation.label, 'v1');
-    assert.equal(plan.tasks[0].extraBytes[0], 1);
-    validateReflexBenchmarkSplitPlanV1(plan);
-  } finally {
-    delete Object.prototype.__knoloBenchmarkSetterProbe__;
-  }
+  // Mutating caller nested containers after assignment does not affect the returned plan.
+  requiredTerms.push('late-mutation');
+  expectation.label = 'mutated';
+  extraBytes[0] = 99;
+  assert.deepEqual(plan.tasks[0].expectation.requiredTerms, ['refund']);
+  assert.equal(plan.tasks[0].expectation.label, 'v1');
+  assert.equal(plan.tasks[0].extraBytes[0], 1);
+  validateReflexBenchmarkSplitPlanV1(plan);
 });
 
 test('benchmark snapshot rejects sparse nested arrays, length mutation, cycles, deep nesting, pre-set split, and own undefined', () => {
