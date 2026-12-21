@@ -46,6 +46,8 @@ export type CodeChunk = {
   signature: string;
 };
 
+type ScannedFile = { chunks: CodeChunk[]; lineCount: number };
+
 export function typescriptChunkerId(): string {
   return `typescript-sourcefile/${ts.version}`;
 }
@@ -87,7 +89,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
-    const extracted =
+    const { chunks: extracted, lineCount } =
       path.extname(file) === '.py'
         ? scanPython(relative, text)
         : scanTypeScript(relative, text);
@@ -98,7 +100,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
       );
     }
     chunks.push(...extracted);
-    chunks.push(structureChunk(relative, text, extracted));
+    chunks.push(structureChunk(relative, lineCount, extracted));
   }
   chunks.sort(compareChunks);
   assignUniqueIds(chunks);
@@ -182,7 +184,7 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXTENSIONS.has(path.extname(name));
 }
 
-function scanTypeScript(filePath: string, text: string): CodeChunk[] {
+function scanTypeScript(filePath: string, text: string): ScannedFile {
   const source = ts.createSourceFile(
     filePath,
     text,
@@ -286,7 +288,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
-  return chunks;
+  return { chunks, lineCount: source.getLineStarts().length };
 }
 
 function isExpressionWrapper(
@@ -423,8 +425,9 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
   );
 }
 
-function scanPython(filePath: string, text: string): CodeChunk[] {
-  const lines = text.split(/\r?\n/u);
+function scanPython(filePath: string, text: string): ScannedFile {
+  // Python treats CRLF as one newline and also accepts bare CR and LF.
+  const lines = text.split(/\r\n|[\r\n]/u);
   const chunks: CodeChunk[] = [];
   const classIndents: number[] = [];
   let index = 0;
@@ -485,7 +488,7 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     if (classMatched) classIndents.push(indent);
     index += 1;
   }
-  return chunks;
+  return { chunks, lineCount: lines.length };
 }
 
 function pythonBlockEnd(
@@ -510,17 +513,16 @@ function pythonBlockEnd(
 
 function structureChunk(
   filePath: string,
-  text: string,
+  lineCount: number,
   chunks: CodeChunk[]
 ): CodeChunk {
-  const lines = text.split(/\r?\n/u);
   const signatures = chunks.map((chunk) => chunk.signature);
   const body = [`file ${filePath}`, ...signatures].join('\n');
   return {
     id: `structure/${filePath}`,
     path: filePath,
     start: 1,
-    end: Math.max(1, lines.length),
+    end: lineCount,
     kind: 'structure',
     name: sanitizeName(path.posix.basename(filePath).replace(/\.[^.]+$/u, '')),
     text: `${body}\n`,

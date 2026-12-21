@@ -218,6 +218,66 @@ test('python signatures omit function bodies', async () => {
   assert.equal(structure.text.includes('def open'), true);
 });
 
+test('Python CR, LF and CRLF give the same declarations and signatures', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'class Box:',
+    '    @staticmethod',
+    '    def open():',
+    '        return "a\u2028b\u2029c"',
+    'def outer():',
+    '    return 2',
+  ];
+  for (const eol of ['\n', '\r\n', '\r']) {
+    await writeFile(path.join(dir, 'box.py'), lines.join(eol));
+    const chunks = await code.scanWorkspace(dir);
+    assert.deepEqual(
+      chunks.map(({ kind, name, start, end }) => [kind, name, start, end]),
+      [
+        ['structure', 'box', 1, 6],
+        ['class', 'Box', 1, 4],
+        ['method', 'open', 2, 4],
+        ['function', 'outer', 5, 6],
+      ]
+    );
+    assert.equal(
+      chunks[0].text,
+      'file box.py\nclass Box:\n@staticmethod\ndef open():\ndef outer():\n'
+    );
+  }
+});
+
+test('a mixed-newline Python image can expand a method by its source lines', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'box.py'),
+    'class Box:\r    def open(self):\r\n        return 42\n'
+  );
+  const pin = await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('box.py', dir);
+  assert.equal(structure.ok, true);
+  assert.equal(structure.chunks[0].end, 4);
+  assert.equal(structure.chunks[0].text.includes('return'), false);
+  const chunkId = 'chunk/box.py#L2-L3/method/open';
+  const expanded = await code.codeImageExpand({ root: dir, chunkId });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, 'def open(self):\n        return 42');
+  assert.equal(expanded.receipt.id, chunkId);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+});
+
+test('TypeScript structure and declarations use the same line map', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'mod.ts'),
+    '// one\r// two\r\n// three\u2028// four\u2029export const last = 5;'
+  );
+  const [structure, last] = await code.scanWorkspace(dir);
+  assert.equal(last.name, 'last');
+  assert.equal(last.start, 5);
+  assert.equal(structure.end, last.end);
+});
+
 test('python files indented with tabs keep their bodies', async () => {
   const dir = await mkdirTemp();
   await writeFile(
