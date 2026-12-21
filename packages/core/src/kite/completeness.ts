@@ -1,8 +1,60 @@
 import { KiteError } from './errors.js';
 import type { KiteCompleteness, KiteCompletenessRule } from './types.js';
 
-function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+const MAX_ARRAY_LENGTH = 100_000;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function hasOwnSafe(value: object, key: PropertyKey, path: string): boolean {
+  try {
+    return HAS_OWN.call(value, key);
+  } catch {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} could not be inspected.`,
+      path
+    );
+  }
+}
+
+function assertPlainRecord(
+  value: unknown,
+  path: string,
+  message: string
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object') {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  let isArr = false;
+  let proto: unknown;
+  try {
+    isArr = Array.isArray(value);
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  if (isArr || (proto !== Object.prototype && proto !== null)) {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  return value as Record<string, unknown>;
+}
+
+function readOwnOptional(
+  record: Record<string, unknown>,
+  key: string,
+  path: string
+): unknown {
+  if (!hasOwnSafe(record, key, path)) {
+    return undefined;
+  }
+  try {
+    return record[key];
+  } catch {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} could not be read.`,
+      path
+    );
+  }
 }
 
 function assertHasLookup(
@@ -13,11 +65,25 @@ function assertHasLookup(
   if (!value || typeof value !== 'object') {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  const hasFn = (value as { has?: unknown }).has;
+  let hasFn: unknown;
+  try {
+    hasFn = (value as { has?: unknown }).has;
+  } catch {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
   if (typeof hasFn !== 'function') {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  return (key: string) => hasFn.call(value, key) === true;
+  return (key: string) => {
+    try {
+      return (
+        (hasFn as (this: unknown, k: string) => unknown).call(value, key) ===
+        true
+      );
+    } catch {
+      throw new KiteError('KITE_RULES_INVALID', message, path);
+    }
+  };
 }
 
 function assertDenseArray<T>(
@@ -25,40 +91,96 @@ function assertDenseArray<T>(
   path: string,
   message: string
 ): T[] {
-  if (!Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  const length = value.length;
-  const snapshot = new Array<T>(length);
+  if (!isArr) {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  const arr = value as unknown[];
+  let length: unknown;
+  try {
+    length = arr.length;
+  } catch {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  if (typeof length !== 'number' || !Number.isInteger(length) || length < 0) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} has an invalid array length.`,
+      path
+    );
+  }
+  if (length > MAX_ARRAY_LENGTH) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} exceeds maximum allowed array length (${MAX_ARRAY_LENGTH}).`,
+      path
+    );
+  }
+  const snapshot: T[] = [];
   for (let i = 0; i < length; i += 1) {
-    if (!hasOwn(value, i)) {
+    const elemPath = `${path}[${i}]`;
+    if (!hasOwnSafe(arr, i, elemPath)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
-        `Sparse array element at ${path}[${i}] is not allowed.`,
-        `${path}[${i}]`
+        `Sparse array element at ${elemPath} is not allowed.`,
+        elemPath
       );
     }
-    snapshot[i] = value[i] as T;
+    let item: unknown;
+    try {
+      item = arr[i];
+    } catch {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `${elemPath} could not be read.`,
+        elemPath
+      );
+    }
+    snapshot.push(item as T);
+  }
+  let afterLength: unknown;
+  try {
+    afterLength = arr.length;
+  } catch {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} mutated during validation.`,
+      path
+    );
+  }
+  if (afterLength !== length) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `${path} mutated during validation.`,
+      path
+    );
   }
   return snapshot;
 }
 
 function assertRule(raw: unknown, index: number): KiteCompletenessRule {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'Completeness rule must be an object.',
-      `completeness.${index}`
-    );
-  }
-  const record = raw as Record<string, unknown>;
-  const id = hasOwn(record, 'id') ? record.id : undefined;
-  const collection = hasOwn(record, 'collection')
-    ? record.collection
-    : undefined;
-  const obligationId = hasOwn(record, 'obligationId')
-    ? record.obligationId
-    : undefined;
+  const path = `completeness.${index}`;
+  const record = assertPlainRecord(
+    raw,
+    path,
+    'Completeness rule must be an object.'
+  );
+  const id = readOwnOptional(record, 'id', `${path}.id`);
+  const collection = readOwnOptional(
+    record,
+    'collection',
+    `${path}.collection`
+  );
+  const obligationId = readOwnOptional(
+    record,
+    'obligationId',
+    `${path}.obligationId`
+  );
   if (
     typeof id !== 'string' ||
     typeof collection !== 'string' ||
@@ -67,7 +189,7 @@ function assertRule(raw: unknown, index: number): KiteCompletenessRule {
     throw new KiteError(
       'KITE_RULES_INVALID',
       'Completeness rule must have own string id, collection, and obligationId.',
-      `completeness.${index}`
+      path
     );
   }
   return { id, collection, obligationId };
@@ -76,19 +198,17 @@ function assertRule(raw: unknown, index: number): KiteCompletenessRule {
 function signedCollectionsById(
   completeness: KiteCompleteness
 ): Map<string, Set<string>> {
-  if (
-    !completeness ||
-    typeof completeness !== 'object' ||
-    Array.isArray(completeness)
-  ) {
-    throw new KiteError(
-      'KITE_RULES_INVALID',
-      'Completeness must be an object.',
-      'completeness'
-    );
-  }
+  const completenessRecord = assertPlainRecord(
+    completeness,
+    'completeness',
+    'Completeness must be an object.'
+  );
   const declarations = assertDenseArray<unknown>(
-    hasOwn(completeness, 'declarations') ? completeness.declarations : undefined,
+    readOwnOptional(
+      completenessRecord,
+      'declarations',
+      'completeness.declarations'
+    ),
     'completeness.declarations',
     'Completeness declarations must be an array.'
   );
@@ -97,19 +217,18 @@ function signedCollectionsById(
   for (let i = 0; i < declarations.length; i += 1) {
     const item = declarations[i];
     const path = `completeness.declarations.${i}`;
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      throw new KiteError(
-        'KITE_RULES_INVALID',
-        'Completeness declaration must be an object.',
-        path
-      );
-    }
-    const record = item as Record<string, unknown>;
-    const id = hasOwn(record, 'id') ? record.id : undefined;
-    const collection = hasOwn(record, 'collection')
-      ? record.collection
-      : undefined;
-    const signed = hasOwn(record, 'signed') ? record.signed : undefined;
+    const record = assertPlainRecord(
+      item,
+      path,
+      'Completeness declaration must be an object.'
+    );
+    const id = readOwnOptional(record, 'id', `${path}.id`);
+    const collection = readOwnOptional(
+      record,
+      'collection',
+      `${path}.collection`
+    );
+    const signed = readOwnOptional(record, 'signed', `${path}.signed`);
     if (
       typeof id !== 'string' ||
       typeof collection !== 'string' ||
