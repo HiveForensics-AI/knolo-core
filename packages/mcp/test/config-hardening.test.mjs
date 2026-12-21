@@ -74,3 +74,42 @@ test('loadKnoloMcpConfigFile rejects oversized files and invalid UTF-8 while acc
   assert.equal(loaded.agentId, 'mcp');
   assert.equal(loaded.mounts[0].id, 'docs');
 });
+
+test('loadKnoloMcpConfigFile rejects non-regular paths, NUL bytes, and deeply nested JSON', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-mcp-cfg-bound-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  await assert.rejects(
+    () => loadKnoloMcpConfigFile(dir),
+    (err) =>
+      err instanceof KnoloPluginError &&
+      (err.code === 'IMAGE_INVALID' || err.code === 'IMAGE_UNAVAILABLE')
+  );
+
+  await assert.rejects(
+    () => loadKnoloMcpConfigFile(path.join(dir, 'bad\0.json')),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
+
+  assert.throws(
+    () => configPathFromArgs(['--config', path.join(dir, 'bad\0.json')], {}),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
+
+  assert.throws(
+    () =>
+      configPathFromArgs([], { KNOLO_MCP_CONFIG: path.join(dir, 'x\0.json') }),
+    (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+  );
+
+  const deepPath = path.join(dir, 'deep.json');
+  const deepJson = `${'{"a":'.repeat(40)}1${'}'.repeat(40)}`;
+  writeFileSync(deepPath, deepJson, 'utf8');
+  await assert.rejects(
+    () => loadKnoloMcpConfigFile(deepPath),
+    (err) =>
+      err instanceof KnoloPluginError &&
+      err.code === 'IMAGE_INVALID' &&
+      /nesting depth/.test(err.message)
+  );
+});
