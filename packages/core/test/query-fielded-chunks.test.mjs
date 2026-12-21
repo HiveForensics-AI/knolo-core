@@ -43,6 +43,44 @@ test('V4 keeps body frequency and proximity when headings repeat body terms', as
   assert.equal(hit.score, body.score * 1.2 + 0.2);
 });
 
+test('partial matches cannot earn a tighter span than adjacent query terms', async () => {
+  const pack = await mount([
+    { id: 'policy', text: 'Password policy' },
+    { id: 'guide', text: 'Password reset instructions for new team members.' },
+    { id: 'device', text: 'Reset device' },
+    { id: 'timer', text: 'Reset timer' },
+  ]);
+  const { hits, receipt } = queryWithReceipt(pack, 'password reset', {
+    ...options,
+    topK: 1,
+    minScore: 1.05,
+  });
+  assert.deepEqual(hits.map((hit) => hit.source), ['guide']);
+  verifyReceipt(receipt, pack);
+  const policy = (q) => query(pack, q, { ...options, source: 'policy' })[0];
+  assert.equal(policy('password reset').score, policy('password unknown').score);
+  assert.equal(policy('password password').score, policy('password').score);
+
+  // Expand from the top document. The partial match has no expansion terms.
+  const expanded = query(pack, 'password reset', {
+    queryExpansion: { enabled: true, docs: 1, terms: 1 },
+  });
+  assert.equal(expanded[0].source, 'guide');
+  assert.ok(expanded[0].score > hits[0].score);
+  assert.equal(
+    expanded.find((hit) => hit.source === 'policy').score,
+    policy('password reset').score
+  );
+});
+
+test('V3 proximity requires positions for every distinct query term', async () => {
+  const pack = await mount([{ text: 'alpha beta' }], 3);
+  const score = (q) => query(pack, q, options)[0].score;
+  const partial = score('alpha beta missing');
+  assert.equal(score('alpha beta'), partial * 1.075);
+  assert.equal(score('alpha beta alpha'), score('alpha beta'));
+});
+
 test('V4 uses all field positions for terms indexed in another block', async () => {
   const pack = await mount([
     { id: 'vocabulary', text: 'alpha beta' },
