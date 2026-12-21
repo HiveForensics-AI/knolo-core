@@ -13,9 +13,20 @@ const K = new Uint32Array([
 
 const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
 
+function isUint8Array(value: unknown): value is Uint8Array {
+  return (
+    value instanceof Uint8Array ||
+    (ArrayBuffer.isView(value) &&
+      Object.prototype.toString.call(value) === '[object Uint8Array]')
+  );
+}
+
 export function sha256Hex(input: Uint8Array): string {
+  if (!isUint8Array(input)) {
+    throw new TypeError('sha256Hex input must be a Uint8Array.');
+  }
   const bitLength = input.length * 8;
-  const paddedLength = (((input.length + 9 + 63) >> 6) << 6);
+  const paddedLength = Math.ceil((input.length + 9) / 64) * 64;
   const data = new Uint8Array(paddedLength);
   data.set(input);
   data[input.length] = 0x80;
