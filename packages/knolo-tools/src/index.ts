@@ -896,6 +896,20 @@ export class KnoloOpenClawService {
         `Knolo policy denies query access to image ${mount.config.id}.`
       );
     }
+    const readKinds = new Set<string>();
+    for (const object of mount.image.objects) {
+      readKinds.add(object.kind);
+    }
+    for (const kind of readKinds) {
+      if (
+        !authorizeKindAction(mount.policy, mount.config.principal, 'read', kind)
+      ) {
+        throw new KnoloPluginError(
+          'ACCESS_DENIED',
+          `Knolo policy denies read access to image ${mount.config.id}.`
+        );
+      }
+    }
     return {
       id: mount.config.id,
       image: mount.image,
@@ -2055,19 +2069,28 @@ function canReadAnyObject(
   return policy.default === 'allow';
 }
 
-function authorizeChunkQuery(
+function authorizeKindAction(
   policy: KnowledgePolicyV1,
-  principal: string
+  principal: string,
+  action: 'query' | 'read',
+  kind: string
 ): boolean {
   const matches = (policy.rules ?? []).filter(
     (rule) =>
-      rule.action === 'query' &&
+      rule.action === action &&
       (rule.principal === undefined || rule.principal === principal) &&
-      (rule.kind === undefined || rule.kind.toLowerCase() === 'chunk')
+      (rule.kind === undefined || rule.kind.toLowerCase() === kind)
   );
   if (matches.some((rule) => rule.effect === 'deny')) return false;
   if (matches.some((rule) => rule.effect === 'allow')) return true;
   return policy.default === 'allow';
+}
+
+function authorizeChunkQuery(
+  policy: KnowledgePolicyV1,
+  principal: string
+): boolean {
+  return authorizeKindAction(policy, principal, 'query', 'chunk');
 }
 
 function safeErrorMessage(error: unknown): string {
