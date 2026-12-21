@@ -1526,7 +1526,9 @@ export function renderPackInfo(body) {
 function truncate(value, width) {
   if (value.length <= width) return value;
   if (width <= 1) return '…'.slice(0, width);
-  return `${value.slice(0, width - 1)}…`;
+  const end = width - 1;
+  const splitPair = value.codePointAt(end - 1) > 0xffff;
+  return `${value.slice(0, splitPair ? end - 1 : end)}…`;
 }
 
 function pad(value, width) {

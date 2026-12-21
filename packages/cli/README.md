@@ -103,8 +103,9 @@ knolo ask "how does rust ownership work" --category coding --category math --evi
 knolo ask "what changed overnight" --all --model llama3.2
 ```
 
-`knolo search` reads the pack list with this rule. `knolo search --json`
-prints the combined `packs` and omits `nextCursor`.
+`knolo search` shortens long table cells at a Unicode code point boundary.
+`knolo search --json` prints the combined `packs` with full descriptions and
+omits `nextCursor`.
 
 Reads GET /api/v1/packs one page at a time. Each request sends limit=100
 and the same filters. When the response includes nextCursor, the next
