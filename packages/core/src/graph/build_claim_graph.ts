@@ -9,7 +9,10 @@ import {
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
 function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
-const DEF_RE = /^([A-Za-z0-9 _-]{2,80})\s+(is|are)\s+(.{2,120})[.?!]/;
+// The subject is lazy so it ends at the first "is" or "are". A greedy subject
+// would run on to the last one: "Paris is a city that is in France." gave the
+// subject "Paris is a city that".
+const DEF_RE = /^([A-Za-z0-9 _-]{2,80}?)\s+(is|are)\s+(.{2,120})[.?!]/;
 const MD_LINK_RE = /\[([^\]]{1,200})\]\(([^)\s]{1,200})\)/g;
 const WIKI_RE = /\[\[([^\]]{1,200})\]\]/g;
 const HEADING_RE = /^(#{1,3})\s+(.+)$/gm;
