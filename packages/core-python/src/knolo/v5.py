@@ -67,7 +67,8 @@ def query_knowledge_image_v5(
     kind: str | None = None,
 ) -> list[KnowledgeHitV5] | KnowledgeQueryResultV5:
     """Run V5 EQL, or the compact lexical helper for a plain text query."""
-    if query.lstrip().upper().startswith("FROM "):
+    stripped = query.lstrip()
+    if len(stripped) > 4 and stripped[:4].upper() == "FROM" and stripped[4].isspace():
         return _query_eql(image, query)
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
         raise ValueError("query_knowledge_image_v5(...): top_k must be a positive integer")
