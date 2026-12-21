@@ -486,6 +486,39 @@ test('an unwritable audit directory returns no hits', async () => {
   }
 });
 
+for (const limit of ['maxAuditRecords', 'maxAuditBytes']) {
+  test(`one search cannot evict its own receipts under ${limit}`, async (t) => {
+    const { root, config } = await fixture();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    config.mounts.push({ ...config.mounts[0], id: 'other' });
+    const { client, service } = await connected(config);
+    t.after(() => client.close());
+    const first = await call(client, 'knolo_search', {
+      query: 'refunds',
+      imageIds: ['support-policy'],
+    });
+    const [saved] = first.structuredContent.receipts;
+    const name = `${saved.receiptId}.json`;
+    const bytes = await readFile(path.join(config.auditDir, name));
+    const capacity = limit === 'maxAuditRecords' ? 1 : bytes.length + 128;
+    await service.reload({ ...config, [limit]: capacity });
+
+    const failed = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.match(textOf(failed), /^AUDIT_UNAVAILABLE: /);
+    assert.equal(failed.structuredContent, undefined);
+    assert.deepEqual(await readdir(config.auditDir), [name]);
+    await service.verifyReceipt(saved.receiptId);
+
+    await service.reload({ ...config, [limit]: 2 * capacity });
+    const result = await call(client, 'knolo_search', { query: 'refunds' });
+    assert.equal(result.structuredContent.receipts.length, 2);
+    assert.equal((await readdir(config.auditDir)).length, 2);
+    for (const { receiptId } of result.structuredContent.receipts) {
+      await service.verifyReceipt(receiptId);
+    }
+  });
+}
+
 test('audit retention removes the oldest receipt and it no longer verifies', async () => {
   const { root, config } = await fixture({ maxAuditRecords: 2 });
   const { client, service } = await connected(config);
