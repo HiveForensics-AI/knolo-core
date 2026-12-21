@@ -729,3 +729,105 @@ test('loadCodeImage rejects malformed pin digests or empty chunkers and concurre
     return true;
   });
 });
+
+test('duplicate chunks in long paths keep valid unique ids and exact paths', async () => {
+  const dir = await mkdirTemp();
+  const segments = [
+    'packages',
+    'alpha-service-layer-component-segment-1',
+    'beta-service-layer-component-segment-22',
+    'gamma-service-layer-component-segment-3',
+    'delta-service-layer-component-segment-4',
+  ];
+  const nested = path.join(dir, ...segments);
+  await mkdir(nested, { recursive: true });
+  const filePath = path.join(nested, 'handlers-module-entry.ts');
+  const relativePath = [...segments, 'handlers-module-entry.ts'].join('/');
+  assert.equal(relativePath.length, 193);
+  await writeFile(
+    filePath,
+    'function dup() { return "first-dup-token"; } function dup() { return "second-dup-token"; }\n'
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const fnChunks = chunks.filter((chunk) => chunk.kind === 'function');
+  assert.equal(fnChunks.length, 2);
+  assert.notEqual(fnChunks[0].id, fnChunks[1].id);
+  for (const chunk of fnChunks) {
+    assert.equal(chunk.id.includes(`chunk/${relativePath}#L1-L1/`), true);
+  }
+
+  await code.buildCodeImage(dir);
+  for (const chunk of fnChunks) {
+    const expanded = await code.codeImageExpand({
+      root: dir,
+      chunkId: chunk.id,
+    });
+    assert.equal(expanded.ok, true);
+    assert.equal(expanded.chunks.length, 1);
+    assert.equal(expanded.chunks[0].id, chunk.id);
+    assert.equal(expanded.chunks[0].path, relativePath);
+  }
+});
+
+test('destructured TypeScript exports keep their bound symbol names', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'exports.ts'),
+    [
+      'export const { parseConfig, nested: { renamed: runTask } } = makeTools();',
+      'export const [, secondItem, thirdItem] = makeTuple();',
+      'export const {} = emptySource();',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const exported = chunks
+    .filter((chunk) => chunk.kind === 'export')
+    .map((chunk) => chunk.name)
+    .sort();
+  assert.deepEqual(exported, [
+    'default',
+    'parseConfig_runTask',
+    'secondItem_thirdItem',
+  ]);
+});
+
+test('malformed chunk headings without a # delimiter fail closed with CODE_RECEIPT', async () => {
+  const { buildPack, mountPackFromBuffer, packDigest } =
+    await import('@knolo/core');
+  const dir = await mkdirTemp();
+  const knoloDir = path.join(dir, '.knolo');
+  await mkdir(knoloDir, { recursive: true });
+  const bytes = await buildPack(
+    [
+      {
+        id: 'app.ts',
+        heading: '[chunk/app.ts-missing-hash] function bad L1-L1',
+        namespace: 'function',
+        text: 'function bad() { return 1; }',
+      },
+    ],
+    { format: 4, graph: { enabled: false } }
+  );
+  const copy = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(copy).set(bytes);
+  const pin = {
+    version: 1,
+    fileSha256: code.sha256(bytes),
+    packDigest: packDigest(mountPackFromBuffer(copy)),
+    docs: 1,
+    chunkers: [code.PYTHON_CHUNKER, code.typescriptChunkerId()].sort(),
+  };
+  await writeFile(path.join(knoloDir, code.PACK_NAME), bytes);
+  await writeFile(
+    path.join(knoloDir, code.PIN_NAME),
+    `${JSON.stringify(pin, null, 2)}\n`,
+    'utf8'
+  );
+  const expanded = await code.codeImageExpand({
+    root: dir,
+    chunkId: 'chunk/app.ts-missing-hash',
+  });
+  assert.equal(expanded.ok, false);
+  assert.equal(expanded.error, 'CODE_RECEIPT');
+});
