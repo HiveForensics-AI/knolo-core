@@ -210,6 +210,27 @@ knolo outdated
 knolo outdated --json
 ```
 
+### Concurrent installations
+
+Concurrent `knolo add` commands download and validate artifacts in parallel.
+Before committing, each command locks the directories containing the project
+lockfile, its cache entry, and any `--out` file. It then re-reads the project
+pins. Successful additions retain unrelated pins, and a conflicting digest
+requires `--force` even when two commands started together.
+
+Locks are acquired in a consistent order and held through commit or rollback.
+Directory aliases share the same lock. A command waits up to ten seconds for
+busy destinations, then reports the lock path and exits with an error. Files
+are committed sequentially.
+
+Lock directories are named `.knolo-add.lock` inside each destination directory.
+Normal completion and successful rollback remove these locks. An interrupted
+installer or an incomplete rollback leaves locks in place for explicit recovery.
+Stop all installers using those destinations, inspect the lockfile and output
+files, and restore originals from any remaining `.backup-*` files before
+removing the empty lock directories named by the error. A suspended writer can
+resume, so recovery requires exclusive control of the affected paths.
+
 ## Skill packs
 
 `knolo skill` is separate from the Hub commands above. `knolo publish` still
