@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../..');
 const pins = JSON.parse(await readFile(path.join(here, 'pins.json'), 'utf8'));
-const auditDir = '/tmp/knolo-audit';
+const auditDir = path.join(tmpdir(), 'knolo-audit');
 await mkdir(auditDir, { recursive: true });
 const configPath = path.join(auditDir, 'knolo-mcp.json');
 const config = {

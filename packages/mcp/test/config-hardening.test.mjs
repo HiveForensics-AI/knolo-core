@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { KnoloPluginError } from '@knolo/tools';
-import { configPathFromArgs, loadKnoloMcpConfigFile } from '../dist/config.js';
+import {
+  configPathFromArgs,
+  loadKnoloMcpConfigFile,
+  parseKnoloMcpConfig,
+} from '../dist/config.js';
 
 test('configPathFromArgs ignores inherited or whitespace-only KNOLO_MCP_CONFIG', () => {
   const inheritedEnv = Object.create({ KNOLO_MCP_CONFIG: '/etc/knolo.json' });
@@ -19,6 +23,76 @@ test('configPathFromArgs ignores inherited or whitespace-only KNOLO_MCP_CONFIG',
   const abs = path.resolve('knolo.json');
   assert.equal(configPathFromArgs([], { KNOLO_MCP_CONFIG: abs }), abs);
 });
+
+function configWithPaths(pathValue) {
+  return {
+    agentId: 'mcp',
+    auditDir: pathValue,
+    grokHome: pathValue,
+    mounts: [
+      {
+        id: 'docs',
+        path: pathValue,
+        sha256: 'a'.repeat(64),
+        stateRoot: `sha256-${'b'.repeat(64)}`,
+        policyPath: pathValue,
+        agents: ['mcp'],
+        principal: 'agent:mcp',
+        kar: { graphPath: pathValue, graphSha256: 'c'.repeat(64) },
+        sourceRoots: [pathValue],
+      },
+    ],
+  };
+}
+
+test(
+  'Windows config paths require a drive or UNC share root',
+  { skip: process.platform !== 'win32' },
+  async () => {
+    for (const rooted of [
+      '\\knolo-demo\\knolo-mcp.json',
+      '/knolo-demo/knolo-mcp.json',
+    ]) {
+      assert.throws(
+        () => configPathFromArgs(['--config', rooted], {}),
+        (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+      );
+      assert.throws(
+        () => configPathFromArgs([], { KNOLO_MCP_CONFIG: rooted }),
+        (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+      );
+      await assert.rejects(
+        () => loadKnoloMcpConfigFile(rooted),
+        (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
+      );
+      assert.throws(
+        () => parseKnoloMcpConfig(configWithPaths(rooted)),
+        (err) => {
+          assert.ok(err instanceof KnoloPluginError);
+          assert.equal(err.code, 'IMAGE_INVALID');
+          for (const field of [
+            'auditDir',
+            'grokHome',
+            'mounts.0.path',
+            'mounts.0.policyPath',
+            'mounts.0.kar.graphPath',
+            'mounts.0.sourceRoots.0',
+          ]) {
+            assert.ok(err.message.includes(`${field}:`), field);
+          }
+          return true;
+        }
+      );
+    }
+    const drivePath = 'C:\\knolo\\knolo-mcp.json';
+    const uncPath = '\\\\server\\share\\knolo-mcp.json';
+    for (const rooted of [drivePath, uncPath]) {
+      assert.equal(configPathFromArgs(['--config', rooted], {}), rooted);
+      assert.equal(configPathFromArgs([], { KNOLO_MCP_CONFIG: rooted }), rooted);
+      assert.doesNotThrow(() => parseKnoloMcpConfig(configWithPaths(rooted)));
+    }
+  }
+);
 
 test('loadKnoloMcpConfigFile rejects oversized files and invalid UTF-8 while accepting UTF-8 BOM configs', async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'knolo-mcp-cfg-'));

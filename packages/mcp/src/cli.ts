@@ -1,7 +1,6 @@
-import path from 'node:path';
 import { KnoloPluginError } from '@knolo/tools';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { configPathFromArgs } from './config.js';
+import { configPathFromArgs, isFullyQualifiedPath } from './config.js';
 import { openKnoloMcp } from './index.js';
 
 const USAGE = `knolo-mcp --config <absolute-path>
@@ -57,7 +56,7 @@ export async function startKnoloMcpCli(
         !value.trim() ||
         value === '-h' ||
         value.startsWith('--') ||
-        !path.isAbsolute(value)
+        !isFullyQualifiedPath(value)
       ) {
         throw new KnoloPluginError(
           'QUERY_INVALID',
