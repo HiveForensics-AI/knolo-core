@@ -73,7 +73,7 @@ export function queryWithPlan(pack: Pack, q: string, opts: QueryOptions = {}): Q
   validateQueryOptions(opts);
   const namespace = normalizeNamespaceFilter(opts.namespace);
   const source = normalizeSourceFilter(opts.source);
-  const requiredPhrases = [...parsePhrases(q).map((seq) => seq.map(normalize)), ...(opts.requirePhrases ?? []).map((phrase) => tokenize(phrase).map((token) => token.term))];
+  const { requiredPhrases } = normalizeRequiredPhrases(q, opts.requirePhrases);
   const plan = createRetrievalPlan({
     version: 'retrieval-v4.0',
     analyzer: pack.meta.analyzer ? { id: pack.meta.analyzer.id, digest: pack.meta.analyzer.digest } : undefined,
@@ -357,16 +357,8 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
   // --- Query parsing
   const normTokens = tokenize(graphQuery).map((t) => t.term);
 
-  // Normalize quoted phrases from q
-  const quotedRaw = parsePhrases(q);
-  const quoted = quotedRaw.map((seq) => seq.map((t) => normalize(t)).flatMap((s) => s.split(/\s+/)).filter(Boolean));
-
-  // Normalize requirePhrases the same way
-  const extraReq = (opts.requirePhrases ?? [])
-    .map((s) => tokenize(s).map((t) => t.term))
-    .filter((arr) => arr.length > 0);
-
-  const requiredPhrases: string[][] = [...quoted, ...extraReq];
+  // Normalize quoted phrases and explicit requirePhrases identically.
+  const { quoted, requiredPhrases } = normalizeRequiredPhrases(q, opts.requirePhrases);
 
   const namespaceFilter = normalizeNamespaceFilter(opts.namespace);
   const sourceFilter = normalizeSourceFilter(opts.source);
@@ -781,10 +773,24 @@ function deriveExpansionTerms(
   return new Map(selected.map(([tid, score]) => [tid, opts.weight * Math.max(0.5, Math.min(1.5, score))]));
 }
 
+function normalizeRequiredPhrases(
+  q: string,
+  requirePhrases?: string[]
+): { quoted: string[][]; requiredPhrases: string[][] } {
+  const quoted = parsePhrases(q)
+    .map((seq) => seq.map((t) => normalize(t)).flatMap((s) => s.split(/\s+/)).filter(Boolean))
+    .filter((arr) => arr.length > 0);
+  const extraReq = (requirePhrases ?? [])
+    .map((s) => tokenize(s).map((t) => t.term))
+    .filter((arr) => arr.length > 0);
+  return { quoted, requiredPhrases: [...quoted, ...extraReq] };
+}
+
 /** Ordered phrase check using the SAME tokenizer/normalizer path as the index. */
 function containsPhrase(text: string, seq: string[]): boolean {
   if (seq.length === 0) return false;
   const seqNorm = tokenize(seq.join(" ")).map((t) => t.term);
+  if (seqNorm.length === 0) return false;
   const toks = tokenize(text).map((t) => t.term);
   outer: for (let i = 0; i <= toks.length - seqNorm.length; i++) {
     for (let j = 0; j < seqNorm.length; j++) {

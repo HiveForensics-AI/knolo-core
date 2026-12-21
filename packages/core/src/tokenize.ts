@@ -47,11 +47,12 @@ export function tokenize(text: string): Token[] {
  */
 export function parsePhrases(q: string): string[][] {
   const parts: string[][] = [];
-  const regex = /["“”]([^"“”]+)["“”]/g;
+  const regex = /["“”]([^"“”]*)["“”]/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(q)) !== null) {
-    const phrase = match[1].trim().split(/\s+/);
-    if (phrase.length > 0) parts.push(phrase);
+    const trimmed = match[1].trim();
+    if (!trimmed) continue;
+    parts.push(trimmed.split(/\s+/));
   }
   return parts;
 }
