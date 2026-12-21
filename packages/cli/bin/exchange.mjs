@@ -185,13 +185,19 @@ export async function runExchangeCli(argv) {
         'Usage: knolo exchange discover <handle> [--registry <url>]'
       );
     const registry = resolveRegistryUrl({ value: flags.registry });
-    const response = await fetch(
-      registryApiUrl(registry, ['publishers', handle]),
-      {
+    const url = registryApiUrl(registry, ['publishers', handle]);
+    let response;
+    try {
+      response = await fetch(url, {
         redirect: 'error',
         signal: AbortSignal.timeout(DISCOVER_TIMEOUT_MS),
-      }
-    );
+      });
+    } catch (error) {
+      throw new Error(
+        `V5 exchange discover could not reach ${url.href}: ${fetchFailureReason(error)}.`,
+        { cause: error }
+      );
+    }
     if (!response.ok) {
       await response.body?.cancel?.().catch(() => {});
       throw new Error(
@@ -267,6 +273,14 @@ function isPlainRecord(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+// fetch rejects with only "fetch failed"; the network error is its cause.
+function fetchFailureReason(error) {
+  const cause = error instanceof Error ? error.cause : undefined;
+  if (cause instanceof Error)
+    return typeof cause.code === 'string' ? cause.code : cause.message;
+  return error instanceof Error ? error.message : String(error);
 }
 
 function isValidAdvertisementUrl(value) {

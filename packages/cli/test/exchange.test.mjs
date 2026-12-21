@@ -817,6 +817,30 @@ test('exchange discover does not fall back to another registry when --registry h
   assert.deepEqual(requests, []);
 });
 
+test('exchange discover names the registry URL and the cause when it cannot connect', async () => {
+  // Take a free port, then close it so the connection is refused.
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const registry = `http://127.0.0.1:${server.address().port}`;
+  await new Promise((resolve) => server.close(resolve));
+
+  const result = await runExchangeCliRaw([
+    'exchange',
+    'discover',
+    'acme',
+    '--registry',
+    registry,
+  ]);
+
+  assert.notEqual(result.code, 0, result.stdout);
+  assert.equal(result.stdout, '');
+  // This used to be only "knolo: fetch failed".
+  assert.equal(
+    result.stderr.trim(),
+    `knolo: V5 exchange discover could not reach ${registry}/api/v1/publishers/acme: ECONNREFUSED.`
+  );
+});
+
 test('exchange value flags fail closed when the value is missing', async (t) => {
   const home = mkdtempSync(path.join(tmpdir(), 'knolo-exchange-flags-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
