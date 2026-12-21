@@ -60,6 +60,10 @@ const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer',
 )?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset',
+)?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength',
@@ -76,6 +80,71 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
   typeof SharedArrayBuffer !== 'undefined'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
     : undefined;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_SOURCE_GETTER = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = typeof BigInt !== 'undefined' ? BigInt.prototype.valueOf : undefined;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const NATIVE_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+
+function hasInternalSlot(probe: () => unknown): boolean {
+  try {
+    probe();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isErrorLike(value: object): boolean {
+  if (typeof NATIVE_IS_ERROR === 'function' && NATIVE_IS_ERROR(value)) {
+    return true;
+  }
+  // On runtimes without Error.isError, Object.prototype.toString is the only
+  // brand probe left, and an Error whose prototype was stripped can spoof it
+  // with an own Symbol.toStringTag of 'Object'. Treat any own or inherited
+  // toStringTag as error-like so such a value is never accepted as a plain
+  // record.
+  if (hasOwn(value, Symbol.toStringTag)) {
+    return true;
+  }
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype && Symbol.toStringTag in value) {
+      return true;
+    }
+    return OBJECT_TO_STRING.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
+
+function isExoticObject(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    isArrayBufferLike(value) ||
+    isSharedArrayBufferLike(value) ||
+    isErrorLike(value) ||
+    hasInternalSlot(() => DATE_GET_TIME.call(value)) ||
+    (REGEXP_SOURCE_GETTER !== undefined && hasInternalSlot(() => REGEXP_SOURCE_GETTER.call(value))) ||
+    hasInternalSlot(() => MAP_HAS.call(value, undefined)) ||
+    hasInternalSlot(() => SET_HAS.call(value, undefined)) ||
+    hasInternalSlot(() => WEAK_MAP_HAS.call(value, value)) ||
+    hasInternalSlot(() => WEAK_SET_HAS.call(value, value)) ||
+    hasInternalSlot(() => BOOLEAN_VALUE_OF.call(value)) ||
+    hasInternalSlot(() => NUMBER_VALUE_OF.call(value)) ||
+    hasInternalSlot(() => STRING_VALUE_OF.call(value)) ||
+    hasInternalSlot(() => SYMBOL_VALUE_OF.call(value)) ||
+    (BIGINT_VALUE_OF !== undefined && hasInternalSlot(() => BIGINT_VALUE_OF.call(value)))
+  );
+}
 
 function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
@@ -84,7 +153,8 @@ function hasOwn(record: object, key: PropertyKey): boolean {
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !isExoticObject(value);
 }
 
 function ownProp(record: Record<string, unknown>, key: string): unknown {
@@ -120,9 +190,9 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 }
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
-  if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) {
+    return false;
+  }
   try {
     return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
   } catch {
@@ -131,9 +201,7 @@ function isUint8ArrayLike(value: unknown): value is Uint8Array {
 }
 
 function isArrayBufferLike(value: unknown): value is ArrayBuffer {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
-  if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
     return true;
@@ -143,9 +211,7 @@ function isArrayBufferLike(value: unknown): value is ArrayBuffer {
 }
 
 function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
-  if (!value || typeof value !== 'object' || typeof SharedArrayBuffer === 'undefined') return false;
-  if (value instanceof SharedArrayBuffer) return true;
-  if (!SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  if (!value || typeof value !== 'object' || !SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
     return true;
@@ -155,16 +221,27 @@ function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
 }
 
 function snapshotUint8Array(value: unknown, errorMessage: string): Uint8Array {
-  if (!isUint8ArrayLike(value)) throw new Error(errorMessage);
+  if (
+    !isUint8ArrayLike(value) ||
+    !TYPED_ARRAY_BUFFER_GETTER ||
+    !TYPED_ARRAY_BYTE_OFFSET_GETTER ||
+    !TYPED_ARRAY_BYTE_LENGTH_GETTER
+  ) {
+    throw new Error(errorMessage);
+  }
   try {
-    const backing = TYPED_ARRAY_BUFFER_GETTER ? TYPED_ARRAY_BUFFER_GETTER.call(value) : value.buffer;
-    if (isDetachedArrayBuffer(backing)) throw new Error(errorMessage);
-    const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
-      ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value))
-      : value.byteLength;
+    const backing = TYPED_ARRAY_BUFFER_GETTER.call(value);
+    if (isArrayBufferLike(backing)) {
+      if (isDetachedArrayBuffer(backing)) throw new Error(errorMessage);
+    } else if (!isSharedArrayBufferLike(backing)) {
+      throw new Error(errorMessage);
+    }
+    const byteOffset = Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(value));
+    const byteLength = Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value));
     if (byteLength === 0) throw new Error(errorMessage);
+    const view = new Uint8Array(backing as ArrayBufferLike, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
-    copy.set(value);
+    copy.set(view);
     return copy;
   } catch {
     throw new Error(errorMessage);
@@ -178,16 +255,18 @@ function resolveVerifiedSessionImage(raw: unknown): KnowledgeImageV5 {
   }
   if (isArrayBufferLike(raw)) {
     if (isDetachedArrayBuffer(raw)) throw new Error('Malformed V5 authority session image.');
-    const view = new Uint8Array(raw);
-    if (view.byteLength === 0) throw new Error('Malformed V5 authority session image.');
-    const copy = new Uint8Array(view.byteLength);
+    const byteLength = Number(ARRAY_BUFFER_BYTE_LENGTH_GETTER!.call(raw));
+    if (byteLength === 0) throw new Error('Malformed V5 authority session image.');
+    const view = new Uint8Array(raw, 0, byteLength);
+    const copy = new Uint8Array(byteLength);
     copy.set(view);
     return mountKnowledgeImageV5(copy);
   }
   if (isSharedArrayBufferLike(raw)) {
-    const view = new Uint8Array(raw);
-    if (view.byteLength === 0) throw new Error('Malformed V5 authority session image.');
-    const copy = new Uint8Array(view.byteLength);
+    const byteLength = Number(SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER!.call(raw));
+    if (byteLength === 0) throw new Error('Malformed V5 authority session image.');
+    const view = new Uint8Array(raw, 0, byteLength);
+    const copy = new Uint8Array(byteLength);
     copy.set(view);
     return mountKnowledgeImageV5(copy);
   }
@@ -239,6 +318,9 @@ function snapshotSessionPolicy(raw: unknown): KnowledgePolicyV1 {
       throw new Error('Malformed V5 authority session policy.');
     }
     const rawRule = rawRules[i];
+    if (rawRules.length !== length) {
+      throw new Error('Malformed V5 authority session policy.');
+    }
     if (!isPlainRecord(rawRule)) {
       throw new Error('Malformed V5 authority session policy.');
     }
@@ -315,6 +397,9 @@ function snapshotSessionEnvelope(raw: unknown): {
       throw new Error('Malformed V5 authority session envelope.');
     }
     const rawDel = rawDelegations[i];
+    if (rawDelegations.length !== delLength) {
+      throw new Error('Malformed V5 authority session envelope.');
+    }
     if (!isPlainRecord(rawDel)) {
       throw new Error('Malformed V5 authority session envelope.');
     }
@@ -396,12 +481,20 @@ function clonePlainRecord(value: unknown, seen: Set<object>): unknown {
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      const out = new Array<unknown>(value.length);
-      for (let i = 0; i < value.length; i += 1) {
+      const length = value.length;
+      const out = new Array<unknown>(length);
+      for (let i = 0; i < length; i += 1) {
         if (!hasOwn(value, i)) {
           throw new Error('Malformed V5 authority session expression.');
         }
-        out[i] = clonePlainRecord(value[i], seen);
+        const item = clonePlainRecord(value[i], seen);
+        if (value.length !== length) {
+          throw new Error('Malformed V5 authority session expression.');
+        }
+        out[i] = item;
+      }
+      if (value.length !== length) {
+        throw new Error('Malformed V5 authority session expression.');
       }
       return out;
     }
