@@ -34,7 +34,7 @@ export class DurableKnowledgeQueryIndexStoreV5 {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { rmSync(lockPath, { force: true }); throw error; }
       try {
-        const index = initial ?? createKnowledgeQueryIndexV5(image);
+        const index = initial == null ? createKnowledgeQueryIndexV5(image) : structuredClone(initial);
         verifyKnowledgeQueryIndexV5(image, index);
         const store = new DurableKnowledgeQueryIndexStoreV5(filePath, index);
         store.persist(index);
@@ -78,7 +78,7 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { rmSync(lockPath, { force: true }); throw error; }
       try {
-        const history = initial ?? createKnowledgeQueryHistoryV5();
+        const history = initial == null ? createKnowledgeQueryHistoryV5() : structuredClone(initial);
         verifyKnowledgeQueryHistoryV5(history);
         const store = new DurableKnowledgeQueryHistoryStoreV5(filePath, history);
         store.persist(history);
@@ -96,6 +96,8 @@ export class DurableKnowledgeQueryHistoryStoreV5 {
   append(result: KnowledgeQueryResultV1, at: number): KnowledgeQueryHistoryV1 {
     this.assertOpen();
     const next = appendKnowledgeQueryHistoryV5(this.current, result, at);
+    const appended = next.entries[next.entries.length - 1];
+    appended.plan = structuredClone(appended.plan);
     this.persist(next);
     this.current = next;
     return this.snapshot();

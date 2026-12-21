@@ -43,6 +43,8 @@ must retain or recompute the corresponding verified image and query result.
 file plus flush/rename writes. Existing artifacts are decoded and verified
 before opening; failed opens release their newly acquired lock. Index refresh
 rebuilds the index for a new state root and adopts it only after persistence.
+The stores copy caller-supplied initial state and appended query plans. Editing
+those inputs later does not change the store's snapshots or skip a refresh.
 
 Persistent indexes and history are local read-side artifacts. Multi-process
 coordination and distributed query caches remain host-level concerns. Query
