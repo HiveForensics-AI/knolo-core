@@ -169,7 +169,14 @@ function hasBuiltinBrand(value: object): boolean {
       // not an Error
     }
   }
-  if (value instanceof Error) return true;
+  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  if (!ERROR_IS_ERROR && typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value) instanceof Error;
+    } catch {
+      return false;
+    }
+  }
   return false;
 }
 
