@@ -75,6 +75,26 @@ test('an exact rule over its match cap fails the run instead of truncating', () 
   assert.equal(overCap.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_LIMIT'), true);
 });
 
+test('a domain pack larger than maxPackBytes is rejected', () => {
+  const pack = (limits) => interpretDomainPack({
+    format: 'ceg-domain-1',
+    id: 'pack-bytes',
+    version: 1,
+    conceptKinds: [{ id: 'record' }],
+    concepts: [{ name: 'record', kind: 'record' }],
+    relations: [],
+    rules: [{ id: 'r1', kind: 'phrase', pattern: 'foo', autoAccept: true, concept: 'record' }],
+    planTemplates: {},
+    ...(limits === undefined ? {} : { limits }),
+  });
+  // A pack may lower the ceiling; a ceiling below the pack's own size is impossible.
+  const tooSmall = pack({ maxPackBytes: 100 });
+  assert.equal(tooSmall.ok, false);
+  assert.equal(tooSmall.diagnostics.some((item) => item.code === 'CEG_PRODUCER_LIMIT' && item.path === 'pack'), true);
+  // The default ceiling accepts a normal pack.
+  assert.equal(pack().ok, true);
+});
+
 test('metadataExists matches a present key even when its value is empty', () => {
   const image = imageFrom('ceg-producers', [
     { source: 'doc.md', text: 'plain text', meta: { flag: '' } },
