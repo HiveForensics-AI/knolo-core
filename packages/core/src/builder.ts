@@ -64,14 +64,46 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
 
 const MAX_AGENT_SNAPSHOT_DEPTH = 32;
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!isPlainRecord(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    if (
+      value instanceof Date ||
+      value instanceof RegExp ||
+      value instanceof Map ||
+      value instanceof Set ||
+      value instanceof WeakMap ||
+      value instanceof WeakSet ||
+      value instanceof Promise ||
+      value instanceof ArrayBuffer ||
+      value instanceof Error ||
+      (typeof SharedArrayBuffer !== 'undefined' &&
+        value instanceof SharedArrayBuffer) ||
+      (typeof URL !== 'undefined' && value instanceof URL) ||
+      value instanceof Number ||
+      value instanceof String ||
+      value instanceof Boolean
+    ) {
+      return false;
+    }
+    Reflect.ownKeys(value);
+    const proto = Object.getPrototypeOf(value);
+    return proto === null || proto === Object.prototype || isPlainObject(proto);
+  } catch {
+    return false;
+  }
 }
 
 function formatValueForError(value: unknown): string {
@@ -85,60 +117,101 @@ function formatValueForError(value: unknown): string {
   }
 }
 
-function snapshotAgentValue(value: unknown, depth: number): unknown {
+function snapshotAgentValue(
+  value: unknown,
+  depth: number,
+  ancestors: Set<object> = new Set<object>()
+): unknown {
   if (
     value === null ||
     value === undefined ||
     typeof value === 'boolean' ||
-    typeof value === 'number' ||
-    typeof value === 'string' ||
-    typeof value === 'bigint' ||
-    typeof value === 'symbol' ||
-    typeof value === 'function'
+    typeof value === 'string'
   ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('agent registry numbers must be finite.');
+    }
+    return value;
+  }
+  if (typeof value === 'bigint' || typeof value === 'symbol') {
+    throw new Error(
+      'agent registry must contain only JSON-serializable values.'
+    );
+  }
+  if (typeof value === 'function') {
     return value;
   }
   if (depth > MAX_AGENT_SNAPSHOT_DEPTH) {
     throw new Error('agent registry exceeds maximum nesting depth.');
   }
-  if (Array.isArray(value)) {
-    const length = value.length;
-    const copy: unknown[] = [];
-    for (let i = 0; i < length; i += 1) {
-      if (value.length !== length) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new Error('agent registry must contain only plain objects.');
+  }
+  if (isArr) {
+    const arr = value as unknown[];
+    if (ancestors.has(arr)) {
+      throw new Error(
+        'agent registry exceeds maximum nesting depth or circular reference.'
+      );
+    }
+    const length = arr.length;
+    ancestors.add(arr);
+    try {
+      const copy: unknown[] = [];
+      for (let i = 0; i < length; i += 1) {
+        if (arr.length !== length) {
+          throw new Error('agent registry array changed during normalization.');
+        }
+        if (!Object.prototype.hasOwnProperty.call(arr, i)) {
+          throw new Error('agent registry must not contain sparse arrays.');
+        }
+        const item = arr[i];
+        if (arr.length !== length) {
+          throw new Error('agent registry array changed during normalization.');
+        }
+        copy.push(snapshotAgentValue(item, depth + 1, ancestors));
+      }
+      if (arr.length !== length) {
         throw new Error('agent registry array changed during normalization.');
       }
-      if (!Object.prototype.hasOwnProperty.call(value, i)) {
-        throw new Error('agent registry must not contain sparse arrays.');
-      }
-      const item = value[i];
-      if (value.length !== length) {
-        throw new Error('agent registry array changed during normalization.');
-      }
-      copy.push(snapshotAgentValue(item, depth + 1));
+      return copy;
+    } finally {
+      ancestors.delete(arr);
     }
-    if (value.length !== length) {
-      throw new Error('agent registry array changed during normalization.');
-    }
-    return copy;
   }
   if (!isPlainObject(value)) {
     throw new Error('agent registry must contain only plain objects.');
   }
-  const copy = Object.create(null) as Record<string, unknown>;
-  for (const key of Object.keys(value)) {
-    const item = value[key];
-    if (typeof item === 'function') {
-      continue;
-    }
-    Object.defineProperty(copy, key, {
-      value: snapshotAgentValue(item, depth + 1),
-      enumerable: true,
-      writable: true,
-      configurable: true,
-    });
+  if (ancestors.has(value)) {
+    throw new Error(
+      'agent registry exceeds maximum nesting depth or circular reference.'
+    );
   }
-  return copy;
+  ancestors.add(value);
+  try {
+    const copy = Object.create(null) as Record<string, unknown>;
+    for (const key of Object.keys(value)) {
+      const item = value[key];
+      if (typeof item === 'function') {
+        continue;
+      }
+      Object.defineProperty(copy, key, {
+        value: snapshotAgentValue(item, depth + 1, ancestors),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return copy;
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 function ownOption(record: Record<string, unknown>, key: string): unknown {
@@ -528,20 +601,33 @@ function buildSemanticSection(
 }
 
 function validateDocs(docs: BuildInputDoc[]): BuildInputDoc[] {
-  if (!Array.isArray(docs)) {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(docs);
+  } catch {
+    isArr = false;
+  }
+  if (!isArr) {
     throw new Error(
       'buildPack expects an array of docs: [{ text, id?, heading?, namespace? }, ...]'
     );
   }
 
+  const docCount = docs.length;
   const validated: BuildInputDoc[] = [];
-  for (let i = 0; i < docs.length; i++) {
+  for (let i = 0; i < docCount; i++) {
+    if (docs.length !== docCount) {
+      throw new Error('buildPack docs array changed during normalization.');
+    }
     if (!Object.prototype.hasOwnProperty.call(docs, i)) {
       throw new Error(
         `Invalid doc at index ${i}: expected an object with a string "text" field.`
       );
     }
     const doc = docs[i];
+    if (docs.length !== docCount) {
+      throw new Error('buildPack docs array changed during normalization.');
+    }
     if (!isPlainRecord(doc)) {
       throw new Error(
         `Invalid doc at index ${i}: expected an object with a string "text" field.`
@@ -575,7 +661,13 @@ function validateDocs(docs: BuildInputDoc[]): BuildInputDoc[] {
     if (id !== undefined) snapshot.id = id;
     if (heading !== undefined) snapshot.heading = heading;
     if (namespace !== undefined) snapshot.namespace = namespace;
+    if (docs.length !== docCount) {
+      throw new Error('buildPack docs array changed during normalization.');
+    }
     validated.push(snapshot);
+  }
+  if (docs.length !== docCount) {
+    throw new Error('buildPack docs array changed during normalization.');
   }
   return validated;
 }
