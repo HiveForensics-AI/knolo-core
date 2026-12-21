@@ -197,6 +197,10 @@ structure have all been verified:
 knolo add acme/refund-policy@1.2.0
 ```
 
+Use `--out <path>` to save a copy of the verified image as well. The CLI
+stages the copy beside its destination so a long filename does not need
+extra room for a temporary or backup suffix.
+
 Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
