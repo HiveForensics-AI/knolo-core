@@ -2809,6 +2809,43 @@ test('inspect and verify recognize V5 images without mounting them as V4 packs',
   assert.equal(verified.format, 'v5-knowledge-image');
 });
 
+test('v5 decompress rejects ignored compression and index options before writing', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-v5-decompress-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import(
+    pathToFileURL(path.resolve(process.cwd(), '../core/dist/index.js')).href
+  );
+  const image = core.createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: Buffer.from('Public train times. '.repeat(100)),
+        meta: {},
+      },
+    ],
+  });
+  const packed = core.compressKnowledgeImageV5(image.bytes);
+  writeFileSync(path.join(cwd, 'packed.v5'), packed.bytes);
+  for (const args of [
+    ['--attach-index'],
+    ['--mode', 'max'],
+    ['--index', 'routes.index'],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      [cliPath, 'v5', 'decompress', 'packed.v5', '--out', 'plain.v5', ...args],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.equal(result.status, 1, args[0]);
+    assert.equal(result.stdout, '');
+    assert.match(
+      result.stderr,
+      new RegExp(`v5 decompress does not take ${args[0]}`)
+    );
+    assert.equal(existsSync(path.join(cwd, 'plain.v5')), false);
+  }
+});
+
 test('v5 compress and decompress are explicit and report byte statistics', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-compress-'));
   const core = await import(
