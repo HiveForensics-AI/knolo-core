@@ -17,6 +17,11 @@ const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
 
+export function isFullyQualifiedPath(value: string): boolean {
+  if (!path.isAbsolute(value)) return false;
+  return process.platform !== 'win32' || path.win32.parse(value).root.length > 1;
+}
+
 const identifierSchema = z
   .string()
   .regex(ID_PATTERN)
@@ -102,14 +107,14 @@ export const knoloMcpConfigSchema = z
   })
   .strict()
   .superRefine((config, context) => {
-    if (!path.isAbsolute(config.auditDir)) {
+    if (!isFullyQualifiedPath(config.auditDir)) {
       context.addIssue({
         code: 'custom',
         path: ['auditDir'],
         message: 'auditDir must be an absolute path.',
       });
     }
-    if (config.grokHome && !path.isAbsolute(config.grokHome)) {
+    if (config.grokHome && !isFullyQualifiedPath(config.grokHome)) {
       context.addIssue({
         code: 'custom',
         path: ['grokHome'],
@@ -127,21 +132,21 @@ export const knoloMcpConfigSchema = z
       } else {
         seenMountIds.add(mount.id);
       }
-      if (!path.isAbsolute(mount.path)) {
+      if (!isFullyQualifiedPath(mount.path)) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'path'],
           message: 'mount path must be an absolute path.',
         });
       }
-      if (!path.isAbsolute(mount.policyPath)) {
+      if (!isFullyQualifiedPath(mount.policyPath)) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'policyPath'],
           message: 'policyPath must be an absolute path.',
         });
       }
-      if (mount.kar && !path.isAbsolute(mount.kar.graphPath)) {
+      if (mount.kar && !isFullyQualifiedPath(mount.kar.graphPath)) {
         context.addIssue({
           code: 'custom',
           path: ['mounts', index, 'kar', 'graphPath'],
@@ -149,7 +154,7 @@ export const knoloMcpConfigSchema = z
         });
       }
       mount.sourceRoots?.forEach((root, rootIndex) => {
-        if (!path.isAbsolute(root)) {
+        if (!isFullyQualifiedPath(root)) {
           context.addIssue({
             code: 'custom',
             path: ['mounts', index, 'sourceRoots', rootIndex],
@@ -248,7 +253,7 @@ export function configPathFromArgs(
       'Set --config or KNOLO_MCP_CONFIG to an absolute config path.'
     );
   }
-  if (!path.isAbsolute(selected)) {
+  if (!isFullyQualifiedPath(selected)) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP config path must be absolute.'
@@ -260,7 +265,7 @@ export function configPathFromArgs(
 export async function loadKnoloMcpConfigFile(
   filePath: string
 ): Promise<KnoloMcpConfig> {
-  if (!path.isAbsolute(filePath)) {
+  if (!isFullyQualifiedPath(filePath)) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP config path must be absolute.'

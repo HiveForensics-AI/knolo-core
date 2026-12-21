@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 import { KnoloPluginError } from '@knolo/tools';
 import { startKnoloMcpCli } from '../dist/cli.js';
@@ -8,7 +9,13 @@ test('startKnoloMcpCli rejects -h, blank, and relative --config paths even when 
     ['--config', '-h', '--help'],
     ['--config', '   ', '--help'],
     ['--config', 'relative/knolo.json', '--help'],
-    ['--config', '/tmp/knolo.json', '--config', '-h'],
+    ...(process.platform === 'win32'
+      ? [
+          ['--config', '\\knolo-demo\\knolo-mcp.json', '--help'],
+          ['--config', '/knolo-demo/knolo-mcp.json', '--help'],
+        ]
+      : []),
+    ['--config', path.resolve('knolo.json'), '--config', '-h'],
   ]) {
     await assert.rejects(
       () => startKnoloMcpCli(argv, {}),

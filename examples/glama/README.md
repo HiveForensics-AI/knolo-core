@@ -5,8 +5,8 @@ It is not a default for `knolo-mcp`. A start with no `--config` and no
 `KNOLO_MCP_CONFIG` still fails closed.
 
 `demo.v5` is built from `docs/` by `prepare.mjs`. `pins.json` records the
-SHA-256 and state root. `start.mjs` writes an absolute config under
-`/tmp/knolo-audit` and starts the stdio server. The server does not listen
+SHA-256 and state root. `start.mjs` writes an absolute config in the system
+temporary directory and starts the stdio server. The server does not listen
 on a port.
 
 Glama's check currently runs `node packages/mcp/bin/knolo-mcp.mjs` and exits
