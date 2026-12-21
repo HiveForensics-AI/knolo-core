@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import {
   DEFAULT_MAX_AUDIT_BYTES,
@@ -12,6 +12,7 @@ import {
 } from '@knolo/tools';
 import * as z from 'zod/v4';
 
+export const MAX_CONFIG_BYTES = 1024 * 1024;
 const ID_PATTERN = /^[a-zA-Z0-9_.-]+$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
@@ -191,6 +192,43 @@ export function knoloPluginConfig(config: KnoloAiSdkConfig): KnoloPluginConfig {
   };
 }
 
+async function readBoundedConfigBytes(filePath: string): Promise<Uint8Array> {
+  const handle = await open(filePath, 'r');
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw new KnoloPluginError(
+        'IMAGE_UNAVAILABLE',
+        'Could not read Knolo config: config path must be a regular file.'
+      );
+    }
+    if (info.size > MAX_CONFIG_BYTES) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `Knolo config exceeds ${MAX_CONFIG_BYTES} bytes.`
+      );
+    }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_CONFIG_BYTES) {
+        throw new KnoloPluginError(
+          'IMAGE_INVALID',
+          `Knolo config exceeds ${MAX_CONFIG_BYTES} bytes.`
+        );
+      }
+      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+    }
+    return new Uint8Array(Buffer.concat(chunks, total));
+  } finally {
+    await handle.close();
+  }
+}
+
 export async function loadKnoloAiSdkConfigFile(
   filePath: string
 ): Promise<KnoloAiSdkConfig> {
@@ -200,10 +238,11 @@ export async function loadKnoloAiSdkConfigFile(
       'Knolo config path must be absolute.'
     );
   }
-  let raw: Buffer;
+  let raw: Uint8Array;
   try {
-    raw = await readFile(filePath);
+    raw = await readBoundedConfigBytes(filePath);
   } catch (error) {
+    if (error instanceof KnoloPluginError) throw error;
     throw new KnoloPluginError(
       'IMAGE_UNAVAILABLE',
       `Could not read Knolo config: ${
@@ -213,7 +252,7 @@ export async function loadKnoloAiSdkConfigFile(
   }
   let text: string;
   try {
-    text = UTF8.decode(raw);
+    text = UTF8.decode(raw).replace(/^\uFEFF/u, '');
   } catch {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
