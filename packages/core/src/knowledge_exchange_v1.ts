@@ -13,7 +13,7 @@ import { sha256Hex } from './utils/sha256.js';
 
 export const KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1 = 1024 * 1024;
 
-export const KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1 = [
+export const KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1 = Object.freeze([
   'verified',
   'digest-mismatch',
   'state-root-mismatch',
@@ -25,7 +25,11 @@ export const KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1 = [
   'mount-failed',
   'oversized',
   'interrupted',
-] as const;
+] as const);
+
+const INTERNAL_EXCHANGE_VERIFICATION_CODES_V1: ReadonlySet<string> = new Set(
+  KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1
+);
 
 export type KnowledgeExchangeVerificationCodeV1 =
   (typeof KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1)[number];
@@ -769,9 +773,22 @@ const sharedArrayBufferByteLengthGetter =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArrayProto,
   Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'byteLength'
 )?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
@@ -799,10 +816,11 @@ function isNonNegativeSafeInt(value: unknown): value is number {
 }
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
   try {
-    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+    return typeof arrayBufferByteLengthGetter.call(value) === 'number';
   } catch {
     return false;
   }
@@ -816,12 +834,6 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   ) {
     return false;
   }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
   try {
     return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
   } catch {
@@ -830,10 +842,14 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
+  if (!value || typeof value !== 'object' || !typedArrayTagGetter) {
+    return false;
+  }
   try {
-    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+    return (
+      ArrayBuffer.isView(value) &&
+      typedArrayTagGetter.call(value) === 'Uint8Array'
+    );
   } catch {
     return false;
   }
@@ -846,13 +862,23 @@ function assertAttachedArrayBuffer(buf: ArrayBuffer): void {
 function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
   if (!isUint8Array(value)) return null;
   try {
-    const buffer = value.buffer;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
     if (isArrayBuffer(buffer)) {
       assertAttachedArrayBuffer(buffer);
     } else if (!isSharedArrayBuffer(buffer)) {
       return null;
     }
-    return Uint8Array.from(value);
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : value.byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+    return copy;
   } catch {
     return null;
   }
@@ -864,13 +890,19 @@ function copyBinaryInput(value: unknown): Uint8Array | null {
   if (isArrayBuffer(value)) {
     try {
       assertAttachedArrayBuffer(value);
-      return Uint8Array.from(new Uint8Array(value));
+      const view = new Uint8Array(value);
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy;
     } catch {
       return null;
     }
   }
   if (isSharedArrayBuffer(value)) {
-    return Uint8Array.from(new Uint8Array(value));
+    const view = new Uint8Array(value);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy;
   }
   return null;
 }
@@ -1231,9 +1263,7 @@ function snapshotReceipt(
     (role !== 'sender' && role !== 'recipient') ||
     (decision !== 'accept' && decision !== 'reject') ||
     typeof verification !== 'string' ||
-    !KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1.includes(
-      verification as KnowledgeExchangeVerificationCodeV1
-    )
+    !INTERNAL_EXCHANGE_VERIFICATION_CODES_V1.has(verification)
   ) {
     throw new Error('Malformed V5 exchange receipt.');
   }
@@ -1471,7 +1501,7 @@ function asRecord(value: CborValue | undefined): Record<string, CborValue> {
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    value instanceof Uint8Array
+    isUint8Array(value)
   ) {
     throw new Error('Malformed V5 exchange wire map.');
   }
@@ -1612,11 +1642,7 @@ function asVerification(
   value: CborValue | undefined
 ): KnowledgeExchangeVerificationCodeV1 {
   const text = asText(value, 'verification');
-  if (
-    !KNOWLEDGE_EXCHANGE_VERIFICATION_CODES_V1.includes(
-      text as KnowledgeExchangeVerificationCodeV1
-    )
-  ) {
+  if (!INTERNAL_EXCHANGE_VERIFICATION_CODES_V1.has(text)) {
     throw new Error('Malformed V5 exchange receipt.');
   }
   return text as KnowledgeExchangeVerificationCodeV1;
