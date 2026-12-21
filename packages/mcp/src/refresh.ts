@@ -4,7 +4,11 @@ import {
   KnoloPluginError,
   type KnoloPluginConfig,
 } from '@knolo/tools';
-import { knoloPluginConfig, type KnoloMcpConfig } from './config.js';
+import {
+  knoloPluginConfig,
+  loadKnoloMcpConfigFile,
+  type KnoloMcpConfig,
+} from './config.js';
 import { pinConfiguredGraphs, type PinnedKarGraph } from './graphs.js';
 
 export type ImageRefresh = () => Promise<void>;
@@ -22,29 +26,36 @@ type LoadedFiles = {
   graphs: readonly FileStamp[];
 };
 
-export async function createImageRefresh(options: {
+// A post-load stat could pair a replacement file with the original mounts.
+export async function loadStartupConfig(configPath: string) {
+  const before = await tryStampFile(configPath);
+  const config = await loadKnoloMcpConfigFile(configPath);
+  const policies = await tryStampFiles(policyPaths(config));
+  const graphs = await tryStampFiles(karPaths(config, config.agentId));
+  const initial =
+    before && policies && graphs ? { config: before, policies, graphs } : null;
+  return { config, initial };
+}
+
+export function createImageRefresh(options: {
   configPath: string;
   agentId: string;
   loadConfig: () => Promise<KnoloMcpConfig>;
   service: KnoloOpenClawService;
   graphs: Map<string, PinnedKarGraph>;
   pluginConfig: KnoloPluginConfig;
-  graphPaths: readonly string[];
-}): Promise<ImageRefresh> {
-  // Stamps move only after the new files match the pins in the config.
-  // A rejected reload leaves the previous image loaded and unserved.
-  let loaded: LoadedFiles = {
-    config: await stampFile(options.configPath),
+  initial: Omit<LoadedFiles, 'images'> | null;
+}): ImageRefresh {
+  // If any pre-read stamp was unavailable, verify again on the first call.
+  let loaded: LoadedFiles | null = options.initial && {
+    ...options.initial,
     images: options.service.mountedFiles(),
-    policies: await stampFiles(
-      uniquePaths(options.pluginConfig.mounts.map((mount) => mount.policyPath))
-    ),
-    graphs: await stampFiles(uniquePaths(options.graphPaths)),
   };
   let tail: Promise<void> = Promise.resolve();
 
   const refreshOnce = async (): Promise<void> => {
     if (
+      loaded &&
       !(await filesDrifted([loaded.config])) &&
       !(await filesDrifted(loaded.images)) &&
       !(await filesDrifted(loaded.policies)) &&
