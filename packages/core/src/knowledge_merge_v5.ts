@@ -188,8 +188,14 @@ export function applyKnowledgeSyncMergeV5(
     policyRoot: resolveCommitField('policyRoot', localImage, remoteImage, ancestorImage, decisions),
     runtimeContract: resolveCommitField('runtimeContract', localImage, remoteImage, ancestorImage, decisions),
   };
+  // Both parents may have discarded the same ancestor event in earlier merges.
+  const parentEventIds = new Set(localImage.events.map((event) => event.id));
+  for (const event of remoteImage.events) parentEventIds.add(event.id);
   const merged = createKnowledgeImageV5({
-    baseImage: ancestorImage,
+    baseImage: {
+      ...ancestorImage,
+      events: ancestorImage.events.filter((event) => parentEventIds.has(event.id)),
+    },
     parents: [localImage.commitDigest, remoteImage.commitDigest],
     sequence: Math.max(localImage.commit.sequence, remoteImage.commit.sequence) + 1,
     objects,

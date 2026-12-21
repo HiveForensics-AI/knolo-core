@@ -12,6 +12,8 @@ An accepted resolution creates a new immutable image with both branch commits
 as parents. The merge is constructed from the shared ancestor: branch-only
 objects are retained, while event-target conflicts retain events only from the
 selected side. Losing conflicting events are excluded from the merged ledger.
+An ancestor event is inherited only if at least one parent still contains it.
+This keeps a later merge from restoring events both parents discarded.
 Roots and views are recomputed, and the resulting image is mounted and verified
 before it is returned. Store-level merge methods persist only after successful
 construction, so rejected, unresolved, or failed merges leave the current
