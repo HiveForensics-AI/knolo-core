@@ -7,12 +7,45 @@ import {
   queryWithReceipt,
   verifyReceipt,
 } from '../dist/index.js';
+import { attachVqfLexicalIndex } from '../dist/compression/vqf1/postings.js';
 
 const options = { queryExpansion: { enabled: false } };
 
 async function mount(docs, format = 4) {
   const src = await buildPack(docs, { format, graph: { enabled: false } });
   return mountPack({ src });
+}
+
+for (const format of [3, 4]) {
+  test(`V${format} matches Greek sigma consistently across punctuation and word boundaries`, async () => {
+    const pack = await mount([
+      { id: 'file', text: 'ΦΩΣ.pdf' },
+      { id: 'word', text: 'φως ημέρας' },
+      { id: 'other', text: 'φωλιά' },
+    ], format);
+    const original = [...pack.lexicon];
+    const expected = query(pack, 'ΦΩΣ', options);
+    assert.deepEqual(expected.map((hit) => hit.source).sort(), ['file', 'word']);
+    assert.equal(expected[0].score, expected[1].score);
+    for (const term of ['φως', 'φωσ', 'φώς']) {
+      assert.deepEqual(query(pack, term, options), expected);
+    }
+    const { hits, receipt } = queryWithReceipt(pack, '"φως pdf"', options);
+    assert.deepEqual(hits.map((hit) => hit.source), ['file']);
+    verifyReceipt(receipt, pack);
+    const rescued = query(pack, 'absent', { ...options, requirePhrases: ['φωσ ημέρας'] });
+    assert.deepEqual(rescued.map((hit) => hit.source), ['word']);
+    assert.deepEqual([...pack.lexicon], original);
+
+    const mixed = await mount([{ id: 'both', text: 'φως φωσ' }], format);
+    const mixedHits = query(mixed, 'φως', options);
+    assert.equal(mixedHits.length, 1);
+    assert.deepEqual(mixedHits.map((hit) => hit.source), ['both']);
+    const terminalOnly = await mount([{ id: 'last', text: 'φως' }], format);
+    for (const term of ['φως', 'φωσ']) {
+      assert.equal(query(terminalOnly, term, options)[0].source, 'last');
+    }
+  });
 }
 
 test('V4 counts distinct normalized field terms even outside the body lexicon', async () => {

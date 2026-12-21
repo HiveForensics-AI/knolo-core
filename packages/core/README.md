@@ -496,6 +496,8 @@ Properties:
 - Namespace-aware
 - Evaluation-friendly scoring
 
+Lexical queries and quoted phrases match both Greek lowercase forms of sigma (`σ` and `ς`). For example, `φως` finds `ΦΩΣ.pdf` in existing V3 and V4 packs without rebuilding them.
+
 For iterative pack builds, use `knolo dev` as the watch/rebuild workflow. We are keeping that flow instead of introducing `build --watch` in this phase.
 
 ---
