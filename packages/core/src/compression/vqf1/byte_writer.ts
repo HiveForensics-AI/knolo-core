@@ -1,12 +1,63 @@
 import { asU64, writeUVarint } from './varint.js';
 import { checkBufferLimit, MAX_VQF_BUFFER_BYTES } from './byte_reader.js';
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+
+function snapshotUint8Array(value: unknown): Uint8Array {
+  if (
+    !TYPED_ARRAY_TAG ||
+    !TYPED_ARRAY_BUFFER ||
+    !TYPED_ARRAY_BYTE_OFFSET ||
+    !TYPED_ARRAY_BYTE_LENGTH ||
+    typeof value !== 'object' ||
+    value === null
+  ) {
+    throw new TypeError('VQF byte input must be a Uint8Array.');
+  }
+  let tag: unknown;
+  let buffer: ArrayBufferLike;
+  let byteOffset: number;
+  let byteLength: number;
+  try {
+    tag = TYPED_ARRAY_TAG.call(value);
+    if (tag !== 'Uint8Array') {
+      throw new TypeError('VQF byte input must be a Uint8Array.');
+    }
+    buffer = TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike;
+    byteOffset = TYPED_ARRAY_BYTE_OFFSET.call(value) as number;
+    byteLength = TYPED_ARRAY_BYTE_LENGTH.call(value) as number;
+  } catch (err) {
+    if (err instanceof TypeError) throw err;
+    throw new TypeError('VQF byte input must be a Uint8Array.');
+  }
+  return new Uint8Array(buffer, byteOffset, byteLength);
+}
+
 /** Bounded growable output; values and capacity are checked before mutation. */
 export class VqfByteWriter {
   private bytes: Uint8Array;
   private cursor = 0;
 
   constructor(private readonly maxBytes = MAX_VQF_BUFFER_BYTES) {
+    if (Object.is(maxBytes, -0)) {
+      throw new RangeError('Invalid VQF byte buffer limit.');
+    }
     checkBufferLimit(maxBytes);
     this.bytes = new Uint8Array(Math.min(64, maxBytes));
   }
@@ -16,6 +67,9 @@ export class VqfByteWriter {
   }
 
   private reserve(length: number): void {
+    if (!Number.isSafeInteger(length) || length < 0) {
+      throw new RangeError('Invalid VQF byte write length.');
+    }
     if (length > this.maxBytes - this.cursor) {
       throw new RangeError('VQF output exceeds the byte buffer limit.');
     }
@@ -29,7 +83,12 @@ export class VqfByteWriter {
   }
 
   private checkInteger(value: number, maximum: number): void {
-    if (!Number.isSafeInteger(value) || value < 0 || value > maximum) {
+    if (
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      Object.is(value, -0) ||
+      value > maximum
+    ) {
       throw new RangeError('Invalid VQF fixed-width unsigned integer.');
     }
   }
@@ -41,9 +100,10 @@ export class VqfByteWriter {
   }
 
   writeBytes(bytes: Uint8Array): void {
-    this.reserve(bytes.length);
-    this.bytes.set(bytes, this.cursor);
-    this.cursor += bytes.length;
+    const view = snapshotUint8Array(bytes);
+    this.reserve(view.byteLength);
+    this.bytes.set(view, this.cursor);
+    this.cursor += view.byteLength;
   }
 
   writeUint16LE(value: number): void {
