@@ -1,10 +1,11 @@
 # n8n-nodes-knolo
 
 `n8n-nodes-knolo` is an n8n community node for read-only Knolo search, get,
-verify, status, KAR, and Cortex. `n8n-nodes-knolo@0.1.2` is on npm and
-includes status, KAR, and Cortex. `n8n-nodes-knolo@0.1.0` is search, get,
-and verify. It depends on `@knolo/core` `^6.2.1` and
-`@knolo/tools` `^0.2.1`. The license is Apache-2.0.
+verify, status, KAR, Cortex, and KITE. `n8n-nodes-knolo@0.1.2` is on npm and
+includes status, KAR, and Cortex; this tree adds KITE Evaluate and KITE
+Verify. `n8n-nodes-knolo@0.1.0` is search, get, and verify. It depends on
+`@knolo/core` `^6.2.1` and `@knolo/tools` `^0.2.2`. The license is
+Apache-2.0.
 
 n8n itself is under the Sustainable Use License. This package does not
 include n8n source. The only n8n peer dependency is `n8n-workflow`. The n8n
@@ -88,7 +89,24 @@ comes from the Trace parameter or from the item fields `trace` or `answer`.
 A match sets `ok` true and `status` to `verified`. That match means the trace
 fits the image. It does not mean the answer is true. A tampered trace returns
 `ok` false, a typed `status`, and still writes an `er_` receipt. This node
-does not call a model. It does not add KITE operations.
+does not call a model.
+
+KITE Evaluate and KITE Verify run on the same mounted image and enable the
+mount's KITE opt-in. Contract and rules are JSON object parameters, or item
+fields `contract` and `rules` when the parameter is empty. Optional JSON
+object parameters `completeness`, `changes`, `bounds`, and `graph` follow the
+same rule, as do the string parameters `question` and `asOf`. KITE Verify
+also takes a required `certificate` JSON object. Each call writes an `er_`
+evidence receipt and returns `receiptId`. KITE Evaluate returns `verdict`,
+`met`, `unmet`, `invarianceRoot`, and `certificate`; `BOUND_EXCEEDED`
+returns no certificate. KITE Verify returns `ok`, plus `verdict` and
+`invarianceRoot` on success, or `code` and `message` on failure. A KITE
+verdict describes that contract; it does not describe real-world truth.
+`SATISFIED` is a KAR word and is not a KITE verdict. A matching certificate
+is an integrity check; it does not mean the claim is true. KITE operations
+use `evaluateKite` and `verifyKite` from `@knolo/tools`. `@knolo/tools`
+`0.2.1` does not include them; `0.2.2` is the first release that does, so
+this package requires `^0.2.2` and this tree builds against `0.2.4`.
 
 A receipt is an integrity check. It does not mean a claim is proven.
 
