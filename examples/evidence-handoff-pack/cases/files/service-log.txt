@@ -1,0 +1,3 @@
+Synthetic service log for CASE-DEMO-001.
+2026-12-01T09:00:00.000Z demo-service: request completed with status 200.
+2026-12-01T09:01:00.000Z demo-service: scheduled maintenance started.
