@@ -591,7 +591,6 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG) return false;
   try {
     return TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
@@ -602,11 +601,10 @@ function isUint8ArrayLike(value: unknown): value is Uint8Array {
 
 function isBufferOfGetter(
   value: unknown,
-  ctor: typeof ArrayBuffer | typeof SharedArrayBuffer,
+  _ctor: typeof ArrayBuffer | typeof SharedArrayBuffer,
   getter: ((this: unknown) => unknown) | undefined
 ): boolean {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ctor) return true;
   if (!getter) return false;
   try {
     getter.call(value);
@@ -649,7 +647,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    value instanceof Uint8Array
+    ArrayBuffer.isView(value)
   ) {
     return false;
   }

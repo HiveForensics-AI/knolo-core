@@ -454,6 +454,7 @@ function readLeaseRecord(
     typeof expiresAt !== 'number' ||
     !Number.isSafeInteger(expiresAt) ||
     issuedAt < 0 ||
+    Object.is(issuedAt, -0) ||
     expiresAt <= issuedAt
   ) {
     throw new Error(`Malformed V5 writer lease: ${leasePath}.`);

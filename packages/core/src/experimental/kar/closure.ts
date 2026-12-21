@@ -30,6 +30,21 @@ export type Admission = {
 };
 
 const FRONTIER_SET = new Set<string>(FRONTIERS);
+const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+
+function isRealMap(value: unknown): value is Map<unknown, unknown> {
+  if (!value || typeof value !== 'object' || !MAP_SIZE_GETTER) return false;
+  try {
+    MAP_SIZE_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const RESERVED_KEYS = new Set<string>([
   '__proto__',
   'constructor',
@@ -480,11 +495,7 @@ export function closeFrontiers(
       'bindingsByEvidence',
       'indexes.bindingsByEvidence'
     );
-    if (
-      !(relMap instanceof Map) ||
-      !(nodeMap instanceof Map) ||
-      !(evMap instanceof Map)
-    ) {
+    if (!isRealMap(relMap) || !isRealMap(nodeMap) || !isRealMap(evMap)) {
       throw new TypeError('indexes must provide Map instances.');
     }
     outgoing = relMap as KarIndexes['relationsByFrom'];

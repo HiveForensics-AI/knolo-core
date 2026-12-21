@@ -25,16 +25,153 @@ import type {
 import { CORTEX_MODES } from './types.js';
 
 const MODEL_MODES = new Set<CortexMode>(['evidence_answer', 'compare_sources', 'prove_or_abstain']);
+const NOOP = (): void => {};
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteOffset')?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteLength')?.get;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (Error as unknown as { isError?: (value: unknown) => boolean }).isError;
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return HAS_OWN.call(value, key);
+}
+
+function hasErrorBrand(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === 'function') {
+    return ERROR_IS_ERROR(value);
+  }
+  if (hasOwn(value, Symbol.toStringTag)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== null && proto !== Object.prototype && Symbol.toStringTag in value) return false;
+  try {
+    return OBJECT_TO_STRING.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (hasOwn(value, Symbol.toStringTag)) return true;
+  if (hasErrorBrand(value)) return true;
+  try {
+    const tag = OBJECT_TO_STRING.call(value);
+    if (tag !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+    } catch {
+      // Non-TypedArray throws or returns undefined.
+    }
+  }
+  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
+  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
+  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
+  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
+  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
+  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (DATA_VIEW_BYTE_LENGTH) {
+    try { DATA_VIEW_BYTE_LENGTH.call(value); return true; } catch { /* not DataView */ }
+  }
+  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
+  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
+  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
+  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  if (BIGINT_VALUE_OF) {
+    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  }
+  return false;
+}
+
+function isNonExoticRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return !hasExoticBrand(value);
+}
 
 function assertInputObject(input: unknown, message: string): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!isNonExoticRecord(input)) {
     throw new CortexError('CORTEX_POLICY_INVALID', message, 'input');
   }
-  return input as Record<string, unknown>;
+  return input;
 }
 
 function ownField(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function snapshotFloat32Array(value: unknown): Float32Array | null {
+  if (!value || typeof value !== 'object') return null;
+  if (!TYPED_ARRAY_TAG || !TYPED_ARRAY_BUFFER || !TYPED_ARRAY_BYTE_OFFSET || !TYPED_ARRAY_BYTE_LENGTH) {
+    return null;
+  }
+  try {
+    if (TYPED_ARRAY_TAG.call(value) !== 'Float32Array') return null;
+    const buffer = TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET.call(value) as number;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH.call(value) as number;
+    const backingLength =
+      typeof SharedArrayBuffer === 'function' && SHARED_ARRAY_BUFFER_BYTE_LENGTH
+        ? (() => {
+            try {
+              return ARRAY_BUFFER_BYTE_LENGTH!.call(buffer) as number;
+            } catch {
+              return SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(buffer) as number;
+            }
+          })()
+        : (ARRAY_BUFFER_BYTE_LENGTH!.call(buffer) as number);
+    if (
+      typeof byteOffset !== 'number' ||
+      typeof byteLength !== 'number' ||
+      byteLength % Float32Array.BYTES_PER_ELEMENT !== 0 ||
+      byteOffset + byteLength > backingLength
+    ) {
+      return null;
+    }
+    if (ARRAY_BUFFER_DETACHED) {
+      try {
+        if (ARRAY_BUFFER_DETACHED.call(buffer) === true) return null;
+      } catch {
+        // SharedArrayBuffer does not have ArrayBuffer.prototype.detached.
+      }
+    }
+    const view = new Float32Array(buffer, byteOffset, byteLength / Float32Array.BYTES_PER_ELEMENT);
+    const copy = new Float32Array(view.length);
+    copy.set(view);
+    return copy;
+  } catch {
+    return null;
+  }
 }
 
 function validateQueryEmbedding(
@@ -42,13 +179,14 @@ function validateQueryEmbedding(
   allowSemanticRerank: boolean,
 ): Float32Array | undefined {
   if (queryEmbedding === undefined) return undefined;
-  if (!(queryEmbedding instanceof Float32Array)) {
+  const snapshot = snapshotFloat32Array(queryEmbedding);
+  if (!snapshot) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'queryEmbedding must be a Float32Array.', 'queryEmbedding');
   }
   if (!allowSemanticRerank) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'queryEmbedding requires allowSemanticRerank.', 'queryEmbedding');
   }
-  return queryEmbedding;
+  return snapshot;
 }
 
 export async function askCortex(
@@ -84,7 +222,8 @@ export async function askCortex(
     const normalized = normalizeCortexQuery(query);
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
-    const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, queryEmbedding);
+    const roundEmbedding = queryEmbedding ? Float32Array.prototype.slice.call(queryEmbedding) : undefined;
+    const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, roundEmbedding);
     const before = known.size;
     for (const hit of retrieved.hits) known.add(hit.id);
     const selection = await selectRound(session, question, rounds.length + 1, query, retrieved.hits, mode);
@@ -107,10 +246,11 @@ export async function askCortex(
     if (rounds.length >= session.policy.maxRounds) break;
     const gaps = retrieved.hits.length === 0 ? [{ subquestion: query, reason: 'no-evidence' }] : [];
     const refined = await session.model.refineQuery({ question, gaps, previousQueries: [...seen] });
-    if (!refined || typeof refined.query !== 'string') {
+    const refinedQuery = isNonExoticRecord(refined) ? ownField(refined, 'query') : undefined;
+    if (typeof refinedQuery !== 'string') {
       throw new CortexError('CORTEX_MODEL_UNBOUND', 'refineQuery must return a query.', 'model.refineQuery');
     }
-    const next = refined.query.trim();
+    const next = refinedQuery.trim();
     const nextNormalized = next ? normalizeCortexQuery(next) : '';
     if (!nextNormalized || seen.has(nextNormalized)) continue;
     queue.unshift(next);
