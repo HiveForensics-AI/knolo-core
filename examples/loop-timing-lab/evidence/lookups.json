@@ -1,0 +1,84 @@
+[
+ {
+  "situation": "drift",
+  "rule": "drift",
+  "card": "one-frame-drift",
+  "query": "\"skills/one-frame-drift/SKILL.md\"",
+  "cards": [
+   "one-frame-drift"
+  ],
+  "sections": 7,
+  "receiptId": "qr_179e5781ea93485da3967edf"
+ },
+ {
+  "situation": "shared",
+  "rule": "shared",
+  "card": "shared-tempo-drift",
+  "query": "\"skills/shared-tempo-drift/SKILL.md\"",
+  "cards": [
+   "shared-tempo-drift"
+  ],
+  "sections": 7,
+  "receiptId": "qr_3cac5f8c911645ec8b11b2b1"
+ },
+ {
+  "situation": "offset",
+  "rule": "offset",
+  "card": "fixed-start-delay",
+  "query": "\"skills/fixed-start-delay/SKILL.md\"",
+  "cards": [
+   "fixed-start-delay"
+  ],
+  "sections": 7,
+  "receiptId": "qr_84f41eba468645b9b4ec53b2"
+ },
+ {
+  "situation": "aligned",
+  "rule": "aligned",
+  "card": "equal-duration-rates",
+  "query": "\"skills/equal-duration-rates/SKILL.md\"",
+  "cards": [
+   "equal-duration-rates"
+  ],
+  "sections": 7,
+  "receiptId": "qr_1a47ec1c824b4bb7a81b9e1a"
+ },
+ {
+  "situation": "mixed",
+  "rule": "mixed",
+  "card": "endpoint-cancellation",
+  "query": "\"skills/endpoint-cancellation/SKILL.md\"",
+  "cards": [
+   "endpoint-cancellation"
+  ],
+  "sections": 7,
+  "receiptId": "qr_57016fbab4c64227a957bb05"
+ },
+ {
+  "situation": "origin",
+  "rule": "origin",
+  "card": "common-early-origin",
+  "query": "\"skills/common-early-origin/SKILL.md\"",
+  "cards": [
+   "common-early-origin"
+  ],
+  "sections": 7,
+  "receiptId": "qr_3e487d010d184888bc30f770"
+ },
+ {
+  "situation": "common phrase, 123 BPM",
+  "common": {
+   "loops": 41,
+   "seconds": 80,
+   "framesA": 3840000,
+   "framesB": 3528000
+  },
+  "card": "shortest-exact-phrase",
+  "query": "\"skills/shortest-exact-phrase/SKILL.md\"",
+  "cards": [
+   "shortest-exact-phrase"
+  ],
+  "sections": 9,
+  "receiptId": "qr_a120a7b559774f52b295d6c0"
+ }
+]
