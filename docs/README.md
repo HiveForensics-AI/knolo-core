@@ -23,6 +23,8 @@ operational guides for Knolo.
 - [Portable receipt bundle](guides/receipt-bundle.md) — export a query or
   evidence receipt and verify it with the pinned image. A receipt is an
   integrity check.
+- [Parcel fees in dbt and DuckDB](../examples/dbt-duckdb/README.md) —
+  find two charges that cancel out and trace each to its rate card.
 - [Persona packs](guides/persona-packs.md) — `knolo persona` builds a signed
   voice pack on the current image and KITE. Knolo core does not call a model.
   The host owns the model. npm `latest` for the CLI is `6.2.12` and includes

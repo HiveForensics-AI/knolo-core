@@ -1,0 +1,1 @@
+Mill adds 450 cents when a parcel weighs at least 10000 g.
