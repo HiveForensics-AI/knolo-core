@@ -43,6 +43,46 @@ function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+function isPlainObjectSafe(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
+}
+
+function readOwnSafe(
+  record: Record<string, unknown>,
+  key: PropertyKey,
+  code: 'KITE_IMAGE_INVALID' | 'KITE_OBLIGATION_UNBOUND',
+  message: string,
+  path: string
+): { present: boolean; value: unknown } {
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(record, key);
+  } catch (error) {
+    throw new KiteError(code, message, path, error);
+  }
+  if (!desc) {
+    return { present: false, value: undefined };
+  }
+  if (hasOwn(desc, 'value')) {
+    return { present: true, value: desc.value };
+  }
+  if (typeof desc.get === 'function') {
+    try {
+      return { present: true, value: Reflect.apply(desc.get, record, []) };
+    } catch (error) {
+      throw new KiteError(code, message, path, error);
+    }
+  }
+  return { present: true, value: undefined };
+}
+
 function isDetachedArrayBuffer(buffer: unknown): boolean {
   if (!buffer || typeof buffer !== 'object') {
     return false;
@@ -178,32 +218,74 @@ export function namedRetrieval(
       'normalizedQuery'
     );
   }
-  if (!Array.isArray(hitIds)) {
+  let isArr: boolean;
+  try {
+    isArr = Array.isArray(hitIds);
+  } catch (error) {
+    throw new KiteError(
+      'KITE_OBLIGATION_UNBOUND',
+      'A retrieval hitIds list must be an array of non-empty strings.',
+      'hitIds',
+      error
+    );
+  }
+  if (!isArr) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'A retrieval hitIds list must be an array of non-empty strings.',
       'hitIds'
     );
   }
-  const length = hitIds.length;
+  const hitIdsRecord = hitIds as unknown as Record<string, unknown>;
+  const readLength = (): number => {
+    const lenRead = readOwnSafe(
+      hitIdsRecord,
+      'length',
+      'KITE_OBLIGATION_UNBOUND',
+      'A retrieval hitIds list length could not be read.',
+      'hitIds'
+    );
+    if (
+      !lenRead.present ||
+      typeof lenRead.value !== 'number' ||
+      !Number.isSafeInteger(lenRead.value) ||
+      lenRead.value < 0 ||
+      Object.is(lenRead.value, -0)
+    ) {
+      throw new KiteError(
+        'KITE_OBLIGATION_UNBOUND',
+        'A retrieval hitIds list length must be a non-negative safe integer.',
+        'hitIds'
+      );
+    }
+    return lenRead.value;
+  };
+  const length = readLength();
   const copied: string[] = [];
   for (let i = 0; i < length; i += 1) {
-    if (hitIds.length !== length) {
+    if (readLength() !== length) {
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
         'A retrieval hitIds list length changed during validation.',
         'hitIds'
       );
     }
-    if (!hasOwn(hitIds, i)) {
+    const elemRead = readOwnSafe(
+      hitIdsRecord,
+      String(i),
+      'KITE_OBLIGATION_UNBOUND',
+      'A retrieval hitIds list entry could not be read.',
+      'hitIds'
+    );
+    if (!elemRead.present) {
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
         'A retrieval hitIds list must contain only non-empty strings.',
         'hitIds'
       );
     }
-    const entry: unknown = hitIds[i];
-    if (hitIds.length !== length) {
+    const entry = elemRead.value;
+    if (readLength() !== length) {
       throw new KiteError(
         'KITE_OBLIGATION_UNBOUND',
         'A retrieval hitIds list length changed during validation.',
@@ -219,7 +301,7 @@ export function namedRetrieval(
     }
     copied.push(entry);
   }
-  if (hitIds.length !== length) {
+  if (readLength() !== length) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'A retrieval hitIds list length changed during validation.',
@@ -238,16 +320,23 @@ export async function discoverObligation(
   mounted: CortexMounted,
   obligation: KiteObligation
 ): Promise<{ hitIds: string[]; sources: string[]; retrieval: KiteRetrieval }> {
-  if (!mounted || typeof mounted !== 'object' || Array.isArray(mounted)) {
+  if (!isPlainObjectSafe(mounted)) {
     throw new KiteError(
       'KITE_IMAGE_INVALID',
       'KITE phase 1 reads a V5 Knowledge Image.',
       'image'
     );
   }
-  const mountedRecord = mounted as unknown as Record<string, unknown>;
-  const v5 = hasOwn(mountedRecord, 'v5') ? mountedRecord.v5 : undefined;
-  if (!v5 || typeof v5 !== 'object' || Array.isArray(v5)) {
+  const mountedRecord = mounted;
+  const v5Read = readOwnSafe(
+    mountedRecord,
+    'v5',
+    'KITE_IMAGE_INVALID',
+    'KITE phase 1 reads a V5 Knowledge Image.',
+    'image'
+  );
+  const v5 = v5Read.present ? v5Read.value : undefined;
+  if (!isPlainObjectSafe(v5)) {
     throw new KiteError(
       'KITE_IMAGE_INVALID',
       'KITE phase 1 reads a V5 Knowledge Image.',
@@ -268,28 +357,38 @@ export async function discoverObligation(
     configurable: true,
   });
   for (const field of ['image', 'bytes', 'ids', 'byId'] as const) {
-    if (hasOwn(mountedRecord, field)) {
+    const fieldRead = readOwnSafe(
+      mountedRecord,
+      field,
+      'KITE_IMAGE_INVALID',
+      `KITE mounted image field "${field}" could not be read.`,
+      'image'
+    );
+    if (fieldRead.present) {
       Object.defineProperty(v5Mounted, field, {
-        value: mountedRecord[field],
+        value: fieldRead.value,
         enumerable: true,
         writable: true,
         configurable: true,
       });
     }
   }
-  if (
-    !obligation ||
-    typeof obligation !== 'object' ||
-    Array.isArray(obligation)
-  ) {
+  if (!isPlainObjectSafe(obligation)) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
       'Obligation must be an object with own id and term.',
       'obligation'
     );
   }
-  const obligationRecord = obligation as unknown as Record<string, unknown>;
-  const id = hasOwn(obligationRecord, 'id') ? obligationRecord.id : undefined;
+  const obligationRecord = obligation;
+  const idRead = readOwnSafe(
+    obligationRecord,
+    'id',
+    'KITE_OBLIGATION_UNBOUND',
+    'Obligation id could not be read.',
+    'obligation.id'
+  );
+  const id = idRead.present ? idRead.value : undefined;
   if (typeof id !== 'string' || id.trim().length === 0) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
@@ -297,9 +396,14 @@ export async function discoverObligation(
       'obligation.id'
     );
   }
-  const term = hasOwn(obligationRecord, 'term')
-    ? obligationRecord.term
-    : undefined;
+  const termRead = readOwnSafe(
+    obligationRecord,
+    'term',
+    'KITE_OBLIGATION_UNBOUND',
+    'Obligation term could not be read.',
+    'obligation.term'
+  );
+  const term = termRead.present ? termRead.value : undefined;
   if (typeof term !== 'string' || term.trim().length === 0) {
     throw new KiteError(
       'KITE_OBLIGATION_UNBOUND',
