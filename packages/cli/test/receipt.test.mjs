@@ -162,6 +162,60 @@ async function outputFixture() {
   return { cwd, home, exportArgs, run };
 }
 
+test('receipt hard-link failures give a safe alternative without publishing', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  const original = fsPromises.link;
+  try {
+    let code = 'EPERM';
+    fsPromises.link = async () => {
+      throw Object.assign(new Error('link failed'), { code, syscall: 'link' });
+    };
+    syncBuiltinESMExports();
+    const before = (await readdir(cwd)).sort();
+    const args = [...exportArgs, '--out', 'result.json'];
+    await assert.rejects(
+      () => run(args),
+      /EPERM.*hard links.*omit --out.*stdout/
+    );
+    code = 'ENOTSUP';
+    await assert.rejects(
+      () =>
+        run(['export', '--all', ...exportArgs.slice(2), '--out', 'results']),
+      (error) => {
+        assert.match(error.message, /ENOTSUP.*hard links/);
+        assert.doesNotMatch(error.message, /omit --out/);
+        return true;
+      }
+    );
+    code = 'ENOSPC';
+    await assert.rejects(() => run(args), { code: 'ENOSPC' });
+    assert.deepEqual((await readdir(cwd)).sort(), before);
+    let output;
+    await runReceiptCli(exportArgs, {
+      core,
+      cwd,
+      homeDir: home,
+      print: (text) => {
+        output = text;
+      },
+    });
+    assert.equal(JSON.parse(output).receipt.receiptId, exportArgs[1]);
+    await writeFile(path.join(cwd, 'bundle.json'), output);
+    code = 'EACCES';
+    const cite = ['cite', 'bundle.json', '--pack', 'skills.v5'];
+    await assert.rejects(
+      () => run([...cite, '--out', 'citation.json']),
+      /EACCES.*omit --out/
+    );
+    await run(cite);
+  } finally {
+    fsPromises.link = original;
+    syncBuiltinESMExports();
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 for (const action of ['export', 'cite', 'batch']) {
   test(`${action} preserves a competing output created at publication`, async () => {
     const { cwd, home, exportArgs, run } = await outputFixture();

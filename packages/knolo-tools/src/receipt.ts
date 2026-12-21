@@ -38,22 +38,110 @@ const MAX_JSON_DEPTH = 64;
 const MAX_RAW_BUNDLE_BYTES = 16 * 1024 * 1024;
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
 
-function ownProperty(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get
     : undefined;
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function bytesOf(input: ArrayBufferLike | Uint8Array): Uint8Array {
-  if (input instanceof Uint8Array) return input;
-  if (
-    input instanceof ArrayBuffer ||
-    (typeof SharedArrayBuffer !== 'undefined' &&
-      input instanceof SharedArrayBuffer)
-  ) {
-    return new Uint8Array(input);
+function ownProperty(record: Record<string, unknown>, key: string): unknown {
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof ArrayBuffer) return true;
+  try {
+    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+  } catch {
+    return false;
   }
-  throw new Error('Raw receipt bundle must be a Uint8Array or ArrayBuffer.');
+}
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !sharedArrayBufferByteLengthGetter ||
+    !value ||
+    typeof value !== 'object'
+  ) {
+    return false;
+  }
+  if (
+    typeof SharedArrayBuffer !== 'undefined' &&
+    value instanceof SharedArrayBuffer
+  ) {
+    return true;
+  }
+  try {
+    return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
+  } catch {
+    return false;
+  }
+}
+
+function isUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object') return false;
+  if (value instanceof Uint8Array) return true;
+  try {
+    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function assertAttachedArrayBuffer(buf: ArrayBuffer, label: string): void {
+  try {
+    arrayBufferSlice.call(buf, 0, 0);
+  } catch {
+    throw new Error(`${label} buffer is detached.`);
+  }
+}
+
+function copyBytesOf(
+  input: ArrayBufferLike | Uint8Array,
+  label: string,
+  maxBytes?: number
+): Uint8Array {
+  if (isUint8Array(input)) {
+    if (isArrayBuffer(input.buffer)) {
+      assertAttachedArrayBuffer(input.buffer, label);
+    } else if (!isSharedArrayBuffer(input.buffer)) {
+      throw new Error(`${label} must be a Uint8Array or ArrayBuffer.`);
+    }
+    if (maxBytes !== undefined && input.byteLength > maxBytes) {
+      throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+    }
+    return Uint8Array.from(input);
+  }
+  if (isArrayBuffer(input)) {
+    assertAttachedArrayBuffer(input, label);
+    if (maxBytes !== undefined && input.byteLength > maxBytes) {
+      throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+    }
+    return Uint8Array.from(new Uint8Array(input));
+  }
+  if (isSharedArrayBuffer(input)) {
+    if (maxBytes !== undefined && input.byteLength > maxBytes) {
+      throw new Error(`${label} exceeds ${maxBytes} bytes.`);
+    }
+    return Uint8Array.from(new Uint8Array(input));
+  }
+  throw new Error(`${label} must be a Uint8Array or ArrayBuffer.`);
 }
 
 function sha256Hex(input: Uint8Array): string {
@@ -62,6 +150,100 @@ function sha256Hex(input: Uint8Array): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isExoticObject(value: object): boolean {
+  return (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof Error ||
+    ArrayBuffer.isView(value) ||
+    isArrayBuffer(value) ||
+    isSharedArrayBuffer(value)
+  );
+}
+
+function snapshotJsonLike(
+  value: unknown,
+  seen: Set<object>,
+  depth = 0
+): unknown {
+  if (depth > MAX_JSON_DEPTH) {
+    throw new Error('Raw receipt bundle exceeds maximum nesting depth.');
+  }
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error('Knolo receipt bundle contains a non-finite number.');
+    }
+    return value;
+  }
+  if (
+    typeof value === 'function' ||
+    typeof value === 'symbol' ||
+    typeof value === 'bigint' ||
+    typeof value !== 'object'
+  ) {
+    throw new Error('Knolo receipt bundle contains a non-JSON value.');
+  }
+  if (seen.has(value)) {
+    throw new Error('Knolo receipt bundle contains a circular reference.');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = new Array(value.length);
+      for (let i = 0; i < value.length; i += 1) {
+        if (!hasOwn(value, i)) {
+          throw new Error('Knolo receipt bundle contains a sparse array.');
+        }
+        const item = snapshotJsonLike(value[i], seen, depth + 1);
+        if (item === undefined) {
+          throw new Error('Knolo receipt bundle contains a non-JSON value.');
+        }
+        out[i] = item;
+      }
+      return out;
+    }
+    if (
+      isExoticObject(value) ||
+      typeof (value as { toJSON?: unknown }).toJSON === 'function'
+    ) {
+      throw new Error('Knolo receipt bundle contains a non-plain object.');
+    }
+    const source = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(source)) {
+      const child = snapshotJsonLike(source[key], seen, depth + 1);
+      if (child !== undefined) {
+        Object.defineProperty(out, key, {
+          value: child,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function snapshotBundleObject(bundle: unknown): Record<string, unknown> {
+  if (!isRecord(bundle)) {
+    throw new Error('Knolo receipt bundle must be an object with a pack.');
+  }
+  return snapshotJsonLike(bundle, new Set(), 0) as Record<string, unknown>;
 }
 
 function parseRawBundle(rawBytes: Uint8Array): Record<string, unknown> {
@@ -94,27 +276,23 @@ function sameJsonValue(left: unknown, right: unknown, depth = 0): boolean {
   }
   if (left === null || right === null) return left === right;
   if (typeof left !== 'object' || typeof right !== 'object') {
-    return typeof left === typeof right && left === right;
+    return typeof left === typeof right && Object.is(left, right);
   }
   if (Array.isArray(left) || Array.isArray(right)) {
     if (!Array.isArray(left) || !Array.isArray(right)) return false;
     if (left.length !== right.length) return false;
     for (let index = 0; index < left.length; index += 1) {
+      if (!hasOwn(left, index) || !hasOwn(right, index)) return false;
       if (!sameJsonValue(left[index], right[index], depth + 1)) return false;
     }
     return true;
   }
   if (!isRecord(left) || !isRecord(right)) return false;
   const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right).filter(
-    (key) => right[key] !== undefined
-  );
+  const rightKeys = Object.keys(right);
   if (leftKeys.length !== rightKeys.length) return false;
   for (const key of leftKeys) {
-    if (
-      !Object.prototype.hasOwnProperty.call(right, key) ||
-      right[key] === undefined
-    ) {
+    if (!hasOwn(right, key)) {
       return false;
     }
     if (!sameJsonValue(left[key], right[key], depth + 1)) return false;
@@ -156,8 +334,10 @@ export function citeReceiptBundle(
   imageBytes: ArrayBufferLike | Uint8Array,
   rawBundle: ArrayBufferLike | Uint8Array
 ): KnoloReceiptBundleCitation {
-  const report = verifyKnoloReceiptBundle(bundle, imageBytes);
-  const answer = buildVerifiedAnswer(bundle, rawBundle);
+  const snapBundle = snapshotBundleObject(bundle);
+  const copiedImage = copyBytesOf(imageBytes, 'Image');
+  const report = verifyKnoloReceiptBundleV1(snapBundle, copiedImage);
+  const answer = buildVerifiedAnswerFromSnapshot(snapBundle, rawBundle);
   return { report, answer };
 }
 
@@ -172,9 +352,14 @@ export function buildVerifiedAnswer(
   bundle: KnoloReceiptBundleV1,
   rawBundle: ArrayBufferLike | Uint8Array
 ): KnoloVerifiedAnswerV1 {
-  if (!isRecord(bundle)) {
-    throw new Error('Knolo receipt bundle must be an object with a pack.');
-  }
+  const snapBundle = snapshotBundleObject(bundle);
+  return buildVerifiedAnswerFromSnapshot(snapBundle, rawBundle);
+}
+
+function buildVerifiedAnswerFromSnapshot(
+  bundle: Record<string, unknown>,
+  rawBundle: ArrayBufferLike | Uint8Array
+): KnoloVerifiedAnswerV1 {
   const packValue = ownProperty(bundle, 'pack');
   if (!isRecord(packValue)) {
     throw new Error('Knolo receipt bundle must be an object with a pack.');
@@ -196,7 +381,11 @@ export function buildVerifiedAnswer(
   ) {
     throw new Error('Knolo receipt bundle pack reference is invalid.');
   }
-  const rawBytes = bytesOf(rawBundle);
+  const rawBytes = copyBytesOf(
+    rawBundle,
+    'Raw receipt bundle',
+    MAX_RAW_BUNDLE_BYTES
+  );
   const parsedRaw = parseRawBundle(rawBytes);
   if (!sameJsonValue(parsedRaw, bundle)) {
     throw new Error('Raw receipt bundle bytes do not match the parsed bundle.');
