@@ -25,14 +25,9 @@ export function hasErrors(diagnostics: readonly CegDiagnostic[]): boolean {
   return diagnostics.some((item) => item.severity === 'error');
 }
 
-/** Keys that collide with `Object.prototype` properties or prototype mutation. */
+/** Keys that assign through `Object.prototype` instead of creating an own property. */
 export function isReservedObjectKey(key: string): boolean {
-  return (
-    key === '__proto__' ||
-    key === 'prototype' ||
-    key === 'constructor' ||
-    Object.prototype.hasOwnProperty.call(Object.prototype, key)
-  );
+  return key === '__proto__' || key === 'prototype' || key === 'constructor';
 }
 
 export function sortDiagnostics(diagnostics: readonly CegDiagnostic[]): CegDiagnostic[] {

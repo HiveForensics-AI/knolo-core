@@ -180,7 +180,7 @@ export function mergeProducerFragments(parts: readonly CegSourceFragment[]): { s
   for (const part of ordered) {
     for (const name of Object.keys(part.concepts ?? {}).sort(compareText)) {
       const incoming = part.concepts?.[name] ?? {};
-      const current = concepts[name];
+      const current = Object.prototype.hasOwnProperty.call(concepts, name) ? concepts[name] : undefined;
       if (!current) {
         concepts[name] = { ...incoming };
         continue;
@@ -198,7 +198,7 @@ export function mergeProducerFragments(parts: readonly CegSourceFragment[]): { s
     for (const alias of Object.keys(part.evidence ?? {}).sort(compareText)) {
       const selector = part.evidence?.[alias];
       if (!selector) continue;
-      const current = evidence[alias];
+      const current = Object.prototype.hasOwnProperty.call(evidence, alias) ? evidence[alias] : undefined;
       if (!current) {
         evidence[alias] = selector;
         continue;
