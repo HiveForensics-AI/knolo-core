@@ -232,3 +232,233 @@ test('diffCegGraphs rejects -0, sparse/giant/mutating arrays, cycles, deep nesti
   assert.equal(diffCegGraphs(protoOwnGraph, base).ok, false);
   assert.equal({}.polluted, undefined);
 });
+
+test('diffCegGraphs rejects prototype-stripped built-in brands and own Symbol.toStringTag before snapshot copy', () => {
+  const base = makeGraph();
+
+  function makeArgs() {
+    return arguments;
+  }
+
+  function withCopySpy(target) {
+    let reads = 0;
+    Object.defineProperty(target, 'version', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        reads += 1;
+        return 1;
+      },
+    });
+    return { target, getReads: () => reads };
+  }
+
+  const strippedError = withCopySpy(
+    Object.assign(Object.setPrototypeOf(new Error('boom'), null), base)
+  );
+  const strippedMap = withCopySpy(
+    Object.assign(Object.setPrototypeOf(new Map(), null), base)
+  );
+  const strippedSet = withCopySpy(
+    Object.assign(Object.setPrototypeOf(new Set(), null), base)
+  );
+  const strippedWeakMap = withCopySpy(
+    Object.assign(Object.setPrototypeOf(new WeakMap(), null), base)
+  );
+  const strippedWeakSet = withCopySpy(
+    Object.assign(Object.setPrototypeOf(new WeakSet(), null), base)
+  );
+  const strippedDate = withCopySpy(
+    Object.assign(Object.setPrototypeOf(new Date(), null), base)
+  );
+  const strippedRegExp = withCopySpy(
+    Object.assign(Object.setPrototypeOf(/boom/, null), base)
+  );
+  const strippedTypedArray = withCopySpy(
+    Object.assign(Object.setPrototypeOf(new Uint8Array(1), null), base)
+  );
+  const strippedDataView = withCopySpy(
+    Object.assign(
+      Object.setPrototypeOf(new DataView(new ArrayBuffer(1)), null),
+      base
+    )
+  );
+  const strippedArrayBuffer = withCopySpy(
+    Object.assign(Object.setPrototypeOf(new ArrayBuffer(1), null), base)
+  );
+  const strippedArgs = withCopySpy(
+    Object.assign(Object.setPrototypeOf(makeArgs(), null), base)
+  );
+  const errorProtoObj = withCopySpy(
+    Object.assign(Object.create(Error.prototype), base)
+  );
+
+  for (const spy of [
+    strippedError,
+    strippedMap,
+    strippedSet,
+    strippedWeakMap,
+    strippedWeakSet,
+    strippedDate,
+    strippedRegExp,
+    strippedTypedArray,
+    strippedDataView,
+    strippedArrayBuffer,
+    strippedArgs,
+    errorProtoObj,
+  ]) {
+    const res = diffCegGraphs(spy.target, base);
+    assert.equal(res.ok, false);
+    assert.equal(res.diagnostics[0]?.code, 'CEG_SOURCE_INVALID');
+    assert.equal(spy.getReads(), 0);
+  }
+
+  // Also reject prototype-stripped Error nested inside graph provenance before copying.
+  let nestedReads = 0;
+  const nestedError = Object.setPrototypeOf(new Error('nested boom'), null);
+  Object.defineProperty(nestedError, 'producer', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedReads += 1;
+      return 'evil';
+    },
+  });
+  const nestedRes = diffCegGraphs(makeGraph({ provenance: nestedError }), base);
+  assert.equal(nestedRes.ok, false);
+  assert.equal(nestedRes.diagnostics[0]?.code, 'CEG_SOURCE_INVALID');
+  assert.equal(nestedReads, 0);
+
+  // Reject own Symbol.toStringTag (including throwing getter tag) without invoking tag getter.
+  let tagGetterCalls = 0;
+  const taggedObj = makeGraph();
+  Object.defineProperty(taggedObj, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      tagGetterCalls += 1;
+      throw new Error('toStringTag getter should not run');
+    },
+  });
+  const taggedRes = diffCegGraphs(taggedObj, base);
+  assert.equal(taggedRes.ok, false);
+  assert.equal(taggedRes.diagnostics[0]?.code, 'CEG_SOURCE_INVALID');
+  assert.equal(tagGetterCalls, 0);
+
+  const nullProtoTagged = Object.assign(Object.create(null), base);
+  Object.defineProperty(nullProtoTagged, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      tagGetterCalls += 1;
+      return 'Object';
+    },
+  });
+  assert.equal(diffCegGraphs(nullProtoTagged, base).ok, false);
+  assert.equal(tagGetterCalls, 0);
+
+  // Legitimate null-prototype plain graph remains accepted.
+  const nullPlain = Object.assign(Object.create(null), base, {
+    provenance: Object.assign(Object.create(null), { producer: 'test' }),
+  });
+  const ok = diffCegGraphs(nullPlain, base);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.semanticRoot.changed, false);
+});
+
+test('diffCegGraphs rejects stripped Error and reads plain getter once on Node 20/22 without structuredClone', async () => {
+  const base = makeGraph();
+  const originalIsErrorDescriptor = Object.getOwnPropertyDescriptor(
+    Error,
+    'isError'
+  );
+  const originalStructuredCloneDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'structuredClone'
+  );
+  let cloneCalls = 0;
+  try {
+    if (originalIsErrorDescriptor?.configurable) {
+      delete Error.isError;
+    } else {
+      Object.defineProperty(Error, 'isError', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+    }
+    Object.defineProperty(globalThis, 'structuredClone', {
+      configurable: true,
+      writable: true,
+      value() {
+        cloneCalls += 1;
+        throw new Error('structuredClone must not be called');
+      },
+    });
+    const { diffCegGraphs: diffNode20 } =
+      await import('../dist/experimental/kar/authoring/diff.js?node20-sim');
+
+    let errReads = 0;
+    const strippedError = Object.assign(
+      Object.setPrototypeOf(new Error('node20 boom'), null),
+      base
+    );
+    Object.defineProperty(strippedError, 'version', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        errReads += 1;
+        return 1;
+      },
+    });
+    assert.equal(diffNode20(strippedError, base).ok, false);
+    assert.equal(errReads, 0);
+
+    let spoofedTagReads = 0;
+    const spoofedError = Object.assign(
+      Object.setPrototypeOf(new Error('spoofed'), null),
+      base
+    );
+    Object.defineProperty(spoofedError, Symbol.toStringTag, {
+      configurable: true,
+      get() {
+        spoofedTagReads += 1;
+        return 'Object';
+      },
+    });
+    assert.equal(diffNode20(spoofedError, base).ok, false);
+    assert.equal(spoofedTagReads, 0);
+
+    let authReads = 0;
+    const plainWithGetter = Object.assign(Object.create(null), base, {
+      bindings: [
+        {
+          id: 'b1',
+          nodeId: 'n1',
+          evidenceId: 'e1',
+          requirements: ['req-1'],
+          get authority() {
+            authReads += 1;
+            return authReads === 1 ? 42 : 999;
+          },
+        },
+      ],
+    });
+    const ok = diffNode20(base, plainWithGetter);
+    assert.equal(ok.ok, true);
+    assert.equal(authReads, 1);
+    assert.equal(ok.authority[0]?.after, 42);
+    assert.equal(cloneCalls, 0);
+  } finally {
+    if (originalIsErrorDescriptor) {
+      Object.defineProperty(Error, 'isError', originalIsErrorDescriptor);
+    }
+    if (originalStructuredCloneDescriptor) {
+      Object.defineProperty(
+        globalThis,
+        'structuredClone',
+        originalStructuredCloneDescriptor
+      );
+    } else {
+      delete globalThis.structuredClone;
+    }
+  }
+});
