@@ -14,12 +14,14 @@ function snapshotStringArray(
   fieldName: string,
   allowNull: boolean
 ): string[] {
-  if (!Array.isArray(raw)) {
+  if (!isArray(raw)) {
     throw new Error(`Invalid pack: ${fieldName} must be an array.`);
   }
   const len = raw.length;
   if (!isNonNegativeSafeInt(len)) {
-    throw new Error(`Invalid pack: ${fieldName} length must be a safe integer.`);
+    throw new Error(
+      `Invalid pack: ${fieldName} length must be a safe integer.`
+    );
   }
   const result: string[] = [];
   for (let i = 0; i < len; i += 1) {
@@ -65,7 +67,9 @@ export function createPackFingerprint(
 
   const rawDocIds = hasOwn(pack, 'docIds') ? pack.docIds : undefined;
   const docIds =
-    rawDocIds !== undefined ? snapshotStringArray(rawDocIds, 'docIds', true) : [];
+    rawDocIds !== undefined
+      ? snapshotStringArray(rawDocIds, 'docIds', true)
+      : [];
   const rawBlocks = hasOwn(pack, 'blocks') ? pack.blocks : undefined;
   const blocks = snapshotStringArray(rawBlocks, 'blocks', false);
 
@@ -81,17 +85,135 @@ export function createPackFingerprint(
 }
 
 export function serializeSidecar(sidecar: SemanticSidecar): string {
-  return `${JSON.stringify(sidecar, null, 2)}\n`;
+  return `${JSON.stringify(validateSidecarObject(sidecar), null, 2)}\n`;
+}
+
+const MAX_ARRAY_LENGTH = 0xffffffff;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GETTER = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const NOOP = (): void => {};
+
+function hasInternalSlot(
+  fn: ((this: unknown) => unknown) | undefined,
+  value: unknown
+): boolean {
+  if (!fn) return false;
+  try {
+    fn.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isBuiltInExotic(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (TYPED_ARRAY_TAG_GETTER) {
+    try {
+      if (TYPED_ARRAY_TAG_GETTER.call(value) !== undefined) return true;
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  if (hasInternalSlot(DATA_VIEW_BYTE_LENGTH, value)) return true;
+  if (hasInternalSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) return true;
+  if (hasInternalSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) return true;
+  if (hasInternalSlot(MAP_SIZE_GETTER, value)) return true;
+  if (hasInternalSlot(SET_SIZE_GETTER, value)) return true;
+  if (hasInternalSlot(DATE_VALUE_OF, value)) return true;
+  if (hasInternalSlot(REGEXP_SOURCE_GETTER, value)) return true;
+  if (hasInternalSlot(NUMBER_VALUE_OF, value)) return true;
+  if (hasInternalSlot(STRING_VALUE_OF, value)) return true;
+  if (hasInternalSlot(BOOLEAN_VALUE_OF, value)) return true;
+  if (hasInternalSlot(SYMBOL_VALUE_OF, value)) return true;
+  if (hasInternalSlot(BIGINT_VALUE_OF, value)) return true;
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not a WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not a WeakSet */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not a Promise */
+  }
+  return false;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object' || isArray(value)) return false;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
+    if (isBuiltInExotic(value)) return false;
+    return OBJECT_TO_STRING.call(value) === '[object Object]';
+  } catch {
+    return false;
+  }
 }
 
-function hasOwn(value: object, key: string | number): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return HAS_OWN.call(value, key);
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
@@ -130,7 +252,11 @@ function validateSidecarObject(value: unknown): SemanticSidecar {
     );
   }
   const dimension = hasOwn(value, 'dimension') ? value.dimension : undefined;
-  if (!isNonNegativeSafeInt(dimension) || dimension < 1) {
+  if (
+    !isNonNegativeSafeInt(dimension) ||
+    dimension < 1 ||
+    dimension > MAX_ARRAY_LENGTH
+  ) {
     throw new Error(
       'Invalid semantic sidecar: dimension must be a positive safe integer.'
     );
@@ -142,12 +268,18 @@ function validateSidecarObject(value: unknown): SemanticSidecar {
     );
   }
   const rawBlocks = hasOwn(value, 'blocks') ? value.blocks : undefined;
-  if (!Array.isArray(rawBlocks)) {
+  if (!isArray(rawBlocks)) {
     throw new Error('Invalid semantic sidecar: blocks must be an array.');
+  }
+  const rawBlocksLen = rawBlocks.length;
+  if (!isNonNegativeSafeInt(rawBlocksLen)) {
+    throw new Error(
+      'Invalid semantic sidecar: blocks length must be a safe integer.'
+    );
   }
   const seenIds = new Set<number>();
   const blocks: Array<{ blockId: number; vector: number[] }> = [];
-  for (let i = 0; i < rawBlocks.length; i += 1) {
+  for (let i = 0; i < rawBlocksLen; i += 1) {
     if (!hasOwn(rawBlocks, i)) {
       throw new Error(
         'Invalid semantic sidecar: blocks must not contain sparse holes.'
@@ -166,7 +298,7 @@ function validateSidecarObject(value: unknown): SemanticSidecar {
       );
     }
     const rawVector = hasOwn(entry, 'vector') ? entry.vector : undefined;
-    if (!Array.isArray(rawVector) || rawVector.length !== dimension) {
+    if (!isArray(rawVector) || rawVector.length !== dimension) {
       throw new Error(
         'Invalid semantic sidecar: vector must be an array matching dimension.'
       );
@@ -223,21 +355,24 @@ export function validateSidecarForPack(input: {
       'Invalid semantic sidecar validation input: expected own sidecar, pack, and modelId.'
     );
   }
-  if (typeof input.modelId !== 'string' || !input.modelId.trim()) {
+  const rawSidecar = input.sidecar;
+  const pack = input.pack;
+  const modelId = input.modelId;
+  if (typeof modelId !== 'string' || !modelId.trim()) {
     throw new Error(
       'Invalid semantic sidecar validation input: modelId must be a non-empty string.'
     );
   }
-  const sidecar = validateSidecarObject(input.sidecar);
-  const expectedFingerprint = createPackFingerprint(input.pack);
+  const sidecar = validateSidecarObject(rawSidecar);
+  const expectedFingerprint = createPackFingerprint(pack);
   if (sidecar.packFingerprint !== expectedFingerprint) {
     throw new Error(
       `Semantic sidecar pack fingerprint mismatch: expected ${expectedFingerprint}, got ${sidecar.packFingerprint}. Regenerate the sidecar for this pack.`
     );
   }
-  if (sidecar.modelId !== input.modelId) {
+  if (sidecar.modelId !== modelId) {
     throw new Error(
-      `Semantic model mismatch: sidecar model is ${sidecar.modelId}, but query provider is ${input.modelId}. Use the same embedding model or regenerate the sidecar.`
+      `Semantic model mismatch: sidecar model is ${sidecar.modelId}, but query provider is ${modelId}. Use the same embedding model or regenerate the sidecar.`
     );
   }
 }
