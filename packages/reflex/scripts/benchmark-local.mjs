@@ -229,7 +229,7 @@ if (!dryRun) {
           process.env.REFLEX_VALIDATE_OUTPUT === '1' &&
           variant.session !== null &&
           (result.output === undefined ||
-            !validateReflexOutputV1(result.output, {
+            !validateReflexOutputV1(structuredOutput(result.output), {
               schema: selection.outputSchema,
             }).valid);
         observations.push({
@@ -499,14 +499,25 @@ function slugify(value) {
 }
 
 function extractIntent(output) {
+  const intent = parseJsonText(output)?.value?.intent;
+  return typeof intent === 'string' ? intent : null;
+}
+
+// The Ollama adapter returns the model text, while an output schema describes
+// the JSON value in that text. Text that is not JSON is checked as it is.
+function structuredOutput(output) {
+  const parsed = parseJsonText(output);
+  return parsed ? parsed.value : output;
+}
+
+function parseJsonText(output) {
   const trimmed = output.trim();
   const candidates = [trimmed];
   const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/iu);
   if (fenced) candidates.push(fenced[1]);
   for (const candidate of candidates) {
     try {
-      const parsed = JSON.parse(candidate);
-      if (typeof parsed?.intent === 'string') return parsed.intent;
+      return { value: JSON.parse(candidate) };
     } catch {
       continue;
     }
