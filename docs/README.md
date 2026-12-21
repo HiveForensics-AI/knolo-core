@@ -205,6 +205,10 @@ operational guides for Knolo.
   status, KAR, and Cortex for a pinned Knowledge Image. Knolo does not call a model. A search
   returns a query receipt. A receipt is an integrity check. `SATISFIED`
   is not a search result. `n8n-nodes-knolo@0.1.2` is on npm. `n8n-nodes-knolo@0.1.0` is search, get, and verify.
+- [Mistral Vibe](integrations/mistral-vibe.md) — a `[[mcp_servers]]` entry in
+  `~/.vibe/config.toml` or `.vibe/config.toml` for the Mistral Vibe CLI. The
+  server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  command. A missing config fails closed.
 - [Box](box/README.md) — pinned V5 images of skills, opted-in notes, private
   memory, and capped session text on a Grok Bot computer. `@knolo/box` starts
   the existing read-only MCP server in one process. npm `latest` is `0.1.4`
