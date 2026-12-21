@@ -2722,6 +2722,43 @@ test('v5 compress rejects --index and points to --attach-index', async () => {
   assert.equal(indexed.image.segmentCount, plain.image.segmentCount + 1);
 });
 
+test('v5 query distinguishes matching passages by locator without changing receipts', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-locator-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const core = await import('../../core/dist/index.js');
+  const image = core.createKnowledgeImageV5({
+    objects: ['lines 3-4', 'lines 21-22', undefined].map((locator) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode('Orion opens Monday.'),
+      meta: { source: 'timetable.md', ...(locator ? { locator } : {}) },
+    })),
+  });
+  writeFileSync(path.join(cwd, 'schedule.v5'), image.bytes);
+  const expression = 'FROM chunk SEARCH "Orion"';
+  const expected = core.queryKnowledgeImageV5(image, expression);
+  for (const args of [
+    ['query', expression, '--pack', 'schedule.v5'],
+    ['v5', 'query', 'schedule.v5', expression],
+  ]) {
+    const output = runCli(args, cwd);
+    const json = JSON.parse(
+      runCli([...args, '--json', '--receipt', 'result.json'], cwd)
+    );
+    assert.equal(json.hits.length, 3);
+    for (const hit of json.hits) {
+      const original = image.objects.find((object) => object.id === hit.objectId);
+      assert.equal(hit.locator, original.meta.locator);
+      if (hit.locator) assert.ok(output.includes(`locator: ${hit.locator}`));
+    }
+    assert.equal(output.match(/locator:/g)?.length, 2);
+    assert.deepEqual(json.queryResult, expected);
+    assert.deepEqual(
+      JSON.parse(readFileSync(path.join(cwd, 'result.json'), 'utf8')),
+      expected
+    );
+  }
+});
+
 test('v5 query uses the verified EQL contract through both CLI entry points', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-v5-query-'));
   const core = await import(

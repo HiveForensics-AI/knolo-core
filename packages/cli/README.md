@@ -334,6 +334,10 @@ V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.
 
+Both V5 query commands show a chunk's `meta.locator` (for example, `lines 3-4`)
+when present. In JSON, the location appears on `hits[].locator`, not in the
+verified `queryResult` or the file written by `--receipt`.
+
 V5 runtime diagnostics:
 
 ```bash
