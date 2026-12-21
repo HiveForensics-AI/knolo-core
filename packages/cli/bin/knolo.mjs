@@ -1092,12 +1092,17 @@ function parseQueryArgs(args) {
   return { positional, opts };
 }
 
+let snippetSegmenter;
+
 function querySnippet(text) {
   const normalized = text.replace(/\s+/gu, ' ');
   const limit = 200;
-  // Keep the UTF-16 budget without splitting a surrogate pair at the cutoff.
-  const splitPair = normalized.codePointAt(limit - 1) > 0xffff;
-  return normalized.slice(0, splitPair ? limit - 1 : limit);
+  if (normalized.length <= limit) return normalized;
+
+  // Keep the UTF-16 budget without returning part of a user-visible character.
+  snippetSegmenter ??= new Intl.Segmenter('en', { granularity: 'grapheme' });
+  const boundary = snippetSegmenter.segment(normalized).containing(limit);
+  return normalized.slice(0, boundary.index);
 }
 
 async function cmdQuery(core, args) {

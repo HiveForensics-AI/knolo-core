@@ -2883,9 +2883,18 @@ for (const version of ['v4', 'v5']) {
       version === 'v5' ? 'FROM chunk SEARCH "billing" LIMIT 1' : 'billing';
     const args = ['query', question, '--pack', pack];
 
-    for (const length of [198, 199, 200]) {
+    for (const [length, cluster] of [
+      [198, '📚'],
+      [199, '📚'],
+      [200, '📚'],
+      [199, 'e\u0301'],
+      [198, 'e\u0301'],
+      [198, '🇫🇷'],
+      [197, '👩‍💻'],
+      [195, '👩‍💻'],
+    ]) {
       const prefix = 'billing '.padEnd(length, 'x');
-      const text = prefix.replace(' ', '   ') + '📚 end';
+      const text = prefix.replace(' ', '   ') + cluster + ' end';
       const bytes =
         version === 'v5'
           ? core.createKnowledgeImageV5({
@@ -2899,7 +2908,7 @@ for (const version of ['v4', 'v5']) {
             }).bytes
           : await core.buildPack([{ id: 'notes.md', text }]);
       writeFileSync(pack, bytes);
-      const expected = length === 198 ? prefix + '📚' : prefix;
+      const expected = length + cluster.length <= 200 ? prefix + cluster : prefix;
       const { hits } = JSON.parse(runCli([...args, '--json'], cwd));
       assert.equal(hits[0].snippet, expected);
       const output = runCli(args, cwd);
