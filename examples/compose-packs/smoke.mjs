@@ -132,8 +132,10 @@ test('the compose packs smoke stays offline', async () => {
   const env = {
     ...process.env,
     HOME: work,
+    USERPROFILE: work,
     GROK_HOME: path.join(work, 'grok'),
-    KNOLO_COMPOSE_WORK: work,
+    // The guide writes this path into JSON, where a backslash is an escape.
+    KNOLO_COMPOSE_WORK: work.replaceAll('\\', '/'),
   };
   for (const name of [
     'KNOLO_BOX_SKILLS',

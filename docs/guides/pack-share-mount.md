@@ -27,7 +27,8 @@ grok plugin install HiveForensics-AI/knolo-core#plugins/knolo-box --trust
 
 The published server command is `npx -y @knolo/box@0.1.3 mcp`. `@knolo/box@0.1.3` includes `export`. `@knolo/box@0.1.1` includes `ensure-fresh` and has no `export` command. This checkout
 uses `node packages/box/bin/knolo-box.mjs`. The smoke keeps that process off
-the real home directory.
+the real home directory. On Windows, Node reads `USERPROFILE` instead of
+`HOME`, so each step sets both.
 
 ## Build the skills image
 
@@ -40,6 +41,7 @@ to change it would change the pin.
 
 ```bash
 export HOME="$KNOLO_PACK_PUBLISHER"
+export USERPROFILE="$HOME"
 mkdir -p "$HOME/skills/refund-notes" "$HOME/managed-skills"
 printf '%s\n' 'The packguide refund note says annual enterprise refunds stay within 30 days.' \
   > "$HOME/skills/refund-notes/SKILL.md"
@@ -73,6 +75,7 @@ report and writes the copy only when the check passes.
 
 ```bash
 export HOME="$KNOLO_PACK_PUBLISHER"
+export USERPROFILE="$HOME"
 mkdir -p "$HOME/export"
 node packages/box/bin/knolo-box.mjs export \
   --config "$HOME/box.config.json" \
@@ -91,6 +94,7 @@ The publisher can start the server from that config:
 ```bash
 # Server
 export HOME="$KNOLO_PACK_PUBLISHER"
+export USERPROFILE="$HOME"
 node packages/box/bin/knolo-box.mjs mcp --config "$HOME/box.config.json"
 ```
 
@@ -160,6 +164,7 @@ stays on the publisher machine because its paths are absolute there.
 
 ```bash
 export HOME="$KNOLO_PACK_RECEIVER"
+export USERPROFILE="$HOME"
 mkdir -p "$HOME/image" "$HOME/audit"
 cp "$KNOLO_PACK_PUBLISHER/.knolo/box/skills.v5" "$HOME/image/skills.v5"
 cp "$KNOLO_PACK_PUBLISHER/.knolo/box/policy.json" "$HOME/image/policy.json"
@@ -188,6 +193,7 @@ Start the receiver against the copied image:
 ```bash
 # Server
 export HOME="$KNOLO_PACK_RECEIVER"
+export USERPROFILE="$HOME"
 node packages/mcp/bin/knolo-mcp.mjs --config "$HOME/knolo-mcp.json"
 ```
 
@@ -206,6 +212,7 @@ accepts. Passing the audit file itself fails:
 ```bash
 # This fails. The audit envelope is not a V5 query result.
 export HOME="$KNOLO_PACK_RECEIVER"
+export USERPROFILE="$HOME"
 node packages/cli/bin/knolo.mjs explain "$KNOLO_PACK_AUDIT" --pack "$HOME/image/skills.v5"
 ```
 
@@ -213,6 +220,7 @@ Copy `queryResult` out, then explain that file against the same image:
 
 ```bash
 export HOME="$KNOLO_PACK_RECEIVER"
+export USERPROFILE="$HOME"
 node --input-type=module <<'JS'
 import { readFileSync, writeFileSync } from 'node:fs';
 

@@ -103,7 +103,12 @@ test('the scheduled rebuild smoke stays offline', async () => {
   }
 
   const home = await mkdtemp(path.join(tmpdir(), 'knolo-schedule-'));
-  const env = { ...process.env, HOME: home, KNOLO_SCHEDULE_HOME: home };
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    KNOLO_SCHEDULE_HOME: home,
+  };
   env.GROK_HOME = path.join(home, 'grok');
   for (const name of [
     'KNOLO_BOX_SKILLS',
