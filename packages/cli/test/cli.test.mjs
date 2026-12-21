@@ -3210,6 +3210,44 @@ test('direct mode embeds a YAML agent that uses a block scalar prompt', async ()
   assert.deepEqual(agent.toolPolicy, { mode: 'allow', tools: ['search_docs'] });
 });
 
+test('direct mode rejects surplus filenames before reading or writing', () => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-pos-'));
+  try {
+    const run = (...args) =>
+      spawnSync(process.execPath, [cliPath, ...args], { cwd, encoding: 'utf8' });
+    const output = path.join(cwd, 'output file.knolo');
+    const extra = path.join(cwd, 'extra.knolo');
+    writeFileSync(
+      path.join(cwd, 'docs.json'),
+      JSON.stringify([{ id: 'a', namespace: 'sample', text: 'wheat' }])
+    );
+    writeFileSync(path.join(cwd, 'vectors.json'), '[[1,2]]');
+    const flags = ['--model-id', 'example', '--embeddings', 'vectors.json'];
+    assert.equal(run('docs.json').status, 0);
+    assert.equal(existsSync(path.join(cwd, 'knowledge.knolo')), true);
+    assert.equal(run('docs.json', ...flags, output).status, 0);
+    writeFileSync(output, 'previous');
+    for (const args of [
+      ['docs.json', output, extra],
+      ['docs.json', ...flags, output, extra],
+      ['docs.json', output, extra, ...flags],
+      ['missing.json', output, extra, 'more'],
+    ]) {
+      const result = run(...args);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /Unexpected positional argument/);
+      assert.equal(readFileSync(output, 'utf8'), 'previous');
+      assert.equal(existsSync(extra), false);
+    }
+    const help = run('docs.json', output, extra, '--help');
+    assert.equal(help.status, 0);
+    assert.match(help.stdout, /Usage: knolo/);
+    assert.equal(readFileSync(output, 'utf8'), 'previous');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test('direct mode builds with the example agents directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-example-'));
   writeFileSync(
