@@ -22,6 +22,14 @@ export function bitCount(n) {
 }
 
 export function maskOf(facts, required) {
+  if (!Array.isArray(required)) {
+    throw new TypeError('maskOf requires an array of required facts');
+  }
+  if (required.length > 31) {
+    throw new RangeError(
+      `maskOf supports at most 31 required facts; got ${required.length}`
+    );
+  }
   let mask = 0;
   if (!facts || required.length === 0) return 0;
   for (const fact of facts) {
@@ -33,9 +41,27 @@ export function maskOf(facts, required) {
 
 export function isApplicable(passage, instance) {
   if (passage.unauthorized) return false;
-  if (instance.minAuthority != null && (passage.authority ?? 0) < instance.minAuthority) return false;
-  if (passage.validFrom && instance.asOf < passage.validFrom) return false;
-  if (passage.validTo && instance.asOf >= passage.validTo) return false;
+  if (instance.minAuthority != null) {
+    if (
+      typeof instance.minAuthority !== 'number' ||
+      !Number.isFinite(instance.minAuthority)
+    ) {
+      return false;
+    }
+    const authority = passage.authority ?? 0;
+    if (
+      typeof authority !== 'number' ||
+      !Number.isFinite(authority) ||
+      authority < instance.minAuthority
+    ) {
+      return false;
+    }
+  }
+  if (passage.validFrom || passage.validTo) {
+    if (typeof instance.asOf !== 'string' || !instance.asOf) return false;
+    if (passage.validFrom && instance.asOf < passage.validFrom) return false;
+    if (passage.validTo && instance.asOf >= passage.validTo) return false;
+  }
   return true;
 }
 
