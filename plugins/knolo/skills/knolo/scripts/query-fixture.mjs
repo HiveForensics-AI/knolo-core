@@ -11,11 +11,15 @@ const repoRoot = path.resolve(
 );
 const coreDist = path.join(repoRoot, 'packages/core/dist/index.js');
 
+// Windows exposes npm as a `.cmd` shim, and Node refuses to spawn a `.cmd`
+// without a shell, so the build would fail with ENOENT before the fixture ran.
+const npmShell = process.platform === 'win32';
+
 if (!existsSync(coreDist)) {
   const build = spawnSync(
     'npm',
     ['run', 'build', '--workspace', '@knolo/core'],
-    { cwd: repoRoot, stdio: 'inherit' }
+    { cwd: repoRoot, stdio: 'inherit', shell: npmShell }
   );
   if (build.status !== 0) process.exit(build.status ?? 1);
 }
