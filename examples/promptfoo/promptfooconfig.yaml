@@ -1,0 +1,30 @@
+description: Exact quotes from one returned Knolo span
+providers:
+  - echo
+prompts:
+  - '{{citation}}'
+tests:
+  - description: The second hit contains the requested phrase
+    vars:
+      citation: '{"span":2,"start":146,"end":164,"quote":"core.autocrlf=true"}'
+    assert:
+      - type: javascript
+        value: file://citation.mjs
+        config:
+          span: 2
+  - description: Identical text from the first hit cannot support the second
+    vars:
+      citation: '{"span":1,"start":167,"end":185,"quote":"core.autocrlf=true"}'
+    assert:
+      - type: not-javascript
+        value: file://citation.mjs
+        config:
+          span: 2
+  - description: A single altered word invalidates the quote
+    vars:
+      citation: '{"span":2,"start":166,"end":196,"quote":"gets LF in the working tree."}'
+    assert:
+      - type: not-javascript
+        value: file://citation.mjs
+        config:
+          span: 2
