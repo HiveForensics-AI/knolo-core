@@ -1,0 +1,15 @@
+{
+  "agentId": "postgres-rls-auditor",
+  "auditDir": "/absolute/path/to/audit",
+  "mounts": [
+    {
+      "id": "skills",
+      "path": "/absolute/path/to/examples/postgres-rls-multi-tenant-pack/verification/skills.v5",
+      "sha256": "02aba6ca7d4792c03e66b6cd28672348649ef629e8eb56f0fdeecd580eab57a8",
+      "stateRoot": "sha256-5a5af43447dda3fb2f0575533e7b56ab4f688f838349924ce5c9964b137f6ba3",
+      "policyPath": "/absolute/path/to/examples/postgres-rls-multi-tenant-pack/verification/policy.json",
+      "agents": ["postgres-rls-auditor"],
+      "principal": "box:reader"
+    }
+  ]
+}
