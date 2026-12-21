@@ -13,6 +13,20 @@ import { dirname } from 'node:path';
 
 let tempCounter = 0;
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
 /**
  * Replace a file through a flushed exclusive temporary file in the same
  * directory.
@@ -47,11 +61,7 @@ export function writeFileDurablySync(
   if (!isUint8Array(bytes)) {
     throw new Error('writeFileDurablySync: bytes must be a Uint8Array.');
   }
-  if (isDetachedBuffer(bytes.buffer)) {
-    throw new Error(
-      'writeFileDurablySync: bytes must not be backed by a detached ArrayBuffer.'
-    );
-  }
+  const snapshot = snapshotUint8Array(bytes);
 
   tempCounter = (tempCounter + 1) >>> 0;
   const nonce = randomBytes(6).toString('hex');
@@ -65,7 +75,7 @@ export function writeFileDurablySync(
     const fd = openSync(tempPath, 'wx');
     tempCreated = true;
     try {
-      writeAllSync(fd, bytes);
+      writeAllSync(fd, snapshot);
       fsyncSync(fd);
     } finally {
       closeSync(fd);
@@ -89,6 +99,27 @@ export function writeFileDurablySync(
 
 function isUint8Array(value: unknown): value is Uint8Array {
   return types.isUint8Array(value);
+}
+
+function snapshotUint8Array(bytes: Uint8Array): Uint8Array {
+  const buffer = typedArrayBufferGetter
+    ? (typedArrayBufferGetter.call(bytes) as ArrayBufferLike)
+    : bytes.buffer;
+  if (isDetachedBuffer(buffer)) {
+    throw new Error(
+      'writeFileDurablySync: bytes must not be backed by a detached ArrayBuffer.'
+    );
+  }
+  const byteOffset = typedArrayByteOffsetGetter
+    ? Number(typedArrayByteOffsetGetter.call(bytes))
+    : bytes.byteOffset;
+  const byteLength = typedArrayByteLengthGetter
+    ? Number(typedArrayByteLengthGetter.call(bytes))
+    : bytes.byteLength;
+  const view = new Uint8Array(buffer, byteOffset, byteLength);
+  const copy = new Uint8Array(byteLength);
+  copy.set(view);
+  return copy;
 }
 
 function isDetachedBuffer(buffer: ArrayBufferLike): boolean {

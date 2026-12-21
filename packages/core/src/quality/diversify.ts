@@ -15,34 +15,42 @@ export function diversifyAndDedupe(
   opts: DiversifyOptions
 ): HitLike[] {
   const { k, lambda = 0.8, simThreshold = 0.92, sim = (a, b) => jaccard5(a.text, b.text) } = opts;
-  const pool = [...hits].sort((a, b) => b.score - a.score || a.blockId - b.blockId);
+  const limit = Number.isFinite(k) ? Math.max(0, Math.floor(k)) : 0;
+  if (limit === 0 || !Array.isArray(hits) || hits.length === 0) return [];
+  const safeLambda = Number.isFinite(lambda) ? Math.min(1, Math.max(0, lambda)) : 0.8;
+  const threshold = Number.isFinite(simThreshold) ? simThreshold : 0.92;
+  const pool = hits
+    .filter((h) => Boolean(h) && Number.isFinite(h.score))
+    .sort((a, b) => b.score - a.score || a.blockId - b.blockId);
   const kept: HitLike[] = [];
 
-  while (pool.length && kept.length < k) {
+  while (pool.length && kept.length < limit) {
     // compute MMR for current pool against kept
-    let bestIdx = 0;
+    let bestIdx = -1;
     let bestMMR = -Infinity;
     for (let i = 0; i < pool.length; i++) {
       const h = pool[i];
       let maxSim = 0;
+      let duplicate = false;
       for (const s of kept) {
         const v = sim(h, s);
+        if (!Number.isFinite(v)) continue;
         if (v > maxSim) maxSim = v;
-        if (v >= simThreshold) { maxSim = v; break; } // early out
+        if (v >= threshold) {
+          duplicate = true;
+          break;
+        }
       }
       // skip near-duplicates
-      if (maxSim >= simThreshold) continue;
-      const mmr = lambda * h.score - (1 - lambda) * maxSim;
-      if (mmr > bestMMR) {
+      if (duplicate) continue;
+      const mmr = safeLambda * h.score - (1 - safeLambda) * maxSim;
+      if (bestIdx === -1 || mmr > bestMMR) {
         bestMMR = mmr;
         bestIdx = i;
       }
     }
-    // if everything was a near-duplicate, just take the next best by score
-    const pick = pool.splice(bestMMR === -Infinity ? 0 : bestIdx, 1)[0];
-    if (!pick) break;
-    // final dedupe check before push
-    if (!kept.some((x) => sim(x, pick) >= simThreshold)) kept.push(pick);
+    if (bestIdx === -1) break;
+    kept.push(pool.splice(bestIdx, 1)[0]);
   }
 
   return kept;

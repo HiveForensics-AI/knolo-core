@@ -27,9 +27,23 @@ function describeInvalidCode(code: unknown): string {
   }
 }
 
+function defineOwnValue(
+  target: object,
+  key: PropertyKey,
+  value: unknown,
+  enumerable: boolean
+): void {
+  const descriptor = Object.create(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.writable = true;
+  descriptor.enumerable = enumerable;
+  descriptor.configurable = true;
+  Object.defineProperty(target, key, descriptor);
+}
+
 export class CortexError extends Error {
-  readonly code: CortexCode;
-  readonly path?: string;
+  declare readonly code: CortexCode;
+  declare readonly path?: string;
 
   constructor(
     code: CortexCode,
@@ -49,18 +63,11 @@ export class CortexError extends Error {
       throw new TypeError('CortexError path must be a string when provided.');
     }
     super(message);
-    this.name = 'CortexError';
-    this.code = code;
-    this.path = path;
+    defineOwnValue(this, 'name', 'CortexError', true);
+    defineOwnValue(this, 'code', code, true);
+    defineOwnValue(this, 'path', path, true);
     if (cause !== undefined) {
-      // Same descriptor as the cause that the Error constructor defines,
-      // built on a null prototype so Object.prototype.get/set pollution cannot break defineProperty.
-      const descriptor = Object.create(null) as PropertyDescriptor;
-      descriptor.value = cause;
-      descriptor.writable = true;
-      descriptor.enumerable = false;
-      descriptor.configurable = true;
-      Object.defineProperty(this, 'cause', descriptor);
+      defineOwnValue(this, 'cause', cause, false);
     }
   }
 }

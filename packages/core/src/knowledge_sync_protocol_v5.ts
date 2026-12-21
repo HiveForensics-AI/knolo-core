@@ -179,6 +179,12 @@ const regExpSourceGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const weakMapHas = WeakMap.prototype.has;
 const weakSetHas = WeakSet.prototype.has;
+const weakRefDeref = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const finalizationRegistryUnregister =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
 const promiseThen = Promise.prototype.then;
 const numberValueOf = Number.prototype.valueOf;
 const stringValueOf = String.prototype.valueOf;
@@ -190,7 +196,7 @@ const errorIsError = (Error as { isError?: (value: unknown) => boolean }).isErro
 const noop = (): void => {};
 
 function hasErrorBrand(value: object): boolean {
-  if (errorIsError?.(value)) return true;
+  if (errorIsError?.(value) || value instanceof Error) return true;
   if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
   try {
     const proto = Object.getPrototypeOf(value);
@@ -232,8 +238,15 @@ function isBuiltInExotic(value: object): boolean {
   if (hasInternalSlot(booleanValueOf, value)) return true;
   if (hasInternalSlot(symbolValueOf, value)) return true;
   if (hasInternalSlot(bigIntValueOf, value)) return true;
+  if (value instanceof Array || value instanceof Date || value instanceof RegExp) return true;
   try { weakMapHas.call(value, value); return true; } catch { /* not a WeakMap */ }
   try { weakSetHas.call(value, value); return true; } catch { /* not a WeakSet */ }
+  if (weakRefDeref) {
+    try { weakRefDeref.call(value); return true; } catch { /* not a WeakRef */ }
+  }
+  if (finalizationRegistryUnregister) {
+    try { finalizationRegistryUnregister.call(value, SENTINEL_TARGET); return true; } catch { /* not a FinalizationRegistry */ }
+  }
   try { promiseThen.call(value, noop, noop); return true; } catch { /* not a Promise */ }
   if (hasErrorBrand(value)) return true;
   const tag = objectToString.call(value);
@@ -506,8 +519,10 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
     validateDigest(eventRoot as Digest);
     validateDigest(summaryRoot as Digest);
     if (keyringRoot !== undefined) validateDigest(keyringRoot as Digest);
+    const parentCount = rawParents.length;
+    if (!isNonNegativeSafeInt(parentCount)) throw new Error('Malformed V5 sync summary parents.');
     const seenParents = new Set<string>();
-    for (let index = 0; index < rawParents.length; index += 1) {
+    for (let index = 0; index < parentCount; index += 1) {
       if (!hasOwn(rawParents, String(index))) throw new Error('Sparse V5 sync summary parents.');
       const parent = rawParents[index];
       validateDigest(parent);
@@ -534,8 +549,10 @@ function snapshotSummary(summary: unknown): KnowledgeSyncSummaryV1 {
 }
 function snapshotIds(ids: Digest[]): Digest[] {
   if (!Array.isArray(ids)) throw new Error('Invalid V5 sync digest list.');
+  const length = ids.length;
+  if (!isNonNegativeSafeInt(length)) throw new Error('Invalid V5 sync digest list.');
   const copied: Digest[] = [];
-  for (let index = 0; index < ids.length; index += 1) {
+  for (let index = 0; index < length; index += 1) {
     if (!hasOwn(ids, String(index))) throw new Error('Invalid V5 sync digest list.');
     const item = ids[index];
     try {

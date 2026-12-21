@@ -6,7 +6,14 @@ import {
   type KnowledgeObjectV1,
 } from '../knowledge_image_v5.js';
 import { EXCERPT_DOMAIN, EXCERPT_FORMAT, EXCERPT_MAX_OBJECTS, OBJECT_KINDS } from './constants.js';
-import { compareUtf16, exactKeys, isRecord, requireDigest, rooted } from './codec.js';
+import {
+  asBytes,
+  compareUtf16,
+  exactKeys,
+  isRecord,
+  requireDigest,
+  rooted,
+} from './codec.js';
 import { CompositionError } from './errors.js';
 
 export type ExcerptObject = { id: Digest; kind: KnowledgeObjectV1['kind'] };
@@ -24,54 +31,64 @@ export type ExcerptVerification =
   | { ok: true; excerptRoot: Digest; inclusion: ExcerptRecord['inclusion'] }
   | { ok: false; code: CompositionError['code']; path?: string };
 
-const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
-const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
-const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteOffset')?.get;
-const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteLength')?.get;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
 
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return REFLECT_APPLY(OBJ_HAS_OWN, value, [key]);
 }
 
 function ownField(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
 
-function isUint8ArrayValue(value: unknown): boolean {
-  if (!ArrayBuffer.isView(value)) return false;
-  if (!TYPED_ARRAY_TAG) return value instanceof Uint8Array;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value)) return false;
   try {
-    return TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
+    return REFLECT_APPLY(OBJ_TO_STRING, value, []) === '[object Object]';
   } catch {
     return false;
   }
 }
 
-function toUint8ArrayView(value: unknown): Uint8Array | null {
-  if (!isUint8ArrayValue(value)) return null;
+function safeErrorMessage(error: unknown): string {
   try {
-    const buffer = TYPED_ARRAY_BUFFER ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike) : (value as Uint8Array).buffer;
-    const byteOffset = TYPED_ARRAY_BYTE_OFFSET ? (TYPED_ARRAY_BYTE_OFFSET.call(value) as number) : (value as Uint8Array).byteOffset;
-    const byteLength = TYPED_ARRAY_BYTE_LENGTH ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number) : (value as Uint8Array).byteLength;
-    return new Uint8Array(buffer, byteOffset, byteLength);
+    if (error instanceof Error) return error.message;
+    if (ERROR_IS_ERROR?.(error)) {
+      const message = (error as { message?: unknown }).message;
+      if (typeof message === 'string') return message;
+    }
   } catch {
-    return null;
+    // fall through
+  }
+  try {
+    return String(error);
+  } catch {
+    return 'Invalid excerpt image.';
   }
 }
 
 export function createBoundedExcerpt(input: { image: Uint8Array | KnowledgeImageV5; objectIds: string[] }): { excerpt: ExcerptRecord; excerptRoot: Digest } {
-  if (!isRecord(input)) {
+  if (!isPlainRecord(input)) {
     throw new CompositionError('EXCERPT_INVALID', 'Excerpt input must be an object.');
   }
   const image = mounted(ownField(input, 'image') as Uint8Array | KnowledgeImageV5);
   const rawObjectIds = ownField(input, 'objectIds');
-  if (!Array.isArray(rawObjectIds) || rawObjectIds.length === 0 || rawObjectIds.length > EXCERPT_MAX_OBJECTS) {
+  if (!Array.isArray(rawObjectIds)) {
+    throw new CompositionError('EXCERPT_INVALID', `An excerpt contains 1–${EXCERPT_MAX_OBJECTS} objects.`, 'objects');
+  }
+  const idCount = rawObjectIds.length;
+  if (!Number.isInteger(idCount) || idCount === 0 || idCount > EXCERPT_MAX_OBJECTS) {
     throw new CompositionError('EXCERPT_INVALID', `An excerpt contains 1–${EXCERPT_MAX_OBJECTS} objects.`, 'objects');
   }
   const ids: string[] = [];
   const seen = new Set<string>();
-  for (let index = 0; index < rawObjectIds.length; index += 1) {
+  for (let index = 0; index < idCount; index += 1) {
     if (!hasOwn(rawObjectIds, index)) {
       throw new CompositionError('EXCERPT_INVALID', 'Excerpt object ids must not be sparse.', `objects[${index}]`);
     }
@@ -107,15 +124,17 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
     if (excerptRootOf(parsed) !== parsed.excerptRoot) {
       return { ok: false, code: 'EXCERPT_INCLUSION_MISMATCH', path: 'excerptRoot' };
     }
-    if (!isRecord(options)) {
+    if (!isPlainRecord(options)) {
       return { ok: false, code: 'EXCERPT_INVALID', path: 'options' };
     }
-    const hasImage = hasOwn(options, 'image') && options.image !== undefined;
-    const hasImageBytes = hasOwn(options, 'imageBytes') && options.imageBytes !== undefined;
+    const rawImage = ownField(options, 'image');
+    const rawImageBytes = ownField(options, 'imageBytes');
+    const hasImage = rawImage !== undefined;
+    const hasImageBytes = rawImageBytes !== undefined;
     let image: KnowledgeImageV5 | undefined;
     if (hasImage && hasImageBytes) {
-      const fromImage = mounted(options.image as KnowledgeImageV5);
-      const fromBytes = mountedBytes(options.imageBytes, 'imageBytes');
+      const fromImage = mounted(rawImage as KnowledgeImageV5);
+      const fromBytes = mountedBytes(rawImageBytes, 'imageBytes');
       if (
         fromImage.stateRoot !== fromBytes.stateRoot ||
         fromImage.commitDigest !== fromBytes.commitDigest ||
@@ -125,9 +144,9 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
       }
       image = fromBytes;
     } else if (hasImage) {
-      image = mounted(options.image as KnowledgeImageV5);
+      image = mounted(rawImage as KnowledgeImageV5);
     } else if (hasImageBytes) {
-      image = mountedBytes(options.imageBytes, 'imageBytes');
+      image = mountedBytes(rawImageBytes, 'imageBytes');
     }
     if (!image) {
       if (parsed.inclusion === 'included') return { ok: false, code: 'EXCERPT_PARENT_MISSING', path: 'parent' };
@@ -149,7 +168,7 @@ export function verifyBoundedExcerpt(excerpt: unknown, options: { imageBytes?: U
 }
 
 export function parseExcerpt(value: unknown): ExcerptRecord {
-  if (!isRecord(value)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt must be an object.');
+  if (!isPlainRecord(value)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt must be an object.');
   exactKeys(value, ['format', 'version', 'excerptRoot', 'parent', 'inclusion', 'objects'], 'excerpt', 'EXCERPT_INVALID');
   const format = ownField(value, 'format');
   const version = ownField(value, 'version');
@@ -161,7 +180,7 @@ export function parseExcerpt(value: unknown): ExcerptRecord {
     throw new CompositionError('EXCERPT_INVALID', 'inclusion must be included or digest-bound.', 'inclusion');
   }
   const rawParent = ownField(value, 'parent');
-  if (!isRecord(rawParent)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt parent must be an object.', 'parent');
+  if (!isPlainRecord(rawParent)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt parent must be an object.', 'parent');
   exactKeys(rawParent, ['stateRoot', 'objectRoot', 'commitDigest'], 'parent', 'EXCERPT_INVALID');
   const parent = {
     stateRoot: requireDigest(ownField(rawParent, 'stateRoot'), 'parent.stateRoot', 'EXCERPT_INVALID'),
@@ -201,7 +220,7 @@ export function parseExcerpt(value: unknown): ExcerptRecord {
 }
 
 function parseObject(value: unknown, index: number): ExcerptObject {
-  if (!isRecord(value)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt object must be an object.', `objects[${index}]`);
+  if (!isPlainRecord(value)) throw new CompositionError('EXCERPT_INVALID', 'Excerpt object must be an object.', `objects[${index}]`);
   exactKeys(value, ['id', 'kind'], `objects[${index}]`, 'EXCERPT_INVALID');
   const kind = ownField(value, 'kind');
   if (typeof kind !== 'string' || !OBJECT_KINDS.includes(kind as ExcerptObject['kind'])) {
@@ -230,22 +249,24 @@ function excerptBody(excerpt: Pick<ExcerptRecord, 'parent' | 'inclusion' | 'obje
 }
 
 function mountedBytes(bytes: unknown, fieldPath: string): KnowledgeImageV5 {
-  const view = toUint8ArrayView(bytes);
-  if (!view) {
+  let snapshot: Uint8Array;
+  try {
+    snapshot = asBytes(bytes, fieldPath);
+  } catch {
     throw new CompositionError('EXCERPT_INVALID', 'Excerpt image bytes must be a non-detached Uint8Array.', fieldPath);
   }
   try {
-    return mountKnowledgeImageV5(view);
+    return mountKnowledgeImageV5(snapshot);
   } catch (error) {
-    throw new CompositionError('EXCERPT_INVALID', error instanceof Error ? error.message : String(error), fieldPath, error);
+    throw new CompositionError('EXCERPT_INVALID', safeErrorMessage(error), fieldPath, error);
   }
 }
 
 function mounted(image: Uint8Array | KnowledgeImageV5): KnowledgeImageV5 {
-  if (isUint8ArrayValue(image)) {
+  if (ArrayBuffer.isView(image)) {
     return mountedBytes(image, 'image');
   }
-  if (!isRecord(image)) {
+  if (!isPlainRecord(image)) {
     throw new CompositionError('EXCERPT_INVALID', 'Excerpt image must be V5 bytes or a mounted image.', 'image');
   }
   const bytes = ownField(image, 'bytes');
@@ -263,7 +284,7 @@ function mounted(image: Uint8Array | KnowledgeImageV5): KnowledgeImageV5 {
   }
   const claimedCommit = ownField(image, 'commit');
   if (claimedCommit !== undefined) {
-    if (!isRecord(claimedCommit) || ownField(claimedCommit, 'objectRoot') !== verified.commit.objectRoot) {
+    if (!isPlainRecord(claimedCommit) || ownField(claimedCommit, 'objectRoot') !== verified.commit.objectRoot) {
       throw new CompositionError('EXCERPT_INVALID', 'Mounted image commit does not match its V5 bytes.', 'image');
     }
   }
@@ -277,7 +298,7 @@ function mounted(image: Uint8Array | KnowledgeImageV5): KnowledgeImageV5 {
         throw new CompositionError('EXCERPT_INVALID', 'Mounted image objects do not match its V5 bytes.', 'image');
       }
       const entry = claimedObjects[i];
-      if (!isRecord(entry) || ownField(entry, 'id') !== verified.objects[i].id || ownField(entry, 'kind') !== verified.objects[i].kind) {
+      if (!isPlainRecord(entry) || ownField(entry, 'id') !== verified.objects[i].id || ownField(entry, 'kind') !== verified.objects[i].kind) {
         throw new CompositionError('EXCERPT_INVALID', 'Mounted image objects do not match its V5 bytes.', 'image');
       }
     }
