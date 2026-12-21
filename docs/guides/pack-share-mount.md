@@ -158,6 +158,12 @@ and the principal the policy allows. For this image that principal is
 command. It does not rebuild the image. The publisher's `knolo-mcp.json`
 stays on the publisher machine because its paths are absolute there.
 
+`mount add` and `mount remove` check for competing edits before replacing
+an MCP config. If the config changed or another writer is committing an
+edit, inspect `mount list` and retry. If an interrupted command left the
+reported lock directory behind, first confirm no writer is active, then
+remove that empty directory.
+
 ```bash
 export HOME="$KNOLO_PACK_RECEIVER"
 mkdir -p "$HOME/image" "$HOME/audit"

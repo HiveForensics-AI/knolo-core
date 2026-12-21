@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   rename,
+  rmdir,
   stat,
   unlink,
   writeFile,
@@ -118,7 +119,7 @@ async function addMount(args, options) {
   const next = loaded.existed
     ? replaceMount(loaded.value, mount)
     : newConfig(identity.agentId, flags.auditDir, cwd, mount);
-  await writeConfig(configPath, next);
+  await commitConfig(configPath, loaded, next);
   const report = {
     ok: true,
     action: 'add',
@@ -170,7 +171,10 @@ async function removeMount(args, options) {
   if (remaining.length === 0) {
     throw new Error('Refusing to remove the last mount. Nothing was written.');
   }
-  await writeConfig(configPath, { ...loaded.value, mounts: remaining });
+  await commitConfig(configPath, loaded, {
+    ...loaded.value,
+    mounts: remaining,
+  });
   const report = { ok: true, action: 'remove', id, config: configPath };
   (options.print ?? console.log)(JSON.stringify(report, null, 2));
   return report;
@@ -496,9 +500,35 @@ async function readLock(cwd) {
   return { packs };
 }
 
-async function writeConfig(configPath, value) {
+async function commitConfig(configPath, loaded, value) {
   const directory = path.dirname(configPath);
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  const key = digest(path.basename(configPath).toLowerCase());
+  const lock = path.join(directory, `.knolo-mount-${key}.lock`);
+  try {
+    await mkdir(lock, { mode: 0o700 });
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    throw new Error(
+      `Config is locked at ${lock}. Retry after the other edit finishes. Nothing was written.`
+    );
+  }
+  try {
+    // Image resolution can take time. Check the original snapshot under the writer lock.
+    const current = await readConfig(configPath);
+    if (JSON.stringify(current.value) !== JSON.stringify(loaded.value)) {
+      throw new Error(
+        'Config changed during the mount edit. Check mount list and retry. Nothing was written.'
+      );
+    }
+    await writeConfig(configPath, value);
+  } finally {
+    await rmdir(lock);
+  }
+}
+
+async function writeConfig(configPath, value) {
+  const directory = path.dirname(configPath);
   const tempPath = path.join(
     directory,
     `.${path.basename(configPath)}.${process.pid}.${randomUUID()}.next`
