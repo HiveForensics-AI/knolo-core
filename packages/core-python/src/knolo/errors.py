@@ -19,3 +19,6 @@ class KarRunError(KnoloError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+    def __reduce__(self) -> tuple[type[KarRunError], tuple[str, str]]:
+        return (type(self), (self.code, str(self)))
