@@ -57,6 +57,32 @@ const RELATION_KEYS = ['from', 'type', 'to'] as const;
 const BINDING_KEYS = ['concept', 'evidence', 'requirements', 'authority', 'unauthorized', 'validFrom', 'validUntil', 'provenance'] as const;
 const SELECTOR_KEYS = ['objectId', 'source', 'namespace', 'locator', 'meta'] as const;
 
+const OBJECT_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag,
+)?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const NOOP = (): void => {};
+
 export function interpretCegSource(value: unknown, limits: CegLimits): InterpretedSource {
   const diagnostics: CegDiagnostic[] = [];
   if (!isRecord(value)) {
@@ -91,23 +117,47 @@ export function interpretCegSource(value: unknown, limits: CegLimits): Interpret
 export function canonicalCegSource(source: CegSourceV1): CegSourceV1 {
   const concepts: CegSourceV1['concepts'] = {};
   for (const name of sortedKeys(source.concepts)) {
-    const concept = source.concepts[name];
-    if (!concept) continue;
+    if (isReservedObjectKey(name)) continue;
+    const concept = ownProp(source.concepts as Record<string, unknown>, name);
+    if (!isRecord(concept)) continue;
     const next: CegConcept = {};
-    if (concept.label !== undefined) next.label = concept.label;
-    if (concept.note !== undefined) next.note = concept.note;
+    const label = ownProp(concept, 'label');
+    if (label !== undefined) next.label = label as string;
+    const note = ownProp(concept, 'note');
+    if (note !== undefined) next.note = note as string;
     concepts[name] = next;
   }
   const evidence: CegSourceV1['evidence'] = {};
   for (const alias of sortedKeys(source.evidence)) {
-    const selector = source.evidence[alias];
-    if (selector) evidence[alias] = canonicalSelector(selector);
+    if (isReservedObjectKey(alias)) continue;
+    const selector = ownProp(source.evidence as Record<string, unknown>, alias);
+    if (isRecord(selector)) evidence[alias] = canonicalSelector(selector as CegEvidenceSelector);
   }
-  const relations = [...source.relations].sort(compareRelations);
-  const bindings = source.bindings.map((binding) => ({
-    ...binding,
-    requirements: [...binding.requirements].sort(compareText),
-  })).sort(compareBindings);
+  const relations = source.relations.map((relation) => ({
+    from: ownProp(relation as Record<string, unknown>, 'from') as string,
+    type: ownProp(relation as Record<string, unknown>, 'type') as string,
+    to: ownProp(relation as Record<string, unknown>, 'to') as string,
+  })).sort(compareRelations);
+  const bindings = source.bindings.map((binding) => {
+    const raw = binding as Record<string, unknown>;
+    const requirements = [...(ownProp(raw, 'requirements') as string[])].sort(compareText);
+    const next: CegBindingSource = {
+      concept: ownProp(raw, 'concept') as string,
+      evidence: ownProp(raw, 'evidence') as string,
+      requirements,
+    };
+    const authority = ownProp(raw, 'authority');
+    if (authority !== undefined) next.authority = authority as number;
+    const unauthorized = ownProp(raw, 'unauthorized');
+    if (unauthorized !== undefined) next.unauthorized = unauthorized as boolean;
+    const validFrom = ownProp(raw, 'validFrom');
+    if (validFrom !== undefined) next.validFrom = validFrom as string;
+    const validUntil = ownProp(raw, 'validUntil');
+    if (validUntil !== undefined) next.validUntil = validUntil as string;
+    const provenance = ownProp(raw, 'provenance');
+    if (provenance !== undefined) next.provenance = provenance as string;
+    return next;
+  }).sort(compareBindings);
   return {
     format: CEG_SOURCE_VERSION,
     concepts,
@@ -145,7 +195,7 @@ function interpretConcepts(
       diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', `concepts.${name}`, 'Concept name is empty, reserved, too long, or contains controls.'));
       continue;
     }
-    const raw = value[name];
+    const raw = ownProp(value, name);
     if (raw === null) {
       concepts[name] = {};
       continue;
@@ -194,7 +244,7 @@ function interpretEvidence(
       diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', `evidence.${alias}`, 'Evidence alias is empty, reserved, too long, or contains controls.'));
       continue;
     }
-    const selector = interpretSelector(value[alias], `evidence.${alias}`, limits, diagnostics);
+    const selector = interpretSelector(ownProp(value, alias), `evidence.${alias}`, limits, diagnostics);
     if (selector) evidence[alias] = selector;
   }
   return evidence;
@@ -273,7 +323,7 @@ function interpretSelector(
       diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', `${path}.meta.${key}`, 'Metadata key is not a supported identifier.'));
       continue;
     }
-    const field = metaVal[key];
+    const field = ownProp(metaVal, key);
     if (typeof field !== 'string' || field.length > limits.maxLabelLength || hasControl(field)) {
       diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.meta.${key}`, 'Metadata values must be strings without control characters.'));
       continue;
@@ -293,14 +343,23 @@ function interpretRelations(
     diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'relations', 'relations must be an array.'));
     return null;
   }
-  if (value.length > limits.maxRelations) {
+  const length = value.length;
+  if (length > limits.maxRelations) {
     diagnostics.push(diagnostic('error', 'CEG_LIMIT_EXCEEDED', 'relations', `relations exceed ${limits.maxRelations}.`));
     return null;
   }
   const relations: CegRelationSource[] = [];
-  for (let index = 0; index < value.length; index += 1) {
+  for (let index = 0; index < length; index += 1) {
+    if (value.length !== length) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'relations', 'relations length changed during validation.'));
+      return null;
+    }
     const path = `relations[${index}]`;
-    const item = Object.prototype.hasOwnProperty.call(value, index) ? value[index] : undefined;
+    const item = hasOwn(value, index) ? value[index] : undefined;
+    if (value.length !== length) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'relations', 'relations length changed during validation.'));
+      return null;
+    }
     if (!isRecord(item)) {
       diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', path, 'A relation must be an object.'));
       continue;
@@ -335,14 +394,23 @@ function interpretBindings(
     diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'bindings', 'bindings must be an array.'));
     return null;
   }
-  if (value.length > limits.maxBindings) {
+  const length = value.length;
+  if (length > limits.maxBindings) {
     diagnostics.push(diagnostic('error', 'CEG_LIMIT_EXCEEDED', 'bindings', `bindings exceed ${limits.maxBindings}.`));
     return null;
   }
   const bindings: CegBindingSource[] = [];
-  for (let index = 0; index < value.length; index += 1) {
+  for (let index = 0; index < length; index += 1) {
+    if (value.length !== length) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'bindings', 'bindings length changed during validation.'));
+      return null;
+    }
     const path = `bindings[${index}]`;
-    const item = Object.prototype.hasOwnProperty.call(value, index) ? value[index] : undefined;
+    const item = hasOwn(value, index) ? value[index] : undefined;
+    if (value.length !== length) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'bindings', 'bindings length changed during validation.'));
+      return null;
+    }
     if (!isRecord(item)) {
       diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', path, 'A binding must be an object.'));
       continue;
@@ -359,12 +427,15 @@ function interpretBindings(
       continue;
     }
     const reqInput = ownProp(item, 'requirements');
-    const requirements = interpretNameList(reqInput ?? [], `${path}.requirements`, limits, diagnostics);
+    const requirements = interpretNameList(
+      reqInput ?? [],
+      `${path}.requirements`,
+      limits,
+      diagnostics,
+      limits.maxRequirementsPerBinding,
+      `A binding exceeds ${limits.maxRequirementsPerBinding} requirements.`,
+    );
     if (!requirements) continue;
-    if (requirements.length > limits.maxRequirementsPerBinding) {
-      diagnostics.push(diagnostic('error', 'CEG_LIMIT_EXCEEDED', `${path}.requirements`, `A binding exceeds ${limits.maxRequirementsPerBinding} requirements.`));
-      continue;
-    }
     const binding: CegBindingSource = { concept, evidence, requirements };
     const authority = ownProp(item, 'authority');
     if (authority !== undefined) {
@@ -408,15 +479,35 @@ function interpretNameList(
   path: string,
   limits: CegLimits,
   diagnostics: CegDiagnostic[],
+  maxLength?: number,
+  limitMessage?: string,
 ): string[] | null {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value)) {
     diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', path, 'Expected an array of strings.'));
     return null;
   }
+  const length = value.length;
+  if (maxLength !== undefined && length > maxLength) {
+    diagnostics.push(diagnostic('error', 'CEG_LIMIT_EXCEEDED', path, limitMessage ?? `${path} exceeds ${maxLength}.`));
+    return null;
+  }
   const names: string[] = [];
   const seen = new Set<string>();
-  for (const item of value) {
+  for (let index = 0; index < length; index += 1) {
+    if (value.length !== length) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', path, 'Array length changed during validation.'));
+      return null;
+    }
+    if (!hasOwn(value, index)) {
+      diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', path, 'Requirement names must be non-empty identifiers.'));
+      continue;
+    }
+    const item = value[index];
+    if (value.length !== length) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', path, 'Array length changed during validation.'));
+      return null;
+    }
     if (typeof item !== 'string' || !validIdentifier(item, limits.maxIdentifierLength)) {
       diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', path, 'Requirement names must be non-empty identifiers.'));
       continue;
@@ -473,15 +564,24 @@ function hasControl(value: string): boolean {
 }
 
 function canonicalSelector(selector: CegEvidenceSelector): CegEvidenceSelector {
-  if ('objectId' in selector) return { objectId: selector.objectId };
-  if ('locator' in selector) return { locator: selector.locator };
-  if ('source' in selector) {
-    return selector.namespace === undefined
-      ? { source: selector.source }
-      : { source: selector.source, namespace: selector.namespace };
+  const raw = selector as Record<string, unknown>;
+  if (hasOwn(raw, 'objectId')) return { objectId: ownProp(raw, 'objectId') as string };
+  if (hasOwn(raw, 'locator')) return { locator: ownProp(raw, 'locator') as string };
+  if (hasOwn(raw, 'source')) {
+    const source = ownProp(raw, 'source') as string;
+    const namespace = ownProp(raw, 'namespace');
+    return namespace === undefined
+      ? { source }
+      : { source, namespace: namespace as string };
   }
   const meta: Record<string, string> = {};
-  for (const key of sortedKeys(selector.meta)) meta[key] = selector.meta[key] ?? '';
+  const metaVal = ownProp(raw, 'meta');
+  if (isRecord(metaVal)) {
+    for (const key of sortedKeys(metaVal)) {
+      if (isReservedObjectKey(key)) continue;
+      meta[key] = (ownProp(metaVal, key) as string | undefined) ?? '';
+    }
+  }
   return { meta };
 }
 
@@ -515,10 +615,76 @@ function sortedKeys(value: object): string[] {
   return Object.keys(value).sort(compareText);
 }
 
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
 function ownProp(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function hasInternalSlot(fn: (() => unknown) | undefined, value: unknown): boolean {
+  if (!fn) return false;
+  try {
+    fn.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isBuiltInExotic(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  if (hasInternalSlot(DATA_VIEW_BYTE_LENGTH, value)) return true;
+  if (hasInternalSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) return true;
+  if (hasInternalSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) return true;
+  if (hasInternalSlot(MAP_SIZE, value)) return true;
+  if (hasInternalSlot(SET_SIZE, value)) return true;
+  if (hasInternalSlot(DATE_VALUE_OF, value)) return true;
+  if (hasInternalSlot(REGEXP_SOURCE, value)) return true;
+  if (hasInternalSlot(NUMBER_VALUE_OF, value)) return true;
+  if (hasInternalSlot(STRING_VALUE_OF, value)) return true;
+  if (hasInternalSlot(BOOLEAN_VALUE_OF, value)) return true;
+  if (hasInternalSlot(SYMBOL_VALUE_OF, value)) return true;
+  if (hasInternalSlot(BIGINT_VALUE_OF, value)) return true;
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not a WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not a WeakSet */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not a Promise */
+  }
+  return false;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
+    if (hasOwn(value, Symbol.toStringTag)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  return !isBuiltInExotic(value);
 }
