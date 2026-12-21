@@ -6,6 +6,12 @@ This file does not publish the package.
 
 ## Unreleased
 
+### Fixed
+
+- `knolo mount add` rejects a named pack when its default mount ID already
+  points to a different image. Pass a distinct `--id` to keep both mounts.
+  To replace a mount intentionally, pass its existing ID explicitly.
+
 ### Changed
 
 - `knolo search`, `knolo skill list`, and `knolo skill search` follow
