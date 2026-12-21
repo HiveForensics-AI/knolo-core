@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getJson, postJson, putBytes } from '../bin/registry/http.mjs';
 import { RegistryError, RegistryNetworkError } from '../bin/registry/errors.mjs';
+import {
+  assertSafeRedirectTarget,
+  assertSafeRemoteUrl,
+  isLocalOnlyHostname,
+  isPrivateOrLocalIp,
+} from '../bin/registry/url-safety.mjs';
 
 test('registry http preserves caller header casing while deduplicating case-insensitively across objects, Headers, and tuple arrays', async () => {
   // 1. Plain object headers preserve caller key casing (e.g. Authorization) and replace defaults case-insensitively.
@@ -138,4 +144,50 @@ test('registry http preserves caller header casing while deduplicating case-inse
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('url safety rejects non-HTTPS and private or local remote targets', () => {
+  assert.throws(() => assertSafeRemoteUrl('http://hub.example/api'), /HTTPS/);
+  assert.throws(() => assertSafeRemoteUrl('https://127.0.0.1/api'), /private or local/);
+  assert.throws(() => assertSafeRemoteUrl('https://localhost/api'), /private or local/);
+  assert.throws(() => assertSafeRemoteUrl('https://[::1]/api'), /private or local/);
+  assert.throws(
+    () => assertSafeRemoteUrl('https://169.254.169.254/latest/meta-data'),
+    /private or local/
+  );
+  assert.equal(assertSafeRemoteUrl('https://hub.example/api').hostname, 'hub.example');
+});
+
+test('redirect safety keeps HTTPS and allows a local target only from a local origin', () => {
+  assert.throws(
+    () => assertSafeRedirectTarget('https://hub.example/a', 'http://hub.example/b'),
+    /remain HTTPS/
+  );
+  assert.throws(
+    () => assertSafeRedirectTarget('https://hub.example/a', 'https://127.0.0.1/b'),
+    /private or local/
+  );
+  // A local dev registry keeps working: local -> local is allowed.
+  assert.equal(
+    assertSafeRedirectTarget('http://127.0.0.1:8080/a', '/b').hostname,
+    '127.0.0.1'
+  );
+  // Relative redirects resolve against the current URL.
+  assert.equal(
+    assertSafeRedirectTarget('https://hub.example/a', '/b').href,
+    'https://hub.example/b'
+  );
+  assert.throws(
+    () => assertSafeRedirectTarget('https://hub.example/a', 'ftp://hub.example/b'),
+    /HTTP or HTTPS/
+  );
+});
+
+test('private and local address classification covers mapped and multi-label forms', () => {
+  assert.equal(isLocalOnlyHostname('sub.localhost'), true);
+  assert.equal(isLocalOnlyHostname('example.com'), false);
+  assert.equal(isPrivateOrLocalIp('10.0.0.1'), true);
+  assert.equal(isPrivateOrLocalIp('8.8.8.8'), false);
+  assert.equal(isPrivateOrLocalIp('[::ffff:127.0.0.1]'), true);
+  assert.equal(isPrivateOrLocalIp('2001:4860:4860::8888'), false);
 });
