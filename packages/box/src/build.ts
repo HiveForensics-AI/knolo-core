@@ -165,10 +165,22 @@ async function buildBoxUnlocked(
   return pins;
 }
 
+export type BoxStatusReport = {
+  scopes: BoxScopeStatus[];
+  lastAutoRebuild: BoxAutoRebuild | null;
+};
+
 export async function boxStatus(
   config: BoxConfig,
   now?: Date
 ): Promise<BoxScopeStatus[]> {
+  return (await boxStatusReport(config, now)).scopes;
+}
+
+export async function boxStatusReport(
+  config: BoxConfig,
+  now?: Date
+): Promise<BoxStatusReport> {
   const lastAutoRebuild = await ensureFresh(config, now);
   const pins = await readPins(config.output);
   const scopes: BoxScopeStatus[] = [];
@@ -190,7 +202,7 @@ export async function boxStatus(
       lastAutoRebuild,
     });
   }
-  return scopes;
+  return { scopes, lastAutoRebuild };
 }
 
 export type BoxVerifyScope = {

@@ -54,6 +54,18 @@ The same source digest keeps the same image bytes, `stateRoot`, and `builtAt`. `
 
 `autoRebuild` is off when the field is absent. `KNOLO_BOX_AUTO_REBUILD` is read only when the field is absent: `true` or `1` turns it on, and `false` or `0` leaves it off. While it is off, a source change leaves `stale: true` and does not write a new image or pin. While it is on, the next `knolo-box status`, `knolo_status`, or `knolo_search` that sees a changed source fingerprint rebuilds that scope. A second call inside 2 seconds does not rebuild again. Success writes a new image and a new pin, status reports `stale: false`, and `lastAutoRebuild` records the time and `ok: true`. Failure leaves the previous image and pin, leaves `stale: true`, and records `ok: false` with a short reason. The new image, pin, and MCP config replace those files only after every new file has been written. An unchanged empty scope keeps its fingerprint and is not rebuilt again. `knolo_status` then shows that new pin, or the previous pin when the rebuild failed. Nothing watches the files unless you start `knolo-box watch`. The MCP hook is written when `knolo-box` was started with `--config`, because the hook keeps that config path.
 
+## Status report
+
+`knolo-box status-report` prints `{ scopes, lastAutoRebuild }` even when no
+scopes are pinned. Check `lastAutoRebuild.ok` to distinguish an empty rebuild
+from a failed one. `lastAutoRebuild` is `null` when automatic rebuilding is
+off or no attempt has been recorded. The regular `status` output remains an
+array of pinned scope rows.
+
+```bash
+node packages/box/bin/knolo-box.mjs status-report --config box.config.json
+```
+
 ## Watch
 
 `knolo-box watch --config <file>` keeps the images fresh in the background, so a changed scope is rebuilt before the next query and not during it. It is opt-in and runs as its own process beside `knolo-box mcp`. It does not need `autoRebuild`.
