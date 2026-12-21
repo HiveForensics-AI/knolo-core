@@ -42,12 +42,7 @@ export function createKnowledgeQueryIndexV5(
     addFieldPosting(fieldPostings, 'kind', object.kind, object.id);
     for (const [key, value] of Object.entries(object.meta)) {
       if (isScalar(value))
-        addFieldPosting(
-          fieldPostings,
-          `meta.${key.toLowerCase()}`,
-          value,
-          object.id
-        );
+        addFieldPosting(fieldPostings, `meta.${key}`, value, object.id);
     }
   }
   normalizePostings(kindPostings);
@@ -415,7 +410,11 @@ function normalizePostings(postings: Record<string, Digest[]>): void {
   }
 }
 function indexKey(field: string, value: unknown): string {
-  return `${field.length}:${field}|${scalarKey(value)}`;
+  // Fold the metadata name in isolation: the prefix can affect Unicode casing.
+  const key = /^meta\./iu.test(field)
+    ? `meta.${field.slice(5).toLowerCase()}`
+    : field;
+  return `${key.length}:${key}|${scalarKey(value)}`;
 }
 function scalarKey(value: unknown): string {
   if (value === null) return 'null';

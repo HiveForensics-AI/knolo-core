@@ -8,6 +8,7 @@ import {
   queryKnowledgeImageV5,
   serializeKnowledgeQueryIndexV1,
   verifyKnowledgeQueryIndexV5,
+  verifyKnowledgeQueryResultV5,
 } from '../dist/index.js';
 
 function image() {
@@ -62,6 +63,57 @@ test('V5 query index rejects stale, corrupted, and malformed indexes', () => {
   const tampered = { ...index, objectIds: [...index.objectIds].reverse() };
   assert.throws(() => verifyKnowledgeQueryIndexV5(current, tampered), /sorted|root|contents/i);
   assert.throws(() => queryKnowledgeImageV5(current, parseKnowledgeQueryV5('FROM source LIMIT 1'), tampered), /sorted|root|contents/i);
+});
+
+test('V5 indexed structured filters preserve mixed-case metadata matches and replay', () => {
+  const current = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'source',
+        bytes: new TextEncoder().encode('Guide'),
+        meta: { docId: 'guide', pageNumber: 3, isPublic: true, ownerId: null },
+      },
+      {
+        kind: 'source',
+        bytes: new TextEncoder().encode('Other source'),
+        meta: { docid: 'guide', pagenumber: 3, ispublic: true, ownerid: null },
+      },
+    ],
+  });
+  const index = deserializeKnowledgeQueryIndexV1(
+    serializeKnowledgeQueryIndexV1(createKnowledgeQueryIndexV5(current))
+  );
+  const guide = current.objects.find((object) => object.meta.docId === 'guide');
+  for (const [field, value] of [
+    ['meta.docId', 'guide'],
+    ['meta.pageNumber', 3],
+    ['meta.isPublic', true],
+    ['meta.ownerId', null],
+  ]) {
+    const plan = {
+      ...parseKnowledgeQueryV5('FROM source'),
+      filters: [{ field, op: '=', value }],
+    };
+    const scanned = queryKnowledgeImageV5(current, plan);
+    assert.deepEqual(scanned.hits.map((hit) => hit.objectId), [guide.id], field);
+    const indexed = queryKnowledgeImageV5(current, plan, index);
+    assert.deepEqual(indexed, scanned, field);
+    assert.equal(plan.filters[0].field, field);
+    verifyKnowledgeQueryResultV5(current, indexed);
+  }
+});
+
+test('V5 index keys keep metadata casing independent of the meta prefix', () => {
+  const current = createKnowledgeImageV5({
+    objects: [{ kind: 'source', bytes: new Uint8Array(), meta: { Σ: 'sum' } }],
+  });
+  const index = createKnowledgeQueryIndexV5(current);
+  assert.deepEqual(index.fieldPostings['6:meta.σ|string:3:sum'], index.objectIds);
+  const plan = {
+    ...parseKnowledgeQueryV5('FROM source'),
+    filters: [{ field: 'meta.Σ', op: '=', value: 'sum' }],
+  };
+  assert.equal(queryKnowledgeImageV5(current, plan, index).hits.length, 1);
 });
 
 test('V5 query index keeps integer metadata matches found by a full scan', () => {
