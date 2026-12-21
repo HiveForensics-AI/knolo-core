@@ -51,3 +51,27 @@ test('LivePack exports its append-only mutations and rejects another base', asyn
   const other = await mountPack({ src: await buildPack([{ id: 'other', text: 'other' }]) });
   await assert.rejects(applyPatchPack(other, patch), /fingerprint mismatch/i);
 });
+
+test('tied upserts preserve field boundaries regardless of merge order', async () => {
+  const { buildPack } = await import('../dist/index.js');
+  const base = await mountPack({ src: await buildPack([{ id: 'note', text: 'Base' }]) });
+  const patch = (fields) => createPatchPack(base, [{
+    op: 'upsert', id: 'note', ts: 1, actor: 'live-pack', doc: { id: 'note', ...fields },
+  }]);
+  const pairs = [
+    [{ text: 'Alpha|Beta', heading: 'Gamma' }, { text: 'Alpha', heading: 'Beta|Gamma' }],
+    [{ text: 'A', heading: 'B|C', namespace: 'D' }, { text: 'A', heading: 'B', namespace: 'C|D' }],
+    [{ text: 'A' }, { text: 'A', heading: '' }],
+  ];
+  for (const [left, right] of pairs) {
+    const a = patch(left);
+    const b = patch(right);
+    const ab = mergePatchPacks(a, b);
+    const ba = mergePatchPacks(b, a);
+    assert.equal(ab.ops.length, 2);
+    assert.deepEqual(serializePatchPack(ab), serializePatchPack(ba));
+    const first = await applyPatchPack(base, ab);
+    const second = await applyPatchPack(base, ba);
+    assert.deepEqual(await first.serialize(), await second.serialize());
+  }
+});

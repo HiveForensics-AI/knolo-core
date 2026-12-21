@@ -147,7 +147,13 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
 }
 
 function comparePatchOps(a: PatchOpV1, b: PatchOpV1): number {
-  return a.ts - b.ts || a.actor.localeCompare(b.actor) || a.id.localeCompare(b.id) || a.op.localeCompare(b.op) || stableOp(a).localeCompare(stableOp(b));
+  const order = a.ts - b.ts || a.actor.localeCompare(b.actor) || a.id.localeCompare(b.id) || a.op.localeCompare(b.op) || stableOp(a).localeCompare(stableOp(b));
+  if (order) return order;
+
+  // Pipe-delimited keys can tie across field boundaries. Normalization fixes JSON property order.
+  const left = JSON.stringify(a);
+  const right = JSON.stringify(b);
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 function stableOp(op: PatchOpV1): string {
