@@ -581,7 +581,8 @@ export class KnoloOpenClawService {
       mount.image,
       `FROM * WHERE id = "${escapeEql(objectId)}" LIMIT 1`
     );
-    if (!result.hits.length) {
+    // EQL folds case and whitespace, but evidence IDs must match exactly.
+    if (result.hits[0]?.objectId !== objectId) {
       throw new KnoloPluginError(
         'NOT_FOUND',
         'The requested evidence object does not exist.'

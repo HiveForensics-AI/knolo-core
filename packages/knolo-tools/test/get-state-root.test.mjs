@@ -135,6 +135,27 @@ test('get rejects malformed objectId values with QUERY_INVALID', async () => {
   }
 });
 
+test('get requires an exact object ID even when EQL normalizes the literal', async () => {
+  const { root, image, service } = await createServiceFixture();
+  try {
+    const id = image.objects[0].id;
+    const get = (objectId) =>
+      service.get(
+        { imageId: 'support', objectId, stateRoot: image.stateRoot },
+        { agentId: 'mcp' }
+      );
+    for (const objectId of [id.toUpperCase(), ` ${id} `, 'missing']) {
+      await assert.rejects(
+        get(objectId),
+        (error) => error instanceof KnoloPluginError && error.code === 'NOT_FOUND'
+      );
+    }
+    assert.equal((await get(id)).objectId, id);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('get keeps blanket read deny before objectId and stateRoot validation', async () => {
   const denyPolicy = { version: 1, default: 'deny', rules: [] };
   const { root, image, service } = await createServiceFixture(denyPolicy);
