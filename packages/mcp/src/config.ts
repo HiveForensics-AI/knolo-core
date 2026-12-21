@@ -269,6 +269,12 @@ export async function loadKnoloMcpConfigFile(
   let bytes: Uint8Array;
   try {
     const info = await stat(filePath);
+    if (!info.isFile()) {
+      throw new KnoloPluginError(
+        'IMAGE_UNAVAILABLE',
+        'Could not read Knolo MCP config: path is not a regular file.'
+      );
+    }
     if (info.size > MAX_MCP_CONFIG_BYTES) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
