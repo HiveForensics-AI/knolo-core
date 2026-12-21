@@ -132,6 +132,9 @@ operational guides for Knolo.
   Knolo does not call a model. A search returns a query receipt.
   `SATISFIED` means evidence requirements were met. The client is closed
   at the end.
+- [Inspect AI](../examples/inspect_ai/README.md) — evaluate when a search
+  should abstain. The scorer replays each receipt against a pinned image
+  before grading the response. The example runs without a model call.
 - [Agno](integrations/agno.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.5` over stdio through Agno `MCPTools`. Knolo does not call
   a model. A search returns a query receipt. `SATISFIED` means evidence
