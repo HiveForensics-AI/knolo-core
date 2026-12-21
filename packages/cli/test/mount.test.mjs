@@ -422,6 +422,44 @@ test('a missing digest does not contact add', async () => {
   }
 });
 
+test('a --path that does not exist is named in the error', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const files = await writeImage(cwd, image);
+    await assert.rejects(
+      runMountCli(
+        [
+          'add',
+          `sha256:${files.digest}`,
+          '--path',
+          'missing.v5',
+          '--policy',
+          files.policyPath,
+          '--config',
+          'knolo-mcp.json',
+          '--audit-dir',
+          path.join(home, 'audit'),
+        ],
+        { core, cwd, homeDir: home }
+      ),
+      (error) => {
+        assert.ok(
+          error.message.includes(path.join(cwd, 'missing.v5')),
+          error.message
+        );
+        assert.match(error.message, /Check --path/);
+        assert.doesNotMatch(error.message, /local cache/);
+        return true;
+      }
+    );
+    await assert.rejects(access(path.join(cwd, 'knolo-mcp.json')));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a second sha256 mount without --id does not replace the first', async () => {
   const { cwd, home } = await layout();
   try {
