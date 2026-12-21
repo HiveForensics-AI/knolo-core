@@ -185,6 +185,25 @@ export function evaluateBound(input: BoundInputs): KarResult {
 }
 
 const UNSERIALIZABLE_PROJECTION_INPUT: unknown = { unserializable: 0n };
+function isErrorBrand(value: object): boolean {
+  const errorIsError = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
+  if (typeof errorIsError === 'function' && errorIsError(value)) return true;
+  if (value instanceof Error) return true;
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') return true;
+  } catch {
+    return true;
+  }
+  if (typeof errorIsError !== 'function' && typeof structuredClone === 'function') {
+    try {
+      return structuredClone(value) instanceof Error;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 const MAX_PROJECTION_ARRAY_LENGTH = 1_000_000;
 
 function snapshotProjectionValue(value: unknown, seen: Set<object>): unknown {
@@ -231,7 +250,7 @@ function snapshotProjectionValue(value: unknown, seen: Set<object>): unknown {
       return out;
     }
     const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) {
+    if ((proto !== Object.prototype && proto !== null) || isErrorBrand(value)) {
       throw new TypeError('Unsupported non-plain object in projection input.');
     }
     const record = value as Record<string, unknown>;
