@@ -71,6 +71,33 @@ knolo receipt verify refund.receipt.json --pack hiveforensicsai/refund-notes@1.0
 does not call the registry. The image bytes must match `pack.byteSha256`, and
 the mounted `stateRoot` must match the pin.
 
+### Check a quotation
+
+A search can find a long document and return only its first paragraph.
+To check a quotation from an answer, save the exact words in a local UTF-8
+file. For example, if the answer quotes "within 30 days", run
+
+```bash
+printf '%s' 'within 30 days' > quote.txt
+knolo receipt verify refund.receipt.json --pack ./skills.v5 --quote-file quote.txt
+```
+
+After normal verification, the CLI looks for the file bytes entirely inside
+one of the query receipt's `returned` ranges. It never joins adjacent excerpts.
+A unique match adds `quoteLocation` to the report. Use its `objectId`, zero-based
+`start` and exclusive `end` byte offsets with `knolo_get` on the same image.
+The report omits the quote. Without the flag the report stays unchanged.
+
+Case, spaces, line endings and a byte order mark all count. Use a nonblank
+regular file up to 32 MiB. No match, multiple distinct locations or an
+evidence receipt cause a nonzero exit with no report. For repeated wording,
+include more context. Two excerpts covering the same location count once.
+The total search across excerpts is limited to 512 MiB.
+
+This works with caller-redacted query bundles too. It checks the ranges in
+the supplied bundle. It cannot establish who produced the bundle, what a
+reader saw or whether the quotation supports the answer.
+
 ## Redaction
 
 `--redact` omits `caller` and `recordDigest`, and sets `redacted` to
