@@ -2,6 +2,12 @@
 import { normalize } from '../tokenize.js';
 
 export function ngramSet(s: string, n = 5): Set<string> {
+  if (typeof s !== 'string') {
+    throw new TypeError('n-gram input must be a string.');
+  }
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) {
+    throw new RangeError('n-gram size must be a positive integer.');
+  }
   const t = normalize(s);
   const out = new Set<string>();
   if (t.length < n) {
@@ -13,6 +19,9 @@ export function ngramSet(s: string, n = 5): Set<string> {
 }
 
 export function jaccardFromSets(a: Set<string>, b: Set<string>): number {
+  if (!(a instanceof Set) || !(b instanceof Set)) {
+    throw new TypeError('Jaccard inputs must be Set instances.');
+  }
   if (a.size === 0 && b.size === 0) return 1;
   let inter = 0;
   for (const x of a) if (b.has(x)) inter++;

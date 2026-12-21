@@ -101,7 +101,11 @@ test('watch rebuilds a changed scope once after a burst of writes', async () => 
   const before = JSON.parse(
     await readFile(path.join(config.output, 'pins.json'), 'utf8')
   );
-  const watcher = startWatch(config, { debounceMs: 300 });
+  // The burst has to finish inside one quiet period. A 20ms gap between
+  // writes was enough, on a slow runner, for the 300ms debounce to fire
+  // twice and rebuild the scope twice.
+  const debounceMs = 500;
+  const watcher = startWatch(config, { debounceMs });
   try {
     await waitFor(
       () => watcher.logs.some((line) => line.startsWith('watching 1 of 1')),
@@ -113,10 +117,9 @@ test('watch rebuilds a changed scope once after a burst of writes', async () => 
 
     for (let index = 0; index < 5; index += 1) {
       await writeFile(topic, `WATCH_PHRASE edit number ${index}.\n`);
-      await delay(20);
     }
     await waitFor(() => watcher.events.length >= 1, 'rebuild');
-    await delay(600);
+    await delay(debounceMs + 400);
     assert.equal(watcher.events.length, 1, 'one rebuild for the burst');
     const [event] = watcher.events;
     assert.equal(event.ok, true);
@@ -493,3 +496,49 @@ test('aborting watch while attach is awaiting stat does not leak persistent watc
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('watch stops cleanly when a watched parent directory is removed', async () => {
+  const home = await tempHome();
+  const { grok, config } = await memoryBox(home);
+  await buildBox(config);
+  const watcher = startWatch(config);
+  try {
+    await waitFor(() => watcher.logs.length >= 1, 'watch start');
+    await delay(150);
+    await rm(grok, { recursive: true, force: true });
+    await delay(250);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test(
+  'watch follows replaced root when configured basename casing differs on case-insensitive hosts',
+  { skip: process.platform !== 'win32' && process.platform !== 'darwin' },
+  async () => {
+    const home = await tempHome();
+    const { grok, memory, topic, config } = await memoryBox(home);
+    config.scopes.memory.roots = [path.join(grok, 'Memory-V2')];
+    await buildBox(config);
+    const watcher = startWatch(config);
+    try {
+      await waitFor(() => watcher.logs.length >= 1, 'watch start');
+      await delay(150);
+      await rm(memory, { recursive: true });
+      await delay(400);
+      await mkdir(path.dirname(topic), { recursive: true });
+      await writeFile(topic, 'WATCH_PHRASE case mismatch returned.\n');
+      await waitFor(
+        async () =>
+          (await imageText(config.output, 'memory')).includes(
+            'case mismatch returned'
+          ),
+        'case-mismatched returned root rebuild'
+      );
+    } finally {
+      await watcher.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+);

@@ -1,6 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import * as path from 'node:path';
 import {
+  KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
   KnowledgeSyncReplayCacheV1,
   acceptKnowledgeExchangeTransferWithEd25519,
   createKnowledgeExchangeOfferV1,
@@ -42,11 +43,16 @@ export async function exportExchangeDirectory(
     namespace?: string;
   }
 ): Promise<ExchangeExportResult> {
+  assertNonNegativeSafeInt(input.now, 'now');
+  const ttl = input.ttlMs ?? 300_000;
+  assertPositiveSafeInt(ttl, 'ttlMs');
+  if (input.now > Number.MAX_SAFE_INTEGER - ttl) {
+    throw new Error('V5 exchange expiresAt exceeds safe integer range.');
+  }
   const identity = await loadExchangeIdentity(config);
   const peer = peerByName(config, input.to);
   const imageBytes = new Uint8Array(await readFile(input.imagePath));
   const described = describeKnowledgeExchangeArtifactV1(imageBytes);
-  const ttl = input.ttlMs ?? 300_000;
   const offer = await signKnowledgeExchangeOfferWithEd25519(
     createKnowledgeExchangeOfferV1({
       sender: config.identity.principal,
@@ -89,11 +95,17 @@ export async function importExchangeDirectory(
   config: ExchangeConfig,
   input: { directory: string; now: number; homeDir?: string }
 ): Promise<ExchangePullResult> {
+  assertNonNegativeSafeInt(input.now, 'now');
   const identity = await loadExchangeIdentity(config);
   const homeDir = input.homeDir ?? knoloHome();
   const directory = path.resolve(input.directory);
+  const offerPath = path.join(directory, 'offer.cbor');
+  const offerInfo = await stat(offerPath);
+  if (offerInfo.size > KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1) {
+    throw new Error('V5 exchange offer exceeds wire size limit.');
+  }
   const offer = decodeKnowledgeExchangeOfferV1(
-    new Uint8Array(await readFile(path.join(directory, 'offer.cbor')))
+    new Uint8Array(await readFile(offerPath))
   );
   await assertOfferUnused(homeDir, offer.offerId);
   try {
@@ -134,6 +146,25 @@ export async function importExchangeDirectory(
   } catch (error) {
     await abandonOfferClaim(homeDir, offer.offerId);
     throw error;
+  }
+}
+
+function assertNonNegativeSafeInt(value: number, label: string): void {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 0 ||
+    Object.is(value, -0)
+  ) {
+    throw new Error(
+      `V5 exchange ${label} must be a non-negative safe integer.`
+    );
+  }
+}
+
+function assertPositiveSafeInt(value: number, label: string): void {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`V5 exchange ${label} must be a positive safe integer.`);
   }
 }
 

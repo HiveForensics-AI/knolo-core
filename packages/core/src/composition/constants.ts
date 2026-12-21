@@ -19,27 +19,50 @@ export const COMPOSITION_MAX_ALIAS_LENGTH = 128;
 export const COMPOSITION_MAX_FILES = 256;
 export const COMPOSITION_MAX_PATH_LENGTH = 256;
 
-export const MEMBER_KINDS = [
+// Frozen at runtime, not just by type: these tables back `.includes()`
+// validators, so a consumer mutating them must not rewrite validation.
+export const MEMBER_KINDS = Object.freeze([
   'v5-image',
   'v4-pack',
   'kar-sidecar',
   'domain-pack',
   'excerpt',
   'composition',
-] as const;
+] as const);
 
-export const ROLES = ['dependency', 'evidence', 'vocabulary', 'excerpt', 'nested'] as const;
+export const ROLES = Object.freeze([
+  'dependency',
+  'evidence',
+  'vocabulary',
+  'excerpt',
+  'nested',
+] as const);
 
-export const ROLE_FOR_KIND = {
-  'v5-image': 'dependency',
-  'v4-pack': 'dependency',
-  'kar-sidecar': 'evidence',
-  'domain-pack': 'vocabulary',
-  excerpt: 'excerpt',
-  composition: 'nested',
-} as const;
+export const ROLE_FOR_KIND: Readonly<{
+  readonly 'v5-image': 'dependency';
+  readonly 'v4-pack': 'dependency';
+  readonly 'kar-sidecar': 'evidence';
+  readonly 'domain-pack': 'vocabulary';
+  readonly excerpt: 'excerpt';
+  readonly composition: 'nested';
+}> = Object.freeze(
+  Object.assign(Object.create(null), {
+    'v5-image': 'dependency',
+    'v4-pack': 'dependency',
+    'kar-sidecar': 'evidence',
+    'domain-pack': 'vocabulary',
+    excerpt: 'excerpt',
+    composition: 'nested',
+  } as const)
+);
 
-export const STATEMENTS = ['mount', 'used', 'cited'] as const;
-export const INCLUSIONS = ['included', 'digest-bound'] as const;
-export const AVAILABILITIES = ['material', 'digest'] as const;
-export const OBJECT_KINDS = ['source', 'chunk', 'claims', 'agents', 'metadata'] as const;
+export const STATEMENTS = Object.freeze(['mount', 'used', 'cited'] as const);
+export const INCLUSIONS = Object.freeze(['included', 'digest-bound'] as const);
+export const AVAILABILITIES = Object.freeze(['material', 'digest'] as const);
+export const OBJECT_KINDS = Object.freeze([
+  'source',
+  'chunk',
+  'claims',
+  'agents',
+  'metadata',
+] as const);

@@ -20,6 +20,13 @@ export function normalizeMemoryLabel(label: string): string {
     .join('.');
 }
 
+// Order by UTF-16 code units, the same order as Array.prototype.sort() with no
+// comparator. localeCompare() depends on the host's ICU locale, which would let
+// the same input produce different results on different machines.
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export function validateMemoryLabels(
   labels?: string | readonly string[] | null
 ): string[] {
@@ -39,7 +46,7 @@ export function validateMemoryLabels(
     out.push(normalized);
   }
 
-  out.sort((a, b) => a.localeCompare(b));
+  out.sort(compareCodeUnits);
   return out;
 }
 

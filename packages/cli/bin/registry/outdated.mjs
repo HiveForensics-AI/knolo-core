@@ -153,9 +153,13 @@ function renderTable(rows) {
     row.latest.version,
     row.status,
   ]);
-  const widths = header.map((label, index) =>
-    Math.max(label.length, ...body.map((cells) => cells[index].length))
-  );
+  const widths = header.map((label, index) => {
+    let width = label.length;
+    for (const cells of body) {
+      if (cells[index].length > width) width = cells[index].length;
+    }
+    return width;
+  });
   const line = (cells) =>
     cells
       .map((cell, index) => cell.padEnd(widths[index]))
@@ -173,14 +177,16 @@ function parseOutdatedArgs(args) {
       continue;
     }
     if (arg === '--registry') {
+      if (flags.registry !== undefined)
+        throw new Error(`Duplicate flag for outdated: ${arg}`);
       const value = args[index + 1];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
       flags.registry = value;
       index += 1;
       continue;
     }
-    if (arg.startsWith('--'))
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
       throw new Error(`Unknown flag for outdated: ${arg}`);
     throw new Error('Usage: knolo outdated [--json] [--registry <url>]');
   }

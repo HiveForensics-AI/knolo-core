@@ -63,14 +63,14 @@ export function interpretCegSource(value: unknown, limits: CegLimits): Interpret
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', '', 'CEG Source must be an object.')] };
   }
   unknownKeys(value, TOP_KEYS, '', diagnostics);
-  if (value.format !== CEG_SOURCE_VERSION) {
+  if (ownProp(value, 'format') !== CEG_SOURCE_VERSION) {
     diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'format', 'format must be ceg-source-1.'));
   }
-  const concepts = interpretConcepts(value.concepts, limits, diagnostics);
-  const evidence = interpretEvidence(value.evidence, limits, diagnostics);
-  const relations = interpretRelations(value.relations, limits, diagnostics);
-  const bindings = interpretBindings(value.bindings, limits, diagnostics);
-  const requirements = interpretNameList(value.requirements, 'requirements', limits, diagnostics);
+  const concepts = interpretConcepts(ownProp(value, 'concepts'), limits, diagnostics);
+  const evidence = interpretEvidence(ownProp(value, 'evidence'), limits, diagnostics);
+  const relations = interpretRelations(ownProp(value, 'relations'), limits, diagnostics);
+  const bindings = interpretBindings(ownProp(value, 'bindings'), limits, diagnostics);
+  const requirements = interpretNameList(ownProp(value, 'requirements'), 'requirements', limits, diagnostics);
   if (hasErrors(diagnostics) || !concepts || !evidence || !relations || !bindings || !requirements) {
     return { ok: false, diagnostics: sortDiagnostics(diagnostics) };
   }
@@ -156,15 +156,17 @@ function interpretConcepts(
     }
     unknownKeys(raw, CONCEPT_KEYS, `concepts.${name}`, diagnostics);
     const concept: CegConcept = {};
-    if (raw.label !== undefined) {
-      if (!validLabel(raw.label, limits.maxLabelLength)) {
+    const label = ownProp(raw, 'label');
+    if (label !== undefined) {
+      if (!validLabel(label, limits.maxLabelLength)) {
         diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', `concepts.${name}.label`, 'Concept label is not a supported string.'));
-      } else concept.label = raw.label;
+      } else concept.label = label;
     }
-    if (raw.note !== undefined) {
-      if (!validLabel(raw.note, limits.maxLabelLength)) {
+    const note = ownProp(raw, 'note');
+    if (note !== undefined) {
+      if (!validLabel(note, limits.maxLabelLength)) {
         diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', `concepts.${name}.note`, 'Concept note is not a supported string.'));
-      } else concept.note = raw.note;
+      } else concept.note = note;
     }
     concepts[name] = concept;
   }
@@ -209,54 +211,59 @@ function interpretSelector(
     return null;
   }
   unknownKeys(value, SELECTOR_KEYS, path, diagnostics);
-  const hasObject = value.objectId !== undefined;
-  const hasSource = value.source !== undefined;
-  const hasLocator = value.locator !== undefined;
-  const hasMeta = value.meta !== undefined;
+  const objectId = ownProp(value, 'objectId');
+  const sourceVal = ownProp(value, 'source');
+  const locator = ownProp(value, 'locator');
+  const metaVal = ownProp(value, 'meta');
+  const namespace = ownProp(value, 'namespace');
+  const hasObject = objectId !== undefined;
+  const hasSource = sourceVal !== undefined;
+  const hasLocator = locator !== undefined;
+  const hasMeta = metaVal !== undefined;
   const strategies = [hasObject, hasSource, hasLocator, hasMeta].filter(Boolean).length;
   if (strategies !== 1) {
     diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', path, 'Use exactly one of objectId, source, locator, or meta.'));
     return null;
   }
-  if (value.namespace !== undefined && !hasSource) {
+  if (namespace !== undefined && !hasSource) {
     diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.namespace`, 'namespace is only valid together with source.'));
     return null;
   }
   if (hasObject) {
-    if (typeof value.objectId !== 'string' || !validIdentifier(value.objectId, limits.maxIdentifierLength)) {
+    if (typeof objectId !== 'string' || !validIdentifier(objectId, limits.maxIdentifierLength)) {
       diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.objectId`, 'objectId must be a non-empty identifier.'));
       return null;
     }
-    return { objectId: value.objectId };
+    return { objectId };
   }
   if (hasSource) {
-    if (typeof value.source !== 'string' || !validText(value.source, limits.maxIdentifierLength)) {
+    if (typeof sourceVal !== 'string' || !validText(sourceVal, limits.maxIdentifierLength)) {
       diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.source`, 'source must be a non-empty string without control characters.'));
       return null;
     }
-    const selector: CegEvidenceSelector = { source: value.source };
-    if (value.namespace !== undefined) {
-      if (typeof value.namespace !== 'string' || !validIdentifier(value.namespace, limits.maxIdentifierLength)) {
+    const selector: CegEvidenceSelector = { source: sourceVal };
+    if (namespace !== undefined) {
+      if (typeof namespace !== 'string' || !validIdentifier(namespace, limits.maxIdentifierLength)) {
         diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.namespace`, 'namespace must be a non-empty identifier.'));
         return null;
       }
-      selector.namespace = value.namespace;
+      selector.namespace = namespace;
     }
     return selector;
   }
   if (hasLocator) {
-    if (typeof value.locator !== 'string' || !validText(value.locator, limits.maxIdentifierLength)) {
+    if (typeof locator !== 'string' || !validText(locator, limits.maxIdentifierLength)) {
       diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.locator`, 'locator must be a non-empty string without control characters.'));
       return null;
     }
-    return { locator: value.locator };
+    return { locator };
   }
-  if (!isRecord(value.meta)) {
+  if (!isRecord(metaVal)) {
     diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.meta`, 'meta must be an object of strings.'));
     return null;
   }
   const meta: Record<string, string> = {};
-  const keys = Object.keys(value.meta);
+  const keys = Object.keys(metaVal);
   if (keys.length === 0) {
     diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.meta`, 'meta selector must name at least one field.'));
     return null;
@@ -266,7 +273,7 @@ function interpretSelector(
       diagnostics.push(diagnostic('error', 'CEG_INVALID_IDENTIFIER', `${path}.meta.${key}`, 'Metadata key is not a supported identifier.'));
       continue;
     }
-    const field = value.meta[key];
+    const field = metaVal[key];
     if (typeof field !== 'string' || field.length > limits.maxLabelLength || hasControl(field)) {
       diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', `${path}.meta.${key}`, 'Metadata values must be strings without control characters.'));
       continue;
@@ -291,16 +298,17 @@ function interpretRelations(
     return null;
   }
   const relations: CegRelationSource[] = [];
-  value.forEach((item, index) => {
+  for (let index = 0; index < value.length; index += 1) {
     const path = `relations[${index}]`;
+    const item = Object.prototype.hasOwnProperty.call(value, index) ? value[index] : undefined;
     if (!isRecord(item)) {
       diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', path, 'A relation must be an object.'));
-      return;
+      continue;
     }
     unknownKeys(item, RELATION_KEYS, path, diagnostics);
-    const from = item.from;
-    const type = item.type;
-    const to = item.to;
+    const from = ownProp(item, 'from');
+    const type = ownProp(item, 'type');
+    const to = ownProp(item, 'to');
     if (typeof from !== 'string' || !validIdentifier(from, limits.maxIdentifierLength)) {
       diagnostics.push(diagnostic('error', 'CEG_DANGLING_RELATION', `${path}.from`, 'Relation from must name a concept.'));
     }
@@ -313,7 +321,7 @@ function interpretRelations(
     if (typeof from === 'string' && typeof to === 'string' && typeof type === 'string') {
       relations.push({ from, type, to });
     }
-  });
+  }
   return relations;
 }
 
@@ -332,54 +340,66 @@ function interpretBindings(
     return null;
   }
   const bindings: CegBindingSource[] = [];
-  value.forEach((item, index) => {
+  for (let index = 0; index < value.length; index += 1) {
     const path = `bindings[${index}]`;
+    const item = Object.prototype.hasOwnProperty.call(value, index) ? value[index] : undefined;
     if (!isRecord(item)) {
       diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', path, 'A binding must be an object.'));
-      return;
+      continue;
     }
     unknownKeys(item, BINDING_KEYS, path, diagnostics);
-    if (typeof item.concept !== 'string' || !validIdentifier(item.concept, limits.maxIdentifierLength)) {
+    const concept = ownProp(item, 'concept');
+    if (typeof concept !== 'string' || !validIdentifier(concept, limits.maxIdentifierLength)) {
       diagnostics.push(diagnostic('error', 'CEG_UNKNOWN_CONCEPT', `${path}.concept`, 'Binding concept must name a concept.'));
-      return;
+      continue;
     }
-    if (typeof item.evidence !== 'string' || !validIdentifier(item.evidence, limits.maxIdentifierLength)) {
+    const evidence = ownProp(item, 'evidence');
+    if (typeof evidence !== 'string' || !validIdentifier(evidence, limits.maxIdentifierLength)) {
       diagnostics.push(diagnostic('error', 'CEG_UNKNOWN_EVIDENCE', `${path}.evidence`, 'Binding evidence must name an evidence alias.'));
-      return;
+      continue;
     }
-    const requirements = interpretNameList(item.requirements ?? [], `${path}.requirements`, limits, diagnostics);
-    if (!requirements) return;
+    const reqInput = ownProp(item, 'requirements');
+    const requirements = interpretNameList(reqInput ?? [], `${path}.requirements`, limits, diagnostics);
+    if (!requirements) continue;
     if (requirements.length > limits.maxRequirementsPerBinding) {
       diagnostics.push(diagnostic('error', 'CEG_LIMIT_EXCEEDED', `${path}.requirements`, `A binding exceeds ${limits.maxRequirementsPerBinding} requirements.`));
-      return;
+      continue;
     }
-    const binding: CegBindingSource = { concept: item.concept, evidence: item.evidence, requirements };
-    if (item.authority !== undefined) {
-      if (typeof item.authority !== 'number' || !Number.isSafeInteger(item.authority)) {
+    const binding: CegBindingSource = { concept, evidence, requirements };
+    const authority = ownProp(item, 'authority');
+    if (authority !== undefined) {
+      if (
+        typeof authority !== 'number' ||
+        !Number.isSafeInteger(authority) ||
+        Object.is(authority, -0)
+      ) {
         diagnostics.push(diagnostic('error', 'CEG_INVALID_AUTHORITY', `${path}.authority`, 'authority must be a safe integer.'));
-      } else binding.authority = item.authority;
+      } else binding.authority = authority;
     }
-    if (item.unauthorized !== undefined) {
-      if (typeof item.unauthorized !== 'boolean') {
+    const unauthorized = ownProp(item, 'unauthorized');
+    if (unauthorized !== undefined) {
+      if (typeof unauthorized !== 'boolean') {
         diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', `${path}.unauthorized`, 'unauthorized must be boolean.'));
-      } else if (item.unauthorized) binding.unauthorized = true;
+      } else if (unauthorized) binding.unauthorized = true;
     }
     for (const field of ['validFrom', 'validUntil'] as const) {
-      if (item[field] === undefined) continue;
-      if (typeof item[field] !== 'string' || !isRealDate(item[field])) {
+      const dateVal = ownProp(item, field);
+      if (dateVal === undefined) continue;
+      if (typeof dateVal !== 'string' || !isRealDate(dateVal)) {
         diagnostics.push(diagnostic('error', 'CEG_INVALID_VALIDITY', `${path}.${field}`, `${field} must be a real YYYY-MM-DD date.`));
-      } else binding[field] = item[field];
+      } else binding[field] = dateVal;
     }
     if (binding.validFrom && binding.validUntil && binding.validFrom >= binding.validUntil) {
       diagnostics.push(diagnostic('error', 'CEG_INVALID_VALIDITY', path, 'validFrom must be earlier than validUntil.'));
     }
-    if (item.provenance !== undefined) {
-      if (typeof item.provenance !== 'string' || !validLabel(item.provenance, limits.maxLabelLength)) {
+    const provenance = ownProp(item, 'provenance');
+    if (provenance !== undefined) {
+      if (typeof provenance !== 'string' || !validLabel(provenance, limits.maxLabelLength)) {
         diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', `${path}.provenance`, 'provenance must be a short string without control characters.'));
-      } else binding.provenance = item.provenance;
+      } else binding.provenance = provenance;
     }
     bindings.push(binding);
-  });
+  }
   return bindings;
 }
 
@@ -493,6 +513,10 @@ function compareBool(left: boolean, right: boolean): number {
 
 function sortedKeys(value: object): string[] {
   return Object.keys(value).sort(compareText);
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
