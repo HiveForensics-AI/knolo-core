@@ -525,12 +525,15 @@ function applicable(
   }
   if (policy.minAuthority !== undefined) {
     const authority = hasOwn(meta, 'authority') ? meta.authority : undefined;
-    if (
+    if (typeof authority === 'bigint') {
+      if (authority < 0n || Number(authority) < policy.minAuthority) return false;
+    } else if (
       typeof authority !== 'number' ||
       !Number.isFinite(authority) ||
       authority < policy.minAuthority
-    )
+    ) {
       return false;
+    }
   }
   return true;
 }
