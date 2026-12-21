@@ -18,7 +18,7 @@ import {
   type PolicyClass,
   type ProducerLimits,
 } from './domain.js';
-import { isRealDate } from './model.js';
+import { isDigitAt, isDigitBefore, isRealDate } from './model.js';
 import type { CegProducer } from './index.js';
 import {
   acceptedFragment,
@@ -556,7 +556,11 @@ function findDate(text: string, from: number, maxSpan: number): { date: string; 
   const window = text.slice(from, from + maxSpan);
   const match = /(\d{4}-\d{2}-\d{2})/.exec(window);
   if (!match?.[1] || !isRealDate(match[1])) return null;
-  return { date: match[1], end: from + match.index + match[1].length };
+  const start = from + match.index;
+  const end = start + match[1].length;
+  // A digit right before or after means the match is part of a longer number.
+  if (isDigitBefore(text, start) || isDigitAt(text, end)) return null;
+  return { date: match[1], end };
 }
 
 function parseAuthority(value: string | undefined): number | undefined {
