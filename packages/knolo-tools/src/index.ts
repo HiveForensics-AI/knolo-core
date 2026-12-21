@@ -343,8 +343,11 @@ type MountSnapshot = {
   image: KnowledgeImageV5;
   policy: KnowledgePolicyV1;
   byteSha256: string;
+  dev: bigint;
+  ino: bigint;
   size: bigint;
   mtimeNs: bigint;
+  ctimeNs: bigint;
 };
 
 type NormalizedConfig = Required<
@@ -670,11 +673,21 @@ export class KnoloOpenClawService {
     );
   }
 
-  mountedFiles(): Array<{ path: string; size: bigint; mtimeNs: bigint }> {
+  mountedFiles(): Array<{
+    path: string;
+    dev: bigint;
+    ino: bigint;
+    size: bigint;
+    mtimeNs: bigint;
+    ctimeNs: bigint;
+  }> {
     return [...this.#mounts.values()].map((mount) => ({
       path: mount.config.path,
+      dev: mount.dev,
+      ino: mount.ino,
       size: mount.size,
       mtimeNs: mount.mtimeNs,
+      ctimeNs: mount.ctimeNs,
     }));
   }
 
@@ -1375,8 +1388,11 @@ async function loadMount(
   config: KnoloMountConfig,
   maxImageBytes: number
 ): Promise<MountSnapshot> {
+  let dev: bigint;
+  let ino: bigint;
   let size: bigint;
   let mtimeNs: bigint;
+  let ctimeNs: bigint;
   let bytes: Uint8Array;
   try {
     const metadata = await stat(config.path, { bigint: true });
@@ -1385,8 +1401,11 @@ async function loadMount(
         `image must be a file no larger than ${maxImageBytes} bytes`
       );
     }
+    dev = metadata.dev;
+    ino = metadata.ino;
     size = metadata.size;
     mtimeNs = metadata.mtimeNs;
+    ctimeNs = metadata.ctimeNs;
     bytes = new Uint8Array(await readFile(config.path));
   } catch (error) {
     throw new KnoloPluginError(
@@ -1433,7 +1452,17 @@ async function loadMount(
       `Policy for image ${config.id} is invalid: ${safeErrorMessage(error)}`
     );
   }
-  return { config, image, policy, byteSha256, size, mtimeNs };
+  return {
+    config,
+    image,
+    policy,
+    byteSha256,
+    dev,
+    ino,
+    size,
+    mtimeNs,
+    ctimeNs,
+  };
 }
 
 function normalizeQuery(query: string, maxBytes: number): string {
