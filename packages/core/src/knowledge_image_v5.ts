@@ -384,10 +384,10 @@ export function createKnowledgeImageV5(
       digestDomain('schema', canonicalCbor({ version: 1 })),
     policyRoot:
       options.commitOverrides?.policyRoot ??
-      base?.commit.policyRoot ??
       (options.policy
         ? knowledgePolicyRootV5(options.policy)
-        : digestDomain('policy', canonicalCbor({ default: 'deny' }))),
+        : base?.commit.policyRoot ??
+          digestDomain('policy', canonicalCbor({ default: 'deny' }))),
     runtimeContract:
       options.commitOverrides?.runtimeContract ??
       digestDomain('runtime', canonicalCbor({ format: 5, codec: 'cbor-v1' })),
