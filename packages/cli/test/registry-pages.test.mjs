@@ -10,7 +10,7 @@ import {
   REGISTRY_LIST_PAGE_SIZE,
   describeRegistryListPages,
 } from '../bin/registry/pages.mjs';
-import { runHubSearch } from '../bin/registry/commands.mjs';
+import { parseAddArgs, runHubSearch } from '../bin/registry/commands.mjs';
 import { listSkills, searchSkills } from '../bin/skill.mjs';
 
 const root = path.resolve(
@@ -152,6 +152,74 @@ test('knolo search renders every pack from a paginated registry', async () => {
   assert.match(printed[0], /acme\/three/);
   assert.ok(printed[0].indexOf('acme/one') < printed[0].indexOf('acme/two'));
   assert.ok(printed[0].indexOf('acme/two') < printed[0].indexOf('acme/three'));
+});
+
+test('search --refs prints complete add arguments in page order', async () => {
+  const north = 'acme/summer-refund-policy-north';
+  const south = 'acme/summer-refund-policy-south';
+  const { fetchImpl, requests } = scriptedRegistry([
+    {
+      body: {
+        packs: [{ id: north, version: '2026.12.01' }],
+        nextCursor: 'second',
+      },
+    },
+    {
+      body: {
+        packs: [
+          { name: south, version: '2026.12.02' },
+          { publisher: 'acme', slug: 'notes', version: '1.0.0-beta.2+build' },
+        ],
+      },
+    },
+  ]);
+  const printed = [];
+  await runHubSearch(['refund', '--refs', '--registry', registry], {
+    fetchImpl,
+    print: (line) => printed.push(line),
+  });
+  const refs = printed.join('\n').split('\n');
+  assert.deepEqual(refs, [
+    `${north}@2026.12.01`,
+    `${south}@2026.12.02`,
+    'acme/notes@1.0.0-beta.2+build',
+  ]);
+  for (const ref of refs) {
+    const { spec } = parseAddArgs([ref]);
+    assert.equal(`${spec.name}@${spec.version}`, ref);
+  }
+  assert.equal(requests.length, 2);
+  for (const { url } of requests) {
+    assert.equal(url.searchParams.get('q'), 'refund');
+    assert.equal(url.searchParams.has('refs'), false);
+  }
+});
+
+test('search --refs prints no empty or partial list', async () => {
+  const printed = [];
+  const print = (line) => printed.push(line);
+  const args = ['refund', '--refs', '--registry', registry];
+  const empty = scriptedRegistry([{ body: { packs: [] } }]);
+  await assert.rejects(
+    runHubSearch([...args, '--json'], { fetchImpl: empty.fetchImpl, print }),
+    /--refs.*--json/
+  );
+  assert.equal(empty.requests.length, 0);
+  await runHubSearch(args, { fetchImpl: empty.fetchImpl, print });
+  for (const bad of [
+    { id: 'acme/notes' },
+    { version: '1.0.0' },
+    { id: 'acme/notes', version: 'latest' },
+    { id: 'acme/notes', version: '1.0.0\nextra' },
+    { id: 'acme/notes', version: 'two words' },
+  ]) {
+    const { fetchImpl } = scriptedRegistry([
+      { body: { packs: [pack('acme/one')], nextCursor: 'second' } },
+      { body: { packs: [bad] } },
+    ]);
+    await assert.rejects(runHubSearch(args, { fetchImpl, print }), /reference/);
+  }
+  assert.deepEqual(printed, []);
 });
 
 test('a registry that omits nextCursor stays one response', async () => {
@@ -451,6 +519,10 @@ test('command help and the docs describe registry list pagination', () => {
     compact(searchHelp.stdout).includes(describeRegistryListPages('packs'))
   );
   assert.match(searchHelp.stdout, /omits nextCursor/);
+  assert.match(
+    searchHelp.stdout,
+    /--refs prints one full publisher\/slug@version/
+  );
 
   const skillHelp = run(['skill', '--help']);
   assert.equal(skillHelp.status, 0, skillHelp.stderr);

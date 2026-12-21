@@ -96,6 +96,7 @@ changing the local pack workflow:
 
 ```bash
 knolo search "refund policy"
+knolo search "refund policy" --refs
 knolo search "refund policy" --research
 knolo info acme/refund-policy
 knolo ask "what is the refund window?" --category business --model llama3.2
@@ -105,6 +106,13 @@ knolo ask "what changed overnight" --all --model llama3.2
 
 `knolo search` reads the pack list with this rule. `knolo search --json`
 prints the combined `packs` and omits `nextCursor`.
+
+When names or versions look identical in the compact table, use `--refs` to
+see one full `publisher/slug@version` per line. Copy a reference into
+`knolo add` to select that version. An empty result prints nothing.
+Version labels may contain letters, digits, dots, plus signs, underscores
+and hyphens. Use `--json` for the floating `latest` alias or other labels.
+If any row cannot be shown, `--refs` stops before printing the list.
 
 Reads GET /api/v1/packs one page at a time. Each request sends limit=100
 and the same filters. When the response includes nextCursor, the next
