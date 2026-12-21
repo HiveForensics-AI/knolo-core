@@ -423,14 +423,49 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
   );
 }
 
+// A line that starts inside a string belongs to the preceding statement,
+// even when its text looks like a declaration or a dedent at column zero.
+function pythonStringContinuations(lines: string[]): Set<number> {
+  const continuations = new Set<number>();
+  let delimiter = '';
+  for (const [index, line] of lines.entries()) {
+    if (delimiter) continuations.add(index);
+    let column = 0;
+    while (column < line.length) {
+      const char = line[column];
+      if (!delimiter) {
+        if (char === '#') break;
+        if (char === '"' || char === "'") {
+          const triple = char.repeat(3);
+          delimiter = line.startsWith(triple, column) ? triple : char;
+          column += delimiter.length;
+        } else {
+          column += 1;
+        }
+      } else if (char === '\\') {
+        column += 2;
+      } else if (line.startsWith(delimiter, column)) {
+        column += delimiter.length;
+        delimiter = '';
+      } else {
+        column += 1;
+      }
+    }
+    // Short strings continue only if the last escape consumed the newline.
+    if (delimiter.length === 1 && column === line.length) delimiter = '';
+  }
+  return continuations;
+}
+
 function scanPython(filePath: string, text: string): CodeChunk[] {
   const lines = text.split(/\r?\n/u);
+  const continuations = pythonStringContinuations(lines);
   const chunks: CodeChunk[] = [];
   const classIndents: number[] = [];
   let index = 0;
   while (index < lines.length) {
     const line = lines[index] ?? '';
-    if (line.trim() === '') {
+    if (continuations.has(index) || line.trim() === '') {
       index += 1;
       continue;
     }
@@ -449,7 +484,7 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       continue;
     }
     let start = index;
-    while (start > 0) {
+    while (start > 0 && !continuations.has(start - 1)) {
       const previous = lines[start - 1] ?? '';
       if (
         leadingSpaces(previous) === indent &&
@@ -460,7 +495,7 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
       }
       break;
     }
-    const end = pythonBlockEnd(lines, index, indent);
+    const end = pythonBlockEnd(lines, index, indent, continuations);
     const name = sanitizeName(found[2] ?? 'anon');
     const kind: CodeKind = classMatched
       ? 'class'
@@ -491,7 +526,8 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
 function pythonBlockEnd(
   lines: string[],
   header: number,
-  indent: number
+  indent: number,
+  continuations: ReadonlySet<number>
 ): number {
   let cursor = header + 1;
   let last = header + 1;
@@ -501,7 +537,7 @@ function pythonBlockEnd(
       cursor += 1;
       continue;
     }
-    if (leadingSpaces(line) <= indent) break;
+    if (!continuations.has(cursor) && leadingSpaces(line) <= indent) break;
     cursor += 1;
     last = cursor;
   }
