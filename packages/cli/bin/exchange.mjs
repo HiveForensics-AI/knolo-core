@@ -67,7 +67,9 @@ export async function runExchangeCli(argv) {
     if (!flags.config)
       throw new Error('Usage: knolo exchange relay --config <relay.json>');
     const relayConfig = loadRelayConfig(flags.config);
-    const server = await startExchangeRelay(relayConfig);
+    const server = await startExchangeRelay(relayConfig, {
+      ...(flags.now === undefined ? {} : { now: () => now }),
+    });
     console.log(server.url);
     await waitForShutdownSignal();
     await server.close();
