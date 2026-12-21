@@ -14,17 +14,17 @@ mcpServers:
     command: npx
     args:
       - '-y'
-      - '@knolo/mcp@0.2.4'
+      - '@knolo/mcp@0.2.6'
       - '--config'
       - /absolute/knolo-mcp.json
 ```
 
-Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. A missing or invalid config fails closed. `npx` and Node must be on the PATH Continue uses. `@knolo/mcp@0.2.4` is the npm release. The server does not listen on a port.
+Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. A missing or invalid config fails closed. `npx` and Node must be on the PATH Continue uses. `@knolo/mcp@0.2.6` is the npm release. The server does not listen on a port.
 
 That command is the same one the other host docs run:
 
 ```bash
-npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
 ```
 
 A mount without a `kar` block exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the audit directory stay in the config file. Tool arguments cannot set the caller, the image, or the policy.
@@ -39,7 +39,7 @@ The server does not download images, write knowledge, or call a model. An unwrit
 
 The 400×400 listing logo is [logo.png](https://raw.githubusercontent.com/HiveForensics-AI/knolo-core/main/packages/mcp/listings/cline/logo.png).
 
-Continuous integration checks that the draft is a stdio `npx` command for `@knolo/mcp@0.2.4` and that the file has no URL. It does not install the Continue app. The same fixture search the other host jobs run is what this command returns once Continue starts it.
+Continuous integration checks that the draft is a stdio `npx` command for `@knolo/mcp@0.2.6` and that the file has no URL. It does not install the Continue app. The same fixture search the other host jobs run is what this command returns once Continue starts it.
 
 Publishing the block to Continue Hub is a separate account step. The local YAML works before that publish.
 

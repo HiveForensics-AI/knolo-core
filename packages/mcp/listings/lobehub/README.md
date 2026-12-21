@@ -16,7 +16,7 @@ Publish steps, on Node 22 or newer:
 2. `npx -y @lobehub/market-cli github connect`
 3. From the repository root, `npx -y @lobehub/market-cli plugin publish https://github.com/HiveForensics-AI/knolo-core`
 
-The install command is `npx -y @knolo/mcp@0.2.4 --config ${KNOLO_MCP_CONFIG}`.
+The install command is `npx -y @knolo/mcp@0.2.6 --config ${KNOLO_MCP_CONFIG}`.
 `KNOLO_MCP_CONFIG` is required. A missing file fails closed. The server does
 not listen on a port. There is no remote URL.
 

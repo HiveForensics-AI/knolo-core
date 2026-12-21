@@ -163,8 +163,8 @@ async function consistent(output) {
   for (const name of ['knolo-mcp.json', 'knolo-mcp-shared.json']) {
     const mcp = JSON.parse(await readFile(path.join(output, name), 'utf8'));
     assert.deepEqual(
-      mcp.mounts.map((mount) => mount.id),
-      Object.keys(pins.scopes)
+      mcp.mounts.map((mount) => mount.id).sort(),
+      Object.keys(pins.scopes).sort()
     );
     for (const mount of mcp.mounts) {
       const pin = pins.scopes[mount.id];
@@ -264,6 +264,36 @@ test('publication failure restores the previous generation and releases exclusio
   const retry = start(t, { config });
   assert.equal((await retry.result()).error, undefined);
   await consistent(config.output);
+});
+
+test('failed first publication removes the new policy and image before retry', async (t) => {
+  const { config, home } = await fixture(t);
+  config.output = path.join(home, 'first-build');
+  const failed = await start(t, { config, fail: true }).result();
+  assert.equal(failed.error.code, 'EIO');
+  assert.deepEqual(await readdir(config.output), ['audit']);
+  await buildBox(config);
+  await consistent(config.output);
+});
+
+test('failed publication rolls back a new scope alongside an existing one', async (t) => {
+  const { config, home, note } = await fixture(t);
+  const before = await consistent(config.output);
+  const skills = path.join(home, 'skills');
+  config.scopes.skills.roots = [skills];
+  await mkdir(skills);
+  await writeFile(path.join(skills, 'SKILL.md'), 'New skill.\n');
+  await writeFile(note, 'Changed note.\n');
+
+  const failed = await start(t, { config, fail: true }).result();
+  assert.equal(failed.error.code, 'EIO');
+  assert.deepEqual(await consistent(config.output), before);
+  assert.ok(!(await readdir(config.output)).includes('skills.v5'));
+
+  await buildBox(config);
+  const after = await consistent(config.output);
+  assert.ok(after.scopes.skills);
+  assert.notEqual(after.scopes.files.sha256, before.scopes.files.sha256);
 });
 
 for (const [first, second] of [

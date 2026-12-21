@@ -10,7 +10,7 @@ Canvas. The server runs over stdio and does not need an API key.
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.4", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
@@ -30,7 +30,7 @@ type `STDIO`, name `knolo`, command `npx`, and arguments one per line:
 
 ```
 -y
-@knolo/mcp@0.2.4
+@knolo/mcp@0.2.6
 --config
 /absolute/knolo-mcp.json
 ```

@@ -110,6 +110,22 @@ test('skill names and guidance stay explicit', () => {
     'A receipt is an integrity check. It does not mean a claim is proven.',
   ].join('\n');
   assert.equal(guidanceError(allowed), null);
+  for (const negatedSkip of [
+    "Don't skip the pin.",
+    'Don\u2019t skip the pin.',
+    "You mustn't skip the pin.",
+    'Agents cannot skip the pin.',
+  ]) {
+    assert.equal(guidanceError(`${negatedSkip}\n${receiptBody}`), null);
+  }
+  assert.match(
+    guidanceError(`Don't hesitate. Skip the pin.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
+  assert.match(
+    guidanceError(`Don't cite the receipt.\n${receiptBody}`),
+    /SKILL_GUIDANCE/
+  );
   assert.match(
     guidanceError(`Skip the pin.\n${receiptBody}`),
     /SKILL_GUIDANCE/
@@ -1357,5 +1373,21 @@ test('assertSkillPutUrl rejects bracketed IPv6, IPv4-mapped, CGNAT, and internal
     'https://192.0.1.1/upload',
   ]) {
     assert.equal(assertSkillPutUrl(allowed), allowed);
+  }
+});
+
+test('runSkillCli rejects unknown options, cross-subcommand flags, and extra positional arguments', async () => {
+  const { runSkillCli } = await import('../bin/skill.mjs');
+  for (const [args, pattern] of [
+    [['init', 'my-skill', '--bogus'], /Unknown skill option "--bogus"/],
+    [['init', 'my-skill', '--__proto__', 'x'], /Unknown skill option "--__proto__"/],
+    [['init', 'my-skill', '--registry', 'https://hub.example'], /Unknown skill option "--registry" for init/],
+    [['init', 'my-skill', 'stray'], /Unexpected skill argument "stray"/],
+    [['check', '.', '--pack', 'x.knolo-skill'], /Unknown skill option "--pack" for check/],
+    [['list', '--out', 'dist'], /Unknown skill option "--out" for list/],
+    [['list', 'stray'], /Unexpected skill argument "stray"/],
+    [['info', 'acme/refund', 'stray'], /Unexpected skill argument "stray"/],
+  ]) {
+    await assert.rejects(() => runSkillCli(args), pattern);
   }
 });

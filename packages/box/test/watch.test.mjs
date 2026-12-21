@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -55,10 +62,19 @@ async function imageText(output, scope) {
 async function waitFor(predicate, label, timeoutMs = 8_000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    if (await predicate()) return;
+    try {
+      if (await predicate()) return;
+    } catch (error) {
+      // Rebuild swaps the live image through a brief missing-file window.
+      if (!isEnoent(error)) throw error;
+    }
     await delay(25);
   }
   assert.fail(`timed out waiting for ${label}`);
+}
+
+function isEnoent(error) {
+  return Boolean(error) && typeof error === 'object' && error.code === 'ENOENT';
 }
 
 function delay(ms) {
@@ -94,7 +110,11 @@ test('watch rebuilds a changed scope once after a burst of writes', async () => 
   const before = JSON.parse(
     await readFile(path.join(config.output, 'pins.json'), 'utf8')
   );
-  const watcher = startWatch(config, { debounceMs: 300 });
+  // The burst has to finish inside one quiet period. A 20ms gap between
+  // writes was enough, on a slow runner, for the 300ms debounce to fire
+  // twice and rebuild the scope twice.
+  const debounceMs = 500;
+  const watcher = startWatch(config, { debounceMs });
   try {
     await waitFor(
       () => watcher.logs.some((line) => line.startsWith('watching 1 of 1')),
@@ -106,10 +126,9 @@ test('watch rebuilds a changed scope once after a burst of writes', async () => 
 
     for (let index = 0; index < 5; index += 1) {
       await writeFile(topic, `WATCH_PHRASE edit number ${index}.\n`);
-      await delay(20);
     }
     await waitFor(() => watcher.events.length >= 1, 'rebuild');
-    await delay(600);
+    await delay(debounceMs + 400);
     assert.equal(watcher.events.length, 1, 'one rebuild for the burst');
     const [event] = watcher.events;
     assert.equal(event.ok, true);
@@ -239,6 +258,88 @@ test('writes to an output inside a watched root do not loop', async () => {
     await waitFor(() => watcher.events.length >= 1, 'rebuild');
     await delay(800);
     assert.equal(watcher.events.length, 1);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('watch follows a replacement root and later edits without polling', async () => {
+  const home = await tempHome();
+  const { memory, topic, config } = await memoryBox(home);
+  await buildBox(config);
+  let checks = 0;
+  const watcher = startWatch(config, {
+    now() {
+      checks += 1;
+      return new Date();
+    },
+  });
+  try {
+    await waitFor(() => watcher.logs.length >= 1, 'watch start');
+    await delay(150);
+    await rename(memory, path.join(home, 'detached-memory'));
+    await mkdir(path.dirname(topic), { recursive: true });
+    await writeFile(topic, 'WATCH_PHRASE replacement root.\n');
+    await waitFor(() => watcher.events.length >= 1, 'replacement rebuild');
+    assert.match(await imageText(config.output, 'memory'), /replacement root/);
+
+    await writeFile(topic, 'WATCH_PHRASE edited replacement.\n');
+    await waitFor(() => watcher.events.length >= 2, 'replacement edit');
+    assert.match(
+      await imageText(config.output, 'memory'),
+      /edited replacement/
+    );
+    await delay(200);
+    const before = checks;
+    await writeFile(
+      path.join(home, 'detached-memory', 'topics', 'note.md'),
+      'WATCH_PHRASE detached edit.\n'
+    );
+    await writeFile(
+      path.join(path.dirname(memory), 'sibling.md'),
+      'unrelated sibling'
+    );
+    await delay(300);
+    assert.equal(
+      checks,
+      before,
+      'detached and sibling trees do not trigger checks'
+    );
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('watch follows a removed root that returns after a quiet period without polling', async () => {
+  const home = await tempHome();
+  const { memory, topic, config } = await memoryBox(home);
+  await buildBox(config);
+  const watcher = startWatch(config);
+  try {
+    await waitFor(() => watcher.logs.length >= 1, 'watch start');
+    await delay(150);
+    await rm(memory, { recursive: true });
+    // Let the removal check finish while the configured root is absent.
+    await delay(400);
+    await mkdir(path.dirname(topic), { recursive: true });
+    await writeFile(topic, 'WATCH_PHRASE returned root.\n');
+    await waitFor(
+      async () =>
+        (await imageText(config.output, 'memory')).includes('returned root'),
+      'returned root rebuild'
+    );
+    assert.match(await imageText(config.output, 'memory'), /returned root/);
+
+    await writeFile(topic, 'WATCH_PHRASE edited returned root.\n');
+    await waitFor(
+      async () =>
+        (await imageText(config.output, 'memory')).includes(
+          'edited returned root'
+        ),
+      'returned root edit'
+    );
   } finally {
     await watcher.stop();
     await rm(home, { recursive: true, force: true });
@@ -404,3 +505,49 @@ test('aborting watch while attach is awaiting stat does not leak persistent watc
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('watch stops cleanly when a watched parent directory is removed', async () => {
+  const home = await tempHome();
+  const { grok, config } = await memoryBox(home);
+  await buildBox(config);
+  const watcher = startWatch(config);
+  try {
+    await waitFor(() => watcher.logs.length >= 1, 'watch start');
+    await delay(150);
+    await rm(grok, { recursive: true, force: true });
+    await delay(250);
+  } finally {
+    await watcher.stop();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test(
+  'watch follows replaced root when configured basename casing differs on case-insensitive hosts',
+  { skip: process.platform !== 'win32' && process.platform !== 'darwin' },
+  async () => {
+    const home = await tempHome();
+    const { grok, memory, topic, config } = await memoryBox(home);
+    config.scopes.memory.roots = [path.join(grok, 'Memory-V2')];
+    await buildBox(config);
+    const watcher = startWatch(config);
+    try {
+      await waitFor(() => watcher.logs.length >= 1, 'watch start');
+      await delay(150);
+      await rm(memory, { recursive: true });
+      await delay(400);
+      await mkdir(path.dirname(topic), { recursive: true });
+      await writeFile(topic, 'WATCH_PHRASE case mismatch returned.\n');
+      await waitFor(
+        async () =>
+          (await imageText(config.output, 'memory')).includes(
+            'case mismatch returned'
+          ),
+        'case-mismatched returned root rebuild'
+      );
+    } finally {
+      await watcher.stop();
+      await rm(home, { recursive: true, force: true });
+    }
+  }
+);

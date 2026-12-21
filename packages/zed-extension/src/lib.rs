@@ -5,7 +5,7 @@ use zed_extension_api::{
     self as zed, serde_json, Command, ContextServerConfiguration, ContextServerId, Project, Result,
 };
 
-const PACKAGE: &str = "@knolo/mcp@0.2.4";
+const PACKAGE: &str = "@knolo/mcp@0.2.6";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct KnoloSettings {

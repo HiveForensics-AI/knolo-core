@@ -12,7 +12,7 @@ const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..'
 );
-const published = '@knolo/mcp@0.2.4';
+const published = '@knolo/mcp@0.2.6';
 
 // The published configs name `npx`, which hosts resolve through a shell.
 // Node cannot spawn the npm.cmd shim on Windows without the extension.
@@ -88,7 +88,7 @@ test('codex plugin starts the published stdio server', () => {
   );
   assert.deepEqual(mcp.mcpServers.knolo, {
     command: 'npx',
-    args: ['-y', '@knolo/mcp@0.2.4', '--config', '${KNOLO_MCP_CONFIG}'],
+    args: ['-y', '@knolo/mcp@0.2.6', '--config', '${KNOLO_MCP_CONFIG}'],
   });
   const encoded = JSON.stringify(mcp);
   assert.equal(encoded.includes('http'), false);
@@ -135,7 +135,7 @@ test('awesome-mcp-servers entry matches the directory line', () => {
     'utf8'
   );
   const line =
-    '- [HiveForensics-AI/knolo-core](https://github.com/HiveForensics-AI/knolo-core/tree/main/packages/mcp) 📇 🏠 🍎 🪟 🐧 - Read-only stdio search over a pinned local Knolo Knowledge Image (@knolo/mcp@0.2.4), with receipt ids from an integrity check.';
+    '- [HiveForensics-AI/knolo-core](https://github.com/HiveForensics-AI/knolo-core/tree/main/packages/mcp) 📇 🏠 🍎 🪟 🐧 - Read-only stdio search over a pinned local Knolo Knowledge Image (@knolo/mcp@0.2.6), with receipt ids from an integrity check.';
   assert.ok(text.includes(line));
   assert.equal(text.includes('glama.ai'), false);
   assert.match(text, /Knowledge & Memory/);
@@ -156,13 +156,13 @@ const bannedInstallPhrases = [
 
 test('cline install docs keep the published pins', () => {
   for (const text of [installDoc, readme]) {
-    assert.match(text, /@knolo\/mcp@0\.2\.4/);
-    assert.match(text, /@knolo\/cli@6\.2\.11/);
+    assert.match(text, /@knolo\/mcp@0\.2\.6/);
+    assert.match(text, /@knolo\/cli@6\.2\.13/);
     for (const phrase of bannedInstallPhrases) {
       assert.doesNotMatch(text, phrase);
     }
   }
-  assert.match(installDoc, /npx -y @knolo\/cli@6\.2\.11 verify /);
+  assert.match(installDoc, /npx -y @knolo\/cli@6\.2\.13 verify /);
   assert.match(installDoc, /"command": "npx"/);
   const serverBlocks = installDoc.match(/```json[\s\S]*?```/g) ?? [];
   assert.equal(serverBlocks.length > 0, true);
@@ -229,7 +229,7 @@ test('opencode config starts the published stdio server', async () => {
   assert.doesNotMatch(encoded, /https?:\/\//);
   assert.doesNotMatch(encoded, /"url"/);
   assert.doesNotMatch(encoded, /\bport\b/i);
-  assert.match(readme, /opencode mcp add knolo -- npx -y @knolo\/mcp@0\.2\.4/);
+  assert.match(readme, /opencode mcp add knolo -- npx -y @knolo\/mcp@0\.2\.6/);
   assert.match(readme, /A missing or invalid config fails closed\./);
 
   const destination = await mkdtemp(path.join(os.tmpdir(), 'knolo-opencode-'));
@@ -351,7 +351,7 @@ test('kilo config starts the published stdio server', async () => {
     path.join(packageRoot, 'listings/kilo/MCP.yaml'),
     'utf8'
   );
-  assert.match(listing, /@knolo\/mcp@0\.2\.4/);
+  assert.match(listing, /@knolo\/mcp@0\.2\.6/);
   assert.match(listing, /--config/);
   assert.doesNotMatch(listing, /https?:\/\/mcp\./);
 
@@ -580,7 +580,7 @@ test('gemini and antigravity configs start the published stdio server', async ()
     )
   );
   assert.equal(gemini.name, 'knolo');
-  assert.equal(gemini.version, '0.2.4');
+  assert.equal(gemini.version, '0.2.6');
   const gallery = JSON.parse(
     readFileSync(path.join(repoRoot, 'gemini-extension.json'), 'utf8')
   );
@@ -746,7 +746,7 @@ test('zed settings start the published stdio server', async () => {
     path.join(repoRoot, 'packages/zed-extension/src/lib.rs'),
     'utf8'
   );
-  assert.match(extension, /@knolo\/mcp@0\.2\.4/);
+  assert.match(extension, /@knolo\/mcp@0\.2\.6/);
   assert.match(extension, /config_path/);
   assert.doesNotMatch(extension, /npm_package_latest_version/);
   assert.doesNotMatch(extension, /npm_install_package/);

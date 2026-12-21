@@ -1,6 +1,6 @@
 # open-webui
 
-[Open WebUI](https://docs.openwebui.com/features/extensibility/mcp/) talks to MCP servers over Streamable HTTP. `@knolo/mcp@0.2.4` is stdio only, so this example puts [mcpo](https://github.com/open-webui/mcpo) 0.0.22 in front of it. mcpo is the process that listens. Knolo does not listen on a port. The host owns the model. This example does not call one, and it does not read a model API key.
+[Open WebUI](https://docs.openwebui.com/features/extensibility/mcp/) talks to MCP servers over Streamable HTTP. `@knolo/mcp@0.2.6` is stdio only, so this example puts [mcpo](https://github.com/open-webui/mcpo) 0.0.22 in front of it. mcpo is the process that listens. Knolo does not listen on a port. The host owns the model. This example does not call one, and it does not read a model API key.
 
 Bind mcpo to `127.0.0.1` and set an API key. Open WebUI then adds `http://127.0.0.1:8000` as an OpenAPI tool server, not as an MCP Streamable HTTP server.
 
@@ -8,7 +8,7 @@ Bind mcpo to `127.0.0.1` and set an API key. Open WebUI then adds `http://127.0.
 python -m pip install -r examples/open-webui/requirements.txt
 export MCPO_API_KEY=set-a-private-api-key
 mcpo --host 127.0.0.1 --port 8000 --api-key "$MCPO_API_KEY" --strict-auth -- \
-  npx -y @knolo/mcp@0.2.4 --config /absolute/knolo-mcp.json
+  npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
 ```
 
 Replace `/absolute/knolo-mcp.json` with the absolute path of a Knolo MCP config that points at a pinned local Knowledge Image. A missing or relative path fails closed. In Open WebUI, open Settings, then Integrations, then External Tool Servers. Add a connection with type OpenAPI, URL `http://127.0.0.1:8000`, and bearer auth using the same API key.

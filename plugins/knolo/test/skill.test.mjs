@@ -108,7 +108,7 @@ test('the plugin registers stdio MCP and the fixture query runs', () => {
   assert.equal(server.command, 'npx');
   assert.deepEqual(server.args, [
     '-y',
-    '@knolo/mcp@0.2.4',
+    '@knolo/mcp@0.2.6',
     '--config',
     '${KNOLO_MCP_CONFIG}',
   ]);

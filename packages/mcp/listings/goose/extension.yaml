@@ -10,7 +10,7 @@ extensions:
     cmd: npx
     args:
       - -y
-      - "@knolo/mcp@0.2.4"
+      - "@knolo/mcp@0.2.6"
       - --config
       - /absolute/knolo-mcp.json
     timeout: 300
