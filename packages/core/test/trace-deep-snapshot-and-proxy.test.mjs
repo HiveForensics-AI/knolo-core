@@ -69,3 +69,37 @@ test('createTrace().push deep-snapshots decision, call, and result payloads and 
   );
   assert.equal(trace.events.length, 3);
 });
+
+test('createTrace rejects prototype-stripped Error and built-ins including spoofed Symbol.toStringTag = Object', () => {
+  const trace = createTrace();
+  const ts = '2026-06-01T12:00:00.000Z';
+
+  const strippedErr = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    {
+      [Symbol.toStringTag]: 'Object',
+      type: 'agent.selected',
+      ts,
+      agentId: 'a',
+    }
+  );
+  assert.throws(() => trace.push(strippedErr), /plain object/);
+
+  const nestedErr = Object.assign(
+    Object.setPrototypeOf(new Error('nested'), null),
+    {
+      [Symbol.toStringTag]: 'Object',
+      key: 'val',
+    }
+  );
+  assert.throws(
+    () =>
+      trace.push({
+        type: 'tool.requested',
+        ts,
+        agentId: 'a',
+        call: { name: 'search', args: nestedErr },
+      }),
+    /plain objects/
+  );
+});
