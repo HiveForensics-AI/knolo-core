@@ -468,3 +468,50 @@ test('a damaged image is rejected before a report', () => {
   damaged[damaged.length - 1] ^= 0xff;
   assert.throws(() => checkKnowledgePublishV5(damaged, { license: 'MIT' }));
 });
+
+test('CRLF citation headers and control-separated chunk env secrets cannot bypass publish checks', () => {
+  const crlf = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(
+          'source: /Users/alice/private.md\r\nagent: alice@example.com\r\n\r\nSafe body text.\r\n'
+        ),
+        meta: { scope: 'files', path: 'docs/public.md' },
+      },
+    ],
+  });
+  const crlfReport = checkKnowledgePublishV5(crlf.bytes, {
+    license: 'Apache-2.0',
+  });
+  assert.equal(crlfReport.ok, false);
+  const codes = new Set(crlfReport.findings.map((finding) => finding.code));
+  assert.equal(codes.has('path'), true);
+  assert.equal(codes.has('home-path'), true);
+  assert.equal(codes.has('email'), true);
+
+  const nulSecret = createKnowledgeImageV5({
+    actor: 'knolo-box',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode(
+          'source: docs/public.md\n\nprefix\u0000OPENAI_API_KEY=secretvalue123\n'
+        ),
+        meta: { scope: 'files', path: 'docs/public.md' },
+      },
+    ],
+  });
+  const nulReport = checkKnowledgePublishV5(nulSecret.bytes, {
+    license: 'Apache-2.0',
+  });
+  assert.equal(nulReport.ok, false);
+  assert.equal(
+    nulReport.findings.some(
+      (finding) =>
+        finding.code === 'secret' && finding.detail.includes('env-secret')
+    ),
+    true
+  );
+});
