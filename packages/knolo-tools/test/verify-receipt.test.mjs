@@ -104,6 +104,46 @@ test('verifyReceipt accepts receipts written for every search shape', async () =
   }
 });
 
+test('search only retries a multi-term miss, preserving the replay plan', async () => {
+  const { root, service } = await fixture();
+  try {
+    // Count reads of this fixture's original image, including policy replay.
+    // Compare to an exact match so the test does not fix the cost of replay.
+    const { image } = service.readAuthorizedMount('support', caller);
+    const bytes = image.bytes;
+    let reads = 0;
+    Object.defineProperty(image, 'bytes', {
+      get() {
+        reads += 1;
+        return bytes;
+      },
+    });
+    const run = async (query, mode, match, count) => {
+      reads = 0;
+      const { receiptId, receipt } = await searchAndRead(root, service, query);
+      const searchReads = reads;
+      assert.equal(receipt.queryResult.plan.textQuery.mode, mode, query);
+      assert.equal(receipt.match, match, query);
+      assert.equal(receipt.hitCount, count, query);
+      await service.verifyReceipt(receiptId);
+      return searchReads;
+    };
+
+    const direct = await run('enterprise refunds', 'all', 'all', 1);
+    assert.ok(direct > 0);
+    assert.equal(await run('enterprise OR payroll', 'any', 'any', 2), direct);
+    assert.equal(await run('zebra zebra', 'all', 'none', 0), direct);
+    assert.equal(await run('"missing phrase"', 'all', 'none', 0), direct);
+    assert.equal(
+      await run('enterprise zebra', 'partial', 'partial', 1),
+      direct + 1
+    );
+    assert.equal(await run('zebra rhino', 'all', 'none', 0), direct + 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('verifyReceipt rejects query text that names a different search', async () => {
   const { root, service } = await fixture();
   try {
