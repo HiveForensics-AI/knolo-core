@@ -16,7 +16,7 @@ function readCanisterIds(exampleRoot: string): CanisterIdsFile | undefined {
     return undefined;
   }
 
-  const raw = fs.readFileSync(canisterIdsPath, 'utf8');
+  const raw = new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(canisterIdsPath));
   return JSON.parse(raw) as CanisterIdsFile;
 }
 
