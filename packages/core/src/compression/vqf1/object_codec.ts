@@ -79,7 +79,12 @@ function codecLimits(options: VqfObjectCodecLimits = {}): ObjectLimits {
     maxStrings,
     maxBlobs,
   })) {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000) {
+    if (
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      Object.is(value, -0) ||
+      value > 1_000_000
+    ) {
       throw new RangeError(`Invalid VQF object codec ${name} limit.`);
     }
   }
