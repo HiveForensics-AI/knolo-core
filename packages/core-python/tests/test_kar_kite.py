@@ -270,6 +270,32 @@ def test_kite_rejects_invalid_changes_and_nested_formats() -> None:
         derive_kite_world(json.dumps(bad_completeness_format))
 
 
+def test_kar_verify_rejects_non_string_proposition() -> None:
+    """A tampered proposition with a non-string kind must not verify."""
+    manifest = json.loads(KAR_CASES.read_text(encoding="utf-8"))
+    case = next(c for c in manifest["cases"] if c["id"] == "support")
+    image = bytes.fromhex(case["imageHex"])
+    sidecar = json.dumps(case["sidecar"], separators=(",", ":"))
+    plan = json.dumps(case["plan"], separators=(",", ":"))
+    proposition = case["proposition"]
+    evaluation = evaluate_kar_v5(image, sidecar, proposition, plan)
+
+    # Honest envelope still verifies.
+    assert verify_kar_v5(image, sidecar, proposition, plan, evaluation.json).ok
+
+    # Any non-string proposition is a binding mismatch, not a pass.
+    # Tamper the proposition field itself to a non-string kind.
+    for kind, val in (("int", 1), ("null", None), ("bool", True),
+                      ("object", []), ("array", [])):
+        value = parse_json(evaluation.json)
+        prop_node = value.get("proposition")
+        assert prop_node is not None
+        prop_node.kind = kind
+        prop_node.value = val
+        verdict = verify_kar_v5(image, sidecar, proposition, plan, stringify(value))
+        assert not verdict.ok, f"proposition kind {kind!r} was accepted"
+
+
 def _strings(value, key: str) -> list[str]:
     array = value.get(key).as_array()
     return [item.as_str() for item in array]
