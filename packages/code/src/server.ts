@@ -15,7 +15,14 @@ const readOnly = {
   openWorldHint: false,
 } as const;
 
-const kinds = z.enum(['structure', 'class', 'method', 'function', 'export']);
+const kinds = z.enum([
+  'structure',
+  'class',
+  'method',
+  'function',
+  'export',
+  'module',
+]);
 
 export function createCodeMcpServer(): McpServer {
   const server = new McpServer({ name: 'knolo-code', version: '0.1.0' });
@@ -40,6 +47,12 @@ export function createCodeMcpServer(): McpServer {
         'Rebuild the local V4 code Knowledge Image for a workspace. The raw sources stay on disk. The image stores chunks and structure skeletons.',
       inputSchema: z.object({
         root: z.string().min(1).optional(),
+        rtl: z
+          .boolean()
+          .optional()
+          .describe(
+            'Also index Verilog and SystemVerilog modules in .v and .sv files.'
+          ),
       }),
       annotations: {
         readOnlyHint: false,
@@ -48,7 +61,7 @@ export function createCodeMcpServer(): McpServer {
         openWorldHint: false,
       },
     },
-    async ({ root }) => respond(await codeImageBuild(root))
+    async ({ root, rtl }) => respond(await codeImageBuild(root, { rtl }))
   );
 
   server.registerTool(

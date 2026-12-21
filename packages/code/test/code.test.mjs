@@ -55,6 +55,174 @@ async function mkdirTemp() {
   return dir;
 }
 
+test('RTL indexing is opt-in and leaves a mixed workspace unchanged by default', async () => {
+  const root = await tempSample();
+  const original = await code.buildCodeImage(root);
+  await writeFile(path.join(root, 'counter.v'), 'module counter; endmodule\n');
+  assert.deepEqual(await code.buildCodeImage(root), original);
+  const withRtl = await code.buildCodeImage(root, { rtl: true });
+  assert.equal(withRtl.docs, original.docs + 2);
+  assert.ok(withRtl.chunkers.includes(code.RTL_CHUNKER));
+  assert.deepEqual(await code.buildCodeImage(root, { rtl: true }), withRtl);
+  assert.deepEqual(await code.buildCodeImage(root), original);
+});
+
+test('module outline stops after the port list and expansion preserves the source', async () => {
+  const root = await mkdirTemp();
+  const signature = [
+    'module automatic skid_buffer',
+    '  import bus_pkg::*;',
+    '  #(parameter WIDTH = 8, parameter TAG = "a; endmodule")',
+    '  (input logic [WIDTH-1:0] din, output logic [WIDTH-1:0] dout);',
+  ].join('\r\n');
+  const body = [
+    signature,
+    '  /* endmodule */ assign dout = din;',
+    '  initial $display("escaped \\" endmodule");',
+    'endmodule : skid_buffer',
+  ].join('\r\n');
+  const input = [
+    '// module comment; endmodule',
+    '\x60define EXAMPLE \\',
+    '  module ignored; endmodule',
+    'extern module proto();',
+    body,
+    'module neighbor; endmodule',
+  ].join('\r\n');
+  await writeFile(path.join(root, 'pair.sv'), input);
+  assert.equal((await code.codeImageBuild(root)).error, 'CODE_NO_SOURCES');
+  const chunks = await code.scanWorkspace(root, { rtl: true });
+  assert.deepEqual(
+    chunks.map((c) => c.name),
+    ['pair', 'skid_buffer', 'neighbor']
+  );
+  assert.equal(chunks[1].id, 'chunk/pair.sv#L5-L11/module/skid_buffer');
+  assert.equal(chunks[1].signature, signature);
+  assert.equal(chunks[1].text, body);
+  const pin = await code.buildCodeImage(root, { rtl: true });
+  const outline = await code.codeImageStructure('skid_buffer', root);
+  assert.equal(outline.ok, true);
+  assert.match(outline.chunks[0].text, /input logic/);
+  assert.doesNotMatch(
+    outline.chunks[0].text,
+    /assign dout|display|ignored|proto/
+  );
+  const result = await code.codeImageQuery({
+    root,
+    query: 'skid_buffer',
+    type: 'module',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.deepEqual(
+    result.chunks.map((c) => c.id),
+    [chunks[1].id]
+  );
+  const expanded = await code.codeImageExpand({ root, chunkId: chunks[1].id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+  assert.equal(expanded.chunks[0].text, body);
+});
+
+test('RTL names retain leading underscores and comments can outlive macro lines', async () => {
+  const root = await mkdirTemp();
+  await writeFile(
+    path.join(root, 'buffers.sv'),
+    [
+      '\x60define MIN 1 /*',
+      'module phantom; endmodule',
+      '*/',
+      'module _fifo;',
+      '\x60ifndef endmodule',
+      'wire in_scope;',
+      '\x60endif',
+      'endmodule module fifo; endmodule',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(root, { rtl: true });
+  assert.deepEqual(
+    chunks.map((c) => c.name),
+    ['buffers', '_fifo', 'fifo']
+  );
+  assert.match(chunks[1].text, /wire in_scope;/);
+  await code.buildCodeImage(root, { rtl: true });
+  assert.equal((await code.codeImageStructure('_fifo', root)).ok, true);
+});
+
+test('RTL scanner isolates same-line siblings and skips incomplete modules', async () => {
+  const root = await mkdirTemp();
+  const file = path.join(root, 'sibling.sv');
+  await writeFile(
+    file,
+    [
+      'module a; endmodule module b; endmodule',
+      'module static \\odd.name (input x); endmodule : \\odd.name ',
+      'module typed #(parameter type T = struct packed {logic x; logic y;})();',
+      '  T internal_value;',
+      'endmodule',
+      'module unfinished;',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(root, { rtl: true });
+  assert.equal(chunks.length, 5);
+  assert.equal(chunks[1].text, 'module a; endmodule');
+  assert.equal(chunks[2].text, 'module b; endmodule');
+  assert.equal(
+    chunks[3].text,
+    'module static \\odd.name (input x); endmodule : \\odd.name'
+  );
+  assert.match(chunks[4].signature, /logic y;}\)\(\);$/);
+  assert.doesNotMatch(chunks[0].text, /internal_value|unfinished/);
+  await writeFile(
+    file,
+    'module repeated; endmodule\n'.repeat(code.MAX_CHUNKS_PER_FILE + 1)
+  );
+  assert.equal(
+    (await code.codeImageBuild(root, { rtl: true })).error,
+    'CODE_TOO_MANY_CHUNKS'
+  );
+});
+
+test('CLI and MCP build the same RTL image and accept a module filter', async () => {
+  const root = await mkdirTemp();
+  await writeFile(
+    path.join(root, 'alu.v'),
+    'module alu(input a, output b); assign b = a; endmodule'
+  );
+  const cli = (...args) => {
+    const run = spawnSync(
+      process.execPath,
+      [cliPath, ...args, '--root', root],
+      { encoding: 'utf8' }
+    );
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    return JSON.parse(run.stdout);
+  };
+  const pin = cli('build', '--rtl');
+  const hit = cli('query', '--type', 'module', 'alu');
+  assert.equal(hit.chunks[0].kind, 'module');
+  const { Client } = await import('@modelcontextprotocol/client');
+  const { InMemoryTransport } = await import('@modelcontextprotocol/server');
+  const server = code.createCodeMcpServer();
+  const client = new Client({ name: 'rtl-test', version: '0.0.0' });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  await Promise.all([client.connect(left), server.connect(right)]);
+  try {
+    const build = await client.callTool({
+      name: 'code_image_build',
+      arguments: { root, rtl: true },
+    });
+    assert.equal(JSON.parse(build.content[0].text).packDigest, pin.packDigest);
+    const query = await client.callTool({
+      name: 'code_image_query',
+      arguments: { root, type: 'module', query: 'alu' },
+    });
+    assert.deepEqual(JSON.parse(query.content[0].text).chunks, hit.chunks);
+  } finally {
+    await client.close();
+  }
+});
+
 test('sample structure is under 30 percent of the route file', async () => {
   const dir = await tempSample();
   await mkdir(dir, { recursive: true });
