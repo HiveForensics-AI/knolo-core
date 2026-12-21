@@ -62,26 +62,23 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
   ) {
     throw new Error('Reflex build namespace is required.');
   }
-  if (
-    !own(input, 'atoms') ||
-    !Array.isArray(input.atoms) ||
-    !own(input, 'bundles') ||
-    !Array.isArray(input.bundles)
-  ) {
+  const rawAtoms = own(input, 'atoms') ? input.atoms : undefined;
+  const rawBundles = own(input, 'bundles') ? input.bundles : undefined;
+  if (!Array.isArray(rawAtoms) || !Array.isArray(rawBundles)) {
     throw new Error('Reflex build atoms and bundles are required.');
   }
   const actor = own(input, 'actor') ? input.actor : undefined;
   if (actor !== undefined && (typeof actor !== 'string' || !actor.trim())) {
     throw new Error('Reflex build actor must be a non-empty string.');
   }
-  for (let i = 0; i < input.atoms.length; i += 1) {
-    if (!own(input.atoms, i)) {
+  for (let i = 0; i < rawAtoms.length; i += 1) {
+    if (!own(rawAtoms, i)) {
       throw new Error('Reflex build atoms must not be sparse.');
     }
-    validateReflexAtomV1(input.atoms[i]);
+    validateReflexAtomV1(rawAtoms[i]);
   }
-  for (let i = 0; i < input.bundles.length; i += 1) {
-    if (!own(input.bundles, i)) {
+  for (let i = 0; i < rawBundles.length; i += 1) {
+    if (!own(rawBundles, i)) {
       throw new Error('Reflex build bundles must not be sparse.');
     }
   }
@@ -117,7 +114,7 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
     }
   }
 
-  const atoms = uniqueByKey(input.atoms, 'atom');
+  const atoms = uniqueByKey(rawAtoms, 'atom');
   const sourceObjects = (rawSources ?? []).map((source) => {
     const sourceMeta = own(source, 'meta') ? source.meta : undefined;
     return {
@@ -160,7 +157,7 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
   const atomIds = new Set(atomObjects.map((object) => object.id));
   validateAtomReferences(atoms, atomObjects, atomIds);
   const bundles = uniqueByKey(
-    input.bundles.map((bundle) => normalizeBundle(bundle, atomObjects)),
+    rawBundles.map((bundle) => normalizeBundle(bundle, atomObjects)),
     'bundle'
   );
   for (const bundle of bundles) {
