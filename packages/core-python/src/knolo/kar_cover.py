@@ -48,10 +48,13 @@ class CoverOutcome:
     decision: Decision
 
 
+_MaskKey = tuple[tuple[str, tuple[str, ...]], ...]
+
+
 @dataclass
 class _Candidate:
     id: str
-    mask: str = ""
+    mask: _MaskKey = ()
     requirements: list[tuple[str, set[str]]] = field(default_factory=list)
     nonempty: set[str] = field(default_factory=set)
     tokens: list[str] = field(default_factory=list)
@@ -243,18 +246,17 @@ def _minimum_cover_pool(plan: Plan, base: list[_Candidate]) -> list[_Candidate]:
 
 def _mask_key(
     requirements: list[tuple[str, set[str]]], nonempty: set[str], plan: Plan
-) -> str:
+) -> _MaskKey:
     if plan.coverage_mode == "nonempty":
-        ids = sorted(nonempty, key=utf16_units)
-        return ",".join(ids)
-    parts: list[str] = []
+        return tuple((frontier, ()) for frontier in sorted(nonempty, key=utf16_units))
+    parts: list[tuple[str, tuple[str, ...]]] = []
     for frontier in FRONTIERS:
         have = next((items for name, items in requirements if name == frontier), set())
         required = lookup_requirement(plan, frontier)
-        ids = sorted((item for item in have if item in required), key=utf16_units)
+        ids = tuple(sorted((item for item in have if item in required), key=utf16_units))
         if ids:
-            parts.append(f"{frontier}={'+'.join(ids)}")
-    return "|".join(parts)
+            parts.append((frontier, ids))
+    return tuple(parts)
 
 
 def _requirement_bits(
