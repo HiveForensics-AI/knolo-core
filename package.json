@@ -9,7 +9,7 @@
   },
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "test": "npm run test --workspaces --if-present && node --test .github/actions/knolo-verify/test/run.test.mjs && node --test plugins/knolo/test/skill.test.mjs plugins/cursor-knolo/test/plugin.test.mjs packages/mcp/listings/lobehub/plugin.test.mjs examples/pack-share/smoke.mjs examples/scheduled-rebuild/smoke.mjs examples/compose-packs/smoke.mjs examples/box-offline-query/smoke.mjs",
+    "test": "npm run test --workspaces --if-present && node --test .github/actions/knolo-verify/test/run.test.mjs tests/package-archives.test.mjs && node --test plugins/knolo/test/skill.test.mjs plugins/cursor-knolo/test/plugin.test.mjs packages/mcp/listings/lobehub/plugin.test.mjs examples/pack-share/smoke.mjs examples/scheduled-rebuild/smoke.mjs examples/compose-packs/smoke.mjs examples/box-offline-query/smoke.mjs",
     "format": "npm run format --workspace @knolo/core",
     "format:check": "npm run format:check --workspace @knolo/core",
     "knolo": "node ./packages/cli/bin/knolo.mjs",
@@ -20,7 +20,7 @@
     "trustbench:test": "npm run build --workspace @knolo/core && node trustbench/test.mjs",
     "docs:check": "node scripts/check-doc-links.mjs",
     "release:packages": "node scripts/check-package-publication.mjs",
-    "release:archives": "bash scripts/check-package-archives.sh",
+    "release:archives": "node scripts/check-package-publication.mjs --archives",
     "smoke:v5": "npm run build --workspace @knolo/core && node scripts/smoke-v5.mjs",
     "benchmark:reflex:local": "npm run benchmark:local --workspace @knolo/reflex --",
     "benchmark:reflex:check": "npm run build --workspace @knolo/reflex && node scripts/check-reflex-benchmark.mjs",
