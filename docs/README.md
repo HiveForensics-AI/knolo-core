@@ -140,6 +140,9 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.6` over stdio through CrewAI `MCPServerAdapter`. Knolo does
   not call a model. A search returns a query receipt. `SATISFIED` means
   evidence requirements were met.
+- [LangChain Python](../examples/langchain_python/README.md) runs a native
+  retriever over a pinned public V5 image. The offline smoke checks batched
+  citations and includes an optional TypeScript comparison.
 - [Haystack](integrations/haystack.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.6` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
