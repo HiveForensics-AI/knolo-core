@@ -139,5 +139,36 @@ class DataFlashTests(unittest.TestCase):
         jsonschema.validate(document, schema)
 
 
+
+    def test_battery_ignores_nan_inf_and_bool_rem_pct(self):
+        events = extract_dataflash.collect([
+            msg("BAT", TimeUS=1000, Inst=0, RemPct=25),
+            msg("BAT", TimeUS=2000, Inst=0, RemPct=15),
+            msg("BAT", TimeUS=3000, Inst=0, RemPct=float("nan")),
+            msg("BAT", TimeUS=4000, Inst=0, RemPct=12),
+            msg("BAT", TimeUS=5000, Inst=0, RemPct=float("-inf")),
+            msg("BAT", TimeUS=6000, Inst=float("inf"), RemPct=10),
+            msg("BAT", TimeUS=7000, Inst=0, RemPct=False),
+        ])
+        self.assertEqual(pairs(events), [
+            ("battery-threshold", 2000, {"level": "low"}),
+        ])
+
+    def test_nonfinite_and_bool_numeric_fields_do_not_crash_or_emit(self):
+        events = extract_dataflash.collect([
+            msg("ARM", TimeUS=float("inf"), ArmState=1),
+            msg("ARM", TimeUS=True, ArmState=1),
+            msg("ARM", TimeUS=1000, ArmState=float("inf")),
+            msg("MODE", TimeUS=2000, Mode=float("inf")),
+            msg("MODE", TimeUS=2500, Mode=True),
+            msg("ERR", TimeUS=3000, Subsys=float("inf"), ECode=1),
+            msg("ERR", TimeUS=3500, Subsys=6, ECode=float("inf")),
+            msg("ARM", TimeUS=4000, ArmState=1),
+        ])
+        self.assertEqual(pairs(events), [
+            ("arming", 4000, {"state": "armed"}),
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()
