@@ -272,6 +272,8 @@ async function buildAndValidateBundle(
       'Pack reference must be publisher/slug@version. Nothing was written.'
     );
   }
+  // Mounted, unredacted bundles already check this digest during replay.
+  if (flags.redact || !mount?.path) checkSourceDigest(receipt, core);
   const bundle = {
     version: BUNDLE_VERSION,
     type: receipt.version,
@@ -562,6 +564,27 @@ function resolvePrincipal(receipt, flags) {
     return flags.principal;
   }
   throw new Error('Unsupported receipt version. Nothing was written.');
+}
+
+function checkSourceDigest(receipt, core) {
+  const { recordDigest, ...body } = receipt;
+  const expected =
+    receipt.version === QUERY_VERSION
+      ? core.digestDomain('openclaw-query-receipt', core.canonicalCbor(body))
+      : digest(JSON.stringify(sortedEvidence(body)));
+  if (recordDigest !== expected) {
+    throw new Error('Receipt record digest mismatch. Nothing was written.');
+  }
+}
+
+function sortedEvidence(value) {
+  if (Array.isArray(value)) return value.map(sortedEvidence);
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, sortedEvidence(value[key])])
+  );
 }
 
 function redactReceipt(receipt) {
