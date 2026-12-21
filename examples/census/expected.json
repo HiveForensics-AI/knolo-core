@@ -1,0 +1,9 @@
+[
+  {"status": "match", "name": "Fairfield County"},
+  {"status": "wrong-vintage", "foundIn": 2020},
+  {"status": "match", "name": "Capitol Planning Region"},
+  {"status": "wrong-vintage", "foundIn": 2024},
+  {"status": "unknown"},
+  {"status": "invalid-id"},
+  {"status": "unsupported-year"}
+]
