@@ -170,8 +170,62 @@ export function calibrateReflexCapabilityV1(
   };
 }
 
+const MAX_CALIBRATION_ARRAY_LEN = 100_000;
+
+function hasLoneSurrogate(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        i += 1;
+        continue;
+      }
+      return true;
+    }
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isNonEmptyUtf8Text(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    Boolean(value.trim()) &&
+    !hasLoneSurrogate(value)
+  );
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    if (
+      value instanceof Date ||
+      value instanceof RegExp ||
+      value instanceof Map ||
+      value instanceof Set ||
+      value instanceof WeakMap ||
+      value instanceof WeakSet ||
+      value instanceof Promise ||
+      value instanceof ArrayBuffer ||
+      value instanceof Error ||
+      (typeof SharedArrayBuffer !== 'undefined' &&
+        value instanceof SharedArrayBuffer) ||
+      (typeof URL !== 'undefined' && value instanceof URL) ||
+      value instanceof Number ||
+      value instanceof String ||
+      value instanceof Boolean
+    ) {
+      return false;
+    }
+    Reflect.ownKeys(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function hasOwn(value: object, key: PropertyKey): boolean {
@@ -179,18 +233,47 @@ function hasOwn(value: object, key: PropertyKey): boolean {
 }
 
 function ownValue(record: Record<string, unknown>, key: string): unknown {
-  return hasOwn(record, key) ? record[key] : undefined;
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    throw new TypeError(
+      `Calibration property "${key}" could not be inspected.`
+    );
+  }
+  if (!desc) return undefined;
+  if (hasOwn(desc, 'value')) return desc.value;
+  if (typeof desc.get === 'function') {
+    return Reflect.apply(desc.get, record, []);
+  }
+  return undefined;
 }
 
 function snapshotDenseArray(value: unknown): unknown[] | null {
-  if (!Array.isArray(value)) return null;
-  const length = value.length;
-  const out = new Array<unknown>(length);
-  for (let i = 0; i < length; i += 1) {
-    if (!hasOwn(value, i)) return null;
-    out[i] = value[i];
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    return null;
   }
-  if (value.length !== length) return null;
+  if (!isArr) return null;
+  const arr = value as unknown[];
+  const length = arr.length;
+  if (
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    length > MAX_CALIBRATION_ARRAY_LEN
+  ) {
+    return null;
+  }
+  const out: unknown[] = [];
+  for (let i = 0; i < length; i += 1) {
+    if (arr.length !== length || !hasOwn(arr, i)) return null;
+    const elem = ownValue(arr as unknown as Record<string, unknown>, String(i));
+    if (arr.length !== length) return null;
+    out.push(elem);
+  }
+  if (arr.length !== length) return null;
   return out;
 }
 
@@ -198,13 +281,13 @@ function snapshotConfig(config: unknown): ReflexCalibrationConfigV1 {
   if (!isPlainRecord(config))
     throw new Error('Calibration config must be an object.');
   const modelId = ownValue(config, 'modelId');
-  if (typeof modelId !== 'string' || !modelId.trim())
+  if (!isNonEmptyUtf8Text(modelId))
     throw new Error('Calibration modelId is required.');
   const modelRevision = ownValue(config, 'modelRevision');
-  if (typeof modelRevision !== 'string' || !modelRevision.trim())
+  if (!isNonEmptyUtf8Text(modelRevision))
     throw new Error('Calibration modelRevision is required.');
   const family = ownValue(config, 'family');
-  if (typeof family !== 'string' || !family.trim())
+  if (!isNonEmptyUtf8Text(family))
     throw new Error('Calibration family is required.');
 
   const rawCandidates = snapshotDenseArray(
@@ -213,7 +296,7 @@ function snapshotConfig(config: unknown): ReflexCalibrationConfigV1 {
   if (
     !rawCandidates ||
     rawCandidates.length === 0 ||
-    rawCandidates.some((atomId) => typeof atomId !== 'string' || !atomId.trim())
+    rawCandidates.some((atomId) => !isNonEmptyUtf8Text(atomId))
   )
     throw new Error('Calibration candidateAtomIds are required.');
   const candidateAtomIds = rawCandidates as string[];
@@ -316,19 +399,19 @@ function snapshotObservation(
   )
     throw new Error('Invalid Reflex ablation observation schema.');
   const id = ownValue(observation, 'id');
-  if (typeof id !== 'string' || !id.trim())
+  if (!isNonEmptyUtf8Text(id))
     throw new Error('Ablation observation id is required.');
   const modelId = ownValue(observation, 'modelId');
-  if (typeof modelId !== 'string' || !modelId.trim())
+  if (!isNonEmptyUtf8Text(modelId))
     throw new Error('Ablation observation modelId is required.');
   const modelRevision = ownValue(observation, 'modelRevision');
-  if (typeof modelRevision !== 'string' || !modelRevision.trim())
+  if (!isNonEmptyUtf8Text(modelRevision))
     throw new Error('Ablation observation modelRevision is required.');
   const family = ownValue(observation, 'family');
-  if (typeof family !== 'string' || !family.trim())
+  if (!isNonEmptyUtf8Text(family))
     throw new Error('Ablation observation family is required.');
   const queryId = ownValue(observation, 'queryId');
-  if (typeof queryId !== 'string' || !queryId.trim())
+  if (!isNonEmptyUtf8Text(queryId))
     throw new Error('Ablation observation queryId is required.');
 
   const datasetSplit = ownValue(observation, 'datasetSplit');
@@ -339,7 +422,7 @@ function snapshotObservation(
   if (
     !rawAtoms ||
     new Set(rawAtoms).size !== rawAtoms.length ||
-    rawAtoms.some((atomId) => typeof atomId !== 'string' || !atomId.trim())
+    rawAtoms.some((atomId) => !isNonEmptyUtf8Text(atomId))
   )
     throw new Error(`Invalid ablation atom IDs: ${id}`);
   const atomIds = rawAtoms as string[];
