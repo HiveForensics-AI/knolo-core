@@ -7,6 +7,7 @@ import {
   inspectPackV4,
   mountPackFromBuffer,
   parsePackV4,
+  serializePackV4,
 } from '../dist/index.js';
 
 const encoder = new TextEncoder();
@@ -145,6 +146,39 @@ async function sampleV4Bytes() {
     { format: 4, graph: { enabled: false } }
   );
 }
+
+test('V4 generated source IDs avoid explicit IDs in builds and migrations', async () => {
+  const docs = [
+    { text: 'alpha' },
+    { id: 'block-0', text: 'beta' },
+    { id: 'block-0-1', text: 'gamma' },
+    { text: 'delta' },
+  ];
+  const built = await buildPack(docs, { format: 4 });
+  const legacy = await buildPack(docs, { format: 3 });
+  const migrated = serializePackV4(
+    mountPackFromBuffer(toArrayBuffer(legacy)),
+    docs
+  );
+  for (const bytes of [built, migrated]) {
+    const buffer = toArrayBuffer(bytes);
+    const { sources } = inspectPackV4(buffer).manifest;
+    assert.deepEqual(
+      sources.map(({ id }) => id),
+      ['block-0-2', 'block-0', 'block-0-1', 'block-3']
+    );
+    assert.deepEqual(
+      sources.map(({ digest }) => digest),
+      docs.map(({ text }) => sha256(encoder.encode(text)))
+    );
+    assert.deepEqual(parsePackV4(buffer).docIds, [
+      null,
+      'block-0',
+      'block-0-1',
+      null,
+    ]);
+  }
+});
 
 test('V4 pack parser and inspector reject omitted or non-integer section offset and length', async () => {
   const base = await sampleV4Bytes();
