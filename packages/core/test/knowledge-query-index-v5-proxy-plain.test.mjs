@@ -62,3 +62,65 @@ test('V5 query index helpers normalize revoked proxies, throwing getters, and no
     (err) => err instanceof Error && err.message === EXPECTED_MSG
   );
 });
+
+test('V5 query index helpers reject prototype-stripped Error and built-ins including spoofed Symbol.toStringTag = Object', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'query-index-stripped-error',
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('alpha beta'),
+        meta: { tag: 'v1' },
+      },
+    ],
+  });
+  const baseline = createKnowledgeQueryIndexV5(image);
+
+  const makeHostileImage = (carrier) => {
+    Object.assign(carrier, {
+      bytes: image.bytes,
+      stateRoot: image.stateRoot,
+      objects: image.objects,
+    });
+    return carrier;
+  };
+
+  const strippedErr = makeHostileImage(
+    Object.setPrototypeOf(new Error('x'), null)
+  );
+  const spoofedErr = makeHostileImage(
+    Object.setPrototypeOf(new Error('x'), null)
+  );
+  Object.defineProperty(spoofedErr, Symbol.toStringTag, { value: 'Object' });
+  const frozenFnSpoofedErr = Object.freeze(
+    Object.assign(
+      makeHostileImage(Object.setPrototypeOf(new Error('x'), null)),
+      {
+        [Symbol.toStringTag]: 'Object',
+        hook: () => {},
+      }
+    )
+  );
+  const strippedMap = makeHostileImage(Object.setPrototypeOf(new Map(), null));
+  Object.defineProperty(strippedMap, Symbol.toStringTag, { value: 'Object' });
+
+  for (const bad of [
+    strippedErr,
+    spoofedErr,
+    frozenFnSpoofedErr,
+    strippedMap,
+  ]) {
+    assert.throws(
+      () => createKnowledgeQueryIndexV5(bad),
+      (err) => err instanceof Error && err.message === EXPECTED_MSG
+    );
+    assert.throws(
+      () => verifyKnowledgeQueryIndexV5(bad, baseline),
+      (err) => err instanceof Error && err.message === EXPECTED_MSG
+    );
+    assert.throws(
+      () => queryIndexFromKnowledgeImageV5(bad),
+      (err) => err instanceof Error && err.message === EXPECTED_MSG
+    );
+  }
+});
