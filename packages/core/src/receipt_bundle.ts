@@ -692,6 +692,10 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer !== 'undefined'
     ? Object.getOwnPropertyDescriptor(
@@ -699,22 +703,78 @@ const sharedArrayBufferByteLengthGetter =
         'byteLength'
       )?.get
     : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArrayPrototype,
   Symbol.toStringTag
 )?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const dateGetTime = Date.prototype.getTime;
+const regExpSourceGetter = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const mapHas = Map.prototype.has;
+const setHas = Set.prototype.has;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const booleanValueOf = Boolean.prototype.valueOf;
+const numberValueOf = Number.prototype.valueOf;
+const stringValueOf = String.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const bigIntValueOf =
+  typeof BigInt !== 'undefined' ? BigInt.prototype.valueOf : undefined;
+const objectToString = Object.prototype.toString;
+const nativeIsError = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
+
+function hasInternalSlot(probe: () => unknown): boolean {
+  try {
+    probe();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isErrorLike(value: object): boolean {
+  if (typeof nativeIsError === 'function') {
+    return nativeIsError(value);
+  }
+  return objectToString.call(value) === '[object Error]';
+}
 
 function isExoticObject(value: object): boolean {
   return (
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof Error ||
     ArrayBuffer.isView(value) ||
     isArrayBuffer(value) ||
-    isSharedArrayBuffer(value)
+    isSharedArrayBuffer(value) ||
+    isErrorLike(value) ||
+    hasInternalSlot(() => dateGetTime.call(value)) ||
+    (regExpSourceGetter !== undefined &&
+      hasInternalSlot(() => regExpSourceGetter.call(value))) ||
+    hasInternalSlot(() => mapHas.call(value, undefined)) ||
+    hasInternalSlot(() => setHas.call(value, undefined)) ||
+    hasInternalSlot(() => weakMapHas.call(value, value)) ||
+    hasInternalSlot(() => weakSetHas.call(value, value)) ||
+    hasInternalSlot(() => booleanValueOf.call(value)) ||
+    hasInternalSlot(() => numberValueOf.call(value)) ||
+    hasInternalSlot(() => stringValueOf.call(value)) ||
+    hasInternalSlot(() => symbolValueOf.call(value)) ||
+    (bigIntValueOf !== undefined &&
+      hasInternalSlot(() => bigIntValueOf.call(value)))
   );
 }
 
@@ -751,8 +811,9 @@ function snapshotBundleValue(
   seen.add(value);
   try {
     if (Array.isArray(value)) {
-      const out: unknown[] = new Array(value.length);
-      for (let i = 0; i < value.length; i += 1) {
+      const len = value.length;
+      const out: unknown[] = new Array(len);
+      for (let i = 0; i < len; i += 1) {
         if (!own(value, i)) {
           if (path === 'receipt.returned') {
             throw new Error('Query receipt returned entries are invalid.');
@@ -760,24 +821,39 @@ function snapshotBundleValue(
           throw new Error('Receipt bundle contains sparse array.');
         }
         const item = snapshotBundleValue(value[i], seen, `${path}[${i}]`);
+        if (value.length !== len) {
+          throw new Error('Receipt bundle array mutated during verification.');
+        }
         if (item === undefined) {
           throw new Error('Receipt bundle contains non-JSON value.');
         }
         out[i] = item;
       }
+      if (value.length !== len) {
+        throw new Error('Receipt bundle array mutated during verification.');
+      }
       return out;
     }
-    if (
-      isExoticObject(value) ||
-      typeof (value as { toJSON?: unknown }).toJSON === 'function'
-    ) {
+    if (isExoticObject(value)) {
       throw new Error('Receipt bundle contains non-plain object.');
     }
     const source = value as Record<string, unknown>;
+    const toJsonDesc = Object.getOwnPropertyDescriptor(source, 'toJSON');
+    if (toJsonDesc) {
+      if (!toJsonDesc.enumerable && typeof source.toJSON === 'function') {
+        throw new Error('Receipt bundle contains non-plain object.');
+      }
+    } else if (typeof (source as { toJSON?: unknown }).toJSON === 'function') {
+      throw new Error('Receipt bundle contains non-plain object.');
+    }
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(source)) {
+      const rawChild = source[key];
+      if (key === 'toJSON' && typeof rawChild === 'function') {
+        throw new Error('Receipt bundle contains non-plain object.');
+      }
       const childPath = path ? `${path}.${key}` : key;
-      const child = snapshotBundleValue(source[key], seen, childPath);
+      const child = snapshotBundleValue(rawChild, seen, childPath);
       Object.defineProperty(out, key, {
         value: child,
         enumerable: true,
@@ -792,10 +868,11 @@ function snapshotBundleValue(
 }
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
   try {
-    return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
+    return typeof arrayBufferByteLengthGetter.call(value) === 'number';
   } catch {
     return false;
   }
@@ -809,12 +886,6 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   ) {
     return false;
   }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
   try {
     return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
   } catch {
@@ -823,16 +894,34 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !ArrayBuffer.isView(value) ||
+    !typedArrayTagGetter
+  ) {
+    return false;
+  }
   try {
-    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+    return typedArrayTagGetter.call(value) === 'Uint8Array';
   } catch {
     return false;
   }
 }
 
 function assertAttachedBuffer(buf: ArrayBuffer): void {
+  if (arrayBufferDetachedGetter) {
+    let detached: boolean;
+    try {
+      detached = Boolean(arrayBufferDetachedGetter.call(buf));
+    } catch {
+      detached = true;
+    }
+    if (detached) {
+      throw new Error('Receipt bundle image buffer is detached.');
+    }
+    return;
+  }
   try {
     arrayBufferSlice.call(buf, 0, 0);
   } catch {
@@ -842,21 +931,48 @@ function assertAttachedBuffer(buf: ArrayBuffer): void {
 
 function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
   if (isUint8Array(input)) {
-    if (isArrayBuffer(input.buffer)) {
-      assertAttachedBuffer(input.buffer);
-    } else if (!isSharedArrayBuffer(input.buffer)) {
+    if (
+      !typedArrayBufferGetter ||
+      !typedArrayByteOffsetGetter ||
+      !typedArrayByteLengthGetter
+    ) {
       throw new Error(
         'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
       );
     }
-    return Uint8Array.from(input);
+    const backing = typedArrayBufferGetter.call(input) as unknown;
+    if (isArrayBuffer(backing)) {
+      assertAttachedBuffer(backing);
+    } else if (!isSharedArrayBuffer(backing)) {
+      throw new Error(
+        'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
+      );
+    }
+    const byteOffset = Number(typedArrayByteOffsetGetter.call(input));
+    const byteLength = Number(typedArrayByteLengthGetter.call(input));
+    const view = new Uint8Array(
+      backing as ArrayBufferLike,
+      byteOffset,
+      byteLength
+    );
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
   }
   if (isArrayBuffer(input)) {
     assertAttachedBuffer(input);
-    return Uint8Array.from(new Uint8Array(input));
+    const byteLength = Number(arrayBufferByteLengthGetter!.call(input));
+    const view = new Uint8Array(input, 0, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
   }
   if (isSharedArrayBuffer(input)) {
-    return Uint8Array.from(new Uint8Array(input));
+    const byteLength = Number(sharedArrayBufferByteLengthGetter!.call(input));
+    const view = new Uint8Array(input, 0, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
   }
   throw new Error(
     'Receipt bundle image must be a non-detached Uint8Array or ArrayBuffer.'
