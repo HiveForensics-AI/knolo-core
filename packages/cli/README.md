@@ -201,9 +201,11 @@ Successful installs are cached by SHA-256 and recorded in
 `knolo.lock.json`. A yanked version or an existing conflicting pin requires
 `--force`; digest and artifact validation cannot be bypassed.
 
-`knolo outdated` compares those pins with the registry and reports a newer
-version. It uses the registry recorded in the lockfile. It does not download
-bytes or change the lockfile.
+`knolo outdated` checks all lockfile entries before reading Hub credentials
+or contacting the registry recorded in the lockfile. An invalid entry stops
+the check before the first request. An empty pack list succeeds offline.
+For valid pins, the command compares versions and digests without downloading
+pack bytes or changing the lockfile.
 
 ```bash
 knolo outdated

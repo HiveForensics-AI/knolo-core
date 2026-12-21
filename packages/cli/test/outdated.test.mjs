@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { classifyPin } from '../bin/registry/outdated.mjs';
+import { classifyPin, runHubOutdated } from '../bin/registry/outdated.mjs';
 
 const cliPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -91,6 +97,69 @@ async function runOutdated(args, { cwd, packs, fetchImpl, homeDir, env }) {
     after: readFileSync(path.join(cwd, 'knolo.lock.json'), 'utf8'),
   };
 }
+
+test('a later invalid pin fails before any registry request or report', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-preflight-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const pin = { version: '1.0.0', sha256: PIN };
+  const before = writeLock(cwd, {
+    'acme/a': pin,
+    'acme/z': { version: '2.0.0' },
+  });
+  const requests = [];
+  const printed = [];
+  await assert.rejects(
+    () =>
+      runHubOutdated(['--json'], {
+        cwd,
+        homeDir: cwd,
+        env: {},
+        fetchImpl: async (url) => {
+          requests.push(String(url));
+          return jsonResponse({ name: 'acme/a', latest: pin });
+        },
+        print: (value) => printed.push(value),
+      }),
+    /Lockfile entry acme\/z needs a version and sha256/
+  );
+  assert.deepEqual(requests, []);
+  assert.deepEqual(printed, []);
+  assert.equal(readFileSync(path.join(cwd, 'knolo.lock.json'), 'utf8'), before);
+});
+
+test('local lock errors and empty reports do not depend on Hub credentials', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-local-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'knolo'));
+  writeFileSync(path.join(cwd, 'knolo', 'credentials.json'), '{');
+  const options = {
+    cwd,
+    env: { XDG_CONFIG_HOME: cwd },
+    fetchImpl: () => assert.fail('unexpected registry request'),
+  };
+  const pin = { version: '1.0.0', sha256: PIN };
+  writeLock(cwd, { 'acme/a': pin, 'acme/z@1': pin });
+  await assert.rejects(
+    () => runHubOutdated([], options),
+    /Pack name must not include a version/
+  );
+  writeLock(cwd, {});
+  const printed = [];
+  const { exitCode } = await runHubOutdated(['--json'], {
+    ...options,
+    print: (value) => printed.push(value),
+  });
+  assert.equal(exitCode, 0);
+  assert.deepEqual(JSON.parse(printed[0]), {
+    registry: 'https://hub.example.test',
+    packs: [],
+  });
+  writeLock(cwd, { 'acme/a': pin });
+  await assert.rejects(
+    () => runHubOutdated([], options),
+    /Invalid JSON in knolo credentials/
+  );
+});
 
 test('a current pin prints nothing and leaves the lockfile unchanged', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-current-'));
