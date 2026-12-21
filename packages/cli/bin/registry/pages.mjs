@@ -94,8 +94,12 @@ export async function collectRegistryList(options) {
     if (Object.prototype.hasOwnProperty.call(rawSearchParams, '__proto__')) {
       throw new Error('Registry list searchParams must not contain __proto__.');
     }
-    for (const [key, value] of Object.entries(rawSearchParams)) {
-      if (key === 'cursor' || key === 'limit') continue;
+    const filterKeys = Object.keys(rawSearchParams)
+      .filter((key) => key !== 'cursor' && key !== 'limit')
+      .sort();
+    for (const key of filterKeys) {
+      const value = rawSearchParams[key];
+      if (value === undefined || value === null || value === '') continue;
       baseParams[key] = value;
     }
   }
@@ -117,6 +121,9 @@ export async function collectRegistryList(options) {
     throw new Error('Registry list page cap must be a positive integer.');
   }
 
+  baseParams.limit = pageSize;
+  const canonicalBaseUrl = registryApiUrl(registry, segments, baseParams);
+
   const items = [];
   let firstBody;
   let url;
@@ -124,9 +131,8 @@ export async function collectRegistryList(options) {
   const seenCursors = new Set();
 
   for (let page = 0; page < maxPages; page += 1) {
-    const params = { ...baseParams, limit: pageSize };
-    if (cursor !== undefined) params.cursor = cursor;
-    const pageUrl = registryApiUrl(registry, segments, params);
+    const pageUrl = new URL(canonicalBaseUrl.href);
+    if (cursor !== undefined) pageUrl.searchParams.set('cursor', cursor);
     let body;
     try {
       body = await getJson(pageUrl, { fetchImpl });
