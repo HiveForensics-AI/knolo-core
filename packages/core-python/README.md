@@ -92,6 +92,33 @@ The reader accepts the shared compressed object and event fixtures under
 `conformance/vqf1/` and verifies their logical segment digests and roots. Python
 does not emit VQF bytes; TypeScript remains the canonical encoder.
 
+### Run several queries against one snapshot
+
+For a prompt evaluation or a list of candidate citations, pass all the questions
+together. Using the image from the example above, the second result retains the
+EQL plan and result roots.
+
+```python
+from knolo import query_knowledge_image_v5_batch
+
+hello, audit, missing = query_knowledge_image_v5_batch(
+    image, ["hello", 'FROM metadata SEARCH "hello" LIMIT 10', "missing"], top_k=3
+)
+assert hello[0].object_id == audit.hits[0].object_id
+assert missing == []
+```
+
+A path or byte buffer is mounted once, even for an empty batch. Each input has
+one result in the same order. A bad query raises an exception for the whole call.
+The shared `kind`, `min_score` and `top_k` options apply to plain text. EQL runs
+independently using its own clauses.
+
+All plain-text queries share one tokenization pass over the selected documents.
+Only the frequencies of requested terms and matching document lengths are kept
+for scoring. This temporary index is discarded after each call. For a large
+vocabulary, split queries into smaller batches to limit peak memory. A smaller
+batch trades memory for another pass over the image.
+
 ## Release Readiness
 
 The package publishes from GitHub release events via Trusted Publishing. No secret-based PyPI credentials are required in CI.
@@ -140,6 +167,7 @@ The public package exports:
 - `Hit`
 - `mount_knowledge_image_v5(source)`
 - `query_knowledge_image_v5(image, query, ...)`
+- `query_knowledge_image_v5_batch(image, queries, ...)`
 - `verify_knowledge_image_v5(source)`
 - `KnowledgeImageV5`
 - `KnowledgeImageVerificationV5`
