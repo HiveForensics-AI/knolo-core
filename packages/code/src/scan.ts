@@ -211,6 +211,8 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     if (
       insideClass &&
       (ts.isMethodDeclaration(node) ||
+        (ts.isPropertyDeclaration(node) &&
+          exportKind(node.initializer) === 'function') ||
         ts.isConstructorDeclaration(node) ||
         ts.isGetAccessor(node) ||
         ts.isSetAccessor(node))
