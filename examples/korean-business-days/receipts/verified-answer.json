@@ -1,0 +1,9 @@
+{
+  "version": "knolo-verified-answer-v1",
+  "bundleSha256": "sha256-95295e452ea408fbdc5729406ed2d07a4bfc79ec92d66588121421d07da77374",
+  "pack": {
+    "byteSha256": "aa16a22f73c50c771bf4088ba8e5637b4f4251a6f9d7d34aea88cd3d0cea74b2",
+    "stateRoot": "sha256-9d686cfca2a5bd707270fcb5104ee938684926a35415f0d224cc177d18723588",
+    "reference": "saltdad-blog/korean-business-days@1.0.0"
+  }
+}
