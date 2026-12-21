@@ -108,6 +108,8 @@ operational guides for Knolo.
   that call published `@knolo/mcp@0.2.5` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
+- [Magentic](integrations/magentic.md) — pair parallel Python tool calls
+  with their Knolo receipts and replay the whole turn offline.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.5` over stdio.
   A search returns a query receipt and an object id. Verification checks
