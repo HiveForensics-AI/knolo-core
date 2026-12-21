@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execSync, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 const cliPath = path.resolve(process.cwd(), 'bin/knolo.mjs');
 
@@ -2171,6 +2172,81 @@ test('hub add fails closed on digest mismatch without writing a lockfile', async
     /artifact sha256 mismatch/
   );
   assert.equal(existsSync(path.join(cwd, 'knolo.lock.json')), false);
+});
+
+test('hub add verifies the decoded pack size for gzip and identity responses', async (t) => {
+  const { runHubAdd } = await import('../bin/registry/commands.mjs');
+  const core = await import('../../core/dist/index.js');
+  const bytes = await core.buildPack([
+    { id: 'doc.md', text: 'gzip size validation '.repeat(100) },
+  ]);
+  const wireLength = gzipSync(bytes).length;
+  assert.notEqual(wireLength, bytes.length);
+  const headers = {
+    'Content-Encoding': 'gzip',
+    'Content-Length': String(wireLength),
+  };
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const manifest = {
+    name: 'acme/gzip-test',
+    version: '1.0.0',
+    sha256,
+    url: `https://blob.example.test/sha256/${sha256}.knolo`,
+    yanked: false,
+  };
+  const root = mkdtempSync(path.join(tmpdir(), 'knolo-cli-hub-add-gzip-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const registry = 'https://hub.example.test';
+  const add = (cwd, sizeBytes, blob) =>
+    runHubAdd(['acme/gzip-test@1.0.0', '--registry', registry], {
+      core,
+      cwd,
+      homeDir: cwd,
+      fetchImpl: async (url) =>
+        String(url) === manifest.url
+          ? blob
+          : jsonResponse({ ...manifest, sizeBytes }, 200),
+      print: () => {},
+    });
+
+  await t.test('caches and locks the decoded bytes', async () => {
+    const cwd = mkdtempSync(path.join(root, 'valid-'));
+    await add(cwd, bytes.length, new Response(bytes, { headers }));
+    const cache = path.join(cwd, '.knolo', 'cache', 'sha256', `${sha256}.knolo`);
+    assert.deepEqual(readFileSync(cache), Buffer.from(bytes));
+    const lock = JSON.parse(
+      readFileSync(path.join(cwd, 'knolo.lock.json'), 'utf8')
+    );
+    assert.deepEqual(lock, {
+      registry,
+      packs: { [manifest.name]: { version: manifest.version, sha256 } },
+    });
+  });
+
+  await t.test('rejects a decoded length mismatch without a lockfile', async () => {
+    const cwd = mkdtempSync(path.join(root, 'invalid-'));
+    const blob = { ok: true, headers, body: new Response(bytes).body };
+    await assert.rejects(
+      add(cwd, bytes.length + 1, blob),
+      /body length.*does not match manifest/
+    );
+    assert.equal(existsSync(path.join(cwd, 'knolo.lock.json')), false);
+    assert.deepEqual(readdirSync(path.join(cwd, '.knolo', 'cache', 'sha256')), []);
+  });
+
+  await t.test('checks identity Content-Length before reading the body', async () => {
+    const cwd = mkdtempSync(path.join(root, 'identity-'));
+    await assert.rejects(
+      add(cwd, bytes.length, {
+        ok: true,
+        headers: {
+          'content-encoding': 'Identity',
+          'content-length': String(bytes.length + 1),
+        },
+      }),
+      /Content-Length.*does not match manifest/
+    );
+  });
 });
 
 test('hub add rejects advertised and actual Blob size mismatches', async () => {

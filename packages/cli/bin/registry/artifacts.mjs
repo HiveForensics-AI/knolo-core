@@ -40,7 +40,12 @@ export async function downloadBlobToTemp(url, {
     if (contentLength !== undefined && contentLength > MAX_ARTIFACT_BYTES) {
       throw new Error('Artifact exceeds Hub’s 250 MB limit.');
     }
-    if (expectedSize > 0 && contentLength !== undefined && contentLength !== expectedSize) {
+    // Fetch can decode the body while Content-Length still counts encoded bytes.
+    const encoding = readHeader(response.headers, 'content-encoding') ?? 'identity';
+    if (
+      expectedSize > 0 && contentLength !== undefined && contentLength !== expectedSize &&
+      String(encoding).trim().toLowerCase() === 'identity'
+    ) {
       throw new Error(`Artifact Content-Length ${contentLength} does not match manifest sizeBytes ${expectedSize}.`);
     }
 
@@ -131,8 +136,13 @@ export async function stageCachedArtifact(sourcePath, cachePath) {
   }
 }
 
+function readHeader(headers, name) {
+  return headers?.get?.(name)
+    ?? Object.entries(headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1];
+}
+
 function readContentLength(response) {
-  const raw = response.headers?.get?.('content-length') ?? response.headers?.['content-length'] ?? response.headers?.['Content-Length'];
+  const raw = readHeader(response.headers, 'content-length');
   if (raw === undefined || raw === null || raw === '') return undefined;
   const value = Number(raw);
   if (!Number.isSafeInteger(value) || value < 0) throw new Error('Artifact Content-Length is invalid.');
