@@ -6,10 +6,16 @@ export type TextSlice = {
   text: string;
 };
 
-export function sliceText(text: string, markdown: boolean): TextSlice[] {
+export function sliceText(
+  text: string,
+  markdown: boolean,
+  onBomFence?: () => void
+): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
+    const bom = text.startsWith('\uFEFF');
+    if (bom) lines[0] = lines[0].slice(1);
     // Shell comments and example headings inside a fence belong to the code.
     let fence: string | undefined;
     for (const [index, line] of lines.entries()) {
@@ -22,6 +28,7 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
             fence = undefined;
           }
         } else if (marker[0] === '~' || !tail.includes('`')) {
+          if (index === 0 && bom) onBomFence?.();
           fence = marker;
         }
         continue;
