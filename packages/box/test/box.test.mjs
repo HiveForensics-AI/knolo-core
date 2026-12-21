@@ -11,6 +11,7 @@ import {
   readFile,
   readdir,
   realpath,
+  rename,
   rm,
   stat,
   symlink,
@@ -841,6 +842,91 @@ test('a grokHome reached through a symlink labels sources like the real path', a
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('moving a file between roots with the same citation makes the scope stale', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const grokHome = path.join(home, 'current');
+  const api = path.join(grokHome, 'docs', 'api');
+  const archive = path.join(home, 'archive', 'docs');
+  await mkdir(api, { recursive: true });
+  await mkdir(archive, { recursive: true });
+  await writeFile(path.join(api, 'guide.md'), 'Public API guide');
+  const config = {
+    output: path.join(home, 'out'),
+    grokHome,
+    agents: ['box'],
+    autoRebuild: false,
+    scopes: {
+      files: { roots: [api, archive] },
+      skills: { roots: [] },
+      memory: { roots: [] },
+      transcripts: { roots: [] },
+    },
+  };
+  const built = await buildBox(config);
+  const strict = () => box.verifyBox(config, { strict: true });
+  assert.equal((await strict()).ok, true);
+  config.scopes.files.roots.unshift(path.join(home, 'absent'));
+  assert.equal((await strict()).ok, true);
+  config.scopes.files.roots.shift();
+  config.scopes.files.roots.push(path.dirname(api));
+  assert.equal((await strict()).ok, true);
+  config.scopes.files.roots.reverse();
+  assert.equal((await strict()).ok, true);
+  config.scopes.files.roots = [api, archive];
+  const service = await openService(config.output);
+  const caller = { agentId: 'box' };
+  assert.equal((await service.statusWithFreshness(caller))[0].stale, false);
+  await rename(api, path.join(archive, 'api'));
+  const [status] = await boxStatus(config);
+  assert.equal(status.pinMatches, true);
+  assert.equal(status.stale, true);
+  assert.equal((await strict()).ok, false);
+  assert.equal((await box.verifyBox(config)).ok, true);
+  assert.equal((await service.statusWithFreshness(caller))[0].stale, true);
+  assert.equal((await service.verify('files', caller))[0].stale, true);
+
+  const change = await box.rebuildChanged(config);
+  assert.equal(change.ok, true);
+  assert.deepEqual(change.scopes, ['files']);
+  assert.equal(await box.rebuildChanged(config), null);
+  const rebuilt = JSON.parse(
+    await readFile(path.join(config.output, 'pins.json'), 'utf8')
+  );
+  assert.equal(rebuilt.scopes.files.stateRoot, built.scopes.files.stateRoot);
+  assert.notEqual(
+    rebuilt.scopes.files.sourceDigest,
+    built.scopes.files.sourceDigest
+  );
+  config.scopes.files.roots.reverse();
+  assert.equal((await strict()).ok, true);
+  const refreshed = await openService(config.output);
+  assert.equal((await refreshed.statusWithFreshness(caller))[0].stale, false);
+});
+
+test('same-named external roots keep distinct fingerprints when one is missing', async (t) => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const first = path.join(home, 'alpha', 'docs');
+  const second = path.join(home, 'beta', 'docs');
+  await mkdir(first, { recursive: true });
+  await mkdir(path.dirname(second));
+  await writeFile(path.join(first, 'guide.md'), 'Public API guide');
+  const digest = (roots) =>
+    box.digestScopeSources({
+      scope: 'files',
+      roots,
+      grokHome: path.join(home, 'current'),
+    });
+  const before = await digest([first, second]);
+  await rename(first, second);
+  const after = await digest([first, second]);
+  assert.equal(before.missingRoot, true);
+  assert.equal(after.missingRoot, true);
+  assert.notEqual(after.sourceDigest, before.sourceDigest);
+  assert.deepEqual(await digest([second, first]), after);
 });
 
 test('an absent sibling root stays fresh until a real root changes', async () => {
