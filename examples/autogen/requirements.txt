@@ -1,0 +1,4 @@
+autogen-agentchat==0.7.5
+autogen-ext[mcp]==0.7.5
+# AutoGen 0.7.5 imports APIs removed in MCP 2.
+mcp==1.30.0
