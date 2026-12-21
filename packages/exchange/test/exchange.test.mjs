@@ -874,6 +874,52 @@ test('an ipv6 listen host is bracketed in the endpoint url', async () => {
   }
 });
 
+test('a host storage failure is a server error that names no local path', async () => {
+  const started = await boot('storage-fail');
+  try {
+    const offered = await publish(
+      started,
+      imageBytes('storage-fail'),
+      'storage-fail'
+    );
+    const receipts = path.join(started.senderHome, 'exchange', 'receipts');
+    mkdirSync(path.dirname(receipts), { recursive: true });
+    writeFileSync(receipts, 'not-a-directory');
+    await assert.rejects(
+      () => pull(started, offered, { home: 'recipient' }),
+      /^Error: V5 exchange host storage failed \((EEXIST|ENOTDIR)\)\.$/
+    );
+
+    const decisions = path.join(started.store, 'decisions');
+    const decision = readFileSync(
+      path.join(decisions, readdirSync(decisions)[0])
+    );
+    const refused = await httpsGet(
+      `${started.server.url}/v1/blobs/${offered.described.sha256}`,
+      {
+        ca: readFileSync(fixture.cert),
+        headers: { 'knolo-decision': decision.toString('base64url') },
+      }
+    );
+    const body = JSON.parse(refused.body.toString('utf8'));
+    assert.equal(refused.status, 500);
+    assert.equal(body.code, 'internal');
+    assert.equal(body.error.includes(path.basename(started.senderHome)), false);
+
+    // A malformed request is still the caller's error.
+    const malformed = await httpsGet(
+      `${started.server.url}/v1/blobs/${offered.described.sha256}`,
+      {
+        ca: readFileSync(fixture.cert),
+        headers: { 'knolo-decision': 'AAAA' },
+      }
+    );
+    assert.equal(malformed.status, 400);
+  } finally {
+    await started.close();
+  }
+});
+
 test('a sender receipt failure stays on the response and can be retried', async () => {
   const started = await boot('receipt-fail');
   try {

@@ -649,7 +649,24 @@ function asFailure(error: unknown): HttpFailure {
       'not_found'
     );
   }
+  const systemCode = systemErrorCode(error);
+  if (systemCode !== undefined) {
+    // The request was fine, and the raw message names a path on this host.
+    return new HttpFailure(
+      500,
+      `V5 exchange host storage failed (${systemCode}).`,
+      'internal'
+    );
+  }
   return mapCoreError(error);
+}
+
+function systemErrorCode(error: unknown): string | undefined {
+  if (!error || typeof error !== 'object') return undefined;
+  const { code, syscall } = error as NodeJS.ErrnoException;
+  return typeof syscall === 'string' && typeof code === 'string'
+    ? code
+    : undefined;
 }
 
 function mapCoreError(error: unknown): HttpFailure {
