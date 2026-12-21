@@ -171,6 +171,52 @@ test('an executable plan object is validated before it runs', () => {
   assert.equal(queryKnowledgeImageV5(image, base).hits.length, 1);
 });
 
+test('executable plans validate join count and supported fields', () => {
+  const image = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'source',
+        bytes: new TextEncoder().encode('source'),
+        meta: { ref: 'alpha' },
+      },
+      {
+        kind: 'metadata',
+        bytes: new TextEncoder().encode('metadata'),
+        meta: { key: 'alpha' },
+      },
+    ],
+  });
+  const base = parseKnowledgeQueryV5('FROM source');
+  const join = {
+    kind: 'metadata',
+    leftField: 'meta.ref',
+    rightField: 'meta.key',
+  };
+  const run = (joins) => queryKnowledgeImageV5(image, { ...base, joins });
+
+  assert.throws(() => run(Array(5).fill(join)), /JOIN is limited to 4 clauses/);
+  assert.throws(() => run({}), /Malformed V5 query plan joins/);
+  assert.throws(() => run([null]), /Malformed V5 query plan join/);
+  assert.throws(() => run([{ ...join, kind: 1 }]), /Malformed V5 query plan join/);
+  for (const field of ['leftField', 'rightField']) {
+    assert.throws(
+      () => run([{ ...join, [field]: 'bytes' }]),
+      /unsupported.*join field/i
+    );
+  }
+
+  const clause = ' JOIN metadata ON meta.ref = meta.key';
+  for (const count of [1, 4]) {
+    const joined = run(Array(count).fill(join));
+    assert.equal(joined.hits.length, 1);
+    assert.deepEqual(
+      joined,
+      queryKnowledgeImageV5(image, `FROM source${clause.repeat(count)}`)
+    );
+    verifyKnowledgeQueryResultV5(image, joined);
+  }
+});
+
 test('V5 EQL remounts mutable KnowledgeImage inputs before querying', () => {
   const image = createKnowledgeImageV5({
     objects: [
