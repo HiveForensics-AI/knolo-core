@@ -1460,6 +1460,10 @@ async function cmdDiff(core, args) {
     const bytes = Uint8Array.from(
       readFileSync(path.resolve(process.cwd(), file))
     );
+    if (core.isKnowledgeImageV5?.(bytes))
+      throw createError(
+        `diff compares V4 packs, and ${file} is a V5 image. Run knolo v5 info on each image to compare stateRoot.`
+      );
     return { bytes, pack: await mountPackFromBytes(core, bytes) };
   };
   const a = await load(positional[0]);
