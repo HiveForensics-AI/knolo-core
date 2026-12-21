@@ -45,7 +45,14 @@ export function rerankCandidates(params: {
   const rawSem = params.blend.wSem;
   let wLex = 0.7;
   let wSem = 0.3;
-  if (Number.isFinite(rawLex) && Number.isFinite(rawSem) && rawLex >= 0 && rawSem >= 0) {
+  if (
+    Number.isFinite(rawLex) &&
+    Number.isFinite(rawSem) &&
+    rawLex >= 0 &&
+    rawSem >= 0 &&
+    !Object.is(rawLex, -0) &&
+    !Object.is(rawSem, -0)
+  ) {
     const scale = Math.max(rawLex, rawSem);
     if (scale > 0) {
       const sLex = rawLex / scale;

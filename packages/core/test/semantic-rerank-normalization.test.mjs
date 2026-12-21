@@ -110,3 +110,73 @@ test('rerankCandidates handles non-finite, negative, and overflowing blend weigh
   assert.equal(hugeRes.blendedScores.get(0), 0.5);
   assert.equal(hugeRes.blendedScores.get(1), 0.5);
 });
+
+test('rerankCandidates rejects -0 blend weights and accepts +0 blend weights', () => {
+  const lexical = [
+    { blockId: 0, score: 0.2 },
+    { blockId: 1, score: 0.9 },
+  ];
+  const sidecar = {
+    version: 1,
+    modelId: 'test',
+    dims: 2,
+    blocks: [
+      { blockId: 0, vector: [1, 0] },
+      { blockId: 1, vector: [0, 1] },
+    ],
+  };
+
+  // Any -0 weight falls back to default 0.7 / 0.3 weights and never produces -0 scores.
+  for (const [wLex, wSem] of [
+    [-0, 1],
+    [1, -0],
+    [-0, 0],
+    [0, -0],
+    [-0, -0],
+  ]) {
+    const res = rerankCandidates({
+      lexical,
+      sidecar,
+      queryEmbedding: new Float32Array([1, 0]),
+      topN: 2,
+      blend: { enabled: true, wLex, wSem },
+    });
+    assert.equal(Object.is(res.blendedScores.get(1), 0.7), true);
+    assert.equal(Object.is(res.blendedScores.get(0), 0.3), true);
+    assert.equal(
+      res.reranked.every((item) => !Object.is(item.score, -0)),
+      true
+    );
+  }
+
+  // Real +0 weight is accepted cleanly.
+  const lexOnly = rerankCandidates({
+    lexical,
+    sidecar,
+    queryEmbedding: new Float32Array([1, 0]),
+    topN: 2,
+    blend: { enabled: true, wLex: 1, wSem: 0 },
+  });
+  assert.equal(Object.is(lexOnly.blendedScores.get(1), 1), true);
+  assert.equal(Object.is(lexOnly.blendedScores.get(0), 0), true);
+
+  const semOnly = rerankCandidates({
+    lexical,
+    sidecar,
+    queryEmbedding: new Float32Array([1, 0]),
+    topN: 2,
+    blend: { enabled: true, wLex: 0, wSem: 1 },
+  });
+  assert.equal(Object.is(semOnly.blendedScores.get(0), 1), true);
+  assert.equal(Object.is(semOnly.blendedScores.get(1), 0), true);
+
+  const bothZero = rerankCandidates({
+    lexical,
+    sidecar,
+    queryEmbedding: new Float32Array([1, 0]),
+    topN: 2,
+    blend: { enabled: true, wLex: 0, wSem: 0 },
+  });
+  assert.equal(Object.is(bothZero.blendedScores.get(1), 0.7), true);
+  assert.equal(Object.is(bothZero.blendedScores.get(0), 0.3), true);
+});
