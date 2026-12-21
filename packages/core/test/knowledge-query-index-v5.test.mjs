@@ -79,3 +79,36 @@ test('V5 query index keeps integer metadata matches found by a full scan', () =>
     assert.equal(indexed.resultRoot, scanned.resultRoot, expression);
   }
 });
+
+test('V5 query index deduplicates case-colliding meta keys and ignores Object.prototype kind lookups', () => {
+  const current = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('Case-colliding metadata'),
+        meta: { Tag: 'Alpha', tag: 'alpha', owner: 'Team A' },
+      },
+    ],
+  });
+  const index = createKnowledgeQueryIndexV5(current);
+  verifyKnowledgeQueryIndexV5(current, index);
+  const roundTripped = deserializeKnowledgeQueryIndexV1(
+    serializeKnowledgeQueryIndexV1(index)
+  );
+  assert.deepEqual(roundTripped, index);
+
+  for (const kind of ['toString', 'constructor', 'valueOf']) {
+    const plan = {
+      version: 1,
+      source: 'knowledge-image-v5',
+      kind,
+      filters: [],
+      search: null,
+      limit: 5,
+    };
+    const scanned = queryKnowledgeImageV5(current, plan);
+    const indexed = queryKnowledgeImageV5(current, plan, index);
+    assert.deepEqual(indexed.hits, []);
+    assert.equal(indexed.resultRoot, scanned.resultRoot);
+  }
+});
