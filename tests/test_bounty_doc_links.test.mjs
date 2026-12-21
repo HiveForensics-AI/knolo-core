@@ -65,3 +65,46 @@ test('preserves cross-document checks and ignores external URLs', () => {
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /missing anchor docs\/other\.md#no-such-heading/);
 });
+
+test('reports all broken links once with source line numbers across files', () => {
+  const result = audit(
+    [
+      '# Guide',
+      '[file](missing.md) and [local](#absent)',
+      '',
+      '[remote](docs/other.md#unknown)',
+    ].join('\r\n'),
+    { 'docs/other.md': '# Usage\n[back](../README.md#missing)\n' }
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.doesNotMatch(result.stdout, /audit passed/);
+  // Directory traversal order can vary between filesystems.
+  assert.deepEqual(
+    result.stderr.trimEnd().split(/\r?\n/).sort(),
+    [
+      'README.md:2: missing target missing.md',
+      'README.md:2: missing anchor #absent',
+      'README.md:4: missing anchor docs/other.md#unknown',
+      `${path.join('docs', 'other.md')}:2: missing anchor ../README.md#missing`,
+    ].sort()
+  );
+});
+
+test('reports invalid percent encoding and continues checking local links', () => {
+  const result = audit(
+    [
+      '[path](bad%ZZ.md)',
+      '[fragment](#%C3)',
+      '[valid](a%20b.md#%75sage)',
+      '[external](https://example.com/bad%ZZ) ![image](bad%ZZ.png)',
+      '[later](#absent)',
+    ].join('\n'),
+    { 'a b.md': '# Usage\n' }
+  );
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.stderr.trimEnd().split(/\r?\n/), [
+    'README.md:1: invalid percent encoding bad%ZZ.md',
+    'README.md:2: invalid percent encoding #%C3',
+    'README.md:5: missing anchor #absent',
+  ]);
+});
