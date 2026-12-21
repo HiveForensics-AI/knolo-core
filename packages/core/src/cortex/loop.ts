@@ -227,6 +227,19 @@ async function buildAnswer(
     return { status, text: '', claims: [], citations: [], gaps };
   }
   if (mode === 'compare_sources') {
+    if (session.mounted.v5) {
+      // Resolve document names for comparison without changing the evidence committed by older traces.
+      const selected = new Map(evidence.map((item) => [item.id, item]));
+      for (const { id, meta } of session.mounted.v5.objects) {
+        const item = selected.get(id);
+        if (!item || item.source?.trim()) continue;
+        const source = [meta.docId, meta.path].find(
+          (value): value is string => typeof value === 'string' && value.trim().length > 0,
+        );
+        selected.set(id, { ...item, source });
+      }
+      evidence = [...selected.values()];
+    }
     const sources = new Set(evidence.map((item) => item.source ?? item.sourceDigest));
     if (sources.size < 2) {
       return {
