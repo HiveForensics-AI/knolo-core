@@ -460,7 +460,10 @@ def _require_int(
 def _require_float(value: Any, field_name: str, *, minimum: float | None = None) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise InvalidPackError(f"{field_name} must be a number")
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError as exc:
+        raise InvalidPackError(f"{field_name} must be finite") from exc
     if not math.isfinite(out):
         raise InvalidPackError(f"{field_name} must be finite")
     if minimum is not None and out < minimum:
@@ -479,5 +482,8 @@ def _is_positive_int(value: Any) -> bool:
 def _is_non_negative_finite_number(value: Any) -> bool:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
-    out = float(value)
+    try:
+        out = float(value)
+    except OverflowError:
+        return False
     return math.isfinite(out) and out >= 0
