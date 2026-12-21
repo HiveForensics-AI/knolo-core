@@ -1,0 +1,11 @@
+{
+  "license": "Apache-2.0",
+  "scopes": {
+    "skills": {
+      "sha256": "4efc553adcd701dad45b22d1cc181b42f8481d40e4f2ed45e055f10a2f4c6ac0",
+      "stateRoot": "sha256-c985149185dedfb468d644c0a40c933efbc44da45003527f49b561e1ea4da184",
+      "bytes": 10168,
+      "chunks": 5
+    }
+  }
+}
