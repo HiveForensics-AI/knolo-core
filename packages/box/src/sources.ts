@@ -1,5 +1,5 @@
 import { createHash, type Hash } from 'node:crypto';
-import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import {
   matchKnowledgePublishSecretsV5,
@@ -206,7 +206,9 @@ async function collectFiles(
   for (const root of config.scopes[scope].roots) {
     let realRoot: string;
     try {
-      const info = await lstat(root);
+      // Follow a root that is a symlink or Windows junction. The walk stays
+      // inside its real path, like a grokHome reached through a link.
+      const info = await stat(root);
       if (!info.isDirectory()) {
         skipped.push({ path: root, reason: 'missing-root' });
         continue;
@@ -365,7 +367,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   for (const root of config.scopes.transcripts.roots) {
     let realRoot: string;
     try {
-      const info = await lstat(root);
+      const info = await stat(root);
       if (!info.isDirectory()) {
         skipped.push({ path: root, reason: 'missing-root' });
         continue;

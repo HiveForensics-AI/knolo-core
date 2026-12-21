@@ -843,6 +843,65 @@ test('a grokHome reached through a symlink labels sources like the real path', a
   }
 });
 
+test('a scope root that links to a directory is indexed, not skipped as missing', async () => {
+  const home = await tempHome();
+  try {
+    const grok = path.join(home, 'grok');
+    const store = path.join(home, 'store');
+    await mkdir(path.join(store, 'skills', 'alpha'), { recursive: true });
+    await writeFile(
+      path.join(store, 'skills', 'alpha', 'SKILL.md'),
+      'LINKED_ROOT_SKILL_PHRASE\n'
+    );
+    await mkdir(path.join(store, 'sessions', 'demo'), { recursive: true });
+    await writeFile(
+      path.join(store, 'sessions', 'demo', 'summary.json'),
+      JSON.stringify({
+        session_summary: 'LINKED_ROOT_SESSION_PHRASE',
+        updated_at: '2026-11-04T00:00:00Z',
+      })
+    );
+    await mkdir(grok, { recursive: true });
+    // A Windows junction needs no symlink privilege.
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(path.join(store, 'skills'), path.join(grok, 'skills'), type);
+    await symlink(
+      path.join(store, 'sessions'),
+      path.join(grok, 'sessions'),
+      type
+    );
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: grok,
+      agents: ['box'],
+      scopes: {
+        files: { roots: [] },
+        skills: { roots: [path.join(grok, 'skills')] },
+        memory: { roots: [] },
+        transcripts: { roots: [path.join(grok, 'sessions')] },
+      },
+    };
+    const pins = await buildBox(config, new Date('2026-11-04T00:00:00.000Z'));
+    assert.deepEqual(pins.skipped, []);
+    assert.deepEqual(Object.keys(pins.scopes).sort(), [
+      'skills',
+      'transcripts',
+    ]);
+    const text = await indexedText(config.output);
+    assert.equal(text.includes('LINKED_ROOT_SKILL_PHRASE'), true);
+    assert.equal(text.includes('LINKED_ROOT_SESSION_PHRASE'), true);
+    const digest = await box.digestScopeSources({
+      scope: 'skills',
+      roots: config.scopes.skills.roots,
+      grokHome: grok,
+    });
+    assert.equal(digest.missingRoot, false);
+    assert.equal(digest.sourceDigest, pins.scopes.skills.sourceDigest);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('an absent sibling root stays fresh until a real root changes', async () => {
   const home = await tempHome();
   try {
