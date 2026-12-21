@@ -652,9 +652,9 @@ function compareScalars(left: unknown, right: unknown): number {
     return compareUtf8Text(normalizeQueryText(left), normalizeQueryText(right));
   if (typeof left === 'boolean' && typeof right === 'boolean')
     return left ? 1 : -1;
-  return scalarKey(left as KnowledgeQueryScalarV1).localeCompare(
-    scalarKey(right as KnowledgeQueryScalarV1)
-  );
+  const lk = scalarKey(left as KnowledgeQueryScalarV1);
+  const rk = scalarKey(right as KnowledgeQueryScalarV1);
+  return lk < rk ? -1 : lk > rk ? 1 : 0;
 }
 
 function isScalar(value: unknown): value is KnowledgeQueryScalarV1 | bigint {
