@@ -3009,6 +3009,55 @@ test('loadBoxConfig derives omitted scope defaults from configured grokHome', as
   }
 });
 
+for (const bundled of [false, true]) {
+  const file = bundled ? 'knowledge.v5' : 'SKILL.md';
+  test(`a leading UTF-8 BOM keeps the opening Markdown fence in ${file}`, async () => {
+    const home = await tempHome();
+    try {
+      const config = defaultBoxConfig({ GROK_HOME: home }, home);
+      const dir = path.join(home, 'skills', 'guide');
+      await mkdir(dir, { recursive: true });
+      const fence = bundled ? '~~~' : '```';
+      const example = [`${fence}sh`, '# backup', 'copy a\uFEFFb', fence];
+      const lines = [...example, '## Install', 'Next step'];
+      const text = `\uFEFF${lines.join('\r\n')}`;
+      if (bundled) {
+        await writeFile(path.join(dir, 'SKILL.md'), '# Guide');
+        await writeFile(path.join(dir, 'policy.json'), '{}');
+      }
+      await writeFile(
+        path.join(dir, file),
+        bundled ? makeTestSkillImage(text).bytes : text
+      );
+      const pins = await buildBox(config);
+      const legacy = createHash('sha256');
+      for (const name of bundled ? ['SKILL.md', file] : [file]) {
+        legacy.update(`skills/guide/${name}\0`);
+        legacy.update(await readFile(path.join(dir, name)));
+        legacy.update('\0');
+      }
+      assert.notEqual(pins.scopes.skills.sourceDigest, legacy.digest('hex'));
+      const service = await openService(config.output);
+      const result = await service.search(
+        { query: 'backup install' },
+        { agentId: 'box' }
+      );
+      assert.equal(result.receipts[0].match, 'partial');
+      assert.deepEqual(result.hits.map((hit) => hit.excerpt).sort(), [
+        `source: skills/guide/${file}\nlocator: lines 1-4\n\n${example.join('\n')}`,
+        `source: skills/guide/${file}\nlocator: lines 5-6\n\n## Install\nNext step`,
+      ]);
+      await service.verifyReceipt(result.receipts[0].receiptId);
+      assert.deepEqual(
+        (await buildBox(config)).scopes.skills,
+        pins.scopes.skills
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+}
+
 function makeTestSkillImage(phrase, scope) {
   return createKnowledgeImageV5({
     actor: 'knolo-box-test',
