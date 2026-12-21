@@ -21,6 +21,20 @@ export type KnowledgeAuthorizedOperationBoundaryV1 = {
   audit(event: KnowledgeAuthorizedOperationAuditEventV1): void;
 };
 
+const VALID_OPERATIONS = new Set<KnowledgeAuthorizedOperationV1>([
+  'commit',
+  'merge',
+  'policy',
+  'authority',
+  'sync',
+]);
+
+type RequestSnapshot = {
+  request: Record<string, unknown>;
+  operation: KnowledgeAuthorizedOperationV1;
+  details: Record<string, string> | undefined;
+};
+
 /**
  * Gate one state-changing V5 operation at the host boundary.
  *
@@ -34,68 +48,117 @@ export function executeKnowledgeAuthorizedOperationV5<T>(
   request: KnowledgeAuthorizedOperationRequestV1,
   mutation: () => T
 ): T {
-  if (
-    !boundary ||
-    typeof boundary !== 'object' ||
-    typeof boundary.authorize !== 'function' ||
-    typeof boundary.audit !== 'function'
-  ) {
+  if (!boundary || typeof boundary !== 'object' || Array.isArray(boundary)) {
+    throw new Error('V5 authorized operation boundary is required.');
+  }
+  const authorize = boundary.authorize;
+  const audit = boundary.audit;
+  if (typeof authorize !== 'function' || typeof audit !== 'function') {
     throw new Error('V5 authorized operation boundary is required.');
   }
   if (typeof mutation !== 'function') {
     throw new Error('V5 authorized operation mutation is required.');
   }
-  validateRequest(request);
+  const snapshot = snapshotRequest(request);
   const allowed =
-    boundary.authorize({
-      ...request,
-      details: copyDetails(request.details),
-    }) === true;
-  boundary.audit({
-    ...request,
-    details: copyDetails(request.details),
-    allowed,
-  });
+    authorize.call(boundary, buildRequestPayload(snapshot)) === true;
+  const auditEvent = buildRequestPayload(snapshot);
+  defineOwnDataProperty(auditEvent, 'allowed', allowed);
+  audit.call(boundary, auditEvent as KnowledgeAuthorizedOperationAuditEventV1);
   if (!allowed) {
-    throw new Error(`V5 ${request.operation} operation authorization denied.`);
+    throw new Error(`V5 ${snapshot.operation} operation authorization denied.`);
   }
   return mutation();
 }
 
-function validateRequest(request: KnowledgeAuthorizedOperationRequestV1): void {
-  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function hasOwn(obj: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function defineOwnDataProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function snapshotRequest(request: unknown): RequestSnapshot {
+  if (!isPlainObject(request)) {
     throw new Error('V5 authorized operation request is required.');
   }
-  if (!request.actor || typeof request.actor !== 'string') {
+  const snapshot: Record<string, unknown> = {};
+  for (const key of Object.keys(request)) {
+    defineOwnDataProperty(snapshot, key, request[key]);
+  }
+  const actor = hasOwn(snapshot, 'actor') ? snapshot.actor : undefined;
+  if (!actor || typeof actor !== 'string') {
     throw new Error('V5 authorized operation actor is required.');
   }
+  const operation = hasOwn(snapshot, 'operation')
+    ? snapshot.operation
+    : undefined;
   if (
-    !['commit', 'merge', 'policy', 'authority', 'sync'].includes(
-      request.operation
-    )
+    typeof operation !== 'string' ||
+    !VALID_OPERATIONS.has(operation as KnowledgeAuthorizedOperationV1)
   ) {
     throw new Error('V5 authorized operation kind is invalid.');
   }
-  if (request.details !== undefined) {
-    if (
-      typeof request.details !== 'object' ||
-      request.details === null ||
-      Array.isArray(request.details)
-    ) {
-      throw new Error('V5 authorized operation details must be a record.');
-    }
-    for (const [key, value] of Object.entries(request.details)) {
-      if (!key || typeof value !== 'string') {
-        throw new Error(
-          'V5 authorized operation details must contain string values.'
-        );
-      }
-    }
-  }
+  const rawDetails = hasOwn(snapshot, 'details') ? snapshot.details : undefined;
+  const details =
+    rawDetails === undefined ? undefined : snapshotDetails(rawDetails);
+  return {
+    request: snapshot,
+    operation: operation as KnowledgeAuthorizedOperationV1,
+    details,
+  };
 }
 
-function copyDetails(
-  details: Readonly<Record<string, string>> | undefined
-): Readonly<Record<string, string>> | undefined {
-  return details === undefined ? undefined : { ...details };
+function snapshotDetails(rawDetails: unknown): Record<string, string> {
+  if (!isPlainObject(rawDetails)) {
+    throw new Error('V5 authorized operation details must be a record.');
+  }
+  const snapshot: Record<string, string> = {};
+  for (const key of Object.keys(rawDetails)) {
+    const value = rawDetails[key];
+    if (!key || typeof value !== 'string') {
+      throw new Error(
+        'V5 authorized operation details must contain string values.'
+      );
+    }
+    defineOwnDataProperty(snapshot, key, value);
+  }
+  return snapshot;
+}
+
+function buildRequestPayload(
+  snapshot: RequestSnapshot
+): KnowledgeAuthorizedOperationRequestV1 {
+  const payload: Record<string, unknown> = {};
+  for (const key of Object.keys(snapshot.request)) {
+    if (key === 'details') continue;
+    defineOwnDataProperty(payload, key, snapshot.request[key]);
+  }
+  let detailsCopy: Record<string, string> | undefined;
+  if (snapshot.details !== undefined) {
+    detailsCopy = {};
+    for (const key of Object.keys(snapshot.details)) {
+      defineOwnDataProperty(detailsCopy, key, snapshot.details[key]);
+    }
+  }
+  defineOwnDataProperty(payload, 'details', detailsCopy);
+  return payload as KnowledgeAuthorizedOperationRequestV1;
 }

@@ -1,4 +1,8 @@
-import { computeEdgeId, computeNodeId, normalizeClaimLabel } from '../graph/claim_graph.js';
+import {
+  computeEdgeId,
+  computeNodeId,
+  normalizeClaimLabel,
+} from '../graph/claim_graph.js';
 import type { ClaimOp } from '../graph/log.js';
 import type { MemoryEngramV1, MemoryLinkV1 } from './engram.js';
 import { validateMemoryLabels } from './label.js';
@@ -7,43 +11,59 @@ type ClaimNodeOp = Extract<ClaimOp, { op: 'upsert_node' }>;
 type ClaimEdgeOp = Extract<ClaimOp, { op: 'add_edge' }>;
 
 export function memoryToClaimOps(memory: MemoryEngramV1): ClaimOp[] {
-  if (!memory || typeof memory !== 'object' || Array.isArray(memory)) {
-    throw new Error('Memory engram must be an object.');
+  if (!isPlainObject(memory)) {
+    throw new Error('Memory engram must be a plain object.');
   }
-  const memoryLabel = memoryNodeLabel(memory.id);
+  const rawId = ownField(memory, 'id');
+  const memoryLabel = memoryNodeLabel(rawId as string);
   if (!memoryLabel) {
     throw new Error('Memory id must be a non-empty string.');
   }
-  if (!Number.isFinite(memory.ts)) {
+  const rawTs = ownField(memory, 'ts');
+  if (
+    typeof rawTs !== 'number' ||
+    !Number.isFinite(rawTs) ||
+    Object.is(rawTs, -0)
+  ) {
     throw new Error('Memory timestamp must be a finite number.');
   }
-  if (typeof memory.actor !== 'string') {
-    throw new Error('Memory actor must be a string.');
+  const actor = ownField(memory, 'actor');
+  if (typeof actor !== 'string' || !actor.trim()) {
+    throw new Error('Memory actor must be a non-empty string.');
   }
-  if (!Array.isArray(memory.links)) {
+  const links = ownField(memory, 'links');
+  if (!Array.isArray(links)) {
     throw new Error('Memory links must be an array.');
   }
+  const labels = normalizeEngramLabels(ownField(memory, 'labels'));
 
   const nodeOps = new Map<string, ClaimNodeOp>();
   const edgeOps = new Map<string, ClaimEdgeOp>();
 
-  upsertNode(nodeOps, memoryLabel, memory.ts, memory.actor);
+  upsertNode(nodeOps, memoryLabel, rawTs, actor);
 
-  for (const label of validateMemoryLabels(memory.labels)) {
+  for (const label of labels) {
     const entityLabel = normalizeClaimLabel(label);
     if (!entityLabel) continue;
-    upsertNode(nodeOps, entityLabel, memory.ts, memory.actor);
-    upsertEdge(edgeOps, memoryLabel, 'mentions', entityLabel, memory.ts, memory.actor);
+    upsertNode(nodeOps, entityLabel, rawTs, actor);
+    upsertEdge(edgeOps, memoryLabel, 'mentions', entityLabel, rawTs, actor);
   }
 
-  for (const link of sortedLinks(memory.links)) {
+  for (const link of sortedLinks(links)) {
     const relation = normalizeClaimLabel(link.relation);
     if (!relation) continue;
 
     const targetLabel = memoryNodeLabel(link.to);
     if (!targetLabel) continue;
     upsertNode(nodeOps, targetLabel, link.ts, link.actor);
-    upsertEdge(edgeOps, memoryLabel, relation, targetLabel, link.ts, link.actor);
+    upsertEdge(
+      edgeOps,
+      memoryLabel,
+      relation,
+      targetLabel,
+      link.ts,
+      link.actor
+    );
   }
 
   return [...nodeOps.values(), ...edgeOps.values()];
@@ -99,29 +119,88 @@ function upsertEdge(
   });
 }
 
-function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
-  const copy = [...memoryLinks];
-  for (const link of copy) {
-    if (!link || typeof link !== 'object' || Array.isArray(link)) {
-      throw new Error('Memory link must be an object.');
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownField(obj: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+function normalizeEngramLabels(rawLabels: unknown): string[] {
+  if (rawLabels === undefined || rawLabels === null) return [];
+  if (typeof rawLabels === 'string') {
+    return validateMemoryLabels(rawLabels);
+  }
+  if (!Array.isArray(rawLabels)) {
+    throw new Error('Memory labels must be a string or an array of strings.');
+  }
+  const copy: string[] = [];
+  for (let i = 0; i < rawLabels.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(rawLabels, i)) {
+      throw new Error('Memory labels must not contain sparse holes.');
     }
-    if (!Number.isFinite(link.ts)) {
+    const label = rawLabels[i];
+    if (typeof label !== 'string') {
+      throw new Error('Memory labels must be strings.');
+    }
+    copy.push(label);
+  }
+  return validateMemoryLabels(copy);
+}
+
+function sortedLinks(memoryLinks: ReadonlyArray<MemoryLinkV1>): MemoryLinkV1[] {
+  const copy: MemoryLinkV1[] = [];
+  for (let i = 0; i < memoryLinks.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(memoryLinks, i)) {
+      throw new Error('Memory links must not contain sparse holes.');
+    }
+    const link = memoryLinks[i];
+    if (!isPlainObject(link)) {
+      throw new Error('Memory link must be a plain object.');
+    }
+    const ts = ownField(link, 'ts');
+    if (typeof ts !== 'number' || !Number.isFinite(ts) || Object.is(ts, -0)) {
       throw new Error('Memory link timestamp must be a finite number.');
     }
+    const actor = ownField(link, 'actor');
+    const relation = ownField(link, 'relation');
+    const from = ownField(link, 'from');
+    const to = ownField(link, 'to');
+    const id = ownField(link, 'id');
     if (
-      typeof link.actor !== 'string' ||
-      typeof link.relation !== 'string' ||
-      typeof link.to !== 'string' ||
-      typeof link.id !== 'string'
+      typeof actor !== 'string' ||
+      typeof relation !== 'string' ||
+      typeof to !== 'string' ||
+      typeof id !== 'string'
     ) {
       throw new Error('Memory link fields must be strings.');
     }
+    if (!actor.trim()) {
+      throw new Error('Memory link actor must be a non-empty string.');
+    }
+    copy.push({
+      version: 1,
+      id,
+      from: typeof from === 'string' ? from : '',
+      to,
+      relation,
+      ts,
+      actor,
+    });
   }
-  return copy.sort((a, b) =>
-    a.ts - b.ts ||
-    a.actor.localeCompare(b.actor) ||
-    a.relation.localeCompare(b.relation) ||
-    a.to.localeCompare(b.to) ||
-    a.id.localeCompare(b.id)
+  return copy.sort(
+    (a, b) =>
+      a.ts - b.ts ||
+      compareCodeUnits(a.actor, b.actor) ||
+      compareCodeUnits(a.relation, b.relation) ||
+      compareCodeUnits(a.to, b.to) ||
+      compareCodeUnits(a.id, b.id)
   );
 }

@@ -368,7 +368,11 @@ function interpretBindings(
     const binding: CegBindingSource = { concept, evidence, requirements };
     const authority = ownProp(item, 'authority');
     if (authority !== undefined) {
-      if (typeof authority !== 'number' || !Number.isSafeInteger(authority)) {
+      if (
+        typeof authority !== 'number' ||
+        !Number.isSafeInteger(authority) ||
+        Object.is(authority, -0)
+      ) {
         diagnostics.push(diagnostic('error', 'CEG_INVALID_AUTHORITY', `${path}.authority`, 'authority must be a safe integer.'));
       } else binding.authority = authority;
     }

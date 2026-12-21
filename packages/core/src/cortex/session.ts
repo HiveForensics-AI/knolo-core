@@ -76,15 +76,97 @@ export async function createCortexSession(input: {
     }
     image.knowledgeRoot = kar.roots.knowledgeRoot;
   }
+  let plan: Record<string, unknown> | undefined;
+  let planDigest: string | undefined;
+  if (input.plan !== undefined) {
+    plan = snapshotPlan(input.plan);
+    try {
+      planDigest = digest(plan);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'KAR plan could not be canonicalized.';
+      throw new CortexError('CORTEX_KAR_UNBOUND', message, 'plan', error);
+    }
+  }
   return {
     image,
     policy,
     mounted: { ...mounted, image },
     ...(kar ? { kar } : {}),
-    ...(input.plan !== undefined ? { plan: input.plan, planDigest: digest(input.plan) } : {}),
+    ...(plan !== undefined && planDigest !== undefined ? { plan, planDigest } : {}),
     model: input.model,
     retriever: input.retriever,
   };
+}
+
+function isPlainPlanObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function clonePlanValue(value: unknown, seen: Set<object>): unknown {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan contains a non-finite number.', 'plan');
+    }
+    return Object.is(value, -0) ? 0 : value;
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) {
+      throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must not contain circular references.', 'plan');
+    }
+    seen.add(value);
+    const out: unknown[] = [];
+    try {
+      for (let i = 0; i < value.length; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(value, i)) {
+          throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan arrays must not be sparse.', 'plan');
+        }
+        out.push(clonePlanValue(value[i], seen));
+      }
+    } finally {
+      seen.delete(value);
+    }
+    return out;
+  }
+  if (isPlainPlanObject(value)) {
+    if (seen.has(value)) {
+      throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must not contain circular references.', 'plan');
+    }
+    seen.add(value);
+    const out: Record<string, unknown> = {};
+    try {
+      for (const key of Object.keys(value)) {
+        const cloned = clonePlanValue(value[key], seen);
+        Object.defineProperty(out, key, {
+          value: cloned,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+    } finally {
+      seen.delete(value);
+    }
+    return out;
+  }
+  throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must contain only JSON values.', 'plan');
+}
+
+function snapshotPlan(plan: unknown): Record<string, unknown> {
+  try {
+    if (!isPlainPlanObject(plan)) {
+      throw new CortexError('CORTEX_KAR_UNBOUND', 'KAR plan must be a JSON object.', 'plan');
+    }
+    return clonePlanValue(plan, new Set<object>()) as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof CortexError) throw error;
+    const message = error instanceof Error ? error.message : 'KAR plan must contain only JSON values.';
+    throw new CortexError('CORTEX_KAR_UNBOUND', message, 'plan', error);
+  }
 }
 
 function parseGraph(graph: unknown): unknown {
