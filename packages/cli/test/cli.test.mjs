@@ -2966,6 +2966,50 @@ test('add updates existing source path', () => {
   assert.equal(config.sources[0].path, './knowledge-base');
 });
 
+for (const args of [
+  ['--out', './docs'],
+  ['--registry', './docs'],
+  ['--typo', './docs'],
+  ['docs', '--notes'],
+  ['docs', './notes', 'extra'],
+  ['docs', './notes', '--json'],
+]) {
+  test(`local add rejects ${args.join(' ')} without changing the config`, (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-add-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    runCli(['init'], cwd);
+    // All candidate paths exist so a failed path lookup cannot mask a write.
+    mkdirSync(path.join(cwd, 'notes'));
+    mkdirSync(path.join(cwd, '--notes'));
+    const config = path.join(cwd, 'knolo.config.json');
+    const before = readFileSync(config);
+
+    const result = spawnSync(process.execPath, [cliPath, 'add', ...args], {
+      cwd,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 1, result.stdout || result.stderr);
+    assert.match(result.stderr, /Usage: knolo add/);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(readFileSync(config), before);
+  });
+}
+
+test('local add accepts an explicit path to a directory starting with --', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-add-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  mkdirSync(path.join(cwd, '--notes'));
+  runCli(['add', 'notes', './--notes'], cwd);
+  const config = JSON.parse(
+    readFileSync(path.join(cwd, 'knolo.config.json'), 'utf8')
+  );
+  assert.deepEqual(config.sources, [
+    { name: 'docs', path: './docs' },
+    { name: 'notes', path: './--notes' },
+  ]);
+});
+
 test('icp init copies the bundled scaffold', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-init-'));
   const target = path.join(cwd, 'demo');
