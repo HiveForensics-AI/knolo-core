@@ -1466,8 +1466,14 @@ async function cmdDiff(core, args) {
   const b = await load(positional[1]);
   const aDigest = core.packDigest(a.pack);
   const bDigest = core.packDigest(b.pack);
-  const aSources = new Set(a.pack.docIds?.filter(Boolean) ?? []);
-  const bSources = new Set(b.pack.docIds?.filter(Boolean) ?? []);
+  const sourceIds = ({ bytes, pack }) =>
+    core.isPackV4?.(bytes.buffer)
+      ? new Set(
+          core.inspectPackV4(bytes.buffer).manifest.sources.map(({ id }) => id)
+        )
+      : new Set(pack.docIds?.filter(Boolean) ?? []);
+  const aSources = sourceIds(a);
+  const bSources = sourceIds(b);
   console.log(
     JSON.stringify(
       {
