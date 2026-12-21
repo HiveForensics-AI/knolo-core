@@ -10,14 +10,25 @@ function assertHasLookup(
   path: string,
   message: string
 ): (key: string) => boolean {
-  if (!value || typeof value !== 'object') {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  const hasFn = (value as { has?: unknown }).has;
+  let hasFn: unknown;
+  try {
+    hasFn = (value as { has?: unknown }).has;
+  } catch (error) {
+    throw new KiteError('KITE_RULES_INVALID', message, path, error);
+  }
   if (typeof hasFn !== 'function') {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  return (key: string) => hasFn.call(value, key) === true;
+  return (key: string) => {
+    try {
+      return hasFn.call(value, key) === true;
+    } catch (error) {
+      throw new KiteError('KITE_RULES_INVALID', message, path, error);
+    }
+  };
 }
 
 function assertDenseArray<T>(
@@ -29,8 +40,15 @@ function assertDenseArray<T>(
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
   const length = value.length;
-  const snapshot = new Array<T>(length);
+  const snapshot: T[] = [];
   for (let i = 0; i < length; i += 1) {
+    if (value.length !== length) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `Array length at ${path} changed during validation.`,
+        path
+      );
+    }
     if (!hasOwn(value, i)) {
       throw new KiteError(
         'KITE_RULES_INVALID',
@@ -38,7 +56,22 @@ function assertDenseArray<T>(
         `${path}[${i}]`
       );
     }
-    snapshot[i] = value[i] as T;
+    const item = value[i] as T;
+    if (value.length !== length) {
+      throw new KiteError(
+        'KITE_RULES_INVALID',
+        `Array length at ${path} changed during validation.`,
+        path
+      );
+    }
+    snapshot.push(item);
+  }
+  if (value.length !== length) {
+    throw new KiteError(
+      'KITE_RULES_INVALID',
+      `Array length at ${path} changed during validation.`,
+      path
+    );
   }
   return snapshot;
 }
@@ -61,12 +94,15 @@ function assertRule(raw: unknown, index: number): KiteCompletenessRule {
     : undefined;
   if (
     typeof id !== 'string' ||
+    id.trim().length === 0 ||
     typeof collection !== 'string' ||
-    typeof obligationId !== 'string'
+    collection.trim().length === 0 ||
+    typeof obligationId !== 'string' ||
+    obligationId.trim().length === 0
   ) {
     throw new KiteError(
       'KITE_RULES_INVALID',
-      'Completeness rule must have own string id, collection, and obligationId.',
+      'Completeness rule must have own non-empty string id, collection, and obligationId.',
       `completeness.${index}`
     );
   }
@@ -88,7 +124,9 @@ function signedCollectionsById(
     );
   }
   const declarations = assertDenseArray<unknown>(
-    hasOwn(completeness, 'declarations') ? completeness.declarations : undefined,
+    hasOwn(completeness, 'declarations')
+      ? completeness.declarations
+      : undefined,
     'completeness.declarations',
     'Completeness declarations must be an array.'
   );
@@ -112,12 +150,14 @@ function signedCollectionsById(
     const signed = hasOwn(record, 'signed') ? record.signed : undefined;
     if (
       typeof id !== 'string' ||
+      id.trim().length === 0 ||
       typeof collection !== 'string' ||
+      collection.trim().length === 0 ||
       typeof signed !== 'boolean'
     ) {
       throw new KiteError(
         'KITE_RULES_INVALID',
-        'Completeness declaration must have own string id, string collection, and boolean signed.',
+        'Completeness declaration must have own non-empty string id, non-empty string collection, and boolean signed.',
         path
       );
     }
@@ -202,10 +242,10 @@ export function openRequirementIds(
   const out: string[] = [];
   for (let i = 0; i < checked.length; i += 1) {
     const id = checked[i];
-    if (typeof id !== 'string') {
+    if (typeof id !== 'string' || id.trim().length === 0) {
       throw new KiteError(
         'KITE_RULES_INVALID',
-        'Require id must be a string.',
+        'Require id must be a non-empty string.',
         `rules.require.${i}`
       );
     }

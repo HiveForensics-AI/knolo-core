@@ -134,9 +134,13 @@ function produceRun(pack: DomainPackV1, catalog: EvidenceCatalog, limits: Produc
     dates.set(hit.evidence.id, bucket);
   }
   for (const [evidenceId, bucket] of dates) {
-    if (bucket.validFrom.size > 1 || bucket.validUntil.size > 1) {
-      diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AMBIGUOUS_DATE', `evidence.${evidenceId}`, 'More than one explicit date was found. None was applied.'));
+    // Only the ambiguous field is dropped; the other field can still be unambiguous.
+    if (bucket.validFrom.size > 1) {
+      diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AMBIGUOUS_DATE', `evidence.${evidenceId}.validFrom`, 'More than one explicit date was found. None was applied.'));
       bucket.validFrom.clear();
+    }
+    if (bucket.validUntil.size > 1) {
+      diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AMBIGUOUS_DATE', `evidence.${evidenceId}.validUntil`, 'More than one explicit date was found. None was applied.'));
       bucket.validUntil.clear();
     }
     const from = [...bucket.validFrom][0];
@@ -215,7 +219,7 @@ function matchRule(rule: DomainRule, evidence: EvidenceObject, limits: ProducerL
   if (rule.kind === 'metadata') hits = matchMetadata(rule, evidence);
   else if (rule.kind === 'authority') hits = matchAuthority(rule, evidence);
   else if (!rule.pattern) hits = [];
-  else if (rule.kind === 'clause') hits = matchClause(rule, evidence, cap, diagnostics);
+  else if (rule.kind === 'clause') return matchClause(rule, evidence, cap, diagnostics);
   else if (rule.kind === 'heading' || rule.kind === 'section') hits = matchHeading(rule, evidence, cap, diagnostics);
   else if (rule.patternMode === 'regex') hits = matchRegex(rule, evidence, cap, limits, diagnostics);
   else hits = matchExact(rule, evidence, cap, limits, diagnostics);
@@ -267,23 +271,21 @@ function matchHeading(rule: DomainRule, evidence: EvidenceObject, cap: number, d
     }
     offset += line.length + 1;
   }
+  if (rule.kind === 'section' && rule.targetPattern && !headings.has(rule.targetPattern)) return [];
   if (hits.length > cap) {
     diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
     hits.length = cap;
   }
-  if (rule.kind === 'section' && rule.targetPattern && !headings.has(rule.targetPattern)) return [];
   return hits;
 }
 
 function matchExact(rule: DomainRule, evidence: EvidenceObject, cap: number, limits: ProducerLimits, diagnostics: CegDiagnostic[]): Hit[] {
   const pattern = rule.pattern ?? '';
   // One past the cap, so an overflow is detected instead of silently truncated.
-  const spans = findExact(evidence.text, pattern, cap + 1);
+  const spans = findExact(evidence.text, pattern, cap + 1, rule.excludePattern);
   const hits: Hit[] = [];
   let missingDate = false;
   for (const span of spans) {
-    const line = lineAt(evidence.text, span.start);
-    if (rule.excludePattern && line.text.includes(rule.excludePattern)) continue;
     const excerpt = evidence.text.slice(span.start, span.end);
     const hit = hitOf(rule, evidence, span.start, span.end, excerpt);
     if (rule.kind === 'date' || rule.dateField) {
@@ -348,13 +350,16 @@ const CLAUSE_CUES = ['unless', 'notwithstanding', 'subject to', 'provided that',
 function matchClause(rule: DomainRule, evidence: EvidenceObject, cap: number, diagnostics: CegDiagnostic[]): Hit[] {
   const template = rule.pattern ?? '';
   const hits: Hit[] = [];
+  const headingAt = rule.headingContext ? headingCursor(evidence.text) : null;
   for (const sentence of boundedSentences(evidence.text)) {
     const parsed = parseClause(template, sentence.text);
     if (!parsed) continue;
     if (rule.modal && parsed.modal !== rule.modal) continue;
     if (rule.verb && parsed.verb !== rule.verb) continue;
     if (rule.excludePattern && sentence.text.includes(rule.excludePattern)) continue;
+    if (headingAt && headingAt(sentence.start) !== rule.headingContext) continue;
     hits.push(hitOf(rule, evidence, sentence.start, sentence.end, sentence.text));
+    if (hits.length > cap) break;
   }
   if (hits.length > cap) {
     diagnostics.push(diagnostic('error', 'CEG_PRODUCER_RULE_LIMIT', `rules.${rule.id}`, `Rule "${rule.id}" exceeded the match budget.`));
@@ -426,6 +431,23 @@ function parseClause(template: string, sentence: string): { modal: string; verb:
 
 function isClauseVerb(token: string): boolean {
   return /^[A-Za-z][A-Za-z-]{2,24}$/.test(token) && token.toLowerCase() !== 'not';
+}
+
+// boundedSentences yields increasing starts. As in nearestHeading, only
+// lines starting strictly before the requested position contribute.
+function headingCursor(text: string): (index: number) => string | null {
+  let offset = 0;
+  let last: string | null = null;
+  return (index) => {
+    while (offset < index) {
+      const newline = text.indexOf('\n', offset);
+      const end = newline < 0 ? text.length : newline;
+      const heading = headingText(text.slice(offset, end));
+      if (heading) last = heading;
+      offset = end + 1;
+    }
+    return last;
+  };
 }
 
 function nearestHeading(text: string, index: number): string | null {
@@ -537,7 +559,7 @@ function hitOf(rule: DomainRule, evidence: EvidenceObject, start: number, end: n
   return { rule, evidence, start, end, excerpt };
 }
 
-function findExact(text: string, pattern: string, cap: number): Array<{ start: number; end: number }> {
+function findExact(text: string, pattern: string, cap: number, excludePattern?: string): Array<{ start: number; end: number }> {
   const spans: Array<{ start: number; end: number }> = [];
   if (pattern.length === 0) return spans;
   let from = 0;
@@ -545,7 +567,16 @@ function findExact(text: string, pattern: string, cap: number): Array<{ start: n
     const start = text.indexOf(pattern, from);
     if (start < 0) break;
     const end = start + pattern.length;
-    if (isBoundary(text, start, end)) spans.push({ start, end });
+    if (isBoundary(text, start, end)) {
+      if (excludePattern && lineAt(text, start).text.includes(excludePattern)) {
+        // Every remaining start on this line would be excluded too.
+        const newline = text.indexOf('\n', start);
+        if (newline < 0) break;
+        from = newline + 1;
+        continue;
+      }
+      spans.push({ start, end });
+    }
     from = start + 1;
     if (from > text.length) break;
   }

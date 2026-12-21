@@ -348,6 +348,7 @@ function validateCheckpoint(
     checkpoint.requestId !== requestId ||
     !Number.isSafeInteger(checkpoint.offset) ||
     checkpoint.offset < 0 ||
+    Object.is(checkpoint.offset, -0) ||
     (checkpoint.totalBytes !== undefined &&
       (!Number.isSafeInteger(checkpoint.totalBytes) ||
         checkpoint.totalBytes < checkpoint.offset))
