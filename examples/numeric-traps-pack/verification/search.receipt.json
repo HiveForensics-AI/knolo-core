@@ -1,0 +1,130 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "f1da595db0bf0583e31f838fffca07518381193770f1db2868f394b1bc290aa5",
+    "stateRoot": "sha256-6b7af1a5f0d4e2b05e7b394235a3602f28257b7d1e4521ea8a67f6c6e71babfd"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_44d27ee4809240dd96e32090",
+    "createdAt": "2026-12-11T14:31:48.402Z",
+    "imageId": "skills",
+    "byteSha256": "f1da595db0bf0583e31f838fffca07518381193770f1db2868f394b1bc290aa5",
+    "stateRoot": "sha256-6b7af1a5f0d4e2b05e7b394235a3602f28257b7d1e4521ea8a67f6c6e71babfd",
+    "query": "money cents rounding",
+    "match": "partial",
+    "hitCount": 3,
+    "durationMs": 43,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-6b7af1a5f0d4e2b05e7b394235a3602f28257b7d1e4521ea8a67f6c6e71babfd",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 3,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "money",
+              "phrase": false
+            },
+            {
+              "text": "cents",
+              "phrase": false
+            },
+            {
+              "text": "rounding",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-860f19fff63b752e1146c5f45e5abdfd6788d2f60229f1fb517af5387d116dc0",
+      "hits": [
+        {
+          "objectId": "sha256-34c933dcc182c03deaa8fd8b11db32e1731970fce51ff884ce157e3b9a975597",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c07eab771437aeed498f6c2e0c384af238b660dfc0053343b33436694e5c2ec4",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f2a8907e9246577c90d6e7c3634462fc262ae860b5cdec6a1ffc7d50d75e97f9",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-eaaf2bf5430f52601b2c8d1048761a30adb0fe0f3ad4c76318b54bb8c6ea44db"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-6b7af1a5f0d4e2b05e7b394235a3602f28257b7d1e4521ea8a67f6c6e71babfd",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-860f19fff63b752e1146c5f45e5abdfd6788d2f60229f1fb517af5387d116dc0",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-34c933dcc182c03deaa8fd8b11db32e1731970fce51ff884ce157e3b9a975597",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-c07eab771437aeed498f6c2e0c384af238b660dfc0053343b33436694e5c2ec4",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-f2a8907e9246577c90d6e7c3634462fc262ae860b5cdec6a1ffc7d50d75e97f9",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-9d35d84ddab000dfc49045d9535be1fa4037814703ba69bc4ccf48f427ef4dfd"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-34c933dcc182c03deaa8fd8b11db32e1731970fce51ff884ce157e3b9a975597",
+        "start": 0,
+        "end": 777
+      },
+      {
+        "objectId": "sha256-c07eab771437aeed498f6c2e0c384af238b660dfc0053343b33436694e5c2ec4",
+        "start": 0,
+        "end": 369
+      },
+      {
+        "objectId": "sha256-f2a8907e9246577c90d6e7c3634462fc262ae860b5cdec6a1ffc7d50d75e97f9",
+        "start": 0,
+        "end": 277
+      }
+    ]
+  }
+}
