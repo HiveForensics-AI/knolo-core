@@ -1,0 +1,1 @@
+{"mcpServers":{"knolo":{"alwaysAllow":["knolo_search","knolo_get","knolo_verify","knolo_status"],"args":["-y","@knolo/mcp@0.2.5","--config","/absolute/knolo-mcp.json"],"command":"npx","disabled":false,"env":{},"timeout":60}}}
