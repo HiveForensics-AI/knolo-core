@@ -124,6 +124,15 @@ test('omitted imageIds scopes status, verify, and search to caller-visible mount
       ['shared-skills']
     );
     assert.equal(helperVerify[0].stateRoot, sharedImage.stateRoot);
+    for (const caller of [helper, owner]) {
+      for (const imageId of ['', '   ', null, 0]) {
+        await assert.rejects(
+          () => service.verify(imageId, caller),
+          (error) =>
+            error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+        );
+      }
+    }
 
     // Search without imageIds only searches shared-skills and never leaks private hits.
     const sharedHit = await service.search({ query: 'refunds' }, helper);
