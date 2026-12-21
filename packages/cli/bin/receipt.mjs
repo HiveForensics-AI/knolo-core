@@ -50,11 +50,28 @@ A receipt is an integrity check. It does not mean a claim is proven.
 Evidence verify checks the record digest and the image pins. It does not replay the tool.`;
 }
 
+const EXPORT_FLAGS = new Set([
+  '--all',
+  '--audit-dir',
+  '--config',
+  '--policy',
+  '--out',
+  '--out-dir',
+  '--pack-ref',
+  '--principal',
+  '--redact',
+]);
+const VERIFY_FLAGS = new Set(['--pack']);
+const CITE_FLAGS = new Set(['--pack', '--out']);
+
 async function exportReceipt(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, EXPORT_FLAGS);
   if (flags.all) {
     if (positional.length !== 0) throw new Error(usage());
     return exportAllReceipts(flags, options);
+  }
+  if (flags.outDir) {
+    throw new Error('--out-dir requires --all. Nothing was written.');
   }
   const receiptId = positional[0];
   if (!receiptId || positional.length !== 1) throw new Error(usage());
@@ -348,7 +365,7 @@ async function assertDirectoryTarget(outDir) {
 }
 
 async function verifyBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, VERIFY_FLAGS);
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack)
     throw new Error(usage());
@@ -373,7 +390,7 @@ async function verifyBundle(args, options) {
 }
 
 async function citeBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, CITE_FLAGS);
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack) {
     throw new Error(usage());
@@ -709,11 +726,14 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, allowedFlags) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (arg.startsWith('--') && !allowedFlags.has(arg)) {
+      throw new Error(`Unknown option ${arg}.`);
+    }
     if (arg === '--redact') {
       flags.redact = true;
       continue;
