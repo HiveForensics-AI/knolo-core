@@ -193,6 +193,31 @@ export type KnoloSearchResult = {
   }>;
 };
 
+export type KnoloSearchComparisonRequest = {
+  baselineImageId: string;
+  candidateImageId: string;
+  query: string;
+  limit?: number;
+};
+
+type ComparedSearch = KnoloSearchResult['receipts'][number] & {
+  hitCount: number;
+};
+
+export type KnoloSearchComparison = {
+  baseline: ComparedSearch;
+  candidate: ComparedSearch;
+  samePolicy: boolean;
+  samePrincipal: boolean;
+  lostAllHits: boolean;
+  fellBackToPartial: boolean;
+  ranks: Array<{
+    objectId: string;
+    baselineRank: number | null;
+    candidateRank: number | null;
+  }>;
+};
+
 export type KnoloGetRequest = {
   imageId: string;
   objectId: string;
@@ -542,6 +567,64 @@ export class KnoloOpenClawService {
       }
     }
     return { version: 1, hits, receipts };
+  }
+
+  /** Compare two independently limited searches, replaying both audit records. */
+  async compareSearch(
+    request: KnoloSearchComparisonRequest,
+    caller: KnoloCaller
+  ): Promise<KnoloSearchComparison> {
+    const { baselineImageId, candidateImageId, query, limit } = request;
+    if (baselineImageId === candidateImageId) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'Choose two distinct mounts.'
+      );
+    }
+    // Check both mounts before writing either receipt. Keep the same caller
+    // and mounted snapshots across the two searches and both replays.
+    const identity = { ...caller };
+    const baseline = this.readAuthorizedMount(baselineImageId, identity);
+    const candidate = this.readAuthorizedMount(candidateImageId, identity);
+    if (this.#config.maxAuditRecords < 2) {
+      throw new KnoloPluginError(
+        'AUDIT_UNAVAILABLE',
+        'Search comparison requires space for two audit records.'
+      );
+    }
+    const mounts = this.#mounts;
+    const assertCurrent = () => {
+      if (this.#mounts !== mounts) {
+        throw new KnoloPluginError(
+          'STATE_ROOT_MISMATCH',
+          'Mounts reloaded during search comparison.'
+        );
+      }
+    };
+    const run = (id: string) =>
+      this.search({ query, limit, imageIds: [id] }, identity, assertCurrent);
+    const left = await run(baselineImageId);
+    assertCurrent();
+    const right = await run(candidateImageId);
+    // Check after both writes: audit rotation during the second search
+    // can evict the first receipt even when the record limit allows two.
+    for (const result of [left, right]) {
+      assertCurrent();
+      await this.verifyReceipt(result.receipts[0].receiptId);
+    }
+    assertCurrent();
+    return {
+      baseline: { ...left.receipts[0], hitCount: left.hits.length },
+      candidate: { ...right.receipts[0], hitCount: right.hits.length },
+      samePolicy:
+        baseline.image.commit.policyRoot === candidate.image.commit.policyRoot,
+      samePrincipal: baseline.principal === candidate.principal,
+      lostAllHits: left.hits.length > 0 && right.hits.length === 0,
+      fellBackToPartial:
+        left.receipts[0].match === 'all' &&
+        right.receipts[0].match === 'partial',
+      ranks: compareRanks(left.hits, right.hits),
+    };
   }
 
   async get(
@@ -1434,6 +1517,19 @@ async function loadMount(
     );
   }
   return { config, image, policy, byteSha256, size, mtimeNs };
+}
+
+function compareRanks(baseline: KnoloSearchHit[], candidate: KnoloSearchHit[]) {
+  const ranks = (hits: KnoloSearchHit[]) =>
+    new Map(hits.map((hit, index) => [hit.objectId, index + 1]));
+  const left = ranks(baseline);
+  const right = ranks(candidate);
+  const ids = new Set([...left.keys(), ...right.keys()]);
+  return Array.from(ids, (objectId) => ({
+    objectId,
+    baselineRank: left.get(objectId) ?? null,
+    candidateRank: right.get(objectId) ?? null,
+  }));
 }
 
 function normalizeQuery(query: string, maxBytes: number): string {
