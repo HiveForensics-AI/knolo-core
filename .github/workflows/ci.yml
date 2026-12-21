@@ -443,3 +443,46 @@ jobs:
         run: docker build -f packages/mcp/Dockerfile -t knolo-mcp:smoke .
       - name: Smoke the stdio image
         run: node packages/mcp/scripts/docker-smoke.mjs
+  llama-stack-smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: Build the local MCP server
+        run: |
+          npm run build --workspace @knolo/core
+          npm run build --workspace @knolo/mcp
+      - name: Install the Llama Stack example
+        run: python -m pip install -r examples/llama-stack/requirements.txt
+      - name: Validate registration configuration
+        run: python -m unittest discover -s examples/llama-stack/tests -v
+      - name: Start the stdio-to-SSE bridge and smoke it
+        run: |
+          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
+          export KNOLO_MCP_CONFIG="$config"
+          npx --yes supergateway@3.3.2 --port 8002 --stdio "node packages/mcp/bin/knolo-mcp.mjs --config $KNOLO_MCP_CONFIG" > /tmp/knolo-supergateway.log 2>&1 &
+          bridge_pid=$!
+          trap 'kill "$bridge_pid" 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import socket
+          import time
+          for attempt in range(30):
+              try:
+                  with socket.create_connection(("127.0.0.1", 8002), timeout=1):
+                      break
+              except OSError:
+                  time.sleep(1)
+          else:
+              raise SystemExit("Supergateway did not open port 8002")
+          PY
+          KNOLO_MCP_SSE_URL=http://127.0.0.1:8002/sse python examples/llama-stack/smoke.py
+          cat /tmp/knolo-supergateway.log

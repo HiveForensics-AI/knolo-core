@@ -183,6 +183,7 @@ operational guides for Knolo.
   process does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. Bind mcpo to localhost and set an API key. A missing config fails
   closed.
+- [Llama Stack](integrations/llama-stack.md) — a Python agent example that registers the published Knolo MCP server through a local stdio-to-SSE bridge. A model-free smoke checks the bridge and one query receipt. Knolo does not call a model.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. The config and the pinned image must be readable inside the sandbox.
