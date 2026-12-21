@@ -170,7 +170,16 @@ function hasBuiltinBrand(value: object): boolean {
     }
   }
   if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
-  if (!ERROR_IS_ERROR && typeof structuredClone === 'function') {
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') return true;
+  } catch {
+    return true;
+  }
+  if (
+    !ERROR_IS_ERROR &&
+    typeof structuredClone === 'function' &&
+    Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)
+  ) {
     try {
       return structuredClone(value) instanceof Error;
     } catch {
