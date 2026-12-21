@@ -607,10 +607,15 @@ async function cmdAddLocal(args) {
     throw createError(`Source path does not exist: ${sourcePath}`);
 
   const config = readConfig();
+  // The config is shared between systems, so a relative path typed with Windows
+  // separators is stored with "/". path.sep leaves a POSIX backslash alone.
+  const portable = path.isAbsolute(sourcePath)
+    ? sourcePath
+    : sourcePath.replaceAll(path.sep, '/');
   const normalized =
-    sourcePath.startsWith('.') || path.isAbsolute(sourcePath)
-      ? sourcePath
-      : `./${sourcePath}`;
+    portable.startsWith('.') || path.isAbsolute(portable)
+      ? portable
+      : `./${portable}`;
   const existing = config.sources.find((s) => s.name === name);
   if (existing) {
     existing.path = normalized;

@@ -2966,6 +2966,36 @@ test('add updates existing source path', () => {
   assert.equal(config.sources[0].path, './knowledge-base');
 });
 
+test('add stores a relative source path with forward slashes', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-add-portable-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  mkdirSync(path.join(cwd, 'notes', 'guides'), { recursive: true });
+  const add = (sourcePath) => {
+    const result = spawnSync(
+      process.execPath,
+      [cliPath, 'add', 'docs', sourcePath],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(
+      readFileSync(path.join(cwd, 'knolo.config.json'), 'utf8')
+    ).sources[0].path;
+  };
+
+  // path.join types the separator of this system, as shell completion does.
+  assert.equal(add(path.join('notes', 'guides')), './notes/guides');
+  assert.equal(add(`.${path.sep}${path.join('notes', 'guides')}`), './notes/guides');
+  assert.equal(add('./notes/guides'), './notes/guides');
+  const absolute = path.join(cwd, 'notes', 'guides');
+  assert.equal(add(absolute), absolute);
+
+  if (process.platform !== 'win32') {
+    mkdirSync(path.join(cwd, 'notes\\guides'));
+    assert.equal(add('notes\\guides'), './notes\\guides');
+  }
+});
+
 test('icp init copies the bundled scaffold', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-icp-init-'));
   const target = path.join(cwd, 'demo');
