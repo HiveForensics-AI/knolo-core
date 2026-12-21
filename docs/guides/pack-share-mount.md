@@ -150,6 +150,12 @@ does not copy the image and it does not write `knolo.lock.json`.
 
 ## Mount the copied image
 
+When mounting `publisher/slug@version`, `knolo mount add` checks that the
+policy allows the same principal to query and read chunks before contacting
+the registry. It checks the policy root against the downloaded V5 image
+before installing it. A policy failure leaves the cache entry and lockfile
+unchanged, so you can retry with a matching policy and version.
+
 Copy `skills.v5` and `policy.json`. Check the copy with `knolo verify`.
 `knolo mount add` writes `knolo-mcp.json` with the absolute path, the pin,
 and the principal the policy allows. For this image that principal is
