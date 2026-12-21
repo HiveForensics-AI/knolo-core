@@ -6,6 +6,7 @@ Indexes are execution-only. They are not hashed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date as _calendar_date
 
 from .jsoncanon import Json, digest_json, utf16_cmp
 
@@ -326,7 +327,7 @@ def _normalize_binding(
     authority_json = item.get("authority")
     if authority_json is None:
         authority = None
-    elif authority_json.kind == "int":
+    elif authority_json.kind == "int" and -_MAX_SAFE <= authority_json.as_int() <= _MAX_SAFE:  # type: ignore[operator]
         authority = authority_json.as_int()
     else:
         return None
@@ -377,7 +378,22 @@ def _optional_date(value: Json | None) -> str | None | object:
 def _is_date(value: str) -> bool:
     if len(value) != 10 or value[4] != "-" or value[7] != "-":
         return False
-    return all(index in (4, 7) or char.isdigit() for index, char in enumerate(value))
+    if not all(
+        index in (4, 7) or ("0" <= char <= "9")
+        for index, char in enumerate(value)
+    ):
+        return False
+    year = int(value[0:4])
+    month = int(value[5:7])
+    day = int(value[8:10])
+    # Match JavaScript Date.UTC full-year round-trip behavior where years 0..99 map to 1900..1999.
+    if year < 100:
+        return False
+    try:
+        _calendar_date(year, month, day)
+    except ValueError:
+        return False
+    return True
 
 
 def graph_json(graph: Graph) -> Json:
