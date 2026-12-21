@@ -33,6 +33,7 @@
     "release:metadata": "node scripts/check-release-metadata.mjs",
     "release:check": "npm run build --workspaces --if-present && node scripts/check-v5-release.mjs && node scripts/check-release-metadata.mjs && npm run docs:check && npm run release:packages && npm run release:archives",
     "icp:local": "bash tests/icp-local/run-local.sh",
+    "benchmark:query:sessions": "npm run build --workspace @knolo/core && node packages/core/scripts/benchmark-query-sessions.mjs",
     "benchmark:vqf": "npm run build --workspace @knolo/core && node packages/core/scripts/benchmark-vqf.mjs",
     "benchmark:vqf:tables": "npm run build --workspace @knolo/core && node packages/core/scripts/benchmark-vqf-tables.mjs",
     "benchmark:vqf:objects": "npm run build --workspace @knolo/core && node packages/core/scripts/benchmark-vqf-objects.mjs",

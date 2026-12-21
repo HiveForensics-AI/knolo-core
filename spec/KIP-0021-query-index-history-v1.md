@@ -24,6 +24,33 @@ contents before it can be used. Query evaluation still applies the existing
 full EQL matching and ordering rules; the index only narrows safe candidates.
 Text search remains semantically checked by the query evaluator.
 
+## Owned query sessions
+
+`createKnowledgeQuerySessionV5(input, index?)` creates an explicit reusable query
+session from serialized V5 bytes or a mounted image's bytes. Construction copies
+the input before parsing and verification. The optional index is copied and
+verified against that private image. Mutable wrapper fields are never trusted.
+
+The returned `KnowledgeQuerySessionV5` exposes fixed `stateRoot` and
+`commitDigest` values and `query(expressionOrPlan)`. Queries use the same plan
+validation, matching, joins, ordering, limits, hit layout and digest domains as
+`queryKnowledgeImageV5`. Repeated queries retain the privately owned image and
+index instead of remounting or revalidating caller-owned data. Results remain
+verifiable with `verifyKnowledgeQueryResultV5`.
+
+The session never exposes its owned image, objects or index. Mutating caller
+bytes, metadata or postings after construction cannot change its state. Each
+query produces fresh result containers. A session is a fixed snapshot; hosts
+must create and publish a new one when adopting another image. No global cache,
+automatic refresh, disk persistence or policy decision is introduced. Existing
+public query and replay entry points continue to verify their input on each
+call.
+
+Construction retains image bytes and parsed records, plus optional index data,
+for the lifetime of the session. Hosts are responsible for image-size limits
+and releasing references when replacing sessions. This trades retained memory
+and initial verification for lower repeated-query cost.
+
 ## Query history
 
 `KnowledgeQueryHistoryV1` is an append-only sequence of verified query records.
