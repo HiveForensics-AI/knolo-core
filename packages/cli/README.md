@@ -330,6 +330,9 @@ knolo v5 query ./dist/knowledge.v5 \
 knolo explain ./query-result.json --pack ./dist/knowledge.v5
 ```
 
+For both `knolo query` and `knolo v5 query`, give `--receipt` a new file path.
+If the path already exists, the command fails and leaves every existing file unchanged.
+
 V5 images are never mounted through the V4 pack query API. Semantic sidecars
 currently target V4 packs and are rejected for V5 images with a contract-specific
 message.

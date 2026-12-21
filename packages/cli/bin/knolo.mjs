@@ -1100,6 +1100,20 @@ function querySnippet(text) {
   return normalized.slice(0, splitPair ? limit - 1 : limit);
 }
 
+function writeQueryReceipt(file, receipt) {
+  const target = path.resolve(process.cwd(), file);
+  try {
+    writeFileSync(target, `${JSON.stringify(receipt, null, 2)}\n`, {
+      flag: 'wx',
+    });
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw error;
+    throw createError(
+      `Refusing to overwrite ${target}. Choose a new --receipt path. Nothing was written.`
+    );
+  }
+}
+
 async function cmdQuery(core, args) {
   const { positional, opts } = parseQueryArgs(args);
   const question = positional.join(' ').trim();
@@ -1137,10 +1151,7 @@ async function cmdQuery(core, args) {
       ? core.queryWithReceipt(kb, question, { topK })
       : null;
   if (receiptResult && opts.receipt) {
-    writeFileSync(
-      path.resolve(process.cwd(), opts.receipt),
-      `${JSON.stringify(receiptResult.receipt, null, 2)}\n`
-    );
+    writeQueryReceipt(opts.receipt, receiptResult.receipt);
   }
   const rawHits = receiptResult?.hits ?? core.query(kb, question, { topK });
   const hits = rawHits.map((hit) => ({
@@ -1194,10 +1205,7 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   const image = core.mountKnowledgeImageV5(bytes);
   const result = core.queryKnowledgeImageV5(image, expression);
   if (opts.receipt) {
-    writeFileSync(
-      path.resolve(process.cwd(), opts.receipt),
-      `${JSON.stringify(result, null, 2)}\n`
-    );
+    writeQueryReceipt(opts.receipt, result);
   }
   const objects = new Map(image.objects.map((object) => [object.id, object]));
   const hits = result.hits.map((hit) => {
