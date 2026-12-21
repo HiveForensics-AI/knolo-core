@@ -315,6 +315,73 @@ test('python line ranges end at the last line of the block', async () => {
   ]);
 });
 
+test('symbol names keep their leading underscores', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'cache.py'),
+    [
+      'class Cache:',
+      '    def __init__(self, size):',
+      '        self.size = size',
+      '',
+      '    def _evict(self):',
+      '        return None',
+      '',
+      '    def evict(self):',
+      '        return self._evict()',
+      '',
+      '',
+      'def _(message):',
+      '    return message',
+      '',
+    ].join('\n')
+  );
+  await writeFile(path.join(dir, '__init__.py'), 'from .cache import Cache\n');
+  await writeFile(
+    path.join(dir, 'store.ts'),
+    [
+      'export function _internal(): number {',
+      '  return 1;',
+      '}',
+      '',
+      'export function internal(): number {',
+      '  return _internal();',
+      '}',
+      '',
+      'export class Store {',
+      "  '-reset'(): void {}",
+      '}',
+      '',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  const names = chunks
+    .filter((chunk) => chunk.kind !== 'structure')
+    .map((chunk) => `${chunk.kind}:${chunk.name}`)
+    .sort();
+  // A private helper and its public twin must not collapse into one name.
+  // A quoted member name still drops the dash it cannot keep.
+  assert.deepEqual(names, [
+    'class:Cache',
+    'class:Store',
+    'function:_',
+    'function:_internal',
+    'function:internal',
+    'method:__init__',
+    'method:_evict',
+    'method:evict',
+    'method:reset',
+  ]);
+  const init = chunks.find(
+    (chunk) => chunk.kind === 'method' && chunk.name === '__init__'
+  );
+  assert.equal(init.id, 'chunk/cache.py#L2-L3/method/__init__');
+  const packageStructure = chunks.find(
+    (chunk) => chunk.kind === 'structure' && chunk.path === '__init__.py'
+  );
+  assert.equal(packageStructure.name, '__init__');
+});
+
 test('structure signatures omit class and arrow bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
