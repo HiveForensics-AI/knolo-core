@@ -39,8 +39,9 @@ test('runKarCli rejects extra positional arguments and cross-subcommand flags', 
     () => runKarCli(['coverage', 'verify', 'dir1', '--out', 'x']),
     /Unknown kar option "--out" for coverage verify/
   );
+  // Unknown options fail in the common parser before subcommand validation.
   await assert.rejects(
     () => runKarCli(['evaluate', '--image', 'a', '--graph', 'b', '--plan', 'c', '--query', 'q', '--__proto__', 'x']),
-    /Unknown kar option "--__proto__" for evaluate/
+    { message: /^Unknown kar option "--__proto__"\.\nUsage: knolo kar / }
   );
 });
