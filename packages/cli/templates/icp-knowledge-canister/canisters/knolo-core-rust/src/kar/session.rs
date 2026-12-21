@@ -1095,7 +1095,9 @@ fn cbor_to_json(value: &CborValue) -> Result<Json, String> {
         CborValue::UInt(item) => i64::try_from(*item)
             .map(Json::Int)
             .map_err(|_| "KAR metadata integer is out of range".to_string()),
-        CborValue::NInt(item) => Ok(Json::Int(*item)),
+        CborValue::NInt(item) => i64::try_from(*item)
+            .map(Json::Int)
+            .map_err(|_| "KAR metadata integer is out of range".to_string()),
         CborValue::Text(item) => Ok(Json::String(item.clone())),
         // A byte string is a Uint8Array in the TypeScript projection.
         // JSON.stringify and canonicalize both turn that into decimal index keys.
