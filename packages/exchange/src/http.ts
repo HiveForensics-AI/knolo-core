@@ -11,8 +11,28 @@ export type HttpResult = {
   body: Uint8Array;
 };
 
+/** How long a peer may stay silent before a request to it fails. */
+const PEER_IDLE_TIMEOUT_MS = 60_000;
+/** Largest delay Node timers honor; a larger one fires after 1 ms. */
+const MAX_TIMER_MS = 2_147_483_647;
+
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+export function peerIdleTimeout(value: unknown): number {
+  if (value === undefined) return PEER_IDLE_TIMEOUT_MS;
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > MAX_TIMER_MS
+  ) {
+    throw new Error(
+      `V5 exchange idleTimeoutMs must be an integer from 1 to ${MAX_TIMER_MS}.`
+    );
+  }
+  return value;
 }
 
 export async function httpsJson(
@@ -23,6 +43,7 @@ export async function httpsJson(
     headers?: Record<string, string>;
     caPath?: string;
     range?: string;
+    idleTimeoutMs?: number;
   }
 ): Promise<HttpResult> {
   if (
@@ -84,6 +105,9 @@ export async function httpsJson(
   ) {
     throw new Error('V5 exchange range header is invalid.');
   }
+  const idleTimeoutMs = peerIdleTimeout(
+    hasOwn(options, 'idleTimeoutMs') ? options.idleTimeoutMs : undefined
+  );
   const hostname = requestHostname(target.hostname);
   const ca = caPath ? readFileSync(caPath) : undefined;
   const requestOptions: RequestOptions = {
@@ -100,6 +124,7 @@ export async function httpsJson(
     ...(ca ? { ca } : {}),
     ...tlsServerName(hostname),
     agent: false,
+    timeout: idleTimeoutMs,
   };
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -134,6 +159,10 @@ export async function httpsJson(
     req.on('error', (error) => {
       if (limited) return;
       fail(error);
+    });
+    req.on('timeout', () => {
+      fail(new Error('V5 exchange peer stopped responding.'));
+      req.destroy();
     });
     if (body) req.write(Buffer.from(body));
     req.end();
