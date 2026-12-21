@@ -601,3 +601,22 @@ test('returned spans reject unknown fields and omitted hitCount still enforces m
     /match does not agree with its result/
   );
 });
+
+test('a caller-redacted SEARCH bundle rejects query text that omits plan.search', () => {
+  const image = imageWith('billing note');
+  const valid = redact(queryBundle(image));
+  assert.equal(valid.receipt.queryResult.plan.textQuery, undefined);
+  assert.equal(valid.receipt.queryResult.plan.search, 'billing');
+  assert.equal(verifyKnoloReceiptBundleV1(valid, image.bytes).ok, true);
+
+  const tampered = structuredClone(valid);
+  tampered.receipt.query = 'FROM chunk SEARCH "unrelated" LIMIT 5';
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(tampered, image.bytes),
+    /query text does not match its plan/
+  );
+
+  const escaped = structuredClone(valid);
+  escaped.receipt.query = 'FROM chunk SEARCH "Billing" LIMIT 5';
+  assert.equal(verifyKnoloReceiptBundleV1(escaped, image.bytes).ok, true);
+});
