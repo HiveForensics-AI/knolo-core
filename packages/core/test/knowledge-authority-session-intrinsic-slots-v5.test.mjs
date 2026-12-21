@@ -163,6 +163,24 @@ test('authoritySessionRootV1 and verifyKnowledgeAuthoritySessionWithEd25519 reje
     () => Object.setPrototypeOf(new Date(0), Object.prototype),
     () => Object.setPrototypeOf(/abc/, null),
     () => Object.setPrototypeOf(new Error('e'), Object.prototype),
+    // An Error stripped of its prototype can spoof the toString brand on
+    // runtimes without Error.isError by owning Symbol.toStringTag = 'Object'.
+    () => {
+      const stripped = Object.setPrototypeOf(new Error('e'), null);
+      Object.defineProperty(stripped, Symbol.toStringTag, {
+        value: 'Object',
+        configurable: true,
+      });
+      return stripped;
+    },
+    () => {
+      const stripped = Object.setPrototypeOf(new Error('e'), Object.prototype);
+      Object.defineProperty(stripped, Symbol.toStringTag, {
+        value: 'Object',
+        configurable: true,
+      });
+      return stripped;
+    },
     () => Object.setPrototypeOf(new WeakMap(), Object.prototype),
     () => Object.setPrototypeOf(new WeakSet(), Object.prototype),
     () => Object.setPrototypeOf(new Boolean(true), Object.prototype),

@@ -104,10 +104,26 @@ function hasInternalSlot(probe: () => unknown): boolean {
 }
 
 function isErrorLike(value: object): boolean {
-  if (typeof NATIVE_IS_ERROR === 'function') {
-    return NATIVE_IS_ERROR(value);
+  if (typeof NATIVE_IS_ERROR === 'function' && NATIVE_IS_ERROR(value)) {
+    return true;
   }
-  return OBJECT_TO_STRING.call(value) === '[object Error]';
+  // On runtimes without Error.isError, Object.prototype.toString is the only
+  // brand probe left, and an Error whose prototype was stripped can spoof it
+  // with an own Symbol.toStringTag of 'Object'. Treat any own or inherited
+  // toStringTag as error-like so such a value is never accepted as a plain
+  // record.
+  if (hasOwn(value, Symbol.toStringTag)) {
+    return true;
+  }
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype && Symbol.toStringTag in value) {
+      return true;
+    }
+    return OBJECT_TO_STRING.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
 }
 
 function isExoticObject(value: object): boolean {
