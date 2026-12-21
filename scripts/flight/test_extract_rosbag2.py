@@ -197,5 +197,53 @@ class RosbagTests(unittest.TestCase):
         jsonschema.validate(document, schema)
 
 
+
+    def test_message_mapping_handles_string_slots_and_unset_slot_attributes(self):
+        class SingleSlot:
+            __slots__ = "armed"
+
+            def __init__(self, armed):
+                self.armed = armed
+
+        class PartialSlots:
+            __slots__ = ("armed", "connected")
+
+            def __init__(self, armed):
+                self.armed = armed
+
+        self.assertEqual(extract_rosbag2.message_mapping(SingleSlot(True)), {"armed": True})
+        self.assertEqual(extract_rosbag2.message_mapping(PartialSlots(False)), {"armed": False})
+
+    def test_bag_us_and_mavros_events_ignore_nonfinite_timestamps_and_none_flags(self):
+        self.assertEqual(extract_rosbag2.bag_us(float("inf")), 0)
+        self.assertEqual(extract_rosbag2.bag_us(float("-inf")), 0)
+        self.assertEqual(extract_rosbag2.bag_us(True), 0)
+        events = extract_rosbag2.collect([
+            record(MAVROS, 1_000_000, armed=None, connected=None, mode=""),
+            record(MAVROS, 2_000_000, armed=True, connected=True, mode="AUTO.LOITER"),
+        ])
+        self.assertEqual(pairs(events), [
+            ("arming", 2000, {"state": "armed"}),
+            ("nav-mode", 2000, {"mode": "AUTO.LOITER"}),
+        ])
+
+    def test_verify_connection_digests_checks_all_connections_of_same_msgtype(self):
+        class StubConn:
+            def __init__(self, msgtype, digest):
+                self.msgtype = msgtype
+                self.digest = digest
+
+        class StubStore:
+            def hash_rihs01(self, msgtype):
+                return "RIHS01_expected"
+
+        conns = [
+            StubConn(STATUS, "RIHS01_expected"),
+            StubConn(STATUS, "RIHS01_tampered"),
+        ]
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            extract_rosbag2.verify_connection_digests(conns, StubStore())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -119,16 +120,23 @@ def typestore_for(connections):
         ))
     if merged:
         typestore.register(merged)
-    checked = set()
+    verify_connection_digests(connections, typestore)
+    return typestore
+
+
+def verify_connection_digests(connections, typestore) -> None:
+    """Verify every connection carrying an RIHS01 digest, even when msgtypes repeat."""
+    hashes: dict[str, str] = {}
     for connection in connections:
         digest = getattr(connection, "digest", "")
-        if not digest or connection.msgtype in checked:
+        if not digest:
             continue
-        checked.add(connection.msgtype)
-        have = typestore.hash_rihs01(connection.msgtype)
+        have = hashes.get(connection.msgtype)
+        if have is None:
+            have = typestore.hash_rihs01(connection.msgtype)
+            hashes[connection.msgtype] = have
         if have != digest:
             raise ValueError(f"message type {connection.msgtype} hash mismatch")
-    return typestore
 
 
 def definition_map(connection, message_format, get_types_from_msg, get_types_from_idl) -> dict:
@@ -191,14 +199,24 @@ def message_mapping(message) -> dict:
         return message._asdict()
     slots = getattr(message, "__slots__", None)
     if slots:
-        return {name: getattr(message, name) for name in slots}
+        slot_names = (slots,) if isinstance(slots, str) else slots
+        mapped = {}
+        for name in slot_names:
+            value = getattr(message, name, _MISSING)
+            if value is not _MISSING:
+                mapped[name] = value
+        return mapped
     return {}
 
 
 def bag_us(timestamp_ns) -> int:
+    if isinstance(timestamp_ns, bool):
+        return 0
+    if isinstance(timestamp_ns, float) and not math.isfinite(timestamp_ns):
+        return 0
     try:
         value = int(timestamp_ns)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     if value < 0:
         return 0
@@ -248,12 +266,12 @@ def mavros_events(rows) -> list[dict]:
     previous_loss = None
     previous_mode = None
     for timestamp, fields in rows:
-        if "armed" in fields:
+        if fields.get("armed") is not None:
             state = "armed" if bool(fields["armed"]) else "disarmed"
             if state != previous_armed:
                 events.append(extract_ulog.make_event("arming", timestamp, {"state": state}))
                 previous_armed = state
-        if "connected" in fields:
+        if fields.get("connected") is not None:
             loss = 0 if bool(fields["connected"]) else 1
             if previous_loss is None:
                 previous_loss = loss
