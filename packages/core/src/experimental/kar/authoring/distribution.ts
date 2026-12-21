@@ -198,36 +198,151 @@ function interpretManifest(value: unknown): { ok: true; value: KarDistributionMa
   if (extraKeys(kar, ['file', 'semanticRoot', 'sha256'])) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar', 'Distribution CEG record has an unknown field.')] };
   }
-  if (own(image, 'file') !== 'knowledge.knolo'
-    || !isDigest(own(image, 'stateRoot'))
-    || !isDigest(own(image, 'objectRoot'))
-    || !isDigest(own(image, 'commitDigest'))
-    || !isDigest(own(image, 'knowledgeRoot'))
-    || !isDigest(own(image, 'sha256'))) {
+  const imageFile = own(image, 'file');
+  const stateRoot = own(image, 'stateRoot');
+  const objectRoot = own(image, 'objectRoot');
+  const commitDigest = own(image, 'commitDigest');
+  const knowledgeRoot = own(image, 'knowledgeRoot');
+  const imageSha256 = own(image, 'sha256');
+  if (imageFile !== 'knowledge.knolo'
+    || !isDigest(stateRoot)
+    || !isDigest(objectRoot)
+    || !isDigest(commitDigest)
+    || !isDigest(knowledgeRoot)
+    || !isDigest(imageSha256)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'image', 'Distribution image record is missing required fields or has invalid digests.')] };
   }
-  if (own(kar, 'file') !== 'knowledge.kar.json'
-    || !isDigest(own(kar, 'semanticRoot'))
-    || !isDigest(own(kar, 'sha256'))) {
+  const karFile = own(kar, 'file');
+  const semanticRoot = own(kar, 'semanticRoot');
+  const karSha256 = own(kar, 'sha256');
+  if (karFile !== 'knowledge.kar.json'
+    || !isDigest(semanticRoot)
+    || !isDigest(karSha256)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_MANIFEST_MISMATCH', 'kar', 'Distribution CEG record is missing required fields or has invalid digests.')] };
   }
-  return { ok: true, value: value as unknown as KarDistributionManifest };
+  return {
+    ok: true,
+    value: {
+      format: KAR_DISTRIBUTION_FORMAT,
+      image: {
+        file: 'knowledge.knolo',
+        stateRoot,
+        objectRoot,
+        commitDigest,
+        knowledgeRoot,
+        sha256: imageSha256,
+      },
+      kar: {
+        file: 'knowledge.kar.json',
+        semanticRoot,
+        sha256: karSha256,
+      },
+    },
+  };
 }
 
 function own(value: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : undefined;
+  try {
+    return Object.prototype.hasOwnProperty.call(value, key) ? value[key] : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function isDigest(value: unknown): value is string {
   return typeof value === 'string' && SHA256_DIGEST.test(value);
 }
 
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
+const WEAK_PROBE: object = {};
+
+const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  [BIGINT_VALUE_OF, []],
+];
+
+function hasErrorBrand(value: object): boolean {
+  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  // Error.isError is missing on Node 20 and Node 22. A prototype-stripped Error
+  // can also spoof Symbol.toStringTag, so instanceof and Object.prototype.toString
+  // both miss it. structuredClone restores a real Error for that brand.
+  if (ERROR_IS_ERROR || !STRUCTURED_CLONE) return false;
+  try {
+    return STRUCTURED_CLONE(value) instanceof Error;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  if (hasErrorBrand(value)) return true;
+  for (const [fn, args] of BUILTIN_BRAND_CALLS) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  for (const getter of [REGEXP_SOURCE, ARRAY_BUFFER_BYTE_LENGTH, SHARED_ARRAY_BUFFER_BYTE_LENGTH]) {
+    if (!getter) continue;
+    try {
+      REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  return false;
+}
+
 function isPlain(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function extraKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(value).some((key) => !keys.includes(key));
+  try {
+    return Reflect.ownKeys(value).some((key) => typeof key !== 'string' || !keys.includes(key));
+  } catch {
+    return true;
+  }
 }
 
 function interpretBuild(value: unknown): { ok: true; value: CegBuildRecord } | { ok: false; diagnostics: CegDiagnostic[] } {
