@@ -274,6 +274,18 @@ const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
 )?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 const sharedArrayBufferByteLength =
   typeof SharedArrayBuffer === 'function'
@@ -294,13 +306,14 @@ function ownField<T = unknown>(
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
+  if (!ArrayBuffer.isView(value)) return false;
   try {
     return typedArrayTagGetter?.call(value) === 'Uint8Array';
   } catch {
@@ -311,7 +324,9 @@ function isUint8Array(value: unknown): value is Uint8Array {
 function copyNonDetachedBytes(value: unknown): Uint8Array | null {
   if (!isUint8Array(value)) return null;
   try {
-    const buffer = value.buffer;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
     let isShared = false;
     if (sharedArrayBufferByteLength) {
       try {
@@ -324,7 +339,16 @@ function copyNonDetachedBytes(value: unknown): Uint8Array | null {
     if (!isShared) {
       arrayBufferSlice.call(buffer, 0, 0);
     }
-    return Uint8Array.from(value);
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : value.byteLength;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
   } catch {
     return null;
   }
