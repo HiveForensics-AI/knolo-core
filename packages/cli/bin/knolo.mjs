@@ -1540,6 +1540,12 @@ async function cmdV5(core, args) {
     subcommand
   );
   if (subcommand === 'query') {
+    for (const artifact of ['index', 'history', 'run', 'replay']) {
+      if (artifact in flags)
+        throw createError(
+          `v5 query does not take --${artifact}. Use v5 info, health, or studio to inspect runtime artifacts.`
+        );
+    }
     const imagePath = path.resolve(
       process.cwd(),
       flags.image || positional[0] || 'dist/knowledge.v5'
