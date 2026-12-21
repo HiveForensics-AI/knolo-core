@@ -198,31 +198,162 @@ function isNonEmptyUtf8Text(value: unknown): value is string {
   );
 }
 
+const BRAND_REFLECT_APPLY = Reflect.apply;
+const BRAND_GET_PROTO = Object.getPrototypeOf;
+const BRAND_OBJ_TO_STRING = Object.prototype.toString;
+const BRAND_ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (v: unknown) => boolean }
+).isError;
+const BRAND_STRUCTURED_CLONE =
+  typeof structuredClone === 'function' ? structuredClone : undefined;
+const BRAND_WEAK_PROBE = {};
+const BRAND_NOOP = (): void => {};
+
+type NodeUtilTypesSubset = {
+  isNativeError?: (v: unknown) => boolean;
+  isArgumentsObject?: (v: unknown) => boolean;
+  isModuleNamespaceObject?: (v: unknown) => boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypesSubset | undefined = (() => {
+  try {
+    const proc = (
+      globalThis as {
+        process?: {
+          getBuiltinModule?: (id: string) => NodeUtilTypesSubset | undefined;
+          binding?: (id: string) => NodeUtilTypesSubset | undefined;
+        };
+      }
+    ).process;
+    const builtin = proc?.getBuiltinModule?.('node:util/types');
+    if (builtin) return builtin;
+    const binding = proc?.binding?.('util');
+    if (binding) return binding;
+  } catch {
+    // Browser / React Native / non-Node host
+  }
+  return undefined;
+})();
+
+const BRAND_REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const BRAND_AB_LEN = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const BRAND_SAB_LEN =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BRAND_URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+
+const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [Map.prototype.has, [undefined]],
+  [Set.prototype.has, [undefined]],
+  [WeakMap.prototype.has, [BRAND_WEAK_PROBE]],
+  [WeakSet.prototype.has, [BRAND_WEAK_PROBE]],
+  [Promise.prototype.then, [BRAND_NOOP, BRAND_NOOP]],
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+];
+
+const BRAND_IS_NATIVE_ERROR: ((v: unknown) => boolean) | undefined =
+  BRAND_ERROR_IS_ERROR ??
+  (NODE_UTIL_TYPES?.isNativeError
+    ? (v: unknown) => Boolean(NODE_UTIL_TYPES.isNativeError?.(v))
+    : undefined);
+
+function hasErrorIntrinsicBrand(value: object): boolean {
+  if (value instanceof Error) return true;
+  if (BRAND_IS_NATIVE_ERROR) return BRAND_IS_NATIVE_ERROR(value);
+  if (
+    BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []) === '[object Error]'
+  ) {
+    return true;
+  }
+  if (BRAND_STRUCTURED_CLONE) {
+    const descs = Object.getOwnPropertyDescriptors(value);
+    let hasAccessor = false;
+    for (const k of Reflect.ownKeys(descs)) {
+      const d = (descs as Record<PropertyKey, PropertyDescriptor>)[k];
+      if (d && (typeof d.get === 'function' || typeof d.set === 'function')) {
+        hasAccessor = true;
+        break;
+      }
+    }
+    if (!hasAccessor) {
+      try {
+        if (BRAND_STRUCTURED_CLONE(value) instanceof Error) return true;
+      } catch {
+        // Uncloneable own property; fall through
+      }
+    }
+  }
+  return false;
+}
+
+function hasExoticOrBuiltinBrand(value: object): boolean {
+  if (
+    value === RegExp.prototype ||
+    value === Date.prototype ||
+    value === Map.prototype ||
+    value === Set.prototype ||
+    value === WeakMap.prototype ||
+    value === WeakSet.prototype ||
+    value === Promise.prototype ||
+    value === Error.prototype ||
+    value === ArrayBuffer.prototype
+  ) {
+    return true;
+  }
+  if (hasErrorIntrinsicBrand(value)) return true;
+  if (NODE_UTIL_TYPES?.isArgumentsObject?.(value)) return true;
+  if (NODE_UTIL_TYPES?.isModuleNamespaceObject?.(value)) return true;
+  for (const [fn, args] of BRAND_SLOT_METHODS) {
+    try {
+      BRAND_REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  for (const getter of [
+    BRAND_REGEXP_SOURCE,
+    BRAND_AB_LEN,
+    BRAND_SAB_LEN,
+    BRAND_URL_HREF,
+  ]) {
+    if (!getter) continue;
+    try {
+      BRAND_REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  const rawTag = BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []);
+  if (rawTag !== '[object Object]') return true;
+  return false;
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
   try {
     if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
-    if (
-      value instanceof Date ||
-      value instanceof RegExp ||
-      value instanceof Map ||
-      value instanceof Set ||
-      value instanceof WeakMap ||
-      value instanceof WeakSet ||
-      value instanceof Promise ||
-      value instanceof ArrayBuffer ||
-      value instanceof Error ||
-      (typeof SharedArrayBuffer !== 'undefined' &&
-        value instanceof SharedArrayBuffer) ||
-      (typeof URL !== 'undefined' && value instanceof URL) ||
-      value instanceof Number ||
-      value instanceof String ||
-      value instanceof Boolean
-    ) {
-      return false;
-    }
     Reflect.ownKeys(value);
-    return true;
+    return !hasExoticOrBuiltinBrand(value);
   } catch {
     return false;
   }

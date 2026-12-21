@@ -84,3 +84,28 @@ test('calibrateReflexCapabilityV1 rejects huge sparse arrays in O(1), non-record
     /observation id is required/
   );
 });
+
+test('calibrateReflexCapabilityV1 rejects prototype-stripped Error with spoofed Symbol.toStringTag = Object', () => {
+  const obs = makeObservations(8);
+  const cfg = makeConfig();
+  const spoofedErrCfg = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    {
+      [Symbol.toStringTag]: 'Object',
+      ...cfg,
+    }
+  );
+  assert.throws(
+    () => calibrateReflexCapabilityV1(obs, spoofedErrCfg),
+    /Calibration config must be an object/
+  );
+  const badObs = makeObservations(8);
+  badObs[0] = Object.assign(Object.setPrototypeOf(new Error('obs'), null), {
+    [Symbol.toStringTag]: 'Object',
+    ...badObs[0],
+  });
+  assert.throws(
+    () => calibrateReflexCapabilityV1(badObs, cfg),
+    /Invalid Reflex ablation observation schema/
+  );
+});
