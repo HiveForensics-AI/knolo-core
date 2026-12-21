@@ -327,20 +327,34 @@ fn snapshot_from_state(state: &CanisterState) -> StableSnapshot {
 }
 
 fn restore_state_from_snapshot(snapshot: StableSnapshot) -> Result<CanisterState, String> {
-    let persisted_pack = snapshot.pack;
-    let loaded_pack = match persisted_pack.as_ref() {
-        Some(persisted) => Some(LoadedPack {
-            label: persisted.label.clone(),
-            pack: mount_pack_from_bytes(&persisted.bytes)
-                .map_err(|err| format!("Failed to mount persisted pack: {err}"))?,
-        }),
-        None => None,
-    };
-
-    Ok(CanisterState {
-        loaded_pack,
-        persisted_pack,
-    })
+    match snapshot.pack {
+        Some(persisted) => {
+            if persisted.bytes.is_empty() {
+                return Err("Persisted pack bytes were empty.".to_string());
+            }
+            if persisted.bytes.len() > MAX_PACK_BYTES {
+                return Err(format!(
+                    "Persisted pack is too large: {} bytes exceeds the {} byte limit.",
+                    persisted.bytes.len(),
+                    MAX_PACK_BYTES
+                ));
+            }
+            let pack = mount_pack_from_bytes(&persisted.bytes)
+                .map_err(|err| format!("Failed to mount persisted pack: {err}"))?;
+            let label = persisted.label.and_then(normalize_label);
+            Ok(CanisterState {
+                loaded_pack: Some(LoadedPack {
+                    label: label.clone(),
+                    pack,
+                }),
+                persisted_pack: Some(PersistedPack {
+                    bytes: persisted.bytes,
+                    label,
+                }),
+            })
+        }
+        None => Ok(CanisterState::default()),
+    }
 }
 
 fn persist_snapshot(snapshot: &StableSnapshot) -> Result<(), String> {
@@ -601,5 +615,69 @@ mod tests {
         .expect("invalid persisted bytes should fail restore");
 
         assert!(err.contains("Failed to mount persisted pack"));
+    }
+
+    #[test]
+    fn restore_state_from_snapshot_enforces_pack_size_limits_and_normalizes_label() {
+        let empty_err = restore_state_from_snapshot(StableSnapshot {
+            pack: Some(PersistedPack {
+                bytes: Vec::new(),
+                label: Some("empty".to_string()),
+            }),
+        })
+        .err()
+        .expect("empty persisted pack should fail restore");
+        assert!(empty_err.contains("empty"));
+
+        let mut oversized = build_test_pack_bytes();
+        oversized.resize(MAX_PACK_BYTES + 1, 0);
+        let oversize_err = restore_state_from_snapshot(StableSnapshot {
+            pack: Some(PersistedPack {
+                bytes: oversized,
+                label: Some("too-big".to_string()),
+            }),
+        })
+        .err()
+        .expect("oversized persisted pack should fail restore");
+        assert!(oversize_err.contains("exceeds the"));
+
+        let blank_label_restored = restore_state_from_snapshot(StableSnapshot {
+            pack: Some(PersistedPack {
+                bytes: build_test_pack_bytes(),
+                label: Some("   ".to_string()),
+            }),
+        })
+        .expect("valid pack with whitespace-only label should restore");
+        assert_eq!(pack_info_from_state(&blank_label_restored).label, None);
+        assert_eq!(
+            blank_label_restored
+                .persisted_pack
+                .as_ref()
+                .and_then(|pack| pack.label.as_deref()),
+            None
+        );
+        assert_eq!(
+            health_from_state(&blank_label_restored).message,
+            "Pack loaded and ready."
+        );
+
+        let padded_label_restored = restore_state_from_snapshot(StableSnapshot {
+            pack: Some(PersistedPack {
+                bytes: build_test_pack_bytes(),
+                label: Some("  docs-pack  ".to_string()),
+            }),
+        })
+        .expect("valid pack with padded label should restore");
+        assert_eq!(
+            pack_info_from_state(&padded_label_restored).label.as_deref(),
+            Some("docs-pack")
+        );
+        assert_eq!(
+            padded_label_restored
+                .persisted_pack
+                .as_ref()
+                .and_then(|pack| pack.label.as_deref()),
+            Some("docs-pack")
+        );
     }
 }
