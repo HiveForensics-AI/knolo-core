@@ -169,6 +169,14 @@ operational guides for Knolo.
 - [OpenCode](integrations/opencode.md) — a local stdio server for OpenCode.
   The server does not listen on a port. `@knolo/mcp@0.2.5` is the published
   command. A missing config fails closed.
+- [CodeBuddy](integrations/codebuddy.md) — a local stdio server for
+  Tencent Cloud CodeBuddy, configured in `.codebuddy/mcp.json`. The server
+  does not listen on a port. `@knolo/mcp@0.2.5` is the published command.
+  A missing config fails closed.
+- [Tabnine](integrations/tabnine.md) — a local stdio server for the
+  Tabnine Agent, configured in `.tabnine/mcp_servers.json`. The server does
+  not listen on a port. `@knolo/mcp@0.2.5` is the published command. A
+  missing config fails closed.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.5` is the published
   command. A missing config fails closed.
