@@ -51,6 +51,14 @@ export function createKarSession(input: { image: KarImageInput; graph: unknown }
   const projected = projectKnowledgeImage(mounted);
   const binding = bindingError(sidecar.value, projected);
   if (binding) throw new KarError(binding.code, binding.message, [binding]);
+  if (unresolvedEvidence(sidecar.value.graph, projected.texts)) {
+    const issue = {
+      code: 'KAR_GRAPH_NOT_BOUND',
+      path: 'graph.bindings',
+      message: 'The committed evidence graph names evidence that is not in this image.',
+    };
+    throw new KarError(issue.code, issue.message, [issue]);
+  }
   return finishSession('v5', projected, sidecar.value.graph, {
     stateRoot: projected.stateRoot,
     objectRoot: projected.objectRoot,
