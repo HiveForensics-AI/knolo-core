@@ -163,6 +163,10 @@ export async function pullExchangeOffer(
       `${peerUrl}/v1/offers/${encodeURIComponent(input.offerId)}`,
       { method: 'GET', caPath: config.tls.caPath }
     );
+    // 410 means the offer expired. It can never be accepted again, so an
+    // interrupted download of it can never be resumed.
+    if (fetched.status === 410)
+      await rm(partialPath(homeDir, input.offerId), { force: true });
     if (fetched.status !== 200) throw httpFailure(fetched.status, fetched.body);
     const offer = decodeKnowledgeExchangeOfferV1(fetched.body);
     if (offer.offerId !== input.offerId)
