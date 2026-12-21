@@ -78,7 +78,12 @@ function codecLimits(options: VqfQueryIndexCodecLimits = {}): IndexLimits {
     maxDigests,
     maxStrings,
   })) {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000) {
+    if (
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      Object.is(value, -0) ||
+      value > 1_000_000
+    ) {
       throw new RangeError(`Invalid VQF query-index codec ${name} limit.`);
     }
   }
