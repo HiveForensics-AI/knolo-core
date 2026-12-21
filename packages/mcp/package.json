@@ -3,7 +3,7 @@
   "version": "0.2.5",
   "mcpName": "io.github.HiveForensics-AI/knolo",
   "type": "module",
-  "description": "Read-only MCP tools an agent uses on a pinned Knowledge Image.",
+  "description": "MCP tools an agent uses on a pinned Knowledge Image with local audit receipts.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",

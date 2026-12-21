@@ -1,7 +1,7 @@
 # @knolo/mcp
 
-`@knolo/mcp` is how an agent consumes knowledge another agent shared. It is
-a read-only [MCP](https://modelcontextprotocol.io) server for a pinned Knolo
+`@knolo/mcp` is how an agent consumes knowledge another agent shared. It is a
+read-only query server with audit writes for a pinned Knolo
 V5 Knowledge Image. It exposes `knolo_search`, `knolo_get`, `knolo_verify`,
 and `knolo_status`, the same four tools as `@knolo/openclaw`. Pins, policy
 checks, and query receipts come from `@knolo/tools`. When at least one mount
