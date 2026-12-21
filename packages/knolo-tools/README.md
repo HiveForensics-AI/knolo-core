@@ -20,6 +20,12 @@ and the host returns no result. Mount failures use `ACCESS_DENIED`,
 `IMAGE_INVALID`, `IMAGE_UNAVAILABLE`, `NOT_FOUND`, `QUERY_INVALID`, or
 `STATE_ROOT_MISMATCH`.
 
+For long chunks, `search` keeps the opening excerpt if it contains a whole
+match. Otherwise it starts at a matching term or phrase that fits within
+`maxExcerptBytes`, falling back to the opening excerpt if none fits. The
+hit and its receipt use UTF-8 byte offsets in the original chunk. Pass
+`start` and `end` to `get` to read that range.
+
 `search` parses `knolo_search` text into a V5 plan with `textQuery`. A quoted
 phrase is one contiguous whole phrase. Unquoted `OR` selects any remaining
 term. Sentence punctuation around an unquoted word is dropped, so `ledger?`
