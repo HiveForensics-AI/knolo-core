@@ -144,6 +144,8 @@ operational guides for Knolo.
   `@knolo/mcp@0.2.6` over stdio through Haystack `MCPToolset`. Knolo does not
   call a model. A search returns a query receipt. `SATISFIED` means evidence
   requirements were met.
+- [RubyLLM](integrations/ruby-llm.md) — a Ruby tool that saves a pinned
+  passage and reopens its exact byte range in a fresh stdio session.
 - [smolagents](integrations/smolagents.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.6` over stdio through `ToolCollection.from_mcp`.
   Knolo does not call a model. A search returns a query receipt. `SATISFIED`
