@@ -555,6 +555,13 @@ export class KnoloOpenClawService {
         `Knolo policy denies read access to image ${mount.config.id}.`
       );
     }
+    const objectId = request.objectId;
+    if (typeof objectId !== 'string' || !objectId) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'objectId must be a non-empty string.'
+      );
+    }
     if (
       typeof request.stateRoot !== 'string' ||
       !ROOT_PATTERN.test(request.stateRoot)
@@ -572,7 +579,7 @@ export class KnoloOpenClawService {
     }
     const result = queryKnowledgeImageV5(
       mount.image,
-      `FROM * WHERE id = "${escapeEql(request.objectId)}" LIMIT 1`
+      `FROM * WHERE id = "${escapeEql(objectId)}" LIMIT 1`
     );
     if (!result.hits.length) {
       throw new KnoloPluginError(
@@ -593,11 +600,11 @@ export class KnoloOpenClawService {
     ) {
       throw new KnoloPluginError(
         'ACCESS_DENIED',
-        `Knolo policy denies read access to object ${request.objectId}.`
+        `Knolo policy denies read access to object ${objectId}.`
       );
     }
     const object = mount.image.objects.find(
-      (candidate) => candidate.id === request.objectId
+      (candidate) => candidate.id === objectId
     );
     if (!object) {
       throw new KnoloPluginError(
