@@ -60,12 +60,21 @@ export class DurableKnowledgeImageStoreV5 {
         'V5 durable store filePath must be a non-empty string without NUL bytes.'
       );
     }
+    if (
+      filePath.endsWith('/') ||
+      filePath.endsWith('\\') ||
+      filePath === '.' ||
+      filePath === '..'
+    ) {
+      throw new Error(
+        'V5 durable store filePath must name a file rather than a directory path.'
+      );
+    }
     if (!isPlainObject(options)) {
       throw new Error('V5 durable store options must be a plain object.');
     }
     const leaseOption = ownField(options, 'lease') as
-      | DurableKnowledgeWriterLeaseOptionsV1
-      | undefined;
+      DurableKnowledgeWriterLeaseOptionsV1 | undefined;
     const useLease = leaseOption !== undefined;
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
@@ -228,14 +237,24 @@ const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
 )?.get;
 const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer !== 'undefined'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
 )?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
@@ -249,6 +268,7 @@ function ownField(value: Record<string, unknown>, key: string): unknown {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
@@ -297,12 +317,18 @@ function isUint8Array(value: unknown): value is Uint8Array {
 function copyBinaryBytes(value: unknown): Uint8Array | null {
   if (isUint8Array(value)) {
     try {
-      if (isArrayBuffer(value.buffer)) {
-        arrayBufferSlice.call(value.buffer, 0, 0);
-      } else if (!isSharedArrayBuffer(value.buffer)) {
+      const buffer = typedArrayBufferGetter?.call(value);
+      if (isArrayBuffer(buffer)) {
+        arrayBufferSlice.call(buffer, 0, 0);
+      } else if (!isSharedArrayBuffer(buffer)) {
         return null;
       }
-      return Uint8Array.from(value);
+      const byteOffset = Number(typedArrayByteOffsetGetter?.call(value));
+      const byteLength = Number(typedArrayByteLengthGetter?.call(value));
+      const view = new Uint8Array(buffer, byteOffset, byteLength);
+      const copy = new Uint8Array(byteLength);
+      copy.set(view);
+      return copy;
     } catch {
       return null;
     }
@@ -310,24 +336,42 @@ function copyBinaryBytes(value: unknown): Uint8Array | null {
   if (isArrayBuffer(value)) {
     try {
       arrayBufferSlice.call(value, 0, 0);
-      return Uint8Array.from(new Uint8Array(value));
+      const view = new Uint8Array(value);
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy;
     } catch {
       return null;
     }
   }
   if (isSharedArrayBuffer(value)) {
-    return Uint8Array.from(new Uint8Array(value));
+    const view = new Uint8Array(value);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy;
   }
   return null;
 }
 
 function readRegularFileSync(filePath: string): Uint8Array {
   const flags = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
-  const fd = openSync(filePath, flags);
+  let fd: number;
+  try {
+    fd = openSync(filePath, flags);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EISDIR') {
+      throw new Error(
+        `V5 durable store path is not a regular file: ${filePath}.`
+      );
+    }
+    throw error;
+  }
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) {
-      throw new Error(`V5 durable store path is not a regular file: ${filePath}.`);
+      throw new Error(
+        `V5 durable store path is not a regular file: ${filePath}.`
+      );
     }
     return new Uint8Array(readFileSync(fd));
   } finally {
@@ -366,8 +410,12 @@ function releaseLock(
   lockPath: string,
   leased: boolean
 ): void {
-  if (leased) lease?.release();
-  else rmSync(lockPath, { force: true });
+  try {
+    if (leased) lease?.release();
+    else rmSync(lockPath, { force: true });
+  } catch {
+    // Preserve the original failure.
+  }
 }
 
 function imageBytes(
@@ -379,7 +427,9 @@ function imageBytes(
     const nested = copyBinaryBytes(initial.bytes);
     if (nested) return nested;
   }
-  throw new Error('V5 durable store initial image must be a valid image or non-detached binary buffer.');
+  throw new Error(
+    'V5 durable store initial image must be a valid image or non-detached binary buffer.'
+  );
 }
 
 export class DurableKnowledgeTransactionV5 {
