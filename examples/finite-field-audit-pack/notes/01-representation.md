@@ -1,0 +1,3 @@
+# Representation contract: polynomial basis and modulus
+
+Audit topic: representation. The attached certificate uses three disjoint 12-bit registers, little endian polynomial coefficients, and modulus 0x1053: x^12+x^6+x^4+x+1 over F2. Its intended map is (a,b,z) -> (a,b,z XOR (a*b mod modulus)). Integer multiplication is not polynomial multiplication. A different irreducible degree-12 modulus specifies a different basis representation; never substitute it without a basis-change proof. The executable checker tests irreducibility by polynomial division and tests the circuit against independently reduced monomials. ABSTAIN if degree, modulus, register order or coefficient order is absent or mismatched.

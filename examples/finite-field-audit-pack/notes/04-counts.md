@@ -1,0 +1,3 @@
+# Component counts are not a benchmark score
+
+Audit topic: counts. The attached multiplication component has 36 wires, 42 CCX and 1005 CX. Count the actual emitted list rather than a prose claim. A component count is not a full benchmark score: controls, allocation, uncomputation, error correction and surrounding calls may alter resources. No global optimality or leaderboard improvement follows from correctness of one component. The original construction recursively composes seven evaluations over GF(8), each using a six-product binary multiplication formula and translates back to the stated polynomial basis; the attached optimized list is independently checked without trusting that construction. No external benchmark acceptance or cash award is claimed.
