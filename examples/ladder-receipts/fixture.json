@@ -1,0 +1,47 @@
+{
+  "dataset": "battle.training public ladder",
+  "license": "CC-BY-4.0",
+  "updated_at": "2026-12-15T12:00:00.000Z",
+  "rows": [
+    {
+      "rank": 1,
+      "score": 1540,
+      "rating": 1600,
+      "rd": 30,
+      "sets": 80,
+      "wins": 51,
+      "losses": 21,
+      "draws": 8
+    },
+    {
+      "rank": 2,
+      "score": 1520,
+      "rating": 1700,
+      "rd": 90,
+      "sets": 12,
+      "wins": 8,
+      "losses": 4,
+      "draws": 0
+    },
+    {
+      "rank": 3,
+      "score": 1520,
+      "rating": 1720,
+      "rd": 100,
+      "sets": 10,
+      "wins": 6,
+      "losses": 3,
+      "draws": 1
+    },
+    {
+      "rank": 4,
+      "score": 1500,
+      "rating": 1550,
+      "rd": 25,
+      "sets": 90,
+      "wins": 52,
+      "losses": 33,
+      "draws": 5
+    }
+  ]
+}
