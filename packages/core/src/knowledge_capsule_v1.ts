@@ -40,6 +40,115 @@ const COMMIT_KEYS = [
 ];
 const OBJECT_KEYS = ['id', 'kind', 'bytes', 'meta'];
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function isRealUint8Array(value: unknown): value is Uint8Array {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return false;
+  }
+  try {
+    return typedArrayTagGetter?.call(value) === 'Uint8Array';
+  } catch {
+    return false;
+  }
+}
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!isRealUint8Array(value)) return null;
+  try {
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : value.byteLength;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
 export type KnowledgeCapsuleObjectV1 = {
   id: Digest;
   kind: KnowledgeObjectV1['kind'];
@@ -120,7 +229,11 @@ export function encodeKnowledgeCapsuleV1(
 export function decodeKnowledgeCapsuleV1(
   bytes: Uint8Array
 ): KnowledgeCapsuleV1 {
-  const record = asRecord(decodeCanonicalCbor(bytes));
+  const copied = copyNonDetachedUint8Array(bytes);
+  if (!copied) {
+    throw new Error('Malformed V5 exchange capsule bytes.');
+  }
+  const record = asRecord(decodeCanonicalCbor(copied));
   assertKeys(record, CAPSULE_KEYS);
   if (asNumber(record.version) !== 1)
     throw new Error('Unsupported V5 exchange capsule version.');
@@ -179,16 +292,8 @@ export function verifyKnowledgeCapsuleV1(
     const kind = objectRecord.kind;
     if (typeof kind !== 'string' || !KINDS.has(kind))
       throw new Error('Malformed V5 exchange capsule object kind.');
-    if (
-      !(objectRecord.bytes instanceof Uint8Array) ||
-      !ArrayBuffer.isView(objectRecord.bytes)
-    ) {
-      throw new Error('Malformed V5 exchange capsule object bytes.');
-    }
-    let bytes: Uint8Array;
-    try {
-      bytes = new Uint8Array(objectRecord.bytes);
-    } catch {
+    const bytes = copyNonDetachedUint8Array(objectRecord.bytes);
+    if (!bytes) {
       throw new Error('Malformed V5 exchange capsule object bytes.');
     }
     const meta = asMeta(objectRecord.meta as CborValue);
@@ -297,12 +402,13 @@ function asObjects(value: CborValue | undefined): KnowledgeCapsuleObjectV1[] {
     const kind = asText(record.kind);
     if (!KINDS.has(kind))
       throw new Error('Malformed V5 exchange capsule object kind.');
-    if (!(record.bytes instanceof Uint8Array))
+    const copiedBytes = copyNonDetachedUint8Array(record.bytes);
+    if (!copiedBytes)
       throw new Error('Malformed V5 exchange capsule object bytes.');
     out.push({
       id: asDigest(record.id),
       kind: kind as KnowledgeObjectV1['kind'],
-      bytes: record.bytes,
+      bytes: copiedBytes,
       meta: asMeta(record.meta),
     });
   }
@@ -322,15 +428,12 @@ function snapshotCborValue(value: unknown, depth: number): CborValue {
   ) {
     return value;
   }
-  if (value instanceof Uint8Array) {
-    if (!ArrayBuffer.isView(value)) {
+  if (isRealUint8Array(value)) {
+    const copied = copyNonDetachedUint8Array(value);
+    if (!copied) {
       throw new Error('Malformed V5 exchange capsule metadata.');
     }
-    try {
-      return new Uint8Array(value);
-    } catch {
-      throw new Error('Malformed V5 exchange capsule metadata.');
-    }
+    return copied;
   }
   if (typeof value === 'number') {
     if (!Number.isSafeInteger(value) || Object.is(value, -0)) {
@@ -441,7 +544,7 @@ function isPlainRecord(value: unknown): value is Record<string, CborValue> {
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    value instanceof Uint8Array
+    ArrayBuffer.isView(value)
   ) {
     return false;
   }
