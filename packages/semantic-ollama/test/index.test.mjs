@@ -135,6 +135,44 @@ test('falls back to the legacy endpoint only when /api/embed is unavailable', as
   }
 });
 
+test('auto mode retries the batch API after a failed legacy fallback', async () => {
+  const calls = [];
+  const restore = withFetch(async (url, init) => {
+    const path = new URL(url).pathname;
+    calls.push([path, JSON.parse(init.body)]);
+    if (calls.length === 1) return jsonResponse({ error: 'not found' }, 404);
+    if (path === '/api/embeddings') {
+      return jsonResponse({ error: 'model unavailable' }, 503);
+    }
+    return jsonResponse({
+      embeddings: [
+        [1, 0],
+        [0, 1],
+      ],
+    });
+  });
+  try {
+    const provider = new OllamaEmbeddingProvider();
+    const texts = ['first', 'second'];
+    await assert.rejects(provider.embedTexts(texts), /model unavailable/);
+    const vectors = await provider.embedTexts(texts);
+    assert.deepEqual(
+      vectors.map((v) => Array.from(v)),
+      [
+        [1, 0],
+        [0, 1],
+      ]
+    );
+    assert.deepEqual(
+      calls.map(([path]) => path),
+      ['/api/embed', '/api/embeddings', '/api/embed']
+    );
+    assert.deepEqual(calls[2][1].input, texts);
+  } finally {
+    restore();
+  }
+});
+
 test('supports explicit legacy mode and keeps empty embeddings optional', async () => {
   let calls = 0;
   const restore = withFetch(async (url, init) => {
