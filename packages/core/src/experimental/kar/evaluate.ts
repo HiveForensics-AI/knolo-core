@@ -184,16 +184,92 @@ export function evaluateBound(input: BoundInputs): KarResult {
   return emit(cover.status, cover.evidenceIds, closed.frontiers, closed.witnesses, cover.choices, cover.decision, resolved.commitment);
 }
 
+const UNSERIALIZABLE_PROJECTION_INPUT: unknown = { unserializable: 0n };
+const MAX_PROJECTION_ARRAY_LENGTH = 1_000_000;
+
+function snapshotProjectionValue(value: unknown, seen: Set<object>): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'string' ||
+    typeof value === 'number'
+  ) {
+    return value;
+  }
+  if (typeof value !== 'object') {
+    throw new TypeError('Unsupported projection input value.');
+  }
+  if (seen.has(value)) {
+    throw new TypeError('Circular projection input.');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const length = value.length;
+      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_PROJECTION_ARRAY_LENGTH) {
+        throw new TypeError('Invalid array length in projection input.');
+      }
+      const out: unknown[] = [];
+      for (let i = 0; i < length; i += 1) {
+        if (value.length !== length) {
+          throw new TypeError('Projection input array mutated during snapshot.');
+        }
+        const element = Object.prototype.hasOwnProperty.call(value, i)
+          ? snapshotProjectionValue(value[i], seen)
+          : null;
+        if (value.length !== length) {
+          throw new TypeError('Projection input array mutated during snapshot.');
+        }
+        Object.defineProperty(out, i, {
+          value: element,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      return out;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new TypeError('Unsupported non-plain object in projection input.');
+    }
+    const record = value as Record<string, unknown>;
+    const out = Object.create(null) as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      Object.defineProperty(out, key, {
+        value: snapshotProjectionValue(record[key], seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function snapshotProjectionInput(value: unknown): unknown {
+  try {
+    return snapshotProjectionValue(value, new Set());
+  } catch {
+    return UNSERIALIZABLE_PROJECTION_INPUT;
+  }
+}
+
 /** Research-shaped inputs. Builds indexes internally. Callers cannot supply indexes. */
 export function evaluateKarProjection(imageInput: unknown, graphInput: unknown, query: unknown, planInput: unknown): KarResult {
-  const prepared = prepareImage(imageInput);
-  const graph = prepareGraph(graphInput);
+  const imageSnapshot = snapshotProjectionInput(imageInput);
+  const graphSnapshot = snapshotProjectionInput(graphInput);
+  const prepared = prepareImage(imageSnapshot);
+  const graph = prepareGraph(graphSnapshot);
   return evaluateBound({
     prepared,
     graph,
     indexes: null,
-    imageInput,
-    graphInput,
+    imageInput: imageSnapshot,
+    graphInput: graphSnapshot,
     query,
     planInput,
   });
