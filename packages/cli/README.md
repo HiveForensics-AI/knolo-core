@@ -320,7 +320,12 @@ knolo diff old.knolo new.knolo
 
 `knolo build` produces a V4 pack, so its natural-language query and receipt
 contract applies to that artifact. V5 images are verified Knowledge Images and
-use bounded EQL with roots-bound query results:
+use bounded EQL with roots-bound query results.
+
+Both V5 query commands and `knolo explain` display the first nonblank
+string in `meta.source`, `meta.docId` or `meta.path` as the hit's `source`.
+This shows the relative path for Box chunks. If none is present, the
+source is the object ID.
 
 ```bash
 knolo query 'FROM chunk SEARCH "billing" LIMIT 5' \
