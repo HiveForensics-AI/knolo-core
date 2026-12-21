@@ -38,13 +38,17 @@ export function expandQueryWithGraph(
   const edgeById = new Map(graph.edges.map((e) => [e.id, e]));
   const outIdx = graph.index?.out ?? {};
   const extraTerms = new Set<string>();
+  const expandedTargets = new Set<string>();
 
   const sortedNodeIds = [...candidateNodeIds].sort();
   for (const nodeId of sortedNodeIds) {
     const edgeIds = [...(outIdx[nodeId] ?? [])].sort();
     for (const edgeId of edgeIds) {
       const edge = edgeById.get(edgeId);
-      if (!edge || !predicates.has(normalize(edge.p))) continue;
+      if (!edge || expandedTargets.has(edge.to) || !predicates.has(normalize(edge.p))) continue;
+      // Many documents can cite the same target. The first allowed edge
+      // contributes all its terms, or exhausts the query's term budget.
+      expandedTargets.add(edge.to);
       const target = graph.nodes.find((n) => n.id === edge.to);
       if (!target) continue;
       for (const term of expandLabelToTerms(target.label)) {
