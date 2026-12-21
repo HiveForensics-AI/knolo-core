@@ -371,3 +371,63 @@ test('evidenceSpanTextV1 rejects invalid UTF-8 bytes and mid-character UTF-8 sli
     /valid UTF-8/i
   );
 });
+
+test('evaluateEvidenceGateV1 rejects evidence spans that are not valid UTF-8', () => {
+  const policy = {
+    version: 1,
+    default: 'deny',
+    rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
+  };
+  const image = createKnowledgeImageV5({
+    policy,
+    objects: [{ kind: 'chunk', bytes: encoder.encode('café'), meta: {} }],
+  });
+  const invalidImage = createKnowledgeImageV5({
+    policy,
+    objects: [
+      { kind: 'chunk', bytes: Uint8Array.from([0x61, 0xff]), meta: {} },
+    ],
+  });
+  assert.throws(
+    () =>
+      evaluateEvidenceGateV1(
+        request(image, [
+          {
+            id: 'mid-character',
+            text: 'café',
+            modality: 'fact',
+            evidence: [ref(image, 0, 'supports', 0, 4)],
+          },
+        ])
+      ),
+    /valid UTF-8/i
+  );
+  assert.throws(
+    () =>
+      evaluateEvidenceGateV1(
+        request(invalidImage, [
+          {
+            id: 'invalid-bytes',
+            text: 'a',
+            modality: 'fact',
+            evidence: [ref(invalidImage, 0, 'supports', 0, 2)],
+          },
+        ])
+      ),
+    /valid UTF-8/i
+  );
+  const validRequest = request(image, [
+    {
+      id: 'valid',
+      text: 'café',
+      modality: 'fact',
+      evidence: [ref(image, 0, 'supports', 0, 5)],
+    },
+  ]);
+  const result = evaluateEvidenceGateV1(validRequest);
+  assert.equal(result.overall, 'supported');
+  assert.equal(
+    explainEvidenceGateV1(result, validRequest).claims[0].evidence[0].text,
+    'café'
+  );
+});
