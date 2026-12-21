@@ -61,12 +61,7 @@ jobs:
       - name: Install the Google ADK example
         run: python -m pip install -r examples/google_adk_python/requirements.txt
       - name: Search a fixture image through ADK
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/google_adk_python/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/google_adk_python/smoke.py
 
   agent-framework-smoke:
     runs-on: ubuntu-latest
@@ -89,12 +84,7 @@ jobs:
       - name: Install the Microsoft Agent Framework example
         run: python -m pip install -r examples/microsoft_agent_framework_python/requirements.txt
       - name: Search a fixture image through Agent Framework
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/microsoft_agent_framework_python/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/microsoft_agent_framework_python/smoke.py
 
   adk-js-smoke:
     runs-on: ubuntu-latest
@@ -114,12 +104,7 @@ jobs:
       - name: Install the Google ADK TypeScript example
         run: npm ci --prefix examples/google_adk_js --omit=dev
       - name: Search a fixture image through ADK
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          node --experimental-strip-types examples/google_adk_js/smoke.ts
+        run: node scripts/check-host-smoke-isolation.mjs node --experimental-strip-types examples/google_adk_js/smoke.ts
 
   openai-agents-js-smoke:
     runs-on: ubuntu-latest
@@ -167,12 +152,7 @@ jobs:
       - name: Install the OpenAI Agents Python example
         run: python -m pip install -r examples/openai_agents_python/requirements.txt
       - name: Search a fixture image through the Agents SDK
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/openai_agents_python/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/openai_agents_python/smoke.py
 
   pydantic-ai-smoke:
     runs-on: ubuntu-latest
@@ -195,12 +175,7 @@ jobs:
       - name: Install the Pydantic AI example
         run: python -m pip install -r examples/pydantic_ai/requirements.txt
       - name: Search a fixture image through Pydantic AI
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/pydantic_ai/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/pydantic_ai/smoke.py
 
   langflow-smoke:
     runs-on: ubuntu-latest
@@ -279,12 +254,7 @@ jobs:
       - name: Install the Agno example
         run: python -m pip install -r examples/agno/requirements.txt
       - name: Search a fixture image through Agno
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/agno/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/agno/smoke.py
 
   agentscope-smoke:
     runs-on: ubuntu-latest
@@ -307,12 +277,7 @@ jobs:
       - name: Install the AgentScope example
         run: python -m pip install -r examples/agentscope/requirements.txt
       - name: Search a fixture image through AgentScope
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/agentscope/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/agentscope/smoke.py
 
   open-webui-smoke:
     runs-on: ubuntu-latest
@@ -363,12 +328,7 @@ jobs:
       - name: Install the Haystack example
         run: python -m pip install -r examples/haystack/requirements.txt
       - name: Search a fixture image through Haystack
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/haystack/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/haystack/smoke.py
 
   smolagents-smoke:
     runs-on: ubuntu-latest
@@ -391,12 +351,7 @@ jobs:
       - name: Install the smolagents example
         run: python -m pip install -r examples/smolagents/requirements.txt
       - name: Search a fixture image through smolagents
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/smolagents/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/smolagents/smoke.py
 
   crewai-smoke:
     runs-on: ubuntu-latest
@@ -419,12 +374,7 @@ jobs:
       - name: Install the CrewAI example
         run: python -m pip install -r examples/crewai/requirements.txt
       - name: Search a fixture image through CrewAI
-        run: |
-          config="$(node examples/google_adk_python/prepare-fixture.mjs)"
-          export KNOLO_MCP_CONFIG="$config"
-          export KNOLO_MCP_COMMAND=node
-          export KNOLO_MCP_ARGS="[\"${GITHUB_WORKSPACE}/packages/mcp/bin/knolo-mcp.mjs\"]"
-          python examples/crewai/smoke.py
+        run: node scripts/check-host-smoke-isolation.mjs python examples/crewai/smoke.py
 
   docker-smoke:
     runs-on: ubuntu-latest
