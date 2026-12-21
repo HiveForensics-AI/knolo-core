@@ -523,6 +523,33 @@ test('textQuery phrases, partial mode, and empty terms do not match every chunk'
   verifyKnowledgeQueryResultV5(image, empty);
 });
 
+test('explicit ORDER BY breaks textQuery ties by ascending object id before LIMIT', () => {
+  const image = createKnowledgeImageV5({
+    objects: ['red red', 'red red red'].map((text) => ({
+      kind: 'chunk',
+      bytes: new TextEncoder().encode(text),
+      meta: { rank: -1 },
+    })),
+  });
+  const [first, second] = image.objects.map((object) => object.id).sort();
+  const plan = { ...textPlan(['red']), limit: 1 };
+  const ranked = queryKnowledgeImageV5(image, plan);
+  assert.equal(ranked.hits[0].objectId, second);
+  verifyKnowledgeQueryResultV5(image, ranked);
+
+  for (const field of ['meta.rank', 'meta.missing']) {
+    for (const direction of ['asc', 'desc']) {
+      const ordered = queryKnowledgeImageV5(image, {
+        ...plan,
+        orderBy: { field, direction },
+      });
+      assert.deepEqual(ordered.hits, [{ kind: 'chunk', objectId: first }]);
+      verifyKnowledgeQueryResultV5(image, ordered);
+      assert.deepEqual(queryKnowledgeImageV5(image, ordered.plan), ordered);
+    }
+  }
+});
+
 test('relevance rank puts a path match ahead of an earlier object id', () => {
   let image;
   let named;

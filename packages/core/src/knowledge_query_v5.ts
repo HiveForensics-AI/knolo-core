@@ -237,7 +237,8 @@ export function queryKnowledgeImageV5(
     'query-plan',
     canonicalCbor(plan as unknown as CborValue)
   );
-  const rankByRelevance = plan.textQuery?.rank === 'relevance';
+  // KIP-0018 breaks explicit ORDER BY ties by ascending object identity.
+  const rankByRelevance = !plan.orderBy && plan.textQuery?.rank === 'relevance';
   const matched = image.objects
     .filter((object) => candidates === undefined || candidates.has(object.id))
     .filter((object) => matchesPlan(object, plan))
