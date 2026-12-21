@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createKnowledgeImageV5, type KnowledgePolicyV1 } from '@knolo/core';
@@ -451,8 +451,13 @@ async function publishArtifacts(artifacts: StagedArtifact[]): Promise<void> {
   try {
     for (const artifact of artifacts) {
       if (artifact.remove || artifact.data === undefined) continue;
-      await writeFile(artifact.temp, artifact.data, { mode: artifact.mode });
+      const file = await open(artifact.temp, 'w', artifact.mode);
       written.push(artifact.temp);
+      try {
+        await writeFile(file, artifact.data);
+      } finally {
+        await file.close();
+      }
     }
   } catch (error) {
     await discardTemps(written);
