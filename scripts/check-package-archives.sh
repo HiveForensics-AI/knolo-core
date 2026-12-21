@@ -14,6 +14,7 @@ for package_name in \
   'create-knolo-app' \
   '@knolo/reflex' \
   '@knolo/tools' \
+  '@knolo/box' \
   '@knolo/mcp' \
   '@knolo/ai-sdk' \
   '@knolo/openai-agents' \
