@@ -238,30 +238,40 @@ export function queryKnowledgeImageV5(
     canonicalCbor(plan as unknown as CborValue)
   );
   const rankByRelevance = plan.textQuery?.rank === 'relevance';
-  const matched = image.objects
-    .filter((object) => candidates === undefined || candidates.has(object.id))
-    .filter((object) => matchesPlan(object, plan))
-    .map((object) => ({
+  // The writer sorts objects by id, but a mounted image need not be sorted.
+  // Verified ids are ASCII digests, so string order here is UTF-8 order.
+  const inIdOrder =
+    !plan.orderBy &&
+    !rankByRelevance &&
+    image.objects.every(
+      (object, i, objects) => i === 0 || objects[i - 1].id <= object.id
+    );
+  const matched: RankedMatch[] = [];
+  const joins = plan.joins ?? [];
+  for (const object of image.objects) {
+    if (candidates && !candidates.has(object.id)) continue;
+    if (!matchesPlan(object, plan)) continue;
+    const joinedObjectIds = resolveJoins(image.objects, object, joins);
+    if (joinedObjectIds === undefined) continue;
+    matched.push({
       object,
-      joinedObjectIds: resolveJoins(image.objects, object, plan.joins ?? []),
+      joinedObjectIds,
       score:
         rankByRelevance && plan.textQuery
           ? relevanceScore(object, plan.textQuery.terms)
           : undefined,
-    }))
-    .filter((entry) => entry.joinedObjectIds !== undefined)
-    .sort((left, right) => compareRanked(left, right, plan))
+    });
+    if (inIdOrder && matched.length === plan.limit) break;
+  }
+  if (!inIdOrder)
+    matched.sort((left, right) => compareRanked(left, right, plan));
+  const hits = matched
     .slice(0, plan.limit)
     .map(({ object, joinedObjectIds }) =>
-      (joinedObjectIds ?? []).length
-        ? {
-            objectId: object.id,
-            kind: object.kind,
-            joinedObjectIds: joinedObjectIds ?? [],
-          }
+      joinedObjectIds.length
+        ? { objectId: object.id, kind: object.kind, joinedObjectIds }
         : { objectId: object.id, kind: object.kind }
     );
-  const hits = matched;
   const resultBody: Record<string, CborValue> = {
     stateRoot: image.stateRoot,
     planRoot,
@@ -505,7 +515,11 @@ function matchesTextQuery(
 }
 
 type RelevanceScore = { matched: number; title: number; body: number };
-type RankedMatch = { object: KnowledgeObjectV1; score?: RelevanceScore };
+type RankedMatch = {
+  object: KnowledgeObjectV1;
+  joinedObjectIds: Digest[];
+  score?: RelevanceScore;
+};
 
 function relevanceScore(
   object: KnowledgeObjectV1,
