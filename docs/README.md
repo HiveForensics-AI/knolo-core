@@ -117,6 +117,11 @@ operational guides for Knolo.
   `@knolo/openai-agents` tools. Knolo does not call a model. A search returns
   a query receipt. `SATISFIED` means evidence requirements were met.
   `@knolo/openai-agents@0.1.3` is published. `@knolo/openai-agents@0.1.0` does not include the KITE host tools.
+- [Strands Agents SDK](integrations/strands-agents.md) — TypeScript and Python
+  smokes that call published `@knolo/mcp@0.2.6` over stdio through Strands
+  `McpClient` / `MCPClient`. Knolo does not call a model. A search returns a
+  query receipt and `knolo_verify` checks the image pin. `SATISFIED` means
+  evidence requirements were met.
 - [Anthropic Agent Skill](integrations/anthropic-skills.md) — a Claude Code
   plugin that loads a Knolo skill and registers `@knolo/mcp@0.2.6` over
   stdio. The skill answers through the mounted tools and cites `imageId`,
