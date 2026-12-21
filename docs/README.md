@@ -148,6 +148,10 @@ operational guides for Knolo.
   published `@knolo/mcp@0.2.5` over stdio through `ToolCollection.from_mcp`.
   Knolo does not call a model. A search returns a query receipt. `SATISFIED`
   means evidence requirements were met.
+- [Strands Agents](integrations/strands-agents.md) — a Python smoke that calls
+  published `@knolo/mcp@0.2.5` over stdio through Strands Agents `MCPClient`.
+  Knolo does not call a model. A search returns a query receipt. `SATISFIED`
+  means evidence requirements were met.
 - [Langflow](integrations/langflow.md) — a Python smoke that calls published
   `@knolo/mcp@0.2.5` over stdio. Knolo does not call a model. A search
   returns a query receipt. `SATISFIED` means evidence requirements were met.
