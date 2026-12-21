@@ -556,6 +556,25 @@ async function readSummary(filePath: string): Promise<SessionSummary> {
 }
 
 function textFromContent(content: unknown): string {
+  // Some histories store blocks directly instead of JSON-encoding them
+  // inside a string. Keep only explicit text, never nested tool payloads.
+  if (Array.isArray(content)) {
+    const lines: string[] = [];
+    for (const item of content) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const block = item as Record<string, unknown>;
+      if (
+        Object.hasOwn(block, 'type') &&
+        block.type === 'text' &&
+        Object.hasOwn(block, 'text') &&
+        typeof block.text === 'string' &&
+        block.text.length > 0
+      ) {
+        lines.push(block.text);
+      }
+    }
+    return lines.join('\n');
+  }
   if (typeof content !== 'string') return '';
   const trimmed = content.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return content;
