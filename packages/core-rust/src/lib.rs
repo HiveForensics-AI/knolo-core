@@ -1984,6 +1984,10 @@ fn parse_objects(payload: &[u8]) -> Result<Vec<KnowledgeObjectV1>, KnoloError> {
     }).collect()
 }
 
+// Core exposes commit sequence and event actorCounter as JS safe integers.
+// CBOR integers in user metadata keep their full range.
+const V5_MAX_SAFE_COUNTER: u64 = (1 << 53) - 1;
+
 fn parse_events(payload: &[u8]) -> Result<Vec<KnowledgeEventV1>, KnoloError> {
     let value = decode_cbor_exact(payload)?;
     if encode_cbor_checked(&value)? != payload { return Err(KnoloError::InvalidPack("non-canonical V5 event CBOR".into())); }
@@ -1993,7 +1997,7 @@ fn parse_events(payload: &[u8]) -> Result<Vec<KnowledgeEventV1>, KnoloError> {
         let transaction_id = map_digest(map, "transactionId")?; let actor = map_text(map, "actor")?; let actor_counter = map_uint(map, "actorCounter")?; let kind = map_text(map, "kind")?; let target = map_digest(map, "target")?; let payload_id = map_digest(map, "payload")?;
         // Match core and Python: parents are digests, provenance is a map, and the actor clock is named and starts at 1.
         map_digests(map, "parents")?; as_map(map_value(map, "provenance")?)?;
-        if actor.is_empty() || actor_counter < 1 { return Err(KnoloError::InvalidPack("V5 event identity mismatch".into())); }
+        if actor.is_empty() || !(1..=V5_MAX_SAFE_COUNTER).contains(&actor_counter) { return Err(KnoloError::InvalidPack("V5 event identity mismatch".into())); }
         let body = CborValue::Map(vec![("actor".into(), CborValue::Text(actor.clone())), ("actorCounter".into(), CborValue::UInt(actor_counter)), ("kind".into(), CborValue::Text(kind.clone())), ("parents".into(), map_value(map, "parents")?.clone()), ("payload".into(), CborValue::Text(payload_id.clone())), ("provenance".into(), map_value(map, "provenance")?.clone()), ("target".into(), CborValue::Text(target.clone())), ("transactionId".into(), CborValue::Text(transaction_id.clone())), ("version".into(), CborValue::UInt(1))]);
         if digest_domain("event", &encode_cbor(&body)) != id { return Err(KnoloError::InvalidPack("V5 event identity mismatch".into())); }
         Ok(KnowledgeEventV1 { id, transaction_id, actor, actor_counter, kind, target, payload: payload_id })
@@ -2011,7 +2015,7 @@ fn parse_commit(value: &CborValue) -> Result<KnowledgeCommitV1, KnoloError> {
     for (_, view) in as_map(map_value(map, "views")?)? { if !matches!(view, CborValue::Text(text) if is_v5_digest(text)) { return Err(KnoloError::InvalidPack("V5 commit view is not a digest".into())); } }
     let sequence = map_uint(map, "sequence")?; let actor = map_text(map, "actor")?;
     let unique_parents = parents.iter().collect::<HashSet<_>>().len() == parents.len();
-    if sequence < 1 || actor.is_empty() || !unique_parents { return Err(KnoloError::InvalidPack("malformed V5 commit".into())); }
+    if !(1..=V5_MAX_SAFE_COUNTER).contains(&sequence) || actor.is_empty() || !unique_parents { return Err(KnoloError::InvalidPack("malformed V5 commit".into())); }
     Ok(KnowledgeCommitV1 { state_root: String::new(), commit_digest: String::new(), parents, object_root, event_root, policy_root, sequence, actor })
 }
 
@@ -2284,9 +2288,20 @@ mod v5_record_validation_tests {
     }
 
     #[test]
+    fn accepts_maximum_safe_counters_and_full_width_metadata() {
+        let bytes = image(
+            CborValue::Map(vec![("count".into(), CborValue::UInt(u64::MAX))]),
+            |e| set(e, "actorCounter", CborValue::UInt((1 << 53) - 1)),
+            |c| set(c, "sequence", CborValue::UInt((1 << 53) - 1)),
+        );
+        mount_knowledge_image(&bytes).expect("safe counters should mount");
+    }
+
+    #[test]
     fn rejects_malformed_commits_like_core_and_python() {
         let parent = digest("parent");
         let cases: Vec<(&str, Box<dyn FnOnce(&mut Vec<(String, CborValue)>)>)> = vec![
+            ("unsafe sequence", Box::new(|c| set(c, "sequence", CborValue::UInt(1 << 53)))),
             ("sequence 0", Box::new(|c| set(c, "sequence", CborValue::UInt(0)))),
             ("empty actor", Box::new(|c| set(c, "actor", text("")))),
             ("duplicate parents", Box::new(move |c| set(c, "parents", CborValue::Array(vec![text(&parent), text(&parent)])))),
@@ -2306,6 +2321,7 @@ mod v5_record_validation_tests {
     #[test]
     fn rejects_malformed_events_like_core_and_python() {
         let cases: Vec<(&str, Box<dyn FnOnce(&mut Vec<(String, CborValue)>)>)> = vec![
+            ("unsafe actorCounter", Box::new(|e| set(e, "actorCounter", CborValue::UInt(1 << 53)))),
             ("actorCounter 0", Box::new(|e| set(e, "actorCounter", CborValue::UInt(0)))),
             ("empty actor", Box::new(|e| set(e, "actor", text("")))),
             ("provenance is not a map", Box::new(|e| set(e, "provenance", CborValue::Array(vec![text("x")])))),
