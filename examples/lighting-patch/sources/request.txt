@@ -1,0 +1,6 @@
+Moonhall | request | rehearsal F9
+Change solo to detail. First report every conflict at the old address and
+the exact shared channels. Keep the other fixtures fixed. For the new mode
+choose the nearest free start on the same universe. Prefer the lower start
+on ties. If there is no fit, leave the request unresolved.
+{"change":["solo","detail"]}
