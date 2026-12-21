@@ -1,0 +1,39 @@
+{
+  "ok": true,
+  "transport": "stdio",
+  "protocolVersion": "2025-11-25",
+  "toolNames": [
+    "knolo_get",
+    "knolo_search",
+    "knolo_status",
+    "knolo_verify"
+  ],
+  "stateRoot": "sha256-1a22cdc6fa917e68a6f4bcad64d0a7a9783211c45b2f35636bace9f8d33598ff",
+  "queries": [
+    {
+      "query": "argv",
+      "hits": 5,
+      "receiptId": "qr_edadb41fb4ff4677bf522aeb"
+    },
+    {
+      "query": "single quote",
+      "hits": 5,
+      "receiptId": "qr_36041903c280464bbb9e0ed4"
+    }
+  ],
+  "receipts": [
+    {
+      "receiptId": "qr_edadb41fb4ff4677bf522aeb",
+      "verifyOk": true,
+      "bundleSha256": "sha256-7db4d2f973b4f420afcbee0cb72b05c97828733379fdaf98dd995ae55aa071aa",
+      "tamperedExitCode": 1
+    },
+    {
+      "receiptId": "qr_36041903c280464bbb9e0ed4",
+      "verifyOk": true,
+      "bundleSha256": "sha256-4a4f959d9b7a93a34d1712b054194c0291efc7e76a1ba4aa4260899207f3ebae",
+      "tamperedExitCode": 1
+    }
+  ],
+  "tamperedRejected": true
+}
