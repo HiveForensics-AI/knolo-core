@@ -198,6 +198,7 @@ export async function evaluateReflexPolicyV1(
   if (!Array.isArray(tasks)) {
     throw new Error('Evaluation tasks require IDs and families.');
   }
+  const taskList: ReflexEvaluationTaskV1[] = [];
   for (let i = 0; i < tasks.length; i += 1) {
     if (!own(tasks, i)) {
       throw new Error('Evaluation tasks require IDs and families.');
@@ -218,6 +219,9 @@ export async function evaluateReflexPolicyV1(
     ) {
       throw new Error('Evaluation tasks require IDs and families.');
     }
+    // Keep the values that were validated: a later read of `tasks` must not
+    // hand the model a different task.
+    taskList.push({ id: task.id, family: task.family, query: task.query });
   }
   if (
     !session ||
@@ -270,7 +274,7 @@ export async function evaluateReflexPolicyV1(
   let totalOutputTokens = 0;
   const latencies: number[] = [];
   let runningMeanLatency = 0;
-  for (const task of tasks) {
+  for (const task of taskList) {
     const family = (byFamily[task.family] ??= {
       total: 0,
       answered: 0,
@@ -364,7 +368,7 @@ export async function evaluateReflexPolicyV1(
   const upperFailureBound = answeredTasks
     ? clopperPearsonUpper(failures, answeredTasks, alpha)
     : null;
-  const coverage = tasks.length ? answeredTasks / tasks.length : 0;
+  const coverage = taskList.length ? answeredTasks / taskList.length : 0;
   const meanLatencyMs = latencies.length ? runningMeanLatency : null;
   const p95LatencyMs = latencies.length ? percentile(latencies, 0.95) : null;
   const policyDigest = digestDomain(
@@ -396,7 +400,7 @@ export async function evaluateReflexPolicyV1(
     datasetSplitDigest: datasetSplitDigest ?? null,
     metricScale: REFLEX_PROFILE_SCALE_V1 as typeof REFLEX_PROFILE_SCALE_V1,
     metrics: {
-      totalTasks: tasks.length,
+      totalTasks: taskList.length,
       answeredTasks,
       failures,
       policyViolations,
@@ -461,9 +465,9 @@ export async function evaluateReflexPolicyV1(
   return {
     schema: 'knolo.reflex.evaluation/v1',
     profile,
-    totalTasks: tasks.length,
+    totalTasks: taskList.length,
     answeredTasks,
-    abstainedTasks: tasks.length - answeredTasks,
+    abstainedTasks: taskList.length - answeredTasks,
     failures,
     policyViolations,
     outputValidationFailures,
