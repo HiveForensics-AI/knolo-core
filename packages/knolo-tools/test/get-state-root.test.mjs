@@ -43,6 +43,7 @@ async function createServiceFixture(mountPolicy = policy) {
         bytes: new TextEncoder().encode('Annual enterprise refunds apply.'),
         meta: { path: 'policy/refunds.md' },
       },
+      { kind: 'chunk', bytes: new Uint8Array(), meta: { path: 'empty.md' } },
     ],
   });
   const imagePath = path.join(root, 'support.v5');
@@ -108,6 +109,50 @@ test('get rejects malformed stateRoot with QUERY_INVALID before checking mount e
     );
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('get reads a whole zero-byte object at its pinned root', async (t) => {
+  const { root, image, service } = await createServiceFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const empty = image.objects.find((object) => object.bytes.length === 0);
+  const request = {
+    imageId: 'support',
+    objectId: empty.id,
+    stateRoot: image.stateRoot,
+  };
+  const caller = { agentId: 'mcp' };
+  const result = await service.get(request, caller);
+  assert.equal(result.objectId, empty.id);
+  assert.equal(result.stateRoot, image.stateRoot);
+  assert.equal(result.content, '');
+  assert.equal(result.start, 0);
+  assert.equal(result.end, 0);
+  await assert.rejects(
+    service.get({ ...request, stateRoot: `sha256-${'0'.repeat(64)}` }, caller),
+    { code: 'STATE_ROOT_MISMATCH' }
+  );
+});
+
+test('get still rejects explicitly empty ranges, including at EOF', async (t) => {
+  const { root, image, service } = await createServiceFixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const object of image.objects) {
+    const request = {
+      imageId: 'support',
+      objectId: object.id,
+      stateRoot: image.stateRoot,
+    };
+    for (const bounds of [
+      { start: 0, end: 0 },
+      { end: 0 },
+      { start: object.bytes.length },
+    ]) {
+      await assert.rejects(
+        service.get({ ...request, ...bounds }, { agentId: 'mcp' }),
+        { code: 'QUERY_INVALID' }
+      );
+    }
   }
 });
 

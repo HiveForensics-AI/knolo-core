@@ -317,6 +317,35 @@ test('search excerpts and subsequent pages preserve leading U+FEFF', async () =>
   }
 });
 
+test('knolo_get reads an empty file at the state root returned by search', async () => {
+  const { config, root, image } = await fixture({
+    objects: [
+      ...defaultObjects(),
+      { kind: 'chunk', bytes: new Uint8Array(), meta: { path: 'empty.md' } },
+    ],
+  });
+  const { client, service } = await connected(config);
+  try {
+    const search = await call(client, 'knolo_search', { query: 'refunds' });
+    const { hits, receipts } = search.structuredContent;
+    assert.equal(hits.length, 1);
+    const empty = image.objects.find((object) => object.bytes.length === 0);
+    assert.notEqual(hits[0].objectId, empty.id);
+    const result = await call(client, 'knolo_get', {
+      imageId: hits[0].imageId,
+      stateRoot: hits[0].stateRoot,
+      objectId: empty.id,
+    });
+    assert.notEqual(result.isError, true, textOf(result));
+    const { content, start, end } = result.structuredContent;
+    assert.deepEqual([content, start, end], ['', 0, 0]);
+    await service.verifyReceipt(receipts[0].receiptId);
+  } finally {
+    await client.close();
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test('startup fails closed on pin and policy mismatches', async () => {
   const wrongHash = await fixture({
     sha256: 'a'.repeat(64),
