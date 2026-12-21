@@ -237,6 +237,20 @@ const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
 )?.get;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get as ((this: unknown) => ArrayBufferLike) | undefined;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get as ((this: unknown) => number) | undefined;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get as ((this: unknown) => number) | undefined;
+const uint8Set = Uint8Array.prototype.set;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
 function hasOwn(value: object, key: string): boolean {
@@ -296,13 +310,26 @@ function isUint8Array(value: unknown): value is Uint8Array {
 
 function copyBinaryBytes(value: unknown): Uint8Array | null {
   if (isUint8Array(value)) {
+    if (
+      !typedArrayBufferGetter ||
+      !typedArrayByteOffsetGetter ||
+      !typedArrayByteLengthGetter
+    ) {
+      return null;
+    }
     try {
-      if (isArrayBuffer(value.buffer)) {
-        arrayBufferSlice.call(value.buffer, 0, 0);
-      } else if (!isSharedArrayBuffer(value.buffer)) {
+      const buffer = typedArrayBufferGetter.call(value);
+      const byteOffset = typedArrayByteOffsetGetter.call(value);
+      const byteLength = typedArrayByteLengthGetter.call(value);
+      if (isArrayBuffer(buffer)) {
+        arrayBufferSlice.call(buffer, 0, 0);
+      } else if (!isSharedArrayBuffer(buffer)) {
         return null;
       }
-      return Uint8Array.from(value);
+      const view = new Uint8Array(buffer, byteOffset, byteLength);
+      const copy = new Uint8Array(view.length);
+      uint8Set.call(copy, view);
+      return copy;
     } catch {
       return null;
     }
