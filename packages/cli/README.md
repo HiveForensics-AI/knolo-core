@@ -207,8 +207,15 @@ bytes or change the lockfile.
 
 ```bash
 knolo outdated
+knolo outdated --show-current
 knolo outdated --json
 ```
+
+The default table omits current pins. Use `--show-current` to see every
+checked pack, including those that match the registry. An empty lockfile
+with no packs still prints no table. JSON always includes every pack.
+Both table modes exit with 0 when all pins are current and 1 when any
+pin differs or cannot be compared.
 
 ## Skill packs
 

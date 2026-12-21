@@ -57,7 +57,9 @@ export async function runHubOutdated(
   const report = { registry, packs: rows };
   if (flags.json) print(JSON.stringify(report, null, 2));
   else {
-    const visible = rows.filter((row) => row.status !== 'current');
+    const visible = flags.showCurrent
+      ? rows
+      : rows.filter((row) => row.status !== 'current');
     if (visible.length > 0) print(renderTable(visible));
   }
   return {
@@ -172,6 +174,10 @@ function parseOutdatedArgs(args) {
   const flags = {};
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
+    if (arg === '--show-current') {
+      flags.showCurrent = true;
+      continue;
+    }
     if (arg === '--json') {
       flags.json = true;
       continue;
@@ -188,7 +194,7 @@ function parseOutdatedArgs(args) {
     }
     if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
       throw new Error(`Unknown flag for outdated: ${arg}`);
-    throw new Error('Usage: knolo outdated [--json] [--registry <url>]');
+    throw new Error('Usage: knolo outdated [--show-current] [--json] [--registry <url>]');
   }
   return flags;
 }
