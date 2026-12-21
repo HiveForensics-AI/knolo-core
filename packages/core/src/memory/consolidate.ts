@@ -1,9 +1,15 @@
 import type { BuildInputDoc } from '../builder.js';
 import type { CortexV1 } from './cortex.js';
 import type { MemoryEngramV1 } from './engram.js';
-import { matchesMemoryLabels, validateMemoryLabels } from './label.js';
-import { normalizeMemoryLabel } from './label.js';
+import {
+  matchesMemoryLabels,
+  normalizeMemoryLabel,
+  validateMemoryLabels,
+} from './label.js';
 import { normalize } from '../tokenize.js';
+
+const MAX_CONSOLIDATE_MEMORIES = 100_000;
+const MAX_FILTER_ENTRIES = 10_000;
 
 export type ConsolidateMemoriesOptionsV1 = {
   namespacePrefix?: string;
@@ -17,20 +23,119 @@ export type ConsolidateMemoriesOptionsV1 = {
   now?: number;
 };
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+function isBuiltInNonRecord(value: object): boolean {
+  return (
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof WeakMap ||
+    value instanceof WeakSet ||
+    value instanceof Error ||
+    value instanceof Promise ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value) ||
+    value instanceof Number ||
+    value instanceof String ||
+    value instanceof Boolean
+  );
 }
 
-function ownProp(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    if (isBuiltInNonRecord(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readOwnEnumerable(
+  record: Record<string, unknown>,
+  key: string,
+  errorMessage: string
+): unknown {
+  try {
+    const desc = Object.getOwnPropertyDescriptor(record, key);
+    if (!desc || !desc.enumerable) return undefined;
+    return desc.get ? desc.get.call(record) : desc.value;
+  } catch {
+    throw new Error(errorMessage);
+  }
+}
+
+function snapshotArray(
+  value: unknown,
+  errorMessage: string,
+  maxItems: number
+): unknown[] {
+  let isArr = false;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new Error(errorMessage);
+  }
+  if (!isArr) {
+    throw new Error(errorMessage);
+  }
+  const arr = value as unknown[];
+  let len: number;
+  try {
+    len = arr.length;
+  } catch {
+    throw new Error(errorMessage);
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    len > maxItems
+  ) {
+    throw new Error(errorMessage);
+  }
+  const out: unknown[] = [];
+  for (let i = 0; i < len; i += 1) {
+    let currentLen: number;
+    let desc: PropertyDescriptor | undefined;
+    try {
+      currentLen = arr.length;
+      desc = Object.getOwnPropertyDescriptor(arr, i);
+    } catch {
+      throw new Error(errorMessage);
+    }
+    if (currentLen !== len || !desc || !desc.enumerable) {
+      throw new Error(errorMessage);
+    }
+    let item: unknown;
+    try {
+      item = desc.get ? desc.get.call(arr) : desc.value;
+    } catch {
+      throw new Error(errorMessage);
+    }
+    out.push(item);
+  }
+  return out;
+}
+
+function compareUtf16(left: string, right: string): number {
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
 }
 
 function validateRatioOption(value: unknown, name: string): number | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
-    throw new Error(`Memory consolidation ${name} must be a finite number between 0 and 1.`);
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    value < 0 ||
+    value > 1
+  ) {
+    throw new Error(
+      `Memory consolidation ${name} must be a finite number between 0 and 1.`
+    );
   }
   return value;
 }
@@ -38,7 +143,9 @@ function validateRatioOption(value: unknown, name: string): number | undefined {
 function validateAgeOption(value: unknown, name: string): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new Error(`Memory consolidation ${name} must be a non-negative finite number.`);
+    throw new Error(
+      `Memory consolidation ${name} must be a non-negative finite number.`
+    );
   }
   return value;
 }
@@ -54,106 +161,322 @@ function validateNowOption(value: unknown, fallback: () => number): number {
 function normalizeStringList(value: unknown, field: string): string[] {
   if (value === undefined) return [];
   if (typeof value === 'string') return [value];
-  if (!Array.isArray(value)) {
-    throw new Error(`Memory consolidation ${field} must be a string or string array.`);
-  }
+  const items = snapshotArray(
+    value,
+    `Memory consolidation ${field} must be a string or string array.`,
+    MAX_FILTER_ENTRIES
+  );
   const out: string[] = [];
-  for (let i = 0; i < value.length; i++) {
-    if (!Object.prototype.hasOwnProperty.call(value, i) || typeof value[i] !== 'string') {
+  for (const entry of items) {
+    if (typeof entry !== 'string') {
       throw new Error(`Memory consolidation ${field} entries must be strings.`);
     }
-    out.push(value[i]);
+    out.push(entry);
   }
   return out;
+}
+
+type MemorySnapshot = {
+  id: string;
+  kind: string;
+  text: string;
+  labels: string[];
+  namespace: string | undefined;
+  importance: number;
+  confidence: number;
+  ts: number;
+};
+
+function snapshotMemory(raw: unknown): MemorySnapshot {
+  if (!isRecordObject(raw)) {
+    throw new Error('Memory consolidation memory entry must be an object.');
+  }
+  const id = readOwnEnumerable(
+    raw,
+    'id',
+    'Memory consolidation memory id is invalid.'
+  );
+  const kind = readOwnEnumerable(
+    raw,
+    'kind',
+    'Memory consolidation memory kind is invalid.'
+  );
+  const text = readOwnEnumerable(
+    raw,
+    'text',
+    'Memory consolidation memory text is invalid.'
+  );
+  const rawLabels = readOwnEnumerable(
+    raw,
+    'labels',
+    'Memory consolidation memory labels are invalid.'
+  );
+  const namespace = readOwnEnumerable(
+    raw,
+    'namespace',
+    'Memory consolidation memory namespace is invalid.'
+  );
+  const importance = readOwnEnumerable(
+    raw,
+    'importance',
+    'Memory consolidation memory importance is invalid.'
+  );
+  const confidence = readOwnEnumerable(
+    raw,
+    'confidence',
+    'Memory consolidation memory confidence is invalid.'
+  );
+  const ts = readOwnEnumerable(
+    raw,
+    'ts',
+    'Memory consolidation memory ts is invalid.'
+  );
+
+  if (typeof id !== 'string') {
+    throw new Error('Memory consolidation memory id must be a string.');
+  }
+  if (typeof kind !== 'string') {
+    throw new Error('Memory consolidation memory kind must be a string.');
+  }
+  if (typeof text !== 'string') {
+    throw new Error('Memory consolidation memory text must be a string.');
+  }
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) {
+    throw new Error('Memory consolidation memory ts must be a finite number.');
+  }
+  if (namespace !== undefined && typeof namespace !== 'string') {
+    throw new Error('Memory consolidation memory namespace must be a string.');
+  }
+  const labelItems = snapshotArray(
+    rawLabels,
+    'Memory consolidation memory labels must be an array.',
+    MAX_FILTER_ENTRIES
+  );
+  const labels: string[] = [];
+  for (const label of labelItems) {
+    if (typeof label !== 'string') {
+      throw new Error(
+        'Memory consolidation memory labels entries must be strings.'
+      );
+    }
+    labels.push(label);
+  }
+  return {
+    id,
+    kind,
+    text,
+    labels,
+    namespace,
+    importance: valueOrDefault(importance, 0.5),
+    confidence: valueOrDefault(confidence, 0.5),
+    ts,
+  };
 }
 
 export function consolidateMemories(
   cortexOrMemories: CortexV1 | readonly MemoryEngramV1[],
   opts: ConsolidateMemoriesOptionsV1 = {}
 ): BuildInputDoc[] {
-  if (!isPlainRecord(opts)) {
+  if (!isRecordObject(opts)) {
     throw new Error('Memory consolidation options must be an object.');
   }
   const cortex = isCortex(cortexOrMemories) ? cortexOrMemories : undefined;
-  const memories = cortex ? cortex.memories : cortexOrMemories;
-  if (!Array.isArray(memories)) {
-    throw new Error('Memory consolidation requires a cortex or memories array.');
-  }
+  const rawMemories = cortex
+    ? readOwnEnumerable(
+        cortex as unknown as Record<string, unknown>,
+        'memories',
+        'Memory consolidation requires a cortex or memories array.'
+      )
+    : cortexOrMemories;
+  const rawList = snapshotArray(
+    rawMemories,
+    'Memory consolidation requires a cortex or memories array.',
+    MAX_CONSOLIDATE_MEMORIES
+  );
 
   const now = validateNowOption(
-    ownProp(opts, 'now'),
-    () => (cortex && typeof cortex.now === 'function' ? cortex.now() : Date.now())
+    readOwnEnumerable(
+      opts,
+      'now',
+      'Memory consolidation now must be a finite number.'
+    ),
+    () => {
+      if (!cortex) return Date.now();
+      let cortexNow: unknown;
+      try {
+        cortexNow = (cortex as unknown as Record<string, unknown>).now;
+      } catch {
+        throw new Error('Memory consolidation now must be a finite number.');
+      }
+      if (typeof cortexNow === 'function') {
+        return (cortexNow as (this: CortexV1) => number).call(cortex);
+      }
+      return Date.now();
+    }
   );
-  const minImportance = validateRatioOption(ownProp(opts, 'minImportance'), 'minImportance');
-  const minConfidence = validateRatioOption(ownProp(opts, 'minConfidence'), 'minConfidence');
-  const minAgeMs = validateAgeOption(ownProp(opts, 'minAgeMs'), 'minAgeMs');
-  const maxAgeMs = validateAgeOption(ownProp(opts, 'maxAgeMs'), 'maxAgeMs');
-  const namespacePrefix = normalizeNamespacePrefix(ownProp(opts, 'namespacePrefix'));
-  const kindFilters = normalizeKindFilters(ownProp(opts, 'kind'));
-  const labelsFilter = validateMemoryLabels(ownProp(opts, 'labels') as string | readonly string[] | undefined);
-  const namespaceFilters = normalizeNamespaceFilters(ownProp(opts, 'namespace'));
+  const minImportance = validateRatioOption(
+    readOwnEnumerable(
+      opts,
+      'minImportance',
+      'Memory consolidation minImportance is invalid.'
+    ),
+    'minImportance'
+  );
+  const minConfidence = validateRatioOption(
+    readOwnEnumerable(
+      opts,
+      'minConfidence',
+      'Memory consolidation minConfidence is invalid.'
+    ),
+    'minConfidence'
+  );
+  const minAgeMs = validateAgeOption(
+    readOwnEnumerable(
+      opts,
+      'minAgeMs',
+      'Memory consolidation minAgeMs is invalid.'
+    ),
+    'minAgeMs'
+  );
+  const maxAgeMs = validateAgeOption(
+    readOwnEnumerable(
+      opts,
+      'maxAgeMs',
+      'Memory consolidation maxAgeMs is invalid.'
+    ),
+    'maxAgeMs'
+  );
+  const namespacePrefix = normalizeNamespacePrefix(
+    readOwnEnumerable(
+      opts,
+      'namespacePrefix',
+      'Memory consolidation namespacePrefix is invalid.'
+    )
+  );
+  const kindFilters = normalizeKindFilters(
+    readOwnEnumerable(opts, 'kind', 'Memory consolidation kind is invalid.')
+  );
+  const labelsFilter = validateMemoryLabels(
+    normalizeStringList(
+      readOwnEnumerable(
+        opts,
+        'labels',
+        'Memory consolidation labels is invalid.'
+      ),
+      'labels'
+    )
+  );
+  const namespaceFilters = normalizeNamespaceFilters(
+    readOwnEnumerable(
+      opts,
+      'namespace',
+      'Memory consolidation namespace is invalid.'
+    )
+  );
 
-  return memories
-    .filter((memory) => {
-      if (kindFilters.length > 0 && !kindFilters.includes(normalizeKind(memory.kind))) return false;
-      if (labelsFilter.length > 0 && !matchesMemoryLabels(memory.labels, labelsFilter)) return false;
-      if (namespaceFilters.length > 0 && !matchesNamespace(memory.namespace, namespaceFilters)) return false;
-      if (minImportance !== undefined && valueOrDefault(memory.importance, 0.5) < minImportance) return false;
-      if (minConfidence !== undefined && valueOrDefault(memory.confidence, 0.5) < minConfidence) return false;
-      const ageMs = now - memory.ts;
-      if (minAgeMs !== undefined && ageMs < minAgeMs) return false;
-      if (maxAgeMs !== undefined && ageMs > maxAgeMs) return false;
-      return true;
-    })
-    .slice()
-    .sort((a, b) => a.ts - b.ts || a.id.localeCompare(b.id))
-    .map((memory) => ({
+  const kindFilterSet = new Set(kindFilters);
+  const matched: MemorySnapshot[] = [];
+  for (const rawEntry of rawList) {
+    const memory = snapshotMemory(rawEntry);
+    if (
+      kindFilterSet.size > 0 &&
+      !kindFilterSet.has(normalizeKind(memory.kind))
+    )
+      continue;
+    if (
+      labelsFilter.length > 0 &&
+      !matchesMemoryLabels(memory.labels, labelsFilter)
+    )
+      continue;
+    if (
+      namespaceFilters.length > 0 &&
+      !matchesNamespace(memory.namespace, namespaceFilters)
+    )
+      continue;
+    if (minImportance !== undefined && memory.importance < minImportance)
+      continue;
+    if (minConfidence !== undefined && memory.confidence < minConfidence)
+      continue;
+    const ageMs = now - memory.ts;
+    if (minAgeMs !== undefined && ageMs < minAgeMs) continue;
+    if (maxAgeMs !== undefined && ageMs > maxAgeMs) continue;
+    matched.push(memory);
+  }
+
+  matched.sort((a, b) => {
+    if (a.ts < b.ts) return -1;
+    if (a.ts > b.ts) return 1;
+    return compareUtf16(a.id, b.id);
+  });
+
+  const docs: BuildInputDoc[] = [];
+  for (const memory of matched) {
+    docs.push({
       id: memory.id,
       heading: `${memory.kind}: ${memory.labels.join('/')}`,
       namespace: `${namespacePrefix}.${memory.kind}`,
       text: memory.text,
-    }));
+    });
+  }
+  return docs;
 }
 
 function isCortex(
   input: CortexV1 | readonly MemoryEngramV1[]
 ): input is CortexV1 {
-  return (
-    !Array.isArray(input) &&
-    typeof input === 'object' &&
-    input !== null &&
-    Object.prototype.hasOwnProperty.call(input, 'memories')
-  );
+  if (!isRecordObject(input)) return false;
+  try {
+    return Object.prototype.hasOwnProperty.call(input, 'memories');
+  } catch {
+    return false;
+  }
 }
 
 function normalizeNamespacePrefix(value?: unknown): string {
   if (value !== undefined && typeof value !== 'string') {
     throw new Error('Memory consolidation namespacePrefix must be a string.');
   }
-  const normalized = normalizeMemoryLabel((value as string | undefined) ?? 'memory');
+  const normalized = normalizeMemoryLabel(
+    (value as string | undefined) ?? 'memory'
+  );
   return normalized || 'memory';
 }
 
 function normalizeKindFilters(kind?: unknown): string[] {
   const values = normalizeStringList(kind, 'kind');
-  return [...new Set(values.map(normalizeKind).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const set = new Set<string>();
+  for (const v of values) {
+    const normalized = normalizeKind(v);
+    if (normalized) set.add(normalized);
+  }
+  return [...set].sort(compareUtf16);
 }
 
 function normalizeNamespaceFilters(value?: unknown): string[] {
   const values = normalizeStringList(value, 'namespace');
-  return [...new Set(values.map((entry) => normalizeMemoryLabel(entry)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const set = new Set<string>();
+  for (const entry of values) {
+    const normalized = normalizeMemoryLabel(entry);
+    if (normalized) set.add(normalized);
+  }
+  return [...set].sort(compareUtf16);
 }
 
 function normalizeKind(kind: string): string {
   return normalize(kind).replace(/\s+/g, ' ').trim();
 }
 
-function matchesNamespace(value: string | undefined, filters: string[]): boolean {
+function matchesNamespace(
+  value: string | undefined,
+  filters: string[]
+): boolean {
   if (!value) return false;
   const normalized = normalizeMemoryLabel(value);
-  return filters.some((filter) => normalized === filter || normalized.startsWith(`${filter}.`));
+  return filters.some(
+    (filter) => normalized === filter || normalized.startsWith(`${filter}.`)
+  );
 }
 
-function valueOrDefault(value: number | undefined, fallback: number): number {
-  return Number.isFinite(value) ? (value as number) : fallback;
+function valueOrDefault(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
