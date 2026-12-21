@@ -136,3 +136,36 @@ test('compareReflexVariantsV1 rejects built-in non-record options/tasks/results,
   assert.equal(report.variants.length, 2);
   assert.equal(secondVariantAtomIds.includes('mutated-by-adapter'), false);
 });
+
+test('compareReflexVariantsV1 rejects prototype-stripped Error with spoofed Symbol.toStringTag = Object', async () => {
+  const validModel = {
+    modelId: 'm1',
+    async run() {
+      return { failure: false, outputTokens: 4, latencyMs: 1 };
+    },
+  };
+  const tasks = [{ id: 't1', family: 'qa', query: 'refund policy' }];
+  const spoofedErr = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    {
+      [Symbol.toStringTag]: 'Object',
+      id: 't1',
+      family: 'qa',
+      query: 'q',
+    }
+  );
+  await assert.rejects(
+    () =>
+      compareReflexVariantsV1(
+        tasks,
+        [{ id: 'v1', model: validModel }],
+        spoofedErr
+      ),
+    /Comparison options must be an object/
+  );
+  await assert.rejects(
+    () =>
+      compareReflexVariantsV1([spoofedErr], [{ id: 'v1', model: validModel }]),
+    /Evaluation tasks require IDs/
+  );
+});
