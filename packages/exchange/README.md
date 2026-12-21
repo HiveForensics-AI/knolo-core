@@ -40,6 +40,22 @@ Receive policy is `exchange.json`. An offer outside that policy is refused
 before the image bytes are kept. Shipped configs keep `adopt` at `deny`.
 The command runs only when that field is `allow`.
 
+`policy.receive.senders` and `policy.receive.namespaces` allow at most 10,000
+entries each, and policy/offer string values allow at most 4,096 UTF-16 code
+units. Both `loadExchangeConfig` and `evaluateReceivePolicy` enforce these
+shared bounds; configs exceeding them are rejected at load time so invalid
+files cannot silently deny offers at runtime.
+
+Each `policy.receive.namespaces` entry must also follow the Core knowledge
+exchange V1 namespace grammar: 1 to 128 ASCII characters, an alphanumeric
+first character, then alphanumerics, `.`, `_`, `:` or `-`. The loader rejects
+other entries because no decoded V1 offer could ever match them.
+
+When `evaluateReceivePolicy` is called directly from JavaScript, the
+`senders`, `namespaces` and `kinds` arrays must be dense arrays with no extra
+own properties (named or symbol keys); an annotated array is denied. Arrays
+produced by `JSON.parse` and by `loadExchangeConfig` always satisfy this.
+
 A later pull of a different offer for a digest already in the cache checks
 the signature, recipient, expiry, and receive policy, then hashes the cached
 file. A match skips the blob route and still writes a receipt for that offer.
