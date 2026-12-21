@@ -270,7 +270,10 @@ function nullableIsoDateOf(value: unknown, path: string): string | null {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const parsed = new Date(Date.UTC(year, month - 1, day));
+  // Date.UTC maps years 0-99 to 1900-1999, so set the year explicitly, as
+  // parseAsOf does when the session accepts the date.
+  const parsed = new Date(0);
+  parsed.setUTCFullYear(year, month - 1, day);
   if (
     parsed.getUTCFullYear() !== year ||
     parsed.getUTCMonth() + 1 !== month ||
