@@ -384,7 +384,14 @@ export function selectReflexContextV1(
           continue;
         const candidate = selected.slice();
         addWithClosure(session, atomId, candidate);
-        if (candidate.length <= session.config.maxContextAtoms)
+        // An optional atom must not break a selection that is valid without
+        // it. With MRS, the optimizer applies conflicts and the token budget.
+        if (
+          candidate.length <= session.config.maxContextAtoms &&
+          (session.config.mrs ||
+            (!findConflict(session, candidate) &&
+              !exceedsInputBudget(session, query, candidate, bundle.renderer)))
+        )
           selected.splice(0, selected.length, ...candidate);
       }
       if (session.config.mrs) {
@@ -722,15 +729,35 @@ function sameStringSet(left: string[], right: string[]): boolean {
 }
 
 function assertNoConflicts(session: ReflexSessionV1, selected: string[]): void {
+  const atom = findConflict(session, selected);
+  if (atom)
+    throw new ReflexConflictError(`Conflicting atom selected: ${atom.key}`);
+}
+
+function findConflict(
+  session: ReflexSessionV1,
+  selected: string[]
+): ReflexAtomV1 | undefined {
   const selectedSet = new Set(selected);
   for (const atomId of selected) {
     const atom = session.atoms.get(atomId);
     if (!atom) throw new Error('Reflex selection references a missing atom.');
     for (const conflictId of resolveRelations(session, atom.conflicts, atom)) {
-      if (selectedSet.has(conflictId))
-        throw new ReflexConflictError(`Conflicting atom selected: ${atom.key}`);
+      if (selectedSet.has(conflictId)) return atom;
     }
   }
+  return undefined;
+}
+
+function exceedsInputBudget(
+  session: ReflexSessionV1,
+  query: string,
+  atomIds: string[],
+  renderer: string
+): boolean {
+  const countTokens = session.config.countTokens ?? defaultCountTokens;
+  const context = renderAtoms(session, atomIds, renderer);
+  return countTokens(`${query}\n\n${context}`) > session.config.maxInputTokens;
 }
 
 function resolveRelations(
