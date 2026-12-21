@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { USAGE_EXIT_CODE, suggestCommand, subcommandError } from './suggest-command.mjs';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
@@ -111,38 +112,7 @@ function createError(message) {
   return new Error(message);
 }
 
-const USAGE_EXIT_CODE = 2;
 const TOP_LEVEL_COMMANDS = ['help', 'version', 'icp', ...SUBCOMMANDS];
-
-function editDistance(a, b) {
-  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i += 1) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j += 1) {
-      current[j] = Math.min(
-        previous[j] + 1,
-        current[j - 1] + 1,
-        previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)
-      );
-    }
-    previous = current;
-  }
-  return previous[b.length];
-}
-
-function suggestCommand(word) {
-  const maxDistance = word.length <= 4 ? 1 : 2;
-  let best = null;
-  let bestDistance = Infinity;
-  for (const candidate of TOP_LEVEL_COMMANDS) {
-    const distance = editDistance(word.toLowerCase(), candidate);
-    if (distance < bestDistance) {
-      best = candidate;
-      bestDistance = distance;
-    }
-  }
-  return bestDistance <= maxDistance ? best : null;
-}
 
 // Direct mode treats the first argument as an input file. A bare word that is
 // not a file is almost always a mistyped command, so report it as one instead
@@ -150,7 +120,7 @@ function suggestCommand(word) {
 function unknownCommandError(word) {
   if (/[\\/.]/.test(word)) return null;
   if (existsSync(path.resolve(process.cwd(), word))) return null;
-  const suggestion = suggestCommand(word);
+  const suggestion = suggestCommand(word, TOP_LEVEL_COMMANDS);
   const error = createError(
     suggestion
       ? `Unknown command "${word}". Did you mean "${suggestion}"?`
@@ -1058,7 +1028,9 @@ async function cmdIcp(args) {
   const [subcommand, ...rest] = args;
   if (!subcommand) return printIcpHelp();
   if (!ICP_SUBCOMMANDS.has(subcommand))
-    throw createError(`Unknown ICP command: ${subcommand}`);
+    throw subcommandError(
+      'icp', subcommand, ICP_SUBCOMMANDS, `Unknown ICP command: ${subcommand}`
+    );
   if (rest.includes('--help') || rest.includes('-h'))
     return printIcpCommandHelp(subcommand);
 
