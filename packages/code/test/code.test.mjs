@@ -352,6 +352,64 @@ test('structure signatures omit class and arrow bodies', async () => {
   assert.equal(classChunk.text.includes('class-body-marker'), true);
 });
 
+test('structure omits nested callback bodies in parameter defaults', async () => {
+  const dir = await mkdirTemp();
+  const lines = [
+    'export class Formatter {',
+    '  render(format = function inner(read = () => "nestedmarker") {',
+    '    return read() + "callbackmarker";',
+    '  }, suffix = "!"): string { return format() + suffix + "outermarker"; }',
+    '}',
+  ];
+  await writeFile(path.join(dir, 'formatter.ts'), lines.join('\n'));
+  await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('formatter.ts', dir);
+  assert.equal(structure.ok, true);
+  const signature = structure.chunks[0].text;
+  assert.match(signature, /render\(format = function inner\(read = \(\) =>/);
+  assert.match(signature, /, suffix = "!"\): string/);
+  assert.doesNotMatch(signature, /nestedmarker|callbackmarker|outermarker/);
+  const hidden = await code.codeImageStructure('nestedmarker', dir);
+  assert.equal(hidden.error, 'CODE_NOT_FOUND');
+
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'nestedmarker',
+    type: 'method',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  const [hit] = result.chunks;
+  assert.equal(hit.id, 'chunk/formatter.ts#L2-L4/method/render');
+  assert.equal(hit.text, lines.slice(1, -1).join('\n').trim());
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, hit.text);
+});
+
+test('a large default callback does not truncate other signatures', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'pair.mjs'),
+    [
+      'export function render(format = () => {',
+      '  return "' + 'x'.repeat(code.MAX_RESPONSE_BYTES) + '";',
+      '}) { return format(); }',
+      'export function small() { return 1; }',
+    ].join('\n')
+  );
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageStructure('small', dir);
+  assert.equal(result.ok, true);
+  assert.notEqual(result.truncated, true);
+  assert.equal(result.receipt.packDigest, pin.packDigest);
+  assert.match(result.chunks[0].text, /export function small\(\)/);
+  assert.match(
+    result.chunks[0].text,
+    /export function render\(format = \(\) =>/
+  );
+});
+
 test('a default arrow is searchable without its body in the structure', async () => {
   const dir = await mkdirTemp();
   const source = [
