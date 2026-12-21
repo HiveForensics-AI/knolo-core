@@ -1,0 +1,64 @@
+name: native dotnet agent
+
+on:
+  push:
+    paths:
+      - 'examples/microsoft-agent-framework-dotnet/**'
+      - '.github/workflows/dotnet-agent.yml'
+      - 'packages/core/**'
+      - 'packages/cli/**'
+      - 'packages/knolo-tools/**'
+      - 'packages/mcp/**'
+      - 'package.json'
+      - 'package-lock.json'
+  pull_request:
+    paths:
+      - 'examples/microsoft-agent-framework-dotnet/**'
+      - '.github/workflows/dotnet-agent.yml'
+      - 'packages/core/**'
+      - 'packages/cli/**'
+      - 'packages/knolo-tools/**'
+      - 'packages/mcp/**'
+      - 'package.json'
+      - 'package-lock.json'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Native .NET agent on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+      DOTNET_NOLOGO: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install pinned workspace dependencies
+        run: npm ci --workspace @knolo/core --workspace @knolo/tools --workspace @knolo/cli --workspace @knolo/mcp
+      - name: Build local Knolo dependencies
+        run: |
+          npm run build --workspace @knolo/core
+          npm run build --workspace @knolo/mcp
+      - name: Restore locked native dependencies
+        run: dotnet restore examples/microsoft-agent-framework-dotnet/Knolo.Agent.csproj --locked-mode --configfile examples/microsoft-agent-framework-dotnet/NuGet.Config
+      - name: Build native host
+        run: dotnet build examples/microsoft-agent-framework-dotnet/Knolo.Agent.csproj --no-restore --configuration Release
+      - name: Exercise the real agent tool loop and rejection cases
+        run: node --test examples/microsoft-agent-framework-dotnet/smoke.mjs
+      - name: Check native formatting
+        run: dotnet format examples/microsoft-agent-framework-dotnet/Knolo.Agent.csproj --no-restore --verify-no-changes
+      - name: Check example formatting
+        run: npx --no-install prettier --check "examples/microsoft-agent-framework-dotnet/*.mjs" "examples/microsoft-agent-framework-dotnet/test/*.mjs" "examples/microsoft-agent-framework-dotnet/test/*.cjs" "examples/microsoft-agent-framework-dotnet/*.md" .github/workflows/dotnet-agent.yml

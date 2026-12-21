@@ -111,7 +111,9 @@ operational guides for Knolo.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.5` over stdio.
   A search returns a query receipt and an object id. Verification checks
-  the image. `SATISFIED` means evidence requirements were met.
+  the image. The [native .NET example](../examples/microsoft-agent-framework-dotnet/README.md)
+  adds an agent function loop that verifies receipt subjects and quoted bytes.
+  `SATISFIED` means evidence requirements were met.
 - [OpenAI Agents SDK](integrations/openai-agents.md) — TypeScript and Python
   smokes that call published `@knolo/mcp@0.2.5` over stdio, and native
   `@knolo/openai-agents` tools. Knolo does not call a model. A search returns
