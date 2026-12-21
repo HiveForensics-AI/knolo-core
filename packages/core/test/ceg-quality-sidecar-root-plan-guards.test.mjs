@@ -281,3 +281,176 @@ test('inspectKarReadiness deep-snapshots plans, preserves own __proto__ frontier
   );
   assert.equal(setterFired, false);
 });
+
+test('isPlainObject rejects prototype-stripped Error/built-ins, own Symbol.toStringTag, and Object.create(Error.prototype) without structuredClone', () => {
+  const graph = makeGraph();
+
+  // Helper that attaches an enumerable spy getter to detect if snapshot copies before rejecting.
+  let copiedProps = 0;
+  function attachCopySpy(obj) {
+    Object.defineProperty(obj, 'producer', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        copiedProps += 1;
+        return 'spy';
+      },
+    });
+    return obj;
+  }
+
+  // Prototype-stripped Error (plain and with spoofed Symbol.toStringTag).
+  const strippedError = attachCopySpy(
+    Object.setPrototypeOf(new Error('boom'), null)
+  );
+  const spoofedStrippedError = attachCopySpy(
+    Object.setPrototypeOf(new Error('spoof'), null)
+  );
+  Object.defineProperty(spoofedStrippedError, Symbol.toStringTag, {
+    value: 'Object',
+    enumerable: false,
+    configurable: true,
+  });
+
+  // Own throwing Symbol.toStringTag getter must never be invoked.
+  let tagGetterCalls = 0;
+  const throwingTagObj = attachCopySpy({ producer: 'x' });
+  Object.defineProperty(throwingTagObj, Symbol.toStringTag, {
+    enumerable: false,
+    configurable: true,
+    get() {
+      tagGetterCalls += 1;
+      throw new Error('toStringTag getter should not run');
+    },
+  });
+
+  // Object.create(Error.prototype) must be rejected.
+  const errorProtoChild = attachCopySpy(Object.create(Error.prototype));
+
+  // Prototype-stripped built-ins must be rejected before snapshot copy.
+  const strippedDate = attachCopySpy(Object.setPrototypeOf(new Date(), null));
+  const strippedMap = attachCopySpy(Object.setPrototypeOf(new Map(), null));
+  const strippedSet = attachCopySpy(Object.setPrototypeOf(new Set(), null));
+  const strippedTypedArray = attachCopySpy(
+    Object.setPrototypeOf(new Uint8Array(2), null)
+  );
+
+  // Legitimate null-prototype plain graph must still be accepted.
+  function toNullProto(value) {
+    if (Array.isArray(value)) return value.map(toNullProto);
+    if (!value || typeof value !== 'object') return value;
+    const out = Object.create(null);
+    for (const [k, v] of Object.entries(value)) {
+      Object.defineProperty(out, k, {
+        value: toNullProto(v),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  }
+
+  const origIsErrorDesc = Object.getOwnPropertyDescriptor(Error, 'isError');
+  const origStructuredCloneDesc = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'structuredClone'
+  );
+  let cloneCalls = 0;
+  try {
+    // Simulate Node 20/22 where Error.isError is absent and fail if structuredClone is called.
+    delete Error.isError;
+    Object.defineProperty(globalThis, 'structuredClone', {
+      configurable: true,
+      writable: true,
+      value() {
+        cloneCalls += 1;
+        throw new Error('structuredClone must not be called');
+      },
+    });
+
+    const badValues = [
+      strippedError,
+      spoofedStrippedError,
+      throwingTagObj,
+      errorProtoChild,
+      strippedDate,
+      strippedMap,
+      strippedSet,
+      strippedTypedArray,
+    ];
+
+    for (const bad of badValues) {
+      const top = inspectCegQuality(bad);
+      assert.equal(top.ok, false);
+      assert.equal(top.diagnostics[0]?.code, 'CEG_SOURCE_INVALID');
+
+      const sidecar = inspectCegQuality({ graph: bad, knowledgeRoot: ROOT_A });
+      assert.equal(sidecar.ok, false);
+      assert.equal(sidecar.diagnostics[0]?.code, 'CEG_SOURCE_INVALID');
+
+      const nested = inspectCegQuality(makeGraph({ provenance: bad }));
+      assert.equal(nested.ok, false);
+      assert.equal(nested.diagnostics[0]?.code, 'CEG_SOURCE_INVALID');
+
+      const planRes = inspectKarReadiness(graph, [bad]);
+      assert.equal(planRes.ok, true);
+      assert.ok(
+        planRes.readiness.diagnostics.some(
+          (d) => d.code === 'CEG_PLAN_INVALID' && d.path === 'plans[0]'
+        )
+      );
+    }
+
+    assert.equal(copiedProps, 0);
+    assert.equal(tagGetterCalls, 0);
+
+    // Legitimate null-prototype plain graph & plan with enumerable getters still pass cleanly.
+    const nullGraph = toNullProto(makeGraph());
+    let producerReads = 0;
+    Object.defineProperty(nullGraph.provenance, 'producer', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        producerReads += 1;
+        return 'null-proto-test';
+      },
+    });
+
+    const nullPlan = toNullProto(makePlan());
+    let depthReads = 0;
+    Object.defineProperty(nullPlan, 'depth', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        depthReads += 1;
+        return 2;
+      },
+    });
+
+    const qRes = inspectCegQuality(nullGraph);
+    assert.equal(qRes.ok, true);
+    assert.equal(producerReads, 1);
+
+    const rRes = inspectKarReadiness(nullGraph, [nullPlan]);
+    assert.equal(rRes.ok, true);
+    assert.equal(producerReads, 2);
+    assert.equal(depthReads, 1);
+    assert.deepEqual(rRes.readiness.mappedRelations, ['supports']);
+
+    assert.equal(cloneCalls, 0);
+  } finally {
+    if (origIsErrorDesc) {
+      Object.defineProperty(Error, 'isError', origIsErrorDesc);
+    }
+    if (origStructuredCloneDesc) {
+      Object.defineProperty(
+        globalThis,
+        'structuredClone',
+        origStructuredCloneDesc
+      );
+    } else {
+      delete globalThis.structuredClone;
+    }
+  }
+});
