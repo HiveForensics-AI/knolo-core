@@ -203,6 +203,15 @@ test('Markdown unclosed fences still respect the 80-line window', () => {
   ]);
 });
 
+test('Markdown citations omit trailing blank lines but count internal ones', async () => {
+  await assertMarkdownCitations(['# Alpha', 'needle', ''], [[1, 2]]);
+  await assertMarkdownCitations(['# Alpha', '', 'needle', ' \t', ''], [[1, 3]]);
+  assert.deepEqual(markdownRanges(['a', '', 'b', '## Next', 'end', '', '']), [
+    [1, 3],
+    [4, 5],
+  ]);
+});
+
 test('export copies the pinned skills bytes and leaves memory behind', async () => {
   const { home, output, configPath } = await builtBox({
     memory: 'A private memory note.\n',

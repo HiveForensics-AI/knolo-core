@@ -39,6 +39,7 @@ export type ScopeCorpus = {
 };
 
 const FILE_EXTENSIONS = new Set(['.md', '.mdx', '.txt', '.markdown']);
+const TRIMMED_LINES_MARKER = 'box:trim-trailing-lines-v1\0';
 const PRIVATE_BUNDLED_SCOPES = new Set(['memory', 'transcripts']);
 const encoder = new TextEncoder();
 
@@ -244,6 +245,7 @@ async function collectFiles(
     digest.update('\0');
     const markdown = file.abs.endsWith('.txt') === false;
     for (const slice of sliceText(text, markdown)) {
+      if (slice.trimmedEnd) digest.update(TRIMMED_LINES_MARKER);
       chunks.push({
         scope,
         source: file.source,
@@ -338,6 +340,7 @@ async function bundledSkillChunks(
     if (object.kind !== 'chunk') continue;
     const text = Buffer.from(object.bytes).toString('utf8');
     for (const slice of sliceText(text, true)) {
+      if (slice.trimmedEnd) digest.update(TRIMMED_LINES_MARKER);
       const locator = `lines ${slice.startLine}-${slice.endLine}`;
       chunks.push({
         scope: 'skills',

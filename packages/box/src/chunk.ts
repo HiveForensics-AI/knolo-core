@@ -4,10 +4,14 @@ export type TextSlice = {
   startLine: number;
   endLine: number;
   text: string;
+  trimmedEnd?: boolean;
 };
 
 export function sliceText(text: string, markdown: boolean): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
+  let lastContentLine = lines.length;
+  while (lastContentLine && !lines[lastContentLine - 1]?.trim())
+    lastContentLine -= 1;
   const breaks = [0];
   if (markdown) {
     // Shell comments and example headings inside a fence belong to the code.
@@ -39,7 +43,8 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
       if (!body) continue;
       slices.push({
         startLine: window + 1,
-        endLine: windowEnd,
+        endLine: Math.min(windowEnd, lastContentLine),
+        ...(windowEnd > lastContentLine ? { trimmedEnd: true } : {}),
         text: body,
       });
     }
