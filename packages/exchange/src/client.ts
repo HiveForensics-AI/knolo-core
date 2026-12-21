@@ -126,9 +126,10 @@ export async function publishExchangeOffer(
     if (posted.status !== 201) throw httpFailure(posted.status, posted.body);
     return { offerId: offer.offerId };
   }
+  // The server stores the offer once it accepts it. Writing the offer here too
+  // would leave a live signed offer behind when this command fails.
+  const endpoint = await localEndpoint(config.storePath);
   await writeBytesAtomic(blobPath(config.storePath, offer.sha256), imageBytes);
-  await writeBytesAtomic(offerPath(config.storePath, offer.offerId), wire);
-  const endpoint = await readEndpoint(config.storePath);
   const posted = await httpsJson(`${endpoint}/v1/offers`, {
     method: 'POST',
     body: wire,
@@ -522,6 +523,17 @@ async function readMatchingCache(
     return bytes;
   }
   return undefined;
+}
+
+async function localEndpoint(store: string): Promise<string> {
+  try {
+    return await readEndpoint(store);
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+    throw new Error(
+      'V5 exchange server is not running for this store. Start knolo exchange serve first.'
+    );
+  }
 }
 
 const OFFER_INDEX_LOCK_WAIT_MS = 10_000;
