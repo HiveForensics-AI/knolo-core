@@ -152,6 +152,9 @@ EQL `SEARCH` matches every space-separated term as a substring and orders hits
 by object id. An optional `textQuery` on the plan is a separate whole-word
 mode. Old plans omit it and keep the substring matcher.
 
+For relevance ranking, LF, CRLF, and CR all end the first line. Matches in the
+remaining lines count as body hits, not title hits.
+
 Persistent query indexes and append-only query history are available as
 state-root-bound V5 artifacts. Bounded joins and deterministic ordering remain
 available in the V5 EQL surface.
