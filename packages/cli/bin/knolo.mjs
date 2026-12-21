@@ -846,6 +846,29 @@ async function collectNamedFiles(sourceName, inputPath) {
   }));
 }
 
+// Windows PowerShell 5.1 redirection writes UTF-16 with a byte order mark. A
+// UTF-8 mark stays in the text, so a pack from UTF-8 files keeps its digest.
+function readSourceText(absolutePath, rel) {
+  const bytes = readFileSync(absolutePath);
+  let encoding = 'utf-8';
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = 'utf-16le';
+  else if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = 'utf-16be';
+  try {
+    return new TextDecoder(encoding, {
+      fatal: true,
+      ignoreBOM: encoding === 'utf-8',
+    }).decode(bytes);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    console.warn(
+      `⚠ ${rel} is not valid ${encoding.toUpperCase()} text. Unreadable characters were replaced. Save it as UTF-8 to keep them.`
+    );
+    return encoding === 'utf-8'
+      ? bytes.toString('utf8')
+      : new TextDecoder(encoding).decode(bytes);
+  }
+}
+
 // buildPack rejects a doc whose text is empty or only whitespace, so an empty
 // placeholder file must not reach it. Skip those files and name them.
 function buildDocsFromFiles(files, rootDir) {
@@ -859,7 +882,7 @@ function buildDocsFromFiles(files, rootDir) {
   });
   ordered.sort((a, b) => Buffer.compare(a.key, b.key));
   for (const { file, rel } of ordered) {
-    const text = readFileSync(file.absolutePath, 'utf8');
+    const text = readSourceText(file.absolutePath, rel);
     if (!text.trim()) {
       skipped.push(rel);
       continue;
