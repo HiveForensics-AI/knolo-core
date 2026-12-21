@@ -291,10 +291,21 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
 
 function hasErrorBrand(value: object): boolean {
   if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
-  // Error.isError is missing on Node 20 and Node 22. A prototype-stripped Error
-  // can also spoof Symbol.toStringTag, so instanceof and Object.prototype.toString
-  // both miss it. structuredClone restores a real Error for that brand.
-  if (ERROR_IS_ERROR || !STRUCTURED_CLONE) return false;
+  // Error.isError is missing on Node 20 and Node 22. Check toString first and
+  // only fall back to structuredClone when Symbol.toStringTag is present so we
+  // do not invoke enumerable getters (e.g. sha256) on ordinary manifest objects.
+  try {
+    if (Object.prototype.toString.call(value) === '[object Error]') return true;
+  } catch {
+    return true;
+  }
+  if (
+    ERROR_IS_ERROR ||
+    !STRUCTURED_CLONE ||
+    !Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)
+  ) {
+    return false;
+  }
   try {
     return STRUCTURED_CLONE(value) instanceof Error;
   } catch {
