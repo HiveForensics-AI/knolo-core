@@ -53,11 +53,25 @@ export function serializeClaimGraphLog(log: ClaimGraphLog): Uint8Array {
 }
 
 export function deserializeClaimGraphLog(data: Uint8Array): ClaimGraphLog {
-  const parsed = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(data));
-  if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.ops)) {
+  if (!(data instanceof Uint8Array)) {
     throw new Error('Invalid ClaimGraphLog payload');
   }
-  return { version: 1, ops: parsed.ops.sort(compareOps) };
+  let parsed: unknown;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid ClaimGraphLog payload');
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    (parsed as { version?: unknown }).version !== 1 ||
+    !Array.isArray((parsed as { ops?: unknown }).ops)
+  ) {
+    throw new Error('Invalid ClaimGraphLog payload');
+  }
+  return { version: 1, ops: [...(parsed as { ops: ClaimOp[] }).ops].sort(compareOps) };
 }
 
 export function applyClaimGraphLog(
@@ -153,7 +167,11 @@ function stableSerializeOp(op: ClaimOp): string {
 
 function compareStamp(a: [number, string], b: [number, string]): number {
   if (a[0] !== b[0]) return a[0] - b[0];
-  return a[1].localeCompare(b[1]);
+  return compareText(a[1], b[1]);
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 function isPack(input: ClaimGraph | Pack): input is Pack {
