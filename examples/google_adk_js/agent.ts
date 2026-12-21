@@ -34,13 +34,62 @@ function serverArgs(): string[] {
   return parsed;
 }
 
+function resolveConfigArg(config: string): string {
+  const trimmed = typeof config === 'string' ? config.trim() : '';
+  if (!trimmed || !path.isAbsolute(trimmed)) {
+    throw new Error('KNOLO_MCP_CONFIG must be an absolute path.');
+  }
+  return trimmed;
+}
+
+function buildServerArgs(config: string): string[] {
+  const args = serverArgs();
+  const updated: string[] = [];
+  let configCount = 0;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === '--config') {
+      const value = args[index + 1];
+      if (!value || !value.trim() || value.startsWith('-')) {
+        throw new Error('KNOLO_MCP_ARGS --config is missing a path.');
+      }
+      configCount += 1;
+      if (configCount > 1) {
+        throw new Error('KNOLO_MCP_ARGS must not repeat --config.');
+      }
+      updated.push('--config', config);
+      index += 1;
+    } else if (arg.startsWith('--config=')) {
+      if (!arg.slice('--config='.length).trim()) {
+        throw new Error('KNOLO_MCP_ARGS --config is missing a path.');
+      }
+      configCount += 1;
+      if (configCount > 1) {
+        throw new Error('KNOLO_MCP_ARGS must not repeat --config.');
+      }
+      updated.push('--config', config);
+    } else {
+      updated.push(arg);
+    }
+  }
+  if (configCount === 0) {
+    updated.push('--config', config);
+  }
+  return updated;
+}
+
 export function connectionParams(config: string): StdioConnectionParams {
+  const resolvedConfig = resolveConfigArg(config);
+  const command = (process.env.KNOLO_MCP_COMMAND ?? 'npx').trim();
+  if (!command) {
+    throw new Error('KNOLO_MCP_COMMAND must be a non-empty string.');
+  }
   return {
     type: 'StdioConnectionParams',
     timeout: 60,
     serverParams: {
-      command: process.env.KNOLO_MCP_COMMAND ?? 'npx',
-      args: [...serverArgs(), '--config', config],
+      command,
+      args: buildServerArgs(resolvedConfig),
     },
   };
 }
