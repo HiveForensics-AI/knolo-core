@@ -127,6 +127,8 @@ operational guides for Knolo.
   published `@knolo/mcp@0.2.6` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
   were met.
+- [DeepEval](integrations/deepeval.md) — check whether a quoted passage
+  came from the intended revision when its text and object ID stayed the same.
 - [AgentScope](integrations/agentscope.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.6` over stdio through AgentScope `MCPClient`.
   Knolo does not call a model. A search returns a query receipt.
