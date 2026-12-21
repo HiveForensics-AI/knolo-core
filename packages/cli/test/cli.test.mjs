@@ -1,3 +1,4 @@
+import { findGitBash } from './test-shell.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -267,10 +268,24 @@ function shellQuote(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
-// The suite builds POSIX shell command lines. Git for Windows ships bash on
-// PATH, but there is no /bin/bash there, so resolve the name instead of the
-// absolute Unix path on win32.
-const posixShell = process.platform === 'win32' ? 'bash' : '/bin/bash';
+const posixShell =
+  process.platform === 'win32' ? findGitBash(process.env.PATH ?? '') : '/bin/bash';
+
+test('Windows shell selection prefers Git Bash over the WSL launcher', () => {
+  const files = new Set([
+    'C:\\Windows\\System32\\bash.exe',
+    'D:\\Portable Git\\cmd\\git.exe',
+    'D:\\Portable Git\\bin\\bash.exe',
+    'D:\\Portable Git\\bin\\git.exe',
+  ]);
+  const exists = (file) => files.has(file);
+  const search = 'C:\\Windows\\System32;"D:\\Portable Git\\cmd"';
+  assert.equal(findGitBash(search, exists), 'D:\\Portable Git\\bin\\bash.exe');
+  assert.equal(findGitBash('D:\\Portable Git\\bin', exists), 'D:\\Portable Git\\bin\\bash.exe');
+  files.delete('D:\\Portable Git\\bin\\bash.exe');
+  assert.equal(findGitBash(search, exists), 'C:\\Windows\\System32\\bash.exe');
+  assert.equal(findGitBash('', exists), 'bash');
+});
 
 function runShellCommand(command, { cwd, env = {} } = {}) {
   const captureDir = mkdtempSync(path.join(tmpdir(), 'knolo-cli-shell-'));
