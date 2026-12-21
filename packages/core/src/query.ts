@@ -13,7 +13,7 @@ import { tokenize, parsePhrases, normalize } from "./tokenize.js";
 import { rankBM25L } from "./rank.js";
 import type { Pack } from "./pack.js";
 import { minCoverSpan, proximityMultiplier } from "./quality/proximity.js";
-import { diversifyAndDedupe } from "./quality/diversify.js";
+import { diversifyAndDedupe, type HitLike } from "./quality/diversify.js";
 import { decodeScaleF16, quantizeEmbeddingInt8L2Norm } from "./semantic.js";
 import { expandQueryWithGraph } from "./graph/query_expand.js";
 import type { RetrievalEvidence, SemanticSidecar } from "./semantic/types.js";
@@ -554,8 +554,34 @@ export function query(pack: Pack, q: string, opts: QueryOptions = {}): Hit[] {
     };
   });
 
-  const finalHits = diversifyAndDedupe(pool, { k: topK });
+  const finalHits = blendedScores
+    ? diversifyRerankedFirst(pool, blendedScores, topK)
+    : diversifyAndDedupe(pool, { k: topK });
   return finalHits;
+}
+
+/**
+ * A semantic rerank scores its top-N hits in [0, 1], but hits past
+ * semantic.topN keep their lexical scores, which are often larger. Shift those
+ * tail hits below every reranked hit for de-dupe/MMR, so a hit the rerank did
+ * not touch cannot move ahead of the reranked ones, then return the original
+ * hits with their own scores.
+ */
+function diversifyRerankedFirst<T extends HitLike>(pool: T[], reranked: Map<number, number>, k: number): T[] {
+  let lowestReranked = Infinity;
+  let highestTail = -Infinity;
+  for (const hit of pool) {
+    if (!Number.isFinite(hit.score)) continue;
+    if (reranked.has(hit.blockId)) lowestReranked = Math.min(lowestReranked, hit.score);
+    else highestTail = Math.max(highestTail, hit.score);
+  }
+  if (lowestReranked === Infinity || highestTail === -Infinity) {
+    return diversifyAndDedupe(pool, { k }) as T[];
+  }
+  const shift = highestTail - lowestReranked + 1;
+  const original = new Map(pool.map((hit) => [hit.blockId, hit]));
+  const ranked = pool.map((hit) => (reranked.has(hit.blockId) ? hit : { ...hit, score: hit.score - shift }));
+  return diversifyAndDedupe(ranked, { k }).map((hit) => original.get(hit.blockId) as T);
 }
 
 export function lexConfidence(hits: Array<{ score: number }>): number {

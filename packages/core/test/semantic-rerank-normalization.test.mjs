@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rerankCandidates } from '../dist/index.js';
+import {
+  buildPack,
+  mountPack,
+  query,
+  rerankCandidates,
+} from '../dist/index.js';
 
 test('rerankCandidates clamps negative and NaN topN to 0 without slicing from end', () => {
   const lexical = [
@@ -179,4 +184,74 @@ test('rerankCandidates rejects -0 blend weights and accepts +0 blend weights', (
   });
   assert.equal(Object.is(bothZero.blendedScores.get(1), 0.7), true);
   assert.equal(Object.is(bothZero.blendedScores.get(0), 0.3), true);
+});
+
+test('query keeps hits past semantic.topN after the reranked hits', async () => {
+  const words = ['river', 'castle', 'violin', 'harbor'];
+  const docs = [
+    ...words.map((word, i) => ({
+      id: word,
+      text: `${'alpha '.repeat(4 - i)}${word} story`,
+    })),
+    ...['desert', 'forest', 'glacier', 'canyon'].map((word) => ({
+      id: word,
+      text: `${word} unrelated words`,
+    })),
+  ];
+  const vectorFor = (id) => (id === 'castle' ? [1, 0] : [0, 1]);
+  const embeddings = docs.map((doc) => new Float32Array(vectorFor(doc.id)));
+  const options = { topK: 4, queryExpansion: { enabled: false } };
+  const semantic = {
+    enabled: true,
+    force: true,
+    topN: 2,
+    blend: { enabled: false },
+    queryEmbedding: new Float32Array([1, 0]),
+  };
+  const lexicalPack = await mountPack({ src: await buildPack(docs) });
+  const lexical = query(lexicalPack, 'alpha', options);
+  assert.deepEqual(
+    lexical.map((hit) => hit.source),
+    ['river', 'castle', 'violin', 'harbor']
+  );
+  // The rerank covers only the first two hits and scores them in [0, 1].
+  // The other two keep lexical scores above 1 but must stay behind them.
+  assert.ok(lexical[3].score > 1);
+  const sidecar = {
+    version: 1,
+    modelId: 'test',
+    dimension: 2,
+    metric: 'cosine',
+    blocks: lexical.map((hit) => ({
+      blockId: hit.blockId,
+      vector: vectorFor(hit.source),
+    })),
+  };
+  const withSidecar = query(lexicalPack, 'alpha', {
+    ...options,
+    semantic: { ...semantic, sidecar },
+  });
+  const embeddedPack = await mountPack({
+    src: await buildPack(docs, {
+      semantic: {
+        enabled: true,
+        modelId: 'test',
+        embeddings,
+        quantization: { type: 'int8_l2norm', perVectorScale: true },
+      },
+    }),
+  });
+  const embedded = query(embeddedPack, 'alpha', { ...options, semantic });
+  for (const hits of [withSidecar, embedded]) {
+    assert.deepEqual(
+      hits.map((hit) => hit.source),
+      ['castle', 'river', 'violin', 'harbor']
+    );
+    assert.deepEqual(
+      hits.map((hit) => hit.evidence.blendedScore !== undefined),
+      [true, true, false, false]
+    );
+    // Tail hits report their own lexical scores.
+    assert.equal(hits[2].score, lexical[2].score);
+  }
 });
