@@ -633,6 +633,34 @@ test('hub search json mode preserves the response object', async () => {
   assert.deepEqual(JSON.parse(printed[0]), responseBody);
 });
 
+test('hub search distinguishes missing pull counts from zero in the same table', async () => {
+  const { renderSearchTable } = await import('../bin/registry/commands.mjs');
+  const table = renderSearchTable([
+    { id: 'acme/guide', format: 'V5', description: 'Guide' },
+    { id: 'acme/manual', format: 'V5', pulls: 0, description: 'Manual' },
+  ]);
+  assert.match(table, /^acme\/guide +V5 +unknown +Guide$/m);
+  assert.match(table, /^acme\/manual +V5 +0 +Manual$/m);
+});
+
+test('hub info distinguishes unavailable statistics from zero and uses the latest size', async () => {
+  const { renderPackInfo } = await import('../bin/registry/commands.mjs');
+  const listing = { name: 'acme/guide', pack: { format: 'V5', pulls: null } };
+  const sparse = renderPackInfo(listing);
+  for (const field of ['sizeBytes', 'docs', 'blocks', 'pulls', 'stars']) {
+    assert.match(sparse, new RegExp(`^${field} +unknown$`, 'm'));
+  }
+  const measured = renderPackInfo({
+    ...listing,
+    pack: { ...listing.pack, docs: 0, blocks: 0, pulls: 0, stars: 0 },
+    latest: { sizeBytes: 8192 },
+  });
+  assert.match(measured, /^sizeBytes +8192$/m);
+  for (const field of ['docs', 'blocks', 'pulls', 'stars']) {
+    assert.match(measured, new RegExp(`^${field} +0$`, 'm'));
+  }
+});
+
 test('hub info renders the listing and supports json mode', async () => {
   const { runHubInfo } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href

@@ -115,6 +115,10 @@ an error and does not print a partial list. A 400 invalid_cursor does the
 same. Retry the command. A cursor is only valid with the same filters and
 sort as the request that produced it.
 
+`knolo search` and `knolo info` show `unknown` for sizes and counts the
+registry omits or returns as `null`. A reported zero stays `0`. The `--json`
+output preserves the registry's values for these fields.
+
 `knolo ask` posts the question to `POST /api/v1/knowledge/query`, checks each
 excerpt sha256, and sends the verified excerpts and skill instructions to an
 OpenAI-compatible chat endpoint. The default is Ollama at
