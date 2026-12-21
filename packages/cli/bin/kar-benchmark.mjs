@@ -289,6 +289,9 @@ function labelOf(domain, decision, block) {
     if (!isoInQuote(decision.validUntil, quote)) throw new Error('validUntil must be an ISO date written in the quote.');
     item.validUntil = decision.validUntil;
   }
+  if (Object.hasOwn(item, 'validFrom') && Object.hasOwn(item, 'validUntil') && item.validFrom >= item.validUntil) {
+    throw new Error('validFrom must be earlier than validUntil.');
+  }
   if (decision.authority !== undefined) {
     if (!authorityInQuote(decision.authority, quote)) throw new Error('Numeric authority must be an integer labeled as authority in the quote.');
     item.authority = decision.authority;
