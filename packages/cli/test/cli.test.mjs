@@ -2675,6 +2675,12 @@ test('v5 info and health expose verified runtime diagnostics', async () => {
   assert.equal(studio.readOnly, true);
   assert.equal(studio.diagnostics.diagnosticsRoot, info.diagnosticsRoot);
   assert.equal(studio.capabilities.mutateImage, false);
+  const { managementRoot, ...snapshot } = studio;
+  const expected = createHash('sha256')
+    .update('knolo:studio-management:v1\0')
+    .update(core.canonicalCbor(snapshot))
+    .digest('hex');
+  assert.equal(managementRoot, `sha256-${expected}`);
 });
 
 test('v5 compress rejects --index and points to --attach-index', async () => {

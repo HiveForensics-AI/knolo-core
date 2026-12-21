@@ -32,7 +32,7 @@ not grant query, transaction, authority, sync, or host execution permissions.
 `managementRoot` is:
 
 ```text
-SHA256("knolo:studio-management:v1" || canonical_cbor(snapshot_without_managementRoot))
+SHA256(UTF8("knolo:studio-management:v1\0") || canonical_cbor(snapshot_without_managementRoot))
 ```
 
 The root commits to the complete diagnostics snapshot and artifact-panel
