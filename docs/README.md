@@ -123,6 +123,10 @@ operational guides for Knolo.
   `objectId`, and `stateRoot`. A receipt is an integrity check. `SATISFIED`
   means evidence requirements were met. The upstream skills listing is
   separate.
+- [Anthropic Python SDK](integrations/anthropic-python.md) — official
+  `anthropic` SDK `async_mcp_tool` stdio integration over published
+  `@knolo/mcp@0.2.5`. A search returns a query receipt. Verification checks the
+  image. `SATISFIED` means evidence requirements were met.
 - [Pydantic AI](integrations/pydantic-ai.md) — a Python smoke that calls
   published `@knolo/mcp@0.2.5` over stdio. Knolo does not call a model. A
   search returns a query receipt. `SATISFIED` means evidence requirements
