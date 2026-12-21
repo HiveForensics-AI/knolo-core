@@ -203,6 +203,42 @@ test('init refuses a bad name and an existing directory', (t) => {
   assert.match(again.stderr, /already exists/);
 });
 
+test('check and pack use the first file with default query terms', (t) => {
+  const root = tempDir();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(['skill', 'init', 'lookup-docs'], root).status, 0);
+  const knowledge = path.join(root, 'lookup-docs', 'knowledge');
+  const check = ['skill', 'check', 'lookup-docs', '--json'];
+  writeFileSync(path.join(knowledge, '00-index.json'), '{}\n');
+  writeFileSync(path.join(knowledge, '01-divider.md'), '---\n');
+  const missing = run(check, root);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /SKILL_CHECK: pass --query/);
+
+  writeFileSync(path.join(knowledge, 'z.md'), 'Winter logistics insurance.\n');
+  writeFileSync(
+    path.join(knowledge, 'policy.md'),
+    'Annual enterprise refunds are issued after review.\n'
+  );
+  const query = 'annual enterprise refunds';
+  const expected = run([...check, '--query', query], root);
+  assert.equal(expected.status, 0, expected.stderr);
+  const automatic = run(check, root);
+  assert.equal(automatic.status, 0, automatic.stderr);
+  const report = JSON.parse(automatic.stdout);
+  assert.deepEqual(report, JSON.parse(expected.stdout));
+  assert.ok(report.hits > 0);
+
+  const packed = run(
+    ['skill', 'pack', 'lookup-docs', '--out', 'pack', '--json'],
+    root
+  );
+  assert.equal(packed.status, 0, packed.stderr);
+  const summary = JSON.parse(packed.stdout);
+  assert.equal(summary.image.stateRoot, report.stateRoot);
+  assert.equal(summary.receiptId, report.receiptId);
+});
+
 test('an empty skill checks and packs without an image', (t) => {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
