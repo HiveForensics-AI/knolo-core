@@ -67,3 +67,50 @@ test('buildPack rejects non-plain option/doc instances, revoked proxies, mid-ite
     /JSON-serializable/
   );
 });
+
+test('buildPack rejects prototype-stripped Error and built-ins even with spoofed Symbol.toStringTag = Object', async () => {
+  const docs = [{ text: 'plain doc content' }];
+
+  const strippedErr = Object.setPrototypeOf(new Error('boom'), null);
+  const spoofedErr = Object.setPrototypeOf(new Error('boom'), null);
+  Object.defineProperty(spoofedErr, Symbol.toStringTag, { value: 'Object' });
+  const frozenSpoofedErr = Object.freeze(
+    Object.assign(Object.setPrototypeOf(new Error('frozen'), null), {
+      [Symbol.toStringTag]: 'Object',
+      text: 'impersonated doc',
+      uncloneable: () => {},
+    })
+  );
+  const strippedDate = Object.assign(Object.setPrototypeOf(new Date(), null), {
+    [Symbol.toStringTag]: 'Object',
+    text: 'impersonated date doc',
+  });
+
+  for (const hostile of [
+    strippedErr,
+    spoofedErr,
+    frozenSpoofedErr,
+    strippedDate,
+  ]) {
+    await assert.rejects(
+      () => buildPack(docs, hostile),
+      /options must be an object/
+    );
+    await assert.rejects(
+      () => buildPack([hostile], { format: 3 }),
+      /Invalid doc at index 0/
+    );
+    await assert.rejects(
+      () => buildPack(docs, { format: 3, graph: hostile }),
+      /graph options must be an object/
+    );
+    await assert.rejects(
+      () =>
+        buildPack(docs, {
+          format: 3,
+          agents: [{ id: 'a1', systemPrompt: 'hi', meta: hostile }],
+        }),
+      /plain objects/
+    );
+  }
+});
