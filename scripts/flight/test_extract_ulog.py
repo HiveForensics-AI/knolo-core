@@ -116,5 +116,36 @@ class ExtractTests(unittest.TestCase):
             jsonschema.validate(loose, schema)
 
 
+
+    def test_battery_changes_ignore_nan_inf_and_invalid_timestamps(self):
+        battery = Dataset(
+            "battery_status",
+            {},
+            {
+                "timestamp": [10, 20, 30, 40, 50, float("inf"), 60],
+                "remaining": [0.5, 0.15, float("nan"), 0.12, float("-inf"), 0.1, True],
+            },
+        )
+        events = extract_ulog.collect(Log([battery]))
+        self.assertEqual(
+            [(event["kind"], event["timestampUs"]) for event in events],
+            [("battery-threshold", 20)],
+        )
+
+    def test_changes_and_flag_edges_skip_nonfinite_or_malformed_samples(self):
+        status = Dataset(
+            "vehicle_status",
+            {
+                "arming_state": [(10, float("nan")), (20, float("inf")), (30, None), (40, 2)],
+                "failsafe": [(10, float("nan")), (20, float("inf")), (30, 1), (float("inf"), 0), (40, 0)],
+            },
+        )
+        events = extract_ulog.collect(Log([status]))
+        self.assertEqual(
+            [(event["kind"], event["timestampUs"]) for event in events],
+            [("arming", 40), ("failsafe-assert", 30), ("failsafe-clear", 40)],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
