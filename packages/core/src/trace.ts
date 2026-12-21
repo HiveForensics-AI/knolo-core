@@ -54,14 +54,129 @@ const VALID_TRACE_EVENT_TYPES = new Set<TraceEventV1['type']>([
 const ISO_TIMESTAMP_RE =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 
+const MAX_TRACE_PAYLOAD_DEPTH = 32;
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 function ownField(obj: Record<string, unknown>, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+function defineOwnData(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function snapshotNestedValue(
+  value: unknown,
+  label: string,
+  seen: Set<object>,
+  depth: number
+): unknown {
+  if (depth > MAX_TRACE_PAYLOAD_DEPTH) {
+    throw new Error(`Trace event ${label} exceeds maximum nesting depth.`);
+  }
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint'
+  ) {
+    return value;
+  }
+  if (typeof value !== 'object') {
+    return value;
+  }
+  if (seen.has(value)) {
+    throw new Error(`Trace event ${label} must not contain circular references.`);
+  }
+  let isArr: boolean;
+  try {
+    isArr = Array.isArray(value);
+  } catch {
+    throw new Error(`Trace event ${label} could not be inspected.`);
+  }
+  if (isArr) {
+    const arr = value as unknown[];
+    let len: number;
+    try {
+      len = arr.length;
+    } catch {
+      throw new Error(`Trace event ${label} array length could not be read.`);
+    }
+    if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+      throw new Error(`Trace event ${label} contains an invalid array length.`);
+    }
+    seen.add(arr);
+    try {
+      const out: unknown[] = [];
+      for (let i = 0; i < len; i += 1) {
+        if (!Object.prototype.hasOwnProperty.call(arr, i)) {
+          throw new Error(`Trace event ${label} must not contain sparse arrays.`);
+        }
+        const item = arr[i];
+        if (arr.length !== len) {
+          throw new Error(`Trace event ${label} array mutated during snapshot.`);
+        }
+        out.push(snapshotNestedValue(item, label, seen, depth + 1));
+      }
+      return out;
+    } finally {
+      seen.delete(arr);
+    }
+  }
+  if (value instanceof Uint8Array) {
+    return Uint8Array.from(value);
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+  seen.add(value);
+  try {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      defineOwnData(
+        out,
+        key,
+        snapshotNestedValue(value[key], label, seen, depth + 1)
+      );
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function snapshotPlainPayload(
+  value: unknown,
+  label: string
+): Record<string, unknown> {
+  if (!isPlainObject(value)) {
+    throw new Error(`Trace event ${label} must be a plain object.`);
+  }
+  return snapshotNestedValue(value, label, new Set(), 0) as Record<
+    string,
+    unknown
+  >;
 }
 
 function formatValue(value: unknown): string {
@@ -160,10 +275,7 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
     }
     case 'route.decided': {
       const selectedAgentId = readNonEmptyString(e, 'selectedAgentId');
-      const decision = ownField(e, 'decision');
-      if (!isPlainObject(decision)) {
-        throw new Error('Trace event decision must be a plain object.');
-      }
+      const decision = snapshotPlainPayload(ownField(e, 'decision'), 'decision');
       return {
         type: 'route.decided',
         ts,
@@ -217,10 +329,7 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
     }
     case 'tool.requested': {
       const agentId = readNonEmptyString(e, 'agentId');
-      const call = ownField(e, 'call');
-      if (!isPlainObject(call)) {
-        throw new Error('Trace event call must be a plain object.');
-      }
+      const call = snapshotPlainPayload(ownField(e, 'call'), 'call');
       return {
         type: 'tool.requested',
         ts,
@@ -230,10 +339,7 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
     }
     case 'tool.executed': {
       const agentId = readNonEmptyString(e, 'agentId');
-      const result = ownField(e, 'result');
-      if (!isPlainObject(result)) {
-        throw new Error('Trace event result must be a plain object.');
-      }
+      const result = snapshotPlainPayload(ownField(e, 'result'), 'result');
       const durationMs = ownField(e, 'durationMs');
       if (
         durationMs !== undefined &&
