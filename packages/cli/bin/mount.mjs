@@ -203,7 +203,18 @@ async function resolveImage({ ref, flags, cwd, homeDir, lock, addPack }) {
   const name = `${packMatch[1]}/${packMatch[2]}`;
   const version = packMatch[3];
   const entry = lock.packs[name];
-  if (entry && String(entry.version) !== version) {
+  if (version === 'latest' && entry?.sha256) {
+    if (
+      typeof entry.version !== 'string' ||
+      !PACK_PATTERN.test(`${name}@${entry.version}`)
+    ) {
+      throw new Error(
+        `Invalid locked version for ${name}. Nothing was written.`
+      );
+    }
+    // Restoring missing bytes must not resolve a moving alias a second time.
+    ref = `${name}@${entry.version}`;
+  } else if (entry && String(entry.version) !== version) {
     throw new Error(
       `Lockfile pins ${name} at ${entry.version}. Nothing was written.`
     );
