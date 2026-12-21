@@ -468,8 +468,10 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
         ? 'method'
         : 'function';
     const body = lines.slice(start, end).join('\n').trim();
-    const signature = lines
-      .slice(start, index + 1)
+    const signature = [
+      ...lines.slice(start, index),
+      pythonHeaderSignature(line),
+    ]
       .map((entry) => entry.trim())
       .join('\n');
     chunks.push({
@@ -486,6 +488,36 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     index += 1;
   }
   return chunks;
+}
+
+// A one-line suite shares the header's source range. Only the structure
+// view should stop at its colon, keeping the original chunk expandable.
+function pythonHeaderSignature(line: string): string {
+  let depth = 0;
+  let quote = '';
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (line.startsWith(quote, i)) {
+        i += quote.length - 1;
+        quote = '';
+      }
+    } else if (ch === '#') {
+      break;
+    } else if (ch === '"' || ch === "'") {
+      quote = line.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+      i += quote.length - 1;
+    } else if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+    } else if (ch === ')' || ch === ']' || ch === '}') {
+      depth -= 1;
+    } else if (ch === ':' && depth === 0) {
+      const suite = line.slice(i + 1).trimStart();
+      return suite && !suite.startsWith('#') ? line.slice(0, i + 1) : line;
+    }
+  }
+  return line;
 }
 
 function pythonBlockEnd(
