@@ -260,7 +260,7 @@ export function configPathFromArgs(
 export async function loadKnoloMcpConfigFile(
   filePath: string
 ): Promise<KnoloMcpConfig> {
-  if (!path.isAbsolute(filePath)) {
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath)) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       'Knolo MCP config path must be absolute.'
@@ -269,6 +269,12 @@ export async function loadKnoloMcpConfigFile(
   let bytes: Uint8Array;
   try {
     const info = await stat(filePath);
+    if (info.isDirectory()) {
+      throw new KnoloPluginError(
+        'IMAGE_UNAVAILABLE',
+        'Could not read Knolo MCP config: path is a directory.'
+      );
+    }
     if (info.size > MAX_MCP_CONFIG_BYTES) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
