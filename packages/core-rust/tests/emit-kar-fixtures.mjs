@@ -19,7 +19,14 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outDir = path.join(here, 'fixtures/kar-v1');
-const check = process.argv.includes('--check');
+const USAGE =
+  'Usage: node packages/core-rust/tests/emit-kar-fixtures.mjs [--check]';
+const cliArgs = process.argv.slice(2);
+if (cliArgs.length > 1 || (cliArgs.length === 1 && cliArgs[0] !== '--check')) {
+  console.error(USAGE);
+  process.exit(1);
+}
+const check = cliArgs[0] === '--check';
 const encoder = new TextEncoder();
 const bounds = {
   maxAnchorNodes: 8,
