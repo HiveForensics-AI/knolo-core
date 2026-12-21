@@ -706,3 +706,79 @@ test('Cortex verify uses the pinned graph for a trace from a bound session', asy
   assert.equal(verified.traceRoot, found.receipt.traceRoot);
   assert.equal(verified.receipt.graphSha256, loaded.parameters.karGraphSha256);
 });
+
+test('KAR graph loader enforces absolute path, fatal UTF-8, and UTF-8 BOM, and dossier requires own fields', async () => {
+  const loaded = await karFixture();
+
+  // 1. Relative KAR graph path fails closed
+  const relParams = { ...loaded.parameters, karGraphPath: 'relative.kar.json' };
+  await assert.rejects(
+    () => execute(relParams, [{ json: {} }]),
+    (error) => {
+      assert.ok(error instanceof NodeOperationError);
+      assert.match(error.message, /^IMAGE_INVALID:.*must be an absolute path/);
+      return true;
+    }
+  );
+
+  // 2. Invalid UTF-8 KAR graph fails closed even when SHA-256 pin matches
+  const badGraphPath = path.join(
+    path.dirname(loaded.parameters.karGraphPath),
+    'bad-utf8.kar.json'
+  );
+  const badGraphBytes = Buffer.from([0x7b, 0xff, 0x7d]);
+  await writeFile(badGraphPath, badGraphBytes);
+  const badUtf8Params = {
+    ...loaded.parameters,
+    karGraphPath: badGraphPath,
+    karGraphSha256: hash(badGraphBytes),
+  };
+  await assert.rejects(
+    () => execute(badUtf8Params, [{ json: {} }]),
+    (error) => {
+      assert.ok(error instanceof NodeOperationError);
+      assert.match(error.message, /^IMAGE_INVALID:.*not valid UTF-8/);
+      return true;
+    }
+  );
+
+  // 3. UTF-8 BOM KAR graph loads and evaluates cleanly
+  const bomGraphPath = path.join(
+    path.dirname(loaded.parameters.karGraphPath),
+    'bom.kar.json'
+  );
+  const bomGraphBytes = Buffer.from(
+    `\uFEFF${JSON.stringify(loaded.graph)}\n`,
+    'utf8'
+  );
+  await writeFile(bomGraphPath, bomGraphBytes);
+  const bomParams = {
+    ...loaded.parameters,
+    karGraphPath: bomGraphPath,
+    karGraphSha256: hash(bomGraphBytes),
+    proposition: loaded.proposition,
+    plan: JSON.stringify(loaded.plan),
+  };
+  const [bomOutput] = await execute(bomParams, [{ json: {} }]);
+  assert.equal(bomOutput[0].json.status, 'SATISFIED');
+
+  // 4. KAR verify rejects dossier whose manifest/certificate are inherited from a prototype
+  const inheritedDossier = Object.create({ manifest: {}, certificate: {} });
+  const verifyParams = {
+    ...loaded.parameters,
+    operation: 'karVerify',
+    proposition: loaded.proposition,
+    plan: JSON.stringify(loaded.plan),
+  };
+  await assert.rejects(
+    () => execute(verifyParams, [{ json: { dossier: inheritedDossier } }]),
+    (error) => {
+      assert.ok(error instanceof NodeOperationError);
+      assert.match(
+        error.message,
+        /^QUERY_INVALID: KAR dossier must be a JSON object with manifest and certificate/
+      );
+      return true;
+    }
+  );
+});
