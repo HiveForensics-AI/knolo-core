@@ -7,6 +7,8 @@ export const MAX_DOSSIER_SNAPSHOT_NODES = 200_000;
 const ALLOWED_CORTEX_CODES = new Set<string>(CORTEX_CODES);
 const hasOwnProperty = Object.prototype.hasOwnProperty;
 const reflectApply = Reflect.apply;
+const weakMapGet = WeakMap.prototype.get;
+const weakMapSet = WeakMap.prototype.set;
 
 export function hasOwnSnapshotField(target: object, key: PropertyKey): boolean {
   return reflectApply(hasOwnProperty, target, [key]);
@@ -50,7 +52,7 @@ interface SnapshotState {
    */
   reserved: number;
   maxNodes: number;
-  cache: CortexSnapshotCache;
+  memo: WeakMap<object, CachedSnapshotEntry>;
 }
 
 function invalid(message: string, path: string): CortexError {
@@ -68,6 +70,12 @@ export function normalizeCortexError(
   fallbackMessage: string,
   fallbackPath: string
 ): { code: CortexCode; message: string; path: string } {
+  const safeFallbackMessage =
+    typeof fallbackMessage === 'string'
+      ? fallbackMessage
+      : 'Invalid Cortex input.';
+  const safeFallbackPath =
+    typeof fallbackPath === 'string' ? fallbackPath : 'trace';
   try {
     if (error && typeof error === 'object') {
       const record = error as {
@@ -77,9 +85,19 @@ export function normalizeCortexError(
       };
       const isCortex = error instanceof CortexError;
       const isErr = isCortex || error instanceof Error;
-      const code = isCortex ? record.code : undefined;
+      const codeDesc = isCortex
+        ? Object.getOwnPropertyDescriptor(record, 'code')
+        : undefined;
+      const code = codeDesc
+        ? readDescriptorValue(record, codeDesc, safeFallbackPath)
+        : undefined;
       const message = isErr ? record.message : undefined;
-      const path = isCortex ? record.path : undefined;
+      const pathDesc = isCortex
+        ? Object.getOwnPropertyDescriptor(record, 'path')
+        : undefined;
+      const path = pathDesc
+        ? readDescriptorValue(record, pathDesc, safeFallbackPath)
+        : undefined;
       if (
         isCortex &&
         typeof code === 'string' &&
@@ -89,14 +107,14 @@ export function normalizeCortexError(
         return {
           code: code as CortexCode,
           message,
-          path: typeof path === 'string' ? path : fallbackPath,
+          path: typeof path === 'string' ? path : safeFallbackPath,
         };
       }
       if (isErr && typeof message === 'string') {
         return {
           code: 'CORTEX_TRACE_INVALID',
           message,
-          path: fallbackPath,
+          path: safeFallbackPath,
         };
       }
     }
@@ -105,8 +123,8 @@ export function normalizeCortexError(
   }
   return {
     code: 'CORTEX_TRACE_INVALID',
-    message: fallbackMessage,
-    path: fallbackPath,
+    message: safeFallbackMessage,
+    path: safeFallbackPath,
   };
 }
 
@@ -134,11 +152,39 @@ export function snapshotCortexJson(
   cache: CortexSnapshotCache = createCortexSnapshotCache(),
   maxNodes: number = MAX_TRACE_SNAPSHOT_NODES
 ): unknown {
+  if (typeof path !== 'string') {
+    throw invalid('Snapshot path must be a string.', 'trace');
+  }
+  if (
+    typeof maxNodes !== 'number' ||
+    !Number.isSafeInteger(maxNodes) ||
+    maxNodes < 1
+  ) {
+    throw invalid(
+      'Snapshot node budget must be a positive safe integer.',
+      path
+    );
+  }
+  if (cache === null || typeof cache !== 'object') {
+    throw invalid('Snapshot cache is invalid.', path);
+  }
+  let memoDesc: PropertyDescriptor | undefined;
+  try {
+    memoDesc = Object.getOwnPropertyDescriptor(cache, 'memo');
+  } catch {
+    throw invalid('Snapshot cache could not be inspected.', path);
+  }
+  const memo = memoDesc
+    ? readDescriptorValue(cache, memoDesc, path + '.memo')
+    : undefined;
+  if (!(memo instanceof WeakMap)) {
+    throw invalid('Snapshot cache memo must be a WeakMap.', path);
+  }
   return snapshotValue(value, path, new Set<object>(), 0, {
     visited: 0,
     reserved: 0,
     maxNodes,
-    cache,
+    memo,
   }).value;
 }
 
@@ -178,7 +224,7 @@ function snapshotValue(
   if (depth > MAX_SNAPSHOT_DEPTH) {
     throw invalid('Input nesting exceeds maximum depth.', path);
   }
-  const cached = state.cache.memo.get(object);
+  const cached = reflectApply(weakMapGet, state.memo, [object]);
   if (cached !== undefined) {
     if (depth + cached.height > MAX_SNAPSHOT_DEPTH) {
       throw invalid('Input nesting exceeds maximum depth.', path);
@@ -204,11 +250,14 @@ function snapshotValue(
       ? snapshotArray(object as unknown[], path, seen, depth, state)
       : snapshotRecord(object, path, seen, depth, state);
     const nodes = state.visited - startVisited + 1;
-    state.cache.memo.set(object, {
-      value: result.value,
-      nodes,
-      height: result.height,
-    });
+    reflectApply(weakMapSet, state.memo, [
+      object,
+      {
+        value: result.value,
+        nodes,
+        height: result.height,
+      },
+    ]);
     return result;
   } finally {
     seen.delete(object);
@@ -462,21 +511,174 @@ function isCrossRealmObjectPrototype(proto: object): boolean {
  * Avoids requiring the host global structuredClone in browser/RN/minimal runtimes
  * while returning fresh plain objects/arrays detached from the input.
  */
-export function cloneSnapshotJson<T>(value: T): T {
+interface CloneState {
+  visited: number;
+  maxNodes: number;
+}
+
+function cloneSnapshotValue(
+  value: unknown,
+  path: string,
+  seen: Set<object>,
+  depth: number,
+  state: CloneState
+): unknown {
+  state.visited += 1;
+  if (state.visited > state.maxNodes) {
+    throw invalid('Snapshot clone exceeds maximum node budget.', path);
+  }
   if (value === null || typeof value !== 'object') {
     return value;
   }
-  if (Array.isArray(value)) {
-    const out: unknown[] = [];
-    for (let i = 0; i < value.length; i += 1) {
-      defineSnapshotProperty(out, i, cloneSnapshotJson(value[i]));
+  const object = value as object;
+  if (seen.has(object)) {
+    throw invalid('Circular structures cannot be cloned.', path);
+  }
+  if (depth > MAX_SNAPSHOT_DEPTH) {
+    throw invalid('Snapshot clone nesting exceeds maximum depth.', path);
+  }
+  seen.add(object);
+  try {
+    let isArray: boolean;
+    try {
+      isArray = Array.isArray(object);
+    } catch {
+      throw invalid('Snapshot object could not be inspected.', path);
     }
-    return out as unknown as T;
+    if (isArray) {
+      let lengthDesc: PropertyDescriptor | undefined;
+      try {
+        lengthDesc = Object.getOwnPropertyDescriptor(object, 'length');
+      } catch {
+        throw invalid('Snapshot array could not be inspected.', path);
+      }
+      const length = lengthDesc
+        ? readDescriptorValue(object, lengthDesc, path + '.length')
+        : undefined;
+      if (
+        typeof length !== 'number' ||
+        !Number.isSafeInteger(length) ||
+        length < 0 ||
+        length > 0xffffffff
+      ) {
+        throw invalid('Snapshot array length is invalid.', path);
+      }
+      if (length > state.maxNodes - state.visited) {
+        throw invalid('Snapshot clone exceeds maximum node budget.', path);
+      }
+      let keys: (string | symbol)[];
+      try {
+        keys = Reflect.ownKeys(object);
+      } catch {
+        throw invalid('Snapshot array could not be inspected.', path);
+      }
+      const descriptors = new Map<number, PropertyDescriptor>();
+      for (const key of keys) {
+        if (typeof key === 'symbol') {
+          throw invalid('Symbol keys are not JSON keys.', path);
+        }
+        if (key === 'length') continue;
+        const index = Number(key);
+        if (
+          !Number.isInteger(index) ||
+          index < 0 ||
+          index >= length ||
+          String(index) !== key
+        ) {
+          throw invalid('Arrays must not carry extra own properties.', path);
+        }
+        let descriptor: PropertyDescriptor | undefined;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(object, key);
+        } catch {
+          throw invalid(
+            'Array element descriptor could not be read.',
+            path + '[' + key + ']'
+          );
+        }
+        if (!isOwnEnumerable(descriptor)) {
+          throw invalid(
+            'Non-enumerable array elements are not accepted.',
+            path + '[' + key + ']'
+          );
+        }
+        descriptors.set(index, descriptor!);
+      }
+      if (descriptors.size !== length) {
+        throw invalid('Sparse arrays are not accepted.', path);
+      }
+      const out: unknown[] = [];
+      for (let i = 0; i < length; i += 1) {
+        const elementPath = path + '[' + i + ']';
+        const val = readDescriptorValue(
+          object,
+          descriptors.get(i)!,
+          elementPath
+        );
+        defineSnapshotProperty(
+          out,
+          i,
+          cloneSnapshotValue(val, elementPath, seen, depth + 1, state)
+        );
+      }
+      return out;
+    }
+    let proto: unknown;
+    try {
+      proto = Object.getPrototypeOf(object);
+    } catch {
+      throw invalid('Snapshot object could not be inspected.', path);
+    }
+    if (
+      proto !== Object.prototype &&
+      proto !== null &&
+      !(typeof proto === 'object' && isCrossRealmObjectPrototype(proto))
+    ) {
+      throw invalid('Only plain objects can be cloned.', path);
+    }
+    let keys: (string | symbol)[];
+    try {
+      keys = Reflect.ownKeys(object);
+    } catch {
+      throw invalid('Snapshot object could not be inspected.', path);
+    }
+    if (keys.length > state.maxNodes - state.visited) {
+      throw invalid('Snapshot clone exceeds maximum node budget.', path);
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (typeof key === 'symbol') {
+        throw invalid('Symbol keys are not JSON keys.', path);
+      }
+      const valuePath = path + '.' + key;
+      let descriptor: PropertyDescriptor | undefined;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(object, key);
+      } catch {
+        throw invalid('Property descriptor could not be read.', valuePath);
+      }
+      if (!isOwnEnumerable(descriptor)) {
+        throw invalid(
+          'Non-enumerable object properties are not accepted.',
+          valuePath
+        );
+      }
+      const val = readDescriptorValue(object, descriptor!, valuePath);
+      defineSnapshotProperty(
+        out,
+        key,
+        cloneSnapshotValue(val, valuePath, seen, depth + 1, state)
+      );
+    }
+    return out;
+  } finally {
+    seen.delete(object);
   }
-  const out: Record<string, unknown> = {};
-  const record = value as Record<string, unknown>;
-  for (const key of Object.keys(record)) {
-    defineSnapshotProperty(out, key, cloneSnapshotJson(record[key]));
-  }
-  return out as T;
+}
+
+export function cloneSnapshotJson<T>(value: T): T {
+  return cloneSnapshotValue(value, 'snapshot', new Set<object>(), 0, {
+    visited: 0,
+    maxNodes: MAX_DOSSIER_SNAPSHOT_NODES,
+  }) as T;
 }
