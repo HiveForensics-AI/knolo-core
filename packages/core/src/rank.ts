@@ -17,10 +17,39 @@ export type RankOptions = {
   }) => number;
 };
 
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+const STRUCTURED_CLONE =
+  typeof structuredClone === 'function' ? structuredClone : undefined;
+
+function hasErrorBrand(value: object): boolean {
+  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
+  // Error.isError is missing on Node 20 and Node 22. A prototype-stripped Error
+  // can also spoof Symbol.toStringTag, so instanceof and Object.prototype.toString
+  // both miss it. structuredClone restores a real Error for that brand.
+  if (ERROR_IS_ERROR || !STRUCTURED_CLONE) return false;
+  try {
+    return STRUCTURED_CLONE(value) instanceof Error;
+  } catch {
+    return false;
+  }
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !hasErrorBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function ownOption(obj: Record<string, unknown> | undefined, key: string): unknown {

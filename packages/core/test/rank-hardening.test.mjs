@@ -144,3 +144,46 @@ test('rankBM25L rejects -0 options and document length while accepting +0', () =
     assert.ok(Number.isFinite(score) && score > 0);
   }
 });
+
+test('rankBM25L rejects prototype-stripped Errors as opts while accepting plain and null-prototype records', () => {
+  const dfs = new Map([[10, 1]]);
+  const candidates = new Map([[1, { tf: new Map([[10, 2]]) }]]);
+  const baseline = rankBM25L(candidates, 4, 2, dfs, [0, 2])[0].score;
+  const customK1 = rankBM25L(candidates, 4, 2, dfs, [0, 2], { k1: 0 })[0].score;
+  assert.notEqual(customK1, baseline);
+
+  // Plain and null-prototype records remain accepted as options
+  const nullProtoOpts = Object.create(null);
+  nullProtoOpts.k1 = 0;
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, [0, 2], nullProtoOpts)[0].score,
+    customK1
+  );
+
+  // Prototype-stripped Error must be rejected as rank options
+  const strippedError = new Error('boom');
+  strippedError.k1 = 0;
+  Object.setPrototypeOf(strippedError, null);
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, [0, 2], strippedError)[0].score,
+    baseline
+  );
+
+  // Prototype-stripped Error with spoofed Symbol.toStringTag must also be rejected
+  const spoofedError = new Error('boom');
+  spoofedError.k1 = 0;
+  Object.defineProperty(spoofedError, Symbol.toStringTag, { value: 'Object' });
+  Object.setPrototypeOf(spoofedError, null);
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, [0, 2], spoofedError)[0].score,
+    baseline
+  );
+
+  // Regular Error instance must also be rejected
+  const normalError = new Error('boom');
+  normalError.k1 = 0;
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, [0, 2], normalError)[0].score,
+    baseline
+  );
+});
