@@ -13,6 +13,8 @@ const DEF_RE = /^([A-Za-z0-9 _-]{2,80})\s+(is|are)\s+(.{2,120})[.?!]/;
 const MD_LINK_RE = /\[([^\]]{1,200})\]\(([^)\s]{1,200})\)/g;
 const WIKI_RE = /\[\[([^\]]{1,200})\]\]/g;
 const HEADING_RE = /^(#{1,3})\s+(.+)$/gm;
+const SENTENCE_BREAK_RE = /(?<=[.?!])\s+/;
+const HEADING_SENTENCE_LIMIT = 240;
 const STOPWORDS = new Set(['a', 'an', 'and', 'or', 'the', 'it', 'they', 'this', 'that', 'these', 'those']);
 
 export function buildClaimGraph(
@@ -98,7 +100,7 @@ function normalizeLabel(input: string): string {
 function splitSentences(text: string): string[] {
   return text
     .replace(/\r\n/g, '\n')
-    .split(/(?<=[.?!])\s+/)
+    .split(SENTENCE_BREAK_RE)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -106,8 +108,11 @@ function splitSentences(text: string): string[] {
 function firstSentenceAfter(text: string, startIdx: number): string {
   const tail = text.slice(startIdx).replace(/^[^\n]*\n+/, '').trim();
   if (!tail) return '';
-  const first = splitSentences(tail)[0] ?? '';
-  return first.slice(0, 240);
+  // Only the first sentence prefix is used. Each CRLF can shrink to one
+  // code unit, so read at most twice the limit before normalizing line breaks.
+  const prefix = tail.slice(0, 2 * HEADING_SENTENCE_LIMIT).replace(/\r\n/g, '\n');
+  const first = prefix.split(SENTENCE_BREAK_RE, 1)[0];
+  return first.slice(0, HEADING_SENTENCE_LIMIT);
 }
 
 function isStopwordOnly(subject: string): boolean {
