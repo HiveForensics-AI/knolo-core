@@ -1,26 +1,107 @@
 export type QuantizedVector = { q: Int8Array; scale: number };
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArrayPrototype,
   Symbol.toStringTag
 )?.get;
 
-function isNumericVector(value: unknown): value is ArrayLike<number> {
-  if (Array.isArray(value)) return true;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+
+const typedArrayLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'length'
+)?.get;
+
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+
+function isAttachedBuffer(buffer: unknown): boolean {
+  if (!buffer || typeof buffer !== 'object') return false;
+  if (sharedArrayBufferByteLengthGetter) {
+    try {
+      if (typeof sharedArrayBufferByteLengthGetter.call(buffer) === 'number') {
+        return true;
+      }
+    } catch {
+      // Not a SharedArrayBuffer; fall through to ArrayBuffer check.
+    }
+  }
+  if (arrayBufferDetachedGetter) {
+    try {
+      return arrayBufferDetachedGetter.call(buffer) === false;
+    } catch {
+      return false;
+    }
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isNumericTypedArray(value: unknown): value is ArrayLike<number> {
   if (!ArrayBuffer.isView(value)) return false;
-  const tag = typedArrayTagGetter ? typedArrayTagGetter.call(value) : undefined;
-  return typeof tag === 'string' && tag !== 'BigInt64Array' && tag !== 'BigUint64Array';
+  try {
+    const tag = typedArrayTagGetter ? typedArrayTagGetter.call(value) : undefined;
+    return typeof tag === 'string' && tag !== 'BigInt64Array' && tag !== 'BigUint64Array';
+  } catch {
+    return false;
+  }
 }
 
 export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedVector {
-  if (!isNumericVector(embedding)) {
+  const isArray = Array.isArray(embedding);
+  const isTypedArray = !isArray && isNumericTypedArray(embedding);
+  if (!isArray && !isTypedArray) {
     throw new TypeError('Embedding input must be a numeric array or typed array.');
   }
-  const dims = embedding.length;
+
+  let dims: number;
+  if (isTypedArray) {
+    let buffer: unknown;
+    try {
+      buffer = typedArrayBufferGetter
+        ? typedArrayBufferGetter.call(embedding)
+        : (embedding as unknown as ArrayBufferView).buffer;
+      dims = typedArrayLengthGetter
+        ? (typedArrayLengthGetter.call(embedding) as number)
+        : embedding.length;
+    } catch {
+      throw new TypeError('Embedding input must be a numeric array or non-detached typed array.');
+    }
+    if (!isAttachedBuffer(buffer)) {
+      throw new TypeError('Embedding input must be a numeric array or non-detached typed array.');
+    }
+  } else {
+    dims = embedding.length;
+    if (typeof dims !== 'number' || !Number.isInteger(dims) || dims < 0 || Object.is(dims, -0)) {
+      throw new TypeError('Embedding input must be a numeric array or typed array.');
+    }
+  }
+
   // Snapshot once: a getter-backed array can return a different value on each read.
   // Float64 keeps doubles such as Number.MAX_VALUE finite; Float32 would overflow.
   const values = new Float64Array(dims);
   for (let i = 0; i < dims; i++) {
+    if (isArray && !Object.prototype.hasOwnProperty.call(embedding, i)) {
+      return { q: new Int8Array(dims), scale: 0 };
+    }
     const v = embedding[i];
     if (typeof v !== 'number' || !Number.isFinite(v)) {
       return { q: new Int8Array(dims), scale: 0 };
