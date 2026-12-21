@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import vm from 'node:vm';
+import { canonicalCbor, digestDomain } from '@knolo/core';
+import {
+  buildReflexImageV1,
+  compareReflexVariantsV1,
+  openReflexSessionV1,
+} from '../dist/index.js';
+
+test('compareReflexVariantsV1 rejects built-in non-record options/tasks/results, mid-iteration array mutation, lone surrogates, and isolates selectedAtomIds + cross-realm Map sessions', async () => {
+  const validModel = {
+    modelId: 'm1',
+    async run(input) {
+      input.selectedAtomIds.push('mutated-by-adapter');
+      return { failure: false, outputTokens: 4, latencyMs: 1 };
+    },
+  };
+  const tasks = [
+    { id: 't1', family: 'qa', query: 'account recovery provider' },
+  ];
+
+  for (const badOpts of [new Date(), new Map(), new Set(), new Uint8Array(4)]) {
+    await assert.rejects(
+      () =>
+        compareReflexVariantsV1(
+          tasks,
+          [{ id: 'v1', model: validModel }],
+          badOpts
+        ),
+      /Comparison options must be an object/
+    );
+  }
+
+  const { proxy: revokedOpts, revoke } = Proxy.revocable({}, {});
+  revoke();
+  await assert.rejects(
+    () =>
+      compareReflexVariantsV1(
+        tasks,
+        [{ id: 'v1', model: validModel }],
+        revokedOpts
+      ),
+    /Comparison options must be an object/
+  );
+
+  // Lone UTF-16 surrogates in task IDs fail closed.
+  await assert.rejects(
+    () =>
+      compareReflexVariantsV1(
+        [{ id: 't1\uD800', family: 'qa', query: 'q' }],
+        [{ id: 'v1', model: validModel }]
+      ),
+    /Evaluation tasks require IDs/
+  );
+
+  // Mid-iteration tasks mutation via getter fails closed.
+  const mutTasks = [
+    {
+      get id() {
+        mutTasks.push({ id: 't2', family: 'qa', query: 'injected' });
+        return 't1';
+      },
+      family: 'qa',
+      query: 'q',
+    },
+  ];
+  await assert.rejects(
+    () => compareReflexVariantsV1(mutTasks, [{ id: 'v1', model: validModel }]),
+    /Evaluation tasks require IDs/
+  );
+
+  // Build a real session, replace its Maps with cross-realm vm Maps, and verify cross-realm session + selectedAtomIds isolation.
+  const atom = {
+    schema: 'knolo.reflex.atom/v1',
+    type: 'procedure',
+    key: 'support.account-recovery',
+    scope: { namespace: 'support' },
+    requires: [],
+    conflicts: [],
+    sourceIds: [],
+    body: { steps: ['Identify the account provider.'] },
+  };
+  const atomId = digestDomain(
+    'object',
+    canonicalCbor({
+      kind: 'metadata',
+      bytes: canonicalCbor(atom),
+      meta: {
+        reflex_namespace: 'support',
+        reflex_role: 'atom',
+        reflex_schema: 'knolo.reflex.atom/v1',
+        reflex_type: 'procedure',
+      },
+    })
+  );
+  const built = buildReflexImageV1({
+    namespace: 'support',
+    atoms: [atom],
+    bundles: [
+      {
+        schema: 'knolo.reflex.bundle/v1',
+        key: 'support.account-recovery.default',
+        namespace: 'support',
+        atomIds: [atomId],
+        outputSchema: { type: 'object' },
+        renderer: 'reflex-renderer-v1',
+      },
+    ],
+  });
+  const baseSession = await openReflexSessionV1(built.image.bytes, {
+    namespace: 'support',
+  });
+  const toCrossRealmMap = vm.runInNewContext('(entries) => new Map(entries)');
+  const crossSession = {
+    ...baseSession,
+    atoms: toCrossRealmMap([...baseSession.atoms.entries()]),
+    bundles: toCrossRealmMap([...baseSession.bundles.entries()]),
+    projections: toCrossRealmMap([...baseSession.projections.entries()]),
+  };
+  assert.equal(crossSession.atoms instanceof Map, false);
+
+  let secondVariantAtomIds = [];
+  const secondModel = {
+    modelId: 'm2',
+    async run(input) {
+      secondVariantAtomIds = input.selectedAtomIds;
+      return { failure: false, outputTokens: 3, latencyMs: 1 };
+    },
+  };
+
+  const report = await compareReflexVariantsV1(tasks, [
+    { id: 'v1', session: crossSession, model: validModel },
+    { id: 'v2', session: crossSession, model: secondModel },
+  ]);
+  assert.equal(report.variants.length, 2);
+  assert.equal(secondVariantAtomIds.includes('mutated-by-adapter'), false);
+});
