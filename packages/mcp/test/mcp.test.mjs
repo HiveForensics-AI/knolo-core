@@ -1628,6 +1628,42 @@ test('source freshness fields are optional and absolute', async () => {
   );
 });
 
+test('knolo_search drops unquoted does but keeps it in quotes', async () => {
+  const note = 'This plan does not renew.';
+  const schedule = 'Run payroll weekly.';
+  const { config, root } = await fixture({
+    objects: [note, schedule].map((text) => ({
+      kind: 'chunk',
+      bytes: encoder.encode(text),
+      meta: {},
+    })),
+  });
+  const { client, service } = await connected(config);
+  try {
+    for (const [query, match, excerpts] of [
+      ['Why does my bicycle slip?', 'none', []],
+      ['Does payroll run weekly?', 'all', [schedule]],
+      ['does', 'none', []],
+      ['"does"', 'all', [note]],
+    ]) {
+      const { structuredContent } = await call(client, 'knolo_search', {
+        query,
+      });
+      const { hits, receipts } = structuredContent;
+      assert.equal(receipts[0].match, match, query);
+      assert.deepEqual(
+        hits.map((hit) => hit.excerpt),
+        excerpts,
+        query
+      );
+      await service.verifyReceipt(receipts[0].receiptId);
+    }
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('knolo_search uses whole words, stopwords, OR, phrases, and partial match', async () => {
   const { config, root } = await fixture({
     objects: [
