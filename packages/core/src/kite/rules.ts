@@ -28,6 +28,10 @@ const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer'
 )?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
@@ -64,7 +68,11 @@ function knownObligationIds(contract: unknown): Set<string> {
         path
       );
     }
-    const item = objectRecord(rawObligations[index], path, 'KITE_RULES_INVALID');
+    const item = objectRecord(
+      rawObligations[index],
+      path,
+      'KITE_RULES_INVALID'
+    );
     const id = hasOwn(item, 'id') ? item.id : undefined;
     if (typeof id !== 'string' || id.length === 0) {
       throw new KiteError(
@@ -708,7 +716,6 @@ function objectRecord(
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
   try {
     return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
@@ -753,11 +760,14 @@ function decodeGraphBytes(bytes: Uint8Array): string {
     if (isDetachedArrayBuffer(backingBuffer)) {
       throw new TypeError('Graph byte buffer is detached.');
     }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(bytes))
+      : bytes.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(bytes))
       : bytes.byteLength;
     copy = new Uint8Array(byteLength);
-    copy.set(bytes);
+    copy.set(new Uint8Array(backingBuffer, byteOffset, byteLength));
   } catch (error) {
     throw new KiteError(
       'KITE_GRAPH_INVALID',
