@@ -609,6 +609,34 @@ test('hub search maps filters and renders compact pack rows', async () => {
   assert.match(printed[0], /Customer support policy/);
 });
 
+test('hub search keeps one line per pack and preserves raw JSON', async () => {
+  const { runHubSearch } = await import('../bin/registry/commands.mjs');
+  const body = {
+    packs: [
+      { id: 'acme/returns', description: 'Returns\r\n退款' },
+      { id: 'acme/shipping', description: 'North\tSouth\u2028East' },
+    ],
+  };
+  const lines = [];
+  const options = {
+    env: { KNOLO_HUB_URL: 'https://fixture.example' },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify(body),
+    }),
+    print: (line) => lines.push(line),
+  };
+  const result = await runHubSearch(['acme'], options);
+  const rows = lines[0].split('\n');
+  assert.equal(rows.length, 3);
+  assert.match(rows[1], /^acme\/returns +0 +Returns 退款$/u);
+  assert.match(rows[2], /^acme\/shipping +0 +North South East$/u);
+  assert.deepEqual(result.body, body);
+  await runHubSearch(['acme', '--json'], options);
+  assert.deepEqual(JSON.parse(lines[1]), body);
+});
+
 test('hub search json mode preserves the response object', async () => {
   const { runHubSearch } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
