@@ -300,10 +300,14 @@ keeps. Each is a positive integer. A value above its maximum is
 | `maxAuditRecords` | `10000`               | `1000000`             | Receipt files kept in `auditDir`               |
 | `maxAuditBytes`   | `268435456` (256 MiB) | `1073741824` (1 GiB)  | Total bytes of receipt files in `auditDir`     |
 
-A `knolo_search` `limit` above `maxHits` is lowered to `maxHits`. It is not
-an error. Without `limit`, a search returns up to `maxHits` hits. The query
-is measured after NFKC normalization and whitespace collapsing. A longer
-query is `QUERY_INVALID`.
+A `knolo_search` `limit` above `maxHits` is lowered to `maxHits`. Without
+`limit`, a search returns up to `maxHits` hits in total. Images are searched
+in `imageIds` order, or in configured mount order when `imageIds` is omitted.
+Each searched image produces a receipt, including a search with zero hits.
+Once the limit is reached, later images are skipped.
+
+The query is measured after NFKC normalization and whitespace collapsing.
+A longer query is `QUERY_INVALID`.
 
 `knolo_get` returns at most `maxExcerptBytes` from `start`. The result `end`
 is where the excerpt stopped. It can be less than the requested `end`, and
