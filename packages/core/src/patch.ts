@@ -84,7 +84,7 @@ export function makeContextPatch(
 }
 
 function firstSentence(text: string): string {
-  const m = text.match(/^(.{10,200}?[.!?])\s/);
+  const m = text.match(/^(.{10,200}?[.!?])(?:\s|$)/s);
   if (m) return m[1];
   return prefix(text, 160);
 }
