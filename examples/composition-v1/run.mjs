@@ -83,7 +83,7 @@ if (!parsed.ok) throw new Error(JSON.stringify(parsed.diagnostics));
 const compiled = compileCegSource({ source: parsed.source, image: statute.bytes });
 if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
 const graphBytes = encoder.encode(JSON.stringify(compiled.sidecar));
-const graph = JSON.parse(new TextDecoder().decode(graphBytes));
+const graph = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(graphBytes));
 const bound = karCompositionBinder(statute.bytes, graphBytes);
 const before = statute.stateRoot;
 const created = createCompositionRecord({
