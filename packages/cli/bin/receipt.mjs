@@ -306,6 +306,20 @@ async function buildAndValidateBundle(
     } catch (error) {
       throw new Error(`${messageOf(error)} Nothing was written.`);
     }
+  } else if (receipt.version === QUERY_VERSION) {
+    let policyRoot;
+    try {
+      policyRoot = core.knowledgePolicyRootV5(policy);
+    } catch (error) {
+      throw new Error(
+        `Invalid policy: ${messageOf(error)} Nothing was written.`
+      );
+    }
+    if (policyRoot !== receipt.authorization.policyRoot) {
+      throw new Error(
+        `Receipt ${receipt.receiptId} has a different policy root. Pass the matching --policy or use --config for per-mount policies. Nothing was written.`
+      );
+    }
   }
   return bundle;
 }
