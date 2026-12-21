@@ -771,6 +771,17 @@ async function walkDir(dir) {
 
 async function collectSourceFiles(sources) {
   const files = [];
+  // A directory and an explicit file can cover the same document. Keep
+  // the first occurrence within each namespace, before reading the text.
+  const pathsByName = new Map();
+  function addFile(sourceName, absolutePath) {
+    if (!pathsByName.has(sourceName)) pathsByName.set(sourceName, new Set());
+    const paths = pathsByName.get(sourceName);
+    if (paths.has(absolutePath)) return;
+    paths.add(absolutePath);
+    files.push({ sourceName, absolutePath });
+  }
+
   for (const source of sources) {
     const resolved = path.resolve(process.cwd(), source.path);
     if (!existsSync(resolved))
@@ -781,11 +792,10 @@ async function collectSourceFiles(sources) {
     if (stats.isSymbolicLink()) continue;
     if (stats.isFile()) {
       if (SUPPORTED_EXTENSIONS.has(path.extname(resolved).toLowerCase())) {
-        files.push({ sourceName: source.name, absolutePath: resolved });
+        addFile(source.name, resolved);
       }
     } else if (stats.isDirectory()) {
-      for (const file of await walkDir(resolved))
-        files.push({ sourceName: source.name, absolutePath: file });
+      for (const file of await walkDir(resolved)) addFile(source.name, file);
     } else {
       throw createError(
         `Configured source "${source.name}" must be a file or directory.`

@@ -437,6 +437,37 @@ test('build produces default pack', () => {
   assert.ok(existsSync(path.join(cwd, 'dist/knowledge.knolo')));
 });
 
+test('build indexes overlapping sources once per namespace and path', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-overlap-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'docs/guide'), { recursive: true });
+  writeFileSync(path.join(cwd, 'docs/guide/tip.md'), 'knolo quickstart');
+  writeFileSync(path.join(cwd, 'docs/guide/blank.txt'), '  ');
+  writeFileSync(path.join(cwd, 'docs/other.md'), 'knolo quickstart');
+
+  const root = { name: 'docs', path: 'docs' };
+  const guide = { name: 'docs', path: 'docs/guide' };
+  const tip = { name: 'docs', path: './docs/guide/tip.md' };
+  const alias = { ...tip, name: 'training' };
+  function build(sources, count) {
+    writeFileSync(
+      path.join(cwd, 'knolo.config.json'),
+      JSON.stringify({ version: 1, sources, output: { path: 'out.knolo' } })
+    );
+    const report = runCli(['build'], cwd);
+    assert.match(report, new RegExp('indexed ' + count + ' files'));
+    assert.equal(report.match(/skipped empty file/g)?.length, 1);
+    return readFileSync(path.join(cwd, 'out.knolo'));
+  }
+
+  // Same contents at different paths remain separate documents. Adding a
+  // redundant source must not change the pack or its ranking statistics.
+  const baseline = build([root], 2);
+  assert.deepEqual(build([tip, guide, root, root], 2), baseline);
+  const namespaced = build([root, alias], 3);
+  assert.deepEqual(build([root, alias, guide, tip, alias], 3), namespaced);
+});
+
 test('build skips empty source files instead of failing', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-build-empty-'));
   runCli(['init'], cwd);
