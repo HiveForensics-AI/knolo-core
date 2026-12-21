@@ -1,0 +1,14 @@
+[
+  {
+    "role": "warning",
+    "minPercent": 50,
+    "rmsFloor": 128,
+    "advice": "Check the alert stem in mono before shipping."
+  },
+  {
+    "role": "ambience",
+    "minPercent": 25,
+    "rmsFloor": 128,
+    "advice": "Audition the ambience loop on a single speaker."
+  }
+]
