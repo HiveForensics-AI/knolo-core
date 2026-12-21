@@ -111,6 +111,9 @@ tx.addObject({
 const next = tx.commit();
 ```
 
+Object transactions keep the current image's `schemaRoot` and `runtimeContract`.
+The lexical view is recomputed from the resulting objects.
+
 Concurrent writers, stale-lock recovery, and model/tool execution remain
 intentionally deferred. Durable run journals, checkpointing, query indexes,
 query history, synchronization, and conflict merging are bounded V5 foundation

@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   KnowledgeImageStoreV5,
   createKnowledgeImageV5,
+  digestDomain,
   inspectKnowledgeImageV5,
+  planKnowledgeSyncMergeV5,
 } from '../dist/index.js';
 
 function genesis() {
@@ -34,6 +36,29 @@ test('V5 store commits append-only objects and preserves snapshot readers', () =
   assert.equal(committed.events.some((event) => event.parents.includes(before.commitDigest)), true);
   assert.equal(inspectKnowledgeImageV5(committed.bytes).stateRoot, committed.stateRoot);
   assert.throws(() => tx.addObject({ kind: 'source', bytes: new Uint8Array(), meta: {} }), /closed/i);
+});
+
+test('V5 object writes do not introduce schema or runtime merge conflicts', () => {
+  const contracts = (version) => ({
+    schemaRoot: digestDomain('schema', new TextEncoder().encode(`schedule-${version}`)),
+    runtimeContract: digestDomain('runtime', new TextEncoder().encode(`reader-${version}`)),
+  });
+  const base = createKnowledgeImageV5({ objects: [], commitOverrides: contracts(1) });
+  const remote = createKnowledgeImageV5({
+    baseImage: base,
+    actor: 'editor',
+    objects: [],
+    commitOverrides: contracts(2),
+  });
+  const store = new KnowledgeImageStoreV5(base.bytes);
+  const tx = store.beginTransaction({ actor: 'writer' });
+  tx.addObject({ kind: 'chunk', bytes: new TextEncoder().encode('Public schedule'), meta: {} });
+  const local = tx.commit();
+
+  assert.deepEqual(planKnowledgeSyncMergeV5(local, remote, base).conflicts, []);
+  assert.equal(local.commit.schemaRoot, base.commit.schemaRoot);
+  assert.equal(local.commit.runtimeContract, base.commit.runtimeContract);
+  assert.notEqual(local.commit.views.lexical, base.commit.views.lexical);
 });
 
 test('V5 transaction rollback releases the single writer slot', () => {
