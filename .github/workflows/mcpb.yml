@@ -1,0 +1,125 @@
+name: MCPB distribution
+
+on:
+  pull_request:
+    paths:
+      - packages/core/**
+      - packages/box/**
+      - packages/knolo-tools/**
+      - packages/mcp/**
+      - package-lock.json
+      - docs/integrations/mcpb.md
+      - .github/workflows/mcpb.yml
+  push:
+    branches: [main]
+    paths:
+      - packages/core/**
+      - packages/box/**
+      - packages/knolo-tools/**
+      - packages/mcp/**
+      - package-lock.json
+      - .github/workflows/mcpb.yml
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'mcp-v')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        # Avoid hosted arm64 capacity cancellations while keeping job names stable.
+        include:
+          - os: macos-latest
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner || matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build --workspace @knolo/box
+      - run: npm run build --workspace @knolo/mcp
+      - run: node --test packages/mcp/test/mcpb.test.mjs
+      - run: npm run bundle:mcpb --workspace @knolo/mcp
+      - run: npm run smoke:mcpb --workspace @knolo/mcp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: knolo-mcpb-${{ matrix.os }}
+          path: build/mcpb/*
+          if-no-files-found: error
+
+  reproducibility:
+    needs: bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: knolo-mcpb-*
+          path: artifacts
+      - name: Compare archives from all three platforms
+        shell: bash
+        run: |
+          set -euo pipefail
+          for platform in ubuntu-latest windows-latest macos-latest; do
+            (cd "artifacts/knolo-mcpb-$platform" && sha256sum -c ./*.sha256)
+          done
+          cmp artifacts/knolo-mcpb-ubuntu-latest/*.mcpb artifacts/knolo-mcpb-windows-latest/*.mcpb
+          cmp artifacts/knolo-mcpb-ubuntu-latest/*.mcpb artifacts/knolo-mcpb-macos-latest/*.mcpb
+
+  release:
+    if: github.event_name == 'release' && startsWith(github.event.release.tag_name, 'mcp-v')
+    needs: [bundle, reproducibility]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build --workspace @knolo/box
+      - run: npm run build --workspace @knolo/mcp
+      - name: Match released versions and published runtime files
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./packages/mcp/package.json').version")"
+          test "$RELEASE_TAG" = "mcp-v$version"
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          for directory in core knolo-tools box mcp; do
+            package="$(node -p "const p = require('./packages/$directory/package.json'); p.name + '@' + p.version")"
+            mkdir "$scratch/$directory"
+            npm pack "$package" --ignore-scripts --json --pack-destination "$scratch/$directory" > "$scratch/pack.json"
+            tar -xzf "$scratch/$directory/"*.tgz -C "$scratch/$directory"
+            diff -r "packages/$directory/dist" "$scratch/$directory/package/dist"
+            if test "$directory" = mcp; then
+              diff -r packages/mcp/bin "$scratch/$directory/package/bin"
+            fi
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          name: knolo-mcpb-ubuntu-latest
+          path: build/mcpb
+      - name: Attach the tested bundle and checksum
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          (cd build/mcpb && sha256sum -c ./*.sha256)
+          gh release upload "$RELEASE_TAG" build/mcpb/*.mcpb build/mcpb/*.sha256
