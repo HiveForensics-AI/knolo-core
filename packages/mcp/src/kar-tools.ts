@@ -6,7 +6,10 @@ import {
   verifyKarDossier,
 } from '@knolo/core/kar';
 import { KnoloPluginError, type KnoloOpenClawService } from '@knolo/tools';
-import { type McpServer } from '@modelcontextprotocol/server';
+import {
+  type McpServer,
+  type RegisteredTool,
+} from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import type { PinnedKarGraph } from './graphs.js';
 import type { ImageRefresh } from './refresh.js';
@@ -179,10 +182,10 @@ export function registerKarTools(
     graphs: ReadonlyMap<string, PinnedKarGraph>;
     refresh?: ImageRefresh;
   }
-): void {
+): RegisteredTool[] {
   const { service, agentId, sessionId, graphs, refresh } = options;
 
-  server.registerTool(
+  const evaluate = server.registerTool(
     'knolo_kar_evaluate',
     {
       description: `Evaluate a proposition against a pinned KAR graph. ${KAR_SATISFIED_STATEMENT}`,
@@ -228,7 +231,7 @@ export function registerKarTools(
     }
   );
 
-  server.registerTool(
+  const verify = server.registerTool(
     'knolo_kar_verify',
     {
       description:
@@ -315,7 +318,7 @@ export function registerKarTools(
     }
   );
 
-  server.registerTool(
+  const cortex = server.registerTool(
     'knolo_cortex_verify',
     {
       description: `Verify a Cortex trace against a pinned Knowledge Image. ${CORTEX_VERIFY_STATEMENT}`,
@@ -329,6 +332,12 @@ export function registerKarTools(
     async ({ mountId, question, answer }) => {
       try {
         await refresh?.();
+        if (!graphs.size) {
+          throw new KnoloPluginError(
+            'IMAGE_UNAVAILABLE',
+            'No KAR graph is mounted for this caller.'
+          );
+        }
         const caller = callerFrom(server, agentId, sessionId);
         const mount = service.readAuthorizedMount(mountId, caller);
         const pinned = graphs.get(mountId);
@@ -374,4 +383,5 @@ export function registerKarTools(
       }
     }
   );
+  return [evaluate, verify, cortex];
 }

@@ -2482,6 +2482,115 @@ test('a reloaded config uses the new grokHome for freshness', async () => {
   }
 });
 
+test('live tools/list tracks KITE and KAR together for the startup caller', async (t) => {
+  const { root, config } = await fixture({ objects: kiteObjects() });
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'transit');
+  await mkdir(dir);
+  const { mounts, cases } = await buildKarWorkspace(dir, ['support']);
+  const { client, configPath } = await serveFile(config, root);
+  t.after(() => client.close());
+  const list = async () =>
+    (await client.listTools()).tools.map((tool) => tool.name).sort();
+  const plain = [...toolNames].sort();
+  const kite = ['knolo_kite_evaluate', 'knolo_kite_verify'];
+  const both = [...plain, ...kite, ...evidenceToolNames].sort();
+  const shared = config.mounts[0];
+  const enabled = [{ ...shared, kite: {} }, ...mounts];
+  const save = async (next, offset) => {
+    await writeFile(
+      configPath,
+      `${JSON.stringify({ ...config, agentId: 'other', mounts: next })}\n`
+    );
+    await stampFile(configPath, offset);
+  };
+
+  assert.deepEqual(await list(), plain);
+  await save([shared, { ...mounts[0], agents: ['other'], kite: {} }], 5_000);
+  assert.deepEqual(await list(), plain);
+  await save(enabled, 10_000);
+  assert.deepEqual(await list(), both);
+  const result = await call(client, 'knolo_kar_evaluate', {
+    mountId: mounts[0].id,
+    proposition: cases[0].proposition,
+    plan: cases[0].plan,
+  });
+  assert.notEqual(result.isError, true, textOf(result));
+  const evaluated = await call(client, 'knolo_kite_evaluate', {
+    mountId: shared.id,
+    ...(await kiteDocs()),
+    asOf: '2026-11-10',
+  });
+  assert.notEqual(evaluated.isError, true, textOf(evaluated));
+  await save([{ ...shared, sha256: '0'.repeat(64) }], 15_000);
+  assert.deepEqual(await list(), both);
+  const failed = await call(client, 'knolo_status');
+  assert.equal(failed.isError, true);
+  assert.match(textOf(failed), /^IMAGE_INVALID:/);
+  await save([shared], 20_000);
+  assert.deepEqual(await list(), plain);
+  await save(enabled, 25_000);
+  assert.deepEqual(await list(), both);
+});
+
+test('live tool updates resume after reconnecting the same server', async (t) => {
+  const { root, config } = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { client, server, configPath, refresh } = await serveFile(config, root);
+  await client.close();
+  const enabled = { ...config, mounts: [{ ...config.mounts[0], kite: {} }] };
+  await writeFile(configPath, JSON.stringify(enabled));
+  await stampFile(configPath, 5_000);
+  await refresh();
+
+  const next = new Client({ name: 'knolo-reconnect', version: '0.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([next.connect(a), server.connect(b)]);
+  t.after(() => next.close());
+  const list = async () =>
+    (await next.listTools()).tools.map((tool) => tool.name).sort();
+  assert.deepEqual(
+    await list(),
+    [...toolNames, 'knolo_kite_evaluate', 'knolo_kite_verify'].sort()
+  );
+  let changes = 0;
+  next.setNotificationHandler('notifications/tools/list_changed', () => {
+    changes += 1;
+  });
+  await writeFile(configPath, JSON.stringify(config));
+  await stampFile(configPath, 10_000);
+  const checked = await call(next, 'knolo_verify');
+  assert.notEqual(checked.isError, true, textOf(checked));
+  assert.deepEqual(await list(), [...toolNames].sort());
+  assert.equal(changes, 1);
+});
+
+test('live refresh removes Cortex before a stale call can write a receipt', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-tools-refresh-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { mounts } = await buildKarWorkspace(root, ['support']);
+  const config = { agentId: 'mcp', auditDir: path.join(root, 'audit'), mounts };
+  await mkdir(config.auditDir);
+  const { client, configPath } = await serveFile(config, root);
+  t.after(() => client.close());
+  const list = async () =>
+    (await client.listTools()).tools.map((tool) => tool.name).sort();
+  assert.deepEqual(await list(), [...toolNames, ...evidenceToolNames].sort());
+  const plain = { ...mounts[0] };
+  delete plain.kar;
+  await writeFile(configPath, JSON.stringify({ ...config, mounts: [plain] }));
+  await stampFile(configPath, 5_000);
+  const response = await call(client, 'knolo_cortex_verify', {
+    mountId: plain.id,
+    question: 'Customer cancellation',
+    answer: {},
+  });
+  assert.equal(response.isError, true);
+  assert.match(textOf(response), /^IMAGE_UNAVAILABLE:/);
+  assert.deepEqual(await readdir(config.auditDir), []);
+  assert.deepEqual(await list(), [...toolNames].sort());
+});
+
 test('an absent sibling root stays fresh until a real source changes', async () => {
   const box = await import('../../box/dist/index.js');
   const home = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-home-'));

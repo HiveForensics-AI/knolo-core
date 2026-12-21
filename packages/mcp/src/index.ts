@@ -1,5 +1,12 @@
 import { KnoloOpenClawService } from '@knolo/tools';
-import { McpServer } from '@modelcontextprotocol/server';
+import {
+  McpServer,
+  Server,
+  type JSONRPCRequest,
+  type Result,
+  type ServerContext,
+  type Transport,
+} from '@modelcontextprotocol/server';
 import {
   knoloPluginConfig,
   loadKnoloMcpConfigFile,
@@ -11,10 +18,65 @@ import { createRebuildRunner } from './rebuild-runner.js';
 import { createImageRefresh, type ImageRefresh } from './refresh.js';
 import { registerKnoloTools } from './tools.js';
 
-function hasCallerKiteMount(config: KnoloMcpConfig): boolean {
+const serverInfo = { name: 'knolo', version: '0.2.5' };
+
+function hasCallerKiteMount(
+  config: KnoloMcpConfig,
+  agentId = config.agentId
+): boolean {
   return config.mounts.some(
-    (mount) => mount.kite !== undefined && mount.agents.includes(config.agentId)
+    (mount) => mount.kite !== undefined && mount.agents.includes(agentId)
   );
+}
+
+class FileProtocol extends Server {
+  private unsubscribe?: () => void;
+
+  constructor(
+    private readonly refresh: ImageRefresh,
+    private readonly subscribe: () => () => void
+  ) {
+    super(serverInfo, {
+      debouncedNotificationMethods: ['notifications/tools/list_changed'],
+    });
+  }
+
+  override async connect(transport: Transport): Promise<void> {
+    this.unsubscribe = this.subscribe();
+    try {
+      await super.connect(transport);
+    } catch (error) {
+      this.unsubscribe();
+      throw error;
+    }
+  }
+
+  protected override _onclose(): void {
+    this.unsubscribe?.();
+    super._onclose();
+  }
+
+  protected override _wrapHandler(
+    method: string,
+    handler: (
+      request: JSONRPCRequest,
+      context: ServerContext
+    ) => Promise<Result>
+  ) {
+    const dispatch = super._wrapHandler(method, handler);
+    if (method !== 'tools/list') return dispatch;
+    return async (...args: Parameters<typeof dispatch>) => {
+      // Discovery can still list the last verified tools. Calls retry the failed refresh.
+      await this.refresh().catch(() => {});
+      return dispatch(...args);
+    };
+  }
+}
+
+class FileMcpServer extends McpServer {
+  constructor(override readonly server: Server) {
+    super(serverInfo);
+  }
 }
 
 export function createKnoloMcpServer(options: {
@@ -27,7 +89,7 @@ export function createKnoloMcpServer(options: {
   refresh?: ImageRefresh;
   beforeRead?: () => Promise<void>;
 }): McpServer {
-  const server = new McpServer({ name: 'knolo', version: '0.2.5' });
+  const server = new McpServer(serverInfo);
   registerKnoloTools(server, options);
   return server;
 }
@@ -70,18 +132,23 @@ export async function openKnoloMcp(configPath: string): Promise<{
   const pluginConfig = knoloPluginConfig(config);
   const service = await KnoloOpenClawService.create(pluginConfig);
   const graphs = await pinConfiguredGraphs(config, service);
+  const { agentId, sessionId, maxHits } = config;
+  let hasKite = hasCallerKiteMount(config);
+  const listeners = new Set<(kite: boolean) => void>();
   const refresh = await createImageRefresh({
     configPath,
-    agentId: config.agentId,
+    agentId,
     loadConfig: () => loadKnoloMcpConfigFile(configPath),
     service,
     graphs,
     pluginConfig,
     graphPaths: config.mounts.flatMap((mount) =>
-      mount.kar && mount.agents.includes(config.agentId)
-        ? [mount.kar.graphPath]
-        : []
+      mount.kar && mount.agents.includes(agentId) ? [mount.kar.graphPath] : []
     ),
+    onConfigReload: (next) => {
+      hasKite = hasCallerKiteMount(next, agentId);
+      for (const sync of listeners) sync(hasKite);
+    },
   });
   const rebuild = createRebuildRunner();
   const beforeRead = async (): Promise<void> => {
@@ -95,19 +162,26 @@ export async function openKnoloMcp(configPath: string): Promise<{
     }
     await refresh();
   };
-  const createServer = (): McpServer =>
-    createKnoloMcpServer({
+  const createServer = (): McpServer => {
+    let sync: (kite: boolean) => void = () => {};
+    const protocol = new FileProtocol(refresh, () => {
+      sync(hasKite);
+      listeners.add(sync);
+      return () => listeners.delete(sync);
+    });
+    const server = new FileMcpServer(protocol);
+    sync = registerKnoloTools(server, {
       service,
-      agentId: config.agentId,
-      ...(config.sessionId === undefined
-        ? {}
-        : { sessionId: config.sessionId }),
-      maxHits: config.maxHits,
+      agentId,
+      ...(sessionId === undefined ? {} : { sessionId }),
+      maxHits,
       graphs,
-      hasKite: hasCallerKiteMount(config),
+      hasKite,
       refresh,
       beforeRead,
     });
+    return server;
+  };
   let defaultServer: McpServer | undefined;
   return {
     config,
