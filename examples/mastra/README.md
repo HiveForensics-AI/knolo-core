@@ -4,7 +4,7 @@
 owns the model. This smoke does not call one, and it does not read an API
 key.
 
-`@knolo/mastra@0.1.2` is published. It needs Node.js 22.13 or newer.
+`@knolo/mastra@0.1.3` is published. It needs Node.js 22.13 or newer.
 It depends on `@knolo/core` `^6.2.3` and `@knolo/tools` `^0.2.2`. The peer
 dependency is `@mastra/core` `^1.82.0`.
 
@@ -16,7 +16,7 @@ were met.
 A host that already speaks MCP can use the published server instead:
 
 ```bash
-npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json
+npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
 ```
 
 Mastra's `MCPClient` from `@mastra/mcp` runs that command on stdio. This

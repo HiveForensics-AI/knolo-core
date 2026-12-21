@@ -17,7 +17,7 @@ npm install @knolo/reflex @knolo/core
 ```
 
 Node.js 20 or newer is required. The package currently targets V5 and depends
-on `@knolo/core` `^6.0.0`. Reflex stays `0.2.1`. It does not implement KAR or
+on `@knolo/core` `^6.0.0`. Reflex stays `0.2.2`. It does not implement KAR or
 composition.
 
 ## Build and verify a pack

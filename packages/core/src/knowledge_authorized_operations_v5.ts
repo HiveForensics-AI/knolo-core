@@ -64,14 +64,9 @@ export function executeKnowledgeAuthorizedOperationV5<T>(
     authorize.call(boundary, buildRequestPayload(snapshot)) === true;
   const auditEvent = buildRequestPayload(snapshot);
   defineOwnDataProperty(auditEvent, 'allowed', allowed);
-  audit.call(
-    boundary,
-    auditEvent as KnowledgeAuthorizedOperationAuditEventV1
-  );
+  audit.call(boundary, auditEvent as KnowledgeAuthorizedOperationAuditEventV1);
   if (!allowed) {
-    throw new Error(
-      `V5 ${snapshot.operation} operation authorization denied.`
-    );
+    throw new Error(`V5 ${snapshot.operation} operation authorization denied.`);
   }
   return mutation();
 }
