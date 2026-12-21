@@ -113,9 +113,14 @@ export function registerKnoloTools(
       }),
       annotations: readOnly,
     },
-    async ({ query, imageIds, limit }) => {
+    async ({ query, imageIds, limit }, ctx) => {
       try {
+        // A cancelled search can still be waiting on a shared rebuild or
+        // queued behind another receipt. Keep the guard request-local.
+        const assertActive = () => ctx?.mcpReq.signal.throwIfAborted();
+        assertActive();
         await prepare();
+        assertActive();
         const result = await service.search(
           {
             query,
@@ -127,7 +132,8 @@ export function registerKnoloTools(
                 ? maxHits
                 : Math.min(limit, maxHits),
           },
-          callerFrom(server, agentId, sessionId)
+          callerFrom(server, agentId, sessionId),
+          assertActive
         );
         return success(result);
       } catch (error) {

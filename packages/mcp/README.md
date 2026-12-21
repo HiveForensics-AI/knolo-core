@@ -49,6 +49,12 @@ the policy check, not the audit write. Verify checks `hitCount` against the
 stored result and does not replay the clock. Older receipts without those
 fields still verify. An unwritable `auditDir` returns `AUDIT_UNAVAILABLE` and
 no hits.
+
+If a client cancels `knolo_search`, the server checks cancellation before
+and after preparation and at the audit writer's checkpoints. A search
+cancelled while queued will not evict an older receipt. Cancellation does
+not stop a shared rebuild or undo filesystem operations already started.
+
 Before each tool call, a server started from a config file stats that config,
 every mounted image, every mount's policy file, and any pinned KAR graph. An
 unchanged size and modification time keeps the loaded image. A changed file is
