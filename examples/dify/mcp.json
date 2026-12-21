@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@knolo/mcp@0.2.5",
+        "@knolo/mcp@0.2.6",
         "--config",
         "/absolute/knolo-mcp.json"
       ]

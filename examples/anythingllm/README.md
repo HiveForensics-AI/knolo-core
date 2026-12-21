@@ -3,7 +3,7 @@
 AnythingLLM starts this server from `plugins/anythingllm_mcp_servers.json`
 in its storage directory. The sample is
 [`anythingllm_mcp_servers.json`](anythingllm_mcp_servers.json). It runs
-`npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json`. Replace
+`npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json`. Replace
 `/absolute/knolo-mcp.json` with the absolute path of your config. A missing
 or relative path fails closed. The server does not listen on a port.
 

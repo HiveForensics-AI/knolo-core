@@ -1,6 +1,6 @@
 {
   "name": "@knolo/cli",
-  "version": "6.2.12",
+  "version": "6.2.13",
   "type": "module",
   "bin": {
     "knolo": "bin/knolo.mjs"
