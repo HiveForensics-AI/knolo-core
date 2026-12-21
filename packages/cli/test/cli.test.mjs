@@ -694,6 +694,31 @@ test('hub info renders the listing and supports json mode', async () => {
   assert.deepEqual(JSON.parse(printed[1]), responseBody);
 });
 
+test('hub info marks only a yanked latest release and preserves JSON', async () => {
+  const { runHubInfo } = await import('../bin/registry/commands.mjs');
+  const args = ['acme/refund-policy', '--registry', 'https://fixture.example'];
+  const body = {
+    name: 'acme/refund-policy',
+    pack: { format: 'V5', version: '1.0.0' },
+    latest: { version: '1.2.0', sha256: 'a'.repeat(64), yanked: true },
+  };
+  const printed = [];
+  const options = {
+    env: {},
+    fetchImpl: async () => jsonResponse(body, 200),
+    print: (text) => printed.push(text),
+  };
+  await runHubInfo(args, options);
+  assert.match(printed[0], /^version\s+1\.0\.0$/m);
+  assert.match(printed[0], /^latest\s+1\.2\.0 \(yanked\)$/m);
+  await runHubInfo([...args, '--json'], options);
+  assert.deepEqual(JSON.parse(printed[1]), body);
+
+  body.latest.yanked = false;
+  await runHubInfo(args, options);
+  assert.match(printed[2], /^latest\s+1\.2\.0$/m);
+});
+
 test('hub info renders a private pack without its Blob URL when the owner token matches', async () => {
   const { runHubLogin, runHubInfo } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
