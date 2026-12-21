@@ -13,12 +13,52 @@ const K = new Uint32Array([
 
 const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
 
+// Read the real typed-array slots instead of shadowable properties so a
+// subclass, Proxy, or own property cannot make the length used for padding
+// differ from the bytes that are actually hashed.
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get as ((this: unknown) => ArrayBufferLike) | undefined;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get as ((this: unknown) => number) | undefined;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get as ((this: unknown) => number) | undefined;
+const uint8Set = Uint8Array.prototype.set;
+
+function toUint8Bytes(input: unknown): Uint8Array {
+  if (
+    typedArrayBufferGetter &&
+    typedArrayByteOffsetGetter &&
+    typedArrayByteLengthGetter
+  ) {
+    try {
+      const buffer = typedArrayBufferGetter.call(input);
+      const byteOffset = typedArrayByteOffsetGetter.call(input);
+      const byteLength = typedArrayByteLengthGetter.call(input);
+      return new Uint8Array(buffer, byteOffset, byteLength);
+    } catch {
+      throw new TypeError('sha256Hex input must be a Uint8Array.');
+    }
+  }
+  if (!(input instanceof Uint8Array)) {
+    throw new TypeError('sha256Hex input must be a Uint8Array.');
+  }
+  return input;
+}
+
 export function sha256Hex(input: Uint8Array): string {
-  const bitLength = input.length * 8;
-  const paddedLength = (((input.length + 9 + 63) >> 6) << 6);
+  const bytes = toUint8Bytes(input);
+  const bitLength = bytes.length * 8;
+  const paddedLength = (((bytes.length + 9 + 63) >> 6) << 6);
   const data = new Uint8Array(paddedLength);
-  data.set(input);
-  data[input.length] = 0x80;
+  uint8Set.call(data, bytes);
+  data[bytes.length] = 0x80;
   const dv = new DataView(data.buffer);
   dv.setUint32(paddedLength - 4, bitLength >>> 0, false);
   dv.setUint32(paddedLength - 8, Math.floor(bitLength / 0x100000000) >>> 0, false);
