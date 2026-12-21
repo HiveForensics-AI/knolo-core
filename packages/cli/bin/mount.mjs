@@ -92,31 +92,39 @@ async function addMount(args, options) {
       `Policy root does not match the image (policy ${policyRoot}, image ${image.commit.policyRoot}). Check that --policy points to the exact policy JSON used when building this image. Nothing was written.`
     );
   }
-  const principal = readerPrincipal(policy);
   const identity = mountIdentity(loaded.value, flags.agent);
   const id = flags.id ?? resolved.id;
   assertId(id, 'mount id');
-  // Every sha256: reference defaults to the id "pack". Without this check a
-  // second digest mount would silently take the place of the first one.
-  if (loaded.existed && !flags.id && DIGEST_PATTERN.test(ref)) {
-    const current = mountsOf(loaded.value).find((item) => item.id === id);
-    if (current && current.sha256 !== sha256) {
-      throw new Error(
-        `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
-      );
-    }
+  const mounts = loaded.existed ? mountsOf(loaded.value) : [];
+  const current = mounts.find((item) => item.id === id);
+  // Every sha256: reference defaults to the id "pack".
+  if (
+    current &&
+    !flags.id &&
+    DIGEST_PATTERN.test(ref) &&
+    current.sha256 !== sha256
+  ) {
+    throw new Error(
+      `Mount ${id} already serves sha256:${current.sha256}. Pass --id <new-id> to mount this image beside it, or --id ${id} to replace it. Nothing was written.`
+    );
   }
+  const refresh =
+    current?.sha256 === sha256 && current.stateRoot === image.stateRoot
+      ? current
+      : undefined;
+  const principal = readerPrincipal(policy, refresh?.principal);
   const mount = {
+    ...refresh,
     id,
     path: resolved.filePath,
     sha256,
     stateRoot: image.stateRoot,
     policyPath,
-    agents: identity.agents,
+    agents: refresh && !flags.agent.length ? refresh.agents : identity.agents,
     principal,
   };
   const next = loaded.existed
-    ? replaceMount(loaded.value, mount)
+    ? { ...loaded.value, mounts: replaceMount(mounts, mount, refresh) }
     : newConfig(identity.agentId, flags.auditDir, cwd, mount);
   await writeConfig(configPath, next);
   const report = {
@@ -287,25 +295,19 @@ function requiredCore(core) {
   return core;
 }
 
-function readerPrincipal(policy) {
+function readerPrincipal(policy, preferred) {
+  const canRead = (principal) =>
+    allows(policy, principal, 'query') && allows(policy, principal, 'read');
+  if (typeof preferred === 'string' && preferred && canRead(preferred))
+    return preferred;
   const named = new Set();
   for (const rule of policy.rules ?? []) {
     if (typeof rule?.principal === 'string' && rule.principal)
       named.add(rule.principal);
   }
-  const matches = [...named]
-    .filter(
-      (principal) =>
-        allows(policy, principal, 'query') && allows(policy, principal, 'read')
-    )
-    .sort();
+  const matches = [...named].filter(canRead).sort();
   if (matches.length > 0) return matches[0];
-  if (
-    allows(policy, 'mcp:reader', 'query') &&
-    allows(policy, 'mcp:reader', 'read')
-  ) {
-    return 'mcp:reader';
-  }
+  if (canRead('mcp:reader')) return 'mcp:reader';
   throw new Error(
     'Policy allows no principal for query and read. Check --policy and add allow rules for both action "query" and action "read" on kind "chunk" for the same principal (for example "box:reader"). Nothing was written.'
   );
@@ -354,11 +356,9 @@ function newConfig(agentId, auditDir, cwd, mount) {
   return { agentId, auditDir: resolved, mounts: [mount] };
 }
 
-function replaceMount(config, mount) {
-  const mounts = mountsOf(config);
-  const next = mounts.filter((item) => item.id !== mount.id);
-  next.push(mount);
-  return { ...config, mounts: next };
+function replaceMount(mounts, mount, refresh) {
+  if (refresh) return mounts.map((item) => (item === refresh ? mount : item));
+  return [...mounts.filter((item) => item.id !== mount.id), mount];
 }
 
 function mountsOf(config) {
