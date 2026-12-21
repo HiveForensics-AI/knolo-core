@@ -1403,7 +1403,7 @@ export async function searchSkills(query, flags = {}) {
     env: flags.env ?? process.env,
   });
   const collected = await readSkillCatalog(registry, flags.fetchImpl);
-  const terms = text.toLowerCase().split(/\s+/u);
+  const terms = foldSkillSearch(text).split(/\s+/u);
   const skills = collected.items
     .filter((skill) => skillMatches(skill, terms))
     .map(catalogSkill);
@@ -1454,11 +1454,17 @@ export async function infoSkill(id, flags = {}) {
   return { registry, skill: body };
 }
 
+function foldSkillSearch(text) {
+  // A prefix can end in final sigma where the full word uses medial sigma.
+  return text.toLowerCase().replaceAll('ς', 'σ');
+}
+
 function skillMatches(skill, terms) {
-  const haystack = [skill?.name, skill?.slug, skill?.publisher, skill?.description]
-    .filter((value) => typeof value === 'string')
-    .join('\n')
-    .toLowerCase();
+  const haystack = foldSkillSearch(
+    [skill?.name, skill?.slug, skill?.publisher, skill?.description]
+      .filter((value) => typeof value === 'string')
+      .join('\n')
+  );
   return terms.every((term) => haystack.includes(term));
 }
 
