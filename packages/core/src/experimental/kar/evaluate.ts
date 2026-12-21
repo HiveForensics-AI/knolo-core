@@ -18,6 +18,7 @@ import {
 } from './types.js';
 
 const EMPTY_ANCHOR: AnchorCommitment = { mode: null, procedure: null, witness: null, nodes: [] };
+const STRICT_DIGEST_RE = /^sha256-[0-9a-f]{64}$/;
 
 export type BoundInputs = {
   prepared: PreparedImage | null;
@@ -36,8 +37,16 @@ export type BoundInputs = {
  * Frozen evaluation order. Indexes are execution-only.
  * Roots are hashed from the canonical objects, not from the indexes.
  */
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
 function ownField<T = unknown>(record: Record<string, unknown>, key: string): T | undefined {
-  return Object.prototype.hasOwnProperty.call(record, key) ? (record[key] as T) : undefined;
+  return hasOwn(record, key) ? (record[key] as T) : undefined;
+}
+
+function isStrictDigest(value: unknown): value is string {
+  return typeof value === 'string' && STRICT_DIGEST_RE.test(value);
 }
 
 function safeDigest(value: unknown): string {
@@ -51,27 +60,111 @@ function safeDigest(value: unknown): string {
   }
 }
 
+function snapshotPlanInput(
+  value: unknown,
+): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: cloneJsonLike(value, new Set()) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function cloneJsonLike(value: unknown, seen: Set<object>): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  ) {
+    return value;
+  }
+  if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
+    throw new TypeError('Non-JSON plan value.');
+  }
+  if (typeof value !== 'object') {
+    throw new TypeError('Unsupported plan value.');
+  }
+  if (seen.has(value)) {
+    throw new TypeError('Circular plan value.');
+  }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const length = value.length;
+      const out: unknown[] = [];
+      for (let i = 0; i < length; i += 1) {
+        const element = hasOwn(value, i) ? cloneJsonLike(value[i], seen) : undefined;
+        Object.defineProperty(out, i, {
+          value: element,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      return out;
+    }
+    const record = value as Record<string, unknown>;
+    const out = Object.create(null) as Record<string, unknown>;
+    for (const key of Object.keys(record)) {
+      Object.defineProperty(out, key, {
+        value: cloneJsonLike(record[key], seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function isDenseObjectArray(value: unknown): value is Record<string, unknown>[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!hasOwn(value, i)) return false;
+    const item = value[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+  }
+  return true;
+}
+
 function isPreparedImage(value: unknown): value is PreparedImage {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
-  return typeof rec.knowledgeRoot === 'string' && rec.texts instanceof Map;
+  const knowledgeRoot = ownField(rec, 'knowledgeRoot');
+  const texts = ownField(rec, 'texts');
+  return isStrictDigest(knowledgeRoot) && texts instanceof Map;
 }
 
 function isGraph(value: unknown): value is Graph {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
+  const knowledgeRoot = ownField(rec, 'knowledgeRoot');
+  const nodes = ownField(rec, 'nodes');
+  const relations = ownField(rec, 'relations');
+  const bindings = ownField(rec, 'bindings');
   return (
-    typeof rec.knowledgeRoot === 'string' &&
-    Array.isArray(rec.nodes) &&
-    Array.isArray(rec.relations) &&
-    Array.isArray(rec.bindings)
+    isStrictDigest(knowledgeRoot) &&
+    isDenseObjectArray(nodes) &&
+    nodes.every((node) => typeof ownField(node, 'id') === 'string') &&
+    isDenseObjectArray(relations) &&
+    isDenseObjectArray(bindings)
   );
 }
 
 function isKarIndexes(value: unknown): value is KarIndexes {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
-  return rec.nodeById instanceof Map && rec.relationsByFrom instanceof Map;
+  return (
+    ownField(rec, 'nodeById') instanceof Map &&
+    ownField(rec, 'relationsByFrom') instanceof Map &&
+    ownField(rec, 'bindingsByNode') instanceof Map &&
+    ownField(rec, 'bindingsByEvidence') instanceof Map &&
+    ownField(rec, 'evidenceById') instanceof Map
+  );
 }
 
 export function evaluateBound(input: BoundInputs): KarResult {
@@ -80,7 +173,7 @@ export function evaluateBound(input: BoundInputs): KarResult {
       ? (input as unknown as Record<string, unknown>)
       : {};
   const query = ownField(record, 'query');
-  const planInput = ownField(record, 'planInput');
+  const rawPlanInput = ownField(record, 'planInput');
   const imageInput = ownField(record, 'imageInput');
   const graphInput = ownField(record, 'graphInput');
   const rawPrepared = ownField(record, 'prepared');
@@ -89,20 +182,32 @@ export function evaluateBound(input: BoundInputs): KarResult {
   const graph = isGraph(rawGraph) ? rawGraph : null;
   const rawIndexes = ownField(record, 'indexes');
   const indexes = isKarIndexes(rawIndexes) ? rawIndexes : null;
-  const rawKnowledgeRoot = ownField(record, 'knowledgeRoot');
-  const providedKnowledgeRoot =
-    typeof rawKnowledgeRoot === 'string' && rawKnowledgeRoot.length > 0 ? rawKnowledgeRoot : undefined;
   const rawSemanticRoot = ownField(record, 'semanticRoot');
-  const providedSemanticRoot =
-    typeof rawSemanticRoot === 'string' && rawSemanticRoot.length > 0 ? rawSemanticRoot : undefined;
+  const providedSemanticRoot = isStrictDigest(rawSemanticRoot) ? rawSemanticRoot : undefined;
 
+  const planSnapshot = snapshotPlanInput(rawPlanInput);
   const queryRoot = digest(typeof query === 'string' ? query : null);
-  const planRoot = safeDigest(planInput ?? null);
-  const knowledgeRoot = providedKnowledgeRoot
-    ?? (preparedImage ? preparedImage.knowledgeRoot : safeDigest({ invalidImage: true, image: imageInput ?? null }));
-  const semanticRoot = providedSemanticRoot
-    ?? (graph ? semanticRootOf(graph) : safeDigest({ invalid: true, graph: graphInput ?? null }));
-  const plan = validatePlan(planInput);
+  const planRoot = planSnapshot.ok
+    ? safeDigest(planSnapshot.value ?? null)
+    : safeDigest(rawPlanInput ?? null);
+  const knowledgeRoot = preparedImage
+    ? preparedImage.knowledgeRoot
+    : safeDigest({ invalidImage: true, image: imageInput ?? null });
+  let semanticRoot: string;
+  if (graph) {
+    if (providedSemanticRoot) {
+      semanticRoot = providedSemanticRoot;
+    } else {
+      try {
+        semanticRoot = semanticRootOf(graph);
+      } catch {
+        semanticRoot = safeDigest({ invalid: true, graph: graphInput ?? null });
+      }
+    }
+  } else {
+    semanticRoot = safeDigest({ invalid: true, graph: graphInput ?? null });
+  }
+  const plan = planSnapshot.ok ? validatePlan(planSnapshot.value) : null;
 
   const emit = (
     status: Status,
