@@ -173,6 +173,58 @@ test('publisher/slug@version resolves from the lockfile cache', async () => {
   }
 });
 
+test('mount add rejects a conflicting audit directory before resolving a pack', async (t) => {
+  const { cwd, home } = await layout();
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const files = await writeImage(cwd, imageWith(boxPolicy));
+  const configPath = path.join(cwd, 'knolo-mcp.json');
+  const options = {
+    core,
+    cwd,
+    homeDir: home,
+    addPack: forbiddenAdd,
+    print() {},
+  };
+  const common = ['--config', configPath, '--policy', files.policyPath];
+  const add = (id, ...extra) =>
+    runMountCli(
+      [
+        'add',
+        `sha256:${files.digest}`,
+        '--path',
+        files.imagePath,
+        '--id',
+        id,
+        ...common,
+        ...extra,
+      ],
+      options
+    );
+  await add('first', '--audit-dir', 'audit');
+  const before = await readFile(configPath);
+  await assert.rejects(
+    add('second', '--audit-dir', 'other'),
+    /--audit-dir.*auditDir.*Nothing was written/
+  );
+  await assert.rejects(
+    runMountCli(
+      ['add', 'public/guide@1.0.0', ...common, '--audit-dir', 'other'],
+      options
+    ),
+    /--audit-dir.*auditDir.*Nothing was written/
+  );
+  assert.deepEqual(await readFile(configPath), before);
+  await add('second', '--audit-dir', path.join(cwd, 'audit'));
+  await add('third');
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.equal(config.auditDir, path.join(cwd, 'audit'));
+  assert.deepEqual(
+    config.mounts.map((mount) => mount.id),
+    ['first', 'second', 'third']
+  );
+});
+
 test('a pin mismatch writes nothing', async () => {
   const { cwd, home } = await layout();
   try {
