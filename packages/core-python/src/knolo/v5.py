@@ -214,13 +214,17 @@ def parse_knowledge_query_v5(expression: str) -> dict[str, Any]:
     return plan
 
 
+# Sources with the same key share a bucket of candidate IDs until LIMIT.
+_JoinRow = tuple[KnowledgeObjectV5, tuple[list[str], ...]]
+
+
 def _query_eql(
     image: KnowledgeImageV5 | str | os.PathLike[str] | bytes | bytearray | memoryview,
     expression: str,
 ) -> KnowledgeQueryResultV5:
     mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
     plan = parse_knowledge_query_v5(expression)
-    matched: list[tuple[KnowledgeObjectV5, tuple[str, ...]]] = []
+    matched: list[_JoinRow] = []
     for obj in mounted.objects:
         if plan["kind"] is not None and obj.kind != plan["kind"]:
             continue
@@ -230,16 +234,18 @@ def _query_eql(
             text = _normalize_query_text(obj.bytes.decode("utf-8", errors="replace"))
             if not all(term in text for term in plan["search"].split(" ")):
                 continue
-        joined = _resolve_joins(mounted.objects, obj, plan.get("joins", []))
-        if joined is None:
-            continue
-        matched.append((obj, tuple(joined)))
+        matched.append((obj, ()))
+
+    for join in plan.get("joins", []):
+        if not matched:
+            break
+        matched = _apply_join(mounted.objects, matched, join)
 
     matched.sort(key=cmp_to_key(lambda left, right: _compare_query_objects(left[0], right[0], plan.get("orderBy"))))
     selected = matched[: plan["limit"]]
     hits = tuple(
-        KnowledgeQueryHitV5(obj.id, obj.kind, joined)
-        for obj, joined in selected
+        KnowledgeQueryHitV5(obj.id, obj.kind, _joined_ids(groups))
+        for obj, groups in selected
     )
     plan_root = _digest_domain("query-plan", _cbor_encode(plan))
     result_body: dict[str, Any] = {
@@ -333,23 +339,44 @@ def _matches_filter(obj: KnowledgeObjectV5, item: dict[str, Any]) -> bool:
     return actual == expected
 
 
-def _resolve_joins(objects: tuple[KnowledgeObjectV5, ...], source: KnowledgeObjectV5, joins: list[dict[str, Any]]) -> list[str] | None:
-    joined: list[str] = []
-    for join in joins:
+def _join_key(value: Any) -> Any:
+    # Preserve scalar equality, including normalization on both sides.
+    return _normalize_query_text(value) if isinstance(value, str) else value
+
+
+def _apply_join(
+    objects: tuple[KnowledgeObjectV5, ...],
+    rows: list[_JoinRow],
+    join: dict[str, Any],
+) -> list[_JoinRow]:
+    # Index only keys requested by sources that survived earlier clauses.
+    buckets: dict[Any, list[str]] = {}
+    pending: list[_JoinRow] = []
+    for source, groups in rows:
         left = _query_field(source, join["leftField"])
-        if not _is_scalar(left):
-            return None
-        matches = [
-            candidate.id
-            for candidate in objects
-            if (join["kind"] is None or candidate.kind == join["kind"])
-            and _is_scalar(_query_field(candidate, join["rightField"]))
-            and _same_scalar(_query_field(candidate, join["rightField"]), left)
-        ]
-        if not matches:
-            return None
-        joined.extend(matches)
-    return sorted(set(joined), key=lambda value: value.encode("utf-8"))
+        if _is_scalar(left):
+            bucket = buckets.setdefault(_join_key(left), [])
+            pending.append((source, (*groups, bucket)))
+    if not pending:
+        return []
+
+    for candidate in objects:
+        if join["kind"] is not None and candidate.kind != join["kind"]:
+            continue
+        right = _query_field(candidate, join["rightField"])
+        if _is_scalar(right):
+            matches = buckets.get(_join_key(right))
+            if matches is not None:
+                matches.append(candidate.id)
+    return [row for row in pending if row[1][-1]]
+
+
+def _joined_ids(groups: tuple[list[str], ...]) -> tuple[str, ...]:
+    # Only expand shared buckets for hits that survived ORDER BY and LIMIT.
+    if not groups:
+        return ()
+    ids = {object_id for group in groups for object_id in group}
+    return tuple(sorted(ids, key=lambda value: value.encode("utf-8")))
 
 
 def _compare_query_objects(left: KnowledgeObjectV5, right: KnowledgeObjectV5, order_by: dict[str, str] | None) -> int:
@@ -391,12 +418,6 @@ def _compare_scalars(left: Any, right: Any) -> int:
 
 def _is_scalar(value: Any) -> bool:
     return value is None or isinstance(value, (bool, int, str))
-
-
-def _same_scalar(left: Any, right: Any) -> bool:
-    if isinstance(left, str) and isinstance(right, str):
-        return _normalize_query_text(left) == _normalize_query_text(right)
-    return left == right
 
 
 def _scalar_key(value: Any) -> str:
