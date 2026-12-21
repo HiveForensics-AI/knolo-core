@@ -307,8 +307,12 @@ query is `QUERY_INVALID`.
 
 `knolo_get` returns at most `maxExcerptBytes` from `start`. The result `end`
 is where the excerpt stopped. It can be less than the requested `end`, and
-it never splits a UTF-8 character. Call `knolo_get` again with `start` set to
-that `end` to read the rest.
+it never splits a UTF-8 character. A short page can still have more bytes.
+When `nextStart` is a number, pass it as the next `start`. Keep the same
+`imageId`, `objectId`, `stateRoot` and original request `end` (or keep omitting
+`end`). A null `nextStart` completes that interval, even if it ends exactly
+at the byte cap. Older tools may omit the field, in which case completion
+is unknown. Do not treat a failed read as the end of an object.
 
 An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
