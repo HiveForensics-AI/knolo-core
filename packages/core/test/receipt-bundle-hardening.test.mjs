@@ -142,3 +142,89 @@ test('verifyKnoloReceiptBundleV1 rejects -0 counts/spans and sparse returned arr
     /returned entries are invalid/
   );
 });
+
+test('verifyKnoloReceiptBundleV1 binds returned entries to the authorized hits', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'receipt-hardening-test',
+    policy,
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('billing note alpha'),
+        meta: { path: 'a.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: new TextEncoder().encode('billing note beta'),
+        meta: { path: 'b.md' },
+      },
+    ],
+  });
+  const expression = 'FROM chunk SEARCH "billing" LIMIT 5';
+  const queryResult = queryKnowledgeImageV5(image, expression);
+  const authorization = evaluateKnowledgeQueryPolicyV5(
+    image,
+    queryResult,
+    policy,
+    'box:reader',
+    'query'
+  );
+  assert.equal(authorization.allowedHits.length, 2);
+  const honestReturned = authorization.allowedHits.map((hit) => ({
+    objectId: hit.objectId,
+    start: 0,
+    end: 7,
+  }));
+  const bundleWith = (returned) => ({
+    version: 'knolo-receipt-bundle-v1',
+    type: 'openclaw-knolo-query-v1',
+    pack: { byteSha256: sha256(image.bytes), stateRoot: image.stateRoot },
+    principal: 'box:reader',
+    policy,
+    redacted: { caller: true },
+    receipt: {
+      version: 'openclaw-knolo-query-v1',
+      receiptId: 'qr_0123456789abcdef01234567',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      imageId: 'skills',
+      byteSha256: sha256(image.bytes),
+      stateRoot: image.stateRoot,
+      query: expression,
+      match: 'all',
+      hitCount: authorization.allowedHits.length,
+      durationMs: 4,
+      queryResult,
+      authorization,
+      returned,
+    },
+  });
+
+  assert.equal(
+    verifyKnoloReceiptBundleV1(bundleWith(honestReturned), image.bytes).ok,
+    true
+  );
+  // Each entry below names an authorized object with an in-range span, so
+  // per-entry checks alone accepted all of them before this binding.
+  const forged = [
+    [],
+    [honestReturned[0]],
+    [honestReturned[0], honestReturned[0]],
+    [...honestReturned, honestReturned[0]],
+    [...honestReturned].reverse(),
+  ];
+  for (const returned of forged) {
+    assert.throws(
+      () => verifyKnoloReceiptBundleV1(bundleWith(returned), image.bytes),
+      /returned entries do not match the authorized hits/
+    );
+  }
+  const emptySpan = honestReturned.map((entry) => ({
+    ...entry,
+    start: 3,
+    end: 3,
+  }));
+  assert.throws(
+    () => verifyKnoloReceiptBundleV1(bundleWith(emptySpan), image.bytes),
+    /evidence range is invalid/
+  );
+});
