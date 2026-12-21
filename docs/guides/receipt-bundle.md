@@ -38,6 +38,11 @@ authorization principal, so export requires `--principal`. A failed export
 writes nothing. `--out` refuses to overwrite an existing file, like the other
 `knolo` commands; choose a new path or remove the old bundle first.
 
+If a mount ID now serves a newer revision, keep the old image mounted under
+another ID. Single and batch exports can then replay older receipts against
+the mount matching their `byteSha256` and `stateRoot`. The receipt keeps its
+original image ID.
+
 Output files are published without replacement from complete temporary files.
 The output filesystem must support hard links; publication fails if it does
 not. A concurrent export's file is preserved, including when a batch rolls
