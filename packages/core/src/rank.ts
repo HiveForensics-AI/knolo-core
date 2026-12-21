@@ -18,24 +18,10 @@ export type RankOptions = {
 };
 
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const REFLECT_APPLY = Reflect.apply;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
-const STRUCTURED_CLONE =
-  typeof structuredClone === 'function' ? structuredClone : undefined;
-
-function hasErrorBrand(value: object): boolean {
-  if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
-  // Error.isError is missing on Node 20 and Node 22. A prototype-stripped Error
-  // can also spoof Symbol.toStringTag, so instanceof and Object.prototype.toString
-  // both miss it. structuredClone restores a real Error for that brand.
-  if (ERROR_IS_ERROR || !STRUCTURED_CLONE) return false;
-  try {
-    return STRUCTURED_CLONE(value) instanceof Error;
-  } catch {
-    return false;
-  }
-}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
@@ -43,10 +29,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     if (Array.isArray(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) return false;
+    // Reject own Symbol.toStringTag before Object.prototype.toString so built-ins
+    // such as Error (even prototype-stripped) cannot spoof '[object Object]' on
+    // Node 20 and Node 22 where Error.isError is unavailable, without cloning
+    // options records or triggering their enumerable getters.
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return false;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return false;
     }
-    return !hasErrorBrand(value);
+    return !ERROR_IS_ERROR?.(value) && !(value instanceof Error);
   } catch {
     return false;
   }

@@ -186,4 +186,93 @@ test('rankBM25L rejects prototype-stripped Errors as opts while accepting plain 
     rankBM25L(candidates, 4, 2, dfs, [0, 2], normalError)[0].score,
     baseline
   );
+
+  // Stateful getters on an ordinary options record must be read at most once
+  // (no structuredClone read during Error brand checking)
+  const counts = {
+    k1: 0,
+    b: 0,
+    headingBoost: 0,
+    phraseBoost: 0,
+    proximityBonus: 0,
+  };
+  const getterOpts = {
+    get k1() {
+      counts.k1 += 1;
+      return counts.k1 === 1 ? 0 : 10;
+    },
+    get b() {
+      counts.b += 1;
+      return counts.b === 1 ? 0.5 : 0.9;
+    },
+    get headingBoost() {
+      counts.headingBoost += 1;
+      return counts.headingBoost === 1 ? 0.2 : 5;
+    },
+    get phraseBoost() {
+      counts.phraseBoost += 1;
+      return counts.phraseBoost === 1 ? 0.4 : 5;
+    },
+    get proximityBonus() {
+      counts.proximityBonus += 1;
+      return counts.proximityBonus === 1 ? () => 1 : () => 5;
+    },
+  };
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, [0, 2], getterOpts)[0].score,
+    customK1
+  );
+  assert.deepEqual(counts, {
+    k1: 1,
+    b: 1,
+    headingBoost: 1,
+    phraseBoost: 1,
+    proximityBonus: 1,
+  });
+
+  // Spoofed Error with own Symbol.toStringTag and a getter must be rejected without invoking the getter
+  let spoofedGetterReads = 0;
+  const spoofedWithGetter = new Error('boom');
+  Object.defineProperty(spoofedWithGetter, Symbol.toStringTag, {
+    value: 'Object',
+  });
+  Object.defineProperty(spoofedWithGetter, 'k1', {
+    enumerable: true,
+    get() {
+      spoofedGetterReads += 1;
+      return 0;
+    },
+  });
+  Object.setPrototypeOf(spoofedWithGetter, null);
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, [0, 2], spoofedWithGetter)[0].score,
+    baseline
+  );
+  assert.equal(spoofedGetterReads, 0);
+
+  // Prototype-stripped Error with Object.prototype must also be rejected
+  const objProtoError = new Error('boom');
+  objProtoError.k1 = 0;
+  Object.setPrototypeOf(objProtoError, Object.prototype);
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, [0, 2], objProtoError)[0].score,
+    baseline
+  );
+
+  // Prototype-stripped Error with getter and no Symbol.toStringTag must be rejected without invoking getter
+  let strippedGetterReads = 0;
+  const strippedWithGetter = new Error('boom');
+  Object.defineProperty(strippedWithGetter, 'k1', {
+    enumerable: true,
+    get() {
+      strippedGetterReads += 1;
+      return 0;
+    },
+  });
+  Object.setPrototypeOf(strippedWithGetter, null);
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, [0, 2], strippedWithGetter)[0].score,
+    baseline
+  );
+  assert.equal(strippedGetterReads, 0);
 });
