@@ -43,6 +43,123 @@ export {
 const LEXICAL_INDEX_CODEC_VERSION = 1;
 export const DEFAULT_VQF_MICROBLOCK_TARGET_BYTES = 65536;
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+const mapEntriesMethod = Map.prototype.entries;
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (typedArrayTagGetter?.call(value) !== 'Uint8Array') return null;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : (value as Uint8Array).byteLength;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
+function snapshotLexiconEntries(
+  lexicon: Map<string, number> | Iterable<readonly [string, number]>
+): Array<readonly [string, number]> {
+  if (lexicon && typeof lexicon === 'object') {
+    try {
+      return Array.from(
+        mapEntriesMethod.call(lexicon) as IterableIterator<[string, number]>
+      );
+    } catch {
+      // Not a genuine Map; fall back to iterable snapshot.
+    }
+  }
+  return Array.from(new Map(lexicon).entries());
+}
+
 export type VqfLexicalDocument = {
   blockId: number;
   positions: number[];
@@ -632,10 +749,8 @@ export function encodeVqfLexicalIndexFromLegacy(
   postings: Uint32Array,
   options: VqfLexicalIndexOptions & { offsetBlockIds?: boolean } = {}
 ): VqfEncodedLexicalIndex {
-  const entries = lexicon instanceof Map ? lexicon : new Map(lexicon);
-  const idToTerm = new Map(
-    [...entries.entries()].map(([term, termId]) => [termId, term])
-  );
+  const entries = snapshotLexiconEntries(lexicon);
+  const idToTerm = new Map(entries.map(([term, termId]) => [termId, term]));
   const reader = createLegacyLexicalPostingsReader(postings, {
     offsetBlockIds: options.offsetBlockIds,
   });
@@ -1094,11 +1209,12 @@ export function decodeVqfLexicalIndex(
   statistics: VqfLexicalIndexStatistics;
   lexicon: VqfEncodedLexiconPages;
 } {
-  if (!(bytes instanceof Uint8Array)) {
+  const copied = copyNonDetachedUint8Array(bytes);
+  if (!copied) {
     throw new Error('Expected VQF lexical-index bytes.');
   }
   const limits = codecLimits(options.limits);
-  const parsed = parseLexicalIndex(bytes, limits);
+  const parsed = parseLexicalIndex(copied, limits);
   const canonical = encodeBody(
     parsed.streams,
     {
@@ -1109,7 +1225,7 @@ export function decodeVqfLexicalIndex(
     },
     limits
   );
-  if (!equalBytes(canonical.bytes, bytes)) {
+  if (!equalBytes(canonical.bytes, copied)) {
     throw new Error('Non-canonical VQF lexical-index body.');
   }
   return {
@@ -1311,12 +1427,13 @@ export function createVqfLexicalPostingsReader(
   bytes: Uint8Array,
   options: VqfLexicalIndexOptions = {}
 ): LexicalPostingsReader {
-  if (!(bytes instanceof Uint8Array)) {
+  const copied = copyNonDetachedUint8Array(bytes);
+  if (!copied) {
     throw new Error('Expected VQF lexical-index bytes.');
   }
   const cached = readerCache.get(bytes);
   if (cached) return cached;
-  const parsed = parseLexicalIndex(bytes, codecLimits(options.limits));
+  const parsed = parseLexicalIndex(copied, codecLimits(options.limits));
   const canonical = encodeBody(
     parsed.streams,
     {
@@ -1327,7 +1444,7 @@ export function createVqfLexicalPostingsReader(
     },
     codecLimits(options.limits)
   );
-  if (!equalBytes(canonical.bytes, bytes)) {
+  if (!equalBytes(canonical.bytes, copied)) {
     throw new Error('Non-canonical VQF lexical-index body.');
   }
   const reader = new VqfLexicalPostingsReader(parsed);
