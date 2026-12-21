@@ -523,6 +523,28 @@ test('textQuery phrases, partial mode, and empty terms do not match every chunk'
   verifyKnowledgeQueryResultV5(image, empty);
 });
 
+test('relevance cannot join a path and first line into a phrase', () => {
+  const chunk = (path, text) => ({
+    kind: 'chunk',
+    bytes: new TextEncoder().encode(text),
+    meta: { path },
+  });
+  const image = createKnowledgeImageV5({
+    objects: [
+      chunk('docs/SECURITY', 'Policy updates\nRead our security policy.'),
+      chunk('guide.md', 'Security policy\nReport problems here.'),
+    ],
+  });
+  const phrase = { text: 'security policy', phrase: true };
+  const ranked = queryKnowledgeImageV5(image, textPlan([phrase]));
+  const paths = new Map(image.objects.map(({ id, meta }) => [id, meta.path]));
+  assert.deepEqual(
+    ranked.hits.map((hit) => paths.get(hit.objectId)),
+    ['guide.md', 'docs/SECURITY']
+  );
+  verifyKnowledgeQueryResultV5(image, ranked);
+});
+
 test('relevance rank puts a path match ahead of an earlier object id', () => {
   let image;
   let named;
