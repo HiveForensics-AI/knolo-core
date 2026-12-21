@@ -403,6 +403,7 @@ function validateReference(
       `Evidence Gate source digest mismatch for object ${reference.objectId}.`
     );
   validateSpan(object.bytes, reference.start, reference.end);
+  evidenceSpanTextV1(object, reference.start, reference.end);
 }
 
 function validateSpan(bytes: Uint8Array, start: number, end: number): void {
