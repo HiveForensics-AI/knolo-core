@@ -163,6 +163,8 @@ def test_invalid_inputs_raise_invalid_pack_error(payload: bytes):
         {"top_k": -1},
         {"min_score": -0.01},
         {"min_score": float("inf")},
+        {"min_score": 10**400},
+        {"min_score": -(10**400)},
     ],
 )
 def test_invalid_query_options_raise_value_error(fixture_pack, kwargs):
@@ -220,4 +222,15 @@ def test_rejects_legacy_pack_postings_above_safety_limit():
         + struct.pack("<I", 128 * 1024 * 1024 + 1)
     )
     with pytest.raises(InvalidPackError, match="postings"):
+        mount_pack_from_bytes(payload)
+
+
+def test_rejects_legacy_pack_with_unrepresentable_average_block_length():
+    payload = _encode_legacy_pack(
+        {"version": 3, "stats": {"docs": 1, "blocks": 1, "terms": 1, "avgBlockLen": 10**400}},
+        [["alpha", 1]],
+        [1, 1, 1, 0, 0],
+        ["alpha"],
+    )
+    with pytest.raises(InvalidPackError, match="meta.stats.avgBlockLen must be finite"):
         mount_pack_from_bytes(payload)
