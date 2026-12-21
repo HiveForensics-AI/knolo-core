@@ -190,6 +190,79 @@ test('oversized files and chunk caps fail closed', async () => {
   });
 });
 
+test('Python Unicode names retain class scope, decorators and line ranges', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'billing.py'),
+    [
+      'class 订单:',
+      '    @staticmethod',
+      '    async def 总额(items):',
+      '        return sum(items)',
+      '',
+      'def café():',
+      '    return 1',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks
+      .filter((chunk) => chunk.kind !== 'structure')
+      .sort((a, b) => a.start - b.start)
+      .map(({ kind, start, end }) => [kind, start, end]),
+    [
+      ['class', 1, 4],
+      ['method', 2, 4],
+      ['function', 6, 7],
+    ]
+  );
+
+  await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('总额', dir);
+  assert.equal(structure.ok, true);
+  assert.match(
+    structure.chunks[0].text,
+    /@staticmethod\nasync def 总额\(items\):/u
+  );
+  assert.doesNotMatch(structure.chunks[0].text, /return/u);
+
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: '总额',
+    type: 'method',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.equal(result.chunks.length, 1);
+  const [hit] = result.chunks;
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.match(expanded.chunks[0].text, /return sum\(items\)/u);
+});
+
+test('structure skips substrings of Unicode identifiers', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'a.ts'),
+    [
+      'export function 预先计算总额() {}',
+      'export function cafe\u0301() {}',
+      'export function run数据() {}',
+    ].join('\n')
+  );
+  await writeFile(path.join(dir, 'b.ts'), 'export function 计算() {}');
+  await code.buildCodeImage(dir);
+
+  const match = await code.codeImageStructure('计算', dir);
+  assert.equal(match.ok, true);
+  assert.equal(match.chunks[0].path, 'b.ts');
+  for (const prefix of ['cafe', 'run']) {
+    const miss = await code.codeImageStructure(prefix, dir);
+    assert.equal(miss.ok, false);
+    assert.equal(miss.error, 'CODE_NOT_FOUND');
+  }
+});
+
 test('python signatures omit function bodies', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });
