@@ -71,7 +71,13 @@ def query_knowledge_image_v5(
         return _query_eql(image, query)
     if not isinstance(top_k, int) or isinstance(top_k, bool) or top_k < 1:
         raise ValueError("query_knowledge_image_v5(...): top_k must be a positive integer")
-    if isinstance(min_score, bool) or not isinstance(min_score, (int, float)) or not math.isfinite(float(min_score)) or min_score < 0:
+    if isinstance(min_score, bool) or not isinstance(min_score, (int, float)):
+        raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
+    try:
+        score_threshold = float(min_score)
+    except OverflowError as exc:
+        raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0") from exc
+    if not math.isfinite(score_threshold) or score_threshold < 0:
         raise ValueError("query_knowledge_image_v5(...): min_score must be finite and >= 0")
     mounted = image if isinstance(image, KnowledgeImageV5) else mount_knowledge_image_v5(image)
     terms = tokenize(query)
@@ -109,7 +115,7 @@ def query_knowledge_image_v5(
             score += idf * (term_frequency * (k1 + 1.0)) / (
                 term_frequency + k1 * (1.0 - b + b * (length / average_length))
             )
-        if score > 0 and score >= float(min_score):
+        if score > 0 and score >= score_threshold:
             hits.append(KnowledgeHitV5(obj.id, obj.kind, score, text, dict(obj.meta)))
     hits.sort(key=lambda hit: (-hit.score, hit.object_id.encode("utf-8")))
     return hits[:top_k]
