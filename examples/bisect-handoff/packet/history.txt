@@ -1,0 +1,16 @@
+Print regression | history
+The preview loses a line in one fixed print fixture. Each row lists a
+revision followed by all its parents. "merge" joins two independent branches.
+
+[
+  ["base"],
+  ["layout", "base"],
+  ["wrap", "layout"],
+  ["font", "base"],
+  ["shape", "font"],
+  ["merge", "wrap", "shape"],
+  ["cache", "merge"],
+  ["export", "cache"],
+  ["print", "export"],
+  ["tip", "print"]
+]
