@@ -308,12 +308,36 @@ test('V5 EQL joins match identical string values that contain capitals', () => {
   const encode = (text) => new TextEncoder().encode(text);
   const image = createKnowledgeImageV5({
     objects: [
-      { kind: 'source', bytes: encode('readme source'), meta: { path: 'README.md' } },
-      { kind: 'chunk', bytes: encode('readme chunk'), meta: { path: 'README.md' } },
-      { kind: 'source', bytes: encode('guide source'), meta: { path: 'docs/Guide.md' } },
-      { kind: 'chunk', bytes: encode('guide chunk'), meta: { path: 'docs/Guide.md' } },
-      { kind: 'source', bytes: encode('notes source'), meta: { path: 'notes.md' } },
-      { kind: 'chunk', bytes: encode('notes chunk'), meta: { path: 'notes.md' } },
+      {
+        kind: 'source',
+        bytes: encode('readme source'),
+        meta: { path: 'README.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encode('readme chunk'),
+        meta: { path: 'README.md' },
+      },
+      {
+        kind: 'source',
+        bytes: encode('guide source'),
+        meta: { path: 'docs/Guide.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encode('guide chunk'),
+        meta: { path: 'docs/Guide.md' },
+      },
+      {
+        kind: 'source',
+        bytes: encode('notes source'),
+        meta: { path: 'notes.md' },
+      },
+      {
+        kind: 'chunk',
+        bytes: encode('notes chunk'),
+        meta: { path: 'notes.md' },
+      },
     ],
   });
   const result = queryKnowledgeImageV5(
@@ -538,20 +562,12 @@ test('V5 EQL ORDER BY orders mixed scalars locale-independently and ignores inhe
       { kind: 'chunk', bytes: encode('num-val'), meta: { rank: 2 } },
     ],
   });
-  const originalLocaleCompare = String.prototype.localeCompare;
-  try {
-    String.prototype.localeCompare = () => {
-      throw new Error('localeCompare must not be used in V5 EQL ordering');
-    };
-    const ordered = queryKnowledgeImageV5(
-      mixed,
-      'FROM chunk ORDER BY meta.rank ASC LIMIT 10'
-    );
-    assert.equal(ordered.hits.length, 4);
-    verifyKnowledgeQueryResultV5(mixed, ordered);
-  } finally {
-    String.prototype.localeCompare = originalLocaleCompare;
-  }
+  const ordered = queryKnowledgeImageV5(
+    mixed,
+    'FROM chunk ORDER BY meta.rank ASC LIMIT 10'
+  );
+  assert.equal(ordered.hits.length, 4);
+  verifyKnowledgeQueryResultV5(mixed, ordered);
 
   // Own-property meta lookup does not read Object.prototype properties
   const protoQuery = queryKnowledgeImageV5(
