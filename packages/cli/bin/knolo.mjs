@@ -243,7 +243,7 @@ Commands:
   migrate <pack>          Migrate a legacy pack to v4
   verify <pack>           Verify pack structure and cryptographic digests
   explain <receipt>       Verify and explain a query receipt
-  receipt                 Export, verify, or cite a portable receipt bundle
+  receipt                 List local ids or export, verify, or cite a receipt
   diff <pack-a> <pack-b>  Compare pack identities and source/chunk counts
   dev                     Watch config/sources and rebuild on change
   semantic:index          Build an embedding sidecar for a V4 pack via an Ollama endpoint
@@ -302,11 +302,13 @@ ${describeRegistryListPages('packs')}
     verify: 'Usage: knolo verify <pack.knolo>',
     explain: 'Usage: knolo explain <receipt.json> --pack <pack.knolo>',
     receipt: `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
+       knolo receipt list (--audit-dir <dir> | --config <knolo-mcp.json>) [--limit <n>]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
        knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
 
 Exports an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record as a portable bundle.
+list shows the newest local query and evidence ids (default 20) without verifying them.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 The bundle carries the pack pin, the principal, and the policy JSON. The image stores only the policy root.
 Verify checks the bundle against a local image file or a knolo.lock.json cache entry.
