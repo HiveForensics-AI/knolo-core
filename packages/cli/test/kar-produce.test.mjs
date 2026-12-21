@@ -35,6 +35,14 @@ test('domain commands validate, inspect, and test the contracts pack', () => {
   assert.match(tested.stdout, /rules unmatched  \(none\)/);
 });
 
+test('domain commands reject extra positional arguments', () => {
+  for (const command of ['validate', 'inspect', 'test']) {
+    const result = run(['kar', 'domain', command, 'domains/contracts', 'typo']);
+    assert.equal(result.status, 1, result.stdout);
+    assert.match(result.stderr, /Unexpected kar domain argument "typo"/);
+  }
+});
+
 test('produce rules, review, and apply do not overwrite or auto-accept a model', () => {
   const directory = mkdtempSync(path.join(tmpdir(), 'kar-produce-'));
   const image = createKnowledgeImageV5({
