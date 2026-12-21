@@ -12,6 +12,7 @@ import {
 } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { cachePath } from './registry/lockfile.mjs';
 
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
@@ -37,12 +38,13 @@ function usage() {
   return `Usage: knolo receipt export <receipt-id> [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] [--out <file>] [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt export --all [--audit-dir <dir> | --config <knolo-mcp.json>] [--policy <policy.json>] --out <dir> [--pack-ref <publisher/slug@version>] [--principal <id>] [--redact]
        knolo receipt verify <bundle.json> --pack <image | publisher/slug@version>
-       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file>]
+       knolo receipt cite <bundle.json> --pack <image | publisher/slug@version> [--out <file> | --check <answer.json>]
 
 Exports a portable bundle for an openclaw-knolo-query-v1 or knolo-mcp-evidence-receipt-v1 record.
 With --all, walks auditDir, exports qualifying query receipts to --out <dir>, and writes manifest.json.
 Verify checks that bundle against a local image file or a lockfile cache entry.
 cite prints a knolo-verified-answer-v1 object after that check succeeds.
+--check compares a saved citation with that object before printing. It writes no files.
 A publisher/slug@version pack is read from knolo.lock.json and the local cache.
 Receipt verify does not contact a registry. The image is not rebuilt.
 A receipt is an integrity check. It does not mean a claim is proven.
@@ -373,7 +375,10 @@ async function verifyBundle(args, options) {
 }
 
 async function citeBundle(args, options) {
-  const { positional, flags } = parseFlags(args);
+  const { positional, flags } = parseFlags(args, { allowCheck: true });
+  if (flags.check && flags.out) {
+    throw new Error('Choose one of --check and --out.');
+  }
   const bundlePath = positional[0];
   if (!bundlePath || positional.length !== 1 || !flags.pack) {
     throw new Error(usage());
@@ -424,10 +429,38 @@ async function citeBundle(args, options) {
         : {}),
     },
   };
+  if (flags.check) {
+    const saved = await readJson(
+      path.resolve(cwd, flags.check),
+      'Saved citation'
+    );
+    checkCitation(saved, answer);
+  }
   const serialized = `${JSON.stringify(answer, null, 2)}\n`;
   if (flags.out) await writeNewFile(path.resolve(cwd, flags.out), serialized);
   (options.print ?? console.log)(serialized.trimEnd());
   return answer;
+}
+
+function checkCitation(saved, answer) {
+  if (isDeepStrictEqual(saved, answer)) return;
+  // Name the field without printing anything supplied in the saved file.
+  if (saved?.version !== answer.version) {
+    throw new Error('Saved citation version must be ' + ANSWER_VERSION + '.');
+  }
+  if (saved.bundleSha256 !== answer.bundleSha256) {
+    throw new Error(
+      'Saved citation bundleSha256 does not match the receipt bundle bytes.'
+    );
+  }
+  for (const key of ['byteSha256', 'stateRoot', 'reference']) {
+    if (saved.pack?.[key] !== answer.pack[key]) {
+      throw new Error(
+        'Saved citation pack.' + key + ' does not match the bundle.'
+      );
+    }
+  }
+  throw new Error('Saved citation contains unexpected fields.');
 }
 
 async function readBundleImage(bundle, spec, action, { cwd, homeDir, core }) {
@@ -709,7 +742,7 @@ function overwriteError(filePath) {
   );
 }
 
-function parseFlags(args) {
+function parseFlags(args, { allowCheck = false } = {}) {
   const positional = [];
   const flags = { redact: false, all: false };
   for (let index = 0; index < args.length; index += 1) {
@@ -730,11 +763,14 @@ function parseFlags(args) {
       arg === '--out-dir' ||
       arg === '--pack-ref' ||
       arg === '--principal' ||
-      arg === '--pack'
+      arg === '--pack' ||
+      (allowCheck && arg === '--check')
     ) {
       const value = args[index + 1];
       if (!value || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
+      if (arg === '--check' && flags.check)
+        throw new Error('Specify --check once.');
       index += 1;
       if (arg === '--audit-dir') flags.auditDir = value;
       else if (arg === '--out-dir') flags.outDir = value;

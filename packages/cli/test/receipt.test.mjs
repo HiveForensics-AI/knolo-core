@@ -726,6 +726,7 @@ test('receipt help says a receipt is an integrity check', () => {
   assert.match(result.stdout, /does not contact a registry/);
   assert.match(result.stdout, /does not replay the tool/);
   assert.match(result.stdout, /knolo-verified-answer-v1/);
+  assert.match(result.stdout, /--check <answer\.json>/);
   assert.match(result.stdout, /does not cover an answer sentence/);
 });
 
@@ -849,6 +850,135 @@ test('cite omits reference when the bundle has none', async () => {
     );
     assert.equal(Object.hasOwn(answer.pack, 'reference'), false);
     assert.equal(answer.version, 'knolo-verified-answer-v1');
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite --check rejects a different valid export from the same pack', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  try {
+    await run([...exportArgs, '--out', 'original.json']);
+    await run([...exportArgs, '--redact', '--out', 'shared.json']);
+    const cite = (file) => ['cite', file, '--pack', 'skills.v5'];
+    const saved = await run([...cite('original.json'), '--out', 'answer.json']);
+    const shared = await run(cite('shared.json'));
+    assert.deepEqual(shared.pack, saved.pack);
+    assert.notEqual(shared.bundleSha256, saved.bundleSha256);
+    const check = (file) =>
+      spawnSync(
+        process.execPath,
+        [cliPath, 'receipt', ...cite(file), '--check', 'answer.json'],
+        { cwd, encoding: 'utf8' }
+      );
+    const before = await readFile(path.join(cwd, 'answer.json'));
+    const wrong = check('shared.json');
+    assert.equal(wrong.status, 1, wrong.stderr);
+    assert.equal(wrong.stdout, '');
+    assert.match(wrong.stderr, /bundleSha256/);
+    const right = check('original.json');
+    assert.equal(right.status, 0, right.stderr);
+    assert.deepEqual(JSON.parse(right.stdout), saved);
+    assert.deepEqual(await readFile(path.join(cwd, 'answer.json')), before);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('cite --check compares the complete pointer as JSON and the bundle as bytes', async () => {
+  const { cwd, home } = await layout();
+  try {
+    await exportQuery(cwd, home);
+    const args = ['cite', 'refund.receipt.json', '--pack', 'skills.v5'];
+    const lines = [];
+    const run = (...extra) =>
+      runReceiptCli([...args, ...extra], {
+        core,
+        cwd,
+        homeDir: home,
+        print: (line) => lines.push(line),
+      });
+    const expected = await run();
+    const { version, pack, bundleSha256 } = expected;
+    const { byteSha256, stateRoot, reference } = pack;
+    const file = path.join(cwd, 'pointer.json');
+    const check = () => run('--check', 'pointer.json');
+    await assert.rejects(check, /Saved citation was not found/);
+    const reordered = {
+      pack: { reference, stateRoot, byteSha256 },
+      bundleSha256,
+      version,
+    };
+    await writeFile(file, '\uFEFF' + JSON.stringify(reordered));
+    assert.deepEqual(await check(), expected);
+    lines.length = 0;
+    for (const [pointer, reason] of [
+      [null, /Saved citation version/],
+      [{ ...expected, version: 'other' }, /Saved citation version/],
+      [{ ...expected, claim: 'extra' }, /unexpected fields/],
+      [{ ...expected, pack: { byteSha256, stateRoot } }, /pack\.reference/],
+      [
+        { ...expected, pack: { ...pack, reference: 'other/notes@1' } },
+        /pack\.reference/,
+      ],
+      [
+        { ...expected, pack: { ...pack, stateRoot: bundleSha256 } },
+        /pack\.stateRoot/,
+      ],
+      [
+        { ...expected, pack: { ...pack, byteSha256: '0'.repeat(64) } },
+        /pack\.byteSha256/,
+      ],
+      [{ ...expected, pack: { ...pack, extra: true } }, /unexpected fields/],
+    ]) {
+      await writeFile(file, JSON.stringify(pointer));
+      await assert.rejects(check, reason);
+    }
+    await writeFile(file, '{');
+    await assert.rejects(check, /invalid JSON/);
+    await writeFile(file, JSON.stringify(expected));
+    const bundle = path.join(cwd, 'refund.receipt.json');
+    await writeFile(bundle, (await readFile(bundle, 'utf8')) + '\n');
+    await assert.rejects(check, /bundleSha256/);
+    // Even a matching file hash must go through the normal bundle verification.
+    const invalid = (await readFile(bundle, 'utf8')).replace(
+      'billing',
+      'billinx'
+    );
+    await writeFile(bundle, invalid);
+    await writeFile(
+      file,
+      JSON.stringify({
+        ...expected,
+        bundleSha256: 'sha256-' + sha256(Buffer.from(invalid)),
+      })
+    );
+    await assert.rejects(check, /record digest mismatch/);
+    assert.deepEqual(lines, []);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('--check takes one input on cite only and cannot be combined with --out', async () => {
+  const { cwd, home, run } = await outputFixture();
+  try {
+    const args = ['cite', 'a.json', '--pack', 'skills.v5', '--check'];
+    await assert.rejects(run(args), /--check requires a value/);
+    await assert.rejects(run([...args, 'a', '--check', 'b']), /--check once/);
+    await assert.rejects(run([...args, 'a', '--out', 'b']), /--check.*--out/);
+    await assert.rejects(
+      run(['verify', '--check', 'a']),
+      /Unknown option --check/
+    );
+    await assert.rejects(
+      run(['export', '--check', 'a']),
+      /Unknown option --check/
+    );
+    await assert.rejects(access(path.join(cwd, 'b')));
   } finally {
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
