@@ -297,6 +297,7 @@ test('help and a missing lockfile use the command exit path', () => {
     encoding: 'utf8',
   });
   assert.equal(help.status, 0);
+  assert.match(help.stdout, /--show-current/);
   assert.match(help.stdout, /contacts the registry/);
   assert.match(help.stdout, /does not download bytes/);
 
@@ -371,4 +372,35 @@ test('collectRegistryList and describeRegistryListPages reject path traversal se
   const ok = await collectRegistryList(base);
   assert.deepEqual(ok.items, []);
   assert.equal(fetchCalls, 1);
+});
+
+test('--show-current includes current pins without changing requests or status', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-outdated-show-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const options = {
+    cwd,
+    packs: { 'acme/refund-policy': { version: '1.2.0', sha256: PIN } },
+    fetchImpl: async (url) => String(url).endsWith('/other')
+      ? jsonResponse({ ...infoBody('2.0.0', LATEST), name: 'acme/other' })
+      : jsonResponse(infoBody('1.2.0', PIN)),
+  };
+  const current = await runOutdated(['--show-current'], options);
+  assert.equal(current.result.exitCode, 0);
+  assert.match(current.printed[0], /acme\/refund-policy\s+1\.2\.0\s+1\.2\.0\s+current/);
+  options.packs['acme/other'] = { version: '1.0.0', sha256: OTHER };
+  const normal = await runOutdated([], options);
+  const full = await runOutdated(['--show-current'], options);
+  assert.doesNotMatch(normal.printed[0], /refund-policy/);
+  assert.match(full.printed[0], /acme\/other\s+1\.0\.0\s+2\.0\.0\s+newer/);
+  assert.match(full.printed[0], /refund-policy.*current/);
+  assert.equal(full.result.exitCode, 1);
+  assert.deepEqual(full.result, normal.result);
+  assert.deepEqual(full.urls.map(x => x.url), normal.urls.map(x => x.url));
+  assert.equal(full.before, full.after);
+  const json = await runOutdated(['--json', '--show-current'], options);
+  assert.deepEqual(JSON.parse(json.printed[0]), normal.result.report);
+  const empty = await runOutdated(['--show-current'], { ...options, packs: {} });
+  assert.deepEqual(empty.printed, []);
+  assert.equal(empty.result.exitCode, 0);
+  assert.equal(empty.urls.length, 0);
 });
