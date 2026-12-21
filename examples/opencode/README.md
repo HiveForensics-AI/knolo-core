@@ -43,6 +43,23 @@ OpenCode prefixes tool names with the server name, so the session shows
 `knolo_knolo_search`, `knolo_knolo_get`, `knolo_knolo_verify`, and
 `knolo_knolo_status`.
 
+## Smoke test
+
+From the repository root:
+
+```bash
+npm run build --workspace @knolo/core
+npm run build --workspace @knolo/mcp
+node examples/opencode/smoke.mjs
+```
+
+`smoke.mjs` validates `opencode.json`, mounts the pinned demo image in
+[`examples/glama`](../glama/README.md) with a temporary `knolo-mcp.json`,
+runs `initialize`, `tools/list`, `knolo_status`, and `knolo_search` over
+stdio, confirms a `qr_` receipt file is written to `auditDir`, and confirms
+that a missing config fails closed. It does not call `npx`, contact the
+network, or install OpenCode.
+
 ## Tools
 
 Without a `kar` block the server exposes `knolo_search`, `knolo_get`,

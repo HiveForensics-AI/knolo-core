@@ -443,3 +443,21 @@ jobs:
         run: docker build -f packages/mcp/Dockerfile -t knolo-mcp:smoke .
       - name: Smoke the stdio image
         run: node packages/mcp/scripts/docker-smoke.mjs
+
+  opencode-smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Build the local MCP server
+        run: |
+          npm run build --workspace @knolo/core
+          npm run build --workspace @knolo/mcp
+      - name: Smoke the OpenCode example
+        run: node examples/opencode/smoke.mjs
