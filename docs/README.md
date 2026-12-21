@@ -183,6 +183,10 @@ operational guides for Knolo.
   process does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. Bind mcpo to localhost and set an API key. A missing config fails
   closed.
+- [Kimi Code](integrations/kimi-code.md) — a `mcpServers.knolo` entry in
+  `~/.kimi-code/mcp.json` or `.kimi-code/mcp.json` for Kimi Code CLI. The
+  server does not listen on a port. `@knolo/mcp@0.2.6` is the published
+  command. A missing config fails closed.
 - [OpenHands](integrations/openhands.md) — a local stdio server for OpenHands.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. The config and the pinned image must be readable inside the sandbox.
