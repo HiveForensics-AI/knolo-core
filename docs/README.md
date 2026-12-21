@@ -175,6 +175,10 @@ operational guides for Knolo.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
+- [Letta Agent SDK](integrations/letta.md) — a session-scoped stdio
+  `mcpServers` example for `@letta-ai/letta-agent-sdk@0.8.93` with
+  `@knolo/mcp@0.2.4` and an offline stdio smoke test. Knolo does not call a
+  model. A search returns a query receipt. A missing config fails closed.
 - [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. One process is shared by every chat. A missing config fails closed.
