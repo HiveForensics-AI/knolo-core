@@ -62,10 +62,19 @@ async function imageText(output, scope) {
 async function waitFor(predicate, label, timeoutMs = 8_000) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    if (await predicate()) return;
+    try {
+      if (await predicate()) return;
+    } catch (error) {
+      // Rebuild swaps the live image through a brief missing-file window.
+      if (!isEnoent(error)) throw error;
+    }
     await delay(25);
   }
   assert.fail(`timed out waiting for ${label}`);
+}
+
+function isEnoent(error) {
+  return Boolean(error) && typeof error === 'object' && error.code === 'ENOENT';
 }
 
 function delay(ms) {

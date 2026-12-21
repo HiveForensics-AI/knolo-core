@@ -12,7 +12,7 @@ from pathlib import Path
 
 from agent_framework import Agent, MCPStdioTool
 
-PUBLISHED_PACKAGE = "@knolo/mcp@0.2.5"
+PUBLISHED_PACKAGE = "@knolo/mcp@0.2.6"
 
 
 def mcp_config_path() -> Path | None:

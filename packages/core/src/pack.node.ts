@@ -142,8 +142,13 @@ export async function mountPack(opts: MountOptions): Promise<Pack> {
 
 async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
   if (typeof src === 'string') {
+    if (!src.trim() || src.includes('\0')) {
+      throw new Error(
+        'mountPack src path or URL must be a non-empty string without NUL bytes.'
+      );
+    }
     const isFileURL = /^file:\//i.test(src);
-    if (!src.trim() || src.includes('\0') || (isFileURL && /%00/.test(src))) {
+    if (isFileURL && /%00/i.test(src)) {
       throw new Error(
         'mountPack src path or URL must be a non-empty string without NUL bytes.'
       );

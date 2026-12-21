@@ -1,7 +1,7 @@
 # Mastra
 
 `@knolo/mastra` returns Mastra tools for a pinned Knolo V5 Knowledge Image.
-`@knolo/mastra@0.1.2` is published. `@knolo/mastra@0.1.0` does not include
+`@knolo/mastra@0.1.3` is published. `@knolo/mastra@0.1.0` does not include
 the KITE host tools. Knolo does not call a model and
 does not read an API key.
 
@@ -23,7 +23,7 @@ const mcp = new MCPClient({
   servers: {
     knolo: {
       command: 'npx',
-      args: ['-y', '@knolo/mcp@0.2.5', '--config', '/absolute/knolo-mcp.json'],
+      args: ['-y', '@knolo/mcp@0.2.6', '--config', '/absolute/knolo-mcp.json'],
     },
   },
 });
