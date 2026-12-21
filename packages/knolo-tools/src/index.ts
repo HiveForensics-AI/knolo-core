@@ -626,6 +626,15 @@ export class KnoloOpenClawService {
     imageId: string | undefined,
     caller: KnoloCaller
   ): Promise<KnoloVerification[]> {
+    if (
+      imageId !== undefined &&
+      (typeof imageId !== 'string' || !imageId.trim())
+    ) {
+      throw new KnoloPluginError(
+        'QUERY_INVALID',
+        'imageId must not be blank.'
+      );
+    }
     const mounts = imageId
       ? [this.requireMount(imageId, caller)]
       : this.selectMounts(undefined, caller);
