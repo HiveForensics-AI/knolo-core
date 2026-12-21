@@ -6,6 +6,111 @@ import {
   type VqfTableLimits,
 } from './table_utils.js';
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyNonDetachedUint8ArrayBounded(
+  value: unknown,
+  remainingBytes: number
+): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (typedArrayTagGetter?.call(value) !== 'Uint8Array') return null;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : (value as Uint8Array).byteLength;
+    if (byteLength > remainingBytes) return null;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
 export type VqfByteFactoringOptions = VqfTableLimits & {
   /** Candidate lookup only. Injectable for collision tests; never an identity. */
   candidateHash?: (bytes: Uint8Array) => string;
@@ -63,14 +168,13 @@ export class VqfByteStore {
     for (const inputBytes of input) {
       if (references.length >= limits.maxEntries)
         throw new RangeError('VQF blobs exceed the entry limit.');
-      if (
-        !(inputBytes instanceof Uint8Array) ||
-        inputBytes.length > limits.maxBytes - logicalBytes
-      )
-        throw new RangeError('VQF blobs exceed the byte limit.');
-      logicalBytes += inputBytes.length;
-      // Own bytes before retaining; Buffer inputs must not alias their source.
-      const bytes = Uint8Array.from(inputBytes);
+      // Own bytes via internal slots before retaining; Buffer inputs must not alias their source.
+      const bytes = copyNonDetachedUint8ArrayBounded(
+        inputBytes,
+        limits.maxBytes - logicalBytes
+      );
+      if (!bytes) throw new RangeError('VQF blobs exceed the byte limit.');
+      logicalBytes += bytes.length;
       const key = hash(options.candidateHash ? bytes.slice() : bytes);
       const bucket = candidates.get(key) ?? [];
       let blob = bucket.find(
