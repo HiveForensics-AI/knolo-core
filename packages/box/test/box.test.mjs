@@ -738,6 +738,72 @@ test('ordinary prose and safe assignments still build while metadata secrets are
   }
 });
 
+function utf16(text, endian) {
+  const bytes = Buffer.from(`\uFEFF${text}`, 'utf16le');
+  return endian === 'be' ? bytes.swap16() : bytes;
+}
+
+test('UTF-16 files are indexed as text and reach the secret check', async () => {
+  const home = await tempHome();
+  try {
+    const notes = path.join(home, 'notes');
+    await mkdir(notes, { recursive: true });
+    const config = {
+      output: path.join(home, 'out'),
+      grokHome: path.join(home, 'grok'),
+      agents: ['box'],
+      scopes: {
+        files: { roots: [notes] },
+        skills: { roots: [] },
+        memory: { roots: [] },
+        transcripts: { roots: [] },
+      },
+    };
+    // Windows PowerShell 5.1 writes UTF-16LE with a BOM for `>` and Out-File.
+    await writeFile(path.join(notes, 'le.md'), utf16('LE_PHRASE caf\u00e9\n'));
+    await writeFile(
+      path.join(notes, 'be.md'),
+      utf16('BE_PHRASE caf\u00e9\n', 'be')
+    );
+    await writeFile(path.join(notes, 'plain.md'), 'UTF8_PHRASE caf\u00e9\n');
+    // Neither has a usable BOM, so the text cannot be read or checked.
+    await writeFile(
+      path.join(notes, 'no-bom.md'),
+      Buffer.from('NO_BOM_PHRASE\n', 'utf16le')
+    );
+    await writeFile(path.join(notes, 'binary.txt'), Buffer.from([1, 0, 2, 0]));
+
+    const pins = await buildBox(config, new Date('2026-11-04T00:00:00.000Z'));
+    const text = await indexedText(config.output);
+    for (const phrase of ['LE_PHRASE', 'BE_PHRASE', 'UTF8_PHRASE']) {
+      assert.equal(text.includes(`${phrase} caf\u00e9`), true, phrase);
+    }
+    assert.equal(text.includes('\0'), false);
+    assert.deepEqual(pins.skipped, [
+      { path: 'notes/binary.txt', reason: 'unreadable-text' },
+      { path: 'notes/no-bom.md', reason: 'unreadable-text' },
+    ]);
+
+    const imagePath = path.join(config.output, 'files.v5');
+    const before = await readFile(imagePath);
+    const secret = `ghp_${'a1B2c3D4e5'.repeat(4).slice(0, 36)}`;
+    for (const endian of ['le', 'be']) {
+      await writeFile(
+        path.join(notes, 'le.md'),
+        utf16(`token ${secret}\n`, endian)
+      );
+      await assert.rejects(
+        () => buildBox(config, new Date('2026-11-05T00:00:00.000Z')),
+        (error) => error instanceof BoxError && error.code === 'BOX_SECRET',
+        endian
+      );
+      assert.deepEqual(await readFile(imagePath), before);
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a flipped image byte fails the pin and returns no chunk text', async () => {
   const home = await tempHome();
   try {

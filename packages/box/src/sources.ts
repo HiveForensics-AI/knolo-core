@@ -28,7 +28,7 @@ export type IndexedChunk = {
 
 export type SkippedPath = {
   path: string;
-  reason: 'missing-root' | 'too-large' | 'unreadable-image';
+  reason: 'missing-root' | 'too-large' | 'unreadable-image' | 'unreadable-text';
 };
 
 export type ScopeCorpus = {
@@ -237,7 +237,11 @@ async function collectFiles(
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   for (const file of files) {
-    const text = await readFile(file.abs, 'utf8');
+    const text = decodeSourceText(await readFile(file.abs));
+    if (text === null) {
+      skipped.push({ path: file.source, reason: 'unreadable-text' });
+      continue;
+    }
     digest.update(file.key);
     digest.update('\0');
     digest.update(text);
@@ -274,6 +278,23 @@ async function collectFiles(
     sourceDigest: digest.digest('hex'),
     skipped,
   };
+}
+
+// Windows PowerShell 5.1 writes UTF-16 for `>` and Out-File. Read as UTF-8,
+// that text keeps a NUL between characters, so neither search nor the secret
+// check can match it. Other text that holds a NUL is binary or UTF-16/32
+// without a usable BOM: it is reported instead of indexed.
+function decodeSourceText(bytes: Buffer): string | null {
+  const utf16 =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? 'utf-16be'
+        : null;
+  const text = utf16
+    ? new TextDecoder(utf16).decode(bytes)
+    : bytes.toString('utf8');
+  return text.includes('\0') ? null : text;
 }
 
 async function bundledSkillChunks(

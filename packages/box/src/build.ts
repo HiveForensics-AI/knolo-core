@@ -10,6 +10,7 @@ import {
   digestScopeSources,
   scopeRootsAllMissing,
   utf8,
+  type SkippedPath,
 } from './sources.js';
 
 export const MAX_AUDIT_RECORDS = 10_000;
@@ -27,7 +28,7 @@ export type BoxPins = {
   scopes: Partial<Record<BoxScopeName, BoxPin>>;
   skipped: Array<{
     path: string;
-    reason: 'missing-root' | 'too-large' | 'unreadable-image';
+    reason: SkippedPath['reason'];
   }>;
   emptyDigests?: Partial<Record<BoxScopeName, string>>;
 };
