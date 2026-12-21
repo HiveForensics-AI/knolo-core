@@ -178,6 +178,8 @@ operational guides for Knolo.
 - [LibreChat](integrations/librechat.md) — a stdio block in `librechat.yaml`.
   The server does not listen on a port. `@knolo/mcp@0.2.5` is the published
   command. One process is shared by every chat. A missing config fails closed.
+- [llama.cpp](integrations/llama-cpp.md) — use a pinned image in Llama Chat,
+  read a search hit across server restarts and verify its receipt offline.
 - [Open WebUI](integrations/open-webui.md) — mcpo in front of the stdio
   server. Open WebUI adds the bridge as an OpenAPI tool server. The Knolo
   process does not listen on a port. `@knolo/mcp@0.2.5` is the published
