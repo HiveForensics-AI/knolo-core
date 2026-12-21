@@ -3303,3 +3303,66 @@ test('live refresh ignores hidden KAR graph drift and pins newly granted KAR gra
     await rm(shared.root, { recursive: true, force: true });
   }
 });
+
+test('knolo_cortex_verify ignores inherited karEvaluations and knowledgeRoot properties', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-mcp-kar-own-'));
+  const workspace = await buildKarWorkspace(root);
+  const { client } = await connected({
+    agentId: 'mcp',
+    auditDir: path.join(root, 'audit'),
+    mounts: workspace.mounts,
+  });
+  try {
+    const cortexSession = await createCortexSession({
+      image: workspace.cortexImage.bytes,
+    });
+    const found = await askCortex(cortexSession, {
+      question: 'valve',
+      mode: 'find_relevant',
+    });
+
+    const unbound = structuredClone(found);
+    Object.defineProperty(Object.prototype, 'karEvaluations', {
+      value: [{ status: 'SATISFIED' }],
+      configurable: true,
+    });
+    try {
+      const resp = await call(client, 'knolo_cortex_verify', {
+        mountId: 'support',
+        answer: unbound,
+      });
+      const receiptPath = path.join(
+        root,
+        'audit',
+        `${resp.structuredContent.receiptId}.json`
+      );
+      const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+      assert.equal(receipt.graphSha256, null);
+    } finally {
+      delete Object.prototype.karEvaluations;
+    }
+
+    Object.defineProperty(Object.prototype, 'knowledgeRoot', {
+      value: 'sha256-' + 'a'.repeat(64),
+      configurable: true,
+    });
+    try {
+      const resp = await call(client, 'knolo_cortex_verify', {
+        mountId: 'support',
+        answer: unbound,
+      });
+      const receiptPath = path.join(
+        root,
+        'audit',
+        `${resp.structuredContent.receiptId}.json`
+      );
+      const receipt = JSON.parse(await readFile(receiptPath, 'utf8'));
+      assert.equal(receipt.graphSha256, null);
+    } finally {
+      delete Object.prototype.knowledgeRoot;
+    }
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
