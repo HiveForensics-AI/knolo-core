@@ -8,8 +8,119 @@ export type AnchorCommitment = {
   nodes: string[];
 };
 
+const NOOP = (): void => {};
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+
 function hasOwn(record: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key);
+  return HAS_OWN.call(record, key);
+}
+
+function hasErrorBrand(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === 'function') {
+    return ERROR_IS_ERROR(value);
+  }
+  if (hasOwn(value, Symbol.toStringTag)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (
+    proto !== null &&
+    proto !== Object.prototype &&
+    Symbol.toStringTag in value
+  ) {
+    return false;
+  }
+  try {
+    return OBJECT_TO_STRING.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (hasOwn(value, Symbol.toStringTag)) return true;
+  if (hasErrorBrand(value)) return true;
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+    } catch {
+      // Non-TypedArray throws or returns undefined.
+    }
+  }
+  try { DATE_VALUE_OF.call(value); return true; } catch { /* not Date */ }
+  try { MAP_HAS.call(value, undefined); return true; } catch { /* not Map */ }
+  try { SET_HAS.call(value, undefined); return true; } catch { /* not Set */ }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch { /* not WeakMap */ }
+  try { WEAK_SET_HAS.call(value, value); return true; } catch { /* not WeakSet */ }
+  try { REGEXP_EXEC.call(value, ''); return true; } catch { /* not RegExp */ }
+  try { PROMISE_THEN.call(value, NOOP, NOOP); return true; } catch { /* not Promise */ }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (DATA_VIEW_BYTE_LENGTH) {
+    try { DATA_VIEW_BYTE_LENGTH.call(value); return true; } catch { /* not DataView */ }
+  }
+  try { BOOLEAN_VALUE_OF.call(value); return true; } catch { /* not Boolean */ }
+  try { NUMBER_VALUE_OF.call(value); return true; } catch { /* not Number */ }
+  try { STRING_VALUE_OF.call(value); return true; } catch { /* not String */ }
+  try { SYMBOL_VALUE_OF.call(value); return true; } catch { /* not Symbol */ }
+  if (BIGINT_VALUE_OF) {
+    try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function assertNodeIds(nodeIds: unknown): { has(id: string): boolean } {
@@ -34,20 +145,32 @@ function validateWitnessRecords(rawWitness: unknown): WitnessRecord[] {
   const length = rawWitness.length;
   const witness: WitnessRecord[] = [];
   for (let i = 0; i < length; i += 1) {
+    if (rawWitness.length !== length) {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness mutated during validation.');
+    }
     if (!hasOwn(rawWitness, i)) {
       throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness must not contain sparse holes.');
     }
     const record = rawWitness[i];
-    if (!record || typeof record !== 'object' || Array.isArray(record)) {
+    if (rawWitness.length !== length) {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness mutated during validation.');
+    }
+    if (!isPlainRecord(record)) {
       throw new KarError('KAR_PLAN_INVALID', 'KAR witness record must be an object.');
     }
-    const rec = record as Record<string, unknown>;
+    const rec = record;
     const nodeId = hasOwn(rec, 'nodeId') ? rec.nodeId : undefined;
+    if (rawWitness.length !== length) {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness mutated during validation.');
+    }
     if (typeof nodeId !== 'string') {
       throw new KarError('KAR_PLAN_INVALID', 'KAR witness record nodeId must be a string.');
     }
     const copy: WitnessRecord = { nodeId };
     const queryTerm = hasOwn(rec, 'queryTerm') ? rec.queryTerm : undefined;
+    if (rawWitness.length !== length) {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR supplied anchor witness mutated during validation.');
+    }
     if (queryTerm !== undefined) {
       if (typeof queryTerm !== 'string') {
         throw new KarError('KAR_PLAN_INVALID', 'KAR witness record queryTerm must be a string.');
@@ -63,10 +186,10 @@ function validateWitnessRecords(rawWitness: unknown): WitnessRecord[] {
 }
 
 export function anchorRoot(commitment: AnchorCommitment): string {
-  if (!commitment || typeof commitment !== 'object' || Array.isArray(commitment)) {
+  if (!isPlainRecord(commitment)) {
     throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment must be an object.');
   }
-  const rec = commitment as Record<string, unknown>;
+  const rec = commitment;
   const mode = hasOwn(rec, 'mode') ? rec.mode : undefined;
   if (mode !== 'recompute' && mode !== 'supplied' && mode !== null) {
     throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment mode must be "recompute", "supplied", or null.');
@@ -84,10 +207,16 @@ export function anchorRoot(commitment: AnchorCommitment): string {
   const nodeLength = rawNodes.length;
   const nodes: string[] = [];
   for (let i = 0; i < nodeLength; i += 1) {
+    if (rawNodes.length !== nodeLength) {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes mutated during validation.');
+    }
     if (!hasOwn(rawNodes, i)) {
       throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes must be a dense string array.');
     }
     const node: unknown = rawNodes[i];
+    if (rawNodes.length !== nodeLength) {
+      throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes mutated during validation.');
+    }
     if (typeof node !== 'string') {
       throw new KarError('KAR_PLAN_INVALID', 'KAR anchor commitment nodes must be a dense string array.');
     }
@@ -128,7 +257,7 @@ export function resolveAnchor(query: string, nodeIds: { has(id: string): boolean
     throw new KarError('KAR_PLAN_INVALID', 'KAR query must be a string.');
   }
   const lookup = assertNodeIds(nodeIds);
-  if (!anchor || typeof anchor !== 'object' || Array.isArray(anchor)) {
+  if (!isPlainRecord(anchor)) {
     throw new KarError('KAR_PLAN_INVALID', 'KAR anchor must be an object.');
   }
   const mode = hasOwn(anchor, 'mode') ? (anchor as Record<string, unknown>).mode : undefined;
