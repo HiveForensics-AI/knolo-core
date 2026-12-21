@@ -141,15 +141,23 @@ test('skill names and guidance stay explicit', () => {
 });
 
 test('a SKILL.md saved with CRLF line endings checks, packs, and installs', (t) => {
+  checkSkillRoundTrip(t, '');
+});
+
+test('a UTF-8 BOM before SKILL.md frontmatter is preserved through install', (t) => {
+  checkSkillRoundTrip(t, '\uFEFF');
+});
+
+function checkSkillRoundTrip(t, prefix) {
   const root = tempDir();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.equal(run(['skill', 'init', 'refund-policy'], root).status, 0);
   const skillDir = path.join(root, 'refund-policy');
   const skillFile = path.join(skillDir, 'SKILL.md');
-  writeFileSync(
-    skillFile,
-    readFileSync(skillFile, 'utf8').replace(/\n/g, '\r\n')
+  const original = Buffer.from(
+    prefix + readFileSync(skillFile, 'utf8').replace(/\n/g, '\r\n')
   );
+  writeFileSync(skillFile, original);
   writeFileSync(
     path.join(skillDir, 'knowledge', 'refunds.md'),
     'Refunds are allowed within thirty days.\r\n'
@@ -166,10 +174,11 @@ test('a SKILL.md saved with CRLF line endings checks, packs, and installs', (t) 
     manifest.description,
     'Cite the pinned Knolo image for refund-policy before answering.'
   );
-  assert.deepEqual(
-    readFileSync(path.join(root, 'pack', 'SKILL.md')),
-    readFileSync(skillFile)
+  assert.equal(
+    manifest.skillSha256,
+    createHash('sha256').update(original).digest('hex')
   );
+  assert.deepEqual(readFileSync(path.join(root, 'pack', 'SKILL.md')), original);
   const installed = run(
     [
       'skill',
@@ -182,11 +191,11 @@ test('a SKILL.md saved with CRLF line endings checks, packs, and installs', (t) 
     root
   );
   assert.equal(installed.status, 0, installed.stderr);
-  assert.equal(
-    existsSync(path.join(root, 'skills', 'refund-policy', 'SKILL.md')),
-    true
+  assert.deepEqual(
+    readFileSync(path.join(root, 'skills', 'refund-policy', 'SKILL.md')),
+    original
   );
-});
+}
 
 test('init refuses a bad name and an existing directory', (t) => {
   const root = tempDir();
