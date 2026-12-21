@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -63,6 +65,71 @@ test('durable writes flush through a writable handle under Windows rules', () =>
       assert.deepEqual([...fs.readFileSync(file)], [7]);
       assert.equal(flushed.length, 1);
     });
+  });
+});
+
+// Another process reads the file and closes it shortly after. Windows refuses
+// to rename over a file that is still open, so the write has to wait.
+const HOLD_OPEN = [
+  "const fs = require('node:fs');",
+  "const fd = fs.openSync(process.argv[1], 'r');",
+  "process.stdout.write('open\\n');",
+  'setTimeout(() => fs.closeSync(fd), 150);',
+].join(' ');
+
+test('durable writes replace a file that another process is still reading', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'knolo-durable-write-'));
+  let exited;
+  try {
+    const file = path.join(dir, 'state.bin');
+    writeFileDurablySync(file, Uint8Array.from([1]));
+    const reader = spawn(process.execPath, ['-e', HOLD_OPEN, file], {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    });
+    exited = once(reader, 'exit');
+    await once(reader.stdout, 'data');
+    writeFileDurablySync(file, Uint8Array.from([2]));
+    assert.deepEqual(await exited, [0, null]);
+    assert.deepEqual([...fs.readFileSync(file)], [2]);
+    assert.deepEqual(fs.readdirSync(dir), ['state.bin']);
+  } finally {
+    await exited;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('durable writes stop retrying a refused Windows rename and keep its error', () => {
+  withDir((dir) => {
+    const file = path.join(dir, 'state.bin');
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    const { renameSync } = fs;
+    let attempts = 0;
+    fs.renameSync = () => {
+      attempts += 1;
+      throw Object.assign(new Error('EPERM: rename'), { code: 'EPERM' });
+    };
+    syncBuiltinESMExports();
+    try {
+      for (const [name, expected] of [
+        ['linux', 1],
+        ['win32', 7],
+      ]) {
+        attempts = 0;
+        Object.defineProperty(process, 'platform', {
+          ...platform,
+          value: name,
+        });
+        assert.throws(() => writeFileDurablySync(file, Uint8Array.from([1])), {
+          code: 'EPERM',
+        });
+        assert.equal(attempts, expected, name);
+        assert.deepEqual(fs.readdirSync(dir), []);
+      }
+    } finally {
+      fs.renameSync = renameSync;
+      Object.defineProperty(process, 'platform', platform);
+      syncBuiltinESMExports();
+    }
   });
 });
 
