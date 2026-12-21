@@ -106,11 +106,15 @@ export function registerKnoloTools(
     'knolo_search',
     {
       description: KNOLO_SEARCH_DESCRIPTION,
-      inputSchema: z.object({
-        query: z.string().min(1),
-        imageIds: z.array(z.string().min(1)).nullish(),
-        limit: z.number().int().min(1).nullish(),
-      }),
+      inputSchema: z
+        .looseObject({
+          query: z.string().min(1),
+          imageIds: z.array(z.string().min(1)).nullish(),
+          limit: z.number().int().min(1).nullish(),
+        })
+        .refine((args) => !Object.hasOwn(args, 'imageId'), {
+          message: 'knolo_search expects imageIds as an array.',
+        }),
       annotations: readOnly,
     },
     async ({ query, imageIds, limit }) => {
@@ -175,9 +179,13 @@ export function registerKnoloTools(
     {
       description:
         'Verify the local bytes and V5 roots for approved Knolo Knowledge Images. A matching pin stays valid when sources are stale. builtAt and stale are set only when the mount records source roots.',
-      inputSchema: z.object({
-        imageId: z.string().min(1).nullish(),
-      }),
+      inputSchema: z
+        .looseObject({
+          imageId: z.string().min(1).nullish(),
+        })
+        .refine((args) => !Object.hasOwn(args, 'imageIds'), {
+          message: 'knolo_verify expects a single imageId.',
+        }),
       annotations: readOnly,
     },
     async ({ imageId }) => {
