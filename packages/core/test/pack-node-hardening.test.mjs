@@ -88,9 +88,10 @@ test('mountPack rejects file:relative, blob/about/vbscript URLs, encoded NUL in 
       );
     }
 
-    // Keep the host's drive or root so fileURLToPath reaches the NUL check.
-    const nulUrl = new URL('./pack%00.knolo', import.meta.url).href;
-    await assert.rejects(() => mountPack({ src: nulUrl }), /without NUL bytes/);
+    await assert.rejects(
+      () => mountPack({ src: 'file:///tmp/pack%00.knolo' }),
+      /without NUL bytes/
+    );
 
     for (const ctrlUrl of [
       'https://example.com/pack\r\n.knolo',

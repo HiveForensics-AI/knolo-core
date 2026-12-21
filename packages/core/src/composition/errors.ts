@@ -32,35 +32,57 @@ function describeInvalidCode(code: unknown): string {
   try {
     return String(code);
   } catch {
-    return Object.prototype.toString.call(code);
+    try {
+      return Object.prototype.toString.call(code);
+    } catch {
+      return '[unprintable]';
+    }
   }
 }
 
-export class CompositionError extends Error {
-  readonly code: CompositionCode;
-  readonly path?: string;
+function defineOwnValue(
+  target: object,
+  key: PropertyKey,
+  value: unknown,
+  enumerable: boolean
+): void {
+  const descriptor = Object.create(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.writable = true;
+  descriptor.enumerable = enumerable;
+  descriptor.configurable = true;
+  Object.defineProperty(target, key, descriptor);
+}
 
-  constructor(code: CompositionCode, message: string, path?: string, cause?: unknown) {
+export class CompositionError extends Error {
+  declare readonly code: CompositionCode;
+  declare readonly path?: string;
+
+  constructor(
+    code: CompositionCode,
+    message: string,
+    path?: string,
+    cause?: unknown
+  ) {
     if (typeof code !== 'string' || !COMPOSITION_CODE_SET.has(code)) {
-      throw new RangeError(`Unknown CompositionError code: ${describeInvalidCode(code)}.`);
+      throw new RangeError(
+        `Unknown CompositionError code: ${describeInvalidCode(code)}.`
+      );
     }
     if (typeof message !== 'string') {
       throw new TypeError('CompositionError message must be a string.');
     }
     if (path !== undefined && typeof path !== 'string') {
-      throw new TypeError('CompositionError path must be a string when provided.');
+      throw new TypeError(
+        'CompositionError path must be a string when provided.'
+      );
     }
     super(message);
-    this.name = 'CompositionError';
-    this.code = code;
-    this.path = path;
+    defineOwnValue(this, 'name', 'CompositionError', true);
+    defineOwnValue(this, 'code', code, true);
+    defineOwnValue(this, 'path', path, true);
     if (cause !== undefined) {
-      Object.defineProperty(this, 'cause', {
-        value: cause,
-        writable: true,
-        enumerable: false,
-        configurable: true,
-      });
+      defineOwnValue(this, 'cause', cause, false);
     }
   }
 }

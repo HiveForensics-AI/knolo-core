@@ -95,7 +95,7 @@ export function verifyKnowledgeSyncRequestV5(request: KnowledgeSyncRequestV1, op
   if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 sync request signature verification failed.');
   const key = copyNonDetachedBytes(opts.resolveKey(requestSnap.sender, requestSnap.algorithm, requestSnap.keyId));
   if (!key || key.length === 0) throw new Error('V5 sync request signature verification failed.');
-  const verified = opts.verifySignature(requestSnap.algorithm, key, syncRequestPayloadFromSnapshot(requestSnap), Uint8Array.from(requestSnap.signature));
+  const verified = opts.verifySignature(requestSnap.algorithm, key, syncRequestPayloadFromSnapshot(requestSnap), requestSnap.signature.slice());
   if (verified !== true) throw new Error('V5 sync request signature verification failed.');
 }
 
@@ -107,7 +107,7 @@ export async function verifyKnowledgeSyncRequestV5Async(request: KnowledgeSyncRe
   if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 sync request signature verification failed.');
   const key = copyNonDetachedBytes(opts.resolveKey(requestSnap.sender, requestSnap.algorithm, requestSnap.keyId));
   if (!key || key.length === 0) throw new Error('V5 sync request signature verification failed.');
-  const verified = await opts.verifySignature(requestSnap.algorithm, key, syncRequestPayloadFromSnapshot(requestSnap), Uint8Array.from(requestSnap.signature));
+  const verified = await opts.verifySignature(requestSnap.algorithm, key, syncRequestPayloadFromSnapshot(requestSnap), requestSnap.signature.slice());
   if (verified !== true) throw new Error('V5 sync request signature verification failed.');
 }
 
@@ -122,7 +122,7 @@ export function verifyKnowledgeSyncResponseV5(request: KnowledgeSyncRequestV1, r
   if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 sync response signature verification failed.');
   const key = copyNonDetachedBytes(opts.resolveKey(responseSnap.responder, responseSnap.algorithm, responseSnap.keyId));
   if (!key || key.length === 0) throw new Error('V5 sync response signature verification failed.');
-  const verified = opts.verifySignature(responseSnap.algorithm, key, syncResponsePayloadFromSnapshot(responseSnap), Uint8Array.from(responseSnap.signature));
+  const verified = opts.verifySignature(responseSnap.algorithm, key, syncResponsePayloadFromSnapshot(responseSnap), responseSnap.signature.slice());
   if (verified !== true) throw new Error('V5 sync response signature verification failed.');
 }
 
@@ -137,19 +137,109 @@ export async function verifyKnowledgeSyncResponseV5Async(request: KnowledgeSyncR
   if (typeof opts.resolveKey !== 'function' || typeof opts.verifySignature !== 'function') throw new Error('V5 sync response signature verification failed.');
   const key = copyNonDetachedBytes(opts.resolveKey(responseSnap.responder, responseSnap.algorithm, responseSnap.keyId));
   if (!key || key.length === 0) throw new Error('V5 sync response signature verification failed.');
-  const verified = await opts.verifySignature(responseSnap.algorithm, key, syncResponsePayloadFromSnapshot(responseSnap), Uint8Array.from(responseSnap.signature));
+  const verified = await opts.verifySignature(responseSnap.algorithm, key, syncResponsePayloadFromSnapshot(responseSnap), responseSnap.signature.slice());
   if (verified !== true) throw new Error('V5 sync response signature verification failed.');
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag
 )?.get;
-const arrayBufferSlice = ArrayBuffer.prototype.slice;
-const sharedArrayBufferByteLength =
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const sharedArrayBufferByteLengthGetter =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
     : undefined;
+const dataViewByteLengthGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const mapSizeGetter = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const setSizeGetter = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const dateValueOf = Date.prototype.valueOf;
+const regExpSourceGetter = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const promiseThen = Promise.prototype.then;
+const numberValueOf = Number.prototype.valueOf;
+const stringValueOf = String.prototype.valueOf;
+const booleanValueOf = Boolean.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const bigIntValueOf = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const objectToString = Object.prototype.toString;
+const errorIsError = (Error as { isError?: (value: unknown) => boolean }).isError;
+const noop = (): void => {};
+
+function hasErrorBrand(value: object): boolean {
+  if (errorIsError?.(value)) return true;
+  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) return true;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype && Symbol.toStringTag in value) return true;
+    return objectToString.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
+
+function hasInternalSlot(fn: (() => unknown) | undefined, value: unknown): boolean {
+  if (!fn) return false;
+  try {
+    fn.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isBuiltInExotic(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (typedArrayTagGetter) {
+    try {
+      if (typedArrayTagGetter.call(value) !== undefined) return true;
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  if (hasInternalSlot(dataViewByteLengthGetter, value)) return true;
+  if (hasInternalSlot(arrayBufferByteLengthGetter, value)) return true;
+  if (hasInternalSlot(sharedArrayBufferByteLengthGetter, value)) return true;
+  if (hasInternalSlot(mapSizeGetter, value)) return true;
+  if (hasInternalSlot(setSizeGetter, value)) return true;
+  if (hasInternalSlot(dateValueOf, value)) return true;
+  if (hasInternalSlot(regExpSourceGetter, value)) return true;
+  if (hasInternalSlot(numberValueOf, value)) return true;
+  if (hasInternalSlot(stringValueOf, value)) return true;
+  if (hasInternalSlot(booleanValueOf, value)) return true;
+  if (hasInternalSlot(symbolValueOf, value)) return true;
+  if (hasInternalSlot(bigIntValueOf, value)) return true;
+  try { weakMapHas.call(value, value); return true; } catch { /* not a WeakMap */ }
+  try { weakSetHas.call(value, value); return true; } catch { /* not a WeakSet */ }
+  try { promiseThen.call(value, noop, noop); return true; } catch { /* not a Promise */ }
+  if (hasErrorBrand(value)) return true;
+  const tag = objectToString.call(value);
+  if (tag === '[object Arguments]') return true;
+  return false;
+}
 
 function hasOwn(value: object, key: string): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -160,36 +250,35 @@ function ownField<T extends object, K extends keyof T>(value: T, key: K): T[K] |
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  return !isBuiltInExotic(value);
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
-  try {
-    return typedArrayTagGetter?.call(value) === 'Uint8Array';
-  } catch {
-    return false;
+  if (typedArrayTagGetter) {
+    try {
+      return typedArrayTagGetter.call(value) === 'Uint8Array';
+    } catch {
+      return false;
+    }
   }
+  return value instanceof Uint8Array;
 }
 
 function copyNonDetachedBytes(value: unknown): Uint8Array | null {
   if (!isUint8Array(value)) return null;
   try {
-    const buffer = value.buffer;
-    let isShared = false;
-    if (sharedArrayBufferByteLength) {
-      try {
-        sharedArrayBufferByteLength.call(buffer);
-        isShared = true;
-      } catch {
-        isShared = false;
-      }
-    }
-    if (!isShared) {
-      arrayBufferSlice.call(buffer, 0, 0);
-    }
-    return Uint8Array.from(value);
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
+    const byteOffset = typedArrayByteOffsetGetter
+      ? (typedArrayByteOffsetGetter.call(value) as number)
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? (typedArrayByteLengthGetter.call(value) as number)
+      : value.byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength).slice();
   } catch {
     return null;
   }

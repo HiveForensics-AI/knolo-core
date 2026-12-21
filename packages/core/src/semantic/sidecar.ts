@@ -1,21 +1,81 @@
 import type { Pack } from '../pack.runtime.js';
 import type { SemanticSidecar } from './types.js';
 
+function hashFnv1aText(hash: number, text: string): number {
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash;
+}
+
+function snapshotStringArray(
+  raw: unknown,
+  fieldName: string,
+  allowNull: boolean
+): string[] {
+  if (!Array.isArray(raw)) {
+    throw new Error(`Invalid pack: ${fieldName} must be an array.`);
+  }
+  const len = raw.length;
+  if (!isNonNegativeSafeInt(len)) {
+    throw new Error(`Invalid pack: ${fieldName} length must be a safe integer.`);
+  }
+  const result: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    if (!hasOwn(raw, i)) {
+      throw new Error(
+        `Invalid pack: ${fieldName} must not contain sparse holes.`
+      );
+    }
+    const entry = raw[i];
+    if (typeof entry !== 'string' && !(allowNull && entry === null)) {
+      throw new Error(
+        `Invalid pack: ${fieldName} entries must be ${allowNull ? 'strings or null' : 'strings'}.`
+      );
+    }
+    result.push(entry ?? '');
+  }
+  return result;
+}
+
 export function createPackFingerprint(
   pack: Pick<Pack, 'blocks' | 'docIds' | 'meta'>
 ): string {
-  let hash = 2166136261;
-  const parts = [
-    String(pack.meta?.version ?? 0),
-    ...(pack.docIds ?? []),
-    ...pack.blocks,
-  ];
-  for (const part of parts) {
-    const text = String(part ?? '');
-    for (let i = 0; i < text.length; i++) {
-      hash ^= text.charCodeAt(i);
-      hash = Math.imul(hash, 16777619);
+  if (!isPlainObject(pack)) {
+    throw new Error('Invalid pack: expected a plain object.');
+  }
+
+  let version = 0;
+  const rawMeta = hasOwn(pack, 'meta') ? pack.meta : undefined;
+  if (rawMeta !== undefined) {
+    if (!isPlainObject(rawMeta)) {
+      throw new Error('Invalid pack: meta must be a plain object.');
     }
+    const rawVersion = hasOwn(rawMeta, 'version') ? rawMeta.version : undefined;
+    if (rawVersion !== undefined) {
+      if (!isNonNegativeSafeInt(rawVersion)) {
+        throw new Error(
+          'Invalid pack: meta.version must be a non-negative safe integer.'
+        );
+      }
+      version = rawVersion;
+    }
+  }
+
+  const rawDocIds = hasOwn(pack, 'docIds') ? pack.docIds : undefined;
+  const docIds =
+    rawDocIds !== undefined ? snapshotStringArray(rawDocIds, 'docIds', true) : [];
+  const rawBlocks = hasOwn(pack, 'blocks') ? pack.blocks : undefined;
+  const blocks = snapshotStringArray(rawBlocks, 'blocks', false);
+
+  let hash = 2166136261;
+  hash = hashFnv1aText(hash, String(version));
+  for (let i = 0; i < docIds.length; i += 1) {
+    hash = hashFnv1aText(hash, docIds[i]);
+  }
+  for (let i = 0; i < blocks.length; i += 1) {
+    hash = hashFnv1aText(hash, blocks[i]);
   }
   return `fnv1a-${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }

@@ -9,11 +9,11 @@ API key.
 ```json
 {
   "name": "knolo",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "mcpServers": {
     "knolo": {
       "command": "npx",
-      "args": ["-y", "@knolo/mcp@0.2.5", "--config", "/absolute/knolo-mcp.json"]
+      "args": ["-y", "@knolo/mcp@0.2.6", "--config", "/absolute/knolo-mcp.json"]
     }
   }
 }
