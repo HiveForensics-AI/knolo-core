@@ -27,6 +27,15 @@ function ownOption(obj: Record<string, unknown> | undefined, key: string): unkno
   return obj && Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
 }
 
+function isNonNegativeFinite(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    !Object.is(value, -0)
+  );
+}
+
 export function rankBM25L(
   candidates: Map<number, { tf: Map<number, number>; pos?: Map<number, number[]>; hasPhrase?: boolean; headingScore?: number; fieldScore?: number }>,
   avgLen: number,
@@ -42,16 +51,14 @@ export function rankBM25L(
   const rawPhraseBoost = ownOption(safeOpts, 'phraseBoost');
   const rawProximityBonus = ownOption(safeOpts, 'proximityBonus');
 
-  const k1 = typeof rawK1 === 'number' && Number.isFinite(rawK1) && rawK1 >= 0 ? rawK1 : 1.5;
-  const b = typeof rawB === 'number' && Number.isFinite(rawB) && rawB >= 0 && rawB <= 1 ? rawB : 0.75;
-  const headingBoost =
-    typeof rawHeadingBoost === 'number' && Number.isFinite(rawHeadingBoost) && rawHeadingBoost >= 0
-      ? rawHeadingBoost
-      : 0.3;
-  const phraseBoost =
-    typeof rawPhraseBoost === 'number' && Number.isFinite(rawPhraseBoost) && rawPhraseBoost >= 0
-      ? rawPhraseBoost
-      : 0.6;
+  const k1 = isNonNegativeFinite(rawK1) ? rawK1 : 1.5;
+  const b = isNonNegativeFinite(rawB) && rawB <= 1 ? rawB : 0.75;
+  const headingBoost = isNonNegativeFinite(rawHeadingBoost)
+    ? rawHeadingBoost
+    : 0.3;
+  const phraseBoost = isNonNegativeFinite(rawPhraseBoost)
+    ? rawPhraseBoost
+    : 0.6;
   const proximityBonus =
     typeof rawProximityBonus === 'function'
       ? (rawProximityBonus as NonNullable<RankOptions['proximityBonus']>)
@@ -63,7 +70,7 @@ export function rankBM25L(
   for (const [bid, data] of candidates) {
     const rawLen = blockTokenLens?.[bid];
     let len: number;
-    if (typeof rawLen === 'number' && Number.isFinite(rawLen) && rawLen >= 0) {
+    if (isNonNegativeFinite(rawLen)) {
       len = rawLen;
     } else {
       let sum = 0;

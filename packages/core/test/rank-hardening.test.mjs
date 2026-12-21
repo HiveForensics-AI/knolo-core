@@ -91,3 +91,56 @@ test('rankBM25L clamps negative boosts and canonicalizes -0 scores', () => {
   assert.equal(zeroBonus[0].score, 0);
   assert.equal(Object.is(zeroBonus[0].score, -0), false);
 });
+
+test('rankBM25L rejects -0 options and document length while accepting +0', () => {
+  const dfs = new Map([[10, 1]]);
+  const candidates = new Map([
+    [1, { tf: new Map([[10, 2]]), hasPhrase: true, headingScore: 1 }],
+  ]);
+  const fallbackLen = [0, 2]; // equals sum(tf) = 2; distinct from avgLen = 4 and len = 0
+  const baseline = rankBM25L(candidates, 4, 2, dfs, fallbackLen)[0].score;
+
+  // -0 options fall back to defaults
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, fallbackLen, { k1: -0 })[0].score,
+    baseline
+  );
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, fallbackLen, { b: -0 })[0].score,
+    baseline
+  );
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, fallbackLen, { headingBoost: -0 })[0]
+      .score,
+    baseline
+  );
+  assert.equal(
+    rankBM25L(candidates, 4, 2, dfs, fallbackLen, { phraseBoost: -0 })[0].score,
+    baseline
+  );
+  // -0 blockTokenLens entry falls back to sum(tf) = 2
+  assert.equal(rankBM25L(candidates, 4, 2, dfs, [0, -0])[0].score, baseline);
+
+  // +0 remains accepted for every domain that allows 0
+  const zeroK1 = rankBM25L(candidates, 4, 2, dfs, fallbackLen, { k1: 0 })[0]
+    .score;
+  const zeroB = rankBM25L(candidates, 4, 2, dfs, fallbackLen, { b: 0 })[0]
+    .score;
+  const zeroHeading = rankBM25L(candidates, 4, 2, dfs, fallbackLen, {
+    headingBoost: 0,
+  })[0].score;
+  const zeroPhrase = rankBM25L(candidates, 4, 2, dfs, fallbackLen, {
+    phraseBoost: 0,
+  })[0].score;
+  const zeroLen = rankBM25L(candidates, 4, 2, dfs, [0, 0])[0].score;
+
+  assert.notEqual(zeroK1, baseline);
+  assert.notEqual(zeroB, baseline);
+  assert.notEqual(zeroHeading, baseline);
+  assert.notEqual(zeroPhrase, baseline);
+  assert.notEqual(zeroLen, baseline);
+
+  for (const score of [zeroK1, zeroB, zeroHeading, zeroPhrase, zeroLen]) {
+    assert.ok(Number.isFinite(score) && score > 0);
+  }
+});
