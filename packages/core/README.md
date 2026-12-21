@@ -375,7 +375,8 @@ Use it when you want stable-id document edits without rebuilding the immutable b
 - `serialize()` materializes the merged live state as a normal `.knolo` snapshot
 
 ```ts
-import { createLivePack, mountPack } from '@knolo/core';
+import { createLivePack } from '@knolo/core';
+import { mountPack } from '@knolo/core/node';
 
 const base = await mountPack({ src: './dist/knowledge.knolo' });
 const live = await createLivePack(base, [
@@ -397,13 +398,13 @@ Live querying in v1 stays lexical/graph-only. Semantic live options are rejected
 Use patch packs to ship only stable-id document mutations instead of rebuilding and distributing a full snapshot. Patch packs are deterministic JSON bytes, carry a fingerprint of their base pack, and can be merged or replayed safely:
 
 ```ts
-import { applyPatchPack, deserializePatchPack, mountPack } from '@knolo/core';
+import { readFile } from 'node:fs/promises';
+import { applyPatchPack, deserializePatchPack } from '@knolo/core';
+import { mountPack } from '@knolo/core/node';
 
 const base = await mountPack({ src: './dist/knowledge.knolo' });
 const patch = deserializePatchPack(
-  new Uint8Array(
-    await fetch('./updates.knolo.patch').then((r) => r.arrayBuffer())
-  )
+  new Uint8Array(await readFile('./updates.knolo.patch'))
 );
 const live = await applyPatchPack(base, patch);
 const snapshot = await live.serialize();
@@ -485,7 +486,7 @@ const hits = query(pack, 'debounce vs throttle', {
 
 for (const hit of hits) {
   console.log(hit.text);
-  console.log(hit.metadata); // { score, source, namespace, id }
+  console.log(hit.score, hit.source, hit.namespace, hit.blockId);
 }
 ```
 
@@ -521,7 +522,8 @@ Live querying in v1 stays lexical/graph-only.
 Semantic build or query options are rejected until live embeddings are added.
 
 ```ts
-import { createLivePack, mountPack, query } from '@knolo/core';
+import { createLivePack, query } from '@knolo/core';
+import { mountPack } from '@knolo/core/node';
 
 const base = await mountPack({ src: './dist/knowledge.knolo' });
 const live = await createLivePack(base, [
