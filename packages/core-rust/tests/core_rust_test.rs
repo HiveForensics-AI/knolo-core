@@ -62,6 +62,30 @@ fn lexical_query_returns_expected_rank() {
     assert!(hits[0].score > hits[1].score);
 }
 
+/// The lexicon is the one @knolo/core builds for these three passages. It keeps
+/// hyphens inside a term and lowercases every letter, not only ASCII.
+#[test]
+fn query_terms_match_the_typescript_lexicon() {
+    let mut bytes = Vec::new();
+    push_section(&mut bytes, br#"{"version":3,"stats":{"docs":3,"blocks":3,"terms":6}}"#);
+    push_section(&mut bytes, r#"[["send",1],["the",2],["follow-up",3],["state-of-the-art",4],["продажа",5],["дома",6]]"#.as_bytes());
+    let postings: Vec<u32> = (1..=6)
+        .flat_map(|term| [term, [1, 1, 1, 2, 3, 3][term as usize - 1], 1, 0, 0])
+        .collect();
+    bytes.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for posting in postings {
+        bytes.extend_from_slice(&posting.to_le_bytes());
+    }
+    push_section(&mut bytes, r#"[{"text":"Send the follow-up","docId":"note","len":3},{"text":"State-of-the-art","docId":"setup","len":1},{"text":"ПРОДАЖА ДОМА","docId":"sale","len":2}]"#.as_bytes());
+
+    let pack = mount_pack_from_bytes(&bytes).expect("mount should succeed");
+    for (term, source) in [("Follow-up", "note"), ("state-of-the-art", "setup"), ("ПРОДАЖА", "sale")] {
+        let hits = query(&pack, term, QueryOptions::default());
+        let sources: Vec<_> = hits.iter().filter_map(|hit| hit.source.as_deref()).collect();
+        assert_eq!(sources, [source], "{term}");
+    }
+}
+
 #[test]
 fn namespace_filter_works() {
     let bytes = build_test_pack_bytes();
