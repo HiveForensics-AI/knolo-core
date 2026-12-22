@@ -1,4 +1,5 @@
 import { normalize } from '../tokenize.js';
+import { hasBuiltInSlot } from '../utils/builtin_slots.js';
 import { normalizeMemoryLabel, validateMemoryLabels } from './label.js';
 
 export type MemoryKind = string;
@@ -50,51 +51,8 @@ const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
 const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const REFLECT_APPLY = Reflect.apply;
-const DATE_GET_TIME = Date.prototype.getTime;
-const MAP_HAS = Map.prototype.has;
-const SET_HAS = Set.prototype.has;
-const WEAK_MAP_HAS = WeakMap.prototype.has;
-const WEAK_SET_HAS = WeakSet.prototype.has;
-const WEAK_REF_DEREF =
-  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
-const FINALIZATION_REGISTRY_UNREGISTER =
-  typeof FinalizationRegistry === 'function'
-    ? FinalizationRegistry.prototype.unregister
-    : undefined;
-const PROMISE_THEN = Promise.prototype.then;
-const NOOP = (): void => {};
-const STRING_VALUE_OF = String.prototype.valueOf;
-const NUMBER_VALUE_OF = Number.prototype.valueOf;
-const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
-const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
-const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
-const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
-  typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
-    : undefined;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
 const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
-const WEAK_PROBE: object = {};
-
-const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
-  [DATE_GET_TIME, []],
-  [MAP_HAS, [undefined]],
-  [SET_HAS, [undefined]],
-  [WEAK_MAP_HAS, [WEAK_PROBE]],
-  [WEAK_SET_HAS, [WEAK_PROBE]],
-  ...(WEAK_REF_DEREF ? ([[WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>) : []),
-  ...(FINALIZATION_REGISTRY_UNREGISTER
-    ? ([[FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]]] as Array<[Function, unknown[]]>)
-    : []),
-  [PROMISE_THEN, [NOOP, NOOP]],
-  [STRING_VALUE_OF, []],
-  [NUMBER_VALUE_OF, []],
-  [BOOLEAN_VALUE_OF, []],
-  [SYMBOL_VALUE_OF, []],
-  [BIGINT_VALUE_OF, []],
-];
 
 function hasErrorBrand(value: object): boolean {
   if (ERROR_IS_ERROR?.(value) || value instanceof Error) return true;
@@ -110,25 +68,7 @@ function hasErrorBrand(value: object): boolean {
 }
 
 function hasBuiltinBrand(value: object): boolean {
-  if (hasErrorBrand(value)) return true;
-  for (const [fn, args] of BUILTIN_BRAND_CALLS) {
-    try {
-      REFLECT_APPLY(fn, value, args);
-      return true;
-    } catch {
-      // not this built-in slot
-    }
-  }
-  for (const getter of [REGEXP_SOURCE, ARRAY_BUFFER_BYTE_LENGTH, SHARED_ARRAY_BUFFER_BYTE_LENGTH]) {
-    if (!getter) continue;
-    try {
-      REFLECT_APPLY(getter, value, []);
-      return true;
-    } catch {
-      // not this built-in slot
-    }
-  }
-  return false;
+  return hasErrorBrand(value) || hasBuiltInSlot(value);
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
