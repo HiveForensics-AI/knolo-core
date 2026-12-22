@@ -23,6 +23,10 @@ const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer',
 )?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset',
+)?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength',
@@ -703,7 +707,6 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
   try {
     return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
@@ -714,7 +717,6 @@ function isUint8ArrayLike(value: unknown): value is Uint8Array {
 
 function isArrayBufferLike(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
@@ -727,14 +729,20 @@ function isArrayBufferLike(value: unknown): value is ArrayBuffer {
 function snapshotUint8Array(value: unknown, errorMessage: string, allowEmpty: boolean): Uint8Array {
   if (!isUint8ArrayLike(value)) throw new Error(errorMessage);
   try {
-    const backing = TYPED_ARRAY_BUFFER_GETTER ? TYPED_ARRAY_BUFFER_GETTER.call(value) : value.buffer;
+    const backing = TYPED_ARRAY_BUFFER_GETTER
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(value) as ArrayBufferLike)
+      : value.buffer;
     if (isDetachedArrayBuffer(backing)) throw new Error(errorMessage);
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(value))
+      : value.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value))
       : value.byteLength;
     if (!allowEmpty && byteLength === 0) throw new Error(errorMessage);
+    const slice = new Uint8Array(backing, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
-    copy.set(value);
+    copy.set(slice);
     return copy;
   } catch {
     throw new Error(errorMessage);
@@ -744,14 +752,20 @@ function snapshotUint8Array(value: unknown, errorMessage: string, allowEmpty: bo
 function trySnapshotNonEmptyUint8Array(value: unknown): Uint8Array | null {
   if (!isUint8ArrayLike(value)) return null;
   try {
-    const backing = TYPED_ARRAY_BUFFER_GETTER ? TYPED_ARRAY_BUFFER_GETTER.call(value) : value.buffer;
+    const backing = TYPED_ARRAY_BUFFER_GETTER
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(value) as ArrayBufferLike)
+      : value.buffer;
     if (isDetachedArrayBuffer(backing)) return null;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(value))
+      : value.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value))
       : value.byteLength;
     if (byteLength === 0) return null;
+    const slice = new Uint8Array(backing, byteOffset, byteLength);
     const copy = new Uint8Array(byteLength);
-    copy.set(value);
+    copy.set(slice);
     return copy;
   } catch {
     return null;
