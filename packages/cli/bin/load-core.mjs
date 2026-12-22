@@ -112,15 +112,37 @@ function delay(ms) {
   });
 }
 
+const hasOwn = (value, key) =>
+  Object.prototype.hasOwnProperty.call(value, key);
+const stringValueOf = String.prototype.valueOf;
+
+function isBoxedString(value) {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    stringValueOf.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function loadCoreModule(candidates, ready) {
   if (
     !candidates ||
     typeof candidates === 'string' ||
-    candidates instanceof String ||
-    Object.prototype.toString.call(candidates) === '[object String]' ||
+    isBoxedString(candidates) ||
     typeof candidates[Symbol.iterator] !== 'function'
   ) {
     throw new TypeError('Core module candidates must be an iterable.');
+  }
+  if (Array.isArray(candidates)) {
+    for (let index = 0; index < candidates.length; index += 1) {
+      if (!hasOwn(candidates, index)) {
+        throw new TypeError(
+          'Core module candidates must not be a sparse array.'
+        );
+      }
+    }
   }
   if (typeof ready !== 'function') {
     throw new TypeError('Core module readiness predicate must be a function.');
