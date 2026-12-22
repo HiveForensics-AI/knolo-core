@@ -58,6 +58,15 @@ function isErrorInstance(value: unknown): boolean {
   return value instanceof Error;
 }
 
+// String() throws for a null-prototype object; keep the intended error.
+function describeValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
   try {
@@ -648,7 +657,7 @@ function normalizeMember(
   const alias = requireToken(ownField(input, 'alias'), 'members.alias', 'host');
   const kind = ownField(input, 'kind');
   if (typeof kind !== 'string' || !MEMBER_KINDS.includes(kind as MemberKind)) {
-    throw new CompositionError('COMPOSITION_INVALID', `Unknown member kind ${String(kind)}.`, alias);
+    throw new CompositionError('COMPOSITION_INVALID', `Unknown member kind ${describeValue(kind)}.`, alias);
   }
   const typedKind = kind as MemberKind;
   const rawRole = ownField(input, 'role');
@@ -1442,7 +1451,7 @@ function bindKar(binder: (image: Uint8Array, graph: Uint8Array) => KarBinding, i
     };
   } catch (error) {
     if (error instanceof CompositionError) throw error;
-    throw new CompositionError('COMPOSITION_KAR_UNBOUND', error instanceof Error ? error.message : String(error), alias, error);
+    throw new CompositionError('COMPOSITION_KAR_UNBOUND', describeValue(error instanceof Error ? error.message : error), alias, error);
   }
 }
 
