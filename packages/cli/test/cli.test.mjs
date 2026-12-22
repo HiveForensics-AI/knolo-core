@@ -3210,6 +3210,50 @@ test('direct mode embeds a YAML agent that uses a block scalar prompt', async ()
   assert.deepEqual(agent.toolPolicy, { mode: 'allow', tools: ['search_docs'] });
 });
 
+test('direct mode embeds indentless YAML sequences like indented ones', async (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-indentless-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(path.join(cwd, 'agents'));
+  writeFileSync(
+    path.join(cwd, 'docs.json'),
+    JSON.stringify([{ id: 'a', namespace: 'mobile', text: 'hello world' }])
+  );
+  const core = await import('@knolo/core');
+  for (const extra of ['', '  ']) {
+    writeFileSync(
+      path.join(cwd, 'agents', 'help.yaml'),
+      [
+        'id: help',
+        'version: 1',
+        'systemPrompt:',
+        extra + '- Welcome',
+        extra + '- Answer briefly',
+        'retrievalDefaults:',
+        '  namespace:',
+        '  ' + extra + '- mobile',
+        '  ' + extra + '- desktop',
+        '  topK: 3',
+        '',
+      ].join('\n')
+    );
+    const run = spawnSync(
+      process.execPath,
+      [cliPath, 'docs.json', 'out.knolo', '--agents', 'agents'],
+      { cwd, encoding: 'utf8' }
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const pack = await core.mountPack({
+      src: Uint8Array.from(readFileSync(path.join(cwd, 'out.knolo'))),
+    });
+    const agent = core.getAgent(pack, 'help');
+    assert.deepEqual(agent.systemPrompt, ['Welcome', 'Answer briefly']);
+    assert.deepEqual(agent.retrievalDefaults, {
+      namespace: ['mobile', 'desktop'],
+      topK: 3,
+    });
+  }
+});
+
 test('direct mode builds with the example agents directory', () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-agents-example-'));
   writeFileSync(
