@@ -32,7 +32,8 @@ Configure a DSPy-supported model and its provider credentials in your own
 environment, then run `DSPY_MODEL=<provider/model> python examples/dspy/agent.py`.
 This can incur provider charges. The agent uses an asynchronous ReAct loop
 while the MCP session remains open. Only the four listed read-only tools are
-exposed. The smoke test above does not validate model quality.
+exposed. Discovery follows pagination and fails if a required tool is missing
+or duplicated. The smoke test above does not validate model quality.
 
 The fixture contains synthetic support policies. Receipt verification checks
 the pinned image, not the truth of the policy. See

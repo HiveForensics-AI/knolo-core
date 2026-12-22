@@ -24,12 +24,29 @@ def server_params():
 
 
 async def discover_tools(session):
-    definitions = (await session.list_tools()).tools
-    return {
-        tool.name: dspy.Tool.from_mcp_tool(session, tool)
-        for tool in definitions
-        if tool.name in READ_ONLY
-    }
+    # MCP tool lists may be paginated. Do not start an agent with an
+    # incomplete or ambiguous set of the tools it needs.
+    tools = {}
+    cursor = None
+    seen_cursors = set()
+    while True:
+        page = await session.list_tools(cursor=cursor)
+        for tool in page.tools:
+            if tool.name not in READ_ONLY:
+                continue
+            if tool.name in tools:
+                raise ValueError(f"Duplicate Knolo tool: {tool.name}")
+            tools[tool.name] = dspy.Tool.from_mcp_tool(session, tool)
+        cursor = page.nextCursor
+        if cursor is None:
+            break
+        if cursor in seen_cursors:
+            raise ValueError("Repeated cursor in MCP tool listing")
+        seen_cursors.add(cursor)
+    missing = READ_ONLY - tools.keys()
+    if missing:
+        raise ValueError("Missing required Knolo tools: " + ", ".join(sorted(missing)))
+    return tools
 
 
 async def run_with_tools(operation):
