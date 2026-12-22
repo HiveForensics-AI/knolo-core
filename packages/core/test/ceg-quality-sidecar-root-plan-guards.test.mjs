@@ -331,6 +331,15 @@ test('isPlainObject rejects prototype-stripped Error/built-ins, own Symbol.toStr
   const strippedDate = attachCopySpy(Object.setPrototypeOf(new Date(), null));
   const strippedMap = attachCopySpy(Object.setPrototypeOf(new Map(), null));
   const strippedSet = attachCopySpy(Object.setPrototypeOf(new Set(), null));
+  const strippedWeakSet = attachCopySpy(
+    Object.setPrototypeOf(new WeakSet(), null)
+  );
+  const strippedResolvedPromise = attachCopySpy(
+    Object.setPrototypeOf(Promise.resolve(1), null)
+  );
+  const strippedRejectedPromise = attachCopySpy(
+    Object.setPrototypeOf(Promise.reject(new Error('rejected probe')), null)
+  );
   const strippedTypedArray = attachCopySpy(
     Object.setPrototypeOf(new Uint8Array(2), null)
   );
@@ -377,6 +386,9 @@ test('isPlainObject rejects prototype-stripped Error/built-ins, own Symbol.toStr
       strippedDate,
       strippedMap,
       strippedSet,
+      strippedWeakSet,
+      strippedResolvedPromise,
+      strippedRejectedPromise,
       strippedTypedArray,
     ];
 
