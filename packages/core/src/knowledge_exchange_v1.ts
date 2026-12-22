@@ -403,7 +403,8 @@ export function claimKnowledgeExchangeReplayV1(
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('V5 exchange '))
       throw error;
-    if (error instanceof Error && /replay/i.test(error.message))
+    // Not just /replay/: the full-cache error also names the replay cache.
+    if (error instanceof Error && /replay detected/i.test(error.message))
       throw new Error('V5 exchange replay detected.');
     if (error instanceof Error && /validity window/i.test(error.message)) {
       throw new Error('V5 exchange message is outside its validity window.');
