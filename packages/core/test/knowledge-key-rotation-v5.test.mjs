@@ -18,7 +18,11 @@ import {
 } from '../dist/index.js';
 import { DurableAuthorityKeyringStoreV5 } from '../dist/node.js';
 
-const vector = JSON.parse(readFileSync('../../conformance/v5/key-rotation-v1.fixture.json', 'utf8'));
+const vectorUrl = new URL(
+  '../../../conformance/v5/key-rotation-v1.fixture.json',
+  import.meta.url
+);
+const vector = JSON.parse(readFileSync(vectorUrl, 'utf8'));
 
 async function keyPair() {
   const pair = await webcrypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);

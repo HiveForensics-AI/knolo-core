@@ -19,30 +19,33 @@ function hex(bytes) {
   return Buffer.from(bytes).toString('hex');
 }
 
-function sharedFixture() {
-  return Uint8Array.from(Buffer.from(readFileSync('../../conformance/v5/knowledge-image-v5.fixture.base64', 'utf8').trim(), 'base64'));
-}
-
-function legacyMigrationFixture() {
-  return Uint8Array.from(Buffer.from(readFileSync('../../conformance/packs/legacy-v3-migration.fixture.base64', 'utf8').trim(), 'base64'));
+function fixtureBytes(name) {
+  const url = new URL(
+    `../../../conformance/${name}.fixture.base64`,
+    import.meta.url
+  );
+  return Uint8Array.from(
+    Buffer.from(readFileSync(url, 'utf8').trim(), 'base64')
+  );
 }
 
 test('shared V5 binary fixture verifies against the published roots', () => {
-  const result = verifyKnowledgeImageV5(sharedFixture());
+  const result = verifyKnowledgeImageV5(fixtureBytes('v5/knowledge-image-v5'));
   assert.equal(result.stateRoot, 'sha256-bc419264f60822bb8c601f01eb3020671e78056f4e6403ab6db087911d25d694');
   assert.equal(result.commitDigest, 'sha256-7a6ed0a7e488ee085053d6d8d885141e0a8b6abd5c40bd552e4d2b10b721b177');
   assert.equal(result.segments.length, 3);
 });
 
 test('legacy migration matches the shared cross-runtime V5 image', async () => {
-  const migration = await migrateV4ToV5(legacyMigrationFixture());
-  const expected = Uint8Array.from(Buffer.from(readFileSync('../../conformance/v5/migrated-legacy-v3.fixture.base64', 'utf8').trim(), 'base64'));
+  const source = fixtureBytes('packs/legacy-v3-migration');
+  const migration = await migrateV4ToV5(source);
+  const expected = fixtureBytes('v5/migrated-legacy-v3');
   assert.deepEqual([...migration.image], [...expected]);
   assert.equal(migration.receipt.stateRoot, 'sha256-e49edad45514b6ca08f2d350a094ff7750bfc7b833ac8b2ed17ddf7cafd3037c');
 });
 
 test('V4 claims and agents migrate as traceable JSON objects', async () => {
-  const source = Uint8Array.from(Buffer.from(readFileSync('../../conformance/packs/v4-claims-agents-migration.fixture.base64', 'utf8').trim(), 'base64'));
+  const source = fixtureBytes('packs/v4-claims-agents-migration');
   const migration = await migrateV4ToV5(source);
   const image = mountKnowledgeImageV5(migration.image);
   assert.deepEqual(image.objects.map((object) => object.kind).sort(), ['agents', 'chunk', 'chunk', 'claims', 'metadata', 'source', 'source']);
