@@ -8,8 +8,9 @@ import { analyzerProfileDigest, resolveAnalyzerProfile } from './analyzer.js';
 export const PACK_V4_MAGIC = 'KNLOV4\0\0';
 const DIGEST_FIELD = 80;
 const FIXED_HEADER = 32 + DIGEST_FIELD * 2;
-const MAX_HEADER = 16 * 1024 * 1024;
 const MAX_SECTION = 512 * 1024 * 1024;
+// The header repeats the manifest section, which has one entry per source.
+const MAX_HEADER = MAX_SECTION;
 const REQUIRED_SECTIONS = ['metadata', 'lexicon', 'postings', 'chunks', 'manifest'] as const;
 const KNOWN_SECTIONS = new Set<string>([...REQUIRED_SECTIONS, 'semantic', 'claims']);
 
