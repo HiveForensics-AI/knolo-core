@@ -193,6 +193,15 @@ function isNonNegativeSafeInt(value: unknown): value is number {
   );
 }
 
+// String() throws for a null-prototype object; keep the intended error.
+function describeValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 export async function mountPack(opts: MountOptions): Promise<Pack> {
   if (
     !isPlainObject(opts) ||
@@ -241,7 +250,9 @@ export function mountPackFromBuffer(buf: ArrayBuffer): Pack {
   const meta = parsedMeta as unknown as PackMeta;
   const metaVersion = ownField(meta, 'version');
   if (!isNonNegativeSafeInt(metaVersion) || metaVersion < 1 || metaVersion > 3)
-    throw new Error(`Unsupported legacy pack version: ${String(metaVersion)}.`);
+    throw new Error(
+      `Unsupported legacy pack version: ${describeValue(metaVersion)}.`
+    );
   const metaAgents = ownField(meta, 'agents');
   if (metaAgents !== undefined) {
     validateAgentRegistry(metaAgents);
