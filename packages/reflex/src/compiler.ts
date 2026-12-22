@@ -51,6 +51,88 @@ function own(value: object, key: string | number): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function snapshotSourceBytes(value: unknown): Uint8Array {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !ArrayBuffer.isView(value) ||
+    !TYPED_ARRAY_TAG_GETTER
+  ) {
+    throw new Error('Reflex build source bytes must be a Uint8Array.');
+  }
+  try {
+    if (TYPED_ARRAY_TAG_GETTER.call(value) !== 'Uint8Array') {
+      throw new Error('Reflex build source bytes must be a Uint8Array.');
+    }
+    const backing = TYPED_ARRAY_BUFFER_GETTER
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
+      ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(value))
+      : (value as Uint8Array).byteLength;
+    let isShared = false;
+    if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+      try {
+        SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(backing);
+        isShared = true;
+      } catch {
+        // Not a SharedArrayBuffer.
+      }
+    }
+    if (!isShared) {
+      if (ARRAY_BUFFER_DETACHED_GETTER?.call(backing) === true) {
+        throw new Error('Reflex build source bytes must be a Uint8Array.');
+      }
+      const backingLength = Number(
+        ARRAY_BUFFER_BYTE_LENGTH_GETTER!.call(backing)
+      );
+      if (byteOffset + byteLength > backingLength) {
+        throw new Error('Reflex build source bytes must be a Uint8Array.');
+      }
+    }
+    const slice = new Uint8Array(backing, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(slice);
+    return copy;
+  } catch {
+    throw new Error('Reflex build source bytes must be a Uint8Array.');
+  }
+}
+
 export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
   if (
     !input ||
@@ -86,6 +168,10 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
     }
   }
   const rawSources = own(input, 'sources') ? input.sources : undefined;
+  const snapshottedSources: Array<{
+    bytes: Uint8Array;
+    meta: Record<string, unknown> | undefined;
+  }> = [];
   if (rawSources !== undefined) {
     if (!Array.isArray(rawSources)) {
       throw new Error('Reflex build sources must be an array.');
@@ -99,32 +185,34 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
         !source ||
         typeof source !== 'object' ||
         Array.isArray(source) ||
-        !own(source, 'bytes') ||
-        !(source.bytes instanceof Uint8Array) ||
-        !ArrayBuffer.isView(source.bytes)
+        !own(source, 'bytes')
       ) {
         throw new Error('Reflex build source bytes must be a Uint8Array.');
       }
+      const bytes = snapshotSourceBytes(source.bytes);
+      const sourceMeta = own(source, 'meta') ? source.meta : undefined;
       if (
-        own(source, 'meta') &&
-        source.meta !== undefined &&
-        (!source.meta ||
-          typeof source.meta !== 'object' ||
-          Array.isArray(source.meta))
+        sourceMeta !== undefined &&
+        (!sourceMeta ||
+          typeof sourceMeta !== 'object' ||
+          Array.isArray(sourceMeta))
       ) {
         throw new Error('Reflex build source meta must be an object.');
       }
+      snapshottedSources.push({
+        bytes,
+        meta: sourceMeta as Record<string, unknown> | undefined,
+      });
     }
   }
 
   const atoms = uniqueByKey(input.atoms, 'atom');
-  const sourceObjects = (rawSources ?? []).map((source) => {
-    const sourceMeta = own(source, 'meta') ? source.meta : undefined;
+  const sourceObjects = snapshottedSources.map((source) => {
     return {
       kind: 'source' as const,
-      bytes: new Uint8Array(source.bytes),
+      bytes: source.bytes,
       meta: {
-        ...(sourceMeta ?? {}),
+        ...(source.meta ?? {}),
         reflex_namespace: input.namespace,
         reflex_role: 'evidence',
       },
