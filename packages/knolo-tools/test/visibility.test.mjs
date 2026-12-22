@@ -71,7 +71,7 @@ async function mixedAudienceFixture() {
   await writeFile(sharedPath, sharedImage.bytes);
   await writeFile(privatePath, privateImage.bytes);
 
-  const service = await KnoloOpenClawService.create({
+  const config = {
     auditDir,
     mounts: [
       {
@@ -93,9 +93,10 @@ async function mixedAudienceFixture() {
         principal: 'box:reader',
       },
     ],
-  });
+  };
+  const service = await KnoloOpenClawService.create(config);
 
-  return { root, service, sharedImage, privateImage };
+  return { root, config, service, sharedImage, privateImage };
 }
 
 test('omitted imageIds scopes status, verify, and search to caller-visible mounts', async () => {
@@ -236,6 +237,69 @@ test('a caller with zero visible mounts fails closed without revealing mount IDs
         return true;
       }
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('reload keeps an unchanged image and still checks every pin', async () => {
+  const { root, config, service, privateImage } = await mixedAudienceFixture();
+  const [sharedMount, privateMount] = config.mounts;
+  const mounted = (id) =>
+    service.readAuthorizedMount(id, { agentId: 'owner' }).image;
+  const rejectsReload = (change, message) =>
+    assert.rejects(
+      service.reload({
+        ...config,
+        mounts: [sharedMount, { ...privateMount, ...change }],
+      }),
+      (error) =>
+        error instanceof KnoloPluginError &&
+        error.code === 'IMAGE_INVALID' &&
+        message.test(error.message)
+    );
+  try {
+    const shared = mounted('shared-skills');
+    const memory = mounted('private-memory');
+
+    const rebuilt = createKnowledgeImageV5({
+      actor: 'visibility-test',
+      policy,
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: new TextEncoder().encode('Annual refunds take 14 days.'),
+          meta: { scope: 'skills', path: 'skills/refund/SKILL.md' },
+        },
+      ],
+    });
+    await writeFile(sharedMount.path, rebuilt.bytes);
+    sharedMount.sha256 = sha256(rebuilt.bytes);
+    sharedMount.stateRoot = rebuilt.stateRoot;
+    await service.reload(config);
+    assert.notEqual(mounted('shared-skills'), shared);
+    assert.equal(mounted('shared-skills').stateRoot, rebuilt.stateRoot);
+    assert.equal(mounted('private-memory'), memory);
+
+    await rejectsReload({ sha256: '0'.repeat(64) }, /SHA-256 pin/);
+    await rejectsReload(
+      { stateRoot: `sha256-${'0'.repeat(64)}` },
+      /state-root pin/
+    );
+
+    // A pin that names damaged bytes does not replace the image verification.
+    const damaged = Uint8Array.from(privateImage.bytes);
+    damaged[damaged.length - 1] ^= 1;
+    await writeFile(privateMount.path, damaged);
+    await rejectsReload({ sha256: sha256(damaged) }, /failed V5 verification/);
+    assert.equal(mounted('private-memory'), memory);
+
+    // Bytes that changed in memory are not kept.
+    await writeFile(privateMount.path, privateImage.bytes);
+    memory.bytes[memory.bytes.length - 1] ^= 1;
+    await service.reload(config);
+    assert.notEqual(mounted('private-memory'), memory);
+    assert.deepEqual(mounted('private-memory').bytes, privateImage.bytes);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
