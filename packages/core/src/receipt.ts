@@ -97,98 +97,216 @@ export function queryWithReceipt(
 }
 
 export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
-  if (
-    !receipt ||
-    typeof receipt !== 'object' ||
-    Array.isArray(receipt) ||
-    !own(receipt, 'version') ||
-    receipt.version !== 'receipt-v1'
-  ) {
+  if (!isPlainRecord(receipt)) {
+    throw new Error('Unsupported receipt version.');
+  }
+  const snapped = snapshotReceiptTree(receipt) as Record<string, unknown>;
+  if (ownField(snapped, 'version') !== 'receipt-v1') {
     throw new Error('Unsupported receipt version.');
   }
   const expectedPackDigest = packDigest(pack);
+  const receiptPackDigest = ownField(snapped, 'packDigest');
   if (
-    !own(receipt, 'packDigest') ||
-    receipt.packDigest !== expectedPackDigest
+    !own(snapped, 'packDigest') ||
+    receiptPackDigest !== expectedPackDigest
   ) {
     throw new Error(
-      `Receipt pack digest mismatch: expected ${expectedPackDigest}, got ${receipt.packDigest}.`
+      `Receipt pack digest mismatch: expected ${expectedPackDigest}, got ${receiptPackDigest}.`
     );
   }
+  const manifestDigest = ownField(snapped, 'manifestDigest');
   if (
-    own(receipt, 'manifestDigest') &&
-    receipt.manifestDigest !== undefined &&
-    receipt.manifestDigest !== pack.meta.manifestDigest
+    manifestDigest !== undefined &&
+    manifestDigest !== pack.meta.manifestDigest
   ) {
     throw new Error('Receipt manifest digest mismatch.');
   }
-  if (!own(receipt, 'hits') || !Array.isArray(receipt.hits)) {
+  const hits = ownField(snapped, 'hits');
+  if (!Array.isArray(hits)) {
     throw new Error('Receipt hits must be an array.');
   }
-  for (let i = 0; i < receipt.hits.length; i += 1) {
-    if (!own(receipt.hits, i)) {
+  for (let i = 0; i < hits.length; i += 1) {
+    if (!own(hits, i)) {
       throw new Error('Receipt hits must not be sparse.');
     }
-    const hit = receipt.hits[i];
-    if (!hit || typeof hit !== 'object' || Array.isArray(hit)) {
+    const hit = hits[i];
+    if (!isPlainRecord(hit)) {
       throw new Error('Receipt hit must be an object.');
     }
+    const blockId = ownField(hit, 'blockId');
     if (
       !own(hit, 'blockId') ||
-      !isNonNegativeSafeInt(hit.blockId) ||
-      hit.blockId >= pack.blocks.length
+      !isNonNegativeSafeInt(blockId) ||
+      blockId >= pack.blocks.length
     ) {
       throw new Error(
-        `Receipt references invalid block ${String(hit.blockId)}.`
+        `Receipt references invalid block ${String(blockId)}.`
       );
     }
+    const hitSourceDigest = ownField(hit, 'sourceDigest');
     if (
       !own(hit, 'sourceDigest') ||
-      hit.sourceDigest !== sourceDigest(pack, hit.blockId)
+      hitSourceDigest !== sourceDigest(pack, blockId)
     ) {
       throw new Error(
-        `Receipt source digest mismatch for block ${hit.blockId}.`
+        `Receipt source digest mismatch for block ${blockId}.`
       );
     }
-    if (!own(hit, 'spans') || !Array.isArray(hit.spans)) {
+    const spans = ownField(hit, 'spans');
+    if (!Array.isArray(spans)) {
       throw new Error(
-        `Receipt spans must be an array for block ${hit.blockId}.`
+        `Receipt spans must be an array for block ${blockId}.`
       );
     }
-    const block = pack.blocks[hit.blockId];
-    for (let j = 0; j < hit.spans.length; j += 1) {
-      if (!own(hit.spans, j)) {
+    const block = pack.blocks[blockId];
+    for (let j = 0; j < spans.length; j += 1) {
+      if (!own(spans, j)) {
         throw new Error(
-          `Receipt evidence span mismatch for block ${hit.blockId}.`
+          `Receipt evidence span mismatch for block ${blockId}.`
         );
       }
-      const span = hit.spans[j];
+      const span = spans[j];
+      const start = isPlainRecord(span) ? ownField(span, 'start') : undefined;
+      const end = isPlainRecord(span) ? ownField(span, 'end') : undefined;
+      const text = isPlainRecord(span) ? ownField(span, 'text') : undefined;
       if (
-        !span ||
-        typeof span !== 'object' ||
-        Array.isArray(span) ||
+        !isPlainRecord(span) ||
         !own(span, 'start') ||
         !own(span, 'end') ||
         !own(span, 'text') ||
-        !isNonNegativeSafeInt(span.start) ||
-        !isNonNegativeSafeInt(span.end) ||
-        span.end < span.start ||
-        span.end > block.length ||
-        typeof span.text !== 'string' ||
-        span.text !== block.slice(span.start, span.end)
+        !isNonNegativeSafeInt(start) ||
+        !isNonNegativeSafeInt(end) ||
+        end < start ||
+        end > block.length ||
+        typeof text !== 'string' ||
+        text !== block.slice(start, end)
       ) {
         throw new Error(
-          `Receipt evidence span mismatch for block ${hit.blockId}.`
+          `Receipt evidence span mismatch for block ${blockId}.`
         );
       }
     }
   }
-  const { replayHash, verified, ...partial } = receipt;
+  const { replayHash, verified, ...partial } = snapped;
   const expected = `sha256-${sha256Hex(getTextEncoder().encode(JSON.stringify(partial)))}`;
-  if (!own(receipt, 'replayHash') || replayHash !== expected) {
+  if (!own(snapped, 'replayHash') || replayHash !== expected) {
     throw new Error('Receipt replay hash mismatch.');
   }
   void verified;
+}
+
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_STACK = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(ERROR_STACK, value)
+  ) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownField(value: object, key: string | number): unknown {
+  return own(value, key)
+    ? (value as Record<string | number, unknown>)[key]
+    : undefined;
+}
+
+function snapshotReceiptTree(
+  value: unknown,
+  seen = new WeakSet<object>()
+): unknown {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) throw new Error('Receipt replay hash mismatch.');
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      const out: unknown[] = [];
+      for (let i = 0; i < value.length; i += 1) {
+        if (!own(value, i)) {
+          throw new Error('Receipt hits must not be sparse.');
+        }
+        out.push(snapshotReceiptTree(value[i], seen));
+      }
+      return out;
+    }
+    if (!isPlainRecord(value)) {
+      throw new Error('Receipt hit must be an object.');
+    }
+    if (own(value, 'toJSON')) {
+      throw new Error('Receipt replay hash mismatch.');
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      Object.defineProperty(out, key, {
+        configurable: true,
+        enumerable: true,
+        value: snapshotReceiptTree(value[key], seen),
+        writable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 function own(value: object, key: string | number): boolean {
