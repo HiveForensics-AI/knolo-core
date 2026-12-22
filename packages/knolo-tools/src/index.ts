@@ -745,9 +745,7 @@ export class KnoloOpenClawService {
       mount.config.principal,
       'query'
     );
-    if (
-      JSON.stringify(authorization) !== JSON.stringify(receipt.authorization)
-    ) {
+    if (!sameAuthorization(authorization, receipt.authorization)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo receipt authorization mismatch.'
@@ -2009,6 +2007,14 @@ function receiptDigest(
     'openclaw-query-receipt',
     canonicalCbor(receipt as never)
   );
+}
+
+// A stored receipt can be re-serialized with another key order, so compare
+// canonical bytes. The JSON round trip drops undefined optional fields.
+function sameAuthorization(expected: unknown, stored: unknown): boolean {
+  const left = canonicalCbor(JSON.parse(JSON.stringify(expected)));
+  const right = canonicalCbor((stored ?? null) as never);
+  return Buffer.from(left).equals(Buffer.from(right));
 }
 
 function evidenceReceiptDigest(
