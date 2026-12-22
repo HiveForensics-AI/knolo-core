@@ -18,7 +18,7 @@ const imported = importJsonGraph(
   JSON.parse(readFileSync(path.join(here, 'mapping.json'), 'utf8')),
 );
 if (!imported.ok) {
-  console.log(JSON.stringify(imported.diagnostics, null, 2));
+  console.error(JSON.stringify(imported.diagnostics, null, 2));
   process.exit(1);
 }
 writeFileSync(path.join(here, 'knowledge.ceg.yaml'), emitCegSourceYaml(imported.source));
@@ -28,7 +28,7 @@ const image = chunkImage('ceg-json-example', [
 ]);
 const compiled = compileCegSource({ source: imported.source, image: image.bytes });
 if (!compiled.ok) {
-  console.log(JSON.stringify(compiled.diagnostics, null, 2));
+  console.error(JSON.stringify(compiled.diagnostics, null, 2));
   process.exit(1);
 }
 writeKarOutputs(here, image, compiled);
@@ -36,4 +36,10 @@ const { result, verdict } = evaluateCompiled(image, compiled);
 writeFileSync(path.join(here, 'result.json'), `${JSON.stringify(result, null, 2)}\n`);
 console.log(result.status);
 console.log(verdict.ok ? 'VERIFIED' : verdict.code);
-if (!verdict.ok || result.status !== 'SATISFIED') process.exit(1);
+if (
+  !verdict.ok ||
+  result.status !== 'SATISFIED' ||
+  !/^sha256-[0-9a-f]{64}$/.test(result.certificate?.roots?.semanticRoot ?? '')
+) {
+  process.exit(1);
+}
