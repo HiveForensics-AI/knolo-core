@@ -234,7 +234,8 @@ def _open_session(image: bytes, sidecar_json: str, plan_json_text: str) -> _Sess
         rows.append(
             _ObjectRow(
                 obj.id,
-                obj.bytes.decode("utf-8", errors="replace"),
+                # TextDecoder drops one leading byte order mark. "utf-8-sig" does the same.
+                obj.bytes.decode("utf-8-sig", errors="replace"),
                 _object_source(obj.kind, meta),
                 Json.object([("kind", Json.string(obj.kind)), ("meta", meta)]),
             )
