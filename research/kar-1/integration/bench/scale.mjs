@@ -134,8 +134,11 @@ function measure(count, family) {
 }
 
 function FRONTIER_SIZE(closed) {
-  if (!closed.ok) return 0;
-  return Object.values(closed.frontiers).reduce((sum, ids) => sum + ids.length, 0);
+  if (!closed || !closed.ok || !closed.frontiers || typeof closed.frontiers !== 'object') return 0;
+  return Object.values(closed.frontiers).reduce(
+    (sum, ids) => sum + (Array.isArray(ids) ? ids.length : 0),
+    0
+  );
 }
 
 const results = [];
