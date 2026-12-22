@@ -56,6 +56,12 @@ assert.equal(abstained.answer.status, 'INSUFFICIENT_EVIDENCE');
 assert.ok(abstained.answer.gaps.some((gap) => gap.reason === 'model-required'));
 assert.equal(replay.ok, true);
 assert.equal(tamper.ok, false);
+assert.equal(typeof tamper.code, 'string');
+assert.ok(tamper.code.length > 0, 'tampered trace must report a verification error code');
+assert.ok(
+  found.selectedEvidence.some((item) => typeof item.excerpt === 'string' && /valve/i.test(item.excerpt)),
+  'expected selected evidence to mention valve'
+);
 assert.equal(JSON.stringify(found.answer).includes('proven'), false);
 
 console.log('cortex-v1 example ok');
