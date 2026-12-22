@@ -1,0 +1,9 @@
+{
+  "name": "knolo-dspy-example",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@knolo/core": "6.2.7",
+    "@knolo/mcp": "0.2.6"
+  }
+}
