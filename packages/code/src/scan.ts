@@ -196,6 +196,7 @@ function scanTypeScript(filePath: string, text: string): ScannedFile {
     scriptKind(filePath)
   );
   const chunks: CodeChunk[] = [];
+  const namespaces: CodeChunk[] = [];
   const signatures: string[] = [];
   let depth = 0;
   const emit = (chunk: CodeChunk) => {
@@ -216,7 +217,7 @@ function scanTypeScript(filePath: string, text: string): ScannedFile {
         const header = trimTrailing(
           source.text.slice(node.getStart(source), body.getStart(source))
         );
-        chunks.push(
+        namespaces.push(
           nodeChunk(source, filePath, node, 'export', node.name.text, header)
         );
         signatures.push('  '.repeat(depth) + header + ' {');
@@ -318,7 +319,8 @@ function scanTypeScript(filePath: string, text: string): ScannedFile {
     ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
-  return { chunks, signatures };
+  // Stable sorting gives existing exports their original IDs on same-line ties.
+  return { chunks: chunks.concat(namespaces), signatures };
 }
 
 function isExpressionWrapper(

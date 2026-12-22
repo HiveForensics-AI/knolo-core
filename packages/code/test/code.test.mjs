@@ -534,6 +534,36 @@ test('exported namespaces keep same-named SDK members in their own scopes', asyn
   ]);
 });
 
+test('same-line namespaces preserve existing export IDs on collisions', async () => {
+  const dir = await mkdirTemp();
+  const member = 'export interface Billing { total: number }';
+  const first = `export namespace Billing { ${member} }`;
+  const second = 'export namespace Billing { export const rate = 1; }';
+  await writeFile(path.join(dir, 'sdk.ts'), `${first} ${second}`);
+  await code.buildCodeImage(dir);
+  const id = 'chunk/sdk.ts#L1-L1/export/Billing';
+  const hits = await code.codeImageQuery({
+    root: dir,
+    query: 'Billing',
+    type: 'export',
+  });
+  assert.equal(hits.ok, true);
+  assert.deepEqual(hits.chunks.map((chunk) => chunk.id).sort(), [
+    id,
+    `${id}-2`,
+    `${id}-3`,
+  ]);
+  for (const [chunkId, text] of [
+    [id, member],
+    [`${id}-2`, first],
+    [`${id}-3`, second],
+  ]) {
+    const expanded = await code.codeImageExpand({ root: dir, chunkId });
+    assert.equal(expanded.ok, true);
+    assert.equal(expanded.chunks[0].text, text);
+  }
+});
+
 test('namespace nesting and merging preserve ordinary exports and ignore lookalikes', async () => {
   const dir = await mkdirTemp();
   const source = [
