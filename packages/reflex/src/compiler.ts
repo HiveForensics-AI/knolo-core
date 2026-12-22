@@ -247,16 +247,169 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
 
 export const REFLEX_COMPILER_CONTRACT_V1 = 'knolo-reflex-compiler-v1' as const;
 
+const NOOP = (): void => {};
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+
+const SLOT_PROBES: ReadonlyArray<(value: object) => unknown> = [
+  ...(REGEXP_SOURCE_GET ? [(v: object) => REGEXP_SOURCE_GET.call(v)] : []),
+  ...(MAP_SIZE_GET ? [(v: object) => MAP_SIZE_GET.call(v)] : []),
+  ...(SET_SIZE_GET ? [(v: object) => SET_SIZE_GET.call(v)] : []),
+  ...(ARRAY_BUFFER_BYTE_LENGTH_GET
+    ? [(v: object) => ARRAY_BUFFER_BYTE_LENGTH_GET.call(v)]
+    : []),
+  ...(SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET
+    ? [(v: object) => SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET.call(v)]
+    : []),
+  (v) => DATE_VALUE_OF.call(v),
+  (v) => WEAK_MAP_HAS.call(v, v),
+  (v) => WEAK_SET_HAS.call(v, v),
+  (v) => PROMISE_THEN.call(v, NOOP, NOOP),
+  (v) => BOOLEAN_VALUE_OF.call(v),
+  (v) => NUMBER_VALUE_OF.call(v),
+  (v) => STRING_VALUE_OF.call(v),
+  (v) => SYMBOL_VALUE_OF.call(v),
+  ...(BIGINT_VALUE_OF ? [(v: object) => BIGINT_VALUE_OF.call(v)] : []),
+  ...(WEAK_REF_DEREF ? [(v: object) => WEAK_REF_DEREF.call(v)] : []),
+];
+
+function isErrorInstance(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === 'function') {
+    return ERROR_IS_ERROR(value);
+  }
+  try {
+    if (OBJECT_TO_STRING.call(value) === '[object Error]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) {
+    try {
+      return structuredClone(value) instanceof Error;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (
+    Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) ||
+    Symbol.toStringTag in value
+  ) {
+    return true;
+  }
+  if (isErrorInstance(value)) {
+    return true;
+  }
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  for (const probe of SLOT_PROBES) {
+    try {
+      probe(value);
+      return true;
+    } catch {
+      /* not this exotic brand */
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') {
+    return false;
+  }
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+      return false;
+    }
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function readOwnProperty(
+  target: object,
+  key: string | number
+): { found: boolean; value: unknown } {
+  const desc = Object.getOwnPropertyDescriptor(target, key);
+  if (!desc) {
+    return { found: false, value: undefined };
+  }
+  if (Object.prototype.hasOwnProperty.call(desc, 'get')) {
+    return {
+      found: true,
+      value: desc.get ? desc.get.call(target) : undefined,
+    };
+  }
+  return { found: true, value: desc.value };
+}
+
 function denseStringArray(value: unknown, label: string): string[] {
   if (!Array.isArray(value)) {
     throw new Error(`${label} must be an array of strings.`);
   }
+  const length = value.length;
   const result: string[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    if (!own(value, i) || typeof value[i] !== 'string') {
+  for (let i = 0; i < length; i += 1) {
+    if (value.length !== length) {
       throw new Error(`${label} must be an array of strings.`);
     }
-    result.push(value[i]);
+    const entry = readOwnProperty(value, i);
+    if (
+      !entry.found ||
+      typeof entry.value !== 'string' ||
+      value.length !== length
+    ) {
+      throw new Error(`${label} must be an array of strings.`);
+    }
+    result.push(entry.value);
+  }
+  if (value.length !== length) {
+    throw new Error(`${label} must be an array of strings.`);
   }
   return result;
 }
@@ -267,23 +420,23 @@ export function computeReflexBehaviorRootV1(
     'atomIds' | 'bundleIds' | 'projectionIds' | 'sourceIds'
   >
 ): Digest {
-  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+  if (!isPlainRecord(manifest)) {
     throw new Error('Reflex manifest must be an object.');
   }
   const atomIds = denseStringArray(
-    own(manifest, 'atomIds') ? manifest.atomIds : undefined,
+    readOwnProperty(manifest, 'atomIds').value,
     'Reflex manifest atomIds'
   );
   const bundleIds = denseStringArray(
-    own(manifest, 'bundleIds') ? manifest.bundleIds : undefined,
+    readOwnProperty(manifest, 'bundleIds').value,
     'Reflex manifest bundleIds'
   );
   const projectionIds = denseStringArray(
-    own(manifest, 'projectionIds') ? manifest.projectionIds : undefined,
+    readOwnProperty(manifest, 'projectionIds').value,
     'Reflex manifest projectionIds'
   );
   const sourceIds = denseStringArray(
-    own(manifest, 'sourceIds') ? manifest.sourceIds : undefined,
+    readOwnProperty(manifest, 'sourceIds').value,
     'Reflex manifest sourceIds'
   );
   return digestDomain(
