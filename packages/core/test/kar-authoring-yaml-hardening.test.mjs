@@ -112,3 +112,39 @@ test('parseYamlSubset still rejects reserved prototype keys', () => {
     assert.equal(res.diagnostics[0].code, 'CEG_PARSE');
   }
 });
+
+test('parseYamlSubset keeps "#" and quote characters that are part of plain text', () => {
+  const text = [
+    "# Leave policy: don't edit by hand",
+    'source: https://example.org/leave.md#notice',
+    'label: C# guide  # reviewed',
+    "note: Don't renew # legal's comment",
+    'title: The "old" policy # superseded',
+    "owner's team: HR",
+    'evidence:',
+    '  - handbook.md#leave # section link',
+    "  - 'it''s # quoted' # comment",
+    '  - alias: "a # b" # comment',
+    '    "key # one": leave.md#2',
+    'empty: # nothing yet',
+  ].join('\n');
+  const res = parseYamlSubset(text, CEG_LIMITS);
+  assert.deepEqual(res, {
+    ok: true,
+    value: {
+      source: 'https://example.org/leave.md#notice',
+      label: 'C# guide',
+      note: "Don't renew",
+      title: 'The "old" policy',
+      "owner's team": 'HR',
+      evidence: [
+        'handbook.md#leave',
+        "it's # quoted",
+        { alias: 'a # b', 'key # one': 'leave.md#2' },
+      ],
+      empty: null,
+    },
+  });
+  // A byte order mark before the first comment does not hide it.
+  assert.deepEqual(parseYamlSubset(`\uFEFF${text}`, CEG_LIMITS), res);
+});
