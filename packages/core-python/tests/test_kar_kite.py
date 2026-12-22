@@ -16,6 +16,7 @@ from knolo import (
     verify_kar_dossier_v5,
     verify_kar_v5,
 )
+from knolo.errors import KarRunError
 from knolo.jsoncanon import canonicalize, parse_json, stringify
 from knolo.kite import certificate_json
 
@@ -268,6 +269,27 @@ def test_kite_rejects_invalid_changes_and_nested_formats() -> None:
     bad_completeness_format["completeness"]["format"] = "knolo-kite-completeness-999"
     with pytest.raises(ValueError, match="completeness format"):
         derive_kite_world(json.dumps(bad_completeness_format))
+
+
+def test_kar_rejects_a_sidecar_that_names_evidence_outside_the_image() -> None:
+    cases = json.loads(KAR_CASES.read_text(encoding="utf-8"))["cases"]
+    case = next(item for item in cases if item["id"] == "support")
+    image, plan = bytes.fromhex(case["imageHex"]), json.dumps(case["plan"])
+    proposition = case["proposition"]
+    honest = evaluate_kar_v5(image, json.dumps(case["sidecar"]), proposition, plan)
+    assert honest.status == "SATISFIED"
+
+    sidecar = copy.deepcopy(case["sidecar"])
+    sidecar["graph"]["bindings"][0]["evidenceId"] = "sha256-" + "f" * 64
+    forged = json.dumps(sidecar)
+    message = "names evidence that is not in this image"
+    for run in (evaluate_kar_v5, create_kar_dossier_v5):
+        with pytest.raises(KarRunError, match=message) as raised:
+            run(image, forged, proposition, plan)
+        assert raised.value.code == "KAR_GRAPH_NOT_BOUND"
+    verdict = verify_kar_v5(image, forged, proposition, plan, honest.json)
+    assert (verdict.ok, verdict.code) == (False, "KAR_GRAPH_NOT_BOUND")
+    assert message in verdict.reason
 
 
 def _strings(value, key: str) -> list[str]:
