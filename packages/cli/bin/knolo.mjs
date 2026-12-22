@@ -9,7 +9,6 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
-  rmSync,
   statSync,
   watch,
   writeFileSync,
@@ -20,6 +19,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
+import { removeTempDir } from './remove-temp-dir.mjs';
 import { createRequire } from 'node:module';
 import {
   isHubAddInvocation,
@@ -719,7 +719,7 @@ function withArgumentFile(prefix, contents, run) {
     writeFileSync(argumentFile, contents, 'utf8');
     return run(argumentFile);
   } finally {
-    rmSync(tempDir, { recursive: true, force: true });
+    removeTempDir(tempDir);
   }
 }
 
