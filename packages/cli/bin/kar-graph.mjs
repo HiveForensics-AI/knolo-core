@@ -31,6 +31,20 @@ The directory is the distribution. The manifest pairs one Knowledge Image with o
 `;
 
 export async function runKarAuthoring(command, positionals, flags) {
+  if (typeof command !== 'string' || command.includes('\0')) {
+    throw new TypeError('KAR authoring command must be a NUL-free string.');
+  }
+  if (!Array.isArray(positionals)) {
+    throw new TypeError('KAR authoring positionals must be an array.');
+  }
+  for (let i = 0; i < positionals.length; i += 1) {
+    if (!Object.hasOwn(positionals, i) || typeof positionals[i] !== 'string' || positionals[i].includes('\0')) {
+      throw new TypeError('KAR authoring positionals must be dense NUL-free strings.');
+    }
+  }
+  if (!flags || typeof flags !== 'object' || Array.isArray(flags)) {
+    throw new TypeError('KAR authoring flags must be an object.');
+  }
   if (command === 'package') return runPackage(positionals, flags);
   return runGraph(positionals, flags);
 }
