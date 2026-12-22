@@ -411,6 +411,14 @@ const snapshot = await live.serialize();
 
 `LivePack.serializePatchPack()` exports the mutations made since the overlay was created. Each upsert is a complete document replacement and each remove is a tombstone; replay rejects a patch whose base fingerprint does not match.
 
+After `applyPatchPack()`, exporting the live patch preserves each original
+actor, timestamp and tombstone, including removals of documents absent from
+this base. You can forward that patch to another client and merge it with
+older edits without undoing a newer deletion. Local edits append after the
+imported timestamps. If an imported timestamp is already `Number.MAX_VALUE`,
+you can still read and forward the patch. Start a new overlay from a full
+snapshot before making further edits.
+
 For the rollout notes and constraints, see [`../../docs/ROADMAP.md`](../../docs/ROADMAP.md).
 
 ---

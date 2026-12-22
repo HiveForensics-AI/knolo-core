@@ -38,6 +38,9 @@ type NormalizedLivePackOptions = {
   };
 };
 
+// Only applyPatchPack supplies normalized, base-checked operations.
+const replay = Symbol('replay');
+
 export class LivePack {
   public readonly base: Readonly<Pack>;
 
@@ -68,6 +71,34 @@ export class LivePack {
     this.merged = base;
   }
 
+  static async [replay](base: Pack, ops: PatchOpV1[]): Promise<LivePack> {
+    const live = new LivePack(base);
+    // Fold the log into a fresh overlay. Calling the local mutation methods
+    // would assign a new actor and clock, and drop already-absent removals.
+    for (const op of ops) {
+      if (op.op === 'upsert') {
+        live.overlay.set(op.id, op.doc);
+        live.tombstones.delete(op.id);
+      } else if (live.overlay.delete(op.id) || live.baseDocsById.has(op.id)) {
+        live.tombstones.add(op.id);
+      }
+    }
+    // Even a removal with no local effect can cancel an older peer's upsert.
+    live.patchOps = ops;
+    live.patchClock = Math.max(0, ops[ops.length - 1]?.ts ?? 0);
+    if (live.overlay.size || live.tombstones.size) {
+      live.merged = await buildMergedPack(
+        live.baseEntries,
+        live.overlay,
+        live.tombstones,
+        live.graph,
+        base.meta.agents,
+        live.analyzer
+      );
+    }
+    return live;
+  }
+
   public async addDocument(doc: LiveDoc): Promise<this> {
     const nextDoc = normalizeLiveDocument(doc);
     return this.enqueueMutation(async () => {
@@ -85,10 +116,10 @@ export class LivePack {
         this.base.meta.agents,
         this.analyzer
       );
+      this.recordPatch({ op: 'upsert', id: nextDoc.id, doc: nextDoc });
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
       this.merged = nextMerged;
-      this.recordPatch({ op: 'upsert', id: nextDoc.id, doc: nextDoc });
     });
   }
 
@@ -117,10 +148,10 @@ export class LivePack {
         this.base.meta.agents,
         this.analyzer
       );
+      this.recordPatch({ op: 'upsert', id: nextDoc.id, doc: nextDoc });
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
       this.merged = nextMerged;
-      this.recordPatch({ op: 'upsert', id: nextDoc.id, doc: nextDoc });
     });
   }
 
@@ -148,10 +179,10 @@ export class LivePack {
         this.base.meta.agents,
         this.analyzer
       );
+      this.recordPatch({ op: 'remove', id: normalizedId });
       this.overlay = nextOverlay;
       this.tombstones = nextTombstones;
       this.merged = nextMerged;
-      this.recordPatch({ op: 'remove', id: normalizedId });
     });
   }
 
@@ -187,7 +218,16 @@ export class LivePack {
     id: string;
     doc?: LiveDoc;
   }): void {
-    this.patchClock += 1;
+    // V1 accepts any finite timestamp. At large magnitudes adding one can
+    // round back to the same number, letting a peer win by actor instead.
+    const clock = this.patchClock;
+    if (clock === Number.MAX_VALUE) {
+      throw new RangeError('LivePack cannot append a later finite timestamp.');
+    }
+    this.patchClock =
+      clock + 1 > clock
+        ? clock + 1
+        : Math.min(Number.MAX_VALUE, clock * (1 + Number.EPSILON));
     if (input.op === 'upsert' && input.doc) {
       this.patchOps.push({
         op: 'upsert',
@@ -236,6 +276,9 @@ export class LivePack {
     );
   }
 }
+
+/** Internal factory for patch_pack.ts. */
+export const replayPatchOps = LivePack[replay];
 
 export async function createLivePack(
   base: Pack,
