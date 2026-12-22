@@ -1856,11 +1856,36 @@ function parseScalar(value) {
   return value;
 }
 
+function foldYamlBlock(lines) {
+  let text = '';
+  let previous = '';
+  let breaks = 0;
+  for (const line of lines) {
+    if (!line) {
+      breaks++;
+      continue;
+    }
+    // Only fold between ordinary prose lines. Keep every break next to
+    // more-indented text, such as a Markdown list or a code example.
+    if (previous && !/^[ \t]/.test(previous) && !/^[ \t]/.test(line)) {
+      text += breaks === 1 ? ' ' : '\n'.repeat(breaks - 1);
+    } else {
+      text += '\n'.repeat(breaks);
+    }
+    text += line;
+    previous = line;
+    breaks = 1;
+  }
+  return text;
+}
+
 function parseSimpleYaml(content) {
-  const rawLines = content
-    .split(/\n/)
-    .map((line) => line.replace(/\r$/, '').replace(/\t/g, '  '));
-  const lines = rawLines.map((line) => line.replace(/\s+#.*$/, ''));
+  const rawLines = content.split(/\r\n?|\n/);
+  // A final terminator ends the preceding line, not another blank line.
+  if (rawLines.at(-1) === '') rawLines.pop();
+  const lines = rawLines.map((line) =>
+    line.replace(/\t/g, '  ').replace(/\s+#.*$/, '')
+  );
 
   const root = {};
   const stack = [{ indent: -1, value: root }];
@@ -1872,40 +1897,33 @@ function parseSimpleYaml(content) {
     return '';
   };
 
-  // Reads the value after "key:". A "|" or ">" block scalar takes the more
-  // indented lines that follow, without comment stripping. Returns the value
-  // and the index of the last line it used.
+  // Read a mapping value or list item. Block content keeps tabs and comments.
   const readValue = (rhs, from, keyIndent) => {
     const block = rhs.match(/^([|>])([+-]?)$/);
     if (!block) return { value: parseScalar(rhs), last: from };
     const body = [];
     let blockIndent = null;
-    let last = from;
     for (let i = from + 1; i < rawLines.length; i++) {
       const raw = rawLines[i];
-      if (!raw.trim()) {
+      const lineIndent = raw.match(/^ */)[0].length;
+      if (
+        lineIndent === raw.length &&
+        (blockIndent === null || lineIndent <= blockIndent)
+      ) {
         body.push('');
         continue;
       }
-      const lineIndent = raw.match(/^ */)[0].length;
       if (lineIndent <= keyIndent) break;
       blockIndent ??= lineIndent;
       if (lineIndent < blockIndent) break;
       body.push(raw.slice(blockIndent));
-      last = i;
     }
-    while (body.length && body[body.length - 1] === '') body.pop();
-    let text = '';
-    if (block[1] === '|') {
-      text = body.join('\n');
-    } else {
-      body.forEach((line, index) => {
-        if (index === 0) text = line;
-        else if (line === '') text += '\n';
-        else text += (body[index - 1] === '' ? '' : ' ') + line;
-      });
-    }
+    const last = from + body.length;
+    while (body.at(-1) === '') body.pop();
+    const trailing = last - from - body.length;
+    let text = block[1] === '|' ? body.join('\n') : foldYamlBlock(body);
     if (body.length && block[2] !== '-') text += '\n';
+    if (block[2] === '+') text += '\n'.repeat(trailing);
     return { value: text, last };
   };
 
@@ -1930,7 +1948,9 @@ function parseSimpleYaml(content) {
       const body = line.slice(2).trim();
       const pair = body.match(/^([^:]+):(.*)$/);
       if (!pair) {
-        parent.push(parseScalar(body));
+        const read = readValue(body, i, indent);
+        parent.push(read.value);
+        i = read.last;
         continue;
       }
 

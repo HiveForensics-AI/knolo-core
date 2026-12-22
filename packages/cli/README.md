@@ -426,6 +426,13 @@ those files differently.
 
 ## 🧠 Agent Features
 
+`knolo docs.json knowledge.knolo --agents ./agents` reads local agent
+definitions. In YAML, use `|` for literal lines or `>` to fold prose while
+keeping indented examples on separate lines. Both forms work in a Markdown
+`template` and in individual `systemPrompt` list items. Append `-` to strip
+trailing line breaks or `+` to keep them. By default, a nonempty block ends
+with one line break.
+
 Current v4 features include:
 
 - Routing profile extraction
