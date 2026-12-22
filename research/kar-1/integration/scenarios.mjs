@@ -1,4 +1,4 @@
-export const BOUNDS = {
+export const BOUNDS = Object.freeze({
   maxAnchorNodes: 8,
   maxClosureNodes: 32,
   maxClosureEdges: 64,
@@ -6,13 +6,20 @@ export const BOUNDS = {
   maxRequirementsPerFrontier: 8,
   maxEvidenceBindings: 32,
   maxCoverVisits: 10000,
-};
+});
 
-const EMPTY_REQUIREMENTS = { F_S: [], F_O: [], F_Q: [], F_T: [], F_A: [] };
-const ZERO_FLOORS = { F_S: '0', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' };
+const EMPTY_REQUIREMENTS = Object.freeze({ F_S: Object.freeze([]), F_O: Object.freeze([]), F_Q: Object.freeze([]), F_T: Object.freeze([]), F_A: Object.freeze([]) });
+const ZERO_FLOORS = Object.freeze({ F_S: '0', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' });
 
 function requirements(patch) {
-  return { ...EMPTY_REQUIREMENTS, ...patch };
+  return {
+    F_S: [...EMPTY_REQUIREMENTS.F_S],
+    F_O: [...EMPTY_REQUIREMENTS.F_O],
+    F_Q: [...EMPTY_REQUIREMENTS.F_Q],
+    F_T: [...EMPTY_REQUIREMENTS.F_T],
+    F_A: [...EMPTY_REQUIREMENTS.F_A],
+    ...patch,
+  };
 }
 
 function floors(patch) {
