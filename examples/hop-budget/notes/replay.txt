@@ -1,0 +1,2 @@
+What does a successful query replay tell me about a quoted fare?
+A Knolo receipt ties a retrieval to a particular image and query. Two proposed answers can carry the very same citation even if one uses too many rides. Check the edge count, endpoints, available edges and sum independently. To check optimality on a tiny fixture, enumerate every allowed walk and compare its minimum with the quoted fare. An agent should report a failed route check even if receipt verification succeeds.
