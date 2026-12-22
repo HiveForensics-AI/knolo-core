@@ -3,7 +3,6 @@ import { canonicalize, digest } from './canonicalize.js';
 import { closeFrontiers, type Admission } from './closure.js';
 import { floorMicros } from './cover.js';
 import { karDossierStatusStatement } from './dossier.js';
-import { validatePlan } from './plan.js';
 import { createKarSession, evaluateKar, type KarSession } from './session.js';
 import {
   FRONTIERS,
@@ -432,7 +431,7 @@ function evaluateCase(
     slots: slotsFor(
       session,
       item.proposition,
-      item.plan,
+      evaluation.plan,
       evaluation.status,
       disposition
     ),
@@ -444,11 +443,10 @@ function evaluateCase(
 function slotsFor(
   session: KarSession,
   proposition: string,
-  planInput: unknown,
+  plan: Plan | null,
   status: Status,
   disposition: KarCoverageDisposition
 ): KarCoverageSlot[] {
-  const plan = validatePlan(planInput);
   if (!plan || !closureDecided(status)) return notEvaluatedSlots();
   const resolved = resolveAnchor(proposition, session.nodeById, plan.anchor);
   if (

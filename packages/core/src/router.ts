@@ -16,29 +16,92 @@ export interface RouteDecisionV1 {
   risk?: 'low' | 'med' | 'high';
 }
 
-export function isRouteDecisionV1(x: unknown): x is RouteDecisionV1 {
-  if (!x || typeof x !== 'object') return false;
+const RISK_LEVELS = new Set(['low', 'med', 'high']);
 
-  const v = x as Partial<RouteDecisionV1>;
-  if (v.type !== 'route_decision') return false;
-  if (typeof v.selected !== 'string' || !v.selected.trim()) return false;
-  if (!Array.isArray(v.candidates) || v.candidates.length < 1) return false;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function own(value: object, key: string | number): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+export function isRouteDecisionV1(x: unknown): x is RouteDecisionV1 {
+  if (!isPlainRecord(x)) return false;
+
+  if (!own(x, 'type') || x.type !== 'route_decision') return false;
   if (
-    v.needsTools !== undefined &&
-    (!Array.isArray(v.needsTools) ||
-      v.needsTools.some((toolId) => typeof toolId !== 'string'))
+    !own(x, 'selected') ||
+    typeof x.selected !== 'string' ||
+    !x.selected.trim()
   ) {
     return false;
   }
+  if (
+    own(x, 'intent') &&
+    x.intent !== undefined &&
+    typeof x.intent !== 'string'
+  ) {
+    return false;
+  }
+  if (
+    own(x, 'entities') &&
+    x.entities !== undefined &&
+    !isPlainRecord(x.entities)
+  ) {
+    return false;
+  }
+  if (
+    own(x, 'risk') &&
+    x.risk !== undefined &&
+    (typeof x.risk !== 'string' || !RISK_LEVELS.has(x.risk))
+  ) {
+    return false;
+  }
+  if (
+    !own(x, 'candidates') ||
+    !Array.isArray(x.candidates) ||
+    x.candidates.length < 1
+  ) {
+    return false;
+  }
+  if (own(x, 'needsTools') && x.needsTools !== undefined) {
+    if (!Array.isArray(x.needsTools)) return false;
+    for (let i = 0; i < x.needsTools.length; i += 1) {
+      if (!own(x.needsTools, i) || typeof x.needsTools[i] !== 'string') {
+        return false;
+      }
+    }
+  }
 
-  for (const candidate of v.candidates) {
-    if (!candidate || typeof candidate !== 'object') return false;
+  for (let i = 0; i < x.candidates.length; i += 1) {
+    if (!own(x.candidates, i)) return false;
+    const candidate = x.candidates[i];
+    if (!isPlainRecord(candidate)) return false;
 
-    const c = candidate as Partial<RouteCandidateV1>;
-    if (typeof c.agentId !== 'string' || !c.agentId.trim()) return false;
-    if (typeof c.score !== 'number' || !Number.isFinite(c.score)) return false;
-    if (c.score < 0 || c.score > 1) return false;
-    if (c.why !== undefined && typeof c.why !== 'string') return false;
+    if (
+      !own(candidate, 'agentId') ||
+      typeof candidate.agentId !== 'string' ||
+      !candidate.agentId.trim()
+    ) {
+      return false;
+    }
+    if (
+      !own(candidate, 'score') ||
+      typeof candidate.score !== 'number' ||
+      !Number.isFinite(candidate.score) ||
+      Object.is(candidate.score, -0)
+    ) {
+      return false;
+    }
+    if (candidate.score < 0 || candidate.score > 1) return false;
+    if (
+      own(candidate, 'why') &&
+      candidate.why !== undefined &&
+      typeof candidate.why !== 'string'
+    ) {
+      return false;
+    }
   }
 
   return true;
@@ -51,7 +114,8 @@ function isRegisteredAgent(
   agentId: string
 ): boolean {
   return (
-    Object.prototype.hasOwnProperty.call(agentRegistry, agentId) &&
+    isPlainRecord(agentRegistry) &&
+    own(agentRegistry, agentId) &&
     Boolean(agentRegistry[agentId])
   );
 }

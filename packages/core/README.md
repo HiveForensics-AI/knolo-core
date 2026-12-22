@@ -95,6 +95,11 @@ console.log(
 );
 ```
 
+`checkKnowledgePublishV5(image, { license })` accepts grouped SPDX expressions
+such as `(MIT OR Apache-2.0) AND BSD-3-Clause`. The report preserves the
+parentheses: removing them can change the license terms. The check validates
+expression structure, not membership in the SPDX license list.
+
 Single-writer transactions with detached snapshot readers are available through
 `KnowledgeImageStoreV5`:
 

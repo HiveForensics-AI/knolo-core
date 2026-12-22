@@ -1,17 +1,21 @@
 export const CORTEX_TRACE_FORMAT = 'knolo-cortex-trace-1' as const;
 export const CORTEX_DOSSIER_FORMAT = 'knolo-cortex-dossier-1' as const;
 
-export const CORTEX_MODES = [
+export const CORTEX_MODES = Object.freeze([
   'evidence_answer',
   'find_relevant',
   'compare_sources',
   'prove_or_abstain',
   'coverage_review',
-] as const;
+] as const);
 
 export type CortexMode = (typeof CORTEX_MODES)[number];
 
-export const CORTEX_ANSWER_STATUSES = ['ANSWERED', 'PARTIAL', 'INSUFFICIENT_EVIDENCE'] as const;
+export const CORTEX_ANSWER_STATUSES = Object.freeze([
+  'ANSWERED',
+  'PARTIAL',
+  'INSUFFICIENT_EVIDENCE',
+] as const);
 export type CortexAnswerStatus = (typeof CORTEX_ANSWER_STATUSES)[number];
 
 export type CortexPolicyV1 = {
@@ -44,8 +48,19 @@ export type CortexRejectedRefV1 = {
 };
 
 export type CortexQueryReceiptV1 =
-  | { kind: 'v4-receipt'; replayHash: string; packDigest: string; normalizedQuery: string }
-  | { kind: 'v5-result'; planRoot: string; resultRoot: string; stateRoot: string; normalizedQuery: string }
+  | {
+      kind: 'v4-receipt';
+      replayHash: string;
+      packDigest: string;
+      normalizedQuery: string;
+    }
+  | {
+      kind: 'v5-result';
+      planRoot: string;
+      resultRoot: string;
+      stateRoot: string;
+      normalizedQuery: string;
+    }
   | { kind: 'host-retriever'; retrieverRoot: string; normalizedQuery: string };
 
 export type CortexRoundV1 = {

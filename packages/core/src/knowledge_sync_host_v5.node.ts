@@ -16,6 +16,113 @@ import {
 } from './knowledge_authorized_operations_v5.js';
 import type { Digest } from './knowledge_image_v5.js';
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
+function ownField(obj: object, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+    ? (obj as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (typedArrayTagGetter?.call(value) !== 'Uint8Array') return null;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : (value as Uint8Array).byteLength;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
 export type InMemoryKnowledgeSyncPeerHandlerV5 = (
   requestBytes: Uint8Array,
   checkpoint?: KnowledgeSyncTransferCheckpointV1
@@ -72,24 +179,23 @@ export class InMemoryKnowledgeSyncHostAdapterV5
     requestBytes: Uint8Array,
     checkpoint?: KnowledgeSyncTransferCheckpointV1
   ): Promise<KnowledgeSyncHostImageTransferV1> {
-    if (
-      !peer ||
-      typeof peer !== 'object' ||
-      Array.isArray(peer) ||
-      typeof peer.peerId !== 'string' ||
-      peer.peerId.trim().length === 0
-    ) {
+    const peerId =
+      peer && typeof peer === 'object' && !Array.isArray(peer)
+        ? ownField(peer, 'peerId')
+        : undefined;
+    if (typeof peerId !== 'string' || peerId.trim().length === 0) {
       throw new Error('V5 in-memory sync peer is invalid.');
     }
-    if (!(requestBytes instanceof Uint8Array)) {
+    const copiedRequestBytes = copyNonDetachedUint8Array(requestBytes);
+    if (!copiedRequestBytes) {
       throw new Error('V5 in-memory sync requestBytes must be a Uint8Array.');
     }
-    const handler = this.handlers.get(peer.peerId);
+    const handler = this.handlers.get(peerId);
     if (!handler)
-      throw new Error(`V5 in-memory sync peer is unavailable: ${peer.peerId}.`);
+      throw new Error(`V5 in-memory sync peer is unavailable: ${peerId}.`);
     const snapshotCheckpoint =
       checkpoint === undefined ? undefined : { ...checkpoint };
-    return handler(requestBytes.slice(), snapshotCheckpoint);
+    return handler(copiedRequestBytes, snapshotCheckpoint);
   }
 }
 
@@ -120,42 +226,50 @@ export async function executeKnowledgeSyncHostFastForwardV5(
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new Error('V5 sync host fast-forward options must be an object.');
   }
+  const deploymentOptions = ownField(
+    options,
+    'deployment'
+  ) as KnowledgeSyncHostDeploymentOptionsV1;
+  const store = ownField(options, 'store') as DurableKnowledgeImageStoreV5;
+  const actor = ownField(options, 'actor') as string;
+  const authorization = ownField(
+    options,
+    'authorization'
+  ) as KnowledgeAuthorizedOperationBoundaryV1;
+  const localKeyringRoot = ownField(options, 'localKeyringRoot') as
+    Digest | undefined;
+  const remoteKeyringRoot = ownField(options, 'remoteKeyringRoot') as
+    Digest | undefined;
   if (
-    (options.localKeyringRoot !== undefined ||
-      options.remoteKeyringRoot !== undefined) &&
-    options.localKeyringRoot !== options.remoteKeyringRoot
+    (localKeyringRoot !== undefined || remoteKeyringRoot !== undefined) &&
+    localKeyringRoot !== remoteKeyringRoot
   ) {
     throw new Error('V5 fast-forward keyring roots do not match.');
   }
   // Verify the store is open before invoking transport and admitting replay state.
-  void options.store.stateRoot;
-  const deployment = await executeKnowledgeSyncHostDeploymentV5(
-    options.deployment
-  );
-  const beforeStateRoot = options.store.stateRoot;
-  const plan = options.store.syncPlan(
+  void store.stateRoot;
+  const deployment =
+    await executeKnowledgeSyncHostDeploymentV5(deploymentOptions);
+  const beforeStateRoot = store.stateRoot;
+  const plan = store.syncPlan(
     deployment.image,
-    options.localKeyringRoot,
-    options.remoteKeyringRoot
+    localKeyringRoot,
+    remoteKeyringRoot
   );
   const applied = executeKnowledgeAuthorizedOperationV5(
-    options.authorization,
+    authorization,
     {
       operation: 'sync',
-      actor: options.actor,
+      actor,
       stateRoot: beforeStateRoot,
       planRoot: plan.planRoot,
       details: {
         peerId: deployment.peer.peerId,
-        requestId: options.deployment.request.requestId,
+        requestId: deploymentOptions.request.requestId,
       },
     },
     () =>
-      options.store.fastForward(
-        deployment.image,
-        options.localKeyringRoot,
-        options.remoteKeyringRoot
-      )
+      store.fastForward(deployment.image, localKeyringRoot, remoteKeyringRoot)
   );
   return {
     deployment,

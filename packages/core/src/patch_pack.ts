@@ -31,20 +31,122 @@ export type PatchPackV1 = {
 
 export type PatchPack = PatchPackV1;
 
+const typedArrayToStringTag = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const typedArrayByteLength = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
+const typedArrayByteOffset = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteOffset'
+)?.get;
+const typedArrayBuffer = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
+const arrayBufferByteLength = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetached = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const sharedArrayBufferByteLength =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function readOwnField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function snapshotDenseArray(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${label} must be an array.`);
+  }
+  const len = value.length;
+  const out: unknown[] = new Array(len);
+  for (let i = 0; i < len; i++) {
+    if (!Object.prototype.hasOwnProperty.call(value, i)) {
+      throw new Error(`${label} must not be sparse.`);
+    }
+    out[i] = value[i];
+  }
+  return out;
+}
+
+function snapshotUint8Array(data: unknown): Uint8Array {
+  if (!data || typeof data !== 'object' || !typedArrayToStringTag) {
+    throw new Error('Invalid patch pack payload: expected Uint8Array.');
+  }
+  let tag: unknown;
+  try {
+    tag = typedArrayToStringTag.call(data);
+  } catch {
+    throw new Error('Invalid patch pack payload: expected Uint8Array.');
+  }
+  if (tag !== 'Uint8Array') {
+    throw new Error('Invalid patch pack payload: expected Uint8Array.');
+  }
+  try {
+    const byteLength = typedArrayByteLength!.call(data) as number;
+    const byteOffset = typedArrayByteOffset!.call(data) as number;
+    const buffer = typedArrayBuffer!.call(data) as ArrayBufferLike;
+    const isShared =
+      typeof SharedArrayBuffer === 'function' &&
+      buffer instanceof SharedArrayBuffer;
+    if (!isShared && arrayBufferDetached?.call(buffer) === true) {
+      throw new Error('detached');
+    }
+    const backingLength = isShared
+      ? (sharedArrayBufferByteLength!.call(buffer) as number)
+      : (arrayBufferByteLength!.call(buffer) as number);
+    if (byteOffset + byteLength > backingLength) {
+      throw new Error('detached');
+    }
+    return Uint8Array.prototype.slice.call(
+      new Uint8Array(buffer, byteOffset, byteLength)
+    );
+  } catch {
+    throw new Error(
+      'Invalid patch pack payload: detached or invalid Uint8Array.'
+    );
+  }
+}
+
 export function createPatchPack(
   base: Pick<Pack, 'blocks' | 'docIds' | 'meta'>,
   ops: PatchOpV1[] = []
 ): PatchPack {
-  const pack = { version: 1 as const, baseFingerprint: createPackFingerprint(base), ops };
+  const pack = {
+    version: 1 as const,
+    baseFingerprint: createPackFingerprint(base),
+    ops,
+  };
   return normalizePatchPack(pack);
 }
 
 export function appendPatch(pack: PatchPack, op: PatchOpV1): PatchPack {
-  return normalizePatchPack({
+  const current = normalizePatchPack(pack);
+  const nextOp = normalizePatchOp(op);
+  return {
     version: 1,
-    baseFingerprint: pack.baseFingerprint,
-    ops: [...pack.ops, op],
-  });
+    baseFingerprint: current.baseFingerprint,
+    ops: [...current.ops, nextOp].sort(comparePatchOps),
+  };
 }
 
 export function mergePatchPacks(a: PatchPack, b: PatchPack): PatchPack {
@@ -55,11 +157,11 @@ export function mergePatchPacks(a: PatchPack, b: PatchPack): PatchPack {
       `Cannot merge patch packs for different bases: ${left.baseFingerprint} != ${right.baseFingerprint}.`
     );
   }
-  return normalizePatchPack({
+  return {
     version: 1,
     baseFingerprint: left.baseFingerprint,
-    ops: [...left.ops, ...right.ops],
-  });
+    ops: [...left.ops, ...right.ops].sort(comparePatchOps),
+  };
 }
 
 export function serializePatchPack(pack: PatchPack): Uint8Array {
@@ -67,9 +169,10 @@ export function serializePatchPack(pack: PatchPack): Uint8Array {
 }
 
 export function deserializePatchPack(data: Uint8Array): PatchPack {
+  const bytes = snapshotUint8Array(data);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(getTextDecoder().decode(data));
+    parsed = JSON.parse(getTextDecoder().decode(bytes));
   } catch {
     throw new Error('Invalid patch pack payload.');
   }
@@ -77,7 +180,10 @@ export function deserializePatchPack(data: Uint8Array): PatchPack {
 }
 
 /** Replay an append-only patch stream into a LivePack over the supplied base. */
-export async function applyPatchPack(base: Pack, patch: PatchPack): Promise<LivePack> {
+export async function applyPatchPack(
+  base: Pack,
+  patch: PatchPack
+): Promise<LivePack> {
   const normalized = normalizePatchPack(patch);
   const expected = createPackFingerprint(base);
   if (normalized.baseFingerprint !== expected) {
@@ -96,7 +202,8 @@ export async function applyPatchPack(base: Pack, patch: PatchPack): Promise<Live
       try {
         await live.removeDocument(op.id);
       } catch (error) {
-        if (!(error instanceof Error) || !/unknown id/i.test(error.message)) throw error;
+        if (!(error instanceof Error) || !/unknown id/i.test(error.message))
+          throw error;
       }
     }
   }
@@ -104,34 +211,63 @@ export async function applyPatchPack(base: Pack, patch: PatchPack): Promise<Live
 }
 
 function normalizePatchPack(input: unknown): PatchPack {
-  if (!input || typeof input !== 'object') throw new Error('Invalid patch pack.');
-  const value = input as Partial<PatchPack>;
-  if (value.version !== 1 || typeof value.baseFingerprint !== 'string' || !Array.isArray(value.ops)) {
-    throw new Error('Invalid patch pack: expected version 1, baseFingerprint, and ops.');
+  if (!isPlainRecord(input)) throw new Error('Invalid patch pack.');
+  const version = readOwnField(input, 'version');
+  const baseFingerprint = readOwnField(input, 'baseFingerprint');
+  const rawOps = readOwnField(input, 'ops');
+  if (
+    version !== 1 ||
+    typeof baseFingerprint !== 'string' ||
+    !baseFingerprint.trim() ||
+    !Array.isArray(rawOps)
+  ) {
+    throw new Error(
+      'Invalid patch pack: expected version 1, baseFingerprint, and ops.'
+    );
   }
-  const ops = value.ops.map(normalizePatchOp).sort(comparePatchOps);
-  return { version: 1, baseFingerprint: value.baseFingerprint, ops };
+  const ops = snapshotDenseArray(rawOps, 'Invalid patch pack ops')
+    .map(normalizePatchOp)
+    .sort(comparePatchOps);
+  return { version: 1, baseFingerprint, ops };
 }
 
 function normalizePatchOp(input: unknown): PatchOpV1 {
-  if (!input || typeof input !== 'object') throw new Error('Invalid patch operation.');
-  const op = input as Partial<PatchOpV1>;
-  const id = normalizeId(op.id);
-  const ts = op.ts;
-  const actor = op.actor;
-  if (typeof ts !== 'number' || !Number.isFinite(ts) || typeof actor !== 'string' || !actor.trim()) {
-    throw new Error('Invalid patch operation: ts must be finite and actor must be non-empty.');
+  if (!isPlainRecord(input)) throw new Error('Invalid patch operation.');
+  const opKind = readOwnField(input, 'op');
+  const id = normalizeId(readOwnField(input, 'id'));
+  const rawTs = readOwnField(input, 'ts');
+  const actor = readOwnField(input, 'actor');
+  if (
+    typeof rawTs !== 'number' ||
+    !Number.isFinite(rawTs) ||
+    typeof actor !== 'string' ||
+    !actor.trim()
+  ) {
+    throw new Error(
+      'Invalid patch operation: ts must be finite and actor must be non-empty.'
+    );
   }
-  if (op.op === 'remove') return { op: 'remove', id, ts, actor };
-  if (op.op !== 'upsert' || !op.doc || typeof op.doc !== 'object') {
+  const ts = Object.is(rawTs, -0) ? 0 : rawTs;
+  if (opKind === 'remove') return { op: 'remove', id, ts, actor };
+  const rawDoc = readOwnField(input, 'doc');
+  if (opKind !== 'upsert' || !isPlainRecord(rawDoc)) {
     throw new Error('Invalid patch operation: expected upsert or remove.');
   }
-  const doc = op.doc as BuildInputDoc & { id: string };
-  if (doc.id !== id || typeof doc.text !== 'string' || !doc.text.trim()) {
-    throw new Error('Invalid patch upsert: doc.id must match id and doc.text must be non-empty.');
+  const docId = readOwnField(rawDoc, 'id');
+  const docText = readOwnField(rawDoc, 'text');
+  const docHeading = readOwnField(rawDoc, 'heading');
+  const docNamespace = readOwnField(rawDoc, 'namespace');
+  if (docId !== id || typeof docText !== 'string' || !docText.trim()) {
+    throw new Error(
+      'Invalid patch upsert: doc.id must match id and doc.text must be non-empty.'
+    );
   }
-  if (doc.heading !== undefined && typeof doc.heading !== 'string') throw new Error('Invalid patch upsert heading.');
-  if (doc.namespace !== undefined && typeof doc.namespace !== 'string') throw new Error('Invalid patch upsert namespace.');
+  if (docHeading !== undefined && typeof docHeading !== 'string') {
+    throw new Error('Invalid patch upsert heading.');
+  }
+  if (docNamespace !== undefined && typeof docNamespace !== 'string') {
+    throw new Error('Invalid patch upsert namespace.');
+  }
   return {
     op: 'upsert',
     id,
@@ -139,22 +275,47 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
     actor,
     doc: {
       id,
-      text: doc.text,
-      ...(doc.heading !== undefined ? { heading: doc.heading } : {}),
-      ...(doc.namespace !== undefined ? { namespace: doc.namespace } : {}),
+      text: docText,
+      ...(docHeading !== undefined ? { heading: docHeading } : {}),
+      ...(docNamespace !== undefined ? { namespace: docNamespace } : {}),
     },
   };
 }
 
-function comparePatchOps(a: PatchOpV1, b: PatchOpV1): number {
-  return a.ts - b.ts || a.actor.localeCompare(b.actor) || a.id.localeCompare(b.id) || a.op.localeCompare(b.op) || stableOp(a).localeCompare(stableOp(b));
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function stableOp(op: PatchOpV1): string {
-  return op.op === 'remove' ? 'remove' : `upsert|${op.doc.text}|${op.doc.heading ?? ''}|${op.doc.namespace ?? ''}`;
+function compareOptionalStrings(
+  a: string | undefined,
+  b: string | undefined
+): number {
+  if (a === undefined && b === undefined) return 0;
+  if (a === undefined) return -1;
+  if (b === undefined) return 1;
+  return compareStrings(a, b);
+}
+
+function comparePatchOps(a: PatchOpV1, b: PatchOpV1): number {
+  const tsDiff = a.ts - b.ts;
+  if (tsDiff !== 0) return tsDiff < 0 ? -1 : 1;
+  const actorDiff = compareStrings(a.actor, b.actor);
+  if (actorDiff !== 0) return actorDiff;
+  const idDiff = compareStrings(a.id, b.id);
+  if (idDiff !== 0) return idDiff;
+  const opDiff = compareStrings(a.op, b.op);
+  if (opDiff !== 0) return opDiff;
+  if (a.op === 'remove' || b.op === 'remove') return 0;
+  const textDiff = compareStrings(a.doc.text, b.doc.text);
+  if (textDiff !== 0) return textDiff;
+  const headingDiff = compareOptionalStrings(a.doc.heading, b.doc.heading);
+  if (headingDiff !== 0) return headingDiff;
+  return compareOptionalStrings(a.doc.namespace, b.doc.namespace);
 }
 
 function normalizeId(id: unknown): string {
-  if (typeof id !== 'string' || !id.trim()) throw new Error('Patch operation id must be a non-empty string.');
+  if (typeof id !== 'string' || !id.trim()) {
+    throw new Error('Patch operation id must be a non-empty string.');
+  }
   return id;
 }

@@ -333,10 +333,19 @@ function compareClaim(
       status: actual.status,
     };
   }
-  const isEnvelope = certField.present && isPlainRecord(certField.value);
+  const isEnvelope = certField.present;
+  if (isEnvelope && !isPlainRecord(certField.value)) {
+    return {
+      ok: false,
+      code: 'KAR_RESULT_INVALID',
+      reason: 'The claimed result is not a KAR certificate.',
+      status: actual.status,
+    };
+  }
+  const claimTarget = isEnvelope ? certField.value : claimedInput;
   let claimed: KarResult | null;
   try {
-    claimed = certificateOf(isEnvelope ? certField.value : claimedInput);
+    claimed = certificateOf(claimTarget);
   } catch {
     return {
       ok: false,
@@ -345,7 +354,7 @@ function compareClaim(
       status: actual.status,
     };
   }
-  if (!claimed) {
+  if (!claimed || claimed !== claimTarget) {
     return {
       ok: false,
       code: 'KAR_RESULT_INVALID',

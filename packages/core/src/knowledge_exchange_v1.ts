@@ -773,6 +773,18 @@ const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
 )?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
 function hasOwn(value: object, key: string): boolean {
@@ -785,6 +797,7 @@ function ownField(value: Record<string, unknown>, key: string): unknown {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
@@ -800,7 +813,6 @@ function isNonNegativeSafeInt(value: unknown): value is number {
 
 function isArrayBuffer(value: unknown): value is ArrayBuffer {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
   try {
     return typeof arrayBufferByteLengthGetter?.call(value) === 'number';
   } catch {
@@ -816,12 +828,6 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
   ) {
     return false;
   }
-  if (
-    typeof SharedArrayBuffer !== 'undefined' &&
-    value instanceof SharedArrayBuffer
-  ) {
-    return true;
-  }
   try {
     return typeof sharedArrayBufferByteLengthGetter.call(value) === 'number';
   } catch {
@@ -831,7 +837,7 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
+  if (!ArrayBuffer.isView(value)) return false;
   try {
     return typedArrayTagGetter?.call(value) === 'Uint8Array';
   } catch {
@@ -846,13 +852,24 @@ function assertAttachedArrayBuffer(buf: ArrayBuffer): void {
 function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
   if (!isUint8Array(value)) return null;
   try {
-    const buffer = value.buffer;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
     if (isArrayBuffer(buffer)) {
       assertAttachedArrayBuffer(buffer);
     } else if (!isSharedArrayBuffer(buffer)) {
       return null;
     }
-    return Uint8Array.from(value);
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : value.byteLength;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
   } catch {
     return null;
   }
@@ -864,13 +881,19 @@ function copyBinaryInput(value: unknown): Uint8Array | null {
   if (isArrayBuffer(value)) {
     try {
       assertAttachedArrayBuffer(value);
-      return Uint8Array.from(new Uint8Array(value));
+      const view = new Uint8Array(value);
+      const copy = new Uint8Array(view.byteLength);
+      copy.set(view);
+      return copy;
     } catch {
       return null;
     }
   }
   if (isSharedArrayBuffer(value)) {
-    return Uint8Array.from(new Uint8Array(value));
+    const view = new Uint8Array(value);
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(view);
+    return copy;
   }
   return null;
 }

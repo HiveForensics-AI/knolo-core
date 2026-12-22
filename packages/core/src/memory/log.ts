@@ -91,7 +91,11 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
         memory.labels,
         pendingLabels.get(memory.id)
       );
-      const mergedLinks = mergeLinks(memory.id, memory.links, pendingLinks.get(memory.id));
+      const mergedLinks = mergeLinks(
+        memory.id,
+        memory.links,
+        pendingLinks.get(memory.id)
+      );
 
       memories.set(memory.id, {
         ...memory,
@@ -140,7 +144,8 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
         links: mergeLinks(memory.id, memory.links, new Map([[link.id, link]])),
       });
     } else {
-      const pending = pendingLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
+      const pending =
+        pendingLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
       pending.set(link.id, link);
       pendingLinks.set(op.from, pending);
     }
@@ -190,10 +195,13 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
   const rawActor = ownField(record, 'actor') as string;
 
   if (opKind === 'remember') {
-    const memory = normalizeMemoryInput(ownField(record, 'memory') as MemoryEngramV1, {
-      actor: rawActor,
-      ts: rawTs,
-    });
+    const memory = normalizeMemoryInput(
+      ownField(record, 'memory') as MemoryEngramV1,
+      {
+        actor: rawActor,
+        ts: rawTs,
+      }
+    );
     return {
       op: 'remember',
       ts: normalizeMemoryTimestamp(rawTs),
@@ -319,19 +327,10 @@ function stableSerializeMemoryOp(op: MemoryOpV1): string {
     ].join('|');
   }
 
-  return [
-    'link',
-    op.from,
-    op.to,
-    op.relation,
-    op.confidence ?? '',
-  ].join('|');
+  return ['link', op.from, op.to, op.relation, op.confidence ?? ''].join('|');
 }
 
-function mergeLabels(
-  labels: string[],
-  pending?: Set<string>
-): string[] {
+function mergeLabels(labels: string[], pending?: Set<string>): string[] {
   if (!pending || pending.size === 0) return [...labels].sort(compareCodeUnits);
   return validateMemoryLabelsInCodeUnitOrder([...labels, ...pending]);
 }
@@ -341,7 +340,9 @@ function mergeLinks(
   links: MemoryLinkV1[],
   pending?: Map<string, MemoryLinkV1>
 ): MemoryLinkV1[] {
-  const map = new Map<string, MemoryLinkV1>(links.map((link) => [link.id, link]));
+  const map = new Map<string, MemoryLinkV1>(
+    links.map((link) => [link.id, link])
+  );
   if (pending) {
     for (const [id, link] of pending) {
       if (link.from === fromId) {
@@ -372,7 +373,8 @@ function createLink(op: Extract<MemoryOpV1, { op: 'link' }>): MemoryLinkV1 {
 
 function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
-  if (value < 0) return 0;
+  // <= so that -0 also becomes a real 0.
+  if (value <= 0) return 0;
   if (value > 1) return 1;
   return value;
 }

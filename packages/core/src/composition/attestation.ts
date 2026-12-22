@@ -29,6 +29,113 @@ import {
 import { CompositionError } from './errors.js';
 import { assertCompositionRoot, type CompositionRecord } from './record.js';
 
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
+function ownField(obj: object, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+    ? (obj as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (typedArrayTagGetter?.call(value) !== 'Uint8Array') return null;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : (value as Uint8Array).byteLength;
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(view);
+    return copy;
+  } catch {
+    return null;
+  }
+}
+
 export type AttestationStatement = (typeof STATEMENTS)[number];
 
 export type AttestationSubject =
@@ -122,20 +229,39 @@ export function withCompositionSignature(
       'Attestation already has a signature.',
       'signature'
     );
-  const principal = requireToken(signature.principal, 'signature.principal');
-  const keyId = requireToken(signature.keyId, 'signature.keyId');
-  const issuedAt = requireTime(signature.issuedAt, 'signature.issuedAt');
-  const expiresAt = requireTime(signature.expiresAt, 'signature.expiresAt');
+  if (
+    !signature ||
+    typeof signature !== 'object' ||
+    Array.isArray(signature) ||
+    ArrayBuffer.isView(signature)
+  ) {
+    throw new CompositionError(
+      'ATTESTATION_INVALID',
+      'Signature input must be an object.',
+      'signature'
+    );
+  }
+  const principal = requireToken(
+    ownField(signature, 'principal'),
+    'signature.principal'
+  );
+  const keyId = requireToken(ownField(signature, 'keyId'), 'signature.keyId');
+  const issuedAt = requireTime(
+    ownField(signature, 'issuedAt'),
+    'signature.issuedAt'
+  );
+  const expiresAt = requireTime(
+    ownField(signature, 'expiresAt'),
+    'signature.expiresAt'
+  );
   if (expiresAt <= issuedAt)
     throw new CompositionError(
       'ATTESTATION_INVALID',
       'expiresAt must be after issuedAt.',
       'signature.expiresAt'
     );
-  if (
-    !(signature.signature instanceof Uint8Array) ||
-    signature.signature.length !== 64
-  ) {
+  const sigBytes = copyNonDetachedUint8Array(ownField(signature, 'signature'));
+  if (!sigBytes || sigBytes.length !== 64) {
     throw new CompositionError(
       'ATTESTATION_INVALID',
       'Ed25519 signatures are 64 bytes.',
@@ -152,9 +278,10 @@ export function withCompositionSignature(
     issuedAt,
     expiresAt,
   };
-  if (signature.keyringRoot)
+  const rawKeyringRoot = ownField(signature, 'keyringRoot');
+  if (rawKeyringRoot !== undefined)
     envelope.keyringRoot = requireDigest(
-      signature.keyringRoot,
+      rawKeyringRoot,
       'signature.keyringRoot',
       'ATTESTATION_INVALID'
     );
@@ -163,10 +290,10 @@ export function withCompositionSignature(
     ...parsed,
     signature: {
       ...envelope,
-      signature: encodeBase64(signature.signature),
+      signature: encodeBase64(sigBytes),
       signatureRoot: rooted(SIGNATURE_DOMAIN, {
         payload,
-        signature: signature.signature,
+        signature: sigBytes,
       } as unknown as CborValue),
     },
   };
@@ -397,14 +524,15 @@ function resolvePublicKey(
   keyring: KnowledgeAuthorityKeyringV1 | undefined,
   now: number
 ): Uint8Array {
-  if (publicKey) {
-    if (publicKey.length !== 32)
+  if (publicKey !== undefined) {
+    const copiedKey = copyNonDetachedUint8Array(publicKey);
+    if (!copiedKey || copiedKey.length !== 32)
       throw new CompositionError(
         'ATTESTATION_KEY_MISMATCH',
         'Ed25519 public keys are 32 bytes.',
         'publicKey'
       );
-    return publicKey;
+    return copiedKey;
   }
   if (!keyring)
     throw new CompositionError(
@@ -417,7 +545,7 @@ function resolvePublicKey(
       key.principal === signature.principal &&
       key.keyId === signature.keyId &&
       key.algorithm === 'Ed25519' &&
-      key.publicKey.length === 32
+      copyNonDetachedUint8Array(key.publicKey)?.length === 32
   );
   const matches = identity.filter(
     (key) =>
@@ -438,7 +566,14 @@ function resolvePublicKey(
       'Keyring does not contain exactly one matching Ed25519 key.',
       'signature.keyId'
     );
-  return matches[0].publicKey;
+  const matchedKey = copyNonDetachedUint8Array(matches[0].publicKey);
+  if (!matchedKey || matchedKey.length !== 32)
+    throw new CompositionError(
+      'ATTESTATION_KEY_MISMATCH',
+      'Ed25519 public keys are 32 bytes.',
+      'signature.keyId'
+    );
+  return matchedKey;
 }
 
 async function verifyEd25519(

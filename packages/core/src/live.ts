@@ -504,7 +504,14 @@ function prepareLiveQueryOptions(opts: QueryOptions): QueryOptions {
       semantic = value;
       continue;
     }
-    sanitizedRecord[key] = value;
+    // Define rather than assign: an own "__proto__" option must stay data
+    // instead of becoming the sanitized options' prototype.
+    Object.defineProperty(sanitizedRecord, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
   }
   if (!hasOwnSemantic && own(opts, 'semantic')) {
     hasOwnSemantic = true;

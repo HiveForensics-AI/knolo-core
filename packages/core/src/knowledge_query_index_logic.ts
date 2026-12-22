@@ -244,42 +244,125 @@ export function candidateObjectIdsForKnowledgeQueryIndexV1(
   if (planKind !== null) {
     intersect(checkedOwnPosting(safeIndex.kindPostings, planKind));
   }
-  for (let i = 0; i < planFilters.length; i += 1) {
+  const filterCount = planFilters.length;
+  for (let i = 0; i < filterCount; i += 1) {
     if (!hasOwn(planFilters, i)) {
       throw new Error('Malformed V5 query plan filters.');
     }
     const filter = planFilters[i];
-    if (
-      !isPlainObject(filter) ||
-      !hasOwn(filter, 'field') ||
-      typeof filter.field !== 'string' ||
-      !hasOwn(filter, 'value')
-    ) {
+    if (!isPlainObject(filter) || !hasOwn(filter, 'field') || !hasOwn(filter, 'value')) {
       throw new Error('Malformed V5 query plan filter.');
     }
-    intersect(filterPostings(safeIndex, filter.field, filter.value));
+    const field = filter.field;
+    const value = filter.value;
+    if (typeof field !== 'string') {
+      throw new Error('Malformed V5 query plan filter.');
+    }
+    intersect(filterPostings(safeIndex, field, value));
+  }
+  if (planFilters.length !== filterCount) {
+    throw new Error('Malformed V5 query plan filters.');
   }
   if (candidate) return candidate;
   const fallback = new Set<Digest>();
-  for (let i = 0; i < objectIds.length; i += 1) {
-    if (!hasOwn(objectIds, i) || typeof objectIds[i] !== 'string') {
+  const objectCount = objectIds.length;
+  for (let i = 0; i < objectCount; i += 1) {
+    if (!hasOwn(objectIds, i)) {
       throw new Error('V5 query index object IDs are malformed.');
     }
-    fallback.add(objectIds[i]);
+    const id = objectIds[i];
+    if (typeof id !== 'string') {
+      throw new Error('V5 query index object IDs are malformed.');
+    }
+    fallback.add(id);
+  }
+  if (objectIds.length !== objectCount) {
+    throw new Error('V5 query index object IDs are malformed.');
   }
   return fallback;
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag
 )?.get;
-const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
 const sharedArrayBufferByteLength =
   typeof SharedArrayBuffer === 'function'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const dataViewByteLengthGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const mapSizeGetter = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const setSizeGetter = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const dateValueOf = Date.prototype.valueOf;
+const regExpSourceGetter = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const promiseThen = Promise.prototype.then;
+const numberValueOf = Number.prototype.valueOf;
+const stringValueOf = String.prototype.valueOf;
+const booleanValueOf = Boolean.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const bigIntValueOf =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const objectToString = Object.prototype.toString;
+const errorIsError = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
+const noop = (): void => {};
+
+function hasInternalSlot(
+  fn: (() => unknown) | undefined,
+  value: unknown
+): boolean {
+  if (!fn) return false;
+  try {
+    fn.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasErrorBrand(value: object): boolean {
+  if (errorIsError?.(value)) return true;
+  if (hasOwn(value, Symbol.toStringTag)) return true;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (
+      proto !== null &&
+      proto !== Object.prototype &&
+      Symbol.toStringTag in value
+    ) {
+      return true;
+    }
+    return objectToString.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
 
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
@@ -294,37 +377,75 @@ function ownField<T = unknown>(
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  if (typedArrayTagGetter) {
+    try {
+      if (typedArrayTagGetter.call(value) !== undefined) return false;
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  if (hasInternalSlot(dataViewByteLengthGetter, value)) return false;
+  if (hasInternalSlot(arrayBufferByteLengthGetter, value)) return false;
+  if (hasInternalSlot(sharedArrayBufferByteLength, value)) return false;
+  if (hasInternalSlot(mapSizeGetter, value)) return false;
+  if (hasInternalSlot(setSizeGetter, value)) return false;
+  if (hasInternalSlot(dateValueOf, value)) return false;
+  if (hasInternalSlot(regExpSourceGetter, value)) return false;
+  if (hasInternalSlot(numberValueOf, value)) return false;
+  if (hasInternalSlot(stringValueOf, value)) return false;
+  if (hasInternalSlot(booleanValueOf, value)) return false;
+  if (hasInternalSlot(symbolValueOf, value)) return false;
+  if (hasInternalSlot(bigIntValueOf, value)) return false;
+  try {
+    weakMapHas.call(value, value);
+    return false;
+  } catch {
+    /* not a WeakMap */
+  }
+  try {
+    weakSetHas.call(value, value);
+    return false;
+  } catch {
+    /* not a WeakSet */
+  }
+  try {
+    promiseThen.call(value, noop, noop);
+    return false;
+  } catch {
+    /* not a Promise */
+  }
+  if (hasErrorBrand(value)) return false;
+  if (objectToString.call(value) === '[object Arguments]') return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
-  try {
-    return typedArrayTagGetter?.call(value) === 'Uint8Array';
-  } catch {
-    return false;
+  if (typedArrayTagGetter) {
+    try {
+      return typedArrayTagGetter.call(value) === 'Uint8Array';
+    } catch {
+      return false;
+    }
   }
+  return value instanceof Uint8Array;
 }
 
 function copyNonDetachedBytes(value: unknown): Uint8Array | null {
   if (!isUint8Array(value)) return null;
   try {
-    const buffer = value.buffer;
-    let isShared = false;
-    if (sharedArrayBufferByteLength) {
-      try {
-        sharedArrayBufferByteLength.call(buffer);
-        isShared = true;
-      } catch {
-        isShared = false;
-      }
-    }
-    if (!isShared) {
-      arrayBufferSlice.call(buffer, 0, 0);
-    }
-    return Uint8Array.from(value);
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : value.buffer;
+    const byteOffset = typedArrayByteOffsetGetter
+      ? (typedArrayByteOffsetGetter.call(value) as number)
+      : value.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? (typedArrayByteLengthGetter.call(value) as number)
+      : value.byteLength;
+    return new Uint8Array(buffer, byteOffset, byteLength).slice();
   } catch {
     return null;
   }
@@ -346,12 +467,20 @@ function checkedOwnPosting(
   if (!Array.isArray(value)) {
     throw new Error('V5 query index postings are malformed.');
   }
+  const len = value.length;
   const copied: Digest[] = [];
-  for (let i = 0; i < value.length; i += 1) {
-    if (!hasOwn(value, i) || typeof value[i] !== 'string') {
+  for (let i = 0; i < len; i += 1) {
+    if (!hasOwn(value, i)) {
       throw new Error('V5 query index postings are malformed.');
     }
-    copied.push(value[i]);
+    const item = value[i];
+    if (typeof item !== 'string') {
+      throw new Error('V5 query index postings are malformed.');
+    }
+    copied.push(item);
+  }
+  if (value.length !== len) {
+    throw new Error('V5 query index postings are malformed.');
   }
   return copied;
 }

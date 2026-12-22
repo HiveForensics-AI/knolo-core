@@ -10,6 +10,106 @@ import {
   type CborValue,
   type Digest,
 } from './cbor.js';
+
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferDetachedGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer !== 'undefined'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+
+function isRealArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !arrayBufferByteLengthGetter) {
+    return false;
+  }
+  try {
+    arrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !sharedArrayBufferByteLengthGetter
+  ) {
+    return false;
+  }
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
+  if (arrayBufferDetachedGetter) {
+    return Boolean(arrayBufferDetachedGetter.call(buffer));
+  }
+  try {
+    arrayBufferSlice.call(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyNonDetachedUint8Array(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (typedArrayTagGetter?.call(value) !== 'Uint8Array') return null;
+    const buffer = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isRealArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return null;
+    } else if (!isRealSharedArrayBuffer(buffer)) {
+      return null;
+    }
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(value))
+      : (value as Uint8Array).byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+    return copy;
+  } catch {
+    return null;
+  }
+}
 import { mountPackFromBuffer } from './pack.runtime.js';
 import { inspectPackV4 } from './pack.v4.js';
 import { sha256Hex } from './utils/sha256.js';
@@ -502,7 +602,8 @@ function cloneOwnedRecord(
 
 /** Clone values crossing the verified-reader boundary, including nested data. */
 function cloneOwnedValue(value: unknown): unknown {
-  if (value instanceof Uint8Array) return value.slice();
+  const copied = copyNonDetachedUint8Array(value);
+  if (copied !== null) return copied;
   if (Array.isArray(value)) return value.map((entry) => cloneOwnedValue(entry));
   if (value && typeof value === 'object') {
     const copy: Record<string, unknown> = {};
@@ -1252,7 +1353,7 @@ function asRecord(value: CborValue): Record<string, CborValue> {
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    value instanceof Uint8Array
+    ArrayBuffer.isView(value)
   )
     throw new Error('Expected V5 CBOR map.');
   return value as Record<string, CborValue>;
@@ -1270,9 +1371,9 @@ function asNumber(value: CborValue | undefined): number {
   return n;
 }
 function asBytesValue(value: CborValue | undefined): Uint8Array {
-  if (!(value instanceof Uint8Array))
-    throw new Error('Expected V5 byte string.');
-  return value;
+  const copied = copyNonDetachedUint8Array(value);
+  if (!copied) throw new Error('Expected V5 byte string.');
+  return copied;
 }
 function asStringArray(value: CborValue | undefined): string[] {
   if (!Array.isArray(value)) throw new Error('Expected V5 text array.');
@@ -1294,7 +1395,26 @@ function asDigestRecord(value: CborValue | undefined): Record<string, Digest> {
   );
 }
 function asBytes(input: ArrayBufferLike | Uint8Array): Uint8Array {
-  return input instanceof Uint8Array ? input : new Uint8Array(input);
+  const copiedU8 = copyNonDetachedUint8Array(input);
+  if (copiedU8 !== null) return copiedU8;
+  if (isRealArrayBuffer(input)) {
+    if (isDetachedArrayBuffer(input)) {
+      throw new Error('Expected non-detached V5 image bytes.');
+    }
+    const copy = new Uint8Array(
+      Number(arrayBufferByteLengthGetter!.call(input))
+    );
+    copy.set(new Uint8Array(input));
+    return copy;
+  }
+  if (isRealSharedArrayBuffer(input)) {
+    const copy = new Uint8Array(
+      Number(sharedArrayBufferByteLengthGetter!.call(input))
+    );
+    copy.set(new Uint8Array(input));
+    return copy;
+  }
+  throw new Error('Expected V5 image bytes as Uint8Array or ArrayBuffer.');
 }
 function isV4Artifact(bytes: Uint8Array): boolean {
   return (

@@ -57,12 +57,29 @@ const FRONTIER_LABEL: Record<Frontier, string> = {
   F_A: 'AUTHORITY',
 };
 
+const mapSizeGetter = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+
+function isRealMap(value: unknown): value is Map<unknown, unknown> {
+  if (!value || typeof value !== 'object' || !mapSizeGetter) return false;
+  try {
+    mapSizeGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function ownProp(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
 }
 
 function isValidKarSession(value: unknown): value is KarSession {
@@ -74,16 +91,18 @@ function isValidKarSession(value: unknown): value is KarSession {
     typeof ownProp(image, 'knowledgeRoot') === 'string' &&
     isPlainRecord(roots) &&
     typeof ownProp(roots, 'semanticRoot') === 'string' &&
-    ownProp(value, 'objects') instanceof Map &&
-    ownProp(value, 'texts') instanceof Map &&
-    ownProp(value, 'nodeById') instanceof Map &&
+    isRealMap(ownProp(value, 'objects')) &&
+    isRealMap(ownProp(value, 'texts')) &&
+    isRealMap(ownProp(value, 'nodeById')) &&
     isPlainRecord(ownProp(value, 'graph')) &&
     isPlainRecord(ownProp(value, 'indexes')) &&
     ownProp(value, 'projection') !== undefined
   );
 }
 
-function cloneFrontiers(frontiers: Record<Frontier, string[]>): Record<Frontier, string[]> {
+function cloneFrontiers(
+  frontiers: Record<Frontier, string[]>
+): Record<Frontier, string[]> {
   return {
     F_S: [...frontiers.F_S],
     F_O: [...frontiers.F_O],
@@ -98,7 +117,10 @@ function cloneFrontiers(frontiers: Record<Frontier, string[]>): Record<Frontier,
  * Applicability and necessity are filled only when the session and plan
  * recompute the same certificate. Missing inputs stay null.
  */
-export function explainKarResult(session: KarSession, result: KarEvaluation | KarResult): KarExplanation {
+export function explainKarResult(
+  session: KarSession,
+  result: KarEvaluation | KarResult
+): KarExplanation {
   if (!isValidKarSession(session)) {
     throw new TypeError('explainKarResult requires a valid KAR session.');
   }
@@ -106,32 +128,52 @@ export function explainKarResult(session: KarSession, result: KarEvaluation | Ka
 }
 
 /** Explain a certificate without inventing image or graph facts. */
-export function explainKarCertificate(result: KarEvaluation | KarResult): KarExplanation {
+export function explainKarCertificate(
+  result: KarEvaluation | KarResult
+): KarExplanation {
   return buildExplanation(null, result);
 }
 
-function buildExplanation(session: KarSession | null, result: KarEvaluation | KarResult): KarExplanation {
+function buildExplanation(
+  session: KarSession | null,
+  result: KarEvaluation | KarResult
+): KarExplanation {
   const certificate = certificateOf(result);
   if (!certificate) {
-    throw new Error('explainKarResult requires a KAR evaluation or certificate.');
+    throw new Error(
+      'explainKarResult requires a KAR evaluation or certificate.'
+    );
   }
   const evaluation = isEvaluation(result) ? result : null;
-  const evaluationRecord = evaluation as unknown as Record<string, unknown> | null;
-  const rawPlan = evaluationRecord ? ownProp(evaluationRecord, 'plan') : undefined;
+  const evaluationRecord = evaluation as unknown as Record<
+    string,
+    unknown
+  > | null;
+  const rawPlan = evaluationRecord
+    ? ownProp(evaluationRecord, 'plan')
+    : undefined;
   const plan = rawPlan ? validatePlan(rawPlan) : null;
-  const rawProposition = evaluationRecord ? ownProp(evaluationRecord, 'proposition') : undefined;
-  const proposition = typeof rawProposition === 'string' ? rawProposition : null;
-  const rawSelectedEvidence = evaluationRecord ? ownProp(evaluationRecord, 'selectedEvidence') : undefined;
+  const rawProposition = evaluationRecord
+    ? ownProp(evaluationRecord, 'proposition')
+    : undefined;
+  const proposition =
+    typeof rawProposition === 'string' ? rawProposition : null;
+  const rawSelectedEvidence = evaluationRecord
+    ? ownProp(evaluationRecord, 'selectedEvidence')
+    : undefined;
   const sessionMatches = Boolean(
     session &&
     session.image.knowledgeRoot === certificate.roots.knowledgeRoot &&
     session.roots.semanticRoot === certificate.roots.semanticRoot
   );
   const selected = new Set(certificate.evidenceIds);
-  const choiceById = new Map(certificate.choices.map((choice) => [choice.evidenceId, choice]));
-  const admissions = sessionMatches && session && plan && proposition !== null
-    ? admissionsFor(session, plan, proposition, certificate)
-    : null;
+  const choiceById = new Map(
+    certificate.choices.map((choice) => [choice.evidenceId, choice])
+  );
+  const admissions =
+    sessionMatches && session && plan && proposition !== null
+      ? admissionsFor(session, plan, proposition, certificate)
+      : null;
 
   const evidence: KarExplanationEvidence[] = [];
   const seen = new Set<string>();
@@ -143,11 +185,21 @@ function buildExplanation(session: KarSession | null, result: KarEvaluation | Ka
     const requirements = admissions
       ? uniqueRequirements(admissions, witness.evidenceId, witness.frontier)
       : [];
-    const applicable = admissions ? applicableEvidence(admissions, witness.evidenceId, witness.frontier) : null;
-    const necessary = selected.has(witness.evidenceId) && plan && admissions
-      ? !coversPlan(plan, admissions, session?.texts ?? new Map(), certificate.evidenceIds.filter((id) => id !== witness.evidenceId))
+    const applicable = admissions
+      ? applicableEvidence(admissions, witness.evidenceId, witness.frontier)
       : null;
-    const relations = witness.path.filter((step) => step.relation).map((step) => step.relation!);
+    const necessary =
+      selected.has(witness.evidenceId) && plan && admissions
+        ? !coversPlan(
+            plan,
+            admissions,
+            session?.texts ?? new Map(),
+            certificate.evidenceIds.filter((id) => id !== witness.evidenceId)
+          )
+        : null;
+    const relations = witness.path
+      .filter((step) => step.relation)
+      .map((step) => step.relation!);
     evidence.push({
       evidenceId: witness.evidenceId,
       frontier: witness.frontier,
@@ -157,24 +209,36 @@ function buildExplanation(session: KarSession | null, result: KarEvaluation | Ka
       relations,
       applicable,
       requirements,
-      necessaryForSelectedSet: certificate.status === 'SATISFIED' ? necessary : null,
-      reason: evidenceReason(certificate.status, selected.has(witness.evidenceId), necessary, requirements),
+      necessaryForSelectedSet:
+        certificate.status === 'SATISFIED' ? necessary : null,
+      reason: evidenceReason(
+        certificate.status,
+        selected.has(witness.evidenceId),
+        necessary,
+        requirements
+      ),
     });
   }
 
-  const abstention = certificate.status === 'SATISFIED' ? null : {
-    status: certificate.status,
-    reason: abstentionReason(certificate),
-  };
-  const bound = certificate.status === 'CLOSURE_BOUND_EXCEEDED' || certificate.status === 'SEARCH_BOUND_EXCEEDED'
-    ? { code: certificate.status, reason: abstentionReason(certificate) }
-    : null;
+  const abstention =
+    certificate.status === 'SATISFIED'
+      ? null
+      : {
+          status: certificate.status,
+          reason: abstentionReason(certificate),
+        };
+  const bound =
+    certificate.status === 'CLOSURE_BOUND_EXCEEDED' ||
+    certificate.status === 'SEARCH_BOUND_EXCEEDED'
+      ? { code: certificate.status, reason: abstentionReason(certificate) }
+      : null;
 
   const explanation: KarExplanation = {
     status: certificate.status,
     anchor: {
       mode: plan?.anchor.mode ?? null,
-      procedure: plan?.anchor.mode === 'recompute' ? plan.anchor.procedure : null,
+      procedure:
+        plan?.anchor.mode === 'recompute' ? plan.anchor.procedure : null,
       witness: plan?.anchor.mode === 'supplied' ? plan.anchor.witness : null,
       anchorRoot: certificate.roots.anchorRoot,
     },
@@ -186,16 +250,16 @@ function buildExplanation(session: KarSession | null, result: KarEvaluation | Ka
           frontiers: Array.isArray(row.frontiers) ? [...row.frontiers] : [],
         }))
       : certificate.evidenceIds.map((id) => {
-      const object = sessionMatches ? session?.objects.get(id) : undefined;
-      const row: KarSelectedEvidence = {
-        id,
-        frontiers: choiceById.get(id)?.frontiers ?? [],
-      };
-      if (object?.text !== undefined) row.text = object.text;
-      if (object?.source !== undefined) row.source = object.source;
-      if (object?.metadata !== undefined) row.metadata = object.metadata;
-      return row;
-    }),
+          const object = sessionMatches ? session?.objects.get(id) : undefined;
+          const row: KarSelectedEvidence = {
+            id,
+            frontiers: choiceById.get(id)?.frontiers ?? [],
+          };
+          if (object?.text !== undefined) row.text = object.text;
+          if (object?.source !== undefined) row.source = object.source;
+          if (object?.metadata !== undefined) row.metadata = object.metadata;
+          return row;
+        }),
     evidence,
     coverage: certificate.decision.coverage,
     abstention,
@@ -215,31 +279,50 @@ export function renderKarExplanation(explanation: KarExplanation): string {
     !isPlainRecord(ownProp(explanation, 'frontiers')) ||
     !Array.isArray(ownProp(explanation, 'evidence'))
   ) {
-    throw new TypeError('renderKarExplanation requires a valid KarExplanation object.');
+    throw new TypeError(
+      'renderKarExplanation requires a valid KarExplanation object.'
+    );
   }
   const lines: string[] = [];
   lines.push(`status ${explanation.status}`);
   if (explanation.grounding) lines.push(explanation.grounding);
-  if (explanation.anchor.anchorRoot) lines.push(`anchor-root ${explanation.anchor.anchorRoot}`);
+  if (explanation.anchor.anchorRoot)
+    lines.push(`anchor-root ${explanation.anchor.anchorRoot}`);
   for (const frontier of FRONTIERS) {
-    lines.push(`frontier ${frontier} ${(explanation.frontiers[frontier] ?? []).join(',')}`);
+    lines.push(
+      `frontier ${frontier} ${(explanation.frontiers[frontier] ?? []).join(',')}`
+    );
   }
   for (const row of explanation.evidence) {
-    lines.push([
-      row.selected ? 'selected' : 'frontier-member',
-      row.evidenceId,
-      `frontier ${row.frontier}`,
-      `anchor ${row.anchorId ?? 'lexical'}`,
-      `relations ${row.relations.join(',') || 'none'}`,
-      `applicable ${row.applicable === null ? 'unknown' : row.applicable}`,
-      `requirements ${row.requirements.join(',') || 'none'}`,
-      `necessary ${row.necessaryForSelectedSet === null ? 'unknown' : row.necessaryForSelectedSet}`,
-      row.reason,
-    ].join(' | '));
+    lines.push(
+      [
+        row.selected ? 'selected' : 'frontier-member',
+        row.evidenceId,
+        `frontier ${row.frontier}`,
+        `anchor ${row.anchorId ?? 'lexical'}`,
+        `relations ${row.relations.join(',') || 'none'}`,
+        `applicable ${row.applicable === null ? 'unknown' : row.applicable}`,
+        `requirements ${row.requirements.join(',') || 'none'}`,
+        `necessary ${row.necessaryForSelectedSet === null ? 'unknown' : row.necessaryForSelectedSet}`,
+        row.reason,
+      ].join(' | ')
+    );
   }
-  if (explanation.abstention) lines.push(`abstention ${explanation.abstention.reason}`);
+  if (explanation.abstention)
+    lines.push(`abstention ${explanation.abstention.reason}`);
   if (explanation.roots) {
-    for (const name of ['knowledgeRoot', 'semanticRoot', 'queryRoot', 'planRoot', 'anchorRoot', 'frontierRoot', 'frontierWitnessRoot', 'evidenceSetRoot', 'decisionRoot', 'karRoot'] as const) {
+    for (const name of [
+      'knowledgeRoot',
+      'semanticRoot',
+      'queryRoot',
+      'planRoot',
+      'anchorRoot',
+      'frontierRoot',
+      'frontierWitnessRoot',
+      'evidenceSetRoot',
+      'decisionRoot',
+      'karRoot',
+    ] as const) {
       lines.push(`root ${name} ${explanation.roots[name]}`);
     }
   }
@@ -256,7 +339,9 @@ export function renderKarEvaluation(evaluation: KarEvaluation): string {
     !isPlainRecord(ownProp(evaluation, 'certificate')) ||
     !isPlainRecord(ownProp(evaluation, 'image'))
   ) {
-    throw new TypeError('renderKarEvaluation requires a valid KarEvaluation object.');
+    throw new TypeError(
+      'renderKarEvaluation requires a valid KarEvaluation object.'
+    );
   }
   const lines: string[] = [];
   lines.push('STATUS');
@@ -268,7 +353,9 @@ export function renderKarEvaluation(evaluation: KarEvaluation): string {
     const members = evaluation.frontiers[frontier];
     if (members.length === 0) lines.push('(none)');
     for (const id of members) {
-      const row = byId.get(id) ?? evaluation.selectedEvidence.find((item) => item.id === id);
+      const row =
+        byId.get(id) ??
+        evaluation.selectedEvidence.find((item) => item.id === id);
       const source = row?.source ? `  ${row.source}` : '';
       const text = row?.text ? `  ${row.text}` : '';
       lines.push(`${id}${source}${text}`);
@@ -292,7 +379,12 @@ export function renderKarEvaluation(evaluation: KarEvaluation): string {
   return lines.join('\n');
 }
 
-function admissionsFor(session: KarSession, plan: Plan, proposition: string, certificate: KarResult) {
+function admissionsFor(
+  session: KarSession,
+  plan: Plan,
+  proposition: string,
+  certificate: KarResult
+) {
   const validated = validatePlan(plan);
   if (!validated) return null;
   const recomputed = evaluateBound({
@@ -314,39 +406,69 @@ function admissionsFor(session: KarSession, plan: Plan, proposition: string, cer
   const nodeIds = new Set(session.nodeById.keys());
   const resolved = resolveAnchor(proposition, nodeIds, validated.anchor);
   if (resolved.rejected) return null;
-  const closed = closeFrontiers(session.graph, validated, resolved.commitment.nodes, session.indexes);
+  const closed = closeFrontiers(
+    session.graph,
+    validated,
+    resolved.commitment.nodes,
+    session.indexes
+  );
   if (!closed.ok) return null;
-  if (canonicalize(closed.witnesses) !== canonicalize(certificate.witnesses)) return null;
-  if (canonicalize(closed.frontiers) !== canonicalize(certificate.frontiers)) return null;
+  if (canonicalize(closed.witnesses) !== canonicalize(certificate.witnesses))
+    return null;
+  if (canonicalize(closed.frontiers) !== canonicalize(certificate.frontiers))
+    return null;
   return closed.admissions;
 }
 
 function uniqueRequirements(
-  admissions: readonly { evidenceId: string; frontier: Frontier; applicable: boolean; requirements: string[] }[],
+  admissions: readonly {
+    evidenceId: string;
+    frontier: Frontier;
+    applicable: boolean;
+    requirements: string[];
+  }[],
   evidenceId: string,
-  frontier: Frontier,
+  frontier: Frontier
 ): string[] {
   const found = new Set<string>();
   for (const admission of admissions) {
-    if (admission.evidenceId !== evidenceId || admission.frontier !== frontier || !admission.applicable) continue;
+    if (
+      admission.evidenceId !== evidenceId ||
+      admission.frontier !== frontier ||
+      !admission.applicable
+    )
+      continue;
     for (const requirement of admission.requirements) found.add(requirement);
   }
   return [...found].sort();
 }
 
 function applicableEvidence(
-  admissions: readonly { evidenceId: string; frontier: Frontier; applicable: boolean }[],
+  admissions: readonly {
+    evidenceId: string;
+    frontier: Frontier;
+    applicable: boolean;
+  }[],
   evidenceId: string,
-  frontier: Frontier,
+  frontier: Frontier
 ): boolean | null {
-  const rows = admissions.filter((admission) => admission.evidenceId === evidenceId && admission.frontier === frontier);
+  const rows = admissions.filter(
+    (admission) =>
+      admission.evidenceId === evidenceId && admission.frontier === frontier
+  );
   if (rows.length === 0) return null;
   return rows.some((admission) => admission.applicable);
 }
 
-function evidenceReason(status: Status, selected: boolean, necessary: boolean | null, requirements: string[]): string {
+function evidenceReason(
+  status: Status,
+  selected: boolean,
+  necessary: boolean | null,
+  requirements: string[]
+): string {
   if (!selected) return 'left out of the selected set';
-  if (status !== 'SATISFIED') return 'listed on a frontier while the decision did not select a set';
+  if (status !== 'SATISFIED')
+    return 'listed on a frontier while the decision did not select a set';
   if (necessary === null) return 'selected; necessity was not recomputed';
   if (necessary) {
     return requirements.length > 0
@@ -375,28 +497,39 @@ function abstentionReason(certificate: KarResult): string {
       const pair = certificate.decision.coverage[frontier];
       return pair.required > 0 && pair.covered < pair.required;
     });
-    const populated = FRONTIERS.filter((frontier) => certificate.frontiers[frontier].length > 0);
+    const populated = FRONTIERS.filter(
+      (frontier) => certificate.frontiers[frontier].length > 0
+    );
     const which = unmet.length > 0 ? unmet.join(',') : 'requirements';
     return `unsatisfied ${which}; returned evidence count ${certificate.evidenceIds.length}; populated frontiers ${populated.join(',') || 'none'}; no top-k fallback`;
   }
-  if (status === 'GRAPH_NOT_BOUND') return 'the committed evidence graph is not bound to this knowledge image';
-  if (status === 'ANCHOR_REJECTED') return 'the supplied anchor names a node outside the committed graph';
-  if (status === 'CLOSURE_BOUND_EXCEEDED') return 'closure exceeded a plan resource bound and the frontiers were emptied';
-  if (status === 'SEARCH_BOUND_EXCEEDED') return 'exact cover exceeded maxCoverVisits before a minimum set was proven; the selected set is empty';
+  if (status === 'GRAPH_NOT_BOUND')
+    return 'the committed evidence graph is not bound to this knowledge image';
+  if (status === 'ANCHOR_REJECTED')
+    return 'the supplied anchor names a node outside the committed graph';
+  if (status === 'CLOSURE_BOUND_EXCEEDED')
+    return 'closure exceeded a plan resource bound and the frontiers were emptied';
+  if (status === 'SEARCH_BOUND_EXCEEDED')
+    return 'exact cover exceeded maxCoverVisits before a minimum set was proven; the selected set is empty';
   if (status === 'PLAN_INVALID') return 'the plan is not a valid KAR plan';
-  if (status === 'GRAPH_INVALID') return 'the image or committed evidence graph is not valid';
+  if (status === 'GRAPH_INVALID')
+    return 'the image or committed evidence graph is not valid';
   return status;
 }
 
 function witnessOrder(left: Witness, right: Witness): number {
-  if (left.frontier !== right.frontier) return left.frontier < right.frontier ? -1 : 1;
-  if (left.evidenceId !== right.evidenceId) return left.evidenceId < right.evidenceId ? -1 : 1;
+  if (left.frontier !== right.frontier)
+    return left.frontier < right.frontier ? -1 : 1;
+  if (left.evidenceId !== right.evidenceId)
+    return left.evidenceId < right.evidenceId ? -1 : 1;
   const a = left.anchorId ?? '';
   const b = right.anchorId ?? '';
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function isEvaluation(value: KarEvaluation | KarResult): value is KarEvaluation {
+function isEvaluation(
+  value: KarEvaluation | KarResult
+): value is KarEvaluation {
   return (
     isPlainRecord(value) &&
     Object.prototype.hasOwnProperty.call(value, 'certificate') &&

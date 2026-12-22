@@ -23,6 +23,18 @@ function ownField<T = unknown>(obj: unknown, key: string): T | undefined {
   return Object.prototype.hasOwnProperty.call(obj, key) ? (obj[key] as T) : undefined;
 }
 
+function requireDense(value: readonly unknown[], path: string): void {
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) {
+      throw new CortexError(
+        'CORTEX_TRACE_INVALID',
+        'Trace arrays must not be sparse.',
+        path,
+      );
+    }
+  }
+}
+
 export function validateCortexTrace(input: unknown): CortexTraceV1 {
   if (!isPlainRecord(input)) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Cortex trace must be an object.', 'trace');
@@ -77,7 +89,26 @@ export function validateCortexTrace(input: unknown): CortexTraceV1 {
   ) {
     throw new CortexError('CORTEX_ROOT_MISMATCH', 'Trace roots do not match the trace body.', 'receipt');
   }
-  return trace;
+  const receiptSnapshot: CortexTraceV1['receipt'] = {
+    traceRoot: ownField(receipt, 'traceRoot') as string,
+    answerRoot: ownField(receipt, 'answerRoot') as string,
+    evidenceRoot: ownField(receipt, 'evidenceRoot') as string,
+  };
+  if (createdAt !== undefined) receiptSnapshot.createdAt = createdAt as string;
+  const karPlan = ownField(trace, 'karPlan');
+  return {
+    format: CORTEX_TRACE_FORMAT,
+    question,
+    questionDigest: questionDigest as string,
+    image,
+    policy,
+    rounds,
+    selectedEvidence: selected,
+    answer,
+    receipt: receiptSnapshot,
+    ...(karEvaluations !== undefined ? { karEvaluations } : {}),
+    ...(karPlan !== undefined ? { karPlan } : {}),
+  };
 }
 
 function readImage(image: CortexImageIdentity): CortexImageIdentity {
@@ -139,6 +170,7 @@ function readRounds(rounds: CortexRoundV1[], policy: CortexPolicyV1): CortexRoun
   if (!Array.isArray(rounds) || rounds.length < 1 || rounds.length > policy.maxRounds) {
     throw new CortexError('CORTEX_TRACE_INVALID', 'Trace rounds are missing or over the policy cap.', 'rounds');
   }
+  requireDense(rounds, 'rounds');
   return rounds.map((round, index) => {
     if (!round || round.round !== index + 1) throw new CortexError('CORTEX_TRACE_INVALID', 'Round numbers must start at 1.', `rounds.${index}.round`);
     if (typeof round.query !== 'string' || typeof round.normalizedQuery !== 'string' || typeof round.reason !== 'string') {
@@ -147,14 +179,23 @@ function readRounds(rounds: CortexRoundV1[], policy: CortexPolicyV1): CortexRoun
     if (!Array.isArray(round.lexicalHitIds) || round.lexicalHitIds.length > policy.maxCandidatesPerRound) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'Round hits exceed the candidate cap.', `rounds.${index}.lexicalHitIds`);
     }
+    requireDense(round.lexicalHitIds, `rounds.${index}.lexicalHitIds`);
     if (new Set(round.lexicalHitIds).size !== round.lexicalHitIds.length) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'Round hits must be unique.', `rounds.${index}.lexicalHitIds`);
     }
     const hits = new Set(round.lexicalHitIds);
-    if (!Array.isArray(round.selectedIds) || round.selectedIds.some((id) => !hits.has(id))) {
+    if (!Array.isArray(round.selectedIds)) {
       throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A selected id is not in that round.', `rounds.${index}.selectedIds`);
     }
-    if (!Array.isArray(round.rejected) || round.rejected.some((item) => !hits.has(item?.id) || typeof item.reason !== 'string')) {
+    requireDense(round.selectedIds, `rounds.${index}.selectedIds`);
+    if (round.selectedIds.some((id) => !hits.has(id))) {
+      throw new CortexError('CORTEX_EVIDENCE_UNBOUND', 'A selected id is not in that round.', `rounds.${index}.selectedIds`);
+    }
+    if (!Array.isArray(round.rejected)) {
+      throw new CortexError('CORTEX_TRACE_INVALID', 'Rejected evidence is invalid.', `rounds.${index}.rejected`);
+    }
+    requireDense(round.rejected, `rounds.${index}.rejected`);
+    if (round.rejected.some((item) => !hits.has(item?.id) || typeof item.reason !== 'string')) {
       throw new CortexError('CORTEX_TRACE_INVALID', 'Rejected evidence is invalid.', `rounds.${index}.rejected`);
     }
     readReceipt(round.queryReceipt, round.normalizedQuery);
@@ -163,7 +204,7 @@ function readRounds(rounds: CortexRoundV1[], policy: CortexPolicyV1): CortexRoun
 }
 
 function readReceipt(receipt: CortexQueryReceiptV1, normalizedQuery: string): void {
-  if (!receipt || receipt.normalizedQuery !== normalizedQuery) {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt) || receipt.normalizedQuery !== normalizedQuery) {
     throw new CortexError('CORTEX_RECEIPT_MISMATCH', 'Round receipt does not match the normalized query.', 'queryReceipt');
   }
   if (receipt.kind === 'v4-receipt') {
