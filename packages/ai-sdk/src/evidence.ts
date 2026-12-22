@@ -14,6 +14,12 @@ export const CORTEX_VERIFY_STATEMENT =
   'Verification checks that the trace matches the image. It does not mean the answer is true.';
 
 export function assertPlanSize(plan: unknown): void {
+  if (!plan || typeof plan !== 'object' || Array.isArray(plan)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      'KAR plan must be a JSON object.'
+    );
+  }
   let encoded: string;
   try {
     const serialized = JSON.stringify(plan);

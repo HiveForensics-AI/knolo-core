@@ -8,7 +8,7 @@ test('assertPlanSize rejects non-JSON-serializable values with KnoloPluginError'
   const circular = {};
   circular.self = circular;
 
-  for (const bad of [circular, { id: 1n }, undefined]) {
+  for (const bad of [circular, { id: 1n }, undefined, null, [], 'text', 42]) {
     assert.throws(
       () => assertPlanSize(bad),
       (err) => err instanceof KnoloPluginError && err.code === 'QUERY_INVALID'
