@@ -1917,6 +1917,16 @@ function parseSimpleYaml(content) {
     const line = raw.trim();
 
     while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
+      // A YAML sequence may start in the same column as its key. Keep
+      // that list for each dash, but pop it for a sibling mapping key.
+      const top = stack[stack.length - 1];
+      if (
+        indent === top.indent &&
+        Array.isArray(top.value) &&
+        line.startsWith('- ')
+      ) {
+        break;
+      }
       stack.pop();
     }
 
