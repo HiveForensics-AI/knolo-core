@@ -7,15 +7,41 @@ import { pipeline } from 'node:stream/promises';
 
 export const MAX_ARTIFACT_BYTES = 250 * 1024 * 1024;
 
-export async function downloadBlobToTemp(url, {
-  tempDir,
-  expectedSize = 0,
-  fetchImpl = globalThis.fetch,
-} = {}) {
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function isPlainOptions(value) {
+  if (!value || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  try { Date.prototype.getTime.call(value); return false; } catch {}
+  try { RegExp.prototype.exec.call(value, ''); return false; } catch {}
+  try { Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get?.call(value); return false; } catch {}
+  try { Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get?.call(value); return false; } catch {}
+  return true;
+}
+
+export async function downloadBlobToTemp(url, options = {}) {
+  if (typeof url !== 'string' || url.includes('\0')) {
+    throw new Error('Blob URL must be a valid HTTPS URL string.');
+  }
+  if (!isPlainOptions(options)) {
+    throw new Error('downloadBlobToTemp options must be a plain object.');
+  }
+  const tempDir = HAS_OWN.call(options, 'tempDir') ? options.tempDir : undefined;
+  const rawExpectedSize = HAS_OWN.call(options, 'expectedSize') ? options.expectedSize : undefined;
+  const expectedSize = rawExpectedSize === undefined ? 0 : rawExpectedSize;
+  const rawFetchImpl = HAS_OWN.call(options, 'fetchImpl') ? options.fetchImpl : undefined;
+  const fetchImpl = rawFetchImpl === undefined ? globalThis.fetch : rawFetchImpl;
+  if (typeof tempDir !== 'string' || !tempDir.trim() || tempDir.includes('\0')) {
+    throw new Error('downloadBlobToTemp tempDir must be a non-empty string.');
+  }
   const blobUrl = new URL(url);
   if (blobUrl.protocol !== 'https:') throw new Error('Blob URL must use HTTPS.');
   if (typeof fetchImpl !== 'function') throw new Error('This Node runtime does not provide fetch.');
-  if (!Number.isSafeInteger(expectedSize) || expectedSize < 0) throw new Error('Manifest sizeBytes is invalid.');
+  if (!Number.isSafeInteger(expectedSize) || expectedSize < 0 || Object.is(expectedSize, -0)) {
+    throw new Error('Manifest sizeBytes is invalid.');
+  }
   if (expectedSize > MAX_ARTIFACT_BYTES) throw new Error('Artifact exceeds Hub’s 250 MB limit.');
 
   let response;
