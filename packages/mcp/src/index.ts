@@ -17,7 +17,7 @@ function hasCallerKiteMount(config: KnoloMcpConfig): boolean {
   );
 }
 
-export function createKnoloMcpServer(options: {
+type ServerOptions = {
   service: KnoloOpenClawService;
   agentId: string;
   sessionId?: string;
@@ -26,9 +26,18 @@ export function createKnoloMcpServer(options: {
   hasKite?: boolean;
   refresh?: ImageRefresh;
   beforeRead?: () => Promise<void>;
-}): McpServer {
+};
+
+export function createKnoloMcpServer(options: ServerOptions): McpServer {
+  return buildServer(options);
+}
+
+function buildServer(
+  options: ServerOptions,
+  beforeSearchOrStatus?: ImageRefresh
+): McpServer {
   const server = new McpServer({ name: 'knolo', version: '0.2.6' });
-  registerKnoloTools(server, options);
+  registerKnoloTools(server, options, beforeSearchOrStatus);
   return server;
 }
 
@@ -84,7 +93,7 @@ export async function openKnoloMcp(configPath: string): Promise<{
     ),
   });
   const rebuild = createRebuildRunner();
-  const beforeRead = async (): Promise<void> => {
+  const beforeSearchOrStatus = async (): Promise<void> => {
     try {
       const current = await loadKnoloMcpConfigFile(configPath);
       if (current.autoRebuild) {
@@ -96,18 +105,20 @@ export async function openKnoloMcp(configPath: string): Promise<{
     await refresh();
   };
   const createServer = (): McpServer =>
-    createKnoloMcpServer({
-      service,
-      agentId: config.agentId,
-      ...(config.sessionId === undefined
-        ? {}
-        : { sessionId: config.sessionId }),
-      maxHits: config.maxHits,
-      graphs,
-      hasKite: hasCallerKiteMount(config),
-      refresh,
-      beforeRead,
-    });
+    buildServer(
+      {
+        service,
+        agentId: config.agentId,
+        ...(config.sessionId === undefined
+          ? {}
+          : { sessionId: config.sessionId }),
+        maxHits: config.maxHits,
+        graphs,
+        hasKite: hasCallerKiteMount(config),
+        refresh,
+      },
+      beforeSearchOrStatus
+    );
   let defaultServer: McpServer | undefined;
   return {
     config,

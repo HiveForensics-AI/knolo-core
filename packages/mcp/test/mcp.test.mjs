@@ -2740,6 +2740,67 @@ async function kiteDocs() {
   };
 }
 
+test('KITE tools refresh installed pins without running the rebuild hook', async () => {
+  const { config, root, image } = await fixture({ objects: kiteObjects() });
+  config.mounts[0].kite = {};
+  const next = imageWith(['The revised policy requires contractor approval.']);
+  const nextPath = path.join(root, 'revised.v5');
+  const nextConfig = path.join(root, 'revised.json');
+  await writeFile(nextPath, next.bytes);
+  await writeFile(
+    nextConfig,
+    JSON.stringify({
+      ...config,
+      mounts: [
+        {
+          ...config.mounts[0],
+          path: nextPath,
+          sha256: hash(next.bytes),
+          stateRoot: next.stateRoot,
+        },
+      ],
+    })
+  );
+  config.autoRebuild = {
+    command: process.execPath,
+    args: [
+      '-e',
+      "require('node:fs').copyFileSync(process.argv[1], process.argv[2])",
+      nextConfig,
+      path.join(root, 'knolo-mcp.json'),
+    ],
+  };
+  const { client, configPath } = await serveFile(config, root);
+  try {
+    const args = {
+      mountId: 'support-policy',
+      ...(await kiteDocs()),
+      asOf: '2026-11-10',
+    };
+    const evaluation = await call(client, 'knolo_kite_evaluate', args);
+    assert.notEqual(evaluation.isError, true, textOf(evaluation));
+    const { certificate } = evaluation.structuredContent;
+    assert.equal(certificate.stateRoot, image.stateRoot);
+    const verify = () =>
+      call(client, 'knolo_kite_verify', { ...args, certificate });
+    const verified = await verify();
+    assert.equal(verified.structuredContent.ok, true, textOf(verified));
+
+    // Status can install the new pin. Restoring the original config by hand
+    // must also be visible on the next verification, without another rebuild.
+    const status = await call(client, 'knolo_status');
+    assert.equal(status.structuredContent.mounts[0].stateRoot, next.stateRoot);
+    const changed = await verify();
+    assert.equal(changed.structuredContent.ok, false, textOf(changed));
+    await writeFile(configPath, JSON.stringify(config));
+    const restored = await verify();
+    assert.equal(restored.structuredContent.ok, true, textOf(restored));
+  } finally {
+    await client.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('kite tools evaluate a certificate and fail closed', async () => {
   const docs = await kiteDocs();
   const plain = await fixture();

@@ -35,7 +35,8 @@ export function registerKnoloTools(
     hasKite?: boolean;
     refresh?: ImageRefresh;
     beforeRead?: () => Promise<void>;
-  }
+  },
+  beforeSearchOrStatus?: ImageRefresh
 ): void {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new KnoloPluginError(
@@ -94,13 +95,16 @@ export function registerKnoloTools(
       'beforeRead must be a function when provided.'
     );
   }
-  const prepare = async () => {
+  const prepareRead = async () => {
     if (beforeRead) {
       await beforeRead();
       return;
     }
     await refresh?.();
   };
+  // A file-backed rebuild can replace the image under evaluation. KITE
+  // should refresh installed pins without asking the hook to change them.
+  const prepare = beforeSearchOrStatus ?? prepareRead;
 
   server.registerTool(
     'knolo_search',
@@ -230,7 +234,7 @@ export function registerKnoloTools(
       service,
       agentId,
       ...(sessionId === undefined ? {} : { sessionId }),
-      prepare,
+      prepare: prepareRead,
     });
   }
 }
