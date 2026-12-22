@@ -355,3 +355,247 @@ test('executeKnowledgeAgentRunV1 clones initialRun, step run/lastToolResult, and
   // Mutable state preserved across steps.
   assert.equal(result.run.events.at(-1).payload.finalCount, 3);
 });
+
+function withSpyGetter(target, counter, key = 'task') {
+  Object.defineProperty(target, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      counter.reads += 1;
+      throw new Error(`unexpected getter read for ${key}`);
+    },
+  });
+  return target;
+}
+
+function makeBrandedRejectCases() {
+  const strip = (obj) => Object.setPrototypeOf(obj, null);
+  const rejectedPromise = strip(Promise.reject(new Error('rejected-brand')));
+  return [
+    ['null-proto Error', strip(new Error('boom'))],
+    ['null-proto Date', strip(new Date(1))],
+    ['null-proto Map', strip(new Map())],
+    ['null-proto Set', strip(new Set())],
+    ['null-proto WeakMap', strip(new WeakMap())],
+    ['null-proto WeakSet', strip(new WeakSet())],
+    ['null-proto resolved Promise', strip(Promise.resolve('ok'))],
+    ['null-proto rejected Promise', rejectedPromise],
+    ['null-proto RegExp', strip(/abc/)],
+    ['null-proto ArrayBuffer', strip(new ArrayBuffer(4))],
+    ['null-proto boxed Boolean', strip(new Boolean(true))],
+    ['null-proto boxed Number', strip(new Number(1))],
+    ['null-proto boxed String', strip(new String('a'))],
+    ['null-proto boxed BigInt', strip(Object(1n))],
+    ['null-proto boxed Symbol', strip(Object(Symbol('s')))],
+    ['Object.create(Error.prototype)', Object.create(Error.prototype)],
+    ['Error.prototype', Error.prototype],
+  ];
+}
+
+test('executeKnowledgeAgentRunV1 rejects prototype-stripped built-in brands and own Symbol.toStringTag without structuredClone or getter reads', async () => {
+  const originalStructuredClone = globalThis.structuredClone;
+  let cloneCalls = 0;
+  globalThis.structuredClone = () => {
+    cloneCalls += 1;
+    throw new Error('structuredClone must not be called');
+  };
+
+  try {
+    const run = makeRun({ task: 'lookup' });
+    for (const [label, candidate] of makeBrandedRejectCases()) {
+      const counter = { reads: 0 };
+      if (candidate !== Error.prototype) {
+        withSpyGetter(candidate, counter);
+      }
+      await assert.rejects(
+        () =>
+          executeKnowledgeAgentRunV1({
+            run,
+            input: candidate,
+            executeStep: () => ({ kind: 'complete' }),
+          }),
+        /Malformed V5 run input/i,
+        `${label} as input must be rejected`
+      );
+      assert.equal(counter.reads, 0, `${label} must not trigger getter reads`);
+
+      await assert.rejects(
+        () =>
+          executeKnowledgeAgentRunV1({
+            run,
+            input: { nested: candidate },
+            executeStep: () => ({ kind: 'complete' }),
+          }),
+        /Malformed V5 run input/i,
+        `${label} nested in input must be rejected`
+      );
+      assert.equal(
+        counter.reads,
+        0,
+        `${label} nested in input must not trigger getter reads`
+      );
+    }
+
+    // Prototype-stripped Error must also be rejected as agent, toolPolicy, and run before snapshotting.
+    const errAgent = Object.setPrototypeOf(new Error('agent-err'), null);
+    const agentCounter = { reads: 0 };
+    withSpyGetter(errAgent, agentCounter, 'id');
+    await assert.rejects(
+      () =>
+        executeKnowledgeAgentRunV1({
+          run,
+          input: { task: 'lookup' },
+          agent: errAgent,
+          executeStep: () => ({ kind: 'complete' }),
+        }),
+      /AgentDefinitionV1/i
+    );
+    assert.equal(agentCounter.reads, 0);
+
+    const errPolicy = Object.setPrototypeOf(new Error('policy-err'), null);
+    const policyCounter = { reads: 0 };
+    withSpyGetter(errPolicy, policyCounter, 'mode');
+    await assert.rejects(
+      () =>
+        executeKnowledgeAgentRunV1({
+          run,
+          input: { task: 'lookup' },
+          agent: { id: 'universal-agent', toolPolicy: errPolicy },
+          executeStep: () => ({ kind: 'complete' }),
+        }),
+      /toolPolicy/i
+    );
+    assert.equal(policyCounter.reads, 0);
+
+    const errRun = Object.setPrototypeOf(new Error('run-err'), null);
+    const runCounter = { reads: 0 };
+    withSpyGetter(errRun, runCounter, 'version');
+    await assert.rejects(
+      () =>
+        executeKnowledgeAgentRunV1({
+          run: errRun,
+          input: { task: 'lookup' },
+          executeStep: () => ({ kind: 'complete' }),
+        }),
+      /Malformed V5 durable run/i
+    );
+    assert.equal(runCounter.reads, 0);
+
+    // Own Symbol.toStringTag with a throwing getter must be rejected without invoking the getter.
+    let tagCalls = 0;
+    const tagCounter = { reads: 0 };
+    const tagged = Object.create(null);
+    Object.defineProperty(tagged, Symbol.toStringTag, {
+      enumerable: false,
+      configurable: true,
+      get() {
+        tagCalls += 1;
+        throw new Error('Symbol.toStringTag getter must not run');
+      },
+    });
+    withSpyGetter(tagged, tagCounter);
+    await assert.rejects(
+      () =>
+        executeKnowledgeAgentRunV1({
+          run,
+          input: tagged,
+          executeStep: () => ({ kind: 'complete' }),
+        }),
+      /Malformed V5 run input/i
+    );
+    assert.equal(tagCalls, 0);
+    assert.equal(tagCounter.reads, 0);
+
+    // Legitimate Object.create(null) records remain accepted.
+    const nullInput = Object.create(null);
+    nullInput.task = 'lookup';
+    const nullNested = Object.create(null);
+    nullNested.k = 'v';
+    nullInput.meta = nullNested;
+
+    const nullPolicy = Object.create(null);
+    nullPolicy.mode = 'allow';
+    nullPolicy.tools = ['search'];
+    const nullAgent = Object.create(null);
+    nullAgent.id = 'universal-agent';
+    nullAgent.toolPolicy = nullPolicy;
+
+    const ok = await executeKnowledgeAgentRunV1({
+      run: makeRun(nullInput),
+      input: nullInput,
+      agent: nullAgent,
+      now: () => 10,
+      executeStep: ({ input }) => ({
+        kind: 'complete',
+        result: { task: input.task, metaKey: input.meta.k },
+      }),
+    });
+    assert.equal(ok.status, 'completed');
+    assert.equal(ok.run.events.at(-1).payload.task, 'lookup');
+    assert.equal(ok.run.events.at(-1).payload.metaKey, 'v');
+
+    assert.equal(cloneCalls, 0);
+  } finally {
+    globalThis.structuredClone = originalStructuredClone;
+  }
+});
+
+test('executeKnowledgeAgentRunV1 rejects prototype-stripped Error and built-in brands when Error.isError is absent (Node 20/22 sim)', async () => {
+  const errorIsErrorDesc = Object.getOwnPropertyDescriptor(Error, 'isError');
+  const originalStructuredClone = globalThis.structuredClone;
+  let cloneCalls = 0;
+  globalThis.structuredClone = () => {
+    cloneCalls += 1;
+    throw new Error('structuredClone must not be called');
+  };
+
+  try {
+    if (errorIsErrorDesc) {
+      delete Error.isError;
+    }
+    assert.equal(Error.isError, undefined);
+    const mod = await import('../dist/index.js?no-is-error=1');
+    const run = makeRun({ task: 'lookup' });
+
+    for (const [label, candidate] of makeBrandedRejectCases()) {
+      const counter = { reads: 0 };
+      if (candidate !== Error.prototype) {
+        withSpyGetter(candidate, counter);
+      }
+      await assert.rejects(
+        () =>
+          mod.executeKnowledgeAgentRunV1({
+            run,
+            input: candidate,
+            executeStep: () => ({ kind: 'complete' }),
+          }),
+        /Malformed V5 run input/i,
+        `${label} must be rejected without Error.isError`
+      );
+      assert.equal(
+        counter.reads,
+        0,
+        `${label} must not trigger getter reads without Error.isError`
+      );
+    }
+
+    const nullInput = Object.create(null);
+    nullInput.task = 'lookup';
+    const ok = await mod.executeKnowledgeAgentRunV1({
+      run: makeRun(nullInput),
+      input: nullInput,
+      now: () => 10,
+      executeStep: ({ input }) => ({
+        kind: 'complete',
+        result: { task: input.task },
+      }),
+    });
+    assert.equal(ok.status, 'completed');
+    assert.equal(cloneCalls, 0);
+  } finally {
+    globalThis.structuredClone = originalStructuredClone;
+    if (errorIsErrorDesc) {
+      Object.defineProperty(Error, 'isError', errorIsErrorDesc);
+    }
+  }
+});
