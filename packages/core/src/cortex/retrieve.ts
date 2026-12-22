@@ -2,7 +2,7 @@ import { digest } from '../experimental/kar/canonicalize.js';
 import { isKnowledgeImageV5, mountKnowledgeImageV5, type KnowledgeImageV5, type KnowledgeObjectV1 } from '../knowledge_image_v5.js';
 import { queryKnowledgeImageV5 } from '../knowledge_query_v5.js';
 import { mountPackFromBuffer, type Pack } from '../pack.runtime.js';
-import { packDigest, queryWithReceipt } from '../receipt.js';
+import { packDigest, queryWithReceipt, type QueryReceipt } from '../receipt.js';
 import { normalize } from '../tokenize.js';
 import { sha256Hex } from '../utils/sha256.js';
 import { getTextDecoder, getTextEncoder } from '../utils/utf8.js';
@@ -22,6 +22,14 @@ export type CortexRetriever = (input: { query: string; limit: number }) => Corte
 
 export type CortexRetrieverResult = {
   hits: Array<{ id: string; score?: number }>;
+};
+
+export type CortexRetrieval = {
+  hits: RetrievedHit[];
+  receipt: CortexQueryReceiptV1;
+  normalizedQuery: string;
+  /** Full V4 receipt behind `receipt.replayHash`. Verification reads it for older traces. */
+  v4Receipt?: QueryReceipt;
 };
 
 export type CortexMounted = {
@@ -64,7 +72,7 @@ export async function retrieveHits(
   query: string,
   retriever: CortexRetriever | undefined,
   queryEmbedding?: Float32Array,
-): Promise<{ hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string }> {
+): Promise<CortexRetrieval> {
   if (!mounted || typeof mounted !== 'object' || Array.isArray(mounted)) {
     throw new CortexError('CORTEX_IMAGE_INVALID', 'Mounted image is invalid.', 'image');
   }
@@ -135,7 +143,7 @@ function retrieveV4(
   query: string,
   normalizedQuery: string,
   queryEmbedding?: Float32Array,
-): { hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string } {
+): CortexRetrieval {
   const rawAllowSemantic = Object.prototype.hasOwnProperty.call(policy, 'allowSemanticRerank')
     ? policy.allowSemanticRerank
     : undefined;
@@ -165,6 +173,7 @@ function retrieveV4(
       packDigest: receiptHit.packDigest,
       normalizedQuery,
     },
+    v4Receipt: receiptHit,
   };
 }
 

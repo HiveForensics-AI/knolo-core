@@ -23,6 +23,10 @@ const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'buffer'
 )?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
 const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
@@ -31,6 +35,10 @@ const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
 )?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
   typeof SharedArrayBuffer !== 'undefined'
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
@@ -38,13 +46,27 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
     : undefined;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
 }
 
 function isDetachedArrayBuffer(buffer: unknown): boolean {
   if (!buffer || typeof buffer !== 'object') return false;
+  if (ARRAY_BUFFER_DETACHED_GETTER) {
+    try {
+      if (ARRAY_BUFFER_DETACHED_GETTER.call(buffer) === true) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
   try {
     new DataView(buffer as ArrayBufferLike);
     return false;
@@ -55,7 +77,6 @@ function isDetachedArrayBuffer(buffer: unknown): boolean {
 
 function isUint8ArrayLike(value: unknown): value is Uint8Array {
   if (!value || typeof value !== 'object') return false;
-  if (value instanceof Uint8Array) return true;
   if (!ArrayBuffer.isView(value) || !TYPED_ARRAY_TAG_GETTER) return false;
   try {
     return TYPED_ARRAY_TAG_GETTER.call(value) === 'Uint8Array';
@@ -65,9 +86,9 @@ function isUint8ArrayLike(value: unknown): value is Uint8Array {
 }
 
 function isArrayBufferLike(value: unknown): value is ArrayBuffer {
-  if (!value || typeof value !== 'object') return false;
-  if (value instanceof ArrayBuffer) return true;
-  if (!ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+    return false;
+  }
   try {
     ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
     return true;
@@ -80,12 +101,11 @@ function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
   if (
     !value ||
     typeof value !== 'object' ||
-    typeof SharedArrayBuffer === 'undefined'
+    typeof SharedArrayBuffer === 'undefined' ||
+    !SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER
   ) {
     return false;
   }
-  if (value instanceof SharedArrayBuffer) return true;
-  if (!SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
   try {
     SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
     return true;
@@ -97,16 +117,19 @@ function isSharedArrayBufferLike(value: unknown): value is SharedArrayBuffer {
 function copyBinaryToArrayBuffer(src: unknown): ArrayBuffer {
   if (isUint8ArrayLike(src)) {
     const backing = TYPED_ARRAY_BUFFER_GETTER
-      ? TYPED_ARRAY_BUFFER_GETTER.call(src)
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(src) as ArrayBufferLike)
       : src.buffer;
     if (isDetachedArrayBuffer(backing)) {
       throw new TypeError('mountPack src buffer is detached.');
     }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(src))
+      : src.byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
       ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(src))
       : src.byteLength;
     const copy = new Uint8Array(byteLength);
-    copy.set(src);
+    copy.set(new Uint8Array(backing, byteOffset, byteLength));
     return copy.buffer;
   }
   if (isArrayBufferLike(src)) {

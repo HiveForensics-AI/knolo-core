@@ -70,13 +70,30 @@ export type Ed25519AuthorityKeyringV1 = {
 
 export type UnsignedKnowledgeKeyRotationV1 = Omit<KnowledgeKeyRotationRecordV1, 'signature'>;
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag,
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer',
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset',
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength',
 )?.get;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength',
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached',
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
@@ -130,7 +147,13 @@ function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
 }
 
 function isDetachedArrayBuffer(buffer: ArrayBuffer): boolean {
-  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) return true;
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      return ARRAY_BUFFER_DETACHED.call(buffer) === true;
+    } catch {
+      return true;
+    }
+  }
   try {
     new Uint8Array(buffer, 0, 0);
     return false;
@@ -143,16 +166,27 @@ function snapshotUint8Array(value: unknown): Uint8Array | undefined {
   if (!ArrayBuffer.isView(value) || TYPED_ARRAY_TO_STRING_TAG?.call(value) !== 'Uint8Array') {
     return undefined;
   }
-  const view = value as Uint8Array;
-  const buffer = view.buffer;
-  if (isArrayBuffer(buffer)) {
-    if (isDetachedArrayBuffer(buffer)) return undefined;
-  } else if (!isSharedArrayBuffer(buffer)) {
+  try {
+    const buffer = TYPED_ARRAY_BUFFER
+      ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike)
+      : (value as Uint8Array).buffer;
+    if (isArrayBuffer(buffer)) {
+      if (isDetachedArrayBuffer(buffer)) return undefined;
+    } else if (!isSharedArrayBuffer(buffer)) {
+      return undefined;
+    }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET
+      ? Number(TYPED_ARRAY_BYTE_OFFSET.call(value))
+      : (value as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH
+      ? Number(TYPED_ARRAY_BYTE_LENGTH.call(value))
+      : (value as Uint8Array).byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(buffer, byteOffset, byteLength));
+    return copy;
+  } catch {
     return undefined;
   }
-  const copy = new Uint8Array(view.byteLength);
-  copy.set(new Uint8Array(buffer, view.byteOffset, view.byteLength));
-  return copy;
 }
 
 function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {

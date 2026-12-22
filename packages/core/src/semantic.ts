@@ -120,17 +120,26 @@ function float32ToFloat16(value: number): number {
 
   if (halfExp <= 0) {
     if (halfExp < -10) return sign;
-    mantissa = (mantissa | 0x800000) >>> (1 - halfExp);
-    if (mantissa & 0x1000) mantissa += 0x2000;
-    return sign | (mantissa >>> 13);
+    // Round the full 24-bit significand to the half subnormal grid, ties to
+    // even, matching IEEE 754 binary16 conversion.
+    const full = mantissa | 0x800000;
+    const shift = 14 - halfExp;
+    const roundBit = 1 << (shift - 1);
+    const retained = full >>> shift;
+    const remainder = full & (roundBit - 1);
+    const roundUp =
+      (full & roundBit) !== 0 && (remainder !== 0 || (retained & 1) === 1);
+    return sign | (retained + (roundUp ? 1 : 0));
   }
 
   if (mantissa & 0x1000) {
-    mantissa += 0x2000;
-    if (mantissa & 0x800000) {
-      mantissa = 0;
-      halfExp += 1;
-      if (halfExp >= 0x1f) return sign | 0x7c00;
+    if ((mantissa & 0xfff) !== 0 || (mantissa & 0x2000) !== 0) {
+      mantissa += 0x2000;
+      if (mantissa & 0x800000) {
+        mantissa = 0;
+        halfExp += 1;
+        if (halfExp >= 0x1f) return sign | 0x7c00;
+      }
     }
   }
 

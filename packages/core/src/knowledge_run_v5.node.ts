@@ -215,6 +215,42 @@ function hasOwn(obj: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayPrototype,
+  'byteLength'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+
+function copyUint8ArrayViaSlots(value: Uint8Array): Uint8Array {
+  const buffer = typedArrayBufferGetter
+    ? (typedArrayBufferGetter.call(value) as ArrayBufferLike)
+    : value.buffer;
+  if (types.isArrayBuffer(buffer)) {
+    arrayBufferSlice.call(buffer, 0, 0);
+  } else if (!types.isSharedArrayBuffer(buffer)) {
+    throw new Error('Malformed V5 durable run.');
+  }
+  const byteOffset = typedArrayByteOffsetGetter
+    ? Number(typedArrayByteOffsetGetter.call(value))
+    : value.byteOffset;
+  const byteLength = typedArrayByteLengthGetter
+    ? Number(typedArrayByteLengthGetter.call(value))
+    : value.byteLength;
+  const view = new Uint8Array(buffer, byteOffset, byteLength);
+  const copy = new Uint8Array(byteLength);
+  copy.set(view);
+  return copy;
+}
+
 function snapshotValue(
   value: unknown,
   depth: number,
@@ -232,7 +268,7 @@ function snapshotValue(
   }
   if (types.isUint8Array(value)) {
     try {
-      return Uint8Array.from(value);
+      return copyUint8ArrayViaSlots(value);
     } catch {
       throw new Error('Malformed V5 durable run.');
     }

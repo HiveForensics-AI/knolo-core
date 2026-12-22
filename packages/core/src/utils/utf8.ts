@@ -10,6 +10,117 @@ export type TextEncoderLike = { encode: (s: string) => Uint8Array };
 
 const REPLACEMENT = '\uFFFD';
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get as ((this: unknown) => ArrayBufferLike) | undefined;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get as ((this: unknown) => number) | undefined;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get as ((this: unknown) => number) | undefined;
+const dataViewBufferGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get as ((this: unknown) => ArrayBufferLike) | undefined;
+const dataViewByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteOffset'
+)?.get as ((this: unknown) => number) | undefined;
+const dataViewByteLengthGetter = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get as ((this: unknown) => number) | undefined;
+const arrayBufferByteLengthGetter = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get as ((this: unknown) => number) | undefined;
+const sharedArrayBufferByteLengthGetter =
+  typeof SharedArrayBuffer === 'function'
+    ? (Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get as ((this: unknown) => number) | undefined)
+    : undefined;
+
+function isSharedArrayBuffer(value: unknown): value is SharedArrayBuffer {
+  if (!sharedArrayBufferByteLengthGetter) return false;
+  try {
+    sharedArrayBufferByteLengthGetter.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readViewBytes(
+  input: unknown,
+  bufferGetter: ((this: unknown) => ArrayBufferLike) | undefined,
+  byteOffsetGetter: ((this: unknown) => number) | undefined,
+  byteLengthGetter: ((this: unknown) => number) | undefined
+): Uint8Array | undefined {
+  if (!bufferGetter || !byteOffsetGetter || !byteLengthGetter) return undefined;
+  let buffer: ArrayBufferLike;
+  try {
+    buffer = bufferGetter.call(input);
+  } catch {
+    return undefined;
+  }
+  try {
+    const byteOffset = byteOffsetGetter.call(input);
+    const byteLength = byteLengthGetter.call(input);
+    if (byteLength === 0) return new Uint8Array(0);
+    const view = new Uint8Array(buffer, byteOffset, byteLength);
+    return isSharedArrayBuffer(buffer) ? view.slice() : view;
+  } catch {
+    // A view backed by a detached ArrayBuffer decodes as empty in TextDecoder.
+    return new Uint8Array(0);
+  }
+}
+
+function toUtf8ByteView(input: unknown): Uint8Array {
+  if (input === undefined) return new Uint8Array(0);
+  const fromView =
+    readViewBytes(
+      input,
+      typedArrayBufferGetter,
+      typedArrayByteOffsetGetter,
+      typedArrayByteLengthGetter
+    ) ??
+    readViewBytes(
+      input,
+      dataViewBufferGetter,
+      dataViewByteOffsetGetter,
+      dataViewByteLengthGetter
+    );
+  if (fromView) return fromView;
+  if (arrayBufferByteLengthGetter) {
+    try {
+      const byteLength = arrayBufferByteLengthGetter.call(input);
+      return byteLength === 0
+        ? new Uint8Array(0)
+        : new Uint8Array(input as ArrayBuffer, 0, byteLength);
+    } catch {
+      // Not an ArrayBuffer instance.
+    }
+  }
+  if (sharedArrayBufferByteLengthGetter) {
+    try {
+      const byteLength = sharedArrayBufferByteLengthGetter.call(input);
+      return byteLength === 0
+        ? new Uint8Array(0)
+        : new Uint8Array(input as SharedArrayBuffer, 0, byteLength).slice();
+    } catch {
+      // Not a SharedArrayBuffer instance.
+    }
+  }
+  throw new TypeError(
+    'The "input" argument must be an instance of SharedArrayBuffer, ArrayBuffer or ArrayBufferView.'
+  );
+}
+
 function fromCodePoint(cp: number): string {
   if (cp < 0x10000) return String.fromCharCode(cp);
   const offset = cp - 0x10000;
@@ -24,10 +135,11 @@ export function getTextDecoder(): TextDecoderLike {
   } catch {
     return {
       decode: (u8: Uint8Array) => {
+        const bytes = toUtf8ByteView(u8);
         let out = '';
         let i = 0;
-        while (i < u8.length) {
-          const a = u8[i];
+        while (i < bytes.length) {
+          const a = bytes[i];
           if (a < 0x80) {
             out += String.fromCharCode(a);
             i++;
@@ -59,8 +171,8 @@ export function getTextDecoder(): TextDecoderLike {
           // one U+FFFD for that prefix and read the bad byte again.
           let j = i + 1;
           let seen = 0;
-          while (seen < needed && j < u8.length) {
-            const b = u8[j];
+          while (seen < needed && j < bytes.length) {
+            const b = bytes[j];
             if (b < lower || b > upper) break;
             cp = (cp << 6) | (b & 0x3f);
             lower = 0x80;

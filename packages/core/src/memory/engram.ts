@@ -47,6 +47,7 @@ export type MemoryProvenanceV1 = {
 };
 
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_TO_STRING = Object.prototype.toString;
 const REFLECT_APPLY = Reflect.apply;
 const DATE_GET_TIME = Date.prototype.getTime;
@@ -123,6 +124,10 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
     if (proto !== Object.prototype && proto !== null) return false;
+    // Reject own Symbol.toStringTag before Object.prototype.toString so built-ins
+    // such as Error or arguments cannot spoof '[object Object]' on Node 20 where
+    // Error.isError is unavailable.
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return false;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
     return !hasBuiltinBrand(value);
   } catch {

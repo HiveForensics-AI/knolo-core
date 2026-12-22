@@ -26,9 +26,23 @@ function describeInvalidCode(code: unknown): string {
   }
 }
 
+function defineOwnValue(
+  target: object,
+  key: PropertyKey,
+  value: unknown,
+  enumerable: boolean
+): void {
+  const descriptor = Object.create(null) as PropertyDescriptor;
+  descriptor.value = value;
+  descriptor.writable = true;
+  descriptor.enumerable = enumerable;
+  descriptor.configurable = true;
+  Object.defineProperty(target, key, descriptor);
+}
+
 export class KiteError extends Error {
-  readonly code: KiteCode;
-  readonly path?: string;
+  declare readonly code: KiteCode;
+  declare readonly path?: string;
 
   constructor(code: KiteCode, message: string, path?: string, cause?: unknown) {
     if (typeof code !== 'string' || !KITE_CODE_SET.has(code)) {
@@ -43,18 +57,11 @@ export class KiteError extends Error {
       throw new TypeError('KiteError path must be a string when provided.');
     }
     super(message);
-    this.name = 'KiteError';
-    this.code = code;
-    this.path = path;
+    defineOwnValue(this, 'name', 'KiteError', true);
+    defineOwnValue(this, 'code', code, true);
+    defineOwnValue(this, 'path', path, true);
     if (cause !== undefined) {
-      // Same descriptor as the cause that the Error constructor defines,
-      // built on a null prototype so Object.prototype.get/set pollution cannot break defineProperty.
-      const descriptor = Object.create(null) as PropertyDescriptor;
-      descriptor.value = cause;
-      descriptor.writable = true;
-      descriptor.enumerable = false;
-      descriptor.configurable = true;
-      Object.defineProperty(this, 'cause', descriptor);
+      defineOwnValue(this, 'cause', cause, false);
     }
   }
 }

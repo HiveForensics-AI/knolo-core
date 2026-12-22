@@ -22,6 +22,7 @@ import {
   exactKeys,
   fileSha256,
   isDigest,
+  isRecord,
   requireDigest,
   requireToken,
   rooted,
@@ -30,18 +31,101 @@ import {
 import { CompositionError, type CompositionCode } from './errors.js';
 import { parseExcerpt, verifyBoundedExcerpt } from './excerpt.js';
 
-function own(value: object, key: string | number): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof (Error as unknown as { isError?: (value: unknown) => boolean }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+
+function own(value: object, key: string | number | symbol): boolean {
+  return REFLECT_APPLY(OBJ_HAS_OWN, value, [key]);
 }
 
 function ownField(value: object, key: string | number): unknown {
   return own(value, key) ? (value as Record<string | number, unknown>)[key] : undefined;
 }
 
+function isErrorInstance(value: unknown): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      // Fall through to instanceof check.
+    }
+  }
+  return value instanceof Error;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!isRecord(value)) return false;
+  try {
+    if (isErrorInstance(value)) return false;
+    if (own(value, Symbol.toStringTag)) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+type CachedEntry = { present: boolean; value: unknown };
+
+type CachedMap = {
+  source: Record<string, unknown>;
+  entries: Record<string, CachedEntry>;
+  byteSnapshots: Record<string, Uint8Array>;
+};
+
+function createCachedMap(source: Record<string, unknown>): CachedMap {
+  return {
+    source,
+    entries: Object.create(null),
+    byteSnapshots: Object.create(null),
+  };
+}
+
+function readCachedEntry(map: CachedMap, key: string): CachedEntry {
+  if (own(map.entries, key)) {
+    return map.entries[key];
+  }
+  const present = own(map.source, key);
+  const entry: CachedEntry = present
+    ? { present: true, value: map.source[key] }
+    : { present: false, value: undefined };
+  map.entries[key] = entry;
+  return entry;
+}
+
+function readCachedBytes(map: CachedMap, key: string, path: string): Uint8Array | undefined {
+  if (own(map.byteSnapshots, key)) {
+    return map.byteSnapshots[key].slice();
+  }
+  const entry = readCachedEntry(map, key);
+  if (!entry.present) return undefined;
+  const copy = snapshotBytes(entry.value, path);
+  map.byteSnapshots[key] = copy;
+  return copy.slice();
+}
+
+type VerifyContext = {
+  options: CompositionVerifyOptions;
+  members?: CachedMap;
+  memberMaterials: Record<string, CachedMap>;
+  nested?: CachedMap;
+};
+
+function getMemberMaterial(context: VerifyContext, alias: string, raw: unknown): CachedMap {
+  if (own(context.memberMaterials, alias)) {
+    return context.memberMaterials[alias];
+  }
+  if (!isPlainObject(raw)) {
+    throw new CompositionError('COMPOSITION_INVALID', `Material for ${alias} must be an object.`, alias);
+  }
+  const cache = createCachedMap(raw);
+  context.memberMaterials[alias] = cache;
+  return cache;
 }
 
 function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
@@ -50,12 +134,24 @@ function toOwnedArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
-function requireDenseArray(value: unknown, path: string, code: CompositionCode = 'COMPOSITION_INVALID'): unknown[] {
+function requireDenseArray(
+  value: unknown,
+  path: string,
+  code: CompositionCode = 'COMPOSITION_INVALID',
+  maxLength?: number,
+): unknown[] {
   if (!Array.isArray(value)) {
     throw new CompositionError(code, `${path} must be an array.`, path);
   }
+  const length = value.length;
+  if (typeof length !== 'number' || !Number.isSafeInteger(length) || length < 0 || Object.is(length, -0)) {
+    throw new CompositionError(code, `${path} must have a valid non-negative integer length.`, path);
+  }
+  if (maxLength !== undefined && length > maxLength) {
+    throw new CompositionError(code, `${path} exceeds maximum length of ${maxLength}.`, path);
+  }
   const items: unknown[] = [];
-  for (let i = 0; i < value.length; i += 1) {
+  for (let i = 0; i < length; i += 1) {
     if (!own(value, i)) {
       throw new CompositionError(code, `${path} must not be sparse.`, path);
     }
@@ -264,12 +360,9 @@ export function createCompositionRecord(input: CompositionCreateInput): { record
   if (typeof availability !== 'string' || !AVAILABILITIES.includes(availability)) {
     throw new CompositionError('COMPOSITION_INVALID', 'availability must be material or digest.', 'availability');
   }
-  const rawMembers = requireDenseArray(ownField(input, 'members'), 'members');
+  const rawMembers = requireDenseArray(ownField(input, 'members'), 'members', 'COMPOSITION_INVALID', COMPOSITION_MAX_MEMBERS);
   if (rawMembers.length === 0) {
     throw new CompositionError('COMPOSITION_INVALID', 'A composition needs at least one member.', 'members');
-  }
-  if (rawMembers.length > COMPOSITION_MAX_MEMBERS) {
-    throw new CompositionError('COMPOSITION_INVALID', `A composition accepts at most ${COMPOSITION_MAX_MEMBERS} members.`, 'members');
   }
   const rawHost = ownField(input, 'host');
   const rawPolicy = ownField(input, 'policy');
@@ -286,12 +379,26 @@ export function createCompositionRecord(input: CompositionCreateInput): { record
     if (!isPlainObject(entry)) {
       throw new CompositionError('COMPOSITION_INVALID', `members[${index}] must be an object.`, 'members');
     }
-    const copy: Record<string, unknown> = {};
+    const copy: Record<string, unknown> = Object.create(null);
     for (const key of Object.keys(entry)) {
       copy[key] = entry[key];
     }
     return copy;
   });
+  // Snapshot all v5-image bytes before member callbacks execute so a callback
+  // mutating a caller's backing buffer cannot desynchronize a kar-sidecar from
+  // its bound sibling v5-image member.
+  for (let index = 0; index < memberSnapshots.length; index += 1) {
+    const snapshot = memberSnapshots[index];
+    if (ownField(snapshot, 'kind') === 'v5-image' && own(snapshot, 'bytes')) {
+      const rawBytes = ownField(snapshot, 'bytes');
+      if (rawBytes !== undefined) {
+        const rawAlias = ownField(snapshot, 'alias');
+        const path = typeof rawAlias === 'string' && rawAlias.length > 0 ? rawAlias : `members[${index}]`;
+        snapshot.bytes = snapshotBytes(rawBytes, path);
+      }
+    }
+  }
   const context: CreateContext = {
     members: memberSnapshots,
     domainPackRoot: rawDomainPackRoot as CompositionCreateInput['domainPackRoot'],
@@ -320,11 +427,17 @@ export function verifyCompositionRecord(record: unknown, options: CompositionVer
       return { ok: false, code: 'COMPOSITION_ROOT_MISMATCH', path: 'compositionRoot' };
     }
     const normalizedOptions = normalizeVerifyOptions(options);
+    const context: VerifyContext = {
+      options: normalizedOptions,
+      members: normalizedOptions.members ? createCachedMap(normalizedOptions.members) : undefined,
+      memberMaterials: Object.create(null),
+      nested: normalizedOptions.nested ? createCachedMap(normalizedOptions.nested) : undefined,
+    };
     const statuses = walk(
       parsed,
       [],
       new Set(),
-      normalizedOptions,
+      context,
       normalizedOptions.requireMaterial === true || parsed.availability === 'material',
     );
     return { ok: true, compositionRoot: parsed.compositionRoot, availability: parsed.availability, members: statuses };
@@ -814,8 +927,8 @@ function parseHost(value: unknown): CompositionHost {
 }
 
 function parseMembers(value: unknown): CompositionMember[] {
-  const items = requireDenseArray(value, 'members');
-  if (items.length === 0 || items.length > COMPOSITION_MAX_MEMBERS) {
+  const items = requireDenseArray(value, 'members', 'COMPOSITION_INVALID', COMPOSITION_MAX_MEMBERS);
+  if (items.length === 0) {
     throw new CompositionError('COMPOSITION_INVALID', `members must contain 1–${COMPOSITION_MAX_MEMBERS} entries.`, 'members');
   }
   const members = items.map((entry, index) => parseMember(entry, `members[${index}]`));
@@ -948,7 +1061,7 @@ function parsePolicy(value: unknown, members: CompositionMember[]): CompositionP
 }
 
 function parseEntries(value: unknown, path: string): PolicyEntry[] {
-  const items = requireDenseArray(value, path, 'COMPOSITION_POLICY_INVALID');
+  const items = requireDenseArray(value, path, 'COMPOSITION_POLICY_INVALID', COMPOSITION_MAX_MEMBERS);
   return items.map((entry, index) => {
     if (!isPlainObject(entry)) throw new CompositionError('COMPOSITION_POLICY_INVALID', `${path}[${index}] must be an object.`, path);
     exactKeys(entry, ['alias', 'kind'], `${path}[${index}]`, 'COMPOSITION_POLICY_INVALID');
@@ -1033,7 +1146,7 @@ function walk(
   record: CompositionRecord,
   stack: string[],
   seen: Set<CompositionRecord>,
-  options: CompositionVerifyOptions,
+  context: VerifyContext,
   requireMaterial: boolean,
 ): CompositionMemberStatus[] {
   if (stack.length >= COMPOSITION_MAX_DEPTH) {
@@ -1043,44 +1156,62 @@ function walk(
     throw new CompositionError('COMPOSITION_CYCLE', 'Composition records form a cycle.', 'members');
   }
   seen.add(record);
-  if (options.hostBytes) checkHostBytes(record.host, options.hostBytes);
+  if (context.options.hostBytes) checkHostBytes(record.host, context.options.hostBytes);
   else if (requireMaterial && record.host.kind === 'v5-image') {
     throw new CompositionError('COMPOSITION_MEMBER_MISSING', 'Material composition is missing the host image.', 'host');
   }
   const next = stack.concat(record.compositionRoot);
   const statuses: CompositionMemberStatus[] = [];
   for (const member of record.members) {
-    const supplied = options.members ? ownField(options.members, member.alias) : undefined;
-    const nestedSupply =
-      member.kind === 'composition' && options.nested
-        ? ownField(options.nested, member.compositionRoot)
-        : undefined;
-    if (supplied !== undefined) {
-      checkMemberMaterial(member, supplied, record, options, next, seen);
+    const suppliedEntry = context.members ? readCachedEntry(context.members, member.alias) : undefined;
+    if (suppliedEntry && suppliedEntry.present && suppliedEntry.value !== undefined) {
+      const material = getMemberMaterial(context, member.alias, suppliedEntry.value);
+      checkMemberMaterial(member, material, record, context, next, seen);
       statuses.push({ alias: member.alias, status: 'material' });
     } else if (requireMaterial || (member.kind === 'excerpt' && member.inclusion === 'included')) {
       throw new CompositionError('COMPOSITION_MEMBER_MISSING', `Missing material for ${member.alias}.`, member.alias);
-    } else if (member.kind === 'composition' && nestedSupply !== undefined) {
-      if (!isPlainObject(nestedSupply)) {
-        throw new CompositionError('COMPOSITION_INVALID', `Nested supply for ${member.alias} must be an object.`, member.alias);
+    } else if (member.kind === 'composition' && context.nested) {
+      const nestedEntry = readCachedEntry(context.nested, member.compositionRoot);
+      if (nestedEntry.present && nestedEntry.value !== undefined) {
+        if (!isPlainObject(nestedEntry.value)) {
+          throw new CompositionError('COMPOSITION_INVALID', `Nested supply for ${member.alias} must be an object.`, member.alias);
+        }
+        const supplyCache = createCachedMap(nestedEntry.value);
+        const childMembersEntry = readCachedEntry(supplyCache, 'members');
+        if (childMembersEntry.present && childMembersEntry.value !== undefined && !isPlainObject(childMembersEntry.value)) {
+          throw new CompositionError('COMPOSITION_INVALID', `Nested members for ${member.alias} must be an object.`, member.alias);
+        }
+        const childHostBytesEntry = readCachedEntry(supplyCache, 'hostBytes');
+        const childRecordEntry = readCachedEntry(supplyCache, 'record');
+        checkNested(
+          member,
+          childRecordEntry.present ? childRecordEntry.value : undefined,
+          {
+            options: {
+              ...context.options,
+              members:
+                childMembersEntry.present && childMembersEntry.value !== undefined
+                  ? (childMembersEntry.value as Record<string, MemberMaterial>)
+                  : undefined,
+              hostBytes:
+                childHostBytesEntry.present && childHostBytesEntry.value !== undefined
+                  ? snapshotBytes(childHostBytesEntry.value, `${member.alias}.host`)
+                  : undefined,
+            },
+            members:
+              childMembersEntry.present && childMembersEntry.value !== undefined
+                ? createCachedMap(childMembersEntry.value as Record<string, unknown>)
+                : undefined,
+            memberMaterials: Object.create(null),
+            nested: context.nested,
+          },
+          next,
+          seen,
+        );
+        statuses.push({ alias: member.alias, status: 'material' });
+      } else {
+        statuses.push({ alias: member.alias, status: 'digest-bound' });
       }
-      const childMembers = ownField(nestedSupply, 'members');
-      if (childMembers !== undefined && !isPlainObject(childMembers)) {
-        throw new CompositionError('COMPOSITION_INVALID', `Nested members for ${member.alias} must be an object.`, member.alias);
-      }
-      const childHostBytes = ownField(nestedSupply, 'hostBytes');
-      checkNested(
-        member,
-        ownField(nestedSupply, 'record'),
-        {
-          ...options,
-          members: childMembers as Record<string, MemberMaterial> | undefined,
-          hostBytes: childHostBytes !== undefined ? snapshotBytes(childHostBytes, `${member.alias}.host`) : undefined,
-        },
-        next,
-        seen,
-      );
-      statuses.push({ alias: member.alias, status: 'material' });
     } else {
       statuses.push({ alias: member.alias, status: 'digest-bound' });
     }
@@ -1099,107 +1230,20 @@ function checkHostBytes(host: CompositionHost, bytes: Uint8Array): void {
 
 function checkMemberMaterial(
   member: CompositionMember,
-  material: unknown,
+  material: CachedMap,
   record: CompositionRecord,
-  options: CompositionVerifyOptions,
+  context: VerifyContext,
   stack: string[],
   seen: Set<CompositionRecord>,
 ): void {
-  if (!isPlainObject(material)) {
-    throw new CompositionError('COMPOSITION_INVALID', `Material for ${member.alias} must be an object.`, member.alias);
-  }
-  if (member.kind === 'excerpt' && !own(material, 'excerpt')) {
-    // A parent image or a declared excerptRoot cannot show which objects the
-    // excerpt commits to. Only the excerpt record itself verifies.
-    throw new CompositionError('COMPOSITION_MEMBER_MISSING', `${member.alias} needs its excerpt record.`, member.alias);
-  }
-  if (own(material, 'bytes') && member.kind !== 'domain-pack' && member.kind !== 'composition') {
-    const bytes = snapshotBytes(ownField(material, 'bytes'), member.alias);
-    if (member.kind === 'v5-image') {
-      const image = mountImage(bytes, member.alias);
-      if (fileSha256(bytes) !== member.sha256 || image.stateRoot !== member.stateRoot || image.commit.objectRoot !== member.objectRoot || image.commitDigest !== member.commitDigest) {
-        throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} image does not match the record.`, member.alias);
-      }
-      return;
+  if (member.kind === 'excerpt') {
+    const excerptEntry = readCachedEntry(material, 'excerpt');
+    if (!excerptEntry.present) {
+      // A parent image or a declared excerptRoot cannot show which objects the
+      // excerpt commits to. Only the excerpt record itself verifies.
+      throw new CompositionError('COMPOSITION_MEMBER_MISSING', `${member.alias} needs its excerpt record.`, member.alias);
     }
-    if (member.kind === 'v4-pack') {
-      const inspected = inspectV4(bytes, member.alias);
-      if (fileSha256(bytes) !== member.sha256 || inspected.packDigest !== member.packDigest || inspected.manifestDigest !== member.manifestDigest) {
-        throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} pack does not match the record.`, member.alias);
-      }
-      return;
-    }
-    if (member.kind === 'kar-sidecar') {
-      if (fileSha256(bytes) !== member.sha256) {
-        throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} sidecar bytes do not match.`, member.alias);
-      }
-      const imageBytes = sidecarImageBytes(member, record, options);
-      if (!imageBytes || !options.karBinder) {
-        throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} cannot be bound without its image and a KAR binder.`, member.alias);
-      }
-      const target =
-        member.bindsTo === 'host'
-          ? record.host
-          : record.members.find((item) => item.alias === member.bindsTo);
-      if (!target || target.kind !== 'v5-image') {
-        throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} does not bind to a V5 image.`, member.alias);
-      }
-      const bound = bindKar(options.karBinder, imageBytes, bytes, member.alias);
-      if (
-        bound.semanticRoot !== member.semanticRoot ||
-        bound.knowledgeRoot !== member.knowledgeRoot ||
-        bound.stateRoot !== target.stateRoot ||
-        bound.objectRoot !== target.objectRoot ||
-        bound.commitDigest !== target.commitDigest
-      ) {
-        throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} is not bound to its image.`, member.alias);
-      }
-      return;
-    }
-  }
-  if (own(material, 'files') && member.kind === 'domain-pack') {
-    const files = normalizeFiles(ownField(material, 'files'), member.alias);
-    const filesRoot = compositionFileSetRoot(files.map((file) => ({ path: file.path, sha256: fileSha256(file.bytes) })));
-    if (filesRoot !== member.filesRoot) {
-      throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} filesRoot does not match.`, member.alias);
-    }
-    if (!options.domainPackRoot) {
-      throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${member.alias} needs a domainPackRoot resolver.`, member.alias);
-    }
-    const identity = options.domainPackRoot(files);
-    if (
-      !identity ||
-      !isPlainObject(identity) ||
-      ownField(identity, 'id') !== member.id ||
-      ownField(identity, 'version') !== member.version ||
-      ownField(identity, 'root') !== member.root
-    ) {
-      throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${member.alias} domain pack identity does not match.`, member.alias);
-    }
-    return;
-  }
-  if (own(material, 'record') && member.kind === 'composition') {
-    const childMembers = ownField(material, 'members');
-    if (childMembers !== undefined && !isPlainObject(childMembers)) {
-      throw new CompositionError('COMPOSITION_INVALID', `Nested members for ${member.alias} must be an object.`, member.alias);
-    }
-    const childHostBytes = ownField(material, 'hostBytes');
-    checkNested(
-      member,
-      ownField(material, 'record'),
-      {
-        ...options,
-        members: childMembers as Record<string, MemberMaterial> | undefined,
-        hostBytes: childHostBytes !== undefined ? snapshotBytes(childHostBytes, `${member.alias}.host`) : undefined,
-        nested: options.nested,
-      },
-      stack,
-      seen,
-    );
-    return;
-  }
-  if (own(material, 'excerpt') && member.kind === 'excerpt') {
-    const parsedExcerpt = parseExcerpt(ownField(material, 'excerpt'));
+    const parsedExcerpt = parseExcerpt(excerptEntry.value);
     if (
       parsedExcerpt.inclusion !== member.inclusion ||
       parsedExcerpt.parent.stateRoot !== member.parentStateRoot ||
@@ -1208,7 +1252,8 @@ function checkMemberMaterial(
     ) {
       throw new CompositionError('EXCERPT_INCLUSION_MISMATCH', `${member.alias} excerpt does not match the record.`, member.alias);
     }
-    const rawParentBytes = ownField(material, 'parentBytes');
+    const parentBytesEntry = readCachedEntry(material, 'parentBytes');
+    const rawParentBytes = parentBytesEntry.present ? parentBytesEntry.value : undefined;
     if (member.inclusion === 'included' && rawParentBytes === undefined) {
       throw new CompositionError('EXCERPT_PARENT_MISSING', `${member.alias} inclusion requires the parent image.`, member.alias);
     }
@@ -1222,13 +1267,119 @@ function checkMemberMaterial(
     }
     return;
   }
+  if (member.kind !== 'domain-pack' && member.kind !== 'composition') {
+    const bytes = readCachedBytes(material, 'bytes', member.alias);
+    if (bytes !== undefined) {
+      if (member.kind === 'v5-image') {
+        const image = mountImage(bytes, member.alias);
+        if (fileSha256(bytes) !== member.sha256 || image.stateRoot !== member.stateRoot || image.commit.objectRoot !== member.objectRoot || image.commitDigest !== member.commitDigest) {
+          throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} image does not match the record.`, member.alias);
+        }
+        return;
+      }
+      if (member.kind === 'v4-pack') {
+        const inspected = inspectV4(bytes, member.alias);
+        if (fileSha256(bytes) !== member.sha256 || inspected.packDigest !== member.packDigest || inspected.manifestDigest !== member.manifestDigest) {
+          throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} pack does not match the record.`, member.alias);
+        }
+        return;
+      }
+      if (member.kind === 'kar-sidecar') {
+        if (fileSha256(bytes) !== member.sha256) {
+          throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} sidecar bytes do not match.`, member.alias);
+        }
+        const imageBytes = sidecarImageBytes(member, record, context);
+        if (!imageBytes || !context.options.karBinder) {
+          throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} cannot be bound without its image and a KAR binder.`, member.alias);
+        }
+        const target =
+          member.bindsTo === 'host'
+            ? record.host
+            : record.members.find((item) => item.alias === member.bindsTo);
+        if (!target || target.kind !== 'v5-image') {
+          throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} does not bind to a V5 image.`, member.alias);
+        }
+        const bound = bindKar(context.options.karBinder, imageBytes, bytes, member.alias);
+        if (
+          bound.semanticRoot !== member.semanticRoot ||
+          bound.knowledgeRoot !== member.knowledgeRoot ||
+          bound.stateRoot !== target.stateRoot ||
+          bound.objectRoot !== target.objectRoot ||
+          bound.commitDigest !== target.commitDigest
+        ) {
+          throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} is not bound to its image.`, member.alias);
+        }
+        return;
+      }
+    }
+  }
+  if (member.kind === 'domain-pack') {
+    const filesEntry = readCachedEntry(material, 'files');
+    if (filesEntry.present) {
+      const files = normalizeFiles(filesEntry.value, member.alias);
+      const filesRoot = compositionFileSetRoot(files.map((file) => ({ path: file.path, sha256: fileSha256(file.bytes) })));
+      if (filesRoot !== member.filesRoot) {
+        throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} filesRoot does not match.`, member.alias);
+      }
+      if (!context.options.domainPackRoot) {
+        throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${member.alias} needs a domainPackRoot resolver.`, member.alias);
+      }
+      const identity = context.options.domainPackRoot(files);
+      if (
+        !identity ||
+        !isPlainObject(identity) ||
+        ownField(identity, 'id') !== member.id ||
+        ownField(identity, 'version') !== member.version ||
+        ownField(identity, 'root') !== member.root
+      ) {
+        throw new CompositionError('COMPOSITION_DOMAIN_PACK_UNVERIFIED', `${member.alias} domain pack identity does not match.`, member.alias);
+      }
+      return;
+    }
+  }
+  if (member.kind === 'composition') {
+    const recordEntry = readCachedEntry(material, 'record');
+    if (recordEntry.present) {
+      const childMembersEntry = readCachedEntry(material, 'members');
+      if (childMembersEntry.present && childMembersEntry.value !== undefined && !isPlainObject(childMembersEntry.value)) {
+        throw new CompositionError('COMPOSITION_INVALID', `Nested members for ${member.alias} must be an object.`, member.alias);
+      }
+      const childHostBytesEntry = readCachedEntry(material, 'hostBytes');
+      checkNested(
+        member,
+        recordEntry.value,
+        {
+          options: {
+            ...context.options,
+            members:
+              childMembersEntry.present && childMembersEntry.value !== undefined
+                ? (childMembersEntry.value as Record<string, MemberMaterial>)
+                : undefined,
+            hostBytes:
+              childHostBytesEntry.present && childHostBytesEntry.value !== undefined
+                ? snapshotBytes(childHostBytesEntry.value, `${member.alias}.host`)
+                : undefined,
+          },
+          members:
+            childMembersEntry.present && childMembersEntry.value !== undefined
+              ? createCachedMap(childMembersEntry.value as Record<string, unknown>)
+              : undefined,
+          memberMaterials: Object.create(null),
+          nested: context.nested,
+        },
+        stack,
+        seen,
+      );
+      return;
+    }
+  }
   throw new CompositionError('COMPOSITION_INVALID', `Material for ${member.alias} does not match its kind.`, member.alias);
 }
 
 function checkNested(
   member: NestedMember,
   childValue: unknown,
-  options: CompositionVerifyOptions,
+  context: VerifyContext,
   stack: string[],
   seen: Set<CompositionRecord>,
 ): void {
@@ -1242,20 +1393,18 @@ function checkNested(
   if (child.compositionRoot !== member.compositionRoot || compositionRootOf(child) !== member.compositionRoot) {
     throw new CompositionError('COMPOSITION_DIGEST_MISMATCH', `${member.alias} nested compositionRoot does not match.`, member.alias);
   }
-  const nested = options.nested ? ownField(options.nested, child.compositionRoot) : undefined;
-  walk(child, stack, seen, {
-    ...options,
-    hostBytes: options.hostBytes,
-    members: options.members,
-    nested: nested !== undefined ? { ...options.nested } : options.nested,
-  }, options.requireMaterial === true || child.availability === 'material');
+  walk(child, stack, seen, context, context.options.requireMaterial === true || child.availability === 'material');
 }
 
-function sidecarImageBytes(member: KarMember, record: CompositionRecord, options: CompositionVerifyOptions): Uint8Array | undefined {
-  if (member.bindsTo === 'host') return options.hostBytes;
-  const target = options.members ? ownField(options.members, member.bindsTo) : undefined;
-  if (isPlainObject(target) && own(target, 'bytes')) {
-    return snapshotBytes(ownField(target, 'bytes'), member.bindsTo);
+function sidecarImageBytes(member: KarMember, record: CompositionRecord, context: VerifyContext): Uint8Array | undefined {
+  if (member.bindsTo === 'host') return context.options.hostBytes ? context.options.hostBytes.slice() : undefined;
+  const targetEntry = context.members ? readCachedEntry(context.members, member.bindsTo) : undefined;
+  if (targetEntry && targetEntry.present && isPlainObject(targetEntry.value)) {
+    const material = getMemberMaterial(context, member.bindsTo, targetEntry.value);
+    const bytes = readCachedBytes(material, 'bytes', member.bindsTo);
+    if (bytes !== undefined) {
+      return bytes;
+    }
   }
   const declared = record.members.find((item) => item.alias === member.bindsTo);
   if (!declared) throw new CompositionError('COMPOSITION_KAR_UNBOUND', `${member.alias} binds to a missing image.`, member.alias);
@@ -1321,8 +1470,8 @@ function inspectV4(bytes: Uint8Array, path: string): { packDigest: string; manif
 }
 
 function normalizeFiles(files: unknown, alias: string): { path: string; bytes: Uint8Array }[] {
-  const items = requireDenseArray(files, alias);
-  if (items.length === 0 || items.length > COMPOSITION_MAX_FILES) {
+  const items = requireDenseArray(files, alias, 'COMPOSITION_INVALID', COMPOSITION_MAX_FILES);
+  if (items.length === 0) {
     throw new CompositionError('COMPOSITION_INVALID', `${alias} must contain 1–${COMPOSITION_MAX_FILES} files.`, alias);
   }
   const seen = new Set<string>();

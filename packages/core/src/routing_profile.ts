@@ -19,8 +19,123 @@ export interface AgentRoutingProfileV1 {
   };
 }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
+  .isError;
+const NOOP = (): void => {};
+
+function hasInternalSlot(
+  fn: (() => unknown) | undefined,
+  value: unknown
+): boolean {
+  if (!fn) return false;
+  try {
+    fn.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasErrorBrand(value: object): boolean {
+  if (ERROR_IS_ERROR?.(value)) return true;
+  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) {
+    return true;
+  }
+  try {
+    const proto = Object.getPrototypeOf(value);
+    if (
+      proto !== null &&
+      proto !== Object.prototype &&
+      Symbol.toStringTag in value
+    ) {
+      return true;
+    }
+    return OBJECT_TO_STRING.call(value) === '[object Error]';
+  } catch {
+    return true;
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  if (ArrayBuffer.isView(value)) return false;
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) !== undefined) return false;
+    } catch {
+      /* not a TypedArray */
+    }
+  }
+  if (hasInternalSlot(DATA_VIEW_BYTE_LENGTH, value)) return false;
+  if (hasInternalSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) return false;
+  if (hasInternalSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) return false;
+  if (hasInternalSlot(MAP_SIZE, value)) return false;
+  if (hasInternalSlot(SET_SIZE, value)) return false;
+  if (hasInternalSlot(DATE_VALUE_OF, value)) return false;
+  if (hasInternalSlot(REGEXP_SOURCE, value)) return false;
+  if (hasInternalSlot(NUMBER_VALUE_OF, value)) return false;
+  if (hasInternalSlot(STRING_VALUE_OF, value)) return false;
+  if (hasInternalSlot(BOOLEAN_VALUE_OF, value)) return false;
+  if (hasInternalSlot(SYMBOL_VALUE_OF, value)) return false;
+  if (hasInternalSlot(BIGINT_VALUE_OF, value)) return false;
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return false;
+  } catch {
+    /* not a WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return false;
+  } catch {
+    /* not a WeakSet */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return false;
+  } catch {
+    /* not a Promise */
+  }
+  if (hasErrorBrand(value)) return false;
+  if (OBJECT_TO_STRING.call(value) === '[object Arguments]') return false;
+  return true;
 }
 
 function ownProp<T extends object, K extends string>(obj: T, key: K): unknown {
@@ -51,6 +166,9 @@ export function getAgentRoutingProfileV1(
   const rawToolPolicy = ownProp(agent, 'toolPolicy');
   const heading = getStringMetadata(metadata, 'heading');
   const namespace = getPrimaryNamespace(agent);
+  const { toolPolicy, toolPolicySummary } = snapshotToolPolicy(
+    rawToolPolicy as AgentToolPolicy | undefined
+  );
 
   return {
     agentId: rawId,
@@ -60,10 +178,8 @@ export function getAgentRoutingProfileV1(
     tags: parseDiscoverabilityList(ownProp(metadata, 'tags')),
     examples: parseDiscoverabilityList(ownProp(metadata, 'examples')),
     capabilities: parseDiscoverabilityList(ownProp(metadata, 'capabilities')),
-    toolPolicy: rawToolPolicy,
-    toolPolicySummary: summarizeToolPolicy(
-      rawToolPolicy as AgentToolPolicy | undefined
-    ),
+    toolPolicy,
+    toolPolicySummary,
   };
 }
 
@@ -83,12 +199,16 @@ export function getPackRoutingProfilesV1(pack: Pack): AgentRoutingProfileV1[] {
   if (!Array.isArray(rawAgents)) {
     return [];
   }
+  const len = rawAgents.length;
   const profiles: AgentRoutingProfileV1[] = [];
-  for (let i = 0; i < rawAgents.length; i += 1) {
+  for (let i = 0; i < len; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(rawAgents, i)) {
       throw new TypeError(`Pack agents[${i}] must not be a sparse hole.`);
     }
     profiles.push(getAgentRoutingProfileV1(rawAgents[i] as AgentDefinitionV1));
+  }
+  if (rawAgents.length !== len) {
+    throw new TypeError('Pack agents array mutated during profile extraction.');
   }
   return profiles;
 }
@@ -157,18 +277,25 @@ function parseJsonArrayString(raw: string): string[] {
   }
 }
 
-function summarizeToolPolicy(
-  policy?: AgentToolPolicy
-): AgentRoutingProfileV1['toolPolicySummary'] {
+function snapshotToolPolicy(policy?: AgentToolPolicy): {
+  toolPolicy?: unknown;
+  toolPolicySummary: NonNullable<AgentRoutingProfileV1['toolPolicySummary']>;
+} {
   if (policy === undefined) {
     return {
-      mode: 'allow_all',
+      toolPolicy: undefined,
+      toolPolicySummary: {
+        mode: 'allow_all',
+      },
     };
   }
 
-  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+  if (!isRecord(policy)) {
     return {
-      mode: 'unknown',
+      toolPolicy: policy,
+      toolPolicySummary: {
+        mode: 'unknown',
+      },
     };
   }
 
@@ -176,37 +303,67 @@ function summarizeToolPolicy(
   const tools = ownProp(policy, 'tools');
   if (!Array.isArray(tools)) {
     return {
-      mode: 'unknown',
+      toolPolicy: policy,
+      toolPolicySummary: {
+        mode: 'unknown',
+      },
     };
   }
+  const len = tools.length;
   const copiedTools: string[] = [];
-  for (let i = 0; i < tools.length; i += 1) {
-    if (
-      !Object.prototype.hasOwnProperty.call(tools, i) ||
-      typeof tools[i] !== 'string'
-    ) {
+  for (let i = 0; i < len; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(tools, i)) {
       return {
-        mode: 'unknown',
+        toolPolicy: policy,
+        toolPolicySummary: {
+          mode: 'unknown',
+        },
       };
     }
-    copiedTools.push(tools[i]);
+    const entry = tools[i];
+    if (typeof entry !== 'string') {
+      return {
+        toolPolicy: policy,
+        toolPolicySummary: {
+          mode: 'unknown',
+        },
+      };
+    }
+    copiedTools.push(entry);
+  }
+  if (tools.length !== len) {
+    return {
+      toolPolicy: policy,
+      toolPolicySummary: {
+        mode: 'unknown',
+      },
+    };
   }
 
   if (mode === 'allow') {
     return {
-      mode: 'mixed',
-      allowed: copiedTools,
+      toolPolicy: { mode: 'allow', tools: [...copiedTools] },
+      toolPolicySummary: {
+        mode: 'mixed',
+        allowed: copiedTools,
+      },
     };
   }
 
   if (mode === 'deny') {
     return {
-      mode: 'mixed',
-      denied: copiedTools,
+      toolPolicy: { mode: 'deny', tools: [...copiedTools] },
+      toolPolicySummary: {
+        mode: 'mixed',
+        denied: copiedTools,
+      },
     };
   }
 
   return {
-    mode: 'unknown',
+    toolPolicy: policy,
+    toolPolicySummary: {
+      mode: 'unknown',
+    },
   };
 }

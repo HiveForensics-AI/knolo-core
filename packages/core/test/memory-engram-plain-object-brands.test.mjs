@@ -41,10 +41,35 @@ test('engram object validation rejects arguments objects and prototype-stripped 
     },
   };
 
+  const spoofedTagArguments = makeArguments();
+  spoofedTagArguments.kind = 'fact';
+  spoofedTagArguments.text = 'hello';
+  spoofedTagArguments.ts = 1;
+  spoofedTagArguments.actor = 'alice';
+  Object.defineProperty(spoofedTagArguments, Symbol.toStringTag, {
+    value: 'Object',
+    enumerable: false,
+    configurable: true,
+  });
+
+  const nonEnumerableTagError = stripProto(new Error('hidden-tag'), {
+    kind: 'fact',
+    text: 'hello',
+    ts: 1,
+    actor: 'alice',
+  });
+  Object.defineProperty(nonEnumerableTagError, Symbol.toStringTag, {
+    value: 'Object',
+    enumerable: false,
+    configurable: true,
+  });
+
   const nonPlainObjects = [
     argsInput,
+    spoofedTagArguments,
     strippedError,
     spoofedTagError,
+    nonEnumerableTagError,
     throwingTag,
     stripProto(new Date(0), {
       kind: 'fact',
