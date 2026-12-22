@@ -71,16 +71,15 @@ export function callerFrom(
 }
 
 export function failure(error: unknown) {
-  if (
-    error instanceof KnoloPluginError &&
-    typeof error.code === 'string' &&
-    error.code.trim().length > 0 &&
-    typeof error.message === 'string'
-  ) {
+  const pluginError = snapshotPluginError(error);
+  if (pluginError) {
     return {
       isError: true as const,
       content: [
-        { type: 'text' as const, text: `${error.code}: ${error.message}` },
+        {
+          type: 'text' as const,
+          text: `${pluginError.code}: ${pluginError.message}`,
+        },
       ],
     };
   }
@@ -93,6 +92,37 @@ export function failure(error: unknown) {
       },
     ],
   };
+}
+
+function snapshotPluginError(
+  error: unknown
+): { code: string; message: string } | null {
+  if (!(error instanceof KnoloPluginError)) return null;
+  // A genuine Error has [[ErrorData]]; prototype-stripped objects and Proxies
+  // only share the prototype and would expose stateful getters below.
+  if (Object.prototype.toString.call(error) !== '[object Error]') return null;
+  const code = ownDataValue(error, 'code');
+  const message = ownDataValue(error, 'message');
+  if (
+    typeof code !== 'string' ||
+    code.trim().length === 0 ||
+    typeof message !== 'string'
+  ) {
+    return null;
+  }
+  return { code, message };
+}
+
+function ownDataValue(record: object, key: string): unknown {
+  let descriptor: PropertyDescriptor | undefined;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    return undefined;
+  }
+  return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+    ? descriptor.value
+    : undefined;
 }
 
 export function success(value: object) {
