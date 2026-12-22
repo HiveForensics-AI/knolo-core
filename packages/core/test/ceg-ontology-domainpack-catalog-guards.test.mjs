@@ -318,3 +318,309 @@ test('runOntologyProducer and createOntologyCegProducer reject built-in non-plai
     /CEG_PRODUCER_OUTPUT_INVALID/
   );
 });
+
+function makeStrippedBuiltIns() {
+  const rejected = Promise.reject(new Error('rejected probe'));
+  rejected.catch(() => {});
+  const items = [
+    ['stripped Error', Object.setPrototypeOf(new Error('e'), null)],
+    ['stripped Map', Object.setPrototypeOf(new Map(), null)],
+    ['stripped Set', Object.setPrototypeOf(new Set(), null)],
+    ['stripped WeakMap', Object.setPrototypeOf(new WeakMap(), null)],
+    ['stripped WeakSet', Object.setPrototypeOf(new WeakSet(), null)],
+    [
+      'stripped Promise (resolved)',
+      Object.setPrototypeOf(Promise.resolve(1), null),
+    ],
+    ['stripped Promise (rejected)', Object.setPrototypeOf(rejected, null)],
+    ['stripped Date', Object.setPrototypeOf(new Date(), null)],
+    ['stripped RegExp', Object.setPrototypeOf(/re/, null)],
+    ['stripped ArrayBuffer', Object.setPrototypeOf(new ArrayBuffer(8), null)],
+    ['stripped Uint8Array', Object.setPrototypeOf(new Uint8Array(4), null)],
+    [
+      'stripped DataView',
+      Object.setPrototypeOf(new DataView(new ArrayBuffer(8)), null),
+    ],
+    ['stripped Boolean', Object.setPrototypeOf(Object(true), null)],
+    ['stripped Number', Object.setPrototypeOf(Object(1), null)],
+    ['stripped String', Object.setPrototypeOf(Object('s'), null)],
+    ['stripped BigInt', Object.setPrototypeOf(Object(1n), null)],
+    ['stripped Symbol', Object.setPrototypeOf(Object(Symbol('s')), null)],
+    ['Object.create(Error.prototype)', Object.create(Error.prototype)],
+  ];
+  if (typeof SharedArrayBuffer === 'function') {
+    items.push([
+      'stripped SharedArrayBuffer',
+      Object.setPrototypeOf(new SharedArrayBuffer(8), null),
+    ]);
+  }
+  return items;
+}
+
+function attachCountingGetters(target, fields, counter) {
+  for (const [key, value] of Object.entries(fields)) {
+    Object.defineProperty(target, key, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        counter.reads += 1;
+        return value;
+      },
+    });
+  }
+  return target;
+}
+
+test('rejects prototype-stripped built-in brands and Object.create(Error.prototype) before reading catalog/mapping/input fields', async () => {
+  const catalogFields = makeValidCatalog();
+
+  for (const [label, brandObj] of makeStrippedBuiltIns()) {
+    const catalogCounter = { reads: 0 };
+    attachCountingGetters(brandObj, catalogFields, catalogCounter);
+    const catalogRes = runOntologyProducer({
+      ontology: validOntology,
+      mapping: validMapping,
+      catalog: brandObj,
+    });
+    assert.equal(catalogRes.ok, false, `catalog ${label} should fail`);
+    assert.equal(
+      catalogRes.diagnostics[0]?.code,
+      'CEG_PRODUCER_OUTPUT_INVALID'
+    );
+    assert.equal(catalogRes.diagnostics[0]?.path, 'catalog');
+    assert.equal(
+      catalogCounter.reads,
+      0,
+      `catalog ${label} must not read fields`
+    );
+  }
+
+  for (const [label, brandObj] of makeStrippedBuiltIns()) {
+    const objCounter = { reads: 0 };
+    attachCountingGetters(brandObj, catalogFields.objects[0], objCounter);
+    const res = runOntologyProducer({
+      ontology: validOntology,
+      mapping: validMapping,
+      catalog: makeValidCatalog({ objects: [brandObj] }),
+    });
+    assert.equal(res.ok, false, `catalog.objects[0] ${label} should fail`);
+    assert.equal(res.diagnostics[0]?.path, 'catalog');
+    assert.equal(
+      objCounter.reads,
+      0,
+      `catalog.objects[0] ${label} must not read fields`
+    );
+  }
+
+  for (const [label, brandObj] of makeStrippedBuiltIns()) {
+    const metaCounter = { reads: 0 };
+    attachCountingGetters(brandObj, { tag: 'policy' }, metaCounter);
+    const res = runOntologyProducer({
+      ontology: validOntology,
+      mapping: validMapping,
+      catalog: makeValidCatalog({
+        objects: [{ ...catalogFields.objects[0], meta: brandObj }],
+      }),
+    });
+    assert.equal(res.ok, false, `catalog.objects[0].meta ${label} should fail`);
+    assert.equal(res.diagnostics[0]?.path, 'catalog');
+    assert.equal(
+      metaCounter.reads,
+      0,
+      `catalog.objects[0].meta ${label} must not read fields`
+    );
+  }
+
+  for (const [label, brandObj] of makeStrippedBuiltIns()) {
+    const inputCounter = { reads: 0 };
+    attachCountingGetters(
+      brandObj,
+      {
+        ontology: validOntology,
+        mapping: validMapping,
+        catalog: catalogFields,
+      },
+      inputCounter
+    );
+    const res = runOntologyProducer(brandObj);
+    assert.equal(res.ok, false, `input ${label} should fail`);
+    assert.equal(res.diagnostics[0]?.code, 'CEG_PRODUCER_OUTPUT_INVALID');
+    assert.equal(inputCounter.reads, 0, `input ${label} must not read fields`);
+    assert.throws(
+      () => createOntologyCegProducer(brandObj),
+      /options must be an object/i,
+      `options ${label} should throw`
+    );
+    assert.equal(
+      inputCounter.reads,
+      0,
+      `options ${label} must not read fields`
+    );
+  }
+
+  for (const [label, brandObj] of makeStrippedBuiltIns()) {
+    const mapCounter = { reads: 0 };
+    attachCountingGetters(brandObj, validMapping, mapCounter);
+    const res = runOntologyProducer({
+      ontology: validOntology,
+      mapping: brandObj,
+    });
+    assert.equal(res.ok, false, `mapping ${label} should fail`);
+    assert.equal(res.diagnostics[0]?.path, 'mapping');
+    assert.equal(mapCounter.reads, 0, `mapping ${label} must not read fields`);
+  }
+
+  const producer = createOntologyCegProducer({
+    ontology: validOntology,
+    mapping: validMapping,
+  });
+  for (const [label, brandObj] of makeStrippedBuiltIns()) {
+    const produceCounter = { reads: 0 };
+    attachCountingGetters(brandObj, { image: undefined }, produceCounter);
+    await assert.rejects(
+      () => producer.produce(brandObj),
+      /CEG_PRODUCER_OUTPUT_INVALID/,
+      `produce(${label}) should reject`
+    );
+    assert.equal(
+      produceCounter.reads,
+      0,
+      `produce(${label}) must not read image`
+    );
+  }
+});
+
+test('rejects own Symbol.toStringTag without invoking getter and avoids structuredClone when Error.isError is absent', async () => {
+  const catalogFields = makeValidCatalog();
+
+  // Own throwing Symbol.toStringTag on plain, null-proto, and stripped Error objects.
+  for (const [label, target] of [
+    ['plain object', {}],
+    ['null-proto object', Object.create(null)],
+    ['stripped Error', Object.setPrototypeOf(new Error('boom'), null)],
+  ]) {
+    let tagReads = 0;
+    const fieldCounter = { reads: 0 };
+    Object.defineProperty(target, Symbol.toStringTag, {
+      configurable: true,
+      get() {
+        tagReads += 1;
+        throw new Error('toStringTag getter boom');
+      },
+    });
+    attachCountingGetters(target, catalogFields, fieldCounter);
+    const res = runOntologyProducer({
+      ontology: validOntology,
+      mapping: validMapping,
+      catalog: target,
+    });
+    assert.equal(
+      res.ok,
+      false,
+      `${label} with own Symbol.toStringTag should fail`
+    );
+    assert.equal(tagReads, 0, `${label} tag getter must not be invoked`);
+    assert.equal(fieldCounter.reads, 0, `${label} fields must not be read`);
+  }
+
+  // Inherited Symbol.toStringTag spoofing [object Object] on a stripped Error must fail isRecord.
+  const spoofProto = { [Symbol.toStringTag]: 'Object' };
+  const spoofedErr = Object.setPrototypeOf(new Error('spoof'), spoofProto);
+  const spoofCounter = { reads: 0 };
+  attachCountingGetters(spoofedErr, validMapping, spoofCounter);
+  const spoofRes = runOntologyProducer({
+    ontology: validOntology,
+    mapping: spoofedErr,
+  });
+  assert.equal(spoofRes.ok, false);
+  assert.equal(spoofRes.diagnostics[0]?.path, 'mapping');
+  assert.equal(spoofCounter.reads, 0);
+
+  // Node 20/22 simulation: delete Error.isError before fresh module import and spy on structuredClone.
+  const origIsErrorDesc = Object.getOwnPropertyDescriptor(Error, 'isError');
+  const origCloneDesc = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'structuredClone'
+  );
+  let cloneCalls = 0;
+  try {
+    delete Error.isError;
+    Object.defineProperty(globalThis, 'structuredClone', {
+      configurable: true,
+      writable: true,
+      value() {
+        cloneCalls += 1;
+        throw new Error('structuredClone must not be called');
+      },
+    });
+    const mod = await import(
+      '../dist/experimental/kar/authoring/ontology.js?node20sim=' + Date.now()
+    );
+    const strippedErrTagged = Object.setPrototypeOf(
+      new Error('no-iserror'),
+      null
+    );
+    Object.defineProperty(strippedErrTagged, Symbol.toStringTag, {
+      configurable: true,
+      value: 'Object',
+    });
+    const simCases = [
+      ...makeStrippedBuiltIns(),
+      ['stripped Error with spoofed tag', strippedErrTagged],
+    ];
+    for (const [label, candidate] of simCases) {
+      const counter = { reads: 0 };
+      attachCountingGetters(candidate, catalogFields, counter);
+      const res = mod.runOntologyProducer({
+        ontology: validOntology,
+        mapping: validMapping,
+        catalog: candidate,
+      });
+      assert.equal(res.ok, false, `node20sim catalog ${label} should fail`);
+      assert.equal(
+        counter.reads,
+        0,
+        `node20sim catalog ${label} must not read fields`
+      );
+    }
+    assert.equal(cloneCalls, 0, 'structuredClone must never be called');
+  } finally {
+    if (origIsErrorDesc) {
+      Object.defineProperty(Error, 'isError', origIsErrorDesc);
+    } else {
+      delete Error.isError;
+    }
+    if (origCloneDesc) {
+      Object.defineProperty(globalThis, 'structuredClone', origCloneDesc);
+    } else {
+      delete globalThis.structuredClone;
+    }
+  }
+});
+
+test('accepts legitimate null-prototype plain records for input, mapping, catalog, objects, and meta', () => {
+  const nullMeta = Object.assign(Object.create(null), { tag: 'policy' });
+  const nullObject = Object.assign(Object.create(null), {
+    id: 'sha256-' + 'a'.repeat(64),
+    kind: 'chunk',
+    source: 'doc.md',
+    meta: nullMeta,
+    text: 'Evidence text',
+  });
+  const nullCatalog = Object.assign(Object.create(null), {
+    objects: [nullObject],
+    stateRoot: 'sha256-' + '1'.repeat(64),
+    objectRoot: 'sha256-' + '2'.repeat(64),
+    commitDigest: 'sha256-' + '3'.repeat(64),
+    knowledgeRoot: 'sha256-' + '4'.repeat(64),
+  });
+  const nullMapping = Object.assign(Object.create(null), validMapping);
+  const nullInput = Object.assign(Object.create(null), {
+    ontology: validOntology,
+    mapping: nullMapping,
+    catalog: nullCatalog,
+  });
+  const res = runOntologyProducer(nullInput);
+  assert.equal(res.ok, true, JSON.stringify(res.diagnostics));
+  assert.equal(res.run.provenance.image?.stateRoot, nullCatalog.stateRoot);
+});
