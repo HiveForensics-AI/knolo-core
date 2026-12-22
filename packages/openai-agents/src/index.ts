@@ -58,14 +58,74 @@ async function run<T>(work: () => Promise<T> | T): Promise<T> {
   }
 }
 
+function hasOwnProtoKey(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (typeof current !== 'object' || current === null) {
+      continue;
+    }
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) {
+        if (Object.prototype.hasOwnProperty.call(current, index)) {
+          stack.push(current[index]);
+        }
+      }
+      continue;
+    }
+    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+      return true;
+    }
+    for (const key of Object.keys(current)) {
+      stack.push((current as Record<string, unknown>)[key]);
+    }
+  }
+  return false;
+}
+
+function isPlainJsonRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  try {
+    Date.prototype.getTime.call(value);
+    return false;
+  } catch {}
+  try {
+    RegExp.prototype.exec.call(value, '');
+    return false;
+  } catch {}
+  try {
+    Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get?.call(value);
+    return false;
+  } catch {}
+  try {
+    Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get?.call(value);
+    return false;
+  } catch {}
+  return true;
+}
+
 function readRecord(input: unknown, label: string): Record<string, unknown> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!isPlainJsonRecord(input)) {
     throw new KnoloPluginError(
       'QUERY_INVALID',
       `${label} must be a JSON object.`
     );
   }
-  return input as Record<string, unknown>;
+  if (hasOwnProtoKey(input)) {
+    throw new KnoloPluginError(
+      'QUERY_INVALID',
+      `${label} must not contain an own __proto__ property.`
+    );
+  }
+  return input;
 }
 
 function requireText(value: unknown, label: string): string {
