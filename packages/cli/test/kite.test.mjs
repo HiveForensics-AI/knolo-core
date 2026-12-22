@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -10,8 +11,9 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createKnowledgeImageV5 } from '../../core/dist/index.js';
+import { loadCoreModule } from '../bin/load-core.mjs';
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -312,6 +314,66 @@ test('knolo kite rejects cross-subcommand flags, duplicate flags, and invalid UT
     ]);
     assert.equal(badUtf8.status, 1);
     assert.match(badUtf8.stderr, /KITE_CONTRACT_INVALID: .*not valid UTF-8\./);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('loadCoreModule falls back on missing node: builtin, fails closed on transitive export errors, and rejects malformed specifiers', async () => {
+  // Missing node: builtin triggers ERR_UNKNOWN_BUILTIN_MODULE and should fall through cleanly.
+  const loaded = await loadCoreModule(
+    ['node:does_not_exist_xyz_knolo', 'node:path'],
+    (mod) => typeof mod.join === 'function'
+  );
+  assert.equal(typeof loaded.join, 'function');
+
+  // Boxed String wrapper must be rejected instead of iterated character-by-character.
+  await assert.rejects(
+    () => loadCoreModule(new String('ab'), () => true),
+    { name: 'TypeError', message: /must be an iterable/ }
+  );
+
+  // Malformed specifiers (NUL bytes, percent-encoded NUL, surrounding whitespace, bad URLs, https:) fail fast.
+  for (const bad of [
+    '/tmp/bad\0file.mjs',
+    'file:///tmp/a%00b.mjs',
+    '  node:path  ',
+    'file://[::1/bad',
+    'https://evil.example/core.mjs',
+  ]) {
+    await assert.rejects(
+      () => loadCoreModule([bad, 'node:path'], (mod) => typeof mod.join === 'function'),
+      { name: 'TypeError' }
+    );
+  }
+
+  // Existing file: candidate whose transitive import hits ERR_PACKAGE_PATH_NOT_EXPORTED must not silently fall through.
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-load-core-export-'));
+  try {
+    const pkgDir = path.join(dir, 'node_modules', 'knolo-test-private-pkg');
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(
+      path.join(pkgDir, 'package.json'),
+      JSON.stringify({
+        name: 'knolo-test-private-pkg',
+        type: 'module',
+        exports: { '.': './index.mjs' },
+      })
+    );
+    writeFileSync(path.join(pkgDir, 'index.mjs'), 'export const ok = true;\n');
+    const entry = path.join(dir, 'broken-entry.mjs');
+    writeFileSync(
+      entry,
+      "import 'knolo-test-private-pkg/private';\nexport const ok = true;\n"
+    );
+    await assert.rejects(
+      () =>
+        loadCoreModule(
+          [pathToFileURL(entry).href, 'node:path'],
+          (mod) => typeof mod.join === 'function' || mod.ok === true
+        ),
+      (err) => err?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED'
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

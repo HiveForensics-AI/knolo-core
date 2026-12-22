@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -228,12 +228,28 @@ test('cortex refuses dangling symlink --out targets without creating target file
 
     const victim = path.join(dir, 'outside-target.json');
     const outLink = path.join(dir, 'candidates-link.json');
-    symlinkSync(victim, outLink);
+    symlinkSync(victim, outLink, 'file');
 
     const res = run(['cortex', 'find', image, '--question', 'valve inspection', '--out', outLink], dir);
     assert.equal(res.status, 1, 'dangling symlink --out must fail closed');
     assert.match(res.stderr, /Refusing to overwrite/);
     assert.equal(existsSync(victim), false, 'dangling symlink target must not be created');
+    assert.ok(lstatSync(outLink).isSymbolicLink());
+
+    // ask shares the output writer. Exercise a relative link before and after its target exists.
+    const answer = path.join(dir, 'answer.json');
+    symlinkSync(path.basename(victim), answer, 'file');
+    const ask = ['cortex', 'ask', image, '--mode', 'find_relevant', '--question', 'valve inspection', '--out', answer];
+    const missing = run(ask, dir);
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /Refusing to overwrite/);
+    assert.equal(existsSync(victim), false);
+    writeFileSync(victim, 'original');
+    const existing = run(ask, dir);
+    assert.equal(existing.status, 1, existing.stderr);
+    assert.match(existing.stderr, /Refusing to overwrite/);
+    assert.equal(readFileSync(victim, 'utf8'), 'original');
+    assert.ok(lstatSync(answer).isSymbolicLink());
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

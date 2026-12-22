@@ -355,7 +355,7 @@ function bytesEqual(left: Uint8Array, right: Uint8Array): boolean {
 
 function u32Bytes(values: Uint32Array): Uint8Array { const out = new Uint8Array(values.length * 4); const dv = new DataView(out.buffer); for (let i=0;i<values.length;i++) dv.setUint32(i*4, values[i], true); return out; }
 function writeAscii(out: Uint8Array, offset: number, value: string, length: number): void { const bytes = new TextEncoder().encode(value); if (bytes.length > length) throw new Error('Digest exceeds v4 header field.'); out.set(bytes, offset); }
-function readAscii(out: Uint8Array, offset: number, length: number): string { return new TextDecoder().decode(out.slice(offset, offset + length)).replace(/\0+$/, ''); }
+function readAscii(out: Uint8Array, offset: number, length: number): string { return new TextDecoder('utf-8', { fatal: true }).decode(out.slice(offset, offset + length)).replace(/\0+$/, ''); }
 
 function analyzeChunk(text: string, id: number, pack: Pack): PackChunk {
   const lines = text.split(/\r?\n/);

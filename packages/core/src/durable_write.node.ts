@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { types } from 'node:util';
 import {
   closeSync,
   fsyncSync,
@@ -33,8 +34,23 @@ export function writeFileDurablySync(
       'writeFileDurablySync: filePath must be a non-empty string without NUL bytes.'
     );
   }
+  if (
+    filePath.endsWith('/') ||
+    filePath.endsWith('\\') ||
+    filePath === '.' ||
+    filePath === '..'
+  ) {
+    throw new Error(
+      'writeFileDurablySync: filePath must name a file rather than a directory path.'
+    );
+  }
   if (!isUint8Array(bytes)) {
     throw new Error('writeFileDurablySync: bytes must be a Uint8Array.');
+  }
+  if (isDetachedBuffer(bytes.buffer)) {
+    throw new Error(
+      'writeFileDurablySync: bytes must not be backed by a detached ArrayBuffer.'
+    );
   }
 
   tempCounter = (tempCounter + 1) >>> 0;
@@ -72,11 +88,20 @@ export function writeFileDurablySync(
 }
 
 function isUint8Array(value: unknown): value is Uint8Array {
-  return (
-    value instanceof Uint8Array ||
-    (ArrayBuffer.isView(value) &&
-      Object.prototype.toString.call(value) === '[object Uint8Array]')
-  );
+  return types.isUint8Array(value);
+}
+
+function isDetachedBuffer(buffer: ArrayBufferLike): boolean {
+  if (!types.isArrayBuffer(buffer)) return false;
+  if ((buffer as ArrayBuffer & { detached?: boolean }).detached === true) {
+    return true;
+  }
+  try {
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 function writeAllSync(fd: number, bytes: Uint8Array): void {

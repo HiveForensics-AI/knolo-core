@@ -30,6 +30,14 @@ export type ReflexVerificationResult = {
   projections: number;
 };
 
+const ALLOWED_LIMIT_KEYS = new Set([
+  'maxObjects',
+  'maxAtoms',
+  'maxBundles',
+  'maxProjections',
+  'maxObjectBytes',
+]);
+
 export function verifyReflexImageV1(
   input: ArrayBufferLike | Uint8Array,
   limits: ReflexVerificationLimits = {}
@@ -37,10 +45,15 @@ export function verifyReflexImageV1(
   if (!isValidBinaryImageInput(input)) {
     throw new Error('Reflex image input must be a Uint8Array or ArrayBuffer.');
   }
-  if (!limits || typeof limits !== 'object' || Array.isArray(limits)) {
+  if (!isPlainLimitsRecord(limits)) {
     throw new Error('Invalid Reflex verification limits.');
   }
   const limitRecord = limits as Record<string, unknown>;
+  for (const key of Object.keys(limitRecord)) {
+    if (!ALLOWED_LIMIT_KEYS.has(key)) {
+      throw new Error(`Unknown Reflex verification limit: ${key}.`);
+    }
+  }
   const maxObjects = resolveLimit(
     ownLimit(limitRecord, 'maxObjects'),
     10_000,
@@ -89,6 +102,13 @@ export function verifyReflexImageV1(
   ) {
     throw new Error('Reflex manifest schema metadata mismatch.');
   }
+  const manifestNamespace = ownMeta(manifestObject, 'reflex_namespace');
+  if (
+    manifestNamespace !== undefined &&
+    (typeof manifestNamespace !== 'string' || !manifestNamespace.trim())
+  ) {
+    throw new Error('Reflex manifest namespace metadata is invalid.');
+  }
   const manifestValue = decodeCanonicalCbor(manifestObject.bytes);
   validateReflexManifestV1(manifestValue);
   validateReferences(
@@ -122,9 +142,17 @@ const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
 )?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'buffer'
+)?.get;
 const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   ArrayBuffer.prototype,
   'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
@@ -132,28 +160,78 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
         ?.get
     : undefined;
 
+function isDetachedArrayBuffer(buffer: unknown): boolean {
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      return Boolean(ARRAY_BUFFER_DETACHED.call(buffer));
+    } catch {
+      return false;
+    }
+  }
+  if (!ARRAY_BUFFER_BYTE_LENGTH) return false;
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(buffer);
+  } catch {
+    return false;
+  }
+  try {
+    new Uint8Array(buffer as ArrayBuffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function isPlainLimitsRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
+  if (
+    value instanceof Error ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
+  ) {
+    return false;
+  }
+  if (
+    typeof SharedArrayBuffer === 'function' &&
+    value instanceof SharedArrayBuffer
+  ) {
+    return false;
+  }
+  return true;
+}
+
 function isValidBinaryImageInput(
   value: unknown
 ): value is ArrayBufferLike | Uint8Array {
   if (!value || typeof value !== 'object') return false;
   if (TYPED_ARRAY_TAG) {
     try {
-      if (TYPED_ARRAY_TAG.call(value) === 'Uint8Array') return true;
+      if (TYPED_ARRAY_TAG.call(value) === 'Uint8Array') {
+        const buffer = TYPED_ARRAY_BUFFER
+          ? TYPED_ARRAY_BUFFER.call(value)
+          : (value as Uint8Array).buffer;
+        return !isDetachedArrayBuffer(buffer);
+      }
     } catch {
       // Not a TypedArray.
     }
   } else if (value instanceof Uint8Array) {
-    return true;
+    return !isDetachedArrayBuffer(value.buffer);
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
     try {
       ARRAY_BUFFER_BYTE_LENGTH.call(value);
-      return true;
+      return !isDetachedArrayBuffer(value);
     } catch {
       // Not an ArrayBuffer.
     }
   } else if (value instanceof ArrayBuffer) {
-    return true;
+    return !isDetachedArrayBuffer(value);
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
     try {
@@ -168,7 +246,9 @@ function isValidBinaryImageInput(
 
 function ownMeta(object: KnowledgeObjectV1, key: string): unknown {
   const meta = object.meta as Record<string, unknown> | null | undefined;
-  if (!meta || typeof meta !== 'object') return undefined;
+  if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+    return undefined;
+  }
   return Object.prototype.hasOwnProperty.call(meta, key)
     ? meta[key]
     : undefined;
