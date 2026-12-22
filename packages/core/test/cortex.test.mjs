@@ -14,6 +14,7 @@ import {
   createCortexDossier,
   createCortexSession,
   explainCortexAnswer,
+  runCortexRetrievalRound,
   verifyCortexAnswer,
   verifyCortexDossier,
 } from '../dist/cortex/index.js';
@@ -189,6 +190,48 @@ test('V5 search replays resultRoot', async () => {
   assert.equal(trace.selectedEvidence.length > 0, true);
   const verified = await verifyCortexAnswer({ image: image.bytes, question: trace.question, result: trace });
   assert.equal(verified.ok, true, verified.message);
+});
+
+test('V5 rounds do not search for the punctuation of a question', async () => {
+  const image = createKnowledgeImageV5({
+    actor: 'cortex-test',
+    sequence: 1,
+    objects: [
+      { kind: 'chunk', bytes: encoder.encode('A customer may cancel within 30 days.'), meta: { source: 'a.txt' } },
+      { kind: 'chunk', bytes: encoder.encode('Can a customer cancel? Yes.'), meta: { source: 'b.txt' } },
+      { kind: 'chunk', bytes: encoder.encode('Install node.js first.'), meta: { source: 'c.txt' } },
+      { kind: 'chunk', bytes: encoder.encode('A node runs js.'), meta: { source: 'd.txt' } },
+    ],
+  });
+  const session = await createCortexSession({ image: image.bytes });
+  const sourcesFor = async (question) => {
+    const trace = await askCortex(session, { question, mode: 'find_relevant' });
+    assert.equal(trace.question, question);
+    const verified = await verifyCortexAnswer({ image: image.bytes, question, result: trace });
+    assert.equal(verified.ok, true, verified.message);
+    return trace.selectedEvidence.map((item) => item.source).sort();
+  };
+  for (const question of ['customer cancel', 'customer cancel?', 'customer, cancel.', '\u201ccustomer\u201d (cancel)', 'customer cancel\uff1f']) {
+    assert.deepEqual(await sourcesFor(question), ['a.txt', 'b.txt'], question);
+  }
+  // Marks inside a word still count.
+  assert.deepEqual(await sourcesFor('node.js?'), ['c.txt']);
+
+  const round = await runCortexRetrievalRound(session, { query: 'customer cancel?' });
+  assert.equal(round.query, 'customer cancel');
+  assert.equal(round.lexicalHitIds.length, 2);
+
+  // A host retriever still gets the question as written.
+  const queries = [];
+  const hosted = await createCortexSession({
+    image: image.bytes,
+    retriever: ({ query }) => {
+      queries.push(query);
+      return { hits: [] };
+    },
+  });
+  await askCortex(hosted, { question: 'customer cancel?', mode: 'find_relevant' });
+  assert.deepEqual(queries, ['customer cancel?']);
 });
 
 test('prove_or_abstain cites KAR and does not call a gap false', async () => {

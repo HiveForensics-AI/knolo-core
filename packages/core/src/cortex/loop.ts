@@ -10,7 +10,7 @@ import {
 import { CortexError } from './errors.js';
 import { evaluateCortexKar } from './kar.js';
 import { normalizeCortexQuestion } from './policy.js';
-import { normalizeCortexQuery, retrieveHits, type RetrievedHit } from './retrieve.js';
+import { cortexRoundQuery, normalizeCortexQuery, retrieveHits, type RetrievedHit } from './retrieve.js';
 import { cortexQuestionDigest, sealCortexTrace } from './roots.js';
 import type { CortexSession } from './session.js';
 import type {
@@ -218,7 +218,7 @@ export async function askCortex(
   const queue = [...subquestions];
 
   while (queue.length > 0 && rounds.length < session.policy.maxRounds) {
-    const query = queue.shift() ?? '';
+    const query = cortexRoundQuery(session.mounted, queue.shift() ?? '', session.retriever);
     const normalized = normalizeCortexQuery(query);
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
@@ -295,7 +295,7 @@ export async function runCortexRetrievalRound(
     throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval round must be a positive integer.', 'round');
   }
   const queryEmbedding = validateQueryEmbedding(ownField(record, 'queryEmbedding'), session.policy.allowSemanticRerank);
-  const query = rawQuery.trim();
+  const query = cortexRoundQuery(session.mounted, rawQuery.trim(), session.retriever);
   const retrieved = await retrieveHits(session.mounted, session.policy, query, session.retriever, queryEmbedding);
   const selection = automaticSelection(retrieved.hits, session.policy);
   return {

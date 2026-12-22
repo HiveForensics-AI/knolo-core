@@ -51,6 +51,29 @@ export function normalizeCortexQuery(query: string): string {
   return normalize(query).replace(/\s+/gu, ' ').trim();
 }
 
+/** Punctuation written around a word in a question, not marks inside it such as `node.js`. */
+const LEADING_PUNCTUATION = /^[([{"'\u2018\u201c\u00bf\u00a1]+/u;
+const TRAILING_PUNCTUATION = /[)\]}"'\u2019\u201d?!.,;:\u2026\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+$/u;
+
+/**
+ * The query a retrieval round runs and records. V5 EQL matches every
+ * whitespace-separated term as a literal substring, so "refund?" would find
+ * only text with that question mark. A V4 pack and a host retriever get the
+ * query unchanged.
+ */
+export function cortexRoundQuery(
+  mounted: CortexMounted,
+  query: string,
+  retriever: CortexRetriever | undefined,
+): string {
+  if (retriever || !mounted?.v5 || typeof query !== 'string') return query;
+  return query
+    .split(/\s+/u)
+    .map((term) => term.replace(LEADING_PUNCTUATION, '').replace(TRAILING_PUNCTUATION, ''))
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function roundScore(score: number): number {
   if (!Number.isFinite(score)) return 0;
   if (Math.abs(score) >= 1e15) return score;
