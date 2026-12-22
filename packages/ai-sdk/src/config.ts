@@ -51,6 +51,17 @@ const mountSchema = z
 export const knoloAiSdkConfigSchema = z
   .object({
     agentId: identifierSchema.default('mcp'),
+    // Only the MCP server uses sessionId and autoRebuild. They are accepted so
+    // that one knolo-mcp.json works for both.
+    sessionId: z.string().min(1).max(256).optional(),
+    autoRebuild: z
+      .object({
+        command: z.string().min(1),
+        args: z.array(z.string()).min(1),
+        timeoutMs: z.number().int().min(1).max(600_000).optional(),
+      })
+      .strict()
+      .optional(),
     grokHome: z.string().min(1).optional(),
     auditDir: z.string().min(1),
     mounts: z.array(mountSchema).min(1),

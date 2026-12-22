@@ -350,6 +350,43 @@ test('config file errors use the adapter wording', async () => {
   );
 });
 
+test('a knolo-mcp.json with sessionId and autoRebuild loads without using them', async () => {
+  const { config, root } = await fixture();
+  const marker = path.join(root, 'rebuilt');
+  const configPath = path.join(root, 'knolo-mcp.json');
+  const autoRebuild = {
+    command: process.execPath,
+    args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)}, '')`],
+    timeoutMs: 60000,
+  };
+  await writeFile(
+    configPath,
+    JSON.stringify({ ...config, sessionId: 'team-chat', autoRebuild })
+  );
+  const tools = await knoloTools(
+    await loadKnoloOpenAIAgentsConfigFile(configPath)
+  );
+  const search = await tools.knolo_search.invoke(
+    {},
+    JSON.stringify({ query: 'enterprise refunds' })
+  );
+  await tools.knolo_status.invoke({}, '{}');
+  assert.match(search.hits[0].excerpt, /Annual enterprise refunds/);
+  const receipt = JSON.parse(
+    await readFile(
+      path.join(root, 'audit', `${search.receipts[0].receiptId}.json`),
+      'utf8'
+    )
+  );
+  assert.deepEqual(receipt.caller, { agentId: 'mcp' });
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+
+  await assert.rejects(
+    () => knoloTools({ ...config, autoRebuild: { command: 'node' } }),
+    /^Error: IMAGE_INVALID: Knolo config is invalid: autoRebuild\.args/
+  );
+});
+
 test('KAR tools appear only with a pinned graph', async () => {
   const workspace = await graphFixture();
   const tools = await knoloTools(workspace.config);
