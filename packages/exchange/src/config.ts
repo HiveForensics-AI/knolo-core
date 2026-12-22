@@ -141,7 +141,7 @@ function parsePeers(value: unknown): ExchangeConfig['peers'] {
 }
 
 function parseListen(value: string): { host: string; port: number } {
-  const match = /^(127\.0\.0\.1|::1|0\.0\.0\.0):(\d+)$/.exec(value);
+  const match = /^(127\.0\.0\.1|::1|0\.0\.0\.0):(0|[1-9]\d*)$/.exec(value);
   if (!match)
     throw new Error(
       'V5 exchange listen must be 127.0.0.1, ::1, or 0.0.0.0 with a port.'
@@ -176,14 +176,26 @@ function asPrincipal(value: unknown, label: string): string {
 }
 
 function asStringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+  if (!Array.isArray(value)) {
     throw new Error(`V5 exchange ${label} must be an array of strings.`);
   }
-  return value as string[];
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, i) || typeof value[i] !== 'string') {
+      throw new Error(`V5 exchange ${label} must be an array of strings.`);
+    }
+    out.push(value[i]);
+  }
+  return out;
 }
 
 function asPositive(value: unknown, label: string): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < 1
+  ) {
     throw new Error(`V5 exchange ${label} must be a positive integer.`);
   }
   return value;
