@@ -57,21 +57,76 @@ export type ResolvedAgent = {
   retrievalOptions: QueryOptions;
 };
 
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GETTER = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isExoticBuiltinObject(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE_GETTER, value) ||
+    hasIntrinsicSlot(MAP_SIZE_GETTER, value) ||
+    hasIntrinsicSlot(SET_SIZE_GETTER, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH_GETTER, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER, value) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value)
+  );
+}
+
 function isRecordObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return false;
   }
-  if (
-    ArrayBuffer.isView(value) ||
-    value instanceof Date ||
-    value instanceof RegExp ||
-    value instanceof Map ||
-    value instanceof Set ||
-    value instanceof ArrayBuffer ||
-    value instanceof String ||
-    value instanceof Number ||
-    value instanceof Boolean
-  ) {
+  if (isExoticBuiltinObject(value)) {
     return false;
   }
   return true;
