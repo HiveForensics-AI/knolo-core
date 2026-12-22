@@ -271,6 +271,49 @@ test('regex packs reject catastrophic patterns and do not execute them', () => {
   assert.equal(rejected.diagnostics.some((item) => item.code === 'CEG_PRODUCER_RULE_INVALID'), true);
 });
 
+test('a regex date rule captures its date like an exact one', () => {
+  const run = (text, dateRule) => {
+    const interpreted = interpretDomainPack({
+      format: 'ceg-domain-1',
+      id: 'regex-date',
+      version: 1,
+      conceptKinds: [{ id: 'record' }],
+      concepts: [{ name: 'tenant', kind: 'record' }, { name: 'termination', kind: 'record' }],
+      relations: ['permits'],
+      rules: [
+        {
+          id: 'termination.v1', kind: 'phrase', pattern: 'may terminate', autoAccept: true,
+          relation: { from: 'tenant', type: 'permits', to: 'termination' },
+          binding: { concept: 'termination', requirements: ['right'] },
+        },
+        { id: 'start.v1', kind: 'date', dateField: 'validFrom', ...dateRule },
+      ],
+      planTemplates: {},
+    });
+    assert.equal(interpreted.ok, true, JSON.stringify(interpreted.diagnostics));
+    const result = runRuleProducer({
+      pack: interpreted.pack,
+      image: imageFrom('ceg-producers', [{ source: 'lease.md', text }]).bytes,
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.diagnostics));
+    return {
+      validFrom: result.run.fragment.bindings[0].validFrom,
+      excerpts: result.run.observations.filter((item) => item.ruleId === 'start.v1').map((item) => item.excerpt),
+      codes: result.run.diagnostics.map((item) => item.code),
+    };
+  };
+  const text = 'The tenant may terminate. This lease is effective on 2026-02-01 and is reviewed on 2027-02-01.';
+  const expected = { validFrom: '2026-02-01', excerpts: ['effective on 2026-02-01'], codes: [] };
+  assert.deepEqual(run(text, { pattern: 'effective on' }), expected);
+  assert.deepEqual(run(text, { pattern: 'effective (?:on|from)', patternMode: 'regex' }), expected);
+  assert.deepEqual(run(text, { pattern: 'effective on \\d{4}-\\d{2}-\\d{2}', patternMode: 'regex' }), expected);
+  assert.deepEqual(run('The tenant may terminate. This lease is effective on signature.', { pattern: 'effective on', patternMode: 'regex' }), {
+    validFrom: undefined,
+    excerpts: [],
+    codes: ['CEG_PRODUCER_INCOMPLETE_REFERENCE'],
+  });
+});
+
 test('frozen domain pack roots stay put when policyClass is optional', () => {
   const frozen = {
     contracts: 'sha256-f691628a70e0a28b6ddec59b7803c5326f7a17deddeb3c67af39516c382e4d07',
