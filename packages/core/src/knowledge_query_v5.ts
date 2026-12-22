@@ -395,11 +395,15 @@ function parseLiteral(token: Token | undefined): KnowledgeQueryScalarV1 {
   throw new Error(`Invalid V5 EQL literal: ${token.value}.`);
 }
 
-function isSupportedField(field: string): boolean {
+function isSupportedField(
+  field: string,
+  syntax: 'eql' | 'plan' = 'eql'
+): boolean {
+  // The parser folds keywords. Direct plans reach queryField verbatim,
+  // including the case-sensitive key following the meta. prefix.
+  const name = syntax === 'eql' ? field.toLowerCase() : field;
   return (
-    field.toLowerCase() === 'id' ||
-    field.toLowerCase() === 'kind' ||
-    /^meta\.[A-Za-z0-9_-]+$/u.test(field)
+    name === 'id' || name === 'kind' || /^meta\.[A-Za-z0-9_-]+$/u.test(field)
   );
 }
 function normalizeField(field: string): string {
@@ -442,6 +446,7 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
     plan.orderBy !== undefined &&
     (!plan.orderBy ||
       typeof plan.orderBy.field !== 'string' ||
+      !isSupportedField(plan.orderBy.field, 'plan') ||
       (plan.orderBy.direction !== 'asc' && plan.orderBy.direction !== 'desc'))
   )
     throw new Error('Malformed V5 query plan ordering.');
