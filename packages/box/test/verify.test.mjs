@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -284,4 +285,89 @@ test('deny path filters strip NTFS alternate data streams and avoid quadratic tr
   assert.equal(isDeniedPath(adversarial), false);
   assert.equal(isDeniedInitPath(adversarial), false);
   assert.ok(performance.now() - started < 500);
+});
+
+test('verify, status, and build detect a mismatched stateRoot in pins.json even when sha256 matches', async (t) => {
+  const { home, config, configPath } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  const first = await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+  const pinsPath = path.join(config.output, 'pins.json');
+  const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+  pins.scopes.memory.stateRoot = `sha256-${'0'.repeat(64)}`;
+  await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
+
+  const report = await verifyBox(config);
+  assert.equal(report.ok, false);
+  assert.equal(report.scopes[0].pinMatches, false);
+  assert.match(report.reason, /memory/);
+
+  const status = await boxStatus(config);
+  assert.equal(status[0].pinMatches, false);
+
+  const cli = await quietMain(['verify', '--config', configPath]);
+  assert.equal(cli.code, 1);
+  assert.equal(cli.report.ok, false);
+
+  const repaired = await buildBox(config, new Date('2026-12-04T00:00:00.000Z'));
+  assert.equal(repaired.scopes.memory.stateRoot, first.scopes.memory.stateRoot);
+  assert.equal((await verifyBox(config, { strict: true })).ok, true);
+});
+
+test('verify rejects non-V5 image bytes even when pins.json sha256 matches them, and build repairs it', async (t) => {
+  const { home, config } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  const first = await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+  const imagePath = path.join(config.output, 'memory.v5');
+  const corruptBytes = Buffer.from('not-a-valid-knolo-v5-image');
+  await writeFile(imagePath, corruptBytes);
+  const pinsPath = path.join(config.output, 'pins.json');
+  const pins = JSON.parse(await readFile(pinsPath, 'utf8'));
+  pins.scopes.memory.sha256 = createHash('sha256')
+    .update(corruptBytes)
+    .digest('hex');
+  await writeFile(pinsPath, `${JSON.stringify(pins, null, 2)}\n`);
+
+  const report = await verifyBox(config);
+  assert.equal(report.ok, false);
+  assert.equal(report.scopes[0].pinMatches, false);
+  assert.match(report.reason, /memory/);
+
+  const repaired = await buildBox(config, new Date('2026-12-04T00:00:00.000Z'));
+  assert.equal(repaired.scopes.memory.sha256, first.scopes.memory.sha256);
+  assert.equal(repaired.scopes.memory.stateRoot, first.scopes.memory.stateRoot);
+  assert.equal((await verifyBox(config, { strict: true })).ok, true);
+});
+
+test('verify and status fail when policy.json is tampered or missing and accept UTF-8 BOM', async (t) => {
+  const { home, config, configPath } = await setup();
+  t.after(() => rm(home, { recursive: true, force: true }));
+
+  await buildBox(config, new Date('2026-12-03T00:00:00.000Z'));
+  const policyPath = path.join(config.output, 'policy.json');
+  const originalPolicy = await readFile(policyPath, 'utf8');
+
+  await writeFile(policyPath, `\uFEFF${originalPolicy}`);
+  assert.equal((await verifyBox(config)).ok, true);
+
+  await writeFile(
+    policyPath,
+    `${JSON.stringify({ version: 1, default: 'allow', rules: [] }, null, 2)}\n`
+  );
+  const tampered = await verifyBox(config);
+  assert.equal(tampered.ok, false);
+  assert.equal(tampered.scopes[0].pinMatches, false);
+  assert.match(tampered.reason, /memory/);
+  assert.equal((await boxStatus(config))[0].pinMatches, false);
+
+  await rm(policyPath);
+  const missing = await verifyBox(config);
+  assert.equal(missing.ok, false);
+  assert.equal(missing.scopes[0].pinMatches, false);
+  assert.match(missing.reason, /memory/);
+  assert.equal((await quietMain(['verify', '--config', configPath])).code, 1);
+
+  await buildBox(config, new Date('2026-12-04T00:00:00.000Z'));
+  assert.equal((await verifyBox(config, { strict: true })).ok, true);
 });
