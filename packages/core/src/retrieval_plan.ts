@@ -56,6 +56,13 @@ const BIGINT_VALUE_OF =
 const OBJECT_TO_STRING = Object.prototype.toString;
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean })
   .isError;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_TARGET = {};
 const NOOP = (): void => {};
 
 function hasOwn(record: object, key: PropertyKey): boolean {
@@ -135,6 +142,22 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   } catch {
     /* not a Promise */
   }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return false;
+    } catch {
+      /* not a WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, SENTINEL_TARGET);
+      return false;
+    } catch {
+      /* not a FinalizationRegistry */
+    }
+  }
   if (hasErrorBrand(value)) return false;
   if (OBJECT_TO_STRING.call(value) === '[object Arguments]') return false;
   const proto = Object.getPrototypeOf(value);
@@ -177,12 +200,25 @@ function canonicalizePlanValue(
   try {
     if (Array.isArray(value)) {
       const len = value.length;
+      if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+        throw new TypeError('Retrieval plan contains invalid array length.');
+      }
       const out: unknown[] = new Array(len);
       for (let i = 0; i < len; i += 1) {
+        if (value.length !== len) {
+          throw new TypeError('Retrieval plan array mutated during canonicalization.');
+        }
         if (!hasOwn(value, i)) {
           throw new TypeError('Retrieval plan contains sparse array.');
         }
-        out[i] = canonicalizePlanValue(value[i], seen, depth + 1);
+        const item = value[i];
+        if (value.length !== len) {
+          throw new TypeError('Retrieval plan array mutated during canonicalization.');
+        }
+        out[i] = canonicalizePlanValue(item, seen, depth + 1);
+        if (value.length !== len) {
+          throw new TypeError('Retrieval plan array mutated during canonicalization.');
+        }
       }
       if (value.length !== len) {
         throw new TypeError('Retrieval plan array mutated during canonicalization.');
