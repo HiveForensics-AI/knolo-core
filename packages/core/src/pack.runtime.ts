@@ -74,9 +74,22 @@ const sharedArrayBufferByteLengthGetter =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const typedArrayProto = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+  typedArrayProto,
   Symbol.toStringTag
+)?.get;
+const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'buffer'
+)?.get;
+const typedArrayByteOffsetGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'byteOffset'
+)?.get;
+const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
+  typedArrayProto,
+  'byteLength'
 )?.get;
 const arrayBufferSlice = ArrayBuffer.prototype.slice;
 
@@ -615,25 +628,37 @@ async function resolveToBuffer(src: MountOptions['src']): Promise<ArrayBuffer> {
 export function toArrayBuffer(src: ArrayBufferLike | Uint8Array): ArrayBuffer {
   if (isTypedArrayWithTag(src, 'Uint8Array')) {
     const view = src as Uint8Array;
-    if (isArrayBuffer(view.buffer)) {
+    const backing = typedArrayBufferGetter
+      ? (typedArrayBufferGetter.call(view) as ArrayBufferLike)
+      : view.buffer;
+    const byteOffset = typedArrayByteOffsetGetter
+      ? Number(typedArrayByteOffsetGetter.call(view))
+      : view.byteOffset;
+    const byteLength = typedArrayByteLengthGetter
+      ? Number(typedArrayByteLengthGetter.call(view))
+      : view.byteLength;
+    if (isArrayBuffer(backing)) {
       assertAttachedArrayBuffer(
-        view.buffer,
+        backing,
         'Expected non-detached ArrayBuffer.'
       );
+      const backingByteLength = arrayBufferByteLengthGetter
+        ? Number(arrayBufferByteLengthGetter.call(backing))
+        : backing.byteLength;
       if (
-        view.buffer instanceof ArrayBuffer &&
-        view.byteOffset === 0 &&
-        view.byteLength === view.buffer.byteLength
+        backing instanceof ArrayBuffer &&
+        byteOffset === 0 &&
+        byteLength === backingByteLength
       ) {
-        return view.buffer;
+        return backing;
       }
-      const copy = new Uint8Array(view.byteLength);
-      copy.set(view);
+      const copy = new Uint8Array(byteLength);
+      copy.set(new Uint8Array(backing, byteOffset, byteLength));
       return copy.buffer;
     }
-    if (isSharedArrayBuffer(view.buffer)) {
-      const copy = new Uint8Array(view.byteLength);
-      copy.set(view);
+    if (isSharedArrayBuffer(backing)) {
+      const copy = new Uint8Array(byteLength);
+      copy.set(new Uint8Array(backing, byteOffset, byteLength));
       return copy.buffer;
     }
     throw new TypeError('Expected pack bytes as Uint8Array or ArrayBuffer.');
@@ -644,13 +669,19 @@ export function toArrayBuffer(src: ArrayBufferLike | Uint8Array): ArrayBuffer {
       return src;
     }
     const crossRealm = src as ArrayBuffer;
-    const copy = new Uint8Array(crossRealm.byteLength);
-    copy.set(new Uint8Array(crossRealm));
+    const byteLength = arrayBufferByteLengthGetter
+      ? Number(arrayBufferByteLengthGetter.call(crossRealm))
+      : crossRealm.byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(crossRealm, 0, byteLength));
     return copy.buffer;
   }
   if (isSharedArrayBuffer(src)) {
-    const copy = new Uint8Array(src.byteLength);
-    copy.set(new Uint8Array(src));
+    const byteLength = sharedArrayBufferByteLengthGetter
+      ? Number(sharedArrayBufferByteLengthGetter.call(src))
+      : src.byteLength;
+    const copy = new Uint8Array(byteLength);
+    copy.set(new Uint8Array(src, 0, byteLength));
     return copy.buffer;
   }
   throw new TypeError('Expected pack bytes as Uint8Array or ArrayBuffer.');
