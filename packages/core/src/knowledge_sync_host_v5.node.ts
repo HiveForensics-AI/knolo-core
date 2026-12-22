@@ -48,6 +48,76 @@ const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
   'byteLength'
 )?.get;
 
+const OBJECT_PROTO = Object.prototype;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_PROBE = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+
+function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== OBJECT_PROTO && proto !== null) return false;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  try {
+    DATE_GET_TIME.call(value);
+    return false;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return false;
+  } catch {}
+  if (MAP_SIZE) {
+    try {
+      MAP_SIZE.call(value);
+      return false;
+    } catch {}
+  }
+  if (SET_SIZE) {
+    try {
+      SET_SIZE.call(value);
+      return false;
+    } catch {}
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value);
+      return false;
+    } catch {}
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH_PROBE.call(value);
+      return false;
+    } catch {}
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return false;
+  } catch {}
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return false;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value);
+    return false;
+  } catch {}
+  return true;
+}
+
 function ownField(obj: object, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(obj, key)
     ? (obj as Record<string, unknown>)[key]
@@ -179,10 +249,9 @@ export class InMemoryKnowledgeSyncHostAdapterV5
     requestBytes: Uint8Array,
     checkpoint?: KnowledgeSyncTransferCheckpointV1
   ): Promise<KnowledgeSyncHostImageTransferV1> {
-    const peerId =
-      peer && typeof peer === 'object' && !Array.isArray(peer)
-        ? ownField(peer, 'peerId')
-        : undefined;
+    const peerId = isPlainObjectRecord(peer)
+      ? ownField(peer, 'peerId')
+      : undefined;
     if (typeof peerId !== 'string' || peerId.trim().length === 0) {
       throw new Error('V5 in-memory sync peer is invalid.');
     }
@@ -223,7 +292,7 @@ export type KnowledgeSyncHostApplyResultV1 = {
 export async function executeKnowledgeSyncHostFastForwardV5(
   options: KnowledgeSyncHostFastForwardOptionsV1
 ): Promise<KnowledgeSyncHostApplyResultV1> {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!isPlainObjectRecord(options)) {
     throw new Error('V5 sync host fast-forward options must be an object.');
   }
   const deploymentOptions = ownField(
