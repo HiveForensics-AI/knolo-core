@@ -31,6 +31,7 @@ export {
   WORKFLOW_CANDIDATES,
 } from './init.js';
 export {
+  checkBoxExport,
   exportBox,
   type BoxExportFinding,
   type BoxExportImage,

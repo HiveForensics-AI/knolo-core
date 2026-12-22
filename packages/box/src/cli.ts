@@ -4,7 +4,7 @@ import path from 'node:path';
 import { loadBoxConfig } from './config.js';
 import { BoxError } from './errors.js';
 import { boxStatus, buildBox, ensureFresh, verifyBox } from './build.js';
-import { exportBox, type BoxExportReport } from './export.js';
+import { checkBoxExport, exportBox, type BoxExportReport } from './export.js';
 import { initBox } from './init.js';
 import { launchMcp } from './launch.js';
 import { watchBox } from './watch.js';
@@ -17,7 +17,7 @@ export async function main(
   const command = argv[0];
   if (!command || command === '--help' || command === '-h') {
     console.error(
-      'knolo-box build|status|mcp|init|ensure-fresh|export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
+      'knolo-box build|status|mcp|init|ensure-fresh|export|check-export|verify|watch [--config <file>] [--strict] [--out <dir>] [--license <SPDX>] [--scope <name>] [--allow-private] [--allow-findings] [--root <dir>] [--skills <path>] [--managed-skills <path>] [--memory <path>] [--transcripts <path>] [--files <path>] [--tolerant] [--agent <id>] [--auto-rebuild] [--hub-skills <path>] [--force] [--merge] [--debounce <ms>] [--interval <ms>]'
     );
     return command ? 0 : 1;
   }
@@ -68,6 +68,7 @@ export async function main(
       );
       return 0;
     }
+    if (command === 'check-export') checkPreviewArgs(argv);
     const config = await loadBoxConfig(flag(argv, '--config'), env, home);
     if (command === 'build') {
       await buildBox(config);
@@ -90,15 +91,18 @@ export async function main(
       await ensureFresh(config);
       return 0;
     }
-    if (command === 'export') {
-      const report = await exportBox({
+    if (command === 'export' || command === 'check-export') {
+      const options = {
         config,
-        out: flag(argv, '--out'),
         license: flag(argv, '--license'),
         scopes: flags(argv, '--scope'),
         allowPrivate: argv.includes('--allow-private'),
         allowFindings: argv.includes('--allow-findings'),
-      });
+      };
+      const report =
+        command === 'check-export'
+          ? await checkBoxExport(options)
+          : await exportBox({ ...options, out: flag(argv, '--out') });
       if (!report.ok) {
         console.error(`knolo-box: ${formatExportFailure(report)}`);
       }
@@ -164,6 +168,22 @@ async function assertMcpConfig(configPath: string): Promise<void> {
     throw new BoxError(
       'BOX_CONFIG',
       'No images were built. Add a scope with text, then run knolo-box build.'
+    );
+  }
+}
+
+// An ignored option could give a passing preview for the wrong config or scope.
+function checkPreviewArgs(argv: readonly string[]): void {
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--allow-private' || arg === '--allow-findings') continue;
+    if (arg === '--config' || arg === '--license' || arg === '--scope') {
+      index += 1; // flags() validates the value.
+      continue;
+    }
+    throw new BoxError(
+      'BOX_EXPORT',
+      `Unexpected check-export argument ${arg}. Use --config <file>, --license <SPDX> and --scope <name> without --out. Nothing was written.`
     );
   }
 }
