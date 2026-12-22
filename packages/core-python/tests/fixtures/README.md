@@ -6,17 +6,20 @@ not implement composition. V5 byte and root fixtures
 live under [`../../../../conformance/v5/`](../../../../conformance/v5/);
 the implementation plan is [`../../../../docs/ROADMAP.md`](../../../../docs/ROADMAP.md).
 
-`simple.knolo` is the committed binary fixture used by the Python tests.
+`simple.knolo` (V3) and `simple-v4.knolo` (V4) are the committed binary fixtures used by the Python tests.
 
-It is generated from the checked-in corpus files:
+They are generated from the checked-in corpus files:
 
 - `corpus/intro.md`
 - `corpus/runtime.md`
 - `corpus/other.md`
+- `corpus/terms.md` (V4 only)
 
-The root helper script `scripts/regenerate-python-fixture.mjs` rebuilds the fixture with the existing `@knolo/core` TypeScript builder.
+The root helper script `scripts/regenerate-python-fixture.mjs` rebuilds the fixtures with the existing `@knolo/core` TypeScript builder.
 
-Tests mount the committed binary directly, so Node.js is only needed when regenerating the fixture, not at runtime.
+`simple-v4.expected.json` holds what `@knolo/core` reads from the V4 pack, and the BM25 hits for a few queries.
+
+Tests mount the committed binaries directly, so Node.js is only needed when regenerating the fixtures, not at runtime.
 
 From the repo root:
 
@@ -27,5 +30,5 @@ node scripts/regenerate-python-fixture.mjs
 Pass `--check` to verify that the working tree bytes still match the corpus without rewriting the file.
 # Legacy compatibility fixture
 
-This fixture intentionally remains v3 for the Python runtime compatibility
+`simple.knolo` intentionally remains v3 for the Python runtime compatibility
 profile. It is not the Phase 5 v4 TrustBench reference pack.
