@@ -281,3 +281,44 @@ test('applyKnowledgeSyncMergeV5 rejects malformed options, inherited fields, and
     /decide every conflict exactly once/,
   );
 });
+
+test('merge validation rejects prototype-stripped Error objects, including a spoofed toStringTag', () => {
+  const { base, local, remote, plan } = createDivergentBranches();
+
+  const strippedError = new Error('stripped');
+  Object.setPrototypeOf(strippedError, null);
+
+  const spoofedTagError = new Error('spoof');
+  Object.defineProperty(spoofedTagError, Symbol.toStringTag, { value: 'Object' });
+  Object.setPrototypeOf(spoofedTagError, null);
+
+  const throwingTagError = new Error('throwing tag');
+  Object.defineProperty(throwingTagError, Symbol.toStringTag, {
+    get() {
+      throw new Error('tag boom');
+    },
+  });
+  Object.setPrototypeOf(throwingTagError, null);
+
+  for (const invalid of [new Error('plain'), strippedError, spoofedTagError, throwingTagError]) {
+    assert.throws(() => verifyKnowledgeMergePlanV5(invalid), /V5 merge plan root mismatch/);
+    assert.throws(
+      () =>
+        applyKnowledgeSyncMergeV5(local, remote, base, invalid),
+      /Malformed V5 merge options/,
+    );
+    assert.throws(
+      () =>
+        applyKnowledgeSyncMergeV5(local, remote, base, {
+          plan,
+          resolution: invalid,
+          authorize: () => true,
+        }),
+      /Malformed V5 merge resolution/,
+    );
+  }
+
+  // A null-prototype plain object is still a plain object.
+  const nullProtoPlan = Object.assign(Object.create(null), plan);
+  verifyKnowledgeMergePlanV5(nullProtoPlan);
+});

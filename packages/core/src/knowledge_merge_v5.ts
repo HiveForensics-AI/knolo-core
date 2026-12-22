@@ -487,8 +487,77 @@ function ownProp(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
 
+const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
+
+type SavedAccessor = { target: object; key: PropertyKey; desc: PropertyDescriptor };
+
+function neutralizeAccessors(value: unknown, seen: Set<object>, saved: SavedAccessor[]): boolean {
+  if (!value || typeof value !== 'object') return true;
+  if (seen.has(value)) return true;
+  seen.add(value);
+  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return true;
+  for (const key of Reflect.ownKeys(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key);
+    if (!desc) continue;
+    if (desc.get !== undefined || desc.set !== undefined) {
+      if (!desc.configurable) return false;
+      saved.push({ target: value, key, desc });
+      Object.defineProperty(value, key, {
+        value: undefined,
+        enumerable: desc.enumerable === true,
+        configurable: true,
+        writable: true,
+      });
+    } else if (!neutralizeAccessors(desc.value, seen, saved)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function restoreAccessors(saved: SavedAccessor[]): void {
+  for (let index = saved.length - 1; index >= 0; index -= 1) {
+    const item = saved[index];
+    Object.defineProperty(item.target, item.key, item.desc);
+  }
+}
+
+function hasErrorBrand(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === 'function') return ERROR_IS_ERROR(value);
+  if (value instanceof Error) return true;
+  // Error.isError is missing on Node 20 and Node 22. A prototype-stripped Error
+  // can also spoof Symbol.toStringTag, so instanceof and Object.prototype.toString
+  // both miss it. structuredClone restores a real Error for that brand.
+  // Accessors are replaced from their descriptors, without reading them, so the
+  // clone cannot observe a getter twice. The original descriptors are restored.
+  if (!STRUCTURED_CLONE) {
+    try {
+      return Object.prototype.toString.call(value) === '[object Error]';
+    } catch {
+      return true;
+    }
+  }
+  const saved: SavedAccessor[] = [];
+  try {
+    // A non-configurable accessor cannot be replaced. structuredClone still
+    // restores an Error brand, and a thrown tag getter is not required for that.
+    neutralizeAccessors(value, new Set(), saved);
+    return STRUCTURED_CLONE(value) instanceof Error;
+  } catch {
+    return false;
+  } finally {
+    restoreAccessors(saved);
+  }
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  try {
+    return !hasErrorBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function onlyIds(ids: Digest[], excluded: Set<Digest>): Digest[] { return [...new Set(ids.filter((id) => !excluded.has(id)))].sort(compareUtf8); }
