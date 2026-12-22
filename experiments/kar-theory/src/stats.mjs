@@ -10,7 +10,10 @@ export function mulberry32(seed) {
 }
 
 export function percentile(sorted, p) {
-  if (sorted.length === 0) return null;
+  if (!Array.isArray(sorted) || sorted.length === 0) return null;
+  if (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p > 1) {
+    throw new RangeError(`percentile p must be in [0, 1], got ${p}`);
+  }
   const index = (sorted.length - 1) * p;
   const lower = Math.floor(index);
   const upper = Math.ceil(index);
@@ -34,6 +37,12 @@ export function summarize(values) {
 
 /** Percentile bootstrap mean interval. `rng` must be deterministic. */
 export function bootstrapMean(values, rng, replicates = 1000) {
+  if (typeof rng !== 'function') {
+    throw new TypeError('bootstrapMean requires a deterministic rng function');
+  }
+  if (!Number.isSafeInteger(replicates) || replicates <= 0) {
+    throw new RangeError(`bootstrapMean replicates must be a positive integer, got ${replicates}`);
+  }
   const nums = values.filter((value) => value !== null && value !== undefined && Number.isFinite(value));
   const base = summarize(nums);
   if (nums.length === 0) return { ...base, ci95: [null, null] };
@@ -62,6 +71,9 @@ export function latencyQuantiles(samples) {
 
 export function round(value, digits = 4) {
   if (value === null || value === undefined || !Number.isFinite(value)) return null;
+  if (!Number.isInteger(digits) || digits < 0 || digits > 15) {
+    throw new RangeError(`round digits must be an integer in [0, 15], got ${digits}`);
+  }
   const factor = 10 ** digits;
   return Math.round(value * factor) / factor;
 }
