@@ -3,10 +3,10 @@
 AgentScope can call the published Knolo MCP server over stdio. The Python example is [`examples/agentscope`](../../examples/agentscope/README.md). Knolo does not call a model and does not read an API key. An agent run belongs to the host.
 
 ```bash
-npx -y @knolo/mcp@0.2.5 --config /absolute/knolo-mcp.json
+npx -y @knolo/mcp@0.2.6 --config /absolute/knolo-mcp.json
 ```
 
-`@knolo/mcp@0.2.5` is the npm release. A mount without a `kar` block exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the audit directory stay in the config file. Tool arguments cannot set the caller.
+`@knolo/mcp@0.2.6` is the npm release. A mount without a `kar` block exposes `knolo_search`, `knolo_get`, `knolo_verify`, and `knolo_status`. A mount with a `kar` block also exposes `knolo_kar_evaluate`, `knolo_kar_verify`, and `knolo_cortex_verify`. Pins, policy, and the audit directory stay in the config file. Tool arguments cannot set the caller.
 
 ## What a search returns
 
@@ -35,7 +35,7 @@ config="$(node examples/google_adk_python/prepare-fixture.mjs)"
 export KNOLO_MCP_CONFIG="$config"
 ```
 
-Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.5`. The smoke runs on Python 3.12. The Node half of that job stays on Node 20.
+Continuous integration starts `packages/mcp/bin/knolo-mcp.mjs` with Node so the job does not depend on a registry fetch of Knolo. Set `KNOLO_MCP_COMMAND` and `KNOLO_MCP_ARGS` for that path. The default command is `npx` with `@knolo/mcp@0.2.6`. The smoke runs on Python 3.12. The Node half of that job stays on Node 20.
 
 AgentScope 2.0 replaces `StdIOStatefulClient` with `MCPClient`. Stdio uses `StdioMCPConfig` and must be stateful. Connect, register the client on a `Toolkit`, call the tools, then `close()` the client. `enable_tools` can limit registration to `knolo_search` and `knolo_get`. The smoke calls `get_tool` on the connected client. It does not construct an agent.
 

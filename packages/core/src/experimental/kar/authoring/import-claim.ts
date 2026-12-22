@@ -23,6 +23,32 @@ export function readImageClaimGraph(image: KarImageInput): { ok: true; claim: un
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidSelector(value: unknown): value is CegEvidenceSelector {
+  if (!isRecord(value)) return false;
+  const hasOwn = (key: string) => Object.prototype.hasOwnProperty.call(value, key);
+  if (hasOwn('objectId') && typeof value.objectId === 'string' && value.objectId.length > 0) return true;
+  if (hasOwn('locator') && typeof value.locator === 'string' && value.locator.length > 0) return true;
+  if (
+    hasOwn('source') &&
+    typeof value.source === 'string' &&
+    value.source.length > 0 &&
+    (!hasOwn('namespace') || value.namespace === undefined || typeof value.namespace === 'string')
+  ) {
+    return true;
+  }
+  if (hasOwn('meta') && isRecord(value.meta)) {
+    for (const entry of Object.values(value.meta)) {
+      if (typeof entry !== 'string') return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 /**
  * Bootstrap importer for a Knolo ClaimGraph.
  * It copies nodes and edge predicates. It does not invent contradiction,
@@ -38,8 +64,33 @@ export function importClaimGraph(
     '',
     'ClaimGraph import copies structure only. It does not invent contradicts, qualifies, overrides, validity, or authority.',
   )];
-  if (!input || typeof input !== 'object') {
+  if (!isRecord(input)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', '', 'ClaimGraph must be an object.')] };
+  }
+  if (options !== undefined && !isRecord(options)) {
+    return {
+      ok: false,
+      diagnostics: sortDiagnostics([
+        ...diagnostics,
+        diagnostic('error', 'CEG_SOURCE_INVALID', 'options', 'ClaimGraph import options must be an object.'),
+      ]),
+    };
+  }
+  let blockEvidence: Record<string, CegEvidenceSelector> | undefined;
+  if (options !== undefined && Object.prototype.hasOwnProperty.call(options, 'blockEvidence')) {
+    const rawBlockEvidence = options.blockEvidence;
+    if (rawBlockEvidence !== undefined) {
+      if (!isRecord(rawBlockEvidence)) {
+        return {
+          ok: false,
+          diagnostics: sortDiagnostics([
+            ...diagnostics,
+            diagnostic('error', 'CEG_SOURCE_INVALID', 'options.blockEvidence', 'ClaimGraph blockEvidence must be an object.'),
+          ]),
+        };
+      }
+      blockEvidence = rawBlockEvidence as Record<string, CegEvidenceSelector>;
+    }
   }
   const graph = input as { version?: unknown; nodes?: unknown; edges?: unknown };
   if (graph.version !== 1 || !Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) {
@@ -47,7 +98,7 @@ export function importClaimGraph(
   }
   const concepts: CegSourceV1['concepts'] = {};
   for (const node of graph.nodes) {
-    if (!node || typeof node !== 'object') {
+    if (!isRecord(node)) {
       diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'nodes', 'Claim node must be an object.'));
       continue;
     }
@@ -67,25 +118,49 @@ export function importClaimGraph(
   const bindings: CegSourceV1['bindings'] = [];
   let unmappedEvidence = 0;
   for (const edge of graph.edges) {
-    if (!edge || typeof edge !== 'object') {
+    if (!isRecord(edge)) {
       diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', 'edges', 'Claim edge must be an object.'));
       continue;
     }
     const row = edge as { from?: unknown; p?: unknown; to?: unknown; evidence?: unknown };
-    if (typeof row.from !== 'string' || typeof row.to !== 'string' || typeof row.p !== 'string' || row.p.length === 0) {
-      diagnostics.push(diagnostic('error', 'CEG_INVALID_RELATION', 'edges', 'Claim edge is missing from, p, or to.'));
+    if (
+      typeof row.from !== 'string' ||
+      row.from.length === 0 ||
+      isReservedObjectKey(row.from) ||
+      typeof row.to !== 'string' ||
+      row.to.length === 0 ||
+      isReservedObjectKey(row.to) ||
+      typeof row.p !== 'string' ||
+      row.p.length === 0
+    ) {
+      diagnostics.push(diagnostic('error', 'CEG_INVALID_RELATION', 'edges', 'Claim edge is missing or has reserved from, p, or to.'));
       continue;
     }
     relations.push({ from: row.from, type: row.p, to: row.to });
-    if (Array.isArray(row.evidence) && row.evidence.length > 0 && !options.blockEvidence) unmappedEvidence += 1;
-    if (options.blockEvidence && Array.isArray(row.evidence)) {
+    if (Array.isArray(row.evidence) && row.evidence.length > 0 && !blockEvidence) unmappedEvidence += 1;
+    if (blockEvidence && Array.isArray(row.evidence)) {
       for (const block of row.evidence) {
-        const key = String(block);
-        const selector = Object.prototype.hasOwnProperty.call(options.blockEvidence, key)
-          ? options.blockEvidence[key]
-          : undefined;
-        if (!selector) {
+        const key =
+          typeof block === 'string'
+            ? block
+            : typeof block === 'number' && Number.isSafeInteger(block)
+              ? String(block)
+              : undefined;
+        if (key === undefined) {
           unmappedEvidence += 1;
+          continue;
+        }
+        const selector = Object.prototype.hasOwnProperty.call(blockEvidence, key)
+          ? blockEvidence[key]
+          : undefined;
+        if (selector === undefined) {
+          unmappedEvidence += 1;
+          continue;
+        }
+        if (!isValidSelector(selector)) {
+          diagnostics.push(
+            diagnostic('error', 'CEG_SOURCE_INVALID', `blockEvidence.${key}`, 'ClaimGraph blockEvidence selector is invalid.'),
+          );
           continue;
         }
         const alias = `block-${key}`;

@@ -246,15 +246,30 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
         );
       }
     } else if (ts.isVariableStatement(node) && hasExport(node)) {
-      for (const declaration of node.declarationList.declarations) {
+      const { declarations } = node.declarationList;
+      // A sibling initializer can exceed the response limit on its own.
+      // Cite each declaration separately and keep the prefix in its signature.
+      const prefix =
+        declarations.length > 1
+          ? source.text.slice(node.getStart(source), declarations.pos)
+          : undefined;
+      for (const declaration of declarations) {
         const name = nodeName(declaration.name, 'default');
         const initializer = unwrapExpression(declaration.initializer);
         if (initializer && ts.isClassExpression(initializer)) {
           handledClasses.add(initializer);
         }
-        chunks.push(
-          nodeChunk(source, filePath, node, exportKind(initializer), name)
+        const chunk = nodeChunk(
+          source,
+          filePath,
+          prefix === undefined ? node : declaration,
+          exportKind(initializer),
+          name
         );
+        if (prefix !== undefined) {
+          chunk.signature = `${prefix} ${chunk.signature}`;
+        }
+        chunks.push(chunk);
       }
     } else if (ts.isExportAssignment(node)) {
       const name = node.isExportEquals ? 'exports' : 'default';

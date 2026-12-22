@@ -88,8 +88,31 @@ export interface CegProducer {
   produce(input: CegProducerInput): Promise<CegSourceV1 | CegSourceFragment>;
 }
 
+const DEFAULT_CEG_LIMITS = Object.freeze({ ...CEG_LIMITS });
+
 function hasOwn(record: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function snapshotOwnEnumerableRecord(
+  record: Record<string, unknown>
+): Record<string, unknown> {
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) {
+    Object.defineProperty(copy, key, {
+      value: record[key],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return copy;
 }
 
 function emptyCegSource(): CegSourceV1 {
@@ -107,20 +130,30 @@ export async function produceCegSource(
   producer: CegProducer,
   input: CegProducerInput = {},
 ): Promise<{ source: CegSourceV1; diagnostics: CegCompilation['diagnostics'] }> {
-  if (!producer || typeof producer !== 'object' || Array.isArray(producer) || typeof producer.produce !== 'function') {
+  if (!producer || typeof producer !== 'object' || Array.isArray(producer)) {
     throw new TypeError('CEG producer must be an object with a produce function.');
   }
-  const produced = await producer.produce(input);
-  if (!produced || typeof produced !== 'object' || Array.isArray(produced)) {
+  const produceFn = producer.produce;
+  if (typeof produceFn !== 'function') {
+    throw new TypeError('CEG producer must be an object with a produce function.');
+  }
+  const produced = await produceFn.call(producer, input);
+  if (!isPlainObject(produced)) {
     return {
       source: emptyCegSource(),
-      diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'source', 'Producer must return a CEG source or fragment object.')],
+      diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'source', 'Producer must return a plain CEG source or fragment object.')],
     };
   }
-  const candidate = hasOwn(produced, 'format')
-    ? produced
-    : { format: CEG_SOURCE_VERSION, ...(produced as Record<string, unknown>) };
-  const interpreted = interpretCegSource(candidate, CEG_LIMITS);
+  const snapshot = snapshotOwnEnumerableRecord(produced);
+  if (!hasOwn(snapshot, 'format')) {
+    Object.defineProperty(snapshot, 'format', {
+      value: CEG_SOURCE_VERSION,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  const interpreted = interpretCegSource(snapshot, DEFAULT_CEG_LIMITS);
   if (!interpreted.ok) {
     return { source: emptyCegSource(), diagnostics: interpreted.diagnostics };
   }
@@ -133,11 +166,11 @@ export function rebuildCegSource(input: {
   previous?: unknown;
   plan?: unknown;
 }): { compilation: CegCompilation; diff: ReturnType<typeof diffCegGraphs> | null } {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (!isPlainObject(input)) {
     return {
       compilation: {
         ok: false,
-        diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'input', 'Rebuild input must be an object.')],
+        diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'input', 'Rebuild input must be a plain object.')],
       },
       diff: null,
     };

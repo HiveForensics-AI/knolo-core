@@ -18,11 +18,31 @@ function ensureHook() {
 }
 
 function specifierFor(candidate) {
-  if (typeof candidate !== 'string' || !candidate.trim()) {
+  if (
+    typeof candidate !== 'string' ||
+    !candidate.trim() ||
+    candidate !== candidate.trim() ||
+    candidate.includes('\0')
+  ) {
     throw new TypeError('Core module candidate must be a non-empty string.');
   }
   if (/^(?:file|node|data):/i.test(candidate)) {
-    return candidate.replace(/^(file|node|data):/i, (_, scheme) => `${scheme.toLowerCase()}:`);
+    const normalized = candidate.replace(
+      /^(file|node|data):/i,
+      (_, scheme) => `${scheme.toLowerCase()}:`
+    );
+    if (normalized.startsWith('file:')) {
+      let filePath;
+      try {
+        filePath = fileURLToPath(new URL(normalized));
+      } catch {
+        throw new TypeError('Core module candidate must be a valid file URL.');
+      }
+      if (filePath.includes('\0')) {
+        throw new TypeError('Core module candidate must not contain NUL bytes.');
+      }
+    }
+    return normalized;
   }
   if (
     candidate.startsWith('/') ||
@@ -31,11 +51,25 @@ function specifierFor(candidate) {
   ) {
     return pathToFileURL(candidate).href;
   }
+  if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(candidate)) {
+    throw new TypeError('Unsupported core module candidate scheme.');
+  }
   return candidate;
 }
 
 function isEntryMissing(specifier, error) {
-  if (error?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') return true;
+  if (error?.code === 'ERR_UNKNOWN_BUILTIN_MODULE') {
+    return /^node:/i.test(specifier);
+  }
+  if (error?.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED') {
+    if (/^file:/i.test(specifier)) return false;
+    try {
+      import.meta.resolve(specifier);
+      return false;
+    } catch {
+      return true;
+    }
+  }
   if (error?.code !== 'ERR_MODULE_NOT_FOUND') return false;
   if (/^(?:node|data):/i.test(specifier)) return true;
   let href;
@@ -82,6 +116,8 @@ export async function loadCoreModule(candidates, ready) {
   if (
     !candidates ||
     typeof candidates === 'string' ||
+    candidates instanceof String ||
+    Object.prototype.toString.call(candidates) === '[object String]' ||
     typeof candidates[Symbol.iterator] !== 'function'
   ) {
     throw new TypeError('Core module candidates must be an iterable.');

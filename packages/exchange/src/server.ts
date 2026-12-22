@@ -50,11 +50,47 @@ export async function startExchangeServer(
   config: ExchangeConfig,
   options: ExchangeServerOptions = {}
 ): Promise<ExchangeServer> {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new Error('V5 exchange server options must be an object.');
+  }
+  if (options.now !== undefined && typeof options.now !== 'function') {
+    throw new Error('V5 exchange server now option must be a function.');
+  }
+  if (
+    options.homeDir !== undefined &&
+    (typeof options.homeDir !== 'string' ||
+      !options.homeDir.trim() ||
+      options.homeDir.includes('\0'))
+  ) {
+    throw new Error(
+      'V5 exchange server homeDir option must be a non-empty string.'
+    );
+  }
+  if (
+    options.truncateAfter !== undefined &&
+    (typeof options.truncateAfter !== 'number' ||
+      !Number.isSafeInteger(options.truncateAfter) ||
+      options.truncateAfter < 1)
+  ) {
+    throw new Error(
+      'V5 exchange server truncateAfter option must be a positive safe integer.'
+    );
+  }
+  if (
+    config.listen.host !== '127.0.0.1' &&
+    config.listen.host !== '::1' &&
+    (typeof config.adminToken !== 'string' || !config.adminToken.trim())
+  ) {
+    throw new Error(
+      'V5 exchange listen address requires adminToken when it is not loopback.'
+    );
+  }
   const identity = await loadExchangeIdentity(config);
   const now = options.now ?? (() => Date.now());
   const homeDir = options.homeDir ?? knoloHome();
   const cert = readFileSync(config.tls.certPath);
   const key = readFileSync(config.tls.keyPath);
+  const activeFullServes = new Set<string>();
   const server = createServer({ cert, key }, (request, response) => {
     void handle(
       config,
@@ -62,6 +98,7 @@ export async function startExchangeServer(
       homeDir,
       now,
       options.truncateAfter,
+      activeFullServes,
       request,
       response
     ).catch((error: unknown) => {
@@ -76,19 +113,27 @@ export async function startExchangeServer(
     server.once('error', reject);
     server.listen(config.listen.port, config.listen.host, () => resolve());
   });
+  const closeServer = () =>
+    new Promise<void>((resolve, reject) => {
+      server.closeAllConnections();
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
   const address = server.address();
-  if (!address || typeof address === 'string')
+  if (!address || typeof address === 'string') {
+    await closeServer().catch(() => {});
     throw new Error('V5 exchange server did not bind a port.');
+  }
   const host = endpointHost(config.listen.host);
   const url = `https://${host}:${address.port}`;
-  await writeEndpoint(config.storePath, url);
+  try {
+    await writeEndpoint(config.storePath, url);
+  } catch (error) {
+    await closeServer().catch(() => {});
+    throw error;
+  }
   return {
     url,
-    close: () =>
-      new Promise((resolve, reject) => {
-        server.closeAllConnections();
-        server.close((error) => (error ? reject(error) : resolve()));
-      }),
+    close: closeServer,
   };
 }
 
@@ -98,6 +143,7 @@ async function handle(
   homeDir: string,
   now: () => number,
   truncateAfter: number | undefined,
+  activeFullServes: Set<string>,
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
@@ -169,6 +215,7 @@ async function handle(
       homeDir,
       now,
       truncateAfter,
+      activeFullServes,
       blobMatch[1],
       request,
       response
@@ -184,6 +231,7 @@ async function sendBlob(
   homeDir: string,
   now: () => number,
   truncateAfter: number | undefined,
+  activeFullServes: Set<string>,
   sha256: string,
   request: IncomingMessage,
   response: ServerResponse
@@ -195,7 +243,21 @@ async function sendBlob(
       'V5 exchange decision is required.',
       'unauthenticated'
     );
+  if (!/^[A-Za-z0-9_-]+$/.test(header) || header.length % 4 === 1) {
+    throw new HttpFailure(
+      400,
+      'V5 exchange decision header is malformed.',
+      'invalid_body'
+    );
+  }
   const decisionBytes = Buffer.from(header, 'base64url');
+  if (decisionBytes.toString('base64url') !== header) {
+    throw new HttpFailure(
+      400,
+      'V5 exchange decision header is malformed.',
+      'invalid_body'
+    );
+  }
   const decision = decodeKnowledgeExchangeDecisionV1(
     new Uint8Array(decisionBytes)
   );
@@ -219,7 +281,10 @@ async function sendBlob(
       'V5 exchange artifact digest mismatch.',
       'digest-mismatch'
     );
-  if (existsSync(servedPath(config.storePath, decision.decisionId)))
+  if (
+    activeFullServes.has(decision.decisionId) ||
+    existsSync(servedPath(config.storePath, decision.decisionId))
+  )
     throw new HttpFailure(409, 'V5 exchange replay detected.', 'replay');
   const bytes = new Uint8Array(
     await readFile(blobPath(config.storePath, sha256))
@@ -243,14 +308,25 @@ async function sendBlob(
   const truncated = truncateAfter !== undefined && slice.length > truncateAfter;
   const payload = truncated ? slice.subarray(0, truncateAfter) : slice;
   if (full && !truncated) {
-    await writeSenderReceipt(
-      config,
-      identity,
-      homeDir,
-      () => currentNow,
-      offer,
-      decision
-    );
+    if (
+      activeFullServes.has(decision.decisionId) ||
+      existsSync(servedPath(config.storePath, decision.decisionId))
+    ) {
+      throw new HttpFailure(409, 'V5 exchange replay detected.', 'replay');
+    }
+    activeFullServes.add(decision.decisionId);
+    try {
+      await writeSenderReceipt(
+        config,
+        identity,
+        homeDir,
+        () => currentNow,
+        offer,
+        decision
+      );
+    } finally {
+      activeFullServes.delete(decision.decisionId);
+    }
   }
   response.writeHead(
     full && !truncated ? 200 : 206,
@@ -340,6 +416,7 @@ async function assertBlob(
 
 function endpointHost(host: string): string {
   if (host === '0.0.0.0') return '127.0.0.1';
+  if (host === '::') return '[::1]';
   return isIP(host) === 6 ? `[${host}]` : host;
 }
 
@@ -386,10 +463,17 @@ export function constantTimeBearerMatch(
   header: string | undefined,
   adminToken: string | undefined
 ): boolean {
-  if (!adminToken || typeof header !== 'string') return false;
-  const expected = Buffer.from(`Bearer ${adminToken}`, 'utf8');
-  const actual = Buffer.from(header, 'utf8');
-  if (expected.length !== actual.length) return false;
+  if (
+    typeof adminToken !== 'string' ||
+    !adminToken.trim() ||
+    typeof header !== 'string'
+  ) {
+    return false;
+  }
+  const expected = createHash('sha256')
+    .update(`Bearer ${adminToken}`, 'utf8')
+    .digest();
+  const actual = createHash('sha256').update(header, 'utf8').digest();
   return timingSafeEqual(expected, actual);
 }
 
@@ -411,9 +495,20 @@ export function parseRange(
   header: string | string[] | undefined,
   size: number
 ): { start: number; end: number } {
+  if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) {
+    throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
+  }
   if (header === undefined) return { start: 0, end: size - 1 };
-  const value = Array.isArray(header) ? header[0] : header;
-  const match = /^bytes=(\d+)-(\d*)$/.exec(value);
+  if (Array.isArray(header)) {
+    if (header.length !== 1) {
+      throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
+    }
+    header = header[0];
+  }
+  if (typeof header !== 'string') {
+    throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
+  }
+  const match = /^bytes=(\d+)-(\d*)$/.exec(header);
   if (!match)
     throw new HttpFailure(416, 'V5 exchange range is malformed.', 'range');
   const start = Number(match[1]);
@@ -462,10 +557,12 @@ function readBody(
       if (error) reject(error);
       else resolve(body ?? new Uint8Array());
     };
-    request.on('data', (chunk: Buffer) => {
+    request.on('data', (chunk: Buffer | string) => {
       if (settled) return;
-      size += chunk.length;
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      size += buf.length;
       if (size > limit) {
+        request.pause();
         finish(
           new HttpFailure(
             413,
@@ -473,14 +570,33 @@ function readBody(
             'oversized'
           )
         );
-        request.destroy();
         return;
       }
-      chunks.push(chunk);
+      chunks.push(buf);
     });
     request.on('end', () =>
       finish(undefined, new Uint8Array(Buffer.concat(chunks)))
     );
+    request.on('aborted', () =>
+      finish(
+        new HttpFailure(
+          400,
+          'V5 exchange request stream was aborted.',
+          'invalid_body'
+        )
+      )
+    );
+    request.on('close', () => {
+      if (!request.complete) {
+        finish(
+          new HttpFailure(
+            400,
+            'V5 exchange request stream closed unexpectedly.',
+            'invalid_body'
+          )
+        );
+      }
+    });
     request.on('error', (error: Error) => finish(error));
   });
 }
@@ -490,6 +606,9 @@ function sendJson(
   status: number,
   body: unknown
 ): void {
+  if (response.headersSent || response.writableEnded || response.destroyed) {
+    return;
+  }
   const bytes = Buffer.from(JSON.stringify(body));
   response.writeHead(status, {
     'content-type': 'application/json',
@@ -505,6 +624,9 @@ function sendBytes(
   type: string,
   bytes: Uint8Array
 ): void {
+  if (response.headersSent || response.writableEnded || response.destroyed) {
+    return;
+  }
   response.writeHead(status, {
     'content-type': type,
     'content-length': String(bytes.length),
