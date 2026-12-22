@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { dirname } from 'node:path';
 import { types } from 'node:util';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { durableFilePath, writeFileDurablySync } from './durable_write.node.js';
 import {
   applyKnowledgeKeyRotationV5,
   applyKnowledgeKeyRotationV5Async,
@@ -40,6 +40,7 @@ export class DurableAuthorityKeyringStoreV5 {
     initial?: KnowledgeAuthorityKeyringV1
   ): DurableAuthorityKeyringStoreV5 {
     validateStoreFilePath(filePath, 'V5 authority keyring');
+    filePath = durableFilePath(filePath);
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
     acquireLock(lockPath, filePath, 'V5 authority keyring');

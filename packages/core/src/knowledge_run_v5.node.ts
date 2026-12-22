@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { dirname } from 'node:path';
 import { types } from 'node:util';
-import { writeFileDurablySync } from './durable_write.node.js';
+import { durableFilePath, writeFileDurablySync } from './durable_write.node.js';
 import {
   V5_MAX_CBOR_DEPTH,
   canonicalCbor,
@@ -44,6 +44,7 @@ export class DurableKnowledgeRunStoreV5 {
     initial?: KnowledgeRunV1
   ): DurableKnowledgeRunStoreV5 {
     validateStoreFilePath(filePath, 'V5 durable run store');
+    filePath = durableFilePath(filePath);
     const lockPath = `${filePath}.lock`;
     mkdirSync(dirname(filePath), { recursive: true });
     acquireLock(lockPath, filePath, 'V5 run store');

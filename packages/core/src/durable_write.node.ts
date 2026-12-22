@@ -9,22 +9,9 @@ import {
   rmSync,
   writeSync,
 } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, isAbsolute, resolve } from 'node:path';
 
-let tempCounter = 0;
-
-/**
- * Replace a file through a flushed exclusive temporary file in the same
- * directory.
- *
- * The temporary file is created and flushed through one writable `'wx'`
- * descriptor so concurrent calls cannot collide, pre-existing symlinks at the
- * temp path are never followed, and Windows accepts the flush without EPERM.
- */
-export function writeFileDurablySync(
-  filePath: string,
-  bytes: Uint8Array
-): void {
+function validateDurablePath(filePath: string): void {
   if (
     typeof filePath !== 'string' ||
     filePath.trim().length === 0 ||
@@ -44,6 +31,33 @@ export function writeFileDurablySync(
       'writeFileDurablySync: filePath must name a file rather than a directory path.'
     );
   }
+}
+
+/** Anchor a durable handle before deriving its lock or registering callbacks. */
+export function durableFilePath(filePath: string): string {
+  // Validate before resolving: an empty path would become the CWD.
+  validateDurablePath(filePath);
+  // Windows also has drive-relative paths. On POSIX, preserve the kernel's
+  // handling of ".." after a symlink instead of collapsing it lexically.
+  if (process.platform === 'win32') return resolve(filePath);
+  return isAbsolute(filePath) ? filePath : `${process.cwd()}/${filePath}`;
+}
+
+let tempCounter = 0;
+
+/**
+ * Replace a file through a flushed exclusive temporary file in the same
+ * directory.
+ *
+ * The temporary file is created and flushed through one writable `'wx'`
+ * descriptor so concurrent calls cannot collide, pre-existing symlinks at the
+ * temp path are never followed, and Windows accepts the flush without EPERM.
+ */
+export function writeFileDurablySync(
+  filePath: string,
+  bytes: Uint8Array
+): void {
+  validateDurablePath(filePath);
   if (!isUint8Array(bytes)) {
     throw new Error('writeFileDurablySync: bytes must be a Uint8Array.');
   }

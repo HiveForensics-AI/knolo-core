@@ -18,6 +18,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { durableFilePath } from './durable_write.node.js';
 
 export type DurableKnowledgeWriterLeaseRecordV1 = {
   version: 1;
@@ -72,6 +73,7 @@ export class DurableKnowledgeWriterLeaseV5 {
     options: DurableKnowledgeWriterLeaseOptionsV1
   ): DurableKnowledgeWriterLeaseV5 {
     validateOptions(options);
+    leasePath = durableFilePath(leasePath);
     const clock = options.now ?? Date.now;
     const now = validateNow(clock());
     const record = createRecord(options, now);

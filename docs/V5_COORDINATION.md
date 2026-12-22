@@ -16,6 +16,11 @@ const store = DurableKnowledgeImageStoreV5.open('./knowledge.v5', image, {
 });
 ```
 
+Node V5 stores anchor relative paths to the working directory at `open()`.
+Changing the working directory later does not redirect writes or lock cleanup.
+Standalone writer leases likewise capture their path at `acquire()`. Use
+`lease.leasePath` for the absolute path when requesting explicit recovery.
+
 The lease is recorded beside the image in the existing `.lock` path. A second
 writer is rejected while the lease is live. Store operations check the lease
 before reading or mutating state, and `renew()` must be called before expiry.
