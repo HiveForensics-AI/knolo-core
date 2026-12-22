@@ -38,6 +38,11 @@ authorization principal, so export requires `--principal`. A failed export
 writes nothing. `--out` refuses to overwrite an existing file, like the other
 `knolo` commands; choose a new path or remove the old bundle first.
 
+When export reads a mounted image from `--config`, it checks the mount's
+`sha256` and `stateRoot` against the verified image. A stale pin stops
+the entire export, including `--all`. Use the config and image for the
+revision that produced the receipt.
+
 Output files are published without replacement from complete temporary files.
 The output filesystem must support hard links; publication fails if it does
 not. A concurrent export's file is preserved, including when a batch rolls

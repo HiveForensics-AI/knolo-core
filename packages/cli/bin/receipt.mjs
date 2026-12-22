@@ -301,10 +301,21 @@ async function buildAndValidateBundle(
         'Receipt byte digest does not match the mounted image. Nothing was written.'
       );
     }
+    let report;
     try {
-      core.verifyKnoloReceiptBundleV1(bundle, cached.bytes);
+      report = core.verifyKnoloReceiptBundleV1(bundle, cached.bytes);
     } catch (error) {
       throw new Error(`${messageOf(error)} Nothing was written.`);
+    }
+    if (mount.sha256 !== undefined && mount.sha256 !== report.byteSha256) {
+      throw new Error(
+        `Configured mount sha256 does not match the image for ${receipt.receiptId}. Nothing was written.`
+      );
+    }
+    if (mount.stateRoot !== undefined && mount.stateRoot !== report.stateRoot) {
+      throw new Error(
+        `Configured mount stateRoot does not match the image for ${receipt.receiptId}. Nothing was written.`
+      );
     }
   }
   return bundle;
