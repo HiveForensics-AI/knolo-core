@@ -1146,6 +1146,89 @@ test('batch export (--all) fails closed and writes nothing when any qualifying q
   }
 });
 
+test('batch export stages each bundle before reading the next receipt and publishes nothing on a late failure', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  const original = {
+    readFile: fsPromises.readFile,
+    writeFile: fsPromises.writeFile,
+  };
+  const last = path.join(cwd, 'audit', 'qr_ffffffffffffffffffffffff.json');
+  const out = path.join(cwd, 'nested', 'results');
+  let staged;
+  let observed = false;
+  try {
+    await writeFile(last, '{ invalid');
+    const before = (await readdir(cwd)).sort();
+    fsPromises.writeFile = async (file, ...args) => {
+      await original.writeFile(file, ...args);
+      staged = file;
+    };
+    fsPromises.readFile = async (file, ...args) => {
+      if (file === last) {
+        assert.ok(staged, 'the previous bundle should already be on disk');
+        const bundle = JSON.parse(await original.readFile(staged, 'utf8'));
+        assert.equal(bundle.receipt.receiptId, exportArgs[1]);
+        assert.equal(bundle.receipt.caller, undefined);
+        await assert.rejects(access(out), { code: 'ENOENT' });
+        observed = true;
+      }
+      return original.readFile(file, ...args);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(
+      () =>
+        run([
+          'export',
+          '--all',
+          ...exportArgs.slice(2),
+          '--redact',
+          '--out',
+          out,
+        ]),
+      /invalid JSON/
+    );
+    assert.equal(observed, true);
+    assert.deepEqual((await readdir(cwd)).sort(), before);
+  } finally {
+    Object.assign(fsPromises, original);
+    syncBuiltinESMExports();
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('batch export removes partial staging files when writing the manifest runs out of space', async () => {
+  const { cwd, home, exportArgs, run } = await outputFixture();
+  const original = fsPromises.writeFile;
+  const out = path.join(cwd, 'results');
+  try {
+    await mkdir(out);
+    await writeFile(path.join(out, 'existing.txt'), 'keep me');
+    fsPromises.writeFile = async (file, data, options) => {
+      if (path.basename(file) === 'manifest.json') {
+        await original(file, '{', options);
+        throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
+      }
+      return original(file, data, options);
+    };
+    syncBuiltinESMExports();
+    await assert.rejects(
+      () => run(['export', '--all', ...exportArgs.slice(2), '--out', out]),
+      { code: 'ENOSPC' }
+    );
+    assert.deepEqual(await readdir(out), ['existing.txt']);
+    assert.equal(
+      await readFile(path.join(out, 'existing.txt'), 'utf8'),
+      'keep me'
+    );
+  } finally {
+    fsPromises.writeFile = original;
+    syncBuiltinESMExports();
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('batch export (--all) rejects corrupted query receipt JSON and writes nothing', async () => {
   const { cwd, home } = await layout();
   try {
