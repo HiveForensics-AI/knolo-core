@@ -65,6 +65,8 @@ npx knolo-code expand --root . 'chunk/routes.ts#L10-L12/function/addRouteHandler
 
 Call `code_image_structure` first. Call `code_image_expand` only for an id you need in full.
 
+For a handler such as `export default { async fetch(request) { /* ... */ } }`, query `fetch` with `type: "method"` and expand the returned id to read just that handler. Rebuild the image after updating the scanner. It indexes direct methods, accessors and function-valued properties of object literals exported at module scope, including `export const api = { ... }`. Nested objects, references to other functions and computed keys are skipped. Each indexed handler counts toward the file's chunk limit.
+
 ## Fixture savings
 
 `examples/sample` is four TypeScript files: `types.ts`, `store.ts`, `routes.ts`, and `handler.ts`. The package test builds that tree, reads the structure of `routes.ts`, and queries `addRouteHandler`.

@@ -435,6 +435,95 @@ test('a small exported function stays expandable beside a large sibling', async 
   );
 });
 
+test('an exported object method can be retrieved without its large sibling', async () => {
+  const dir = await mkdirTemp();
+  const handler = [
+    'async scheduled() {',
+    '    return "invoicerun";',
+    '  }',
+  ].join('\n');
+  await writeFile(
+    path.join(dir, 'worker.ts'),
+    [
+      'export default {',
+      '  ' + handler + ',',
+      '  fetch() { return "' + 'x'.repeat(code.MAX_RESPONSE_BYTES) + '"; }',
+      '} satisfies Record<string, unknown>;',
+    ].join('\n')
+  );
+  const pin = await code.buildCodeImage(dir);
+  const result = await code.codeImageQuery({
+    root: dir,
+    query: 'invoicerun',
+    type: 'method',
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.receipt.verified, true);
+  assert.deepEqual(
+    result.chunks.map((chunk) => chunk.id),
+    ['chunk/worker.ts#L2-L4/method/scheduled']
+  );
+  const [hit] = result.chunks;
+  assert.equal(hit.text, handler);
+  const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+  assert.equal(expanded.ok, true);
+  assert.equal(expanded.chunks[0].text, handler);
+  assert.equal(expanded.receipt.packDigest, pin.packDigest);
+
+  const structure = await code.codeImageStructure('worker.ts', dir);
+  assert.equal(structure.ok, true);
+  const outline = structure.chunks[0].text;
+  assert.equal(outline.match(/scheduled/g)?.length, 1);
+  assert.doesNotMatch(outline, /invoicerun/);
+});
+
+test('only direct callable members of an exported object get method chunks', async () => {
+  const dir = await mkdirTemp();
+  await writeFile(
+    path.join(dir, 'api.js'),
+    [
+      'const local = { hidden() {} };',
+      'export const api = {',
+      '  get active() { return true; },',
+      '  close() { return { internal() {} }; },',
+      '  send: async (value) => value,',
+      '  reset: function () {},',
+      '  nested: { ignored() {} },',
+      '  alias: local.hidden,',
+      '  other: wrap(() => 1),',
+      '};',
+      'export const wrapped = wrap({ skipped() {} });',
+      'export const { item } = { item() {}, omitted() {} };',
+    ].join('\n')
+  );
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((c) => c.kind === 'method').map((c) => [c.name, c.start]),
+    [
+      ['active', 3],
+      ['close', 4],
+      ['send', 5],
+      ['reset', 6],
+    ]
+  );
+});
+
+test('exported object methods count toward the per-file chunk limit', async () => {
+  const dir = await mkdirTemp();
+  const methods = Array.from(
+    { length: code.MAX_CHUNKS_PER_FILE },
+    (_, i) => `handler${i}() {}`
+  );
+  await writeFile(
+    path.join(dir, 'routes.js'),
+    `export default { ${methods.join(', ')} };`
+  );
+  // The object export itself is also a chunk.
+  await assert.rejects(code.scanWorkspace(dir), {
+    code: 'CODE_TOO_MANY_CHUNKS',
+  });
+});
+
 test('mixed JavaScript exports retain individual ranges and signatures', async () => {
   const dir = await mkdirTemp();
   const source = [
