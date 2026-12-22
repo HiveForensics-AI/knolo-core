@@ -40,4 +40,7 @@ const result = await evaluateKiteSession(
 if (result.verdict !== 'UNDERDETERMINED' || result.certificate === null) {
   throw new Error(`Expected UNDERDETERMINED, got ${result.verdict}`);
 }
+if (!/^sha256-[0-9a-f]{64}$/.test(result.certificate.invarianceRoot ?? '')) {
+  throw new Error(`Unexpected invarianceRoot: ${result.certificate.invarianceRoot}`);
+}
 console.log(`${result.verdict} ${result.certificate.invarianceRoot}`);
