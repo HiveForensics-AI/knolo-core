@@ -1,0 +1,6 @@
+INIT knolo 0.2.6
+TOOLS 4 knolo_search,knolo_get,knolo_verify,knolo_status
+STATUS {"mounts":[{"imageId":"skills","stateRoot":"sha256-0a8c08fab4961ef7a284f237330eca7774877886be35e1a24e38f055606b021e","source":"local","status":"ready"}]}
+SEARCH_QUERY kestrel-42
+SEARCH {"version":1,"hits":[{"imageId":"skills","objectId":"sha256-25ca26e675342f9e8f70aadffcacaed4f3dad250f8a0e86ee64c9dd3a023a3bf","kind":"chunk","excerpt":"source: skills/dsh-knolo-demo/SKILL.md\nlocator: lines 1-2\n\nThe DSH Knolo smoke test says the launch code is kestrel-42.","start":0,"end":119,"stateRoot":"sha256-0a8c08fab4961ef7a284f237330eca7774877886be35e1a24e38f055606b021e","planRoot":"sha256-3704382c78c901ff53219dd02f170f32d7a3f73d5ec6b3eaff5d98c60cbf0963","resultRoot":"sha256-2b52054894ab4ce1cef1400afafdd68b93b162144baef411cf0a70afe574d3aa","receiptId":"qr_5b24d25543ad4ac39f825328","match":"all"}],"receipts":[{"imageId":"skills","receiptId":"qr_5b24d25543ad4ac39f825328","stateRoot":"s
+VERIFY {"results":[{"imageId":"skills","byteSha256":"44cfaac48cb05bbcfdce8a3cb61a99c0433dc62c590d5eeb375a2c70f8ef4d8f","stateRoot":"sha256-0a8c08fab4961ef7a284f237330eca7774877886be35e1a24e38f055606b021e","commitDigest":"sha256-0f62b43c1feca92fb70273019296fcc7e2b382704ccb999254412b16656b486c","valid":true}]}
