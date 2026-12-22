@@ -38,7 +38,12 @@ function toolBody(result: unknown): Record<string, unknown> {
         ? (first as { text?: unknown }).text
         : undefined;
     if (typeof text === 'string') {
-      const parsed: unknown = JSON.parse(text);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = undefined;
+      }
       if (
         parsed !== null &&
         typeof parsed === 'object' &&
