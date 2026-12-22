@@ -359,6 +359,8 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
   const found: Array<{
     dir: string;
     root: string;
+    source: string;
+    path: string;
     updatedAt: string;
   }> = [];
   const seenSessions = new Set<string>();
@@ -381,27 +383,26 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
       if (seenSessions.has(dir)) return;
       seenSessions.add(dir);
       const summary = await readSummary(abs);
+      const source = displayPath(abs, config, realRoot);
       found.push({
         dir,
         root: realRoot,
+        source,
+        // Sort by the cited path. NUL cannot occur in a path, so the old
+        // directory order only breaks ties between identical source labels.
+        path: `${source}\0${dir}`,
         updatedAt: summary.updated_at ?? summary.created_at ?? '',
       });
     });
   }
-  const selected = selectNewestSessions(
-    found.map((item) => ({
-      ...item,
-      path: item.dir,
-      updatedAt: item.updatedAt,
-    }))
-  );
+  const selected = selectNewestSessions(found);
   const chunks: IndexedChunk[] = [];
   const digest = createHash('sha256');
   const seenChats = new Set<string>();
   for (const session of selected) {
     const summaryPath = path.join(session.dir, 'summary.json');
     const summary = await readSummary(summaryPath);
-    const source = displayPath(summaryPath, config, session.root);
+    const source = session.source;
     const when = summary.updated_at ?? summary.created_at;
     const agent = summary.agent_name;
     const summaryBody = summaryText(summary);
