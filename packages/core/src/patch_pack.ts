@@ -1,4 +1,5 @@
 import { createPackFingerprint } from './semantic/sidecar.js';
+import { dropRepeatedOps } from './utils/op_log.js';
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import type { BuildInputDoc } from './builder.js';
 import type { Pack } from './pack.runtime.js';
@@ -160,7 +161,7 @@ export function mergePatchPacks(a: PatchPack, b: PatchPack): PatchPack {
   return {
     version: 1,
     baseFingerprint: left.baseFingerprint,
-    ops: [...left.ops, ...right.ops].sort(comparePatchOps),
+    ops: dropRepeatedOps([...left.ops, ...right.ops].sort(comparePatchOps)),
   };
 }
 

@@ -1,4 +1,5 @@
 import type { Pack } from '../pack.runtime.js';
+import { dropRepeatedOps } from '../utils/op_log.js';
 import {
   canonicalEvidence,
   computeEdgeId,
@@ -113,7 +114,7 @@ export function appendOp(log: ClaimGraphLog, op: ClaimOp): ClaimGraphLog {
 }
 
 export function mergeClaimGraphLogs(a: ClaimGraphLog, b: ClaimGraphLog): ClaimGraphLog {
-  return { version: 1, ops: [...a.ops, ...b.ops].sort(compareOps) };
+  return { version: 1, ops: dropRepeatedOps([...a.ops, ...b.ops].sort(compareOps)) };
 }
 
 export function serializeClaimGraphLog(log: ClaimGraphLog): Uint8Array {

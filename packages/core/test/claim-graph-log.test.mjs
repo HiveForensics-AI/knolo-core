@@ -52,3 +52,63 @@ test('deserializeClaimGraphLog rejects invalid UTF-8 bytes and mergeClaimGraphLo
   );
   assert.equal(applied.nodes[0].label, 'from-a');
 });
+
+test('mergeClaimGraphLogs keeps one copy of the operations both logs hold', () => {
+  const shared = {
+    version: 1,
+    ops: [
+      {
+        op: 'upsert_node',
+        id: 'n1',
+        label: 'Release',
+        props: { owner: 'ops', stage: 'beta' },
+        ts: 1,
+        actor: 'a',
+      },
+      { op: 'add_edge', from: 'n1', p: 'needs', to: 'n2', evidence: [3], ts: 2, actor: 'a' },
+      { op: 'tombstone_edge', edgeId: 'e1', ts: 3, actor: 'a' },
+    ],
+  };
+  // The same node, written with its fields in another order, and one new edge.
+  const other = {
+    version: 1,
+    ops: [
+      {
+        actor: 'a',
+        ts: 1,
+        props: { stage: 'beta', owner: 'ops' },
+        label: 'Release',
+        id: 'n1',
+        op: 'upsert_node',
+      },
+      ...shared.ops.slice(1),
+      { op: 'add_edge', from: 'n1', p: 'needs', to: 'n2', evidence: [4], ts: 2, actor: 'a' },
+    ],
+  };
+  const merged = mergeClaimGraphLogs(shared, other);
+  assert.equal(merged.ops.length, 4);
+  assert.equal(mergeClaimGraphLogs(merged, other).ops.length, 4);
+  assert.equal(mergeClaimGraphLogs(shared, merged).ops.length, 4);
+
+  // Values that JSON cannot tell apart, or cannot write, do not make copies.
+  const node = (value, ts) => ({ op: 'upsert_node', id: 'n1', label: 'x', props: { value }, ts, actor: 'a' });
+  const looped = {};
+  looped.self = looped;
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const odd = [
+    ...[0, -0, null, NaN].map((value) => node(value, 4)),
+    ...[1n, looped, proxy].map((value, index) => node(value, 5 + index)),
+  ];
+  const kept = mergeClaimGraphLogs({ version: 1, ops: odd }, { version: 1, ops: [] });
+  assert.equal(kept.ops.length, odd.length);
+
+  const empty = { version: 1, nodes: [], edges: [] };
+  assert.deepEqual(
+    applyClaimGraphLog(empty, merged),
+    applyClaimGraphLog(empty, {
+      version: 1,
+      ops: [...shared.ops, ...other.ops],
+    })
+  );
+});
