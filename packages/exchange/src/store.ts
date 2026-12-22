@@ -119,8 +119,26 @@ export async function readEndpoint(store: string): Promise<string> {
   return assertValidEndpointUrl((parsed as { url: string }).url);
 }
 
+const LONE_SURROGATE =
+  /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+
 function assertValidEndpointUrl(url: unknown): string {
-  if (typeof url !== 'string' || /[\x00-\x1f\x7f]/.test(url)) {
+  if (
+    typeof url !== 'string' ||
+    !/^https:\/\/(?!\/)/i.test(url) ||
+    /[\u0000-\u0020\u007F-\u009F]|\s/.test(url) ||
+    LONE_SURROGATE.test(url) ||
+    url.includes('\\') ||
+    url.includes('?') ||
+    url.includes('#')
+  ) {
+    throw new Error('V5 exchange endpoint url must be https.');
+  }
+  const afterScheme = url.slice('https://'.length);
+  const slashAt = afterScheme.indexOf('/');
+  const authority =
+    slashAt === -1 ? afterScheme : afterScheme.slice(0, slashAt);
+  if (authority.includes('@')) {
     throw new Error('V5 exchange endpoint url must be https.');
   }
   let parsedUrl: URL;
@@ -133,11 +151,13 @@ function assertValidEndpointUrl(url: unknown): string {
     parsedUrl.protocol !== 'https:' ||
     !parsedUrl.hostname ||
     parsedUrl.username ||
-    parsedUrl.password
+    parsedUrl.password ||
+    parsedUrl.search.length > 0 ||
+    parsedUrl.hash.length > 0
   ) {
     throw new Error('V5 exchange endpoint url must be https.');
   }
-  return url.replace(/\/$/, '');
+  return url.replace(/\/+$/, '');
 }
 
 async function readBoundedRegularFile(
