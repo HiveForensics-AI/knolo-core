@@ -60,15 +60,115 @@ type IndexLimits = Required<
   Omit<VqfQueryIndexCodecLimits, 'maxEntries' | 'maxBytes'>
 > & { maxTableBytes: number };
 
-function codecLimits(options: VqfQueryIndexCodecLimits = {}): IndexLimits {
-  const table = tableLimits(options);
-  const maxLogicalBytes = options.maxLogicalBytes ?? 512 * 1024 * 1024;
-  const maxPhysicalBytes = options.maxPhysicalBytes ?? 512 * 1024 * 1024;
-  const maxObjects = options.maxObjects ?? table.maxEntries;
-  const maxPostings = options.maxPostings ?? table.maxEntries;
-  const maxKeys = options.maxKeys ?? table.maxEntries;
-  const maxDigests = options.maxDigests ?? table.maxEntries;
-  const maxStrings = options.maxStrings ?? table.maxEntries;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (ArrayBuffer.isView(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
+function snapshotUint8Array(value: unknown): Uint8Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (TYPED_ARRAY_TAG?.call(value) !== 'Uint8Array') return null;
+    if (
+      !TYPED_ARRAY_BUFFER ||
+      !TYPED_ARRAY_BYTE_OFFSET ||
+      !TYPED_ARRAY_BYTE_LENGTH
+    ) {
+      return null;
+    }
+    const buf = TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike;
+    if (ARRAY_BUFFER_DETACHED) {
+      try {
+        if (ARRAY_BUFFER_DETACHED.call(buf) === true) return null;
+      } catch {
+        // SharedArrayBuffer has no detached getter.
+      }
+    }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET.call(value) as number;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH.call(value) as number;
+    return new Uint8Array(buf, byteOffset, byteLength).slice();
+  } catch {
+    return null;
+  }
+}
+
+function resolveCodecOptions(options: unknown): IndexLimits {
+  if (options === undefined) return codecLimits(undefined);
+  if (!isPlainRecord(options)) {
+    throw new TypeError('VQF query-index codec options must be a plain object.');
+  }
+  const limits = ownField(options, 'limits');
+  return codecLimits(limits as VqfQueryIndexCodecLimits | undefined);
+}
+
+function codecLimits(options?: VqfQueryIndexCodecLimits): IndexLimits {
+  if (options !== undefined && !isPlainRecord(options)) {
+    throw new TypeError('VQF query-index codec limits must be a plain object.');
+  }
+  const record = (options ?? {}) as Record<string, unknown>;
+  const rawMaxEntries = ownField(record, 'maxEntries');
+  const rawMaxBytes = ownField(record, 'maxBytes');
+  const ownTableOpts: VqfTableLimits = {
+    ...(rawMaxEntries !== undefined
+      ? { maxEntries: rawMaxEntries as number }
+      : {}),
+    ...(rawMaxBytes !== undefined ? { maxBytes: rawMaxBytes as number } : {}),
+  };
+  if (
+    Object.is(rawMaxEntries, -0) ||
+    Object.is(rawMaxBytes, -0)
+  ) {
+    throw new RangeError('Invalid VQF query-index codec table limit.');
+  }
+  const table = tableLimits(ownTableOpts);
+  const rawLogical = ownField(record, 'maxLogicalBytes');
+  const rawPhysical = ownField(record, 'maxPhysicalBytes');
+  const rawObjects = ownField(record, 'maxObjects');
+  const rawPostings = ownField(record, 'maxPostings');
+  const rawKeys = ownField(record, 'maxKeys');
+  const rawDigests = ownField(record, 'maxDigests');
+  const rawStrings = ownField(record, 'maxStrings');
+  const maxLogicalBytes = (rawLogical ?? 512 * 1024 * 1024) as number;
+  const maxPhysicalBytes = (rawPhysical ?? 512 * 1024 * 1024) as number;
+  const maxObjects = (rawObjects ?? table.maxEntries) as number;
+  const maxPostings = (rawPostings ?? table.maxEntries) as number;
+  const maxKeys = (rawKeys ?? table.maxEntries) as number;
+  const maxDigests = (rawDigests ?? table.maxEntries) as number;
+  const maxStrings = (rawStrings ?? table.maxEntries) as number;
+  if (Object.is(maxLogicalBytes, -0) || Object.is(maxPhysicalBytes, -0)) {
+    throw new RangeError('Invalid VQF query-index codec byte limit.');
+  }
   checkBufferLimit(maxLogicalBytes);
   checkBufferLimit(maxPhysicalBytes);
   for (const [name, value] of Object.entries({
@@ -78,7 +178,13 @@ function codecLimits(options: VqfQueryIndexCodecLimits = {}): IndexLimits {
     maxDigests,
     maxStrings,
   })) {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000) {
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      Object.is(value, -0) ||
+      value < 0 ||
+      value > 1_000_000
+    ) {
       throw new RangeError(`Invalid VQF query-index codec ${name} limit.`);
     }
   }
@@ -364,11 +470,11 @@ function encodeIndex(
 
 export function encodeVqfQueryIndexPayload(
   logicalPayload: Uint8Array,
-  options: { limits?: VqfQueryIndexCodecLimits } = {}
+  options?: { limits?: VqfQueryIndexCodecLimits }
 ): VqfEncodedQueryIndexPayload {
-  if (!(logicalPayload instanceof Uint8Array))
-    throw new Error('Expected VQF logical query-index bytes.');
-  return encodeIndex(logicalPayload, codecLimits(options.limits));
+  const bytes = snapshotUint8Array(logicalPayload);
+  if (!bytes) throw new Error('Expected VQF logical query-index bytes.');
+  return encodeIndex(bytes, resolveCodecOptions(options));
 }
 
 function cborHeadLength(value: number | bigint): number {
@@ -410,12 +516,12 @@ function cborLength(value: CborValue, maximum: number): number {
 
 export function decodeVqfQueryIndexPayload(
   physicalBody: Uint8Array,
-  options: { limits?: VqfQueryIndexCodecLimits } = {}
+  options?: { limits?: VqfQueryIndexCodecLimits }
 ): { logicalPayload: Uint8Array; statistics: VqfQueryIndexStatistics } {
-  if (!(physicalBody instanceof Uint8Array))
-    throw new Error('Expected VQF query-index body bytes.');
-  const limits = codecLimits(options.limits);
-  const reader = new VqfByteReader(physicalBody, limits.maxPhysicalBytes);
+  const bodyBytes = snapshotUint8Array(physicalBody);
+  if (!bodyBytes) throw new Error('Expected VQF query-index body bytes.');
+  const limits = resolveCodecOptions(options);
+  const reader = new VqfByteReader(bodyBytes, limits.maxPhysicalBytes);
   if (reader.readByte() !== QUERY_INDEX_CODEC_VERSION)
     throw new Error('Unsupported VQF query-index codec version.');
   if (reader.readByte() !== 0)
@@ -481,8 +587,8 @@ export function decodeVqfQueryIndexPayload(
     throw new Error('VQF query-index payload length accounting mismatch.');
   const canonical = encodeIndex(logicalPayload, limits);
   if (
-    canonical.bytes.length !== physicalBody.length ||
-    canonical.bytes.some((byte, index) => byte !== physicalBody[index])
+    canonical.bytes.length !== bodyBytes.length ||
+    canonical.bytes.some((byte, index) => byte !== bodyBytes[index])
   ) {
     throw new Error('Non-canonical VQF query-index body.');
   }
