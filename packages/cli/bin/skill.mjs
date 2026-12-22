@@ -70,6 +70,8 @@ writes nothing. When that folder is a skills root and knolo-box is on
 PATH, install runs one knolo-box build.
 ${describeRegistryListPages('skills')}
 Search filters the combined catalog on this machine and does not send the query.
+Each term must match a full category ID or part of the name, publisher, slug,
+or description.
 List prints every publisher/name from the pages that were read. It does not
 send a token.
 The hub stores packs. It does not answer questions.`;
@@ -1405,8 +1407,8 @@ export async function searchSkills(query, flags = {}) {
   const collected = await readSkillCatalog(registry, flags.fetchImpl);
   const terms = text.toLowerCase().split(/\s+/u);
   const skills = collected.items
-    .filter((skill) => skillMatches(skill, terms))
-    .map(catalogSkill);
+    .map(catalogSkill)
+    .filter((skill) => skillMatches(skill, terms));
   if (flags.json) print(JSON.stringify({ skills }, null, 2));
   else if (skills.length === 0) print('no skills');
   else {
@@ -1459,15 +1461,21 @@ function skillMatches(skill, terms) {
     .filter((value) => typeof value === 'string')
     .join('\n')
     .toLowerCase();
-  return terms.every((term) => haystack.includes(term));
+  return terms.every(
+    (term) => haystack.includes(term) || skill.categories?.includes(term)
+  );
 }
 
 function catalogSkill(skill) {
+  const categories = Array.isArray(skill?.categories)
+    ? skill.categories.filter((id) => typeof id === 'string')
+    : undefined;
   return {
     name: skill?.name,
     publisher: skill?.publisher,
     slug: skill?.slug,
     description: skill?.description,
+    ...(categories ? { categories } : {}),
     skillSha256: skill?.skillSha256,
     policySha256: skill?.policySha256,
     image: skill?.image ?? null,

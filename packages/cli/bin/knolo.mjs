@@ -389,6 +389,8 @@ local directory. install checks the pin before it writes. It writes into
 --dir, or into ~/.knolo/skills when --dir is omitted. A pin mismatch
 writes nothing. ${describeRegistryListPages('skills')}
 Search filters the combined catalog on this machine and does not send the query.
+Each term must match a full category ID or part of the name, publisher, slug,
+or description.
 List prints every publisher/name from the pages that were read.
 The hub stores packs and does not answer questions.`,
     persona: `Usage: knolo persona <init|build|verify|eval>
