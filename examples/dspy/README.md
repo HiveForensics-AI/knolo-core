@@ -41,3 +41,8 @@ the pinned image, not the truth of the policy. See
 ## License
 
 Apache-2.0, as in the parent repository.
+
+To exercise the ReAct loop without a provider, run
+`python examples/dspy/agent_smoke.py` with the same environment as the smoke
+test. A scripted DSPy model selects the real search tool; this checks the
+integration and does not measure model reasoning quality.
