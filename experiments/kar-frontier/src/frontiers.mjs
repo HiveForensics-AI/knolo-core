@@ -76,7 +76,10 @@ function contentTokens(tokenize, query) {
 
 /** Query-only rewrites. No corpus and no fixture metadata. */
 export function morphologicalFrontier(query, tokenize) {
-  const tokens = contentTokens(tokenize, query);
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('morphologicalFrontier requires a tokenize function');
+  }
+  const tokens = contentTokens(tokenize, typeof query === 'string' ? query : '');
   const pieces = [];
   for (const token of tokens) {
     pieces.push(`non-${token}`);
@@ -109,7 +112,16 @@ export function cueFrontier() {
  * Document order does not affect the counts. Ties break on the term string.
  */
 export function harvestFrontier(query, texts, tokenize, limit = 8) {
-  const queryTerms = new Set(tokenize(query).map((token) => token.term));
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('harvestFrontier requires a tokenize function');
+  }
+  if (!Array.isArray(texts)) {
+    throw new TypeError('harvestFrontier requires an array of document texts');
+  }
+  if (!Number.isSafeInteger(limit) || limit < 0) {
+    throw new RangeError(`harvestFrontier limit must be a non-negative integer, got ${limit}`);
+  }
+  const queryTerms = new Set(tokenize(typeof query === 'string' ? query : '').map((token) => token.term));
   const counts = new Map();
   let cueSentences = 0;
   for (const text of texts) {
