@@ -9,7 +9,8 @@ import {
 } from './snapshot.js';
 import type { CortexTraceV1, CortexVerification } from './types.js';
 import { validateCortexTrace } from './validate.js';
-import { retrieveHits } from './retrieve.js';
+import { replayHashBeforeSortedPlans } from './replay_compat.js';
+import { retrieveHits, type CortexRetrieval } from './retrieve.js';
 
 /**
  * Recompute roots, evidence identity, retrieval receipts, and KAR refs.
@@ -68,7 +69,7 @@ export async function verifyCortexAnswer(input: {
     for (const round of trace.rounds) {
       const retrieved = await retrieveHits(session.mounted, trace.policy, round.query, retriever, queryEmbedding);
       const ids = retrieved.hits.map((hit) => hit.id);
-      if (ids.join('\u0001') !== round.lexicalHitIds.join('\u0001') || !sameReceipt(retrieved.receipt, round.queryReceipt)) {
+      if (ids.join('\u0001') !== round.lexicalHitIds.join('\u0001') || !sameReceipt(retrieved, round.queryReceipt)) {
         return { ok: false, code: 'CORTEX_RECEIPT_MISMATCH', message: `Retrieval round ${round.round} does not replay.` };
       }
       const hits = new Map(retrieved.hits.map((hit) => [hit.id, hit]));
@@ -120,7 +121,7 @@ function sameImage(actual: CortexTraceV1['image'], expected: CortexTraceV1['imag
 }
 
 function sameReceipt(
-  actual: CortexTraceV1['rounds'][number]['queryReceipt'],
+  { receipt: actual, v4Receipt }: CortexRetrieval,
   expected: CortexTraceV1['rounds'][number]['queryReceipt']
 ): boolean {
   // Compare fields directly: JSON.stringify would honour a toJSON supplied by
@@ -137,8 +138,11 @@ function sameReceipt(
   if (actual.kind === 'v4-receipt') {
     return (
       expected.kind === 'v4-receipt' &&
-      actual.replayHash === expected.replayHash &&
-      actual.packDigest === expected.packDigest
+      actual.packDigest === expected.packDigest &&
+      // Core 6.2.6 and earlier wrote another replay hash for the same receipt.
+      (actual.replayHash === expected.replayHash ||
+        (v4Receipt !== undefined &&
+          replayHashBeforeSortedPlans(v4Receipt) === expected.replayHash))
     );
   }
   if (actual.kind === 'v5-result') {
