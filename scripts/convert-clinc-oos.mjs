@@ -1,12 +1,31 @@
 import fs from 'node:fs/promises';
 
+const MAX_SOURCE_BYTES = 64 * 1024 * 1024;
 const sourcePath =
   process.argv[2] ?? '/tmp/knolo-clinc-oos/data/data_full.json';
 const outputPath = process.argv[3] ?? '/tmp/knolo-clinc-oos-500.json';
+if (sourcePath.includes('\0') || outputPath.includes('\0'))
+  throw new Error('Source and output paths must not contain NUL bytes.');
+const sourceStat = await fs.stat(sourcePath);
+if (!sourceStat.isFile())
+  throw new Error(`CLINC OOS source is not a regular file: ${sourcePath}`);
+if (sourceStat.size > MAX_SOURCE_BYTES)
+  throw new Error(`CLINC OOS source exceeds 64 MiB limit: ${sourcePath}`);
 const source = JSON.parse(await fs.readFile(sourcePath, 'utf8'));
+if (!source || typeof source !== 'object' || Array.isArray(source))
+  throw new Error('CLINC OOS source JSON must be an object.');
+const rawTest = Array.isArray(source.test) ? source.test : [];
 const byIntent = new Map();
-for (const [text, intent] of source.test ?? []) {
-  if (!text?.trim() || !intent?.trim()) continue;
+for (const entry of rawTest) {
+  if (!Array.isArray(entry)) continue;
+  const [text, intent] = entry;
+  if (
+    typeof text !== 'string' ||
+    typeof intent !== 'string' ||
+    !text.trim() ||
+    !intent.trim()
+  )
+    continue;
   const bucket = byIntent.get(intent) ?? [];
   bucket.push(text.trim());
   byIntent.set(intent, bucket);
@@ -25,8 +44,14 @@ for (const intent of intents) {
     );
   for (const text of examples.slice(0, 3)) selected.push({ text, intent });
 }
-const oos = (source.oos_test ?? [])
-  .map(([text, intent]) => ({ text: text?.trim(), intent }))
+const oos = (Array.isArray(source.oos_test) ? source.oos_test : [])
+  .filter(
+    (entry) =>
+      Array.isArray(entry) &&
+      typeof entry[0] === 'string' &&
+      typeof entry[1] === 'string'
+  )
+  .map(([text, intent]) => ({ text: text.trim(), intent }))
   .filter(({ text, intent }) => text && intent === 'oos')
   .slice(0, 50);
 if (oos.length !== 50)
