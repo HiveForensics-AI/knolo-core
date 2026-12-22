@@ -25,10 +25,21 @@ export type KnowledgeStudioServiceV1 = {
 };
 
 const DEFAULT_STUDIO_PATH = '/studio/v5';
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const JSON_HEADERS = {
   'cache-control': 'no-store',
   'content-type': 'application/json; charset=utf-8',
 };
+
+function hasOwn(record: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
 
 /**
  * Create the host-facing, read-only V5 Studio service.
@@ -38,50 +49,140 @@ const JSON_HEADERS = {
  * `authorizeRead`; any future write surface must be added by a separate,
  * explicitly authorized host adapter rather than inferred from this service.
  */
+function isNormalizedAbsolutePath(value: unknown): value is string {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/') ||
+    value.endsWith('/') ||
+    value.includes('//') ||
+    value.includes('\\') ||
+    value.includes('%') ||
+    CONTROL_CHAR_RE.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(`https://studio.invalid${value}`);
+    return (
+      parsed.origin === 'https://studio.invalid' &&
+      parsed.pathname === value &&
+      parsed.search === '' &&
+      parsed.hash === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function createKnowledgeStudioServiceV5(
   options: KnowledgeStudioServiceOptionsV1
 ): KnowledgeStudioServiceV1 {
-  const path = options.path ?? DEFAULT_STUDIO_PATH;
-  if (!path.startsWith('/') || path.endsWith('/')) {
+  if (!isPlainRecord(options)) {
+    throw new Error('V5 Studio service options must be a plain object.');
+  }
+  const rawLoad = hasOwn(options, 'load') ? options.load : undefined;
+  if (typeof rawLoad !== 'function') {
+    throw new Error('V5 Studio service requires an own load function.');
+  }
+  const load = rawLoad as KnowledgeStudioServiceOptionsV1['load'];
+
+  const hasOwnPath = hasOwn(options, 'path');
+  if (!hasOwnPath && 'path' in options && options.path !== undefined) {
+    throw new Error(
+      'V5 Studio service path must be an absolute, normalized path.'
+    );
+  }
+  const rawPath = hasOwnPath ? options.path : undefined;
+  const path = rawPath === undefined ? DEFAULT_STUDIO_PATH : rawPath;
+  if (!isNormalizedAbsolutePath(path)) {
     throw new Error(
       'V5 Studio service path must be an absolute, normalized path.'
     );
   }
 
+  const hasOwnAuthorizeRead = hasOwn(options, 'authorizeRead');
+  if (
+    !hasOwnAuthorizeRead &&
+    'authorizeRead' in options &&
+    options.authorizeRead !== undefined
+  ) {
+    throw new Error(
+      'V5 Studio service authorizeRead must be an own function when provided.'
+    );
+  }
+  const rawAuthorizeRead = hasOwnAuthorizeRead
+    ? options.authorizeRead
+    : undefined;
+  if (
+    rawAuthorizeRead !== undefined &&
+    typeof rawAuthorizeRead !== 'function'
+  ) {
+    throw new Error(
+      'V5 Studio service authorizeRead must be a function when provided.'
+    );
+  }
+  const authorizeRead = rawAuthorizeRead as
+    KnowledgeStudioServiceOptionsV1['authorizeRead'] | undefined;
+
   const snapshot = async (): Promise<KnowledgeStudioManagementV1> =>
-    inspectKnowledgeStudioManagementV5(await options.load());
+    inspectKnowledgeStudioManagementV5(await load());
 
   const json = (
     body: unknown,
     status: number,
+    method: string,
     extraHeaders: Record<string, string> = {}
   ) =>
-    new Response(JSON.stringify(body), {
+    new Response(method === 'HEAD' ? null : JSON.stringify(body), {
       status,
       headers: { ...JSON_HEADERS, ...extraHeaders },
     });
 
   const handle = async (request: Request): Promise<Response> => {
-    let pathname: string;
-    try {
-      pathname = new URL(request.url).pathname;
-    } catch {
-      return json({ error: 'invalid_request_url' }, 400);
+    if (!request || typeof request !== 'object') {
+      return json({ error: 'invalid_request' }, 400, 'GET');
     }
 
-    const method = request.method.toUpperCase();
-    if (pathname !== path) return json({ error: 'not_found' }, 404);
+    const rawMethod: unknown = (request as { method?: unknown }).method;
+    if (typeof rawMethod !== 'string' || rawMethod.trim().length === 0) {
+      return json({ error: 'invalid_request_method' }, 400, 'GET');
+    }
+    const method = rawMethod.trim().toUpperCase();
+
+    const rawUrl: unknown = (request as { url?: unknown }).url;
+    if (typeof rawUrl !== 'string') {
+      return json({ error: 'invalid_request_url' }, 400, method);
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      return json({ error: 'invalid_request_url' }, 400, method);
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return json({ error: 'invalid_request_url' }, 400, method);
+    }
+
+    if (parsedUrl.pathname !== path) {
+      return json({ error: 'not_found' }, 404, method);
+    }
     if (method !== 'GET' && method !== 'HEAD') {
-      return json({ error: 'studio_management_is_read_only' }, 405, {
+      return json({ error: 'studio_management_is_read_only' }, 405, method, {
         allow: 'GET, HEAD',
       });
     }
 
-    if (
-      options.authorizeRead &&
-      !(await options.authorizeRead({ method, url: request.url }))
-    ) {
-      return json({ error: 'studio_read_not_authorized' }, 403);
+    if (authorizeRead) {
+      let allowed = false;
+      try {
+        allowed = (await authorizeRead({ method, url: rawUrl })) === true;
+      } catch {
+        allowed = false;
+      }
+      if (!allowed) {
+        return json({ error: 'studio_read_not_authorized' }, 403, method);
+      }
     }
 
     try {
@@ -91,7 +192,7 @@ export function createKnowledgeStudioServiceV5(
         headers: { ...JSON_HEADERS, allow: 'GET, HEAD' },
       });
     } catch {
-      return json({ error: 'studio_snapshot_unavailable' }, 503);
+      return json({ error: 'studio_snapshot_unavailable' }, 503, method);
     }
   };
 

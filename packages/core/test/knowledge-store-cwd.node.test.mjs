@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import test from 'node:test';
 import { createKnowledgeImageV5, createKnowledgeRunV1 } from '../dist/index.js';
 import {
@@ -126,6 +126,7 @@ test('a standalone V5 lease can renew and release after chdir', () => {
     });
     try {
       process.chdir(other);
+      assert.ok(isAbsolute(lease.leasePath));
       lease.renew(20);
       const record = readFileSync(join(root, 'writer.lock'), 'utf8');
       assert.equal(JSON.parse(record).expiresAt, 21);
@@ -152,3 +153,14 @@ test(
     });
   }
 );
+
+test('anchoring does not turn invalid store paths into usable names', () => {
+  withDirectories((root) => {
+    for (const invalid of ['', '   ', '.', '..', 'dir/', 'a\0b']) {
+      assert.throws(() => DurableKnowledgeRunStoreV5.open(invalid, run), /filePath/);
+      assert.throws(() => DurableAuthorityKeyringStoreV5.open(invalid, keys), /filePath/);
+      assert.throws(() => DurableKnowledgeSyncReplayStoreV5.open(invalid), /filePath/);
+    }
+    assert.deepEqual(readdirSync(root), ['other']);
+  });
+});
