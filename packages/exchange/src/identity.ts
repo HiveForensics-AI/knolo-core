@@ -30,7 +30,9 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
 )?.get;
-const KEYPAIR_PROBE = new TextEncoder().encode('knolo-exchange-identity-probe-v1');
+const KEYPAIR_PROBE = new TextEncoder().encode(
+  'knolo-exchange-identity-probe-v1'
+);
 
 function isUint8ArrayValue(value: unknown): boolean {
   if (!ArrayBuffer.isView(value)) return false;
@@ -250,6 +252,194 @@ function asOptionalTimestamp(
   return value;
 }
 
+const NOOP = (): void => {};
+const OBJECT_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+
+function isErrorInstance(value: object): boolean {
+  if (typeof ERROR_IS_ERROR === 'function') {
+    return ERROR_IS_ERROR(value);
+  }
+  try {
+    if (OBJECT_TO_STRING.call(value) === '[object Error]') return true;
+  } catch {
+    return true;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) {
+    try {
+      return structuredClone(value) instanceof Error;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function hasExoticBrand(value: object): boolean {
+  if (
+    Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) ||
+    Symbol.toStringTag in value
+  ) {
+    return true;
+  }
+  if (isErrorInstance(value)) return true;
+  try {
+    if (OBJECT_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  if (REGEXP_SOURCE_GET) {
+    try {
+      REGEXP_SOURCE_GET.call(value);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (MAP_SIZE_GET) {
+    try {
+      MAP_SIZE_GET.call(value);
+      return true;
+    } catch {
+      /* not Map */
+    }
+  }
+  if (SET_SIZE_GET) {
+    try {
+      SET_SIZE_GET.call(value);
+      return true;
+    } catch {
+      /* not Set */
+    }
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    PROMISE_THEN.call(value, NOOP, NOOP);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH_GET) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH_GET.call(value);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH_GET.call(value);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  try {
+    BOOLEAN_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Boolean */
+  }
+  try {
+    NUMBER_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Number */
+  }
+  try {
+    STRING_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not String */
+  }
+  try {
+    SYMBOL_VALUE_OF.call(value);
+    return true;
+  } catch {
+    /* not Symbol */
+  }
+  if (BIGINT_VALUE_OF) {
+    try {
+      BIGINT_VALUE_OF.call(value);
+      return true;
+    } catch {
+      /* not BigInt */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
 export async function verifyExchangeReceiptSignature(
   receipt: KnowledgeExchangeReceiptV1,
   keyring: Ed25519AuthorityKeyringV1,
@@ -269,7 +459,7 @@ export async function verifyExchangeReceiptSignature(
   ) {
     throw new Error('V5 exchange verification timestamp is invalid.');
   }
-  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) {
+  if (!isPlainRecord(receipt)) {
     throw new Error('Malformed V5 exchange receipt.');
   }
   const receiptRecord = receipt as unknown as Record<string, unknown>;
@@ -289,7 +479,7 @@ export async function verifyExchangeReceiptSignature(
   }
   const snap = snapshotRecord as unknown as KnowledgeExchangeReceiptV1;
 
-  if (!keyring || typeof keyring !== 'object' || Array.isArray(keyring)) {
+  if (!isPlainRecord(keyring)) {
     throw new Error('V5 exchange receipt signing key is missing.');
   }
   const keyringRecord = keyring as unknown as Record<string, unknown>;
@@ -340,7 +530,7 @@ export async function verifyExchangeReceiptSignature(
       throw new Error('V5 exchange keyring keys must not be sparse.');
     }
     const entry = rawKeys[i];
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    if (!isPlainRecord(entry)) {
       throw new Error('V5 exchange keyring key is malformed.');
     }
     const keyRecord = entry as Record<string, unknown>;
