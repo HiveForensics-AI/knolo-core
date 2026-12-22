@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { generateInstances, GENERATOR_VERSION, PER_SCENARIO, SEED } from '../../kar-theory/fixtures/generate.mjs';
@@ -19,7 +20,7 @@ import { renderReport } from './report.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '../../..');
 const OUT_DIR = path.join(ROOT, 'experiments/kar-activation');
-const DIST = process.env.KNOLO_DIST ?? '/tmp/knolo-kar-dist';
+const DIST = process.env.KNOLO_DIST ?? path.join(tmpdir(), 'knolo-kar-dist');
 const LIMIT = process.env.KAR_LIMIT ? Number(process.env.KAR_LIMIT) : PER_SCENARIO;
 const ADVERSARIAL = new Set(['A', 'B', 'C', 'D', 'E', 'H', 'I', 'J']);
 const DEPTHS = [10, 20, 50];
@@ -40,11 +41,14 @@ function assertActivatorIsBlind() {
 
 function ensureDist() {
   if (existsSync(path.join(DIST, 'query.js'))) return;
-  const result = spawnSync('npx', ['tsc', '-p', 'packages/core/tsconfig.json', '--outDir', DIST, '--declaration', 'false'], {
+  const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  const result = spawnSync(npxBin, ['tsc', '-p', 'packages/core/tsconfig.json', '--outDir', DIST, '--declaration', 'false'], {
     cwd: ROOT,
     stdio: 'inherit',
   });
-  if (result.status !== 0) throw new Error('Failed to compile packages/core for the experiment.');
+  if (result.error || result.status !== 0) {
+    throw new Error(`Failed to compile packages/core for the experiment: ${result.error?.message ?? `exit ${result.status}`}`);
+  }
 }
 
 async function loadCore() {
@@ -395,7 +399,7 @@ async function main() {
     ranks,
   });
   const summary = {
-    commit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim(),
+    commit: (spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout ?? '').trim() || 'unknown',
     seed: SEED,
     generator: GENERATOR_VERSION,
     activationVersion: ACTIVATION_VERSION,
@@ -425,8 +429,8 @@ async function main() {
   };
   const report = renderReport(summary);
   if (limit !== PER_SCENARIO) {
-    writeFileSync('/tmp/kar-activation-summary.json', JSON.stringify(summary));
-    writeFileSync('/tmp/kar-activation-report.md', report);
+    writeFileSync(path.join(tmpdir(), 'kar-activation-summary.json'), JSON.stringify(summary));
+    writeFileSync(path.join(tmpdir(), 'kar-activation-report.md'), report);
     console.error(`probe decision ${decision.label}`);
     return;
   }
