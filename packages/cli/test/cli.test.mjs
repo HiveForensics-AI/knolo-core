@@ -4,6 +4,7 @@ import {
   chmodSync,
   mkdtempSync,
   existsSync,
+  linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -467,6 +468,90 @@ test('build reports when every source file is empty', () => {
   );
   assert.equal(existsSync(path.join(cwd, 'dist/knowledge.knolo')), false);
 });
+
+for (const [target, ...args] of [
+  ['docs/note.md', 'build'],
+  ['knolo.config.json', 'build'],
+  ['docs/empty.txt', 'icp', 'build-pack', 'docs'],
+  ['alias.knolo', 'icp', 'build-pack', 'docs/note.md'],
+]) {
+  test(`${args[0]} refuses to overwrite build input ${target}`, (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-input-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    mkdirSync(path.join(cwd, 'docs'));
+    const note = path.join(cwd, 'docs/note.md');
+    writeFileSync(note, 'Keep this note.\n');
+    writeFileSync(path.join(cwd, 'docs/empty.txt'), '');
+    writeFileSync(
+      path.join(cwd, 'knolo.config.json'),
+      JSON.stringify({
+        version: 1,
+        sources: [{ name: 'docs', path: 'docs' }],
+        output: { path: target },
+      })
+    );
+    const output = path.join(cwd, target);
+    if (target === 'alias.knolo') linkSync(note, output);
+    const before = readFileSync(output);
+    const command = args[0] === 'build' ? args : [...args, '--out', target];
+    assert.throws(() => runCli(command, cwd), /would overwrite/i);
+    assert.deepEqual(readFileSync(output), before);
+    assert.equal(readFileSync(note, 'utf8'), 'Keep this note.\n');
+  });
+}
+
+test('both CLI builds replace a longer pack without leaving trailing bytes', (t) => {
+  const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-rebuild-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  runCli(['init'], cwd);
+  for (const args of [
+    ['build'],
+    ['icp', 'build-pack', 'docs', '--out', 'dist/knowledge.knolo'],
+  ]) {
+    const output = path.join(cwd, 'dist/knowledge.knolo');
+    runCli(args, cwd);
+    const expected = readFileSync(output);
+    writeFileSync(output, Buffer.concat([expected, Buffer.alloc(64)]));
+    runCli(args, cwd);
+    assert.deepEqual(readFileSync(output), expected);
+  }
+});
+
+for (const target of ['docs.json', 'vectors.json', 'agents/help.json']) {
+  test(`direct mode refuses to overwrite build input ${target}`, (t) => {
+    const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-direct-input-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    mkdirSync(path.join(cwd, 'agents'));
+    const inputs = {
+      'docs.json': [{ id: 'a', namespace: 'help', text: 'Start here.' }],
+      'vectors.json': [[1, 0]],
+      'agents/help.json': {
+        id: 'help',
+        version: 1,
+        systemPrompt: ['Answer questions.'],
+        retrievalDefaults: { namespace: ['help'] },
+      },
+    };
+    for (const [file, data] of Object.entries(inputs)) {
+      writeFileSync(path.join(cwd, file), JSON.stringify(data));
+    }
+    const args = [
+      'docs.json',
+      target,
+      '--agents',
+      'agents',
+      '--embeddings',
+      'vectors.json',
+      '--model-id',
+      'test',
+    ];
+    assert.throws(() => runCli(args, cwd), /would overwrite/i);
+    assert.equal(
+      readFileSync(path.join(cwd, target), 'utf8'),
+      JSON.stringify(inputs[target])
+    );
+  });
+}
 
 test('both CLI builds order relative document IDs by UTF-8 bytes', async (t) => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'knolo-cli-doc-order-'));

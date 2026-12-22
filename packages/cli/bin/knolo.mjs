@@ -3,10 +3,15 @@
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fstatSync,
+  ftruncateSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -795,6 +800,27 @@ async function collectSourceFiles(sources) {
   return files;
 }
 
+function writeBuiltPack(outPath, bytes, inputs) {
+  // Open without truncating. A different path can still name an input via
+  // a hard link, a symlink or a case-insensitive filesystem.
+  const fd = openSync(outPath, constants.O_WRONLY | constants.O_CREAT);
+  try {
+    const output = fstatSync(fd, { bigint: true });
+    for (const input of inputs) {
+      const source = statSync(input, { bigint: true });
+      if (output.dev === source.dev && output.ino === source.ino) {
+        throw createError(
+          `Pack output would overwrite ${path.relative(process.cwd(), input)}. Choose a different output path.`
+        );
+      }
+    }
+    if (output.isFile()) ftruncateSync(fd);
+    writeFileSync(fd, bytes);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 async function buildFromConfig(core, { silent = false } = {}) {
   const start = Date.now();
   const config = readConfig();
@@ -807,7 +833,10 @@ async function buildFromConfig(core, { silent = false } = {}) {
   const bytes = await core.buildPack(docs);
   const outPath = path.resolve(process.cwd(), config.output.path);
   mkdirSync(path.dirname(outPath), { recursive: true });
-  writeFileSync(outPath, Buffer.from(bytes));
+  writeBuiltPack(outPath, bytes, [
+    path.resolve(CONFIG_FILE),
+    ...files.map((file) => file.absolutePath),
+  ]);
 
   if (!silent) {
     for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
@@ -924,7 +953,11 @@ async function cmdIcpBuildPack(core, args) {
   const outPath = path.resolve(process.cwd(), flags.out);
 
   mkdirSync(path.dirname(outPath), { recursive: true });
-  writeFileSync(outPath, Buffer.from(bytes));
+  writeBuiltPack(
+    outPath,
+    bytes,
+    files.map((file) => file.absolutePath)
+  );
 
   for (const rel of skipped) console.log(`• skipped empty file ${rel}`);
   console.log(`✔ indexed ${docs.length} files`);
@@ -1994,7 +2027,8 @@ function parseAgentFileContent(content, filePath) {
 }
 
 function loadAgentsFromDir(agentsDir, core) {
-  const entries = readdirSync(path.resolve(agentsDir), { withFileTypes: true })
+  const dir = path.resolve(agentsDir);
+  const entries = readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isFile())
     .map((e) => e.name)
     .filter((name) =>
@@ -2003,7 +2037,7 @@ function loadAgentsFromDir(agentsDir, core) {
     .sort((a, b) => a.localeCompare(b));
 
   const loaded = entries.map((file) => {
-    const full = path.join(path.resolve(agentsDir), file);
+    const full = path.join(dir, file);
     const parsed = parseAgentFileContent(readFileSync(full, 'utf8'), full);
     const agent =
       parsed?.agent && typeof parsed.agent === 'object' ? parsed.agent : parsed;
@@ -2032,7 +2066,7 @@ function loadAgentsFromDir(agentsDir, core) {
   const registry = { version: 1, agents };
   if (typeof core.validateAgentRegistry === 'function')
     core.validateAgentRegistry(registry);
-  return registry;
+  return { registry, files: entries.map((file) => path.join(dir, file)) };
 }
 
 function loadEmbeddingsFromJson(filePath, expectedCount) {
@@ -2095,12 +2129,14 @@ async function runDirectMode(core, firstArg, restArgs) {
   if (!Array.isArray(docs))
     throw createError('Input JSON must be an array of docs.');
 
+  const inputs = [inFile];
   const options = {};
   if (flags.embeddingsPath || flags.modelId) {
     if (!flags.embeddingsPath || !flags.modelId)
       throw createError(
         'Both --embeddings and --model-id are required together.'
       );
+    inputs.push(flags.embeddingsPath);
     options.semantic = {
       enabled: true,
       modelId: flags.modelId,
@@ -2109,11 +2145,13 @@ async function runDirectMode(core, firstArg, restArgs) {
     };
   }
   if (flags.agentsDir) {
-    options.agents = loadAgentsFromDir(flags.agentsDir, core);
+    const { registry, files } = loadAgentsFromDir(flags.agentsDir, core);
+    options.agents = registry;
+    for (const file of files) inputs.push(file);
   }
 
   const bytes = await core.buildPack(docs, options);
-  writeFileSync(path.resolve(process.cwd(), outFile), Buffer.from(bytes));
+  writeBuiltPack(path.resolve(outFile), bytes, inputs);
   console.log(`✔ wrote ${outFile}`);
 }
 

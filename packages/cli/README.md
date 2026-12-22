@@ -422,6 +422,13 @@ locale. Case and Unicode spelling are preserved. Existing packs remain
 readable. A rebuild can change the byte digest if the old locale sorted
 those files differently.
 
+You can rebuild an existing pack, but the output must be separate from the
+inputs. A link to a source file counts as the same file. `knolo build` and
+`knolo dev` also protect `knolo.config.json`. Direct mode checks the input
+JSON, embeddings and agent definitions. If a build reports a conflict,
+change `output.path`, the direct mode output filename or `--out` for
+`knolo icp build-pack`.
+
 ---
 
 ## 🧠 Agent Features
