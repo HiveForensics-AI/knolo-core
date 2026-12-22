@@ -1,0 +1,40 @@
+name: Strands integration smoke
+
+on:
+  push:
+    paths:
+      - '.github/workflows/strands-smoke.yml'
+      - 'examples/strands_agents_js/**'
+      - 'examples/strands_agents_python/**'
+  pull_request:
+    paths:
+      - '.github/workflows/strands-smoke.yml'
+      - 'examples/strands_agents_js/**'
+      - 'examples/strands_agents_python/**'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: examples/strands_agents_js/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix examples/strands_agents_js
+      - run: python -m pip install -r examples/strands_agents_python/requirements.txt
+      - run: npm run typecheck --prefix examples/strands_agents_js
+      - name: Exercise both SDKs against a pinned local image
+        run: |
+          export KNOLO_MCP_CONFIG="$(node examples/strands_agents_js/prepare-fixture.mjs)"
+          export KNOLO_MCP_COMMAND=node
+          export KNOLO_MCP_ARGS="$(node -p 'JSON.stringify([process.cwd()+"/examples/strands_agents_js/node_modules/@knolo/mcp/bin/knolo-mcp.mjs"])')"
+          npm run smoke --prefix examples/strands_agents_js
+          python examples/strands_agents_python/smoke.py
