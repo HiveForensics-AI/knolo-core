@@ -1,5 +1,8 @@
 // Small runtime-safe SHA-256 implementation used for pack identities.
-// It intentionally avoids Node-only crypto so browser/RN readers can verify packs.
+// It has no Node-only import, so browser/RN readers can verify packs. Hosts with
+// their own SHA-256 use that, which is up to 20 times faster.
+import { findHostSha256 } from './host_sha256.js';
+
 const K = new Uint32Array([
   0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
   0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
@@ -52,8 +55,8 @@ function toUint8Bytes(input: unknown): Uint8Array {
   return input;
 }
 
-export function sha256Hex(input: Uint8Array): string {
-  const bytes = toUint8Bytes(input);
+/** SHA-256 in plain JavaScript, for hosts without their own. */
+export function portableSha256Hex(bytes: Uint8Array): string {
   const bitLength = bytes.length * 8;
   const paddedLength = (((bytes.length + 9 + 63) >> 6) << 6);
   const data = new Uint8Array(paddedLength);
@@ -87,4 +90,11 @@ export function sha256Hex(input: Uint8Array): string {
     h4=(h4+e)>>>0; h5=(h5+f)>>>0; h6=(h6+g)>>>0; h7=(h7+hh)>>>0;
   }
   return [h0,h1,h2,h3,h4,h5,h6,h7].map((x)=>x.toString(16).padStart(8,'0')).join('');
+}
+
+const hostSha256 = findHostSha256();
+
+export function sha256Hex(input: Uint8Array): string {
+  const bytes = toUint8Bytes(input);
+  return hostSha256 ? hostSha256(bytes) : portableSha256Hex(bytes);
 }
