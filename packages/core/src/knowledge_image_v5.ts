@@ -27,6 +27,7 @@ import {
 } from './knowledge_image_format.js';
 import {
   createKnowledgeQueryIndexV5,
+  deserializeKnowledgeQueryIndexV1,
   queryIndexFromKnowledgeImageV5,
   serializeKnowledgeQueryIndexV1,
   type KnowledgeQueryIndexV1,
@@ -554,12 +555,12 @@ export function compressKnowledgeImageV5(
   if (attachIndex) {
     for (const segment of parsed.segments) {
       if (segment.kind !== V5_OPTIONAL_SEGMENT_VQF_QUERY_INDEX) continue;
-      const payload = original.slice(
+      const payload = original.subarray(
         segment.offset + KNOWLEDGE_IMAGE_V5_SEGMENT_HEADER_SIZE,
         segment.offset + segment.length
       );
       try {
-        decodeVqfEnvelope(payload, VQF_QUERY_INDEX_CODEC_KIND);
+        deserializeKnowledgeQueryIndexV1(payload);
       } catch {
         throw new Error('Unsupported V5 optional query-index segment.');
       }
