@@ -54,6 +54,14 @@ It does not mean a claim is proven. SATISFIED means evidence requirements were m
 const USAGE = `${PACKAGE_USAGE}\n\n${VERIFY_USAGE}`;
 
 export async function runResearchCli(argv) {
+  if (!Array.isArray(argv)) {
+    throw new TypeError('Research CLI arguments must be an array.');
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string' || argv[i].includes('\0')) {
+      throw new TypeError('Research CLI arguments must be dense NUL-free strings.');
+    }
+  }
   if (
     argv.length === 0 ||
     argv[0] === 'help' ||
