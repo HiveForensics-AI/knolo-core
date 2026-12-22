@@ -172,6 +172,11 @@ operational guides for Knolo.
 - [Windsurf](integrations/windsurf.md) — a local stdio server for Windsurf.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
+- [Qwen Code](integrations/qwen-code.md) — a local stdio server for Qwen
+  Code, configured in `settings.json` or with `qwen mcp add`. The server
+  does not listen on a port. `@knolo/mcp@0.2.6` is the published command.
+  A missing config fails closed. The `/extensions install` route is
+  documented but not yet verified against a live Qwen Code install.
 - [Kilo Code](integrations/kilo-code.md) — a local stdio server for Kilo Code.
   The server does not listen on a port. `@knolo/mcp@0.2.6` is the published
   command. A missing config fails closed.
