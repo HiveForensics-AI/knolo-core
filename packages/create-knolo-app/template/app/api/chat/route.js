@@ -19,12 +19,22 @@ function truncateSnippet(text, maxUnits = 220) {
   return normalized.slice(0, end);
 }
 
+function isPlainBody(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export async function POST(request) {
-  const body = await request.json().catch(() => ({}));
+  if (!request || typeof request.json !== 'function') {
+    return Response.json({ error: 'message is required' }, { status: 400 });
+  }
+  const body = await Promise.resolve()
+    .then(() => request.json())
+    .catch(() => ({}));
   const message =
-    body &&
-    typeof body === 'object' &&
-    !Array.isArray(body) &&
+    isPlainBody(body) &&
+    Object.prototype.hasOwnProperty.call(body, 'message') &&
     typeof body.message === 'string'
       ? body.message.trim()
       : '';
