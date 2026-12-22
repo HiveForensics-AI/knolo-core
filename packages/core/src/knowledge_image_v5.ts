@@ -434,17 +434,15 @@ export function createKnowledgeImageV5(
 export function mountKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array
 ): KnowledgeImageV5 {
-  const bytes = asBytes(input);
-  const parsed = parseKnowledgeImage(bytes);
-  return { bytes: bytes.slice(), ...parsed };
+  // Buffer.slice() would share the caller's storage.
+  const bytes = new Uint8Array(asBytes(input));
+  return { bytes, ...parseKnowledgeImage(bytes) };
 }
 
 export function openKnowledgeImageV5(
   input: ArrayBufferLike | Uint8Array
 ): KnowledgeImageReaderV5 {
-  // Buffer.slice() would share the caller's storage.
-  const ownedBytes = new Uint8Array(asBytes(input));
-  const verified = mountKnowledgeImageV5(ownedBytes);
+  const verified = mountKnowledgeImageV5(input);
   const objects = new Map(
     verified.objects.map((object) => [object.id, object])
   );
@@ -481,7 +479,7 @@ export function openKnowledgeImageV5(
       return queryIndexFromKnowledgeImageV5(verified);
     },
     materialize() {
-      return mountKnowledgeImageV5(ownedBytes);
+      return mountKnowledgeImageV5(verified.bytes);
     },
   };
 }

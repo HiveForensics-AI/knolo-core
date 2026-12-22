@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   compressKnowledgeImageV5,
   createKnowledgeImageV5,
+  mountKnowledgeImageV5,
   openKnowledgeImageV5,
   queryKnowledgeImageV5,
 } from '../dist/index.js';
@@ -23,6 +24,26 @@ function image(source = 'alpha') {
     ],
   });
 }
+
+test('mountKnowledgeImageV5 keeps queries on the mounted image after Buffer reuse', () => {
+  const first = image('alpha');
+  const second = image('bravo');
+  assert.equal(first.bytes.length, second.bytes.length);
+  assert.notEqual(first.stateRoot, second.stateRoot);
+  const input = Buffer.alloc(first.bytes.length + 8).subarray(3, -5);
+  input.set(first.bytes);
+  const mounted = mountKnowledgeImageV5(input);
+  const query = 'FROM source SEARCH "alpha"';
+  const expected = queryKnowledgeImageV5(first, query);
+  assert.equal(expected.hits.length, 1);
+
+  input.set(second.bytes);
+  assert.equal(mounted.stateRoot, first.stateRoot);
+  assert.deepEqual(queryKnowledgeImageV5(mounted, query), expected);
+  assert.deepEqual(mounted.bytes, first.bytes);
+  mounted.bytes.fill(0);
+  assert.deepEqual(new Uint8Array(input), second.bytes);
+});
 
 test('openKnowledgeImageV5 verifies once and selectively returns owned objects', () => {
   const original = image();
@@ -80,6 +101,9 @@ test('openKnowledgeImageV5 keeps its snapshot when a Buffer is reused', () => {
   const bravo = queryKnowledgeImageV5(snapshot, 'FROM source SEARCH "bravo"');
   assert.equal(alpha.hits.length, 1);
   assert.equal(bravo.hits.length, 0);
+
+  snapshot.bytes.fill(0);
+  assert.deepEqual(reader.materialize().bytes, first.bytes);
 });
 
 test('openKnowledgeImageV5 protects nested metadata and commit state', () => {
