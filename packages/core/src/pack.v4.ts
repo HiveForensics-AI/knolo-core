@@ -71,7 +71,28 @@ export function serializePackV4(pack: Pack, docs: BuildInputDoc[]): Uint8Array {
   return out;
 }
 
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function isLiveArrayBuffer(value: unknown): value is ArrayBuffer {
+  if (!value || typeof value !== 'object' || !ARRAY_BUFFER_BYTE_LENGTH_GETTER) return false;
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(value);
+    if (ARRAY_BUFFER_DETACHED_GETTER && ARRAY_BUFFER_DETACHED_GETTER.call(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isPackV4(buf: ArrayBuffer): boolean {
+  if (!isLiveArrayBuffer(buf)) return false;
   if (buf.byteLength < 8) return false;
   const bytes = new Uint8Array(buf, 0, 8);
   return String.fromCharCode(...bytes) === PACK_V4_MAGIC;
@@ -326,8 +347,39 @@ function readVerifiedContainer(buf: ArrayBuffer): {
   };
 }
 
+const OBJECT_PROTO = Object.prototype;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+
+function hasExoticBrand(value: object): boolean {
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return true;
+  try { DATE_GET_TIME.call(value); return true; } catch {}
+  try { REGEXP_EXEC.call(value, ''); return true; } catch {}
+  if (MAP_SIZE) { try { MAP_SIZE.call(value); return true; } catch {} }
+  if (SET_SIZE) { try { SET_SIZE.call(value); return true; } catch {} }
+  if (ARRAY_BUFFER_BYTE_LENGTH) { try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) { try { SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {} }
+  try { WEAK_MAP_HAS.call(value, value); return true; } catch {}
+  try { WEAK_SET_HAS.call(value, value); return true; } catch {}
+  try { PROMISE_THEN.call(value); return true; } catch {}
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null) return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== OBJECT_PROTO && proto !== null) return false;
+  return !hasExoticBrand(value);
 }
 
 function isOptionalNullableString(value: unknown): boolean {
