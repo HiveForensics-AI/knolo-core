@@ -130,6 +130,9 @@ const tampered = verifyKarCoverage({
 if (tampered.ok || tampered.code !== 'KAR_RESULT_MISMATCH') {
   throw new Error('tampered rendering verified');
 }
+if (!/^sha256-[0-9a-f]{64}$/.test(report.manifest?.coverageRoot ?? '')) {
+  throw new Error(`Unexpected coverageRoot: ${report.manifest?.coverageRoot}`);
+}
 
 writeFileSync(path.join(here, 'source.ceg.yaml'), sourceText);
 writeFileSync(path.join(here, 'knowledge.knolo'), image.bytes);
