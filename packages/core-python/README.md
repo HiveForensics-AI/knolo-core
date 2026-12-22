@@ -84,13 +84,39 @@ print(image.state_root, hits[0].text)
 `verify_knowledge_image_v5()` returns the verified state root, commit digest,
 and active superblock. V5 verification is fail-closed for truncated images,
 invalid superblocks, non-canonical CBOR, segment digest mismatches, object or
-event identity mismatches, and root mismatches. `query_knowledge_image_v5()`
-is a deterministic lexical query over UTF-8 object payloads; policy, authority,
-receipts, synchronization, and writes remain host/runtime responsibilities.
+event identity mismatches, and root mismatches. Policy, authority, receipts,
+synchronization, and writes remain host/runtime responsibilities.
 
 The reader accepts the shared compressed object and event fixtures under
 `conformance/vqf1/` and verifies their logical segment digests and roots. Python
 does not emit VQF bytes; TypeScript remains the canonical encoder.
+
+### Choose the query language before passing agent input
+
+The same string can be search text or a structured query. In the fixture above,
+the object has kind `metadata` and its payload contains only `hello`.
+
+```python
+from knolo import execute_knowledge_query_v5, search_knowledge_image_v5
+
+# A search box should always return a list of lexical hits.
+hits = search_knowledge_image_v5(image, "from hello", kind="metadata", top_k=5)
+assert hits[0].text == "hello"
+assert search_knowledge_image_v5(image, "FROM metadata") == []
+
+# A query editor should always parse EQL and return a structured result.
+result = execute_knowledge_query_v5(image, "FROM metadata")
+assert result.hits[0].object_id == hits[0].object_id
+```
+
+Use `search_knowledge_image_v5` for free text. It applies the existing tokenizer,
+ranking, `kind`, `min_score` and `top_k` options. Use `execute_knowledge_query_v5`
+for EQL, including multiline expressions. Invalid EQL raises `ValueError`.
+Set result limits in EQL with `LIMIT`.
+
+The original `query_knowledge_image_v5` retains automatic detection for
+existing callers. A leading `FROM ` can switch its result from a list to a
+`KnowledgeQueryResultV5` even when a person intended ordinary words.
 
 ## Release Readiness
 
@@ -140,6 +166,8 @@ The public package exports:
 - `Hit`
 - `mount_knowledge_image_v5(source)`
 - `query_knowledge_image_v5(image, query, ...)`
+- `search_knowledge_image_v5(image, query, ...)`
+- `execute_knowledge_query_v5(image, expression)`
 - `verify_knowledge_image_v5(source)`
 - `KnowledgeImageV5`
 - `KnowledgeImageVerificationV5`
