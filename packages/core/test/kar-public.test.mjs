@@ -10,8 +10,9 @@ import {
   explainKarResult,
   inspectKarComplexity,
   verifyKar,
+  verifyKarDossier,
 } from '../dist/kar/index.js';
-import { compileCegSource, parseCegSource, validateCegSource } from '../dist/kar/authoring/index.js';
+import { cegNodeId, compileCegSource, parseCegSource, validateCegSource } from '../dist/kar/authoring/index.js';
 import { createKarSession as experimentalSession } from '../dist/experimental/kar/index.js';
 
 const root = readFileSync(new URL('../dist/index.js', import.meta.url), 'utf8');
@@ -100,6 +101,68 @@ requirements:
   assert.ok(explainKarResult(session, result).lines.length > 0);
   assert.equal(explainKarCertificate(result.certificate).status, 'SATISFIED');
   assert.equal(typeof inspectKarComplexity(session, plan, result.proposition).risk, 'string');
+});
+
+test('evaluations of images with integer and byte metadata are JSON and verify', () => {
+  const image = createKnowledgeImageV5({
+    actor: 'kar-public-test',
+    sequence: 1,
+    objects: [{
+      kind: 'chunk',
+      bytes: new TextEncoder().encode('The customer may cancel.'),
+      meta: { source: 'policy.txt', page: 3, spans: [{ start: 0, end: 24 }], tag: new Uint8Array([7, 9]) },
+    }],
+  });
+  const compiled = compileCegSource({
+    image: image.bytes,
+    source: {
+      format: 'ceg-source-1',
+      concepts: { customer: { label: 'Customer' }, cancellation: { label: 'Cancellation' } },
+      evidence: { policy: { objectId: image.objects[0].id } },
+      relations: [{ from: 'customer', type: 'permits', to: 'cancellation' }],
+      bindings: [{ concept: 'cancellation', evidence: 'policy', requirements: ['cancel-allowed'] }],
+      requirements: ['cancel-allowed'],
+    },
+  });
+  assert.equal(compiled.ok, true);
+  const plan = {
+    version: 1,
+    anchor: { mode: 'supplied', witness: [{ nodeId: cegNodeId('customer'), queryTerm: 'evidence' }] },
+    frontierMap: { permits: 'F_S' },
+    depth: 2,
+    cardinalityBound: 4,
+    coverageMode: 'requirements',
+    requirements: { F_S: ['cancel-allowed'], F_O: [], F_Q: [], F_T: [], F_A: [] },
+    floors: { F_S: '1', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' },
+    profile: 'minimum-cover',
+    asOf: '2026-06-01',
+    minAuthority: null,
+    bounds: {
+      maxAnchorNodes: 4,
+      maxClosureNodes: 8,
+      maxClosureEdges: 8,
+      maxFrontierEvidence: 4,
+      maxRequirementsPerFrontier: 4,
+      maxEvidenceBindings: 4,
+      maxCoverVisits: 100,
+    },
+    lexical: null,
+  };
+  const input = { image: image.bytes, graph: compiled.sidecar, plan, proposition: 'May the customer cancel?' };
+  const result = evaluateKar(createKarSession(input), input);
+  assert.equal(result.status, 'SATISFIED');
+  // The Python and Rust evaluators emit this same metadata JSON.
+  assert.deepEqual(JSON.parse(JSON.stringify(result.selectedEvidence[0].metadata)), {
+    kind: 'chunk',
+    meta: { source: 'policy.txt', page: 3, spans: [{ start: 0, end: 24 }], tag: { 0: 7, 1: 9 } },
+  });
+  assert.equal(verifyKar({ ...input, result }).code, 'VERIFIED');
+  assert.equal(verifyKar({ ...input, result: JSON.parse(JSON.stringify(result)) }).code, 'VERIFIED');
+  const tampered = JSON.parse(JSON.stringify(result));
+  tampered.selectedEvidence[0].metadata.meta.page = 4;
+  assert.equal(verifyKar({ ...input, result: tampered }).code, 'KAR_RESULT_MISMATCH');
+  const { manifest, certificate, evaluation } = JSON.parse(JSON.stringify(createKarDossier(input)));
+  assert.equal(verifyKarDossier({ ...input, manifest, certificate, evaluation }).code, 'VERIFIED');
 });
 
 test('YAML rejects prototype keys and validateCegSource rejects a bad object', () => {
