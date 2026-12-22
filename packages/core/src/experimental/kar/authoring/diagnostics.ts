@@ -21,8 +21,27 @@ export function diagnostic(
   return { severity, code, path, message };
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function assertDenseDiagnostics(diagnostics: unknown): readonly CegDiagnostic[] {
+  if (!Array.isArray(diagnostics)) {
+    throw new TypeError('CEG diagnostics must be an array.');
+  }
+  for (let i = 0; i < diagnostics.length; i += 1) {
+    if (!HAS_OWN.call(diagnostics, i)) {
+      throw new TypeError('CEG diagnostics must not contain sparse holes.');
+    }
+    const entry = diagnostics[i];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new TypeError('CEG diagnostic entries must be objects.');
+    }
+  }
+  return diagnostics as readonly CegDiagnostic[];
+}
+
 export function hasErrors(diagnostics: readonly CegDiagnostic[]): boolean {
-  return diagnostics.some((item) => item.severity === 'error');
+  const items = assertDenseDiagnostics(diagnostics);
+  return items.some((item) => HAS_OWN.call(item, 'severity') && item.severity === 'error');
 }
 
 /** Keys that assign through `Object.prototype` instead of creating an own property. */
@@ -31,7 +50,8 @@ export function isReservedObjectKey(key: string): boolean {
 }
 
 export function sortDiagnostics(diagnostics: readonly CegDiagnostic[]): CegDiagnostic[] {
-  return [...diagnostics].sort((left, right) => {
+  const items = assertDenseDiagnostics(diagnostics);
+  return [...items].sort((left, right) => {
     const severity = severityRank(left.severity) - severityRank(right.severity);
     if (severity !== 0) return severity;
     if (left.code < right.code) return -1;
