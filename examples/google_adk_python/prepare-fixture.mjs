@@ -5,8 +5,14 @@ import path from 'node:path';
 import { createKnowledgeImageV5 } from '@knolo/core';
 
 const encoder = new TextEncoder();
-const destination = process.argv[2]
-  ? path.resolve(process.argv[2])
+const rawDest = process.argv[2];
+if (rawDest !== undefined && (!rawDest.trim() || rawDest.includes('\0'))) {
+  throw new Error(
+    'Fixture destination must be a non-empty path without NUL bytes.'
+  );
+}
+const destination = rawDest
+  ? path.resolve(rawDest)
   : await mkdtemp(path.join(tmpdir(), 'knolo-adk-'));
 await mkdir(destination, { recursive: true });
 
