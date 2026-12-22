@@ -60,9 +60,69 @@ const sharedArrayBufferByteLength =
     ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
         ?.get
     : undefined;
+const dateValueOf = Date.prototype.valueOf;
+const regExpSourceGetter = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const mapSizeGetter = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const setSizeGetter = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const weakMapHas = WeakMap.prototype.has;
+const weakSetHas = WeakSet.prototype.has;
+const stringValueOf = String.prototype.valueOf;
+const numberValueOf = Number.prototype.valueOf;
+const booleanValueOf = Boolean.prototype.valueOf;
+const bigintValueOf = BigInt.prototype.valueOf;
+const symbolValueOf = Symbol.prototype.valueOf;
+const promiseThen = Promise.prototype.then;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isSharedArrayBuffer(value: unknown): boolean {
+  return hasIntrinsicSlot(sharedArrayBufferByteLength, value);
+}
+
+function isExoticBuiltin(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(arrayBufferByteLength, value) ||
+    isSharedArrayBuffer(value) ||
+    hasIntrinsicSlot(dateValueOf, value) ||
+    hasIntrinsicSlot(regExpSourceGetter, value) ||
+    hasIntrinsicSlot(mapSizeGetter, value) ||
+    hasIntrinsicSlot(setSizeGetter, value) ||
+    hasIntrinsicSlot(weakMapHas, value, {}) ||
+    hasIntrinsicSlot(weakSetHas, value, {}) ||
+    hasIntrinsicSlot(stringValueOf, value) ||
+    hasIntrinsicSlot(numberValueOf, value) ||
+    hasIntrinsicSlot(booleanValueOf, value) ||
+    hasIntrinsicSlot(bigintValueOf, value) ||
+    hasIntrinsicSlot(symbolValueOf, value) ||
+    hasIntrinsicSlot(promiseThen, value)
+  );
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (isExoticBuiltin(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
@@ -105,9 +165,7 @@ function snapshotUint8Array(data: unknown): Uint8Array {
     const byteLength = typedArrayByteLength!.call(data) as number;
     const byteOffset = typedArrayByteOffset!.call(data) as number;
     const buffer = typedArrayBuffer!.call(data) as ArrayBufferLike;
-    const isShared =
-      typeof SharedArrayBuffer === 'function' &&
-      buffer instanceof SharedArrayBuffer;
+    const isShared = isSharedArrayBuffer(buffer);
     if (!isShared && arrayBufferDetached?.call(buffer) === true) {
       throw new Error('detached');
     }
@@ -117,9 +175,10 @@ function snapshotUint8Array(data: unknown): Uint8Array {
     if (byteOffset + byteLength > backingLength) {
       throw new Error('detached');
     }
-    return Uint8Array.prototype.slice.call(
-      new Uint8Array(buffer, byteOffset, byteLength)
-    );
+    const slice = new Uint8Array(buffer, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(slice);
+    return copy;
   } catch {
     throw new Error(
       'Invalid patch pack payload: detached or invalid Uint8Array.'
