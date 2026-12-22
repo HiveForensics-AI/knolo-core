@@ -484,8 +484,34 @@ fn compact(s: &str) -> String {
     out
 }
 
+/// Decode the escapes of one JSON string body. Work in UTF-16 units, so a
+/// surrogate pair joins and a lone surrogate becomes U+FFFD, as TextEncoder does.
 fn unescape(s: &str) -> String {
-    s.replace("\\\"", "\"")
+    let mut units = Vec::with_capacity(s.len());
+    let mut buffer = [0u16; 2];
+    let mut chars = s.chars();
+    while let Some(ch) = chars.next() {
+        let decoded = if ch != '\\' {
+            ch
+        } else {
+            match chars.next() {
+                Some('b') => '\u{0008}',
+                Some('f') => '\u{000c}',
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('t') => '\t',
+                Some('u') => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    units.push(u16::from_str_radix(&hex, 16).unwrap_or(0xFFFD));
+                    continue;
+                }
+                Some(other) => other,
+                None => ch,
+            }
+        };
+        units.extend_from_slice(decoded.encode_utf16(&mut buffer));
+    }
+    String::from_utf16_lossy(&units)
 }
 
 fn read_u32(bytes: &[u8], cursor: &mut usize) -> Result<u32, KnoloError> {
