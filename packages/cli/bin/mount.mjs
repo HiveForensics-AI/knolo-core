@@ -46,6 +46,9 @@ async function addMount(args, options) {
   const configPath = path.resolve(cwd, flags.config);
   const policyPath = path.resolve(cwd, flags.policy);
   const loaded = await readConfig(configPath);
+  if (!loaded.existed && flags.auditDir) {
+    await checkNewAuditDir(path.resolve(cwd, flags.auditDir), configPath);
+  }
   const resolved = await resolveImage({
     ref,
     flags,
@@ -338,6 +341,30 @@ function mountIdentity(existing, requested) {
     agentId: existing.agentId,
     agents: unique([existing.agentId, ...agents]),
   };
+}
+
+async function checkNewAuditDir(dir, configPath) {
+  // MCP creates missing directories on the first search. Check the nearest
+  // existing ancestor and the config file we are about to create.
+  let candidate = dir;
+  while (path.relative(configPath, candidate) !== '') {
+    try {
+      if ((await stat(candidate)).isDirectory()) return;
+      break;
+    } catch (error) {
+      const parent = path.dirname(candidate);
+      if (
+        parent === candidate ||
+        (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR')
+      ) {
+        throw error;
+      }
+      candidate = parent;
+    }
+  }
+  throw new Error(
+    `--audit-dir cannot use ${candidate} as a directory. Choose a separate folder for receipts. Nothing was written.`
+  );
 }
 
 function newConfig(agentId, auditDir, cwd, mount) {
