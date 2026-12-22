@@ -4,17 +4,30 @@
 
 use std::cmp::Ordering;
 
+const MAX_SAFE_INTEGER: f64 = 9007199254740991.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
     Null,
     Bool(bool),
     Int(i64),
+    /// A whole number outside the safe integer range, held as JavaScript holds it.
+    Number(f64),
     String(String),
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
 }
 
 impl Json {
+    /// The JSON form of a whole JavaScript number.
+    pub fn whole(value: f64) -> Json {
+        if value.abs() <= MAX_SAFE_INTEGER {
+            Json::Int(value as i64)
+        } else {
+            Json::Number(value)
+        }
+    }
+
     pub fn object(pairs: Vec<(&str, Json)>) -> Json {
         Json::Object(
             pairs
@@ -57,7 +70,21 @@ impl Json {
 }
 
 pub fn parse_json(input: &str) -> Result<Json, String> {
-    let mut parser = Parser { input, index: 0 };
+    parse_document(input, false)
+}
+
+/// Parse an evaluation, a certificate, or a dossier part.
+/// The redundancy rational in a decision can pass the safe integer range.
+pub fn parse_result_json(input: &str) -> Result<Json, String> {
+    parse_document(input, true)
+}
+
+fn parse_document(input: &str, large_numbers: bool) -> Result<Json, String> {
+    let mut parser = Parser {
+        input,
+        index: 0,
+        large_numbers,
+    };
     parser.skip();
     let value = parser.value()?;
     parser.skip();
@@ -95,6 +122,7 @@ pub fn utf16_cmp(left: &str, right: &str) -> Ordering {
 struct Parser<'a> {
     input: &'a str,
     index: usize,
+    large_numbers: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -271,19 +299,23 @@ impl<'a> Parser<'a> {
         }
         let token = &self.input[start..self.index];
         if !fractional {
-            let parsed = token
-                .parse::<i64>()
-                .map_err(|_| format!("JSON integer out of range: {token}"))?;
-            return Ok(Json::Int(parsed));
+            match token.parse::<i64>() {
+                Ok(parsed) => return Ok(Json::Int(parsed)),
+                Err(_) if self.large_numbers => {}
+                Err(_) => return Err(format!("JSON integer out of range: {token}")),
+            }
         }
         let number: f64 = token
             .parse()
             .map_err(|_| format!("invalid JSON number: {token}"))?;
         if number.fract() == 0.0 && number >= i64::MIN as f64 && number <= i64::MAX as f64 {
             let whole = number as i64;
-            if whole as f64 == number && (whole as f64).abs() <= 9007199254740991.0 {
+            if whole as f64 == number && (whole as f64).abs() <= MAX_SAFE_INTEGER {
                 return Ok(Json::Int(whole));
             }
+        }
+        if self.large_numbers && number.is_finite() && number.fract() == 0.0 {
+            return Ok(Json::Number(number));
         }
         Err("KAR JSON numbers must be safe integers".into())
     }
@@ -448,8 +480,20 @@ fn write_scalar(value: &Json, out: &mut String) {
         Json::Bool(true) => out.push_str("true"),
         Json::Bool(false) => out.push_str("false"),
         Json::Int(value) => out.push_str(&value.to_string()),
+        Json::Number(value) => write_number(*value, out),
         Json::String(value) => write_string(value, out),
         Json::Array(_) | Json::Object(_) => write_canonical(value, out),
+    }
+}
+
+/// `JSON.stringify` for a number. It switches to an exponent at 1e21.
+fn write_number(value: f64, out: &mut String) {
+    if !value.is_finite() {
+        out.push_str("null");
+    } else if value.abs() < 1e21 {
+        out.push_str(&value.to_string());
+    } else {
+        out.push_str(&format!("{value:e}").replace('e', "e+"));
     }
 }
 
@@ -482,5 +526,24 @@ mod tests {
         let value = Json::String("\u{2028}\u{2029}".into());
         assert_eq!(canonicalize(&value), "\"\u{2028}\u{2029}\"");
         assert_eq!(stringify(&value), "\"\u{2028}\u{2029}\"");
+    }
+
+    #[test]
+    fn large_result_numbers_print_like_javascript() {
+        for (input, printed) in [
+            ("9007199254740991", "9007199254740991"),
+            ("3.6430285759488326e17", "364302857594883260"),
+            ("787160190865428000000", "787160190865428000000"),
+            ("4231501256274960384000", "4.2315012562749604e+21"),
+            ("1e+21", "1e+21"),
+        ] {
+            let value = parse_result_json(input).expect(input);
+            assert_eq!(canonicalize(&value), printed);
+            assert_eq!(stringify(&value), printed);
+        }
+        assert!(parse_result_json("1.5").is_err());
+        // Plans, sidecars, and KITE worlds stay on safe integers.
+        assert!(parse_json("1e+21").is_err());
+        assert!(parse_json("787160190865428000000").is_err());
     }
 }

@@ -1,6 +1,8 @@
 //! Exact minimum cover. Combinations are visited smallest size first.
 //! A visit above `maxCoverVisits` is `SEARCH_BOUND_EXCEEDED`.
+//! Redundancy is exact. A mean of many Jaccard parts does not fit `i128`.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
 use crate::kar::closure::Admission;
@@ -19,10 +21,11 @@ pub struct CoveragePair {
     pub required: i64,
 }
 
+/// Reduced exactly, then recorded as JavaScript numbers.
 #[derive(Debug, Clone)]
 pub struct Rational {
-    pub numerator: i64,
-    pub denominator: i64,
+    pub numerator: f64,
+    pub denominator: f64,
 }
 
 #[derive(Debug, Clone)]
@@ -53,8 +56,8 @@ struct Candidate {
 }
 
 struct Rat {
-    n: i128,
-    d: i128,
+    n: BigUint,
+    d: BigUint,
 }
 
 pub fn select_cover(
@@ -115,15 +118,15 @@ pub fn select_cover(
             return finish(plan, "SEARCH_BOUND_EXCEEDED", &[], &zero_pairs(plan), None);
         }
         if plan.profile == "minimum-cover-redundancy-v1" && !feasible.is_empty() {
-            feasible.sort_by(|left, right| {
-                let order = compare_rat(&redundancy(&left.combo), &redundancy(&right.combo));
-                if order != std::cmp::Ordering::Equal {
-                    return order;
-                }
-                utf16_cmp(&join_ids(&left.combo), &join_ids(&right.combo))
+            let mut ranked: Vec<(Rat, ScoredCombo)> = feasible
+                .into_iter()
+                .map(|item| (redundancy(&item.combo), item))
+                .collect();
+            ranked.sort_by(|(left_red, left), (right_red, right)| {
+                compare_rat(left_red, right_red)
+                    .then_with(|| utf16_cmp(&join_ids(&left.combo), &join_ids(&right.combo)))
             });
-            let winner = &feasible[0];
-            let redundant = redundancy(&winner.combo);
+            let (redundant, winner) = ranked.swap_remove(0);
             return finish(
                 plan,
                 "SATISFIED",
@@ -315,7 +318,7 @@ fn minimum_cover_pool(plan: &Plan, base: &[Candidate]) -> Vec<Candidate> {
     let mut best: Vec<Candidate> = Vec::new();
     for candidate in base {
         if let Some(current) = best.iter_mut().find(|item| item.mask == candidate.mask) {
-            if utf16_cmp(&candidate.id, &current.id) == std::cmp::Ordering::Less {
+            if utf16_cmp(&candidate.id, &current.id) == Ordering::Less {
                 *current = candidate.clone();
             }
         } else {
@@ -500,8 +503,8 @@ fn finish(
         coverage: recorded,
         redundancy: if status == "SATISFIED" && plan.profile == "minimum-cover-redundancy-v1" {
             redundant.map(|value| Rational {
-                numerator: value.n as i64,
-                denominator: value.d as i64,
+                numerator: value.n.to_f64(),
+                denominator: value.d.to_f64(),
             })
         } else {
             None
@@ -546,8 +549,8 @@ pub fn decision_json(decision: &Decision) -> Json {
         pairs.push((
             "redundancy".to_string(),
             Json::object(vec![
-                ("denominator", Json::Int(redundancy.denominator)),
-                ("numerator", Json::Int(redundancy.numerator)),
+                ("denominator", Json::whole(redundancy.denominator)),
+                ("numerator", Json::whole(redundancy.numerator)),
             ]),
         ));
     }
@@ -597,68 +600,144 @@ fn ascii_tokens(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Mean pairwise Jaccard, reduced. Only small divisors are needed: every prime
+/// of the result denominator divides one part denominator or the pair count.
 fn redundancy(items: &[Candidate]) -> Rat {
-    if items.len() < 2 {
-        return Rat { n: 0, d: 1 };
-    }
-    let mut sum_n = 0i128;
-    let mut sum_d = 1i128;
-    let mut pairs = 0i128;
+    let mut parts = Vec::new();
     for i in 0..items.len() {
         for j in (i + 1)..items.len() {
-            let part = jaccard(&items[i].tokens, &items[j].tokens);
-            sum_n = sum_n * part.d + part.n * sum_d;
-            sum_d *= part.d;
-            let g = gcd(sum_n, sum_d);
-            sum_n /= g;
-            sum_d /= g;
-            pairs += 1;
+            parts.push(jaccard(&items[i].tokens, &items[j].tokens));
         }
     }
-    reduce(sum_n, pairs * sum_d)
+    if parts.is_empty() {
+        return Rat {
+            n: BigUint::from_u64(0),
+            d: BigUint::from_u64(1),
+        };
+    }
+    let mut common = BigUint::from_u64(1);
+    for (_, d) in &parts {
+        common = common.mul(&BigUint::from_u64(d / gcd(common.div_rem(*d).1, *d)));
+    }
+    let mut n = BigUint::from_u64(0);
+    for (part_n, part_d) in &parts {
+        n = n.add(&common.div_rem(*part_d).0.mul(&BigUint::from_u64(*part_n)));
+    }
+    let pairs = parts.len() as u64;
+    let mut d = common.mul(&BigUint::from_u64(pairs));
+    for factor in parts.iter().map(|(_, d)| *d).chain([pairs]) {
+        loop {
+            let shared = gcd(gcd(n.div_rem(factor).1, factor), d.div_rem(factor).1);
+            if shared == 1 {
+                break;
+            }
+            n = n.div_rem(shared).0;
+            d = d.div_rem(shared).0;
+        }
+    }
+    Rat { n, d }
 }
 
-fn jaccard(left_tokens: &[String], right_tokens: &[String]) -> Rat {
+fn jaccard(left_tokens: &[String], right_tokens: &[String]) -> (u64, u64) {
     let left: BTreeSet<&str> = left_tokens.iter().map(String::as_str).collect();
     let right: BTreeSet<&str> = right_tokens.iter().map(String::as_str).collect();
     if left.is_empty() && right.is_empty() {
-        return Rat { n: 1, d: 1 };
+        return (1, 1);
     }
-    let inter = left.iter().filter(|token| right.contains(*token)).count() as i128;
-    let union = left.len() as i128 + right.len() as i128 - inter;
-    if union == 0 {
-        Rat { n: 0, d: 1 }
+    let inter = left.iter().filter(|token| right.contains(*token)).count();
+    (inter as u64, (left.len() + right.len() - inter) as u64)
+}
+
+fn gcd(a: u64, b: u64) -> u64 {
+    if b == 0 {
+        a
     } else {
-        Rat { n: inter, d: union }
+        gcd(b, a % b)
     }
 }
 
-fn gcd(a: i128, b: i128) -> i128 {
-    let mut x = a.abs();
-    let mut y = b.abs();
-    while y != 0 {
-        let next = x % y;
-        x = y;
-        y = next;
-    }
-    if x == 0 {
-        1
-    } else {
-        x
-    }
+fn compare_rat(left: &Rat, right: &Rat) -> Ordering {
+    left.n.mul(&right.d).compare(&right.n.mul(&left.d))
 }
 
-fn reduce(mut n: i128, mut d: i128) -> Rat {
-    if d < 0 {
-        n = -n;
-        d = -d;
-    }
-    let g = gcd(n, d);
-    Rat { n: n / g, d: d / g }
-}
+/// Unsigned integer of any size. The TypeScript cover uses `BigInt` here.
+/// Base 2^32 limbs, least significant first, with no zero limb at the top.
+struct BigUint(Vec<u32>);
 
-fn compare_rat(left: &Rat, right: &Rat) -> std::cmp::Ordering {
-    (left.n * right.d).cmp(&(right.n * left.d))
+impl BigUint {
+    fn from_u64(value: u64) -> BigUint {
+        BigUint(vec![value as u32, (value >> 32) as u32]).trimmed()
+    }
+
+    fn trimmed(mut self) -> BigUint {
+        while self.0.last() == Some(&0) {
+            self.0.pop();
+        }
+        self
+    }
+
+    fn add(&self, other: &BigUint) -> BigUint {
+        let mut out = Vec::new();
+        let mut carry = 0u64;
+        for index in 0..self.0.len().max(other.0.len()) {
+            carry += u64::from(self.0.get(index).copied().unwrap_or(0))
+                + u64::from(other.0.get(index).copied().unwrap_or(0));
+            out.push(carry as u32);
+            carry >>= 32;
+        }
+        out.push(carry as u32);
+        BigUint(out).trimmed()
+    }
+
+    fn mul(&self, other: &BigUint) -> BigUint {
+        let mut out = vec![0u32; self.0.len() + other.0.len()];
+        for (i, left) in self.0.iter().enumerate() {
+            let mut carry = 0u64;
+            for (j, right) in other.0.iter().enumerate() {
+                carry += u64::from(*left) * u64::from(*right) + u64::from(out[i + j]);
+                out[i + j] = carry as u32;
+                carry >>= 32;
+            }
+            out[i + other.0.len()] = carry as u32;
+        }
+        BigUint(out).trimmed()
+    }
+
+    fn div_rem(&self, divisor: u64) -> (BigUint, u64) {
+        let mut out = vec![0u32; self.0.len()];
+        let mut rest = 0u128;
+        for index in (0..self.0.len()).rev() {
+            rest = (rest << 32) | u128::from(self.0[index]);
+            out[index] = (rest / u128::from(divisor)) as u32;
+            rest %= u128::from(divisor);
+        }
+        (BigUint(out).trimmed(), rest as u64)
+    }
+
+    fn compare(&self, other: &BigUint) -> Ordering {
+        self.0
+            .len()
+            .cmp(&other.0.len())
+            .then_with(|| self.0.iter().rev().cmp(other.0.iter().rev()))
+    }
+
+    /// `Number(bigint)`: round to nearest, ties to even, as `f64` parsing does.
+    fn to_f64(&self) -> f64 {
+        const CHUNK: u64 = 1_000_000_000_000_000_000;
+        let (mut high, low) = self.div_rem(CHUNK);
+        let mut chunks = vec![low];
+        while !high.0.is_empty() {
+            let (next, low) = high.div_rem(CHUNK);
+            chunks.push(low);
+            high = next;
+        }
+        let digits: String = chunks
+            .iter()
+            .rev()
+            .map(|part| format!("{part:018}"))
+            .collect();
+        digits.parse().expect("decimal digits")
+    }
 }
 
 fn join_ids(combo: &[Candidate]) -> String {
@@ -680,7 +759,7 @@ fn better_exp1(left: &ScoredCombo, right: &ScoredCombo) -> bool {
     if left.combo.len() != right.combo.len() {
         return left.combo.len() < right.combo.len();
     }
-    utf16_cmp(&join_ids(&left.combo), &join_ids(&right.combo)) == std::cmp::Ordering::Less
+    utf16_cmp(&join_ids(&left.combo), &join_ids(&right.combo)) == Ordering::Less
 }
 
 fn count_of(counts: &[(String, i64)], frontier: &str) -> i64 {
