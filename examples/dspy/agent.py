@@ -12,7 +12,7 @@ async def ask(tools):
         tools=list(tools.values()),
         max_iters=4,
     )
-    return await agent.acall(question="Find the enterprise refund policy. Cite the retrieved passage.")
+    return await agent.acall(question="Find the enterprise refund policy. Verify its image and cite the image ID.")
 
 
 if __name__ == "__main__":

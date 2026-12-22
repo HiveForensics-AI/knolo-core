@@ -44,5 +44,6 @@ Apache-2.0, as in the parent repository.
 
 To exercise the ReAct loop without a provider, run
 `python examples/dspy/agent_smoke.py` with the same environment as the smoke
-test. A scripted DSPy model selects the real search tool; this checks the
-integration and does not measure model reasoning quality.
+test. A scripted DSPy model selects the real search and verification tools. The test
+checks the returned state roots match and the answer cites the image ID. It
+checks the integration and does not measure model reasoning quality.
