@@ -2,7 +2,7 @@
 //! The world snapshot is the derivation input. This module does not search an image.
 //! A passing replay means the certificate matches the declared rules and changes.
 
-use crate::kar::json::{parse_json, Json};
+use crate::kar::json::{parse_json, utf16_cmp, Json};
 use crate::{digest_domain, encode_cbor, CborValue};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -401,6 +401,23 @@ fn invariance_root(world: &World) -> String {
 }
 
 fn invariance_value(world: &World) -> CborValue {
+    // The order of these lists has no meaning, so invariance.ts sorts them before it hashes.
+    let mut declarations: Vec<&Declaration> = world.declarations.iter().collect();
+    declarations.sort_by(|left, right| {
+        utf16_cmp(&left.id, &right.id)
+            .then_with(|| utf16_cmp(&left.collection, &right.collection))
+            .then_with(|| left.signed.cmp(&right.signed))
+    });
+    let mut completeness: Vec<&CompletenessRule> = world.rules.completeness.iter().collect();
+    completeness.sort_by(|left, right| {
+        utf16_cmp(&left.id, &right.id)
+            .then_with(|| utf16_cmp(&left.collection, &right.collection))
+            .then_with(|| utf16_cmp(&left.obligation_id, &right.obligation_id))
+    });
+    let mut conflicts: Vec<&Conflict> = world.rules.conflicts.iter().collect();
+    conflicts.sort_by(|left, right| {
+        utf16_cmp(&left.left, &right.left).then_with(|| utf16_cmp(&left.right, &right.right))
+    });
     let mut obligations = world.obligations.clone();
     obligations.sort_by(|left, right| left.id.cmp(&right.id));
     CborValue::Map(vec![
@@ -433,8 +450,7 @@ fn invariance_value(world: &World) -> CborValue {
         (
             "completeness".into(),
             CborValue::Array(
-                world
-                    .declarations
+                declarations
                     .iter()
                     .map(|item| {
                         CborValue::Map(vec![
@@ -473,9 +489,7 @@ fn invariance_value(world: &World) -> CborValue {
                 (
                     "completeness".into(),
                     CborValue::Array(
-                        world
-                            .rules
-                            .completeness
+                        completeness
                             .iter()
                             .map(|rule| {
                                 CborValue::Map(vec![
@@ -490,9 +504,7 @@ fn invariance_value(world: &World) -> CborValue {
                 (
                     "conflicts".into(),
                     CborValue::Array(
-                        world
-                            .rules
-                            .conflicts
+                        conflicts
                             .iter()
                             .map(|pair| {
                                 CborValue::Map(vec![
@@ -504,15 +516,21 @@ fn invariance_value(world: &World) -> CborValue {
                     ),
                 ),
                 ("format".into(), CborValue::Text(world.rules.format.clone())),
-                ("oppose".into(), text_array(&world.rules.oppose)),
+                ("oppose".into(), sorted_text_array(&world.rules.oppose)),
                 ("proposition".into(), CborValue::Text(world.rules.proposition.clone())),
-                ("require".into(), text_array(&world.rules.require)),
-                ("support".into(), text_array(&world.rules.support)),
+                ("require".into(), sorted_text_array(&world.rules.require)),
+                ("support".into(), sorted_text_array(&world.rules.support)),
             ]),
         ),
         ("semanticRoot".into(), optional_text(&world.semantic_root)),
         ("stateRoot".into(), CborValue::Text(world.state_root.clone())),
     ])
+}
+
+fn sorted_text_array(values: &[String]) -> CborValue {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|left, right| utf16_cmp(left, right));
+    text_array(&sorted)
 }
 
 fn text_array(values: &[String]) -> CborValue {

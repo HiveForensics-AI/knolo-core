@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .jsoncanon import Json, JsonError, parse_json, stringify
+from .jsoncanon import Json, JsonError, parse_json, stringify, utf16_units
 from .v5 import _cbor_encode, _digest_domain
 
 _KITE_WORLD_FORMAT = "knolo-kite-world-1"
@@ -140,11 +140,14 @@ def replay_kite_certificate(world_json: str, certificate_json: str) -> KiteVerif
 
 
 def _derive_world(world: _World) -> KiteDerivation:
-    obligation_ids = sorted(item.id for item in world.obligations)
+    obligation_ids = sorted((item.id for item in world.obligations), key=utf16_units)
     source_partitions = sorted(
-        {source for item in world.obligations if item.met for source in item.sources}
+        {source for item in world.obligations if item.met for source in item.sources},
+        key=utf16_units,
     )
-    negative_collections = sorted({rule.collection for rule in world.rules.completeness})
+    negative_collections = sorted(
+        {rule.collection for rule in world.rules.completeness}, key=utf16_units
+    )
     met = [item.id for item in world.obligations if item.met]
     unmet = [item.id for item in world.obligations if not item.met]
     try:
@@ -312,7 +315,24 @@ def _invariance_root(world: _World) -> str:
 
 
 def _invariance_value(world: _World) -> dict:
-    obligations = sorted(world.obligations, key=lambda item: item.id)
+    # The order of these lists has no meaning, so invariance.ts sorts them before it hashes.
+    obligations = sorted(world.obligations, key=lambda item: utf16_units(item.id))
+    declarations = sorted(
+        world.declarations,
+        key=lambda item: (utf16_units(item.id), utf16_units(item.collection), item.signed),
+    )
+    completeness = sorted(
+        world.rules.completeness,
+        key=lambda rule: (
+            utf16_units(rule.id),
+            utf16_units(rule.collection),
+            utf16_units(rule.obligation_id),
+        ),
+    )
+    conflicts = sorted(
+        world.rules.conflicts,
+        key=lambda pair: (utf16_units(pair.left), utf16_units(pair.right)),
+    )
     return {
         "asOf": world.as_of,
         "bounds": {
@@ -327,7 +347,7 @@ def _invariance_value(world: _World) -> dict:
         ],
         "completeness": [
             {"collection": item.collection, "id": item.id, "signed": item.signed}
-            for item in world.declarations
+            for item in declarations
         ],
         "format": world.format,
         "obligations": [
@@ -336,7 +356,7 @@ def _invariance_value(world: _World) -> dict:
                 "id": item.id,
                 "kind": item.kind,
                 "met": item.met,
-                "sources": sorted(item.sources),
+                "sources": sorted(item.sources, key=utf16_units),
             }
             for item in obligations
         ],
@@ -348,16 +368,14 @@ def _invariance_value(world: _World) -> dict:
                     "id": rule.id,
                     "obligationId": rule.obligation_id,
                 }
-                for rule in world.rules.completeness
+                for rule in completeness
             ],
-            "conflicts": [
-                {"left": pair.left, "right": pair.right} for pair in world.rules.conflicts
-            ],
+            "conflicts": [{"left": pair.left, "right": pair.right} for pair in conflicts],
             "format": world.rules.format,
-            "oppose": list(world.rules.oppose),
+            "oppose": sorted(world.rules.oppose, key=utf16_units),
             "proposition": world.rules.proposition,
-            "require": list(world.rules.require),
-            "support": list(world.rules.support),
+            "require": sorted(world.rules.require, key=utf16_units),
+            "support": sorted(world.rules.support, key=utf16_units),
         },
         "semanticRoot": world.semantic_root,
         "stateRoot": world.state_root,
