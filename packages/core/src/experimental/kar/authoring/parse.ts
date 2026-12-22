@@ -8,7 +8,9 @@ type AuthoringDocumentParse =
   | { ok: true; value: unknown }
   | { ok: false; diagnostics: CegDiagnostic[] };
 
-const LIMIT_KEYS = Object.keys(CEG_LIMITS) as Array<keyof CegLimits>;
+const DEFAULT_LIMITS: Readonly<CegLimits> = Object.freeze({ ...CEG_LIMITS });
+const LIMIT_KEYS = Object.keys(DEFAULT_LIMITS) as Array<keyof CegLimits>;
+const LIMIT_KEY_SET: ReadonlySet<string> = new Set<string>(LIMIT_KEYS);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -19,19 +21,42 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function sanitizeLimits(
   limits: Partial<CegLimits> | undefined,
 ): { ok: true; value: CegLimits } | { ok: false; diagnostics: CegDiagnostic[] } {
-  if (limits === undefined) return { ok: true, value: { ...CEG_LIMITS } };
+  if (limits === undefined) return { ok: true, value: { ...DEFAULT_LIMITS } };
   if (!isPlainRecord(limits)) {
     return {
       ok: false,
       diagnostics: [diagnostic('error', 'CEG_LIMIT_INVALID', '', 'CEG limits must be a plain object.')],
     };
   }
-  const resolved: CegLimits = { ...CEG_LIMITS };
-  for (const key of LIMIT_KEYS) {
-    if (!Object.prototype.hasOwnProperty.call(limits, key)) continue;
-    const raw = limits[key];
+  const resolved: CegLimits = { ...DEFAULT_LIMITS };
+  for (const key of Object.keys(limits)) {
+    if (!LIMIT_KEY_SET.has(key)) {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic('error', 'CEG_LIMIT_INVALID', key, `Unknown CEG limit "${key}".`),
+        ],
+      };
+    }
+    const limitKey = key as keyof CegLimits;
+    let raw: unknown;
+    try {
+      raw = limits[limitKey];
+    } catch {
+      return {
+        ok: false,
+        diagnostics: [
+          diagnostic('error', 'CEG_LIMIT_INVALID', key, `CEG limit "${key}" threw while reading.`),
+        ],
+      };
+    }
     if (raw === undefined) continue;
-    if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < 0) {
+    if (
+      typeof raw !== 'number' ||
+      !Number.isSafeInteger(raw) ||
+      raw < 0 ||
+      Object.is(raw, -0)
+    ) {
       return {
         ok: false,
         diagnostics: [
@@ -44,7 +69,7 @@ function sanitizeLimits(
         ],
       };
     }
-    resolved[key] = raw;
+    resolved[limitKey] = raw;
   }
   return { ok: true, value: resolved };
 }

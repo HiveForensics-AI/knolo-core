@@ -70,11 +70,8 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
   ) {
     throw new Error('Reflex build atoms and bundles are required.');
   }
-  if (
-    own(input, 'actor') &&
-    input.actor !== undefined &&
-    (typeof input.actor !== 'string' || !input.actor.trim())
-  ) {
+  const actor = own(input, 'actor') ? input.actor : undefined;
+  if (actor !== undefined && (typeof actor !== 'string' || !actor.trim())) {
     throw new Error('Reflex build actor must be a non-empty string.');
   }
   for (let i = 0; i < input.atoms.length; i += 1) {
@@ -102,7 +99,9 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
         !source ||
         typeof source !== 'object' ||
         Array.isArray(source) ||
-        !(source.bytes instanceof Uint8Array)
+        !own(source, 'bytes') ||
+        !(source.bytes instanceof Uint8Array) ||
+        !ArrayBuffer.isView(source.bytes)
       ) {
         throw new Error('Reflex build source bytes must be a Uint8Array.');
       }
@@ -119,19 +118,25 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
   }
 
   const atoms = uniqueByKey(input.atoms, 'atom');
-  const sourceObjects = (rawSources ?? []).map((source) => ({
-    kind: 'source' as const,
-    bytes: new Uint8Array(source.bytes),
-    meta: {
-      ...(source.meta ?? {}),
-      reflex_namespace: input.namespace,
-      reflex_role: 'evidence',
-    },
-  }));
+  const sourceObjects = (rawSources ?? []).map((source) => {
+    const sourceMeta = own(source, 'meta') ? source.meta : undefined;
+    return {
+      kind: 'source' as const,
+      bytes: new Uint8Array(source.bytes),
+      meta: {
+        ...(sourceMeta ?? {}),
+        reflex_namespace: input.namespace,
+        reflex_role: 'evidence',
+      },
+    };
+  });
   const sourceIds = sourceObjects.map((source) =>
     objectId(source.kind, source.bytes, source.meta)
   );
   const sourceSet = new Set(sourceIds);
+  if (sourceSet.size !== sourceIds.length) {
+    throw new Error('Duplicate Reflex source in build input.');
+  }
 
   for (const atom of atoms) {
     if (atom.scope.namespace !== input.namespace)
@@ -234,7 +239,7 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
     { kind: 'metadata' as const, bytes: manifestBytes, meta: manifestMeta },
   ];
   const image = createKnowledgeImageV5({
-    actor: input.actor ?? 'knolo-reflex-compiler-v1',
+    actor: actor ?? 'knolo-reflex-compiler-v1',
     objects,
   });
   return { image, behaviorRoot: manifest.behaviorRoot, manifest };
@@ -242,20 +247,53 @@ export function buildReflexImageV1(input: ReflexBuildInput): ReflexBuildResult {
 
 export const REFLEX_COMPILER_CONTRACT_V1 = 'knolo-reflex-compiler-v1' as const;
 
+function denseStringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${label} must be an array of strings.`);
+  }
+  const result: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (!own(value, i) || typeof value[i] !== 'string') {
+      throw new Error(`${label} must be an array of strings.`);
+    }
+    result.push(value[i]);
+  }
+  return result;
+}
+
 export function computeReflexBehaviorRootV1(
   manifest: Pick<
     ReflexManifestV1,
     'atomIds' | 'bundleIds' | 'projectionIds' | 'sourceIds'
   >
 ): Digest {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw new Error('Reflex manifest must be an object.');
+  }
+  const atomIds = denseStringArray(
+    own(manifest, 'atomIds') ? manifest.atomIds : undefined,
+    'Reflex manifest atomIds'
+  );
+  const bundleIds = denseStringArray(
+    own(manifest, 'bundleIds') ? manifest.bundleIds : undefined,
+    'Reflex manifest bundleIds'
+  );
+  const projectionIds = denseStringArray(
+    own(manifest, 'projectionIds') ? manifest.projectionIds : undefined,
+    'Reflex manifest projectionIds'
+  );
+  const sourceIds = denseStringArray(
+    own(manifest, 'sourceIds') ? manifest.sourceIds : undefined,
+    'Reflex manifest sourceIds'
+  );
   return digestDomain(
     'reflex-behavior',
     canonicalCbor({
       version: 1,
-      atomIds: manifest.atomIds.slice().sort(),
-      bundleIds: manifest.bundleIds.slice().sort(),
-      projectionIds: manifest.projectionIds.slice().sort(),
-      sourceIds: manifest.sourceIds.slice().sort(),
+      atomIds: atomIds.slice().sort(),
+      bundleIds: bundleIds.slice().sort(),
+      projectionIds: projectionIds.slice().sort(),
+      sourceIds: sourceIds.slice().sort(),
       compiler: REFLEX_COMPILER_CONTRACT_V1,
     } as never)
   );
@@ -265,6 +303,17 @@ function normalizeBundle(
   input: ReflexBundleBuildInput,
   atomObjects: Array<{ atom: ReflexAtomV1; id: Digest }>
 ): ReflexBundleV1 {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Reflex bundle must be an object.');
+  }
+  const ownOptStrings = (
+    key: keyof ReflexBundleBuildInput
+  ): string[] | undefined => {
+    if (!own(input, key)) return undefined;
+    const raw = input[key];
+    if (raw === undefined) return undefined;
+    return denseStringArray(raw, `Reflex bundle ${String(key)}`);
+  };
   const idByKey = new Map(atomObjects.map(({ atom, id }) => [atom.key, id]));
   const resolve = (
     ids: string[] | undefined,
@@ -280,33 +329,65 @@ function normalizeBundle(
     }
     return [...new Set(resolved)];
   };
+  const requiredIdsInput = ownOptStrings('requiredAtomIds');
+  const legacyIdsInput = ownOptStrings('atomIds');
+  if (
+    requiredIdsInput !== undefined &&
+    legacyIdsInput !== undefined &&
+    (requiredIdsInput.length !== legacyIdsInput.length ||
+      requiredIdsInput.some((id, idx) => id !== legacyIdsInput[idx]))
+  ) {
+    throw new Error('Reflex bundle requiredAtomIds and atomIds disagree.');
+  }
+  const requiredKeysInput = ownOptStrings('requiredAtomKeys');
+  const legacyKeysInput = ownOptStrings('atomKeys');
+  if (
+    requiredKeysInput !== undefined &&
+    legacyKeysInput !== undefined &&
+    (requiredKeysInput.length !== legacyKeysInput.length ||
+      requiredKeysInput.some((key, idx) => key !== legacyKeysInput[idx]))
+  ) {
+    throw new Error('Reflex bundle requiredAtomKeys and atomKeys disagree.');
+  }
+  const hasTriggerMode =
+    own(input, 'triggerMode') && input.triggerMode !== undefined;
   const bundle: ReflexBundleV1 = {
-    schema: input.schema,
-    key: input.key,
-    namespace: input.namespace,
+    schema: (own(input, 'schema')
+      ? input.schema
+      : undefined) as ReflexBundleV1['schema'],
+    key: (own(input, 'key') ? input.key : undefined) as string,
+    namespace: (own(input, 'namespace')
+      ? input.namespace
+      : undefined) as string,
     requiredAtomIds: resolve(
-      input.requiredAtomIds ?? input.atomIds,
-      input.requiredAtomKeys ?? input.atomKeys,
+      requiredIdsInput ?? legacyIdsInput,
+      requiredKeysInput ?? legacyKeysInput,
       'key'
     ),
-    outputSchema: input.outputSchema,
-    renderer: input.renderer,
-    ...(input.triggerMode ? { triggerMode: input.triggerMode } : {}),
+    outputSchema: (own(input, 'outputSchema')
+      ? input.outputSchema
+      : undefined) as ReflexBundleV1['outputSchema'],
+    renderer: (own(input, 'renderer')
+      ? input.renderer
+      : undefined) as ReflexBundleV1['renderer'],
+    ...(hasTriggerMode ? { triggerMode: input.triggerMode } : {}),
     triggerAtomIds: [],
   };
+  const triggerIdsInput = ownOptStrings('triggerAtomIds');
+  const triggerKeysInput = ownOptStrings('triggerAtomKeys');
   const triggerWasSpecified =
-    input.triggerAtomIds !== undefined || input.triggerAtomKeys !== undefined;
+    triggerIdsInput !== undefined || triggerKeysInput !== undefined;
   const triggerAtomIds = resolve(
-    input.triggerAtomIds,
-    input.triggerAtomKeys,
+    triggerIdsInput,
+    triggerKeysInput,
     'trigger key'
   );
   bundle.triggerAtomIds = triggerWasSpecified
     ? triggerAtomIds
     : (bundle.requiredAtomIds ?? []).slice();
   const optionalAtomIds = resolve(
-    input.optionalAtomIds,
-    input.optionalAtomKeys,
+    ownOptStrings('optionalAtomIds'),
+    ownOptStrings('optionalAtomKeys'),
     'optional key'
   );
   if (optionalAtomIds.length) bundle.optionalAtomIds = optionalAtomIds;
@@ -345,7 +426,7 @@ function uniqueByKey<T extends { key: string }>(
 }
 
 function validateAtomReferences(
-  atoms: ReflexAtomV1[],
+  _atoms: ReflexAtomV1[],
   atomObjects: Array<{ atom: ReflexAtomV1; id: Digest }>,
   atomIds: Set<Digest>
 ): void {
@@ -367,25 +448,50 @@ function validateAtomReferences(
   };
   const graph = new Map<Digest, Digest[]>();
   for (const { atom, id } of atomObjects) {
-    graph.set(
-      id,
-      atom.requires.map((dependency) => resolveRelation(dependency, atom))
-    );
-    for (const conflict of atom.conflicts) resolveRelation(conflict, atom);
+    const requiredSet = new Set<Digest>();
+    const dependencies: Digest[] = [];
+    for (const dependency of atom.requires) {
+      const targetId = resolveRelation(dependency, atom);
+      if (requiredSet.has(targetId)) {
+        throw new Error(`Duplicate Reflex atom dependency: ${atom.key}`);
+      }
+      requiredSet.add(targetId);
+      dependencies.push(targetId);
+    }
+    graph.set(id, dependencies);
+    const conflictSet = new Set<Digest>();
+    for (const conflict of atom.conflicts) {
+      const targetId = resolveRelation(conflict, atom);
+      if (conflictSet.has(targetId)) {
+        throw new Error(`Duplicate Reflex atom conflict: ${atom.key}`);
+      }
+      conflictSet.add(targetId);
+    }
   }
-  const visiting = new Set<Digest>();
-  const visited = new Set<Digest>();
-  const visit = (id: Digest): void => {
-    if (visiting.has(id)) throw new Error('Reflex atom dependency cycle.');
-    if (visited.has(id)) return;
-    visiting.add(id);
-    for (const dependency of graph.get(id) ?? []) visit(dependency);
-    visiting.delete(id);
-    visited.add(id);
-  };
-  for (const atom of atoms) {
-    const id = atomObjects.find((object) => object.atom === atom)?.id;
-    if (id) visit(id);
+  const state = new Map<Digest, 1 | 2>();
+  for (const { id: startId } of atomObjects) {
+    if (state.get(startId) === 2) continue;
+    const stack: Array<{ id: Digest; index: number }> = [
+      { id: startId, index: 0 },
+    ];
+    state.set(startId, 1);
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      const deps = graph.get(frame.id) ?? [];
+      if (frame.index < deps.length) {
+        const nextId = deps[frame.index];
+        frame.index += 1;
+        const nextState = state.get(nextId);
+        if (nextState === 1) throw new Error('Reflex atom dependency cycle.');
+        if (nextState === undefined) {
+          state.set(nextId, 1);
+          stack.push({ id: nextId, index: 0 });
+        }
+      } else {
+        state.set(frame.id, 2);
+        stack.pop();
+      }
+    }
   }
 }
 

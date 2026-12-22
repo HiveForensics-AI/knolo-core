@@ -103,7 +103,10 @@ export function enumerateReflexMRSSubsetsV1(
   const atoms = problem.atoms
     .slice()
     .sort((left, right) => compareBytes(left.id, right.id));
-  const maxSearchAtoms = problem.maxSearchAtoms ?? 20;
+  const maxSearchAtoms =
+    own(problem, 'maxSearchAtoms') && problem.maxSearchAtoms !== undefined
+      ? problem.maxSearchAtoms
+      : 20;
   if (atoms.length > maxSearchAtoms) {
     return {
       status: 'search_limit',
@@ -130,38 +133,49 @@ function evaluateSubset(
   selected: ReflexMRSAtomV1[]
 ): ReflexMRSSubsetV1 | null {
   const selectedIds = new Set(selected.map((atom) => atom.id));
-  if ((problem.requiredAtomIds ?? []).some((id) => !selectedIds.has(id)))
-    return null;
+  const requiredAtomIds = own(problem, 'requiredAtomIds')
+    ? (problem.requiredAtomIds ?? [])
+    : [];
+  if (requiredAtomIds.some((id) => !selectedIds.has(id))) return null;
   if (
-    selected.some((atom) =>
-      (atom.requires ?? []).some((dependency) => !selectedIds.has(dependency))
-    )
+    selected.some((atom) => {
+      const requires = own(atom, 'requires') ? (atom.requires ?? []) : [];
+      return requires.some((dependency) => !selectedIds.has(dependency));
+    })
   )
     return null;
   if (
-    selected.some((atom) =>
-      (atom.conflicts ?? []).some((conflict) => selectedIds.has(conflict))
-    )
+    selected.some((atom) => {
+      const conflicts = own(atom, 'conflicts') ? (atom.conflicts ?? []) : [];
+      return conflicts.some((conflict) => selectedIds.has(conflict));
+    })
   )
     return null;
-  const tokenCost = selected.reduce((sum, atom) => sum + atom.tokenCost, 0);
-  if (problem.maxTokenCost !== undefined && tokenCost > problem.maxTokenCost)
-    return null;
-  const interactions = problem.interactions ?? [];
-  const logit =
-    problem.intercept +
-    selected.reduce((sum, atom) => sum + atom.contribution, 0) +
-    interactions.reduce(
-      (sum, interaction) =>
-        sum +
-        (selectedIds.has(interaction.atomIds[0]) &&
-        selectedIds.has(interaction.atomIds[1])
-          ? interaction.contribution
-          : 0),
-      0
-    );
+  const tokenCost = exactSum(selected.map((atom) => atom.tokenCost));
+  const maxTokenCost = own(problem, 'maxTokenCost')
+    ? problem.maxTokenCost
+    : undefined;
+  if (maxTokenCost !== undefined && tokenCost > maxTokenCost) return null;
+  const interactions = own(problem, 'interactions')
+    ? (problem.interactions ?? [])
+    : [];
+  const logitTerms = [problem.intercept];
+  for (const atom of selected) logitTerms.push(atom.contribution);
+  for (const interaction of interactions) {
+    if (
+      selectedIds.has(interaction.atomIds[0]) &&
+      selectedIds.has(interaction.atomIds[1])
+    ) {
+      logitTerms.push(interaction.contribution);
+    }
+  }
+  const logit = exactSum(logitTerms);
   const predictedSuccess = sigmoid(logit);
-  if (predictedSuccess + Number.EPSILON < problem.successThreshold) return null;
+  if (
+    !Number.isFinite(predictedSuccess) ||
+    predictedSuccess + Number.EPSILON < problem.successThreshold
+  )
+    return null;
   return {
     selectedAtomIds: selected.map((atom) => atom.id),
     tokenCost,
@@ -178,11 +192,18 @@ function isBetter(
     (candidate.tokenCost === current.tokenCost &&
       (candidate.selectedAtomIds.length < current.selectedAtomIds.length ||
         (candidate.selectedAtomIds.length === current.selectedAtomIds.length &&
-          compareBytes(
-            candidate.selectedAtomIds.join('\0'),
-            current.selectedAtomIds.join('\0')
-          ) < 0)))
+          compareIdLists(candidate.selectedAtomIds, current.selectedAtomIds) <
+            0)))
   );
+}
+
+function compareIdLists(left: string[], right: string[]): number {
+  const length = Math.min(left.length, right.length);
+  for (let index = 0; index < length; index++) {
+    const order = compareBytes(left[index], right[index]);
+    if (order !== 0) return order;
+  }
+  return left.length - right.length;
 }
 
 function own(value: object, key: string | number): boolean {
@@ -257,11 +278,15 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
   if (requiredAtomIds !== undefined) {
     if (!Array.isArray(requiredAtomIds))
       throw new Error('MRS requiredAtomIds must be an array.');
+    const seenRequired = new Set<string>();
     for (let i = 0; i < requiredAtomIds.length; i += 1) {
       if (!own(requiredAtomIds, i) || typeof requiredAtomIds[i] !== 'string')
         throw new Error('MRS requiredAtomIds must contain strings.');
       const id = requiredAtomIds[i];
       if (!ids.has(id)) throw new Error(`MRS required atom is missing: ${id}`);
+      if (seenRequired.has(id))
+        throw new Error(`Duplicate MRS required atom: ${id}`);
+      seenRequired.add(id);
     }
   }
   for (const atom of problem.atoms) {
@@ -272,12 +297,16 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
       if (list === undefined) continue;
       if (!Array.isArray(list))
         throw new Error(`MRS atom ${label} must be an array.`);
+      const seenRelations = new Set<string>();
       for (let i = 0; i < list.length; i += 1) {
         if (!own(list, i) || typeof list[i] !== 'string')
           throw new Error(`MRS atom ${label} must contain strings.`);
         const relation = list[i];
         if (!ids.has(relation))
           throw new Error(`MRS atom relation is missing: ${relation}`);
+        if (seenRelations.has(relation))
+          throw new Error(`Duplicate MRS atom ${label} entry: ${relation}`);
+        seenRelations.add(relation);
       }
     }
   }
@@ -287,6 +316,7 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
   if (interactions !== undefined) {
     if (!Array.isArray(interactions))
       throw new Error('MRS interactions must be an array.');
+    const seenPairs = new Set<string>();
     for (let i = 0; i < interactions.length; i += 1) {
       if (!own(interactions, i)) throw new Error('Invalid MRS interaction.');
       const interaction = interactions[i];
@@ -309,6 +339,14 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
         !Number.isFinite(interaction.contribution)
       )
         throw new Error('Invalid MRS interaction.');
+      const [first, second] =
+        compareBytes(interaction.atomIds[0], interaction.atomIds[1]) <= 0
+          ? [interaction.atomIds[0], interaction.atomIds[1]]
+          : [interaction.atomIds[1], interaction.atomIds[0]];
+      const pairKey = `${first.length}:${first}|${second.length}:${second}`;
+      if (seenPairs.has(pairKey))
+        throw new Error('Duplicate MRS interaction pair.');
+      seenPairs.add(pairKey);
     }
   }
   if (
@@ -320,6 +358,81 @@ export function validateReflexMRSProblemV1(problem: ReflexMRSProblemV1): void {
       Object.is(problem.maxTokenCost, -0))
   )
     throw new Error('MRS maxTokenCost must be non-negative and finite.');
+}
+
+const FLOAT64_VIEW = new DataView(new ArrayBuffer(8));
+
+function bitLength(value: bigint): number {
+  let length = 0;
+  let current = value;
+  while (current > 0n) {
+    if (current >= 0x100000000n) {
+      current >>= 32n;
+      length += 32;
+    } else {
+      length += 32 - Math.clz32(Number(current));
+      break;
+    }
+  }
+  return length;
+}
+
+/**
+ * Sum IEEE-754 binary64 numbers exactly before rounding once to the nearest
+ * representable number, preventing intermediate overflow/cancellation to
+ * Infinity or NaN.
+ */
+function exactSum(values: number[]): number {
+  let total = 0n;
+  let infSign = 0;
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+    if (!Number.isFinite(value)) {
+      if (Number.isNaN(value)) return Number.NaN;
+      const sign = value > 0 ? 1 : -1;
+      if (infSign !== 0 && infSign !== sign) return Number.NaN;
+      infSign = sign;
+      continue;
+    }
+    if (value === 0) continue;
+    FLOAT64_VIEW.setFloat64(0, value, false);
+    const bits = FLOAT64_VIEW.getBigUint64(0, false);
+    const biasedExp = Number((bits >> 52n) & 0x7ffn);
+    const frac = bits & 0xfffffffffffffn;
+    const mantissa = biasedExp === 0 ? frac : 0x10000000000000n | frac;
+    const shift = biasedExp === 0 ? 0 : biasedExp - 1;
+    const term = mantissa << BigInt(shift);
+    total = bits >> 63n !== 0n ? total - term : total + term;
+  }
+  if (infSign !== 0) return infSign > 0 ? Infinity : -Infinity;
+  if (total === 0n) return 0;
+  const negative = total < 0n;
+  const abs = negative ? -total : total;
+  const length = bitLength(abs);
+  if (length <= 53) {
+    const value = Number(abs) * 2 ** -1074;
+    return negative ? -value : value;
+  }
+  let drop = length - 53;
+  const dropBig = BigInt(drop);
+  let significand = abs >> dropBig;
+  const remainder = abs & ((1n << dropBig) - 1n);
+  const half = 1n << BigInt(drop - 1);
+  if (remainder > half || (remainder === half && (significand & 1n) === 1n)) {
+    significand += 1n;
+  }
+  if (significand === 0x20000000000000n) {
+    significand >>= 1n;
+    drop += 1;
+  }
+  const biasedExp = drop + 1;
+  if (biasedExp >= 2047) return negative ? -Infinity : Infinity;
+  const packed =
+    (negative ? 0x8000000000000000n : 0n) |
+    (BigInt(biasedExp) << 52n) |
+    (significand & 0xfffffffffffffn);
+  FLOAT64_VIEW.setBigUint64(0, packed, false);
+  return FLOAT64_VIEW.getFloat64(0, false);
 }
 
 function sigmoid(value: number): number {

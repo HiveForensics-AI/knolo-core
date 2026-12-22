@@ -73,7 +73,7 @@ export function validateModelProposals(input: {
     }
     if (!grounded(evidenceId, item, input.catalog, diagnostics, `concepts[${index}]`)) continue;
     knownConcepts.add(name);
-    const observation = observe(evidenceId, item, `model.concept.${name}`);
+    const observation = observe(evidenceId, item, `model.concept.${name}`, input.catalog);
     observations.push(observation);
     proposals.push(propose({ concepts: { [name]: {} } }, observation, evidenceId, undefined));
   }
@@ -97,7 +97,7 @@ export function validateModelProposals(input: {
     if (!grounded(evidenceId, item, input.catalog, diagnostics, `relations[${index}]`)) continue;
     knownConcepts.add(from);
     knownConcepts.add(to);
-    const observation = observe(evidenceId, item, `model.relation.${from}.${type}.${to}`);
+    const observation = observe(evidenceId, item, `model.relation.${from}.${type}.${to}`, input.catalog);
     observations.push(observation);
     proposals.push(propose({
       concepts: { [from]: {}, [to]: {} },
@@ -140,7 +140,7 @@ export function validateModelProposals(input: {
         diagnostics.push(diagnostic('warning', 'CEG_PRODUCER_AUTHORITY_UNGROUNDED', `bindings[${index}].authority`, 'Model authority was not copied. It is not evidence authority.'));
       }
     }
-    const observation = observe(evidenceId, item, `model.binding.${concept}`);
+    const observation = observe(evidenceId, item, `model.binding.${concept}`, input.catalog);
     observations.push(observation);
     proposals.push(propose({
       concepts: { [concept]: {} },
@@ -210,9 +210,9 @@ function propose(fragment: CegProposal['fragment'], observation: CegObservation,
   return proposal;
 }
 
-function observe(evidenceId: string, item: Record<string, unknown>, ruleId: string): CegObservation {
+function observe(evidenceId: string, item: Record<string, unknown>, ruleId: string, catalog: EvidenceCatalog | undefined): CegObservation {
   const span = spanOf(item);
-  const excerpt = typeof item.quote === 'string' ? item.quote : '';
+  const excerpt = quoteText(item, catalog, evidenceId);
   const observation: CegObservation = {
     id: '',
     evidenceId,
@@ -233,7 +233,7 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
   const rawSpan = ownProp(item, 'span');
   const span = spanOf(item);
   if (rawSpan !== undefined && !span) {
-    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The evidence span must have integer start and end offsets.'));
+    diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The evidence span must have non-negative integer start and end offsets with start <= end.'));
     return false;
   }
   const rawQuote = ownProp(item, 'quote');
@@ -243,6 +243,10 @@ function grounded(evidenceId: string, item: Record<string, unknown>, catalog: Ev
   }
   const rawDigest = ownProp(item, 'quoteDigest');
   if (!catalog) {
+    if (span && typeof rawQuote === 'string' && span.end - span.start !== rawQuote.length) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'The quoted evidence does not match the span.'));
+      return false;
+    }
     if (rawDigest !== undefined && (typeof rawQuote !== 'string' || rawDigest !== textDigestOf(rawQuote))) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', path, 'quoteDigest does not match the quote.'));
       return false;
@@ -295,7 +299,8 @@ function spanOf(item: Record<string, unknown>): { start: number; end: number } |
   const end = ownProp(span, 'end');
   if (typeof start !== 'number' || typeof end !== 'number') return null;
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) return null;
-  return { start, end };
+  if (start < 0 || end < start) return null;
+  return { start: start === 0 ? 0 : start, end: end === 0 ? 0 : end };
 }
 
 function confidenceOf(item: Record<string, unknown>): number | undefined {

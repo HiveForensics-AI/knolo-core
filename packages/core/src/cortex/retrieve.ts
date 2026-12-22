@@ -45,11 +45,15 @@ export function mountCortexImage(input: Uint8Array | ArrayBuffer): CortexMounted
 }
 
 export function normalizeCortexQuery(query: string): string {
+  if (typeof query !== 'string') {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query must be a string.', 'query');
+  }
   return normalize(query).replace(/\s+/gu, ' ').trim();
 }
 
 export function roundScore(score: number): number {
   if (!Number.isFinite(score)) return 0;
+  if (Math.abs(score) >= 1e15) return score;
   const rounded = Math.round(score * 1e6) / 1e6;
   return rounded === 0 ? 0 : rounded;
 }
@@ -61,6 +65,30 @@ export async function retrieveHits(
   retriever: CortexRetriever | undefined,
   queryEmbedding?: Float32Array,
 ): Promise<{ hits: RetrievedHit[]; receipt: CortexQueryReceiptV1; normalizedQuery: string }> {
+  if (!mounted || typeof mounted !== 'object' || Array.isArray(mounted)) {
+    throw new CortexError('CORTEX_IMAGE_INVALID', 'Mounted image is invalid.', 'image');
+  }
+  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Policy must be an object.', 'policy');
+  }
+  const maxCandidates = Object.prototype.hasOwnProperty.call(policy, 'maxCandidatesPerRound')
+    ? policy.maxCandidatesPerRound
+    : undefined;
+  if (
+    typeof maxCandidates !== 'number' ||
+    !Number.isInteger(maxCandidates) ||
+    maxCandidates < 1 ||
+    maxCandidates > CORTEX_LIMITS.maxCandidatesPerRound
+  ) {
+    throw new CortexError(
+      'CORTEX_POLICY_INVALID',
+      `maxCandidatesPerRound must be an integer from 1 to ${CORTEX_LIMITS.maxCandidatesPerRound}.`,
+      'maxCandidatesPerRound',
+    );
+  }
+  if (retriever !== undefined && typeof retriever !== 'function') {
+    throw new CortexError('CORTEX_POLICY_INVALID', 'Retriever must be a function.', 'retriever');
+  }
   const normalizedQuery = normalizeCortexQuery(query);
   if (!normalizedQuery) {
     throw new CortexError('CORTEX_POLICY_INVALID', 'Retrieval query is empty.', 'query');
@@ -251,7 +279,9 @@ function escapeEql(query: string): string {
 
 function copyBytes(input: Uint8Array | ArrayBuffer): Uint8Array {
   if (input instanceof Uint8Array) return new Uint8Array(input);
-  if (input instanceof ArrayBuffer) return new Uint8Array(input);
+  // A view over the caller's buffer would let later writes change a mounted
+  // image, so ArrayBuffer inputs are copied too.
+  if (input instanceof ArrayBuffer) return new Uint8Array(input.slice(0));
   throw new CortexError('CORTEX_IMAGE_INVALID', 'Image must be a Uint8Array or ArrayBuffer.', 'image');
 }
 

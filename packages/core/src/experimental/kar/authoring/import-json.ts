@@ -22,7 +22,7 @@ export function importJsonGraph(
         diagnostics.push(diagnostic('error', 'CEG_DUPLICATE_CONCEPT', `concepts.${name}`, `Duplicate imported concept "${name}".`));
         continue;
       }
-      const label = mapping.value.concepts.label ? readOptionalString(row, mapping.value.concepts.label) : undefined;
+      const label = mapping.value.concepts.label ? readOptionalString(row, mapping.value.concepts.label, 'concepts.label', diagnostics) : undefined;
       concepts[name] = label === undefined ? {} : { label };
     }
   }
@@ -65,19 +65,19 @@ export function importJsonGraph(
       const requirements = spec.requirements ? readRequirements(row, spec.requirements, diagnostics) : [];
       const binding: CegSourceV1['bindings'][number] = { concept, evidence: evidenceAlias, requirements };
       if (spec.authority) {
-        const authority = readOptionalNumber(row, spec.authority);
+        const authority = readOptionalNumber(row, spec.authority, 'bindings.authority', diagnostics);
         if (authority !== undefined) binding.authority = authority;
       }
       if (spec.validFrom) {
-        const validFrom = readOptionalString(row, spec.validFrom);
+        const validFrom = readOptionalString(row, spec.validFrom, 'bindings.validFrom', diagnostics);
         if (validFrom !== undefined) binding.validFrom = validFrom;
       }
       if (spec.validUntil) {
-        const validUntil = readOptionalString(row, spec.validUntil);
+        const validUntil = readOptionalString(row, spec.validUntil, 'bindings.validUntil', diagnostics);
         if (validUntil !== undefined) binding.validUntil = validUntil;
       }
       if (spec.provenance) {
-        const provenance = readOptionalString(row, spec.provenance);
+        const provenance = readOptionalString(row, spec.provenance, 'bindings.provenance', diagnostics);
         if (provenance !== undefined) binding.provenance = provenance;
       }
       bindings.push(binding);
@@ -117,11 +117,18 @@ type ImportMapping = {
   };
 };
 
+const MAPPING_TOP_KEYS = new Set(['format', 'concepts', 'relations', 'evidence', 'bindings']);
+
 function interpretMapping(value: unknown): { ok: true; value: ImportMapping } | { ok: false; diagnostics: CegDiagnostic[] } {
   if (!isRecord(value) || ownField(value, 'format') !== CEG_IMPORT_MAP_FORMAT) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_SOURCE_INVALID', 'mapping', 'Mapping format must be ceg-import-map-1.')] };
   }
   const diagnostics: CegDiagnostic[] = [];
+  for (const key of Object.keys(value)) {
+    if (!MAPPING_TOP_KEYS.has(key)) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', `mapping.${key}`, `Unknown mapping field "${key}".`));
+    }
+  }
   const parsed: ImportMapping = {
     format: CEG_IMPORT_MAP_FORMAT,
     concepts: readSpec(value, 'concepts', ['path', 'name'], ['label'], diagnostics),
@@ -129,6 +136,29 @@ function interpretMapping(value: unknown): { ok: true; value: ImportMapping } | 
     evidence: readSpec(value, 'evidence', ['path', 'alias'], ['objectId', 'source', 'namespace', 'locator'], diagnostics),
     bindings: readSpec(value, 'bindings', ['path', 'concept', 'evidence'], ['requirements', 'authority', 'validFrom', 'validUntil', 'provenance'], diagnostics),
   };
+  if (parsed.evidence) {
+    const strategies = [parsed.evidence.objectId, parsed.evidence.source, parsed.evidence.locator].filter(Boolean).length;
+    if (strategies !== 1) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_EVIDENCE_SELECTOR',
+          'mapping.evidence',
+          'Evidence mapping must specify exactly one of objectId, source, or locator.',
+        ),
+      );
+    }
+    if (parsed.evidence.namespace && !parsed.evidence.source) {
+      diagnostics.push(
+        diagnostic(
+          'error',
+          'CEG_EVIDENCE_SELECTOR',
+          'mapping.evidence.namespace',
+          'Evidence mapping namespace requires source.',
+        ),
+      );
+    }
+  }
   return diagnostics.length > 0 ? { ok: false, diagnostics: sortDiagnostics(diagnostics) } : { ok: true, value: parsed };
 }
 
@@ -139,6 +169,15 @@ function readSpec<T>(root: Record<string, unknown>, section: string, required: r
     diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', `mapping.${section}`, `Mapping ${section} must be an object.`));
     return undefined;
   }
+  const allowed = new Set<string>([...required, ...optional]);
+  let hasUnknown = false;
+  for (const key of Object.keys(raw)) {
+    if (!allowed.has(key)) {
+      diagnostics.push(diagnostic('error', 'CEG_SOURCE_INVALID', `mapping.${section}.${key}`, `Unknown mapping ${section} field "${key}".`));
+      hasUnknown = true;
+    }
+  }
+  if (hasUnknown) return undefined;
   const spec: Record<string, string> = {};
   for (const key of [...required, ...optional]) {
     const val = ownField(raw, key);
@@ -158,7 +197,33 @@ function rowsAt(input: unknown, path: string, label: string, diagnostics: CegDia
     diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Mapping path "${path}" for ${label} is not an array.`));
     return null;
   }
-  return value.filter((item, index): item is Record<string, unknown> => Object.prototype.hasOwnProperty.call(value, index) && isRecord(item));
+  const len = value.length;
+  const rows: Record<string, unknown>[] = [];
+  for (let index = 0; index < len; index += 1) {
+    if (value.length !== len) {
+      diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', label, `Array length for ${label} changed during import.`));
+      return null;
+    }
+    if (!Object.prototype.hasOwnProperty.call(value, index)) {
+      diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', `${label}[${index}]`, `Sparse row at ${label}[${index}] is not allowed.`));
+      return null;
+    }
+    const item = value[index];
+    if (value.length !== len) {
+      diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', label, `Array length for ${label} changed during import.`));
+      return null;
+    }
+    if (!isRecord(item)) {
+      diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', `${label}[${index}]`, `Row at ${label}[${index}] must be an object.`));
+      continue;
+    }
+    rows.push(item);
+  }
+  if (value.length !== len) {
+    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', label, `Array length for ${label} changed during import.`));
+    return null;
+  }
+  return rows;
 }
 
 function valueAt(input: unknown, path: string): unknown {
@@ -172,7 +237,20 @@ function valueAt(input: unknown, path: string): unknown {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (Object.prototype.toString.call(value) !== '[object Object]') return false;
+  if (
+    value instanceof Date ||
+    value instanceof Map ||
+    value instanceof Set ||
+    value instanceof RegExp ||
+    value instanceof Error ||
+    value instanceof ArrayBuffer ||
+    ArrayBuffer.isView(value)
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function ownField(row: Record<string, unknown>, field: string): unknown {
@@ -194,23 +272,49 @@ function readString(row: Record<string, unknown>, field: string, path: string, d
   return value;
 }
 
-function readOptionalString(row: Record<string, unknown>, field: string): string | undefined {
+function readOptionalString(row: Record<string, unknown>, field: string, path: string, diagnostics: CegDiagnostic[]): string | undefined {
   const value = ownField(row, field);
-  return typeof value === 'string' ? value : undefined;
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Optional field "${field}" must be a string when present.`));
+    return undefined;
+  }
+  return value;
 }
 
-function readOptionalNumber(row: Record<string, unknown>, field: string): number | undefined {
+function readOptionalNumber(row: Record<string, unknown>, field: string, path: string, diagnostics: CegDiagnostic[]): number | undefined {
   const value = ownField(row, field);
-  return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || Object.is(value, -0)) {
+    diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', path, `Optional field "${field}" must be a safe integer when present.`));
+    return undefined;
+  }
+  return value;
 }
 
 function readRequirements(row: Record<string, unknown>, field: string, diagnostics: CegDiagnostic[]): string[] {
   const value = ownField(row, field);
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value) && Array.from(value, (_, i) => Object.prototype.hasOwnProperty.call(value, i) && typeof value[i] === 'string').every(Boolean)) {
-    return [...value];
+  if (typeof value === 'string') {
+    if (value.trim().length > 0) return [value];
+  } else if (Array.isArray(value)) {
+    const len = value.length;
+    const out: string[] = [];
+    let valid = true;
+    for (let i = 0; i < len; i += 1) {
+      if (value.length !== len || !Object.prototype.hasOwnProperty.call(value, i)) {
+        valid = false;
+        break;
+      }
+      const item = value[i];
+      if (value.length !== len || typeof item !== 'string' || item.trim().length === 0) {
+        valid = false;
+        break;
+      }
+      out.push(item);
+    }
+    if (valid && value.length === len) return out;
   }
-  diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', field, `Field "${field}" must be a string or an array of strings.`));
+  diagnostics.push(diagnostic('error', 'CEG_IMPORT_FIELD', field, `Field "${field}" must be a non-empty string or an array of non-empty strings.`));
   return [];
 }
 
@@ -231,7 +335,7 @@ function selectorFromRow(
     const source = readString(row, spec.source, 'evidence.source', diagnostics);
     if (!source) return null;
     if (!spec.namespace) return { source };
-    const namespace = readOptionalString(row, spec.namespace);
+    const namespace = readOptionalString(row, spec.namespace, 'evidence.namespace', diagnostics);
     return namespace === undefined ? { source } : { source, namespace };
   }
   diagnostics.push(diagnostic('error', 'CEG_EVIDENCE_SELECTOR', 'evidence', 'Evidence mapping needs objectId, source, or locator.'));

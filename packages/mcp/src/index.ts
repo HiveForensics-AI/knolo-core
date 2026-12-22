@@ -27,7 +27,7 @@ export function createKnoloMcpServer(options: {
   refresh?: ImageRefresh;
   beforeRead?: () => Promise<void>;
 }): McpServer {
-  const server = new McpServer({ name: 'knolo', version: '0.2.5' });
+  const server = new McpServer({ name: 'knolo', version: '0.2.6' });
   registerKnoloTools(server, options);
   return server;
 }
