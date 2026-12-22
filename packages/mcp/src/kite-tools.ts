@@ -90,6 +90,76 @@ function kiteRequest(value: {
   };
 }
 
+const OBJECT_PROTO = Object.prototype;
+const DATE_GET_TIME = Date.prototype.getTime;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object') return false;
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== OBJECT_PROTO && proto !== null) return false;
+  if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+  try {
+    DATE_GET_TIME.call(value);
+    return false;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return false;
+  } catch {}
+  if (MAP_SIZE) {
+    try {
+      MAP_SIZE.call(value);
+      return false;
+    } catch {}
+  }
+  if (SET_SIZE) {
+    try {
+      SET_SIZE.call(value);
+      return false;
+    } catch {}
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return false;
+    } catch {}
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH.call(value);
+      return false;
+    } catch {}
+  }
+  try {
+    WEAK_MAP_HAS.call(value, value);
+    return false;
+  } catch {}
+  try {
+    WEAK_SET_HAS.call(value, value);
+    return false;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value);
+    return false;
+  } catch {}
+  return true;
+}
+
 function ownField(record: object, key: string): unknown {
   return Object.prototype.hasOwnProperty.call(record, key)
     ? (record as Record<string, unknown>)[key]
@@ -122,7 +192,7 @@ export function registerKiteTools(
       'KITE tool registration requires an MCP server.'
     );
   }
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  if (!isPlainRecord(options)) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'KITE tool registration options must be an object.'
