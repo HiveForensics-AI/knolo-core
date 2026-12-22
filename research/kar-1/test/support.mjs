@@ -1,6 +1,6 @@
 import { digest } from '../dist/index.js';
 
-export const BOUNDS = {
+export const BOUNDS = Object.freeze({
   maxAnchorNodes: 20,
   maxClosureNodes: 50,
   maxClosureEdges: 100,
@@ -8,15 +8,19 @@ export const BOUNDS = {
   maxRequirementsPerFrontier: 10,
   maxEvidenceBindings: 50,
   maxCoverVisits: 10000,
-};
+});
 
 export function makeImage(rows) {
+  if (!Array.isArray(rows)) throw new TypeError('makeImage requires an array of evidence rows');
   const evidence = [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const image = { version: 1, evidence };
   return { image, knowledgeRoot: digest(image) };
 }
 
 export function makeGraph(knowledgeRoot, parts) {
+  if (!parts || !Array.isArray(parts.nodes)) {
+    throw new TypeError('makeGraph requires parts.nodes array');
+  }
   return {
     version: 1,
     knowledgeRoot,
