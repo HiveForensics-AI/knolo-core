@@ -52,3 +52,8 @@ that the retrieved claim is true. See the
 ## License
 
 Apache-2.0
+# Configuration checks
+
+Run `npm test` in this directory to verify that invalid paths and argument
+lists are rejected before the MCP server starts. The Python example includes
+equivalent checks, and the Strands CI workflow runs both suites.

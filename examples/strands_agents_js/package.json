@@ -9,6 +9,7 @@
   },
   "scripts": {
     "smoke": "node --experimental-strip-types smoke.ts",
+    "test": "node --experimental-strip-types --test server.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

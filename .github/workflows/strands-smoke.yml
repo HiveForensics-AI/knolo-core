@@ -31,6 +31,8 @@ jobs:
       - run: npm ci --prefix examples/strands_agents_js
       - run: python -m pip install -r examples/strands_agents_python/requirements.txt
       - run: npm run typecheck --prefix examples/strands_agents_js
+      - run: npm test --prefix examples/strands_agents_js
+      - run: python -m unittest discover -s examples/strands_agents_python
       - name: Exercise both SDKs against a pinned local image
         run: |
           export KNOLO_MCP_CONFIG="$(node examples/strands_agents_js/prepare-fixture.mjs)"
