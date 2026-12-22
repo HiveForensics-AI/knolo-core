@@ -63,8 +63,127 @@ type SnapshotWorld = SnapshotLabelWorld & {
   bounds: KiteBounds;
 };
 
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJECT_PROTOTYPE = Object.prototype;
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
+const REFLECT_APPLY = Reflect.apply;
+const SYMBOL_TO_STRING_TAG = Symbol.toStringTag;
+const MAP_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(Map.prototype, 'size')?.get;
+const SET_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(Set.prototype, 'size')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+const REGEXP_SOURCE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(RegExp.prototype, 'source')?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+const ERROR_IS_ERROR_RAW = (Error as { isError?: (value: unknown) => boolean }).isError;
+const ERROR_IS_ERROR =
+  typeof ERROR_IS_ERROR_RAW === 'function' ? ERROR_IS_ERROR_RAW : undefined;
+const BUILTIN_PROTOTYPES = new Set<object>(
+  [
+    Error.prototype,
+    Map.prototype,
+    Set.prototype,
+    WeakMap.prototype,
+    WeakSet.prototype,
+    Promise.prototype,
+    Date.prototype,
+    RegExp.prototype,
+    ArrayBuffer.prototype,
+    typeof SharedArrayBuffer === 'function' ? SharedArrayBuffer.prototype : undefined,
+    Boolean.prototype,
+    Number.prototype,
+    String.prototype,
+    typeof BigInt === 'function' ? BigInt.prototype : undefined,
+    Symbol.prototype,
+  ].filter((proto): proto is object => typeof proto === 'object' && proto !== null)
+);
+
 function hasOwn(value: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return REFLECT_APPLY(OBJ_HAS_OWN, value, [key]);
+}
+
+function hasInternalSlot(fn: (() => unknown) | undefined, value: object): boolean {
+  if (!fn) return false;
+  try {
+    REFLECT_APPLY(fn, value, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  for (const fn of [
+    DATE_VALUE_OF,
+    MAP_SIZE_GETTER,
+    SET_SIZE_GETTER,
+    REGEXP_SOURCE_GETTER,
+    ARRAY_BUFFER_BYTE_LENGTH_GETTER,
+    SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER,
+    BOOLEAN_VALUE_OF,
+    NUMBER_VALUE_OF,
+    STRING_VALUE_OF,
+    BIGINT_VALUE_OF,
+    SYMBOL_VALUE_OF,
+  ]) {
+    if (hasInternalSlot(fn, value)) return true;
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not a WeakMap
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not a WeakSet
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value) || ARRAY_BUFFER_IS_VIEW(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== OBJECT_PROTOTYPE && proto !== null) return false;
+    if (BUILTIN_PROTOTYPES.has(proto)) return false;
+    if (hasOwn(value, SYMBOL_TO_STRING_TAG)) return false;
+    if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function assertRecord(
@@ -72,10 +191,10 @@ function assertRecord(
   path: string,
   code: 'KITE_GRAPH_INVALID' | 'KITE_RULES_INVALID' | 'BOUND_EXCEEDED' = 'KITE_GRAPH_INVALID'
 ): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isPlainRecord(value)) {
     throw new KiteError(code, `${path} must be an object.`, path);
   }
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function ownField(
