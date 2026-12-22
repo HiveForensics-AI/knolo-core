@@ -55,6 +55,86 @@ type LegacyTerm = {
   documents: LegacyDocument[];
 };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return HAS_OWN.call(record, key) ? record[key] : undefined;
+}
+
+function readOptionalBooleanFlag(
+  options: unknown,
+  key: string,
+  defaultValue: boolean,
+  label: string
+): boolean {
+  if (options === undefined) return defaultValue;
+  if (!isPlainRecord(options)) {
+    throw new TypeError(`${label} must be a plain object.`);
+  }
+  const value = ownField(options, key);
+  if (value === undefined) return defaultValue;
+  if (typeof value !== 'boolean') {
+    throw new TypeError(`${label}.${key} must be a boolean.`);
+  }
+  return value;
+}
+
+function snapshotUint32Array(value: unknown): Uint32Array | null {
+  if (!value || typeof value !== 'object' || !ArrayBuffer.isView(value)) {
+    return null;
+  }
+  try {
+    if (TYPED_ARRAY_TAG?.call(value) !== 'Uint32Array') return null;
+    if (
+      !TYPED_ARRAY_BUFFER ||
+      !TYPED_ARRAY_BYTE_OFFSET ||
+      !TYPED_ARRAY_BYTE_LENGTH
+    ) {
+      return null;
+    }
+    const buf = TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike;
+    if (ARRAY_BUFFER_DETACHED) {
+      try {
+        if (ARRAY_BUFFER_DETACHED.call(buf) === true) return null;
+      } catch {
+        // SharedArrayBuffer has no detached getter.
+      }
+    }
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET.call(value) as number;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH.call(value) as number;
+    return new Uint32Array(buf, byteOffset, byteLength / 4).slice();
+  } catch {
+    return null;
+  }
+}
+
 const readerCache = new WeakMap<
   Uint32Array,
   { offsetBlockIds: boolean; reader: LexicalPostingsReader }
@@ -64,13 +144,19 @@ export function createLegacyLexicalPostingsReader(
   postings: Uint32Array,
   options: { offsetBlockIds?: boolean } = {}
 ): LexicalPostingsReader {
-  if (!(postings instanceof Uint32Array)) {
+  const snapshot = snapshotUint32Array(postings);
+  if (!snapshot) {
     throw new Error('Expected V4 postings.');
   }
-  const offsetBlockIds = options.offsetBlockIds !== false;
+  const offsetBlockIds = readOptionalBooleanFlag(
+    options,
+    'offsetBlockIds',
+    true,
+    'V4 postings options'
+  );
   const cached = readerCache.get(postings);
   if (cached && cached.offsetBlockIds === offsetBlockIds) return cached.reader;
-  const reader = new LegacyLexicalPostingsReader(postings, offsetBlockIds);
+  const reader = new LegacyLexicalPostingsReader(snapshot, offsetBlockIds);
   readerCache.set(postings, { offsetBlockIds, reader });
   return reader;
 }
@@ -82,21 +168,61 @@ export function encodeLegacyLexicalPostings(
   }>,
   options: { offsetBlockIds?: boolean } = {}
 ): Uint32Array {
-  const offsetBlockIds = options.offsetBlockIds !== false;
+  if (!Array.isArray(streams)) {
+    throw new TypeError('V4 posting streams must be an array.');
+  }
+  const offsetBlockIds = readOptionalBooleanFlag(
+    options,
+    'offsetBlockIds',
+    true,
+    'V4 postings options'
+  );
   const out: number[] = [];
   const seen = new Set<number>();
-  for (const stream of streams) {
-    const termId = stream.termId;
-    if (!Number.isSafeInteger(termId) || termId < 1 || termId > 0xffffffff) {
+  const streamCount = streams.length;
+  for (let sIdx = 0; sIdx < streamCount; sIdx += 1) {
+    if (streams.length !== streamCount || !HAS_OWN.call(streams, sIdx)) {
+      throw new TypeError('V4 posting streams must be a dense array.');
+    }
+    const stream = streams[sIdx];
+    if (!isPlainRecord(stream)) {
+      throw new TypeError('Each V4 posting stream must be a plain object.');
+    }
+    const termId = ownField(stream, 'termId');
+    if (
+      typeof termId !== 'number' ||
+      !Number.isSafeInteger(termId) ||
+      Object.is(termId, -0) ||
+      termId < 1 ||
+      termId > 0xffffffff
+    ) {
       throw new RangeError('Invalid V4 posting term id.');
     }
     if (seen.has(termId)) throw new Error('Duplicate V4 posting term.');
     seen.add(termId);
+    const documents = ownField(stream, 'documents');
+    if (!Array.isArray(documents)) {
+      throw new TypeError('V4 posting stream documents must be an array.');
+    }
     out.push(termId);
-    for (const document of stream.documents) {
-      const encodedBid = offsetBlockIds
-        ? document.blockId + 1
-        : document.blockId;
+    const docCount = documents.length;
+    for (let dIdx = 0; dIdx < docCount; dIdx += 1) {
+      if (documents.length !== docCount || !HAS_OWN.call(documents, dIdx)) {
+        throw new TypeError('V4 posting documents must be a dense array.');
+      }
+      const document = documents[dIdx];
+      if (!isPlainRecord(document)) {
+        throw new TypeError('Each V4 posting document must be a plain object.');
+      }
+      const rawBlockId = ownField(document, 'blockId');
+      if (
+        typeof rawBlockId !== 'number' ||
+        !Number.isSafeInteger(rawBlockId) ||
+        Object.is(rawBlockId, -0)
+      ) {
+        throw new RangeError('Invalid V4 posting block id.');
+      }
+      const encodedBid = offsetBlockIds ? rawBlockId + 1 : rawBlockId;
       if (
         !Number.isSafeInteger(encodedBid) ||
         encodedBid < 1 ||
@@ -104,10 +230,21 @@ export function encodeLegacyLexicalPostings(
       ) {
         throw new RangeError('Invalid V4 posting block id.');
       }
+      const positions = ownField(document, 'positions');
+      if (!Array.isArray(positions)) {
+        throw new TypeError('V4 posting document positions must be an array.');
+      }
       out.push(encodedBid);
-      for (const position of document.positions) {
+      const posCount = positions.length;
+      for (let pIdx = 0; pIdx < posCount; pIdx += 1) {
+        if (positions.length !== posCount || !HAS_OWN.call(positions, pIdx)) {
+          throw new TypeError('V4 posting positions must be a dense array.');
+        }
+        const position = positions[pIdx];
         if (
+          typeof position !== 'number' ||
           !Number.isSafeInteger(position) ||
+          Object.is(position, -0) ||
           position < 0 ||
           position >= 0xffffffff
         ) {
@@ -204,8 +341,13 @@ class LegacyLexicalPostingsReader implements LexicalPostingsReader {
   ): Iterable<LexicalPosting> {
     const term = this.terms.get(termId);
     if (!term) throw new Error('Absent V4 posting term.');
+    const copyPositions = readOptionalBooleanFlag(
+      options,
+      'positions',
+      true,
+      'V4 postings read options'
+    );
     this.query.postingListsRead++;
-    const copyPositions = options.positions !== false;
     const out: LexicalPosting[] = [];
     for (const document of term.documents) {
       this.query.documentsVisited++;
