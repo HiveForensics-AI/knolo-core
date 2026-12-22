@@ -443,3 +443,28 @@ jobs:
         run: docker build -f packages/mcp/Dockerfile -t knolo-mcp:smoke .
       - name: Smoke the stdio image
         run: node packages/mcp/scripts/docker-smoke.mjs
+
+  dspy-smoke:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install DSPy example dependencies
+        run: |
+          npm ci --prefix examples/dspy
+          python -m pip install -r examples/dspy/requirements.txt
+      - name: Test discovery and local MCP integration
+        run: |
+          export KNOLO_MCP_CONFIG="$(node examples/dspy/prepare-fixture.mjs)"
+          export KNOLO_MCP_COMMAND=node
+          export KNOLO_MCP_ARGS="$(node -p 'JSON.stringify([process.cwd()+"/examples/dspy/node_modules/@knolo/mcp/bin/knolo-mcp.mjs"])')"
+          python -m unittest discover -s examples/dspy -v
+          python examples/dspy/smoke.py
+          python examples/dspy/agent_smoke.py
