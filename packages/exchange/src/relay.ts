@@ -417,7 +417,7 @@ export async function sweepRelay(
     referenced.add(offer.sha256);
   }
   for (const sha256 of dropped) {
-    if (!referenced.has(sha256)) {
+    if (!referenced.has(sha256) && !isPendingUpload(pending, sha256, now)) {
       await rm(blobPath(config.storePath, sha256), { force: true });
     }
   }
@@ -425,9 +425,7 @@ export async function sweepRelay(
   for (const name of await readNames(blobsDir)) {
     if (!name.endsWith('.knolo')) continue;
     const sha256 = name.slice(0, -'.knolo'.length);
-    if (referenced.has(sha256)) continue;
-    const uploadedAt = pending?.get(sha256);
-    if (uploadedAt !== undefined && now - uploadedAt < UPLOAD_GRACE_MS) {
+    if (referenced.has(sha256) || isPendingUpload(pending, sha256, now)) {
       continue;
     }
     const file = path.join(blobsDir, name);
@@ -439,6 +437,19 @@ export async function sweepRelay(
     }
     if (mtime <= now - config.retentionMs) await rm(file, { force: true });
   }
+}
+
+function isPendingUpload(
+  pending: ReadonlyMap<string, number> | undefined,
+  sha256: string,
+  now: number
+): boolean {
+  const uploadedAt = pending?.get(sha256);
+  return (
+    typeof uploadedAt === 'number' &&
+    Number.isFinite(uploadedAt) &&
+    now - uploadedAt < UPLOAD_GRACE_MS
+  );
 }
 
 async function loadActiveRelayOffer(
