@@ -310,6 +310,11 @@ is where the excerpt stopped. It can be less than the requested `end`, and
 it never splits a UTF-8 character. Call `knolo_get` again with `start` set to
 that `end` to read the rest.
 
+If `maxExcerptBytes` is too small for even the first character of a search
+excerpt or a `knolo_get` page, the tool returns `QUERY_INVALID` with the
+required byte count. Raise `maxExcerptBytes` and retry at the same offset.
+A limit of at least 4 bytes can fit any one UTF-8 character.
+
 An image file larger than `maxImageBytes` is `IMAGE_UNAVAILABLE`. At startup
 the process exits. When a rebuilt image grows past the limit, the next tool
 call that reloads it returns `IMAGE_UNAVAILABLE`.
