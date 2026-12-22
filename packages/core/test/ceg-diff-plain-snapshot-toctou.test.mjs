@@ -268,6 +268,15 @@ test('diffCegGraphs rejects prototype-stripped built-in brands and own Symbol.to
   const strippedWeakSet = withCopySpy(
     Object.assign(Object.setPrototypeOf(new WeakSet(), null), base)
   );
+  const strippedResolvedPromise = withCopySpy(
+    Object.assign(Object.setPrototypeOf(Promise.resolve('ok'), null), base)
+  );
+  const strippedRejectedPromise = withCopySpy(
+    Object.assign(
+      Object.setPrototypeOf(Promise.reject(new Error('rejected boom')), null),
+      base
+    )
+  );
   const strippedDate = withCopySpy(
     Object.assign(Object.setPrototypeOf(new Date(), null), base)
   );
@@ -299,6 +308,8 @@ test('diffCegGraphs rejects prototype-stripped built-in brands and own Symbol.to
     strippedSet,
     strippedWeakMap,
     strippedWeakSet,
+    strippedResolvedPromise,
+    strippedRejectedPromise,
     strippedDate,
     strippedRegExp,
     strippedTypedArray,
@@ -328,6 +339,27 @@ test('diffCegGraphs rejects prototype-stripped built-in brands and own Symbol.to
   assert.equal(nestedRes.ok, false);
   assert.equal(nestedRes.diagnostics[0]?.code, 'CEG_SOURCE_INVALID');
   assert.equal(nestedReads, 0);
+
+  let nestedPromiseReads = 0;
+  const nestedPromise = Object.setPrototypeOf(
+    Promise.reject(new Error('nested rejected')),
+    null
+  );
+  Object.defineProperty(nestedPromise, 'producer', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      nestedPromiseReads += 1;
+      return 'evil';
+    },
+  });
+  const nestedPromiseRes = diffCegGraphs(
+    makeGraph({ provenance: nestedPromise }),
+    base
+  );
+  assert.equal(nestedPromiseRes.ok, false);
+  assert.equal(nestedPromiseRes.diagnostics[0]?.code, 'CEG_SOURCE_INVALID');
+  assert.equal(nestedPromiseReads, 0);
 
   // Reject own Symbol.toStringTag (including throwing getter tag) without invoking tag getter.
   let tagGetterCalls = 0;
@@ -426,6 +458,54 @@ test('diffCegGraphs rejects stripped Error and reads plain getter once on Node 2
     });
     assert.equal(diffNode20(spoofedError, base).ok, false);
     assert.equal(spoofedTagReads, 0);
+
+    let resolvedPromiseReads = 0;
+    const strippedResolved = Object.assign(
+      Object.setPrototypeOf(Promise.resolve('ok'), null),
+      base
+    );
+    Object.defineProperty(strippedResolved, 'version', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        resolvedPromiseReads += 1;
+        return 1;
+      },
+    });
+    assert.equal(diffNode20(strippedResolved, base).ok, false);
+    assert.equal(resolvedPromiseReads, 0);
+
+    let rejectedPromiseReads = 0;
+    const strippedRejected = Object.assign(
+      Object.setPrototypeOf(Promise.reject(new Error('node20 reject')), null),
+      base
+    );
+    Object.defineProperty(strippedRejected, 'version', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        rejectedPromiseReads += 1;
+        return 1;
+      },
+    });
+    assert.equal(diffNode20(strippedRejected, base).ok, false);
+    assert.equal(rejectedPromiseReads, 0);
+
+    let weakSetReads = 0;
+    const strippedWeakSet = Object.assign(
+      Object.setPrototypeOf(new WeakSet(), null),
+      base
+    );
+    Object.defineProperty(strippedWeakSet, 'version', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        weakSetReads += 1;
+        return 1;
+      },
+    });
+    assert.equal(diffNode20(strippedWeakSet, base).ok, false);
+    assert.equal(weakSetReads, 0);
 
     let authReads = 0;
     const plainWithGetter = Object.assign(Object.create(null), base, {

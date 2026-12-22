@@ -56,6 +56,7 @@ const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -75,6 +76,7 @@ const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
         ?.get
     : undefined;
 const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
 
 const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [DATE_GET_TIME, []],
@@ -82,6 +84,7 @@ const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
   [SET_HAS, [undefined]],
   [WEAK_MAP_HAS, [WEAK_PROBE]],
   [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
   [STRING_VALUE_OF, []],
   [NUMBER_VALUE_OF, []],
   [BOOLEAN_VALUE_OF, []],
