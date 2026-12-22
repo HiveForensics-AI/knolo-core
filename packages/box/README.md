@@ -34,6 +34,19 @@ Each chunk starts with `source` and `locator`, plus `when` and `agent` when the 
 
 ## Files
 
+To check a pinned image before sharing it, run this from a built checkout.
+
+```bash
+node packages/box/bin/knolo-box.mjs check-export --config box.config.json --scope skills --license Apache-2.0
+```
+
+`check-export` runs the same scope selection, pin comparison and publish
+checks as `export`. It accepts the same overrides and rejects `--out`.
+It prints the JSON report with `checkOnly: true` and no image destinations.
+It exits 0 when all selected images pass and 1 on a refusal or error.
+Nothing is rebuilt, copied or uploaded. Use `verify --strict` separately
+to check for changed sources. A later `export` always checks the bytes again.
+
 `knolo-box export --out <dir> --license <SPDX>` copies the pinned `skills` and `files` images into that directory. It does not rebuild them. The copy matches the bytes named by `pins.json`. Memory and transcripts need `--scope` and `--allow-private`, and the report names that choice. The same check runs inside `knolo publish` before any network request when the file is a V5 image. A finding writes nothing and the publish stops. `--allow-findings` records an override for a secret, email, home path, or relative-path finding. It does not waive the license or a private scope. A host schedule that rebuilds and then exports is in [Schedule a rebuild and republish](../../docs/guides/scheduled-rebuild.md).
 
 `knolo-box build` writes:
