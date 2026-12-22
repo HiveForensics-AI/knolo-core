@@ -1,4 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import * as path from 'node:path';
 import {
   KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
@@ -24,6 +25,44 @@ import { evaluateReceivePolicy } from './policy.js';
 import { writeBytesAtomic } from './store.js';
 
 const SHA256 = /^[0-9a-f]{64}$/;
+const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
+const READ_CHUNK_BYTES = 65_536;
+const OPEN_NONBLOCK_RDONLY =
+  fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+
+async function readBoundedRegularFile(
+  filePath: string,
+  maxBytes: number,
+  tooLargeMessage: string,
+  notFileMessage: string
+): Promise<Uint8Array> {
+  const handle = await open(filePath, OPEN_NONBLOCK_RDONLY);
+  try {
+    const info = await handle.stat();
+    if (!info.isFile()) throw new Error(notFileMessage);
+    if (info.size > maxBytes) throw new Error(tooLargeMessage);
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(READ_CHUNK_BYTES, maxBytes - total + 1);
+      const buf = Buffer.allocUnsafe(want);
+      const { bytesRead } = await handle.read(buf, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) throw new Error(tooLargeMessage);
+      chunks.push(buf.subarray(0, bytesRead));
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const part of chunks) {
+      out.set(part, offset);
+      offset += part.byteLength;
+    }
+    return out;
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
 
 export type ExchangeExportResult = {
   directory: string;
@@ -51,7 +90,12 @@ export async function exportExchangeDirectory(
   }
   const identity = await loadExchangeIdentity(config);
   const peer = peerByName(config, input.to);
-  const imageBytes = new Uint8Array(await readFile(input.imagePath));
+  const imageBytes = await readBoundedRegularFile(
+    input.imagePath,
+    MAX_IMAGE_BYTES,
+    'V5 exchange image exceeds size limit.',
+    'V5 exchange image must be a regular file.'
+  );
   const described = describeKnowledgeExchangeArtifactV1(imageBytes);
   const offer = await signKnowledgeExchangeOfferWithEd25519(
     createKnowledgeExchangeOfferV1({
@@ -100,13 +144,13 @@ export async function importExchangeDirectory(
   const homeDir = input.homeDir ?? knoloHome();
   const directory = path.resolve(input.directory);
   const offerPath = path.join(directory, 'offer.cbor');
-  const offerInfo = await stat(offerPath);
-  if (offerInfo.size > KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1) {
-    throw new Error('V5 exchange offer exceeds wire size limit.');
-  }
-  const offer = decodeKnowledgeExchangeOfferV1(
-    new Uint8Array(await readFile(offerPath))
+  const offerBytes = await readBoundedRegularFile(
+    offerPath,
+    KNOWLEDGE_EXCHANGE_MAX_WIRE_BYTES_V1,
+    'V5 exchange offer exceeds wire size limit.',
+    'V5 exchange offer must be a regular file.'
   );
+  const offer = decodeKnowledgeExchangeOfferV1(offerBytes);
   await assertOfferUnused(homeDir, offer.offerId);
   try {
     await verifyKnowledgeExchangeOfferWithEd25519(
@@ -121,10 +165,14 @@ export async function importExchangeDirectory(
     if (!SHA256.test(offer.sha256))
       throw new Error('Malformed V5 exchange sha256.');
     const imagePath = path.join(directory, `${offer.sha256}.knolo`);
-    const info = await stat(imagePath);
-    if (info.size !== offer.sizeBytes)
+    const imageBytes = await readBoundedRegularFile(
+      imagePath,
+      offer.sizeBytes,
+      'V5 exchange artifact size mismatch.',
+      'V5 exchange artifact must be a regular file.'
+    );
+    if (imageBytes.byteLength !== offer.sizeBytes)
       throw new Error('V5 exchange artifact size mismatch.');
-    const imageBytes = new Uint8Array(await readFile(imagePath));
     const image = await acceptKnowledgeExchangeTransferWithEd25519(
       offer,
       imageBytes,
