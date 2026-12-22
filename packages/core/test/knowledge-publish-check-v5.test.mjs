@@ -501,6 +501,59 @@ test('matchKnowledgePublishSecretsV5 matches every shared rule without copying s
   );
 });
 
+test('a control character before or inside a secret does not hide it', () => {
+  const token = `ghp_${'a'.repeat(24)}`;
+  for (const control of ['\u0000', '\u0008', '\u000b', '\u000c', '\u007f']) {
+    const label = JSON.stringify(control);
+    assert.deepEqual(
+      matchKnowledgePublishSecretsV5(`API_KEY=${control}hunter2value`),
+      ['env-secret'],
+      label
+    );
+    assert.deepEqual(
+      matchKnowledgePublishSecretsV5(
+        `${token.slice(0, 12)}${control}${token.slice(12)}`
+      ),
+      ['github-token'],
+      label
+    );
+    // Separated fields still anchor on their own line.
+    assert.deepEqual(
+      matchKnowledgePublishSecretsV5(`note${control}API_KEY=hunter2value`),
+      ['env-secret'],
+      label
+    );
+    // An empty value is still not a secret.
+    assert.deepEqual(
+      matchKnowledgePublishSecretsV5(`API_KEY=${control}`),
+      [],
+      label
+    );
+  }
+});
+
+test('publish check reports a chunk secret whose value starts with NUL', () => {
+  const secret = 'hunter2value';
+  const built = createKnowledgeImageV5({
+    objects: [
+      {
+        kind: 'chunk',
+        bytes: encoder.encode(
+          `source: notes/env.md\n\nAPI_KEY=\u0000${secret}\n`
+        ),
+        meta: { path: 'notes/env.md', scope: 'skills' },
+      },
+    ],
+  });
+  const report = checkKnowledgePublishV5(built.bytes, { license: 'MIT' });
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.findings.map((finding) => finding.detail),
+    ['matched env-secret']
+  );
+  assert.equal(JSON.stringify(report).includes(secret), false);
+});
+
 test('a damaged image is rejected before a report', () => {
   const built = image();
   const damaged = Uint8Array.from(built.bytes);
