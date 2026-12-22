@@ -12,6 +12,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { cachePath } from './registry/lockfile.mjs';
 
+const DEFAULT_MAX_IMAGE_BYTES = 250 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const ROOT_PATTERN = /^sha256-[a-f0-9]{64}$/;
@@ -46,15 +47,37 @@ async function addMount(args, options) {
   const configPath = path.resolve(cwd, flags.config);
   const policyPath = path.resolve(cwd, flags.policy);
   const loaded = await readConfig(configPath);
+  const maxImageBytes =
+    loaded.existed && Object.hasOwn(loaded.value, 'maxImageBytes')
+      ? loaded.value.maxImageBytes
+      : DEFAULT_MAX_IMAGE_BYTES;
+  if (
+    !Number.isInteger(maxImageBytes) ||
+    maxImageBytes < 1 ||
+    maxImageBytes > MAX_IMAGE_BYTES
+  ) {
+    throw new Error(
+      `Config maxImageBytes must be an integer between 1 and ${MAX_IMAGE_BYTES}.`
+    );
+  }
+  function checkImageSize(size) {
+    if (size > maxImageBytes) {
+      throw new Error(
+        `Image size ${size} bytes exceeds MCP maxImageBytes (${maxImageBytes}). The mount config was not changed.`
+      );
+    }
+  }
   const resolved = await resolveImage({
     ref,
     flags,
     cwd,
     homeDir,
     lock: await readLock(cwd),
-    addPack: options.addPack ?? ((spec) => defaultAddPack(spec, options)),
+    addPack:
+      options.addPack ??
+      ((spec) => defaultAddPack(spec, options, checkImageSize)),
   });
-  const bytes = await readImage(resolved.filePath);
+  const bytes = await readImage(resolved.filePath, checkImageSize);
   const sha256 = digest(bytes);
   if (sha256 !== resolved.sha256) {
     throw new Error(
@@ -264,10 +287,11 @@ function lockStateRoot(lock, sha256) {
   return found;
 }
 
-async function defaultAddPack(ref, options) {
+async function defaultAddPack(ref, options, checkArtifactSize) {
   const { runHubAdd } = await import('./registry/commands.mjs');
   return runHubAdd([ref], {
     core: options.core,
+    checkArtifactSize,
     cwd: options.cwd ?? process.cwd(),
     homeDir: options.homeDir ?? homedir(),
     env: options.env ?? process.env,
@@ -406,7 +430,7 @@ async function readPolicy(policyPath) {
   }
 }
 
-async function readImage(filePath) {
+async function readImage(filePath, checkImageSize) {
   let metadata;
   try {
     metadata = await stat(filePath);
@@ -415,12 +439,13 @@ async function readImage(filePath) {
       `Could not read image: ${messageOf(error)} Nothing was written.`
     );
   }
-  if (!metadata.isFile() || metadata.size > MAX_IMAGE_BYTES) {
-    throw new Error(
-      'Image must be a file no larger than 512 MB. Nothing was written.'
-    );
+  if (!metadata.isFile()) {
+    throw new Error('Image must be a regular file. Nothing was written.');
   }
-  return new Uint8Array(await readFile(filePath));
+  checkImageSize(metadata.size);
+  const bytes = await readFile(filePath);
+  checkImageSize(bytes.byteLength);
+  return new Uint8Array(bytes);
 }
 
 async function assertPresent(filePath, missingMessage) {

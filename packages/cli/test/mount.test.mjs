@@ -173,6 +173,165 @@ test('publisher/slug@version resolves from the lockfile cache', async () => {
   }
 });
 
+async function existingConfig(cwd, home) {
+  const local = imageWith(boxPolicy, 'tiny');
+  const imagePath = path.join(cwd, 'local.v5');
+  await writeFile(imagePath, local.bytes);
+  return {
+    agentId: 'mcp',
+    auditDir: path.join(home, 'audit'),
+    mounts: [
+      {
+        id: 'local',
+        path: imagePath,
+        sha256: sha256(local.bytes),
+        stateRoot: local.stateRoot,
+        policyPath: path.join(cwd, 'policy.json'),
+        agents: ['mcp'],
+        principal: 'box:reader',
+      },
+    ],
+  };
+}
+
+test('mount add respects maxImageBytes for local and cached images, including the exact limit', async () => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const { imagePath, policyPath, digest } = await writeImage(cwd, image);
+    const cached = cachePath(home, digest);
+    await mkdir(path.dirname(cached), { recursive: true });
+    await writeFile(cached, image.bytes);
+    const config = path.join(cwd, 'knolo-mcp.json');
+    const args = [
+      'add',
+      `sha256:${digest}`,
+      '--policy',
+      policyPath,
+      '--config',
+      config,
+    ];
+    const options = {
+      core,
+      cwd,
+      homeDir: home,
+      addPack: forbiddenAdd,
+      print() {},
+    };
+    const settings = await existingConfig(cwd, home);
+    const size = image.bytes.length;
+    for (const source of [['--path', imagePath], []]) {
+      const before = JSON.stringify({ ...settings, maxImageBytes: size - 1 });
+      await writeFile(config, before);
+      await assert.rejects(
+        runMountCli([...args, ...source], options),
+        new RegExp(`maxImageBytes.*${size - 1}`)
+      );
+      assert.equal(await readFile(config, 'utf8'), before);
+      await writeFile(
+        config,
+        JSON.stringify({ ...settings, maxImageBytes: size })
+      );
+      const result = await runMountCli([...args, ...source], options);
+      assert.equal(result.path, source.length ? imagePath : cached);
+      assert.equal(result.stateRoot, image.stateRoot);
+      assert.equal(
+        JSON.parse(await readFile(config, 'utf8')).maxImageBytes,
+        size
+      );
+    }
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('mount add checks maxImageBytes before installing a Hub image or changing pins', async (t) => {
+  const { cwd, home } = await layout();
+  try {
+    const image = imageWith(boxPolicy);
+    const { digest, policyPath } = await writeImage(cwd, image);
+    const config = path.join(cwd, 'knolo-mcp.json');
+    const args = [
+      'add',
+      'acme/notes@1.0.0',
+      '--config',
+      config,
+      '--policy',
+      policyPath,
+    ];
+    const registry = 'https://hub.example.test';
+    const artifact = 'https://files.example.test/notes.v5';
+    const options = {
+      core,
+      cwd,
+      homeDir: home,
+      env: { KNOLO_HUB_URL: registry },
+      print() {},
+    };
+    const requests = [];
+    let sizeBytes = 250 * 1024 * 1024 + 1;
+    t.mock.method(globalThis, 'fetch', async (url) => {
+      requests.push(String(url));
+      if (String(url) === artifact) return new Response(image.bytes);
+      return Response.json({
+        name: 'acme/notes',
+        version: '1.0.0',
+        format: 'V5',
+        sha256: digest,
+        stateRoot: image.stateRoot,
+        sizeBytes,
+        url: artifact,
+      });
+    });
+    const settings = await existingConfig(cwd, home);
+    await assert.rejects(
+      runMountCli([...args, '--audit-dir', settings.auditDir], options),
+      /maxImageBytes.*262144000/
+    );
+    await assert.rejects(access(config), { code: 'ENOENT' });
+    await writeFile(config, JSON.stringify(settings));
+    await assert.rejects(
+      runMountCli(args, options),
+      /maxImageBytes.*262144000/
+    );
+    requests.length = 0;
+    for (const maxImageBytes of [null, 0, 1.5, '4096', 512 * 1024 * 1024 + 1]) {
+      await writeFile(config, JSON.stringify({ ...settings, maxImageBytes }));
+      await assert.rejects(runMountCli(args, options), /maxImageBytes/);
+    }
+    assert.deepEqual(requests, []);
+    const before = JSON.stringify({
+      ...settings,
+      maxImageBytes: image.bytes.length - 1,
+    });
+    await writeFile(config, before);
+    const manifest = `${registry}/api/v1/packs/acme/notes/1.0.0`;
+    for (sizeBytes of [image.bytes.length, 0]) {
+      requests.length = 0;
+      await assert.rejects(runMountCli(args, options), /maxImageBytes/);
+      assert.deepEqual(requests, sizeBytes ? [manifest] : [manifest, artifact]);
+      assert.equal(await readFile(config, 'utf8'), before);
+      await assert.rejects(access(cachePath(home, digest)), { code: 'ENOENT' });
+      await assert.rejects(access(path.join(cwd, 'knolo.lock.json')), {
+        code: 'ENOENT',
+      });
+    }
+    await writeFile(
+      config,
+      JSON.stringify({ ...settings, maxImageBytes: image.bytes.length })
+    );
+    const mounted = await runMountCli(args, options);
+    assert.equal(mounted.path, cachePath(home, digest));
+    assert.equal(mounted.stateRoot, image.stateRoot);
+    const lock = JSON.parse(await readFile(path.join(cwd, 'knolo.lock.json')));
+    assert.equal(lock.packs['acme/notes'].sha256, digest);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('a pin mismatch writes nothing', async () => {
   const { cwd, home } = await layout();
   try {

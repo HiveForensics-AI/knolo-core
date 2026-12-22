@@ -112,6 +112,7 @@ export async function runHubAdd(
     env = process.env,
     fetchImpl = globalThis.fetch,
     core,
+    checkArtifactSize,
     cwd = process.cwd(),
     homeDir,
     print = console.log,
@@ -168,6 +169,7 @@ export async function runHubAdd(
     warn(
       `warning: downloading yanked version ${manifest.name}@${manifest.version}`
     );
+  checkArtifactSize?.(manifest.sizeBytes);
   if (manifest.visibility === 'private') {
     const credentials = await requirePrivateCredentials(registry, {
       env,
@@ -203,6 +205,8 @@ export async function runHubAdd(
   });
   const stagedFiles = [];
   try {
+    // A manifest size of zero leaves the download length unspecified.
+    checkArtifactSize?.(download.sizeBytes);
     if (download.sha256 !== manifest.sha256) {
       throw new Error(
         `artifact sha256 mismatch: expected ${manifest.sha256}, got ${download.sha256}`
