@@ -124,8 +124,7 @@ type ParsedLexicalIndex = {
   microblockTargetBytes: number;
   lexicon: VqfEncodedLexiconPages;
   streamOrder: number[];
-  directory: DirectoryEntry[];
-  microblocks: MicroblockEntry[];
+  directory: Array<DirectoryEntry & { microblockIndex: number }>;
   postingStream: Uint8Array;
   streams: VqfLexicalStream[];
   statistics: VqfLexicalIndexStatistics;
@@ -340,6 +339,19 @@ function readPostingList(
     positionCount += positions.length;
   }
   return documents;
+}
+
+function restorePostingList(
+  documents: VqfLexicalDocument[],
+  phrases: VqfSelectedPhrase[],
+  references: VqfPhraseReference[]
+): VqfLexicalDocument[] {
+  // readPostingList already checked strict block and position order. As in
+  // mergePhrasePositions, literal documents without positions contribute no hits.
+  if (references.length === 0) {
+    return documents.filter((document) => document.positions.length > 0);
+  }
+  return mergePhrasePositions(documents, phrases, references);
 }
 
 function microblockDigest(bytes: Uint8Array): Uint8Array {
@@ -753,7 +765,7 @@ function parseLexicalIndex(
     seenStream.add(termId);
     streamOrder.push(termId);
   }
-  const directory: DirectoryEntry[] = [];
+  const directory: ParsedLexicalIndex['directory'] = [];
   let documentPostingCount = 0;
   let positionCount = 0;
   for (let i = 0; i < termCount; i++) {
@@ -764,6 +776,7 @@ function parseLexicalIndex(
     directory.push({
       termId,
       term: terms[i],
+      microblockIndex: 0,
       offset,
       length,
       documentFrequency,
@@ -952,7 +965,11 @@ function parseLexicalIndex(
   ) {
     throw new Error('VQF microblocks do not cover the posting stream.');
   }
-  const streamsById = new Map<number, VqfLexicalStream>();
+  const postingsById = new Map<
+    number,
+    { entry: DirectoryEntry; documents: VqfLexicalDocument[] }
+  >();
+  let microblockIndex = 0;
   let expectedPostingOffset = 0;
   for (let i = 0; i < directory.length; i++) {
     const entry = directory[i];
@@ -967,10 +984,8 @@ function parseLexicalIndex(
     if (entry.offset + entry.length > postingStream.length) {
       throw new RangeError('VQF posting list exceeds the posting stream.');
     }
-    const block = microblocks.find(
-      (entryBlock) =>
-        i >= entryBlock.firstOrdinal && i <= entryBlock.lastOrdinal
-    );
+    // The ranges above cover the directory in contiguous ordinal order.
+    const block = microblocks[microblockIndex];
     if (
       !block ||
       entry.offset < block.offset ||
@@ -978,6 +993,8 @@ function parseLexicalIndex(
     ) {
       throw new Error('VQF posting list crosses a microblock boundary.');
     }
+    entry.microblockIndex = microblockIndex;
+    if (i === block.lastOrdinal) microblockIndex++;
     const listReader = new VqfByteReader(
       postingStream.subarray(entry.offset, entry.offset + entry.length),
       limits.maxBytes
@@ -992,40 +1009,27 @@ function parseLexicalIndex(
     if (!usePhrases && documents.length !== entry.documentFrequency) {
       throw new Error('VQF posting document frequency mismatch.');
     }
-    streamsById.set(entry.termId, {
-      termId: entry.termId,
-      term: entry.term,
-      documents,
-    });
+    postingsById.set(entry.termId, { entry, documents });
     expectedPostingOffset += entry.length;
   }
   if (expectedPostingOffset !== postingStream.length) {
     throw new Error('VQF posting stream has unused bytes.');
   }
-  if (streamsById.size !== termCount) {
+  if (postingsById.size !== termCount) {
     throw new Error('VQF posting directory has duplicate term ids.');
   }
   const streams = streamOrder.map((termId) => {
-    const stream = streamsById.get(termId);
-    if (!stream)
+    const posting = postingsById.get(termId);
+    if (!posting)
       throw new Error('VQF stream order references an unknown term.');
-    if (!usePhrases) return stream;
-    const reconstructed = mergePhrasePositions(
-      stream.documents,
-      phrases,
-      termReferences.get(termId) ?? []
-    );
-    if (
-      reconstructed.length !==
-      directory.find((entry) => entry.termId === termId)?.documentFrequency
-    ) {
+    const { entry, documents } = posting;
+    const restored = usePhrases
+      ? restorePostingList(documents, phrases, termReferences.get(termId) ?? [])
+      : documents;
+    if (usePhrases && restored.length !== entry.documentFrequency) {
       throw new Error('VQF posting document frequency mismatch.');
     }
-    return {
-      termId: stream.termId,
-      term: stream.term,
-      documents: reconstructed,
-    };
+    return { termId, term: entry.term, documents: restored };
   });
   documentPostingCount = 0;
   positionCount = 0;
@@ -1057,7 +1061,6 @@ function parseLexicalIndex(
     lexicon,
     streamOrder,
     directory,
-    microblocks,
     postingStream,
     streams,
     statistics: {
@@ -1139,7 +1142,7 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
     number,
     {
       order: number;
-      ordinal: number;
+      microblockIndex: number;
       offset: number;
       length: number;
       documentFrequency: number;
@@ -1147,7 +1150,6 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
   >();
   private readonly streamOrder: number[];
   private readonly postingStream: Uint8Array;
-  private readonly microblocks: MicroblockEntry[];
   private readonly phrases: VqfSelectedPhrase[];
   private readonly phraseDirectory: ParsedLexicalIndex['phraseDirectory'];
   private readonly phraseStream: Uint8Array;
@@ -1166,7 +1168,6 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
   constructor(parsed: ParsedLexicalIndex) {
     this.streamOrder = parsed.streamOrder;
     this.postingStream = parsed.postingStream;
-    this.microblocks = parsed.microblocks;
     this.phrases = parsed.phrases;
     this.phraseDirectory = parsed.phraseDirectory;
     this.phraseStream = parsed.phraseStream;
@@ -1178,7 +1179,7 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
       const entry = parsed.directory[ordinal];
       this.terms.set(entry.termId, {
         order: order.get(entry.termId) ?? ordinal,
-        ordinal,
+        microblockIndex: entry.microblockIndex,
         offset: entry.offset,
         length: entry.length,
         documentFrequency: entry.documentFrequency,
@@ -1225,11 +1226,7 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
     if (!term) throw new Error('Absent VQF posting term.');
     this.query.postingListsRead++;
     this.query.postingBytesRead += term.length;
-    const blockIndex = this.microblocks.findIndex(
-      (block) =>
-        term.ordinal >= block.firstOrdinal && term.ordinal <= block.lastOrdinal
-    );
-    if (blockIndex >= 0) this.seenMicroblocks.add(blockIndex);
+    this.seenMicroblocks.add(term.microblockIndex);
     const copyPositions = options.positions !== false;
     const reader = new VqfByteReader(
       this.postingStream.subarray(term.offset, term.offset + term.length)
@@ -1254,7 +1251,7 @@ class VqfLexicalPostingsReader implements LexicalPostingsReader {
       this.query.phraseStreamsRead++;
       this.query.phraseBytesRead += entry.length;
     }
-    const merged = mergePhrasePositions(documents, this.phrases, references);
+    const merged = restorePostingList(documents, this.phrases, references);
     const out: LexicalPosting[] = [];
     for (const document of merged) {
       this.query.documentsVisited++;
