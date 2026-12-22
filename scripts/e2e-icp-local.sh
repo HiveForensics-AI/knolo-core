@@ -7,6 +7,7 @@ CORE_MANIFEST="$ROOT/packages/core-rust/Cargo.toml"
 CANISTER_MANIFEST="$ROOT/packages/icp-canister/Cargo.toml"
 PACK_PATH="$EXAMPLE_DIR/dist/knowledge.knolo"
 DFX_BIN="${DFX_BIN:-dfx}"
+DFX_RUN_BIN="$DFX_BIN"
 DFX_DATA_HOME="${DFX_DATA_HOME:-}"
 DFX_STARTED=0
 DFX_DATA_HOME_CREATED=0
