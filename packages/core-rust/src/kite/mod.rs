@@ -263,8 +263,16 @@ fn label(world: &World, met: &std::collections::HashSet<String>) -> String {
     let oppose = world.rules.oppose.iter().any(|id| met.contains(id));
     let signed: std::collections::HashSet<&str> = world.declarations.iter().map(|item| item.id.as_str()).collect();
     let mut covered = std::collections::HashSet::new();
+    // An absence counts only when every rule for the obligation is signed.
+    let undeclared: std::collections::HashSet<&str> = world
+        .rules
+        .completeness
+        .iter()
+        .filter(|rule| !signed.contains(rule.id.as_str()))
+        .map(|rule| rule.obligation_id.as_str())
+        .collect();
     for rule in &world.rules.completeness {
-        if !met.contains(&rule.obligation_id) && signed.contains(rule.id.as_str()) {
+        if !met.contains(&rule.obligation_id) && !undeclared.contains(rule.obligation_id.as_str()) {
             covered.insert(rule.obligation_id.clone());
         }
     }
@@ -882,6 +890,35 @@ mod tests {
         match value.get(key) {
             Some(Json::Array(items)) => items.iter().map(|item| item.as_str().unwrap().to_string()).collect(),
             _ => panic!("{key}"),
+        }
+    }
+
+    #[test]
+    fn absence_needs_every_completeness_rule_signed() {
+        let parsed = parse_json(include_str!("../../tests/fixtures/kite-v1/cases.json")).expect("fixtures");
+        let Some(Json::Array(cases)) = parsed.get("cases") else { panic!("cases") };
+        let case = cases
+            .iter()
+            .find(|case| case.get("id").and_then(Json::as_str) == Some("signed-absence"))
+            .expect("signed-absence");
+        let one_rule = crate::kar::json::stringify(case.get("world").unwrap());
+        let rule = r#"{"id":"register","collection":"approvals","obligationId":"approval"}"#;
+        let declaration = r#"{"id":"register","collection":"approvals","signed":true}"#;
+        let add_second = |world: &str, item: &str| {
+            let second = item.replace("register", "second-register").replace("approvals", "archive");
+            world.replacen(item, &format!("{item},{second}"), 1)
+        };
+        // The second collection could still hold the evidence, so the search stays open.
+        let one_signed = add_second(&one_rule, rule);
+        let both_signed = add_second(&one_signed, declaration);
+        for (world, base, verdict) in [
+            (&one_rule, "REFUTED", "REFUTED_IN_SCOPE"),
+            (&one_signed, "UNDERDETERMINED", "UNDERDETERMINED"),
+            (&both_signed, "REFUTED", "REFUTED_IN_SCOPE"),
+        ] {
+            let derived = derive_kite_world(world).expect("world");
+            assert_eq!(derived.base_world.as_deref(), Some(base), "{world}");
+            assert_eq!(derived.verdict, verdict, "{world}");
         }
     }
 }
