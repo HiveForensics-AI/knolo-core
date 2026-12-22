@@ -4,7 +4,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { buildPack, createKnowledgeImageV5, mountPack } from '@knolo/core';
+import {
+  buildPack,
+  createKnowledgeImageV5,
+  migrateV4ToV5,
+  mountKnowledgeImageV5,
+  mountPack,
+} from '@knolo/core';
 import { KnoLoRetriever } from '../src/index.js';
 
 test('KnoLoRetriever returns LangChain-style document metadata', async () => {
@@ -131,6 +137,30 @@ test('KnoLoRetriever exposes V5 query roots in adapted document metadata', async
   assert.equal(docs[0].metadata.v5Query.stateRoot, image.stateRoot);
   assert.match(docs[0].metadata.v5Query.planRoot, /^sha256-[0-9a-f]{64}$/);
   assert.match(docs[0].metadata.v5Query.resultRoot, /^sha256-[0-9a-f]{64}$/);
+});
+
+test('KnoLoRetriever returns each passage of a migrated V5 image once', async () => {
+  const texts = [
+    'Refunds are available within 30 days.',
+    'Annual refunds need finance approval.',
+    'Late refunds go to a manager.',
+    'Card refunds take 5 days.',
+  ];
+  const pack = await buildPack(
+    texts.map((text, index) => ({ id: `policy-${index}`, text }))
+  );
+  const { image } = await migrateV4ToV5(pack);
+  const retriever = new KnoLoRetriever({
+    image: mountKnowledgeImageV5(image),
+    topK: texts.length,
+  });
+  const results = await retriever.getRelevantDocuments('refunds');
+
+  assert.deepEqual(
+    results.map((result) => result.pageContent).sort(),
+    [...texts].sort()
+  );
+  assert.ok(results.every((result) => result.metadata.kind === 'chunk'));
 });
 
 test('KnoLoRetriever rejects invalid topK on construction and mutation', async () => {

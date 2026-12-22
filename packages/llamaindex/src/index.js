@@ -73,9 +73,11 @@ export class KnoLoRetriever {
     const topK = validateTopK(this.topK);
     if (!queryText.trim()) return [];
     const image = await this._getImage();
+    // Migrated images also hold a source copy of each chunk and raw JSON
+    // objects. Only chunks are passages.
     const result = queryKnowledgeImageV5(
       image,
-      `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(topK, 1000)}`
+      `FROM chunk SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(topK, 1000)}`
     );
     const objects = new Map(image.objects.map((object) => [object.id, object]));
     return result.hits.map((hit) => {

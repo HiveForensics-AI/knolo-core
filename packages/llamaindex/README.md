@@ -30,9 +30,10 @@ and [`@knolo/cli`](https://www.npmjs.com/package/@knolo/cli). Composition is
 `^6.2.3` and `@knolo/exchange` `^0.1.1`. This tree's CLI package file is `6.2.13`. npm `latest` is `6.2.13`. `6.2.10` includes `knolo persona`, `knolo ask`, and `knolo compose`. `6.2.11` adds receipt export, receipt verify, receipt cite, and `knolo outdated`. `@knolo/cli@6.2.8` has no `ask.mjs` and no `--category`. It includes `knolo kite`, `knolo research verify`, and `knolo exchange relay`. `@knolo/cli@6.2.7` does not include research verify or the relay. `@knolo/cli@6.2.5` does not include `knolo kite`.
 
 For a mounted V5 image, pass `image` (or a Node `imagePath`) to the retriever.
-The adapter uses bounded V5 EQL search and includes the image state root, query
-plan root, query result root, object ID, and compatibility marker in node
-metadata. Use `pack`/`packPath` for V4 retrieval.
+The adapter searches the image's `chunk` objects with bounded V5 EQL and
+includes the image state root, query plan root, query result root, object ID,
+and compatibility marker in node metadata. Use `pack`/`packPath` for V4
+retrieval.
 
 ## License
 
