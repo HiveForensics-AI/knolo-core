@@ -1,7 +1,6 @@
 import {
   canonicalCbor,
   digestDomain,
-  mountKnowledgeImageV5,
   type CborValue,
   type Digest,
   type KnowledgeImageV5,
@@ -10,9 +9,10 @@ import {
 import { getTextDecoder, getTextEncoder } from './utils/utf8.js';
 import {
   candidateObjectIdsForKnowledgeQueryIndexV1,
-  verifyKnowledgeQueryIndexV5,
   type KnowledgeQueryIndexV1,
 } from './knowledge_query_index_v5.js';
+import { verifyKnowledgeQueryIndexV5 as verifyMountedKnowledgeQueryIndexV5 } from './knowledge_query_index_logic.js';
+import { mountVerifiedImage } from './knowledge_verified_image_v5.js';
 
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 1000;
@@ -221,15 +221,20 @@ export function queryKnowledgeImageV5(
   expression: string | KnowledgeQueryPlanV1,
   index?: KnowledgeQueryIndexV1
 ): KnowledgeQueryResultV1 {
-  const image = isKnowledgeImage(input)
-    ? mountKnowledgeImageV5(input.bytes)
-    : mountKnowledgeImageV5(input);
+  return queryMountedImage(mountVerifiedImage(input), expression, index);
+}
+
+function queryMountedImage(
+  image: KnowledgeImageV5,
+  expression: string | KnowledgeQueryPlanV1,
+  index?: KnowledgeQueryIndexV1
+): KnowledgeQueryResultV1 {
   const plan =
     typeof expression === 'string'
       ? parseKnowledgeQueryV5(expression)
       : expression;
   assertExecutablePlan(plan);
-  if (index) verifyKnowledgeQueryIndexV5(image, index);
+  if (index) verifyMountedKnowledgeQueryIndexV5(image, index);
   const candidates = index
     ? candidateObjectIdsForKnowledgeQueryIndexV1(index, plan)
     : undefined;
@@ -289,12 +294,10 @@ export function verifyKnowledgeQueryResultV5(
   input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
   result: KnowledgeQueryResultV1
 ): void {
-  const image = isKnowledgeImage(input)
-    ? mountKnowledgeImageV5(input.bytes)
-    : mountKnowledgeImageV5(input);
+  const image = mountVerifiedImage(input);
   if (!result || result.version !== 1 || result.stateRoot !== image.stateRoot)
     throw new Error('V5 query result state root mismatch.');
-  const expected = queryKnowledgeImageV5(image, result.plan);
+  const expected = queryMountedImage(image, result.plan);
   // Undefined values are omitted, matching a missing field. Every other
   // enumerable field stays in the canonical bytes, so an extra field fails.
   const normalizeHits = (hits: readonly object[]): CborValue[] =>
@@ -675,15 +678,5 @@ function sameScalar(actual: unknown, expected: unknown): boolean {
     (typeof actual === 'number' &&
       typeof expected === 'number' &&
       Object.is(actual, expected))
-  );
-}
-function isKnowledgeImage(
-  input: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
-): input is KnowledgeImageV5 {
-  return (
-    typeof input === 'object' &&
-    input !== null &&
-    'stateRoot' in input &&
-    'objects' in input
   );
 }
