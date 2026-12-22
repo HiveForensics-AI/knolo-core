@@ -16,6 +16,7 @@ function assert(condition, message) {
 }
 
 export function selfTestGeneralization(tokenize) {
+  assert(typeof tokenize === 'function', 'selfTestGeneralization requires a tokenize function');
   const source = readFileSync(path.join(import.meta.dirname, 'compile.mjs'), 'utf8')
     + readFileSync(path.join(import.meta.dirname, 'activate.mjs'), 'utf8');
   for (const banned of BANNED) {
