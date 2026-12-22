@@ -469,6 +469,130 @@ test('mixed JavaScript exports retain individual ranges and signatures', async (
   );
 });
 
+test('exported namespaces keep same-named SDK members in their own scopes', async () => {
+  const dir = await mkdirTemp();
+  const blocks = ['InvoiceEvents', 'ShippingEvents'].map((name, index) =>
+    [
+      `export namespace ${name} {`,
+      '  export interface Created { id: string }',
+      '  export function format(event: Created) {',
+      `    return "${index}:" + event.id;`,
+      '  }',
+      '}',
+    ].join('\n')
+  );
+  await writeFile(path.join(dir, 'sdk.ts'), blocks.join('\n'));
+  const pin = await code.buildCodeImage(dir);
+  const structure = await code.codeImageStructure('InvoiceEvents', dir);
+  assert.equal(structure.ok, true);
+  assert.equal(
+    structure.chunks[0].text,
+    [
+      'file sdk.ts',
+      'export namespace InvoiceEvents {',
+      '  export interface Created { id: string }',
+      '  export function format(event: Created)',
+      '}',
+      'export namespace ShippingEvents {',
+      '  export interface Created { id: string }',
+      '  export function format(event: Created)',
+      '}',
+      '',
+    ].join('\n')
+  );
+  for (const [index, name] of ['InvoiceEvents', 'ShippingEvents'].entries()) {
+    const result = await code.codeImageQuery({
+      root: dir,
+      query: name,
+      type: 'export',
+    });
+    assert.equal(result.ok, true);
+    assert.equal(result.receipt.verified, true);
+    assert.deepEqual(
+      result.chunks.map((chunk) => chunk.name),
+      [name]
+    );
+    const [hit] = result.chunks;
+    assert.equal(
+      hit.id,
+      `chunk/sdk.ts#L${index * 6 + 1}-L${index * 6 + 6}/export/${name}`
+    );
+    const expanded = await code.codeImageExpand({ root: dir, chunkId: hit.id });
+    assert.equal(expanded.ok, true);
+    assert.equal(expanded.receipt.packDigest, pin.packDigest);
+    assert.equal(expanded.chunks[0].text, blocks[index]);
+  }
+  const members = await code.codeImageQuery({
+    root: dir,
+    query: 'format',
+    type: 'function',
+  });
+  assert.equal(members.ok, true);
+  assert.deepEqual(members.chunks.map((chunk) => chunk.id).sort(), [
+    'chunk/sdk.ts#L3-L5/function/format',
+    'chunk/sdk.ts#L9-L11/function/format',
+  ]);
+});
+
+test('namespace nesting and merging preserve ordinary exports and ignore lookalikes', async () => {
+  const dir = await mkdirTemp();
+  const source = [
+    "import type { Options } from './types';",
+    '// export namespace Comment {}',
+    'const example = "export namespace StringLiteral {}";',
+    'declare module "external" {}',
+    'namespace Local {}',
+    'export namespace Client {',
+    '  export namespace V1 {',
+    '    export type Request = Options;',
+    '  }',
+    '}',
+    'export namespace Client { export interface Metadata {} }',
+    'export namespace Client.V2 { export const version = 2; }',
+    'export type Result = string;',
+    "export type { Options } from './types';",
+    "export * as helpers from './helpers';",
+  ].join('\n');
+  await writeFile(path.join(dir, 'client.ts'), source);
+  const chunks = await code.scanWorkspace(dir);
+  assert.deepEqual(
+    chunks.filter((chunk) => chunk.kind === 'export').map((chunk) => chunk.id),
+    [
+      'chunk/client.ts#L6-L10/export/Client',
+      'chunk/client.ts#L7-L9/export/V1',
+      'chunk/client.ts#L8-L8/export/Request',
+      'chunk/client.ts#L11-L11/export/Client',
+      'chunk/client.ts#L11-L11/export/Metadata',
+      'chunk/client.ts#L12-L12/export/Client',
+      'chunk/client.ts#L12-L12/export/version',
+      'chunk/client.ts#L13-L13/export/Result',
+      'chunk/client.ts#L14-L14/export/exports',
+      'chunk/client.ts#L15-L15/export/exports',
+    ]
+  );
+  assert.equal(
+    chunks.find((chunk) => chunk.kind === 'structure').text,
+    [
+      'file client.ts',
+      'export namespace Client {',
+      '  export namespace V1 {',
+      '    export type Request = Options;',
+      '  }',
+      '}',
+      'export namespace Client {',
+      '  export interface Metadata {}',
+      '}',
+      'export namespace Client.V2 {',
+      '  export const version = 2;',
+      '}',
+      'export type Result = string;',
+      "export type { Options } from './types';",
+      "export * as helpers from './helpers';",
+      '',
+    ].join('\n')
+  );
+});
+
 test('jsx files are scanned', async () => {
   const dir = await mkdirTemp();
   await mkdir(dir, { recursive: true });

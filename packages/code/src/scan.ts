@@ -46,6 +46,11 @@ export type CodeChunk = {
   signature: string;
 };
 
+type ScannedFile = {
+  chunks: CodeChunk[];
+  signatures: string[];
+};
+
 export function typescriptChunkerId(): string {
   return `typescript-sourcefile/${ts.version}`;
 }
@@ -87,7 +92,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
         `${relative} is not valid UTF-8.`
       );
     }
-    const extracted =
+    const { chunks: extracted, signatures } =
       path.extname(file) === '.py'
         ? scanPython(relative, text)
         : scanTypeScript(relative, text);
@@ -98,7 +103,7 @@ export async function scanWorkspace(root: string): Promise<CodeChunk[]> {
       );
     }
     chunks.push(...extracted);
-    chunks.push(structureChunk(relative, text, extracted));
+    chunks.push(structureChunk(relative, text, signatures));
   }
   chunks.sort(compareChunks);
   assignUniqueIds(chunks);
@@ -182,7 +187,7 @@ function isSourceFile(name: string): boolean {
   return SOURCE_EXTENSIONS.has(path.extname(name));
 }
 
-function scanTypeScript(filePath: string, text: string): CodeChunk[] {
+function scanTypeScript(filePath: string, text: string): ScannedFile {
   const source = ts.createSourceFile(
     filePath,
     text,
@@ -191,17 +196,46 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
     scriptKind(filePath)
   );
   const chunks: CodeChunk[] = [];
+  const signatures: string[] = [];
+  let depth = 0;
+  const emit = (chunk: CodeChunk) => {
+    chunks.push(chunk);
+    signatures.push('  '.repeat(depth) + chunk.signature);
+  };
   const handledClasses = new Set<ts.Node>();
   const visit = (node: ts.Node, insideClass: boolean) => {
+    if (
+      ts.isModuleDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      hasExport(node)
+    ) {
+      // A dotted namespace has one header but several nested declaration nodes.
+      let body = node.body;
+      while (body && ts.isModuleDeclaration(body)) body = body.body;
+      if (body && ts.isModuleBlock(body)) {
+        const header = trimTrailing(
+          source.text.slice(node.getStart(source), body.getStart(source))
+        );
+        chunks.push(
+          nodeChunk(source, filePath, node, 'export', node.name.text, header)
+        );
+        signatures.push('  '.repeat(depth) + header + ' {');
+        depth += 1;
+        ts.forEachChild(body, (child) => visit(child, false));
+        depth -= 1;
+        signatures.push('  '.repeat(depth) + '}');
+        return;
+      }
+    }
     if (ts.isClassDeclaration(node)) {
       const name = nodeName(node.name, 'default');
-      chunks.push(nodeChunk(source, filePath, node, 'class', name));
+      emit(nodeChunk(source, filePath, node, 'class', name));
       ts.forEachChild(node, (child) => visit(child, true));
       return;
     }
     if (ts.isClassExpression(node)) {
       if (!handledClasses.has(node)) {
-        chunks.push(
+        emit(
           nodeChunk(source, filePath, node, 'class', classExpressionName(node))
         );
       }
@@ -218,9 +252,9 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
       const name = ts.isConstructorDeclaration(node)
         ? 'constructor'
         : nodeName(node.name, 'anon');
-      chunks.push(nodeChunk(source, filePath, node, 'method', name));
+      emit(nodeChunk(source, filePath, node, 'method', name));
     } else if (ts.isFunctionDeclaration(node)) {
-      chunks.push(
+      emit(
         nodeChunk(
           source,
           filePath,
@@ -235,7 +269,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
       ts.isEnumDeclaration(node)
     ) {
       if (hasExport(node)) {
-        chunks.push(
+        emit(
           nodeChunk(
             source,
             filePath,
@@ -269,7 +303,7 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
         if (prefix !== undefined) {
           chunk.signature = `${prefix} ${chunk.signature}`;
         }
-        chunks.push(chunk);
+        emit(chunk);
       }
     } else if (ts.isExportAssignment(node)) {
       const name = node.isExportEquals ? 'exports' : 'default';
@@ -277,16 +311,14 @@ function scanTypeScript(filePath: string, text: string): CodeChunk[] {
       if (expression && ts.isClassExpression(expression)) {
         handledClasses.add(expression);
       }
-      chunks.push(
-        nodeChunk(source, filePath, node, exportKind(expression), name)
-      );
+      emit(nodeChunk(source, filePath, node, exportKind(expression), name));
     } else if (ts.isExportDeclaration(node)) {
-      chunks.push(nodeChunk(source, filePath, node, 'export', 'exports'));
+      emit(nodeChunk(source, filePath, node, 'export', 'exports'));
     }
     ts.forEachChild(node, (child) => visit(child, false));
   };
   visit(source, false);
-  return chunks;
+  return { chunks, signatures };
 }
 
 function isExpressionWrapper(
@@ -352,7 +384,8 @@ function nodeChunk(
   filePath: string,
   node: ts.Node,
   kind: CodeKind,
-  name: string
+  name: string,
+  signature = signatureOf(source, node)
 ): CodeChunk {
   const range = lineRange(source, node);
   const safeName = sanitizeName(name);
@@ -364,7 +397,7 @@ function nodeChunk(
     kind,
     name: safeName,
     text: node.getText(source).trim(),
-    signature: signatureOf(source, node),
+    signature,
   };
 }
 
@@ -423,7 +456,7 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
   );
 }
 
-function scanPython(filePath: string, text: string): CodeChunk[] {
+function scanPython(filePath: string, text: string): ScannedFile {
   const lines = text.split(/\r?\n/u);
   const chunks: CodeChunk[] = [];
   const classIndents: number[] = [];
@@ -485,7 +518,7 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     if (classMatched) classIndents.push(indent);
     index += 1;
   }
-  return chunks;
+  return { chunks, signatures: chunks.map((chunk) => chunk.signature) };
 }
 
 function pythonBlockEnd(
@@ -511,10 +544,9 @@ function pythonBlockEnd(
 function structureChunk(
   filePath: string,
   text: string,
-  chunks: CodeChunk[]
+  signatures: string[]
 ): CodeChunk {
   const lines = text.split(/\r?\n/u);
-  const signatures = chunks.map((chunk) => chunk.signature);
   const body = [`file ${filePath}`, ...signatures].join('\n');
   return {
     id: `structure/${filePath}`,
