@@ -583,6 +583,14 @@ const hits = query(pack, 'react native throttling issue', {
 });
 ```
 
+For an external V4 embedding index, set `semantic.enabled` to `true` and pass
+`semantic.sidecar` or inline JSON in `semantic.sidecarPath`. When reranking runs,
+the sidecar must match the mounted pack, the query embedding length, and any
+explicit `semantic.provider.modelId`. Without a provider, the sidecar supplies
+the model ID. A mismatch throws before returning hits or a receipt. Regenerate
+the sidecar after rebuilding or reordering documents, and embed the query with
+the same model. Searches that skip reranking keep their lexical results.
+
 Design principles:
 
 - Lexical-first
