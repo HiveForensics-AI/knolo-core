@@ -503,3 +503,152 @@ test('selectCover throws RangeError if minimum-cover-redundancy-v1 rational exce
   });
   assert.throws(() => selectCover(plan, admissions, texts), RangeError);
 });
+
+test('rejects prototype-stripped WeakMap, WeakSet, Promise, and boxed primitives with zero getter reads, no unhandled rejections, and zero structuredClone calls', async () => {
+  const plan = makePlan();
+  const texts = new Map([['e1', 'alpha']]);
+  const unhandled = [];
+  const onUnhandled = (reason) => {
+    unhandled.push(reason);
+  };
+  const originalStructuredClone = Object.getOwnPropertyDescriptor(
+    globalThis,
+    'structuredClone'
+  );
+  let cloneCalls = 0;
+
+  process.on('unhandledRejection', onUnhandled);
+  Object.defineProperty(globalThis, 'structuredClone', {
+    configurable: true,
+    writable: true,
+    value() {
+      cloneCalls += 1;
+      throw new Error('structuredClone must not be called');
+    },
+  });
+
+  try {
+    let getterReads = 0;
+    const attachCoverGetters = (obj) => {
+      for (const key of [
+        'applicable',
+        'evidenceId',
+        'frontier',
+        'requirements',
+        'coverageMode',
+        'floors',
+        'bounds',
+        'profile',
+        'cardinalityBound',
+      ]) {
+        Object.defineProperty(obj, key, {
+          enumerable: true,
+          configurable: true,
+          get() {
+            getterReads += 1;
+            throw new Error(`unexpected getter read: ${key}`);
+          },
+        });
+      }
+      return obj;
+    };
+
+    const makeDisguised = (factory, proto) =>
+      attachCoverGetters(Object.setPrototypeOf(factory(), proto));
+
+    for (const proto of [Object.prototype, null]) {
+      const disguised = [
+        ['WeakMap', () => new WeakMap()],
+        ['WeakSet', () => new WeakSet()],
+        ['resolved Promise', () => Promise.resolve('ok')],
+        ['rejected Promise', () => Promise.reject(new Error('rejected-probe'))],
+        ['Symbol', () => Object(Symbol('s'))],
+        ['BigInt', () => Object(1n)],
+        ['Number', () => new Number(1)],
+        ['String', () => new String('a')],
+        ['Boolean', () => new Boolean(true)],
+      ];
+
+      for (const [label, factory] of disguised) {
+        const badAdmission = makeDisguised(factory, proto);
+        assert.throws(
+          () => selectCover(plan, [badAdmission], texts),
+          /must be a plain object/i,
+          `${label} admission (proto=${String(proto)})`
+        );
+        assert.throws(
+          () => inspectCoverShape(plan, [badAdmission], texts),
+          /must be a plain object/i,
+          `${label} inspectCoverShape admission (proto=${String(proto)})`
+        );
+        assert.throws(
+          () => coversPlan(plan, [badAdmission], texts, ['e1']),
+          /must be a plain object/i,
+          `${label} coversPlan admission (proto=${String(proto)})`
+        );
+
+        const badPlan = makeDisguised(factory, proto);
+        assert.throws(
+          () => selectCover(badPlan, [makeAdmission()], texts),
+          /must be a plain object/i,
+          `${label} plan (proto=${String(proto)})`
+        );
+      }
+    }
+
+    // Flush microtasks and one timer turn to catch any unhandled rejections.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(getterReads, 0);
+    assert.deepEqual(unhandled, []);
+    assert.equal(cloneCalls, 0);
+
+    // Legitimate null-prototype cover inputs remain accepted.
+    const nullReqs = Object.create(null);
+    Object.assign(nullReqs, {
+      F_S: ['r1'],
+      F_O: [],
+      F_Q: [],
+      F_T: [],
+      F_A: [],
+    });
+    const nullFloors = Object.create(null);
+    Object.assign(nullFloors, {
+      F_S: '1',
+      F_O: '0',
+      F_Q: '0',
+      F_T: '0',
+      F_A: '0',
+    });
+    const nullBounds = Object.create(null);
+    nullBounds.maxCoverVisits = 64;
+    const nullPlan = Object.create(null);
+    Object.assign(nullPlan, {
+      coverageMode: 'requirements',
+      requirements: nullReqs,
+      floors: nullFloors,
+      profile: 'minimum-cover',
+      cardinalityBound: 2,
+      bounds: nullBounds,
+    });
+    const nullAdmission = Object.create(null);
+    Object.assign(nullAdmission, makeAdmission());
+
+    assert.equal(
+      selectCover(nullPlan, [nullAdmission], texts).status,
+      'SATISFIED'
+    );
+    assert.equal(cloneCalls, 0);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    if (originalStructuredClone) {
+      Object.defineProperty(
+        globalThis,
+        'structuredClone',
+        originalStructuredClone
+      );
+    } else {
+      delete globalThis.structuredClone;
+    }
+  }
+});

@@ -23,7 +23,18 @@ const OBJECT_IS = Object.is;
 const MAP_GET = Map.prototype.get;
 const MAP_HAS = Map.prototype.has;
 const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
 const DATE_GET_TIME = Date.prototype.getTime;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
 const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
   RegExp.prototype,
   'source'
@@ -100,10 +111,60 @@ function hasBuiltinBrand(value: object): boolean {
     // not Set
   }
   try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not WeakMap
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not WeakSet
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not Promise
+  }
+  try {
     REFLECT_APPLY(DATE_GET_TIME, value, []);
     return true;
   } catch {
     // not Date
+  }
+  try {
+    REFLECT_APPLY(NUMBER_VALUE_OF, value, []);
+    return true;
+  } catch {
+    // not Number
+  }
+  try {
+    REFLECT_APPLY(STRING_VALUE_OF, value, []);
+    return true;
+  } catch {
+    // not String
+  }
+  try {
+    REFLECT_APPLY(BOOLEAN_VALUE_OF, value, []);
+    return true;
+  } catch {
+    // not Boolean
+  }
+  try {
+    REFLECT_APPLY(SYMBOL_VALUE_OF, value, []);
+    return true;
+  } catch {
+    // not Symbol
+  }
+  if (BIGINT_VALUE_OF) {
+    try {
+      REFLECT_APPLY(BIGINT_VALUE_OF, value, []);
+      return true;
+    } catch {
+      // not BigInt
+    }
   }
   if (REGEXP_SOURCE) {
     try {
