@@ -143,9 +143,15 @@ assert.equal(actual.cases[2].verdict, 'WARRANTED_IN_SCOPE');
 assert.equal(actual.cases[3].verdict, 'CONFLICTED');
 assert.equal(actual.cases[4].verdict, 'BOUND_EXCEEDED');
 assert.equal(actual.cases[4].invarianceRoot, null);
+assert.equal(actual.cases.length, 5);
 assert.equal(
   actual.cases.filter((item) => item.verdict === 'WARRANTED_IN_SCOPE').length,
   1
+);
+assert.match(
+  actual.cases[2].invarianceRoot ?? '',
+  /^sha256-[0-9a-f]{64}$/,
+  'WARRANTED_IN_SCOPE case must include a valid sha256 invarianceRoot'
 );
 
 if (process.env.KITE_V1_ACCEPT === '1') {
