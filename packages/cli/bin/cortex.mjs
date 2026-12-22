@@ -29,6 +29,14 @@ const SUBCOMMAND_FLAGS = new Map([
 ]);
 
 export async function runCortexCli(args) {
+  if (!Array.isArray(args)) {
+    throw new TypeError('Cortex CLI arguments must be an array.');
+  }
+  for (let i = 0; i < args.length; i += 1) {
+    if (!Object.hasOwn(args, i) || typeof args[i] !== 'string' || args[i].includes('\0')) {
+      throw new TypeError('Cortex CLI arguments must be dense NUL-free strings.');
+    }
+  }
   const sub = args[0];
   const allowed = SUBCOMMAND_FLAGS.get(sub);
   if (!allowed) throw new Error(`Unknown cortex command.\n${USAGE}`);
