@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -156,6 +157,8 @@ def collect(records) -> list[dict]:
     battery_rows = []
     mavros_rows = []
     for record in records:
+        if not isinstance(record, dict):
+            continue
         msgtype = record.get("msgtype")
         timestamp = bag_us(record.get("timestamp_ns", 0))
         fields = record_fields(record)
@@ -198,7 +201,7 @@ def message_mapping(message) -> dict:
 def bag_us(timestamp_ns) -> int:
     try:
         value = int(timestamp_ns)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0
     if value < 0:
         return 0
@@ -236,6 +239,8 @@ def value_changes(rows, field):
         if field not in fields:
             continue
         value = fields[field]
+        if isinstance(value, float) and math.isnan(value):
+            continue
         if previous is _MISSING or value != previous:
             found.append((timestamp, value))
             previous = value
