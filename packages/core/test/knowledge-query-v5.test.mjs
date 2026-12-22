@@ -153,7 +153,7 @@ test('an executable plan object is validated before it runs', () => {
   assert.equal(queryKnowledgeImageV5(image, base).hits.length, 1);
 });
 
-test('an empty plan search matches nothing', () => {
+test('a whitespace-only plan search matches nothing', () => {
   const image = createKnowledgeImageV5({
     objects: [
       { kind: 'chunk', bytes: new TextEncoder().encode('Alpha evidence'), meta: {} },
@@ -164,10 +164,10 @@ test('an empty plan search matches nothing', () => {
     source: 'knowledge-image-v5',
     kind: null,
     filters: [],
-    search: '',
+    search: '   ',
     limit: 10,
   };
-  // ''.split(' ') is [''] and every text includes '', which used to match all.
+  // '   '.split(' ') has only empty strings and every text includes '', which used to match all.
   assert.equal(queryKnowledgeImageV5(image, plan).hits.length, 0);
 });
 
