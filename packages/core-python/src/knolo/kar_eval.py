@@ -81,6 +81,16 @@ class BoundInputs:
 
 
 def evaluate_bound(inputs: BoundInputs) -> KarResult:
+    if not isinstance(inputs, BoundInputs):
+        raise TypeError("inputs must be a BoundInputs instance")
+    if not isinstance(inputs.query, str):
+        raise TypeError("inputs.query must be a string")
+    if (
+        not isinstance(inputs.image_input, Json)
+        or not isinstance(inputs.graph_input, Json)
+        or not isinstance(inputs.plan_input, Json)
+    ):
+        raise TypeError("inputs JSON fields must be Json instances")
     query_root = digest_json(Json.string(inputs.query))
     plan_root = digest_json(inputs.plan_input)
     if inputs.knowledge_root is not None:
@@ -207,6 +217,8 @@ def evaluate_bound(inputs: BoundInputs) -> KarResult:
 
 
 def certificate_json(result: KarResult) -> Json:
+    if not isinstance(result, KarResult):
+        raise TypeError("result must be a KarResult instance")
     return Json.object(
         [
             ("choices", choices_json(result.choices)),
@@ -253,6 +265,8 @@ def _zero_coverage() -> list[tuple[str, CoveragePair]]:
 
 
 def status_code(status: str) -> str | None:
+    if not isinstance(status, str):
+        return None
     return {
         "GRAPH_INVALID": "KAR_GRAPH_INVALID",
         "GRAPH_NOT_BOUND": "KAR_GRAPH_NOT_BOUND",
