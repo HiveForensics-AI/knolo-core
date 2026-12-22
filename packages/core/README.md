@@ -63,6 +63,11 @@ leaving V4 pack and retrieval APIs unchanged. The new APIs use deterministic
 CBOR, SHA-256 domain-separated roots, A/B superblocks, immutable segments, and
 fail-closed verification.
 
+`mountKnowledgeImageV5` verifies its own copy of the input bytes. You can reuse
+an input `Buffer` or a view into a larger buffer after mounting. Treat the
+returned image as read-only. `openKnowledgeImageV5` keeps one serialized copy
+for the reader and returns independent images from `materialize()`.
+
 The opt-in VQF-1 transcode can factor required object and event segments while
 preserving their logical bytes, identities, roots, and state root. TypeScript
 is the canonical VQF encoder; Rust and Python consume the shared compressed
