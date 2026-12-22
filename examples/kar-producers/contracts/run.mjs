@@ -54,4 +54,11 @@ console.log(result.status);
 console.log(populated.join(' '));
 console.log(verdict.ok ? 'VERIFIED' : verdict.code);
 console.log(compiled.semanticRoot);
-if (result.status !== 'SATISFIED' || populated.length !== 3 || !verdict.ok) process.exit(1);
+if (
+  result.status !== 'SATISFIED' ||
+  populated.length !== 3 ||
+  !verdict.ok ||
+  !/^sha256-[0-9a-f]{64}$/.test(compiled.semanticRoot ?? '')
+) {
+  process.exit(1);
+}
