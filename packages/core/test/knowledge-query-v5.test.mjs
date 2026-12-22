@@ -9,14 +9,12 @@ import {
 } from '../dist/index.js';
 
 function fixtureImage() {
+  const url = new URL(
+    '../../../conformance/v5/knowledge-image-v5.fixture.base64',
+    import.meta.url
+  );
   return Uint8Array.from(
-    Buffer.from(
-      readFileSync(
-        '../../conformance/v5/knowledge-image-v5.fixture.base64',
-        'utf8'
-      ).trim(),
-      'base64'
-    )
+    Buffer.from(readFileSync(url, 'utf8').trim(), 'base64')
   );
 }
 
