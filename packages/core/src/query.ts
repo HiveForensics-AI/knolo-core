@@ -617,12 +617,20 @@ function resolveSemanticSidecar(sidecar?: SemanticSidecar, sidecarPath?: string)
 function decodeBase64(input: string): string {
   const normalized = input.replace(/\s+/g, "");
   const atobFn = (globalThis as { atob?: (s: string) => string }).atob;
-  if (typeof atobFn === "function") return atobFn(normalized);
-
-  const maybeBufferCtor = (globalThis as { Buffer?: { from: (s: string, enc: string) => { toString: (enc: string) => string } } }).Buffer;
-  if (maybeBufferCtor?.from) return maybeBufferCtor.from(normalized, "base64").toString("utf8");
-
-  throw new Error("query(...): Unable to decode semantic.sidecarPath base64 payload in this runtime.");
+  let bytes: Uint8Array;
+  if (typeof atobFn === "function") {
+    // atob returns one code unit per byte, not decoded JSON text.
+    const binary = atobFn(normalized);
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  } else {
+    const buffer = (globalThis as { Buffer?: { from: (s: string, enc: string) => Uint8Array } }).Buffer;
+    if (!buffer?.from) {
+      throw new Error("query(...): Unable to decode semantic.sidecarPath base64 payload in this runtime.");
+    }
+    bytes = buffer.from(normalized, "base64");
+  }
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
 function rerankLexicalHitsWithSemantic(
