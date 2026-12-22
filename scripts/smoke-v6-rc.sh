@@ -2,7 +2,11 @@
 # Install the packed RC tarballs in an empty project and exercise retrieval.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d /tmp/knolo-v6-smoke-XXXX)
+work=$(mktemp -d "${TMPDIR:-/tmp}/knolo-v6-smoke-XXXXXX")
+cleanup() {
+  rm -rf "$work"
+}
+trap cleanup EXIT
 cd "$work"
 core_tgz=$(npm pack "$root/packages/core" --pack-destination "$work" | tail -1)
 cli_tgz=$(npm pack "$root/packages/cli" --pack-destination "$work" | tail -1)
