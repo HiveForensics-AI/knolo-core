@@ -82,6 +82,14 @@ pub struct Hit {
 }
 
 pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
+    // This reader covers v1-v3. A newer container would otherwise look like a truncated legacy pack.
+    if bytes.starts_with(b"KNLOV4\0\0") {
+        return Err(KnoloError::InvalidPack("V4 packs are not supported by this reader; build with `format: 3`, or migrate with migrate_v4_to_v5 and use mount_knowledge_image".into()));
+    }
+    if bytes.starts_with(KNOWLEDGE_IMAGE_V5_MAGIC) {
+        return Err(KnoloError::InvalidPack("this is a V5 Knowledge Image, not a legacy pack; use mount_knowledge_image".into()));
+    }
+
     let mut cursor = 0usize;
 
     let meta_len = read_u32(bytes, &mut cursor)? as usize;

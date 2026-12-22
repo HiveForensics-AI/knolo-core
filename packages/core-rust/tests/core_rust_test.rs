@@ -110,6 +110,23 @@ fn rejects_corrupted_v4_before_migration() {
 }
 
 #[test]
+fn legacy_mount_names_newer_containers_instead_of_reporting_truncation() {
+    let v4 = include_bytes!("../../../conformance/packs/verified-v4.knolo");
+    let error = mount_pack_from_bytes(v4).expect_err("the legacy reader does not mount V4").to_string();
+    assert!(error.contains("V4") && error.contains("format: 3") && error.contains("migrate_v4_to_v5"), "{error}");
+
+    let migrated = migrate_v4_to_v5(v4).expect("the suggested migration works");
+    let error = mount_pack_from_bytes(&migrated.image).expect_err("the legacy reader does not mount V5").to_string();
+    assert!(error.contains("V5") && error.contains("mount_knowledge_image"), "{error}");
+    mount_knowledge_image(&migrated.image).expect("the suggested V5 mount works");
+
+    // A legacy pack that really is cut short keeps its own error.
+    let legacy = build_test_pack_bytes();
+    let error = mount_pack_from_bytes(&legacy[..legacy.len() - 1]).expect_err("truncated").to_string();
+    assert_eq!(error, "invalid pack: unexpected end-of-buffer");
+}
+
+#[test]
 fn verifies_shared_v5_binary_fixture() {
     let encoded = include_str!("../../../conformance/v5/knowledge-image-v5.fixture.base64");
     let image = decode_base64(encoded);
