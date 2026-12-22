@@ -1,0 +1,19 @@
+{
+  "name": "knolo-strands-example",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@knolo/core": "6.2.7",
+    "@knolo/mcp": "0.2.6",
+    "@strands-agents/sdk": "1.29.0"
+  },
+  "scripts": {
+    "smoke": "node --experimental-strip-types smoke.ts",
+    "test": "node --experimental-strip-types --test server.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
+  }
+}
