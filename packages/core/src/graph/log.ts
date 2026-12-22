@@ -9,6 +9,74 @@ import {
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
 function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    : undefined;
+
+function snapshotUint8Array(data: unknown): Uint8Array {
+  if (!data || typeof data !== 'object' || !ArrayBuffer.isView(data) || !TYPED_ARRAY_TAG_GETTER) {
+    throw new Error('Invalid ClaimGraphLog payload');
+  }
+  try {
+    if (TYPED_ARRAY_TAG_GETTER.call(data) !== 'Uint8Array') {
+      throw new Error('Invalid ClaimGraphLog payload');
+    }
+    const backing = TYPED_ARRAY_BUFFER_GETTER ? (TYPED_ARRAY_BUFFER_GETTER.call(data) as ArrayBufferLike) : (data as Uint8Array).buffer;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(data)) : (data as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(data)) : (data as Uint8Array).byteLength;
+    let isShared = false;
+    if (SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER) {
+      try {
+        SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER.call(backing);
+        isShared = true;
+      } catch {
+        // Not a SharedArrayBuffer.
+      }
+    }
+    if (!isShared) {
+      if (ARRAY_BUFFER_DETACHED_GETTER?.call(backing) === true) {
+        throw new Error('Invalid ClaimGraphLog payload');
+      }
+      const backingLength = Number(ARRAY_BUFFER_BYTE_LENGTH_GETTER!.call(backing));
+      if (byteOffset + byteLength > backingLength) {
+        throw new Error('Invalid ClaimGraphLog payload');
+      }
+    }
+    const slice = new Uint8Array(backing, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(slice);
+    return copy;
+  } catch {
+    throw new Error('Invalid ClaimGraphLog payload');
+  }
+}
+
 export type ClaimOp =
   | {
       op: 'upsert_node';
@@ -53,12 +121,10 @@ export function serializeClaimGraphLog(log: ClaimGraphLog): Uint8Array {
 }
 
 export function deserializeClaimGraphLog(data: Uint8Array): ClaimGraphLog {
-  if (!(data instanceof Uint8Array)) {
-    throw new Error('Invalid ClaimGraphLog payload');
-  }
+  const bytes = snapshotUint8Array(data);
   let parsed: unknown;
   try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     parsed = JSON.parse(text);
   } catch {
     throw new Error('Invalid ClaimGraphLog payload');
