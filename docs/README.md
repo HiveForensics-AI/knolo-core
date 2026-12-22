@@ -108,6 +108,8 @@ operational guides for Knolo.
   that call published `@knolo/mcp@0.2.6` over stdio. A search returns a query
   receipt. Verification checks the image. `SATISFIED` means evidence
   requirements were met.
+- [mcp-use](../examples/mcp-use/README.md) — a Node client that keeps receipts
+  tied to the originating server when two desks mount the same image.
 - [Microsoft Agent Framework](integrations/microsoft-agent-framework.md) —
   a Python agent that calls published `@knolo/mcp@0.2.6` over stdio.
   A search returns a query receipt and an object id. Verification checks
