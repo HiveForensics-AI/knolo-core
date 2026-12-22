@@ -71,19 +71,19 @@ export class DurableKnowledgeWriterLeaseV5 {
     leasePath: string,
     options: DurableKnowledgeWriterLeaseOptionsV1
   ): DurableKnowledgeWriterLeaseV5 {
-    validateOptions(options);
-    const clock = options.now ?? Date.now;
+    const snapped = snapshotOptions(options);
+    const clock = snapped.now ?? Date.now;
     const now = validateNow(clock());
-    const record = createRecord(options, now);
+    const record = createRecord(snapped, now);
     mkdirSync(dirname(leasePath), { recursive: true });
 
-    const publication = options.publication ?? 'auto';
+    const publication = snapped.publication ?? 'auto';
     let leaseFile: LeaseFileHandle;
     try {
       leaseFile = createLeaseFile(leasePath, record, publication);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      if (!options.recoverStale) {
+      if (!snapped.recoverStale) {
         throw leaseConflict(leasePath, readLeaseRecord(leasePath), now);
       }
       recoverStaleWriterLeaseV5(leasePath, clock);
@@ -462,40 +462,62 @@ function readLeaseRecord(
   return { version: 1, ownerId, token, issuedAt, expiresAt };
 }
 
-function validateOptions(options: DurableKnowledgeWriterLeaseOptionsV1): void {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function snapshotOptions(
+  options: DurableKnowledgeWriterLeaseOptionsV1
+): DurableKnowledgeWriterLeaseOptionsV1 {
+  if (!isRecord(options)) {
     throw new Error('V5 writer lease options are required.');
   }
-  validateTtl(options.ttlMs);
-  if (
-    options.ownerId !== undefined &&
-    (typeof options.ownerId !== 'string' || !options.ownerId)
-  ) {
+  const ttlMs = ownField(options, 'ttlMs') as number;
+  const ownerId = ownField(options, 'ownerId');
+  const now = ownField(options, 'now');
+  const publication = ownField(options, 'publication');
+  const token = ownField(options, 'token');
+  const recoverStale = ownField(options, 'recoverStale');
+  validateTtl(ttlMs);
+  if (ownerId !== undefined && (typeof ownerId !== 'string' || !ownerId)) {
     throw new Error('V5 writer lease owner ID must be a non-empty string.');
   }
-  if (options.now !== undefined && typeof options.now !== 'function') {
+  if (now !== undefined && typeof now !== 'function') {
     throw new Error('V5 writer lease clock must be a function.');
   }
   if (
-    options.publication !== undefined &&
-    options.publication !== 'auto' &&
-    options.publication !== 'symlink' &&
-    options.publication !== 'hardlink'
+    publication !== undefined &&
+    publication !== 'auto' &&
+    publication !== 'symlink' &&
+    publication !== 'hardlink'
   ) {
     throw new Error(
       'V5 writer lease publication must be auto, symlink, or hardlink.'
     );
   }
   if (
-    options.token !== undefined &&
-    (typeof options.token !== 'string' ||
-      options.token.length === 0 ||
-      /[\\/\0]/.test(options.token))
+    token !== undefined &&
+    (typeof token !== 'string' || token.length === 0 || /[\\/\0]/.test(token))
   ) {
     throw new Error(
       'V5 writer lease token must be a non-empty filename-safe string.'
     );
   }
+  if (recoverStale !== undefined && typeof recoverStale !== 'boolean') {
+    throw new Error('V5 writer lease recoverStale must be a boolean.');
+  }
+  return {
+    ttlMs,
+    ...(ownerId !== undefined ? { ownerId } : {}),
+    ...(now !== undefined ? { now: now as () => number } : {}),
+    ...(publication !== undefined
+      ? { publication: publication as 'auto' | 'symlink' | 'hardlink' }
+      : {}),
+    ...(token !== undefined ? { token } : {}),
+    ...(recoverStale !== undefined ? { recoverStale } : {}),
+  };
 }
 
 function validateTtl(ttlMs: number): void {
@@ -548,6 +570,73 @@ function leaseConflict(
   );
 }
 
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_STACK = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isExoticBuiltinObject(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(ERROR_STACK, value)
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  return !isExoticBuiltinObject(value);
 }
