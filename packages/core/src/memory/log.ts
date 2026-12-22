@@ -14,6 +14,143 @@ import {
   validateMemoryLabels as validateMemoryLabelsInHostOrder,
 } from './label.js';
 
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
+const TYPED_ARRAY_TAG_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED_GETTER = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE_GETTER = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GETTER = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const PROMISE_THEN = Promise.prototype.then;
+const ERROR_STACK_GETTER = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isExoticBuiltinObject(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH_GETTER, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE_GETTER, value) ||
+    hasIntrinsicSlot(MAP_SIZE_GETTER, value) ||
+    hasIntrinsicSlot(SET_SIZE_GETTER, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(ERROR_STACK_GETTER, value)
+  );
+}
+
+function snapshotUint8Array(data: unknown): Uint8Array {
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    !ArrayBuffer.isView(data) ||
+    !TYPED_ARRAY_TAG_GETTER
+  ) {
+    throw new Error('Invalid MemoryLog payload');
+  }
+  try {
+    if (TYPED_ARRAY_TAG_GETTER.call(data) !== 'Uint8Array') {
+      throw new Error('Invalid MemoryLog payload');
+    }
+    const backing = TYPED_ARRAY_BUFFER_GETTER
+      ? (TYPED_ARRAY_BUFFER_GETTER.call(data) as ArrayBufferLike)
+      : (data as Uint8Array).buffer;
+    const byteOffset = TYPED_ARRAY_BYTE_OFFSET_GETTER
+      ? Number(TYPED_ARRAY_BYTE_OFFSET_GETTER.call(data))
+      : (data as Uint8Array).byteOffset;
+    const byteLength = TYPED_ARRAY_BYTE_LENGTH_GETTER
+      ? Number(TYPED_ARRAY_BYTE_LENGTH_GETTER.call(data))
+      : (data as Uint8Array).byteLength;
+    const isShared = hasIntrinsicSlot(
+      SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER,
+      backing
+    );
+    if (!isShared) {
+      if (ARRAY_BUFFER_DETACHED_GETTER?.call(backing) === true) {
+        throw new Error('Invalid MemoryLog payload');
+      }
+      const backingLength = Number(
+        ARRAY_BUFFER_BYTE_LENGTH_GETTER!.call(backing)
+      );
+      if (byteOffset + byteLength > backingLength) {
+        throw new Error('Invalid MemoryLog payload');
+      }
+    }
+    const slice = new Uint8Array(backing, byteOffset, byteLength);
+    const copy = new Uint8Array(byteLength);
+    copy.set(slice);
+    return copy;
+  } catch {
+    throw new Error('Invalid MemoryLog payload');
+  }
+}
+
 export type MemoryOpV1 =
   | {
       op: 'remember';
@@ -64,13 +201,26 @@ export function serializeMemoryLog(log: MemoryLogV1): Uint8Array {
 }
 
 export function deserializeMemoryLog(data: Uint8Array): MemoryLogV1 {
-  const dec = getTextDecoder();
-  const parsed = JSON.parse(dec.decode(data));
-  if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.ops)) {
+  const bytes = snapshotUint8Array(data);
+  let parsed: unknown;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error('Invalid MemoryLog payload');
+  }
+  if (
+    !isPlainObject(parsed) ||
+    ownField(parsed, 'version') !== 1 ||
+    !Array.isArray(ownField(parsed, 'ops'))
+  ) {
     throw new Error('Invalid MemoryLog payload');
   }
 
-  return normalizeMemoryLog({ version: 1, ops: parsed.ops as MemoryOpV1[] });
+  return normalizeMemoryLog({
+    version: 1,
+    ops: ownField(parsed, 'ops') as MemoryOpV1[],
+  });
 }
 
 export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
@@ -176,6 +326,7 @@ function normalizeMemoryLog(log: MemoryLogV1): MemoryLogV1 {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (isExoticBuiltinObject(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
