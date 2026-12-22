@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, fstatSync, openSync, readSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -62,8 +62,44 @@ function required(flags, name) {
   return path.resolve(process.cwd(), flags[name]);
 }
 
+const MAX_JSON_BYTES = 16 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 512 * 1024 * 1024;
+const READ_CHUNK_BYTES = 65_536;
+const OPEN_NONBLOCK_RDONLY =
+  fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
+
+function readBoundedRegularFileSync(file, maxBytes, label) {
+  const fd = openSync(file, OPEN_NONBLOCK_RDONLY);
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile()) {
+      throw new Error(`Evidence Gate ${label} must be a regular file.`);
+    }
+    if (info.size > maxBytes) {
+      throw new Error(`Evidence Gate ${label} exceeds maximum size (${maxBytes} bytes).`);
+    }
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const want = Math.min(READ_CHUNK_BYTES, maxBytes - total + 1);
+      const buf = Buffer.allocUnsafe(want);
+      const bytesRead = readSync(fd, buf, 0, want, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > maxBytes) {
+        throw new Error(`Evidence Gate ${label} exceeds maximum size (${maxBytes} bytes).`);
+      }
+      chunks.push(bytesRead === want ? buf : buf.subarray(0, bytesRead));
+    }
+    return Buffer.concat(chunks, total);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function readJson(file) {
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(file)));
+  const bytes = readBoundedRegularFileSync(file, MAX_JSON_BYTES, 'JSON file');
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
 }
 
 function readRequest(file, image) {
@@ -101,7 +137,7 @@ export function runEvidenceGate(args) {
       throw new Error(`Unexpected argument: ${positional[1]}.`);
     return { help: true };
   }
-  const image = Uint8Array.from(readFileSync(required(flags, 'image')));
+  const image = new Uint8Array(readBoundedRegularFileSync(required(flags, 'image'), MAX_IMAGE_BYTES, 'image'));
   const request = readRequest(required(flags, 'request'), image);
   let output;
   if (command === 'check') {
