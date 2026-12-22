@@ -13,8 +13,95 @@ import { compareText, type CegSourceV1 } from './model.js';
 
 const MAX_PLAN_DEPTH = 32;
 
+const OBJECT_PROTO = Object.prototype;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const OBJ_HAS_OWN = OBJECT_PROTO.hasOwnProperty;
+const OBJ_TO_STRING = OBJECT_PROTO.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
+const REFLECT_APPLY = Reflect.apply;
+const SYMBOL_TO_STRING_TAG = Symbol.toStringTag;
+const ERROR_CTOR = Error;
+const ERROR_IS_ERROR_CANDIDATE = (
+  Error as { isError?: (value: unknown) => boolean }
+).isError;
+const ERROR_IS_ERROR =
+  typeof ERROR_IS_ERROR_CANDIDATE === 'function'
+    ? ERROR_IS_ERROR_CANDIDATE
+    : undefined;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const REGEXP_SOURCE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+const BUILTIN_PROTOTYPES = new Set<object>([
+  Error.prototype,
+  Map.prototype,
+  Set.prototype,
+  WeakMap.prototype,
+  WeakSet.prototype,
+  Promise.prototype,
+  Date.prototype,
+  RegExp.prototype,
+  ArrayBuffer.prototype,
+  ...(typeof SharedArrayBuffer === 'function'
+    ? [SharedArrayBuffer.prototype]
+    : []),
+  Boolean.prototype,
+  Number.prototype,
+  String.prototype,
+  ...(typeof BigInt === 'function' ? [BigInt.prototype] : []),
+  Symbol.prototype,
+]);
+
+const INTERNAL_SLOT_PROBES: ReadonlyArray<
+  ((...args: never[]) => unknown) | undefined
+> = [
+  DATE_GET_TIME,
+  MAP_SIZE_GETTER,
+  SET_SIZE_GETTER,
+  REGEXP_SOURCE_GETTER,
+  ARRAY_BUFFER_BYTE_LENGTH_GETTER,
+  SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER,
+  BOOLEAN_VALUE_OF,
+  NUMBER_VALUE_OF,
+  STRING_VALUE_OF,
+  BIGINT_VALUE_OF,
+  SYMBOL_VALUE_OF,
+];
+
 function hasOwn(record: object, key: PropertyKey): boolean {
-  return Object.prototype.hasOwnProperty.call(record, key);
+  return REFLECT_APPLY(OBJ_HAS_OWN, record, [key]);
 }
 
 function defineOwn<T>(target: Record<string, T>, key: string, value: T): void {
@@ -26,12 +113,58 @@ function defineOwn<T>(target: Record<string, T>, key: string, value: T): void {
   });
 }
 
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    return false;
+function hasBuiltinBrand(value: object): boolean {
+  for (const probe of INTERNAL_SLOT_PROBES) {
+    if (!probe) continue;
+    try {
+      REFLECT_APPLY(probe, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
   try {
-    const proto = Object.getPrototypeOf(value);
-    return proto === Object.prototype || proto === null;
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not a WeakMap
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not a WeakSet
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  try {
+    if (ARRAY_IS_ARRAY(value) || ARRAY_BUFFER_IS_VIEW(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== null && BUILTIN_PROTOTYPES.has(proto)) return false;
+    if (proto !== OBJECT_PROTO && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [SYMBOL_TO_STRING_TAG])) {
+      return false;
+    }
+    if (
+      (ERROR_IS_ERROR !== undefined &&
+        REFLECT_APPLY(ERROR_IS_ERROR, ERROR_CTOR, [value])) ||
+      value instanceof ERROR_CTOR
+    ) {
+      return false;
+    }
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !hasBuiltinBrand(value);
   } catch {
     return false;
   }

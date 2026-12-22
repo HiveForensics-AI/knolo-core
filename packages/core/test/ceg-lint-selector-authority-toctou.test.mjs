@@ -321,3 +321,306 @@ test('lintCegSource snapshots source without spread and deep-snapshots planInput
     false
   );
 });
+
+function buildBrandSamples() {
+  const rejectedPromiseNull = Promise.reject(new Error('rejected-null'));
+  const rejectedPromiseObj = Promise.reject(new Error('rejected-obj'));
+  const samples = [
+    ['Error', () => new Error('boom')],
+    ['Date', () => new Date()],
+    ['Map', () => new Map()],
+    ['Set', () => new Set()],
+    ['WeakMap', () => new WeakMap()],
+    ['WeakSet', () => new WeakSet()],
+    ['Promise(resolved)', () => Promise.resolve(1)],
+    ['RegExp', () => /abc/],
+    ['ArrayBuffer', () => new ArrayBuffer(8)],
+    ['Uint8Array', () => new Uint8Array(4)],
+    ['DataView', () => new DataView(new ArrayBuffer(8))],
+    ['Boolean', () => new Boolean(true)],
+    ['Number', () => new Number(42)],
+    ['String', () => new String('ok')],
+    ['Symbol', () => Object(Symbol('s'))],
+  ];
+  if (typeof SharedArrayBuffer === 'function') {
+    samples.push(['SharedArrayBuffer', () => new SharedArrayBuffer(8)]);
+  }
+  if (typeof BigInt === 'function') {
+    samples.push(['BigInt', () => Object(BigInt(1))]);
+  }
+  const cases = [];
+  for (const [label, create] of samples) {
+    cases.push([`${label}(proto=null)`, Object.setPrototypeOf(create(), null)]);
+    cases.push([
+      `${label}(proto=Object.prototype)`,
+      Object.setPrototypeOf(create(), Object.prototype),
+    ]);
+  }
+  cases.push([
+    'Promise(rejected,proto=null)',
+    Object.setPrototypeOf(rejectedPromiseNull, null),
+  ]);
+  cases.push([
+    'Promise(rejected,proto=Object.prototype)',
+    Object.setPrototypeOf(rejectedPromiseObj, Object.prototype),
+  ]);
+  cases.push([
+    'Object.create(Error.prototype)',
+    Object.create(Error.prototype),
+  ]);
+  return cases;
+}
+
+function attachGetterTrap(target, fields, counter) {
+  for (const key of fields) {
+    Object.defineProperty(target, key, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        counter.reads += 1;
+        throw new Error(`unexpected getter read on ${key}`);
+      },
+    });
+  }
+  return target;
+}
+
+function assertRejectedAllSurfaces(lintFn, conceptIdsFn, value, label) {
+  const srcDiags = lintFn(value);
+  assert.ok(
+    srcDiags.some((d) => d.code === 'CEG_SOURCE_INVALID' && d.path === ''),
+    `expected source rejection for ${label}`
+  );
+  assert.deepEqual(conceptIdsFn(value), {}, `expected {} ids for ${label}`);
+
+  const optDiags = lintFn(baseSource(), value);
+  assert.ok(
+    optDiags.some(
+      (d) => d.code === 'CEG_SOURCE_INVALID' && d.path === 'options'
+    ),
+    `expected options rejection for ${label}`
+  );
+
+  const catDiags = lintFn(baseSource(), { catalog: value });
+  assert.ok(
+    catDiags.some(
+      (d) => d.code === 'CEG_SOURCE_INVALID' && d.path === 'catalog'
+    ),
+    `expected catalog rejection for ${label}`
+  );
+
+  const planDiags = lintFn(baseSource(), { plan: value });
+  assert.ok(
+    planDiags.some((d) => d.code === 'CEG_PLAN_INVALID' && d.path === 'plan'),
+    `expected plan rejection for ${label}`
+  );
+}
+
+test('lintCegSource rejects built-in brands, own/throwing Symbol.toStringTag, and Object.create(Error.prototype) without calling getters or structuredClone', async () => {
+  const origStructuredClone = globalThis.structuredClone;
+  let cloneCalls = 0;
+  Object.defineProperty(globalThis, 'structuredClone', {
+    configurable: true,
+    writable: true,
+    value: () => {
+      cloneCalls += 1;
+      throw new Error('structuredClone must not be called');
+    },
+  });
+
+  const unhandled = [];
+  const onUnhandled = (reason) => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', onUnhandled);
+
+  try {
+    for (const [label, sample] of buildBrandSamples()) {
+      const counter = { reads: 0 };
+      attachGetterTrap(
+        sample,
+        [
+          'format',
+          'concepts',
+          'evidence',
+          'relations',
+          'bindings',
+          'objects',
+          'catalog',
+          'plan',
+          'depth',
+        ],
+        counter
+      );
+      assertRejectedAllSurfaces(lintCegSource, conceptNodeIds, sample, label);
+      assert.equal(
+        counter.reads,
+        0,
+        `expected 0 getter reads on rejected ${label}`
+      );
+    }
+
+    // Own non-throwing and throwing Symbol.toStringTag are rejected without invoking the getter.
+    let tagReads = 0;
+    const tagValueObj = Object.create(null);
+    Object.defineProperty(tagValueObj, Symbol.toStringTag, {
+      configurable: true,
+      value: 'Custom',
+    });
+    const tagGetterObj = Object.create(null);
+    Object.defineProperty(tagGetterObj, Symbol.toStringTag, {
+      configurable: true,
+      get() {
+        tagReads += 1;
+        throw new Error('toStringTag getter boom');
+      },
+    });
+    const tagTrapCounter = { reads: 0 };
+    attachGetterTrap(
+      tagGetterObj,
+      ['format', 'concepts', 'objects', 'catalog', 'plan', 'depth'],
+      tagTrapCounter
+    );
+    assertRejectedAllSurfaces(
+      lintCegSource,
+      conceptNodeIds,
+      tagValueObj,
+      'own Symbol.toStringTag value'
+    );
+    assertRejectedAllSurfaces(
+      lintCegSource,
+      conceptNodeIds,
+      tagGetterObj,
+      'own throwing Symbol.toStringTag getter'
+    );
+    assert.equal(tagReads, 0);
+    assert.equal(tagTrapCounter.reads, 0);
+
+    // Also verify rejected prototype-stripped Error/built-ins when Error.isError is absent (Node 20/22 simulation).
+    const origIsErrorDesc = Object.getOwnPropertyDescriptor(Error, 'isError');
+    delete Error.isError;
+    try {
+      const mod =
+        await import('../dist/experimental/kar/authoring/lint.js?noIsError=1');
+      const errNoProto = Object.setPrototypeOf(new Error('node22'), null);
+      const errObjProto = Object.setPrototypeOf(
+        new Error('node22-obj'),
+        Object.prototype
+      );
+      const mapNoProto = Object.setPrototypeOf(new Map(), null);
+      const rejPromise = Object.setPrototypeOf(
+        Promise.reject(new Error('node22-rej')),
+        null
+      );
+      const noIsErrorCounter = { reads: 0 };
+      attachGetterTrap(
+        errNoProto,
+        ['format', 'concepts', 'objects', 'catalog', 'plan', 'depth'],
+        noIsErrorCounter
+      );
+      for (const [label, sample] of [
+        ['Error(null) without Error.isError', errNoProto],
+        ['Error(Object.prototype) without Error.isError', errObjProto],
+        ['Map(null) without Error.isError', mapNoProto],
+        ['Promise(rejected,null) without Error.isError', rejPromise],
+      ]) {
+        assertRejectedAllSurfaces(
+          mod.lintCegSource,
+          mod.conceptNodeIds,
+          sample,
+          label
+        );
+      }
+      assert.equal(noIsErrorCounter.reads, 0);
+    } finally {
+      if (origIsErrorDesc) {
+        Object.defineProperty(Error, 'isError', origIsErrorDesc);
+      }
+    }
+
+    // Flush microtasks to detect any unhandled Promise rejection from rejected Promise probes.
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(unhandled.length, 0);
+    assert.equal(cloneCalls, 0);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+    if (origStructuredClone === undefined) {
+      delete globalThis.structuredClone;
+    } else {
+      Object.defineProperty(globalThis, 'structuredClone', {
+        configurable: true,
+        writable: true,
+        value: origStructuredClone,
+      });
+    }
+  }
+
+  // Legitimate Object.create(null) records remain accepted across source, catalog, options, and plan.
+  const nullMeta = Object.assign(Object.create(null), {
+    source: 'doc',
+    then: 'not-a-promise',
+    size: 'not-a-map',
+  });
+  const nullConcept = Object.assign(Object.create(null), { label: 'A' });
+  const nullConcepts = Object.assign(Object.create(null), {
+    a: nullConcept,
+    b: Object.assign(Object.create(null), { label: 'B' }),
+  });
+  const nullEvidence = Object.assign(Object.create(null), {
+    e1: Object.assign(Object.create(null), { objectId: 'obj-1' }),
+  });
+  const nullSource = Object.assign(Object.create(null), {
+    format: 'ceg-source-1',
+    concepts: nullConcepts,
+    evidence: nullEvidence,
+    relations: [
+      Object.assign(Object.create(null), {
+        from: 'a',
+        type: 'supports',
+        to: 'b',
+      }),
+    ],
+    bindings: [
+      Object.assign(Object.create(null), {
+        concept: 'a',
+        evidence: 'e1',
+        requirements: ['r1'],
+      }),
+    ],
+    requirements: ['r1'],
+  });
+  const nullCatalog = Object.assign(Object.create(null), {
+    objects: [
+      Object.assign(Object.create(null), {
+        id: 'obj-1',
+        kind: 'chunk',
+        meta: nullMeta,
+        text: 'fact',
+      }),
+    ],
+    stateRoot: 's',
+    objectRoot: 'o',
+    commitDigest: 'c',
+    knowledgeRoot: 'k',
+  });
+  const nullPlan = Object.assign(Object.create(null), validPlan(), {
+    frontierMap: Object.assign(Object.create(null), { supports: 'F_S' }),
+  });
+  const nullOptions = Object.assign(Object.create(null), {
+    catalog: nullCatalog,
+    plan: nullPlan,
+  });
+  const okDiags = lintCegSource(nullSource, nullOptions);
+  assert.equal(
+    okDiags.some((d) => d.severity === 'error'),
+    false
+  );
+  assert.equal(
+    okDiags.some((d) => d.code === 'CEG_PLAN_INVALID'),
+    false
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(conceptNodeIds(nullSource), 'a'),
+    true
+  );
+});
