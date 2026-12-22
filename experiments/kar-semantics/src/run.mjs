@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { generateInstances, PER_SCENARIO, SEED } from '../../kar-theory/fixtures/generate.mjs';
@@ -27,7 +28,7 @@ const ROOT = path.resolve(import.meta.dirname, '../../..');
 const OUT_DIR = path.join(ROOT, 'experiments/kar-semantics');
 const HASH_FILE = path.join(OUT_DIR, 'frozen/COMPILER_HASH.txt');
 const CACHE_FILE = path.join(OUT_DIR, 'frozen/s2-cache.jsonl');
-const DIST = process.env.KNOLO_DIST ?? '/tmp/knolo-kar-dist';
+const DIST = process.env.KNOLO_DIST ?? path.join(tmpdir(), 'knolo-kar-dist');
 const LIMIT = process.env.KAR_LIMIT ? Number(process.env.KAR_LIMIT) : null;
 const SKIP_S2 = process.env.KAR_SKIP_S2 === '1';
 const DEPTH = 50;
@@ -67,11 +68,14 @@ function assertFrozenCompiler() {
 
 function ensureDist() {
   if (existsSync(path.join(DIST, 'query.js'))) return;
-  const result = spawnSync('npx', ['tsc', '-p', 'packages/core/tsconfig.json', '--outDir', DIST, '--declaration', 'false'], {
+  const npxBin = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  const result = spawnSync(npxBin, ['tsc', '-p', 'packages/core/tsconfig.json', '--outDir', DIST, '--declaration', 'false'], {
     cwd: ROOT,
     stdio: 'inherit',
   });
-  if (result.status !== 0) throw new Error('Failed to compile packages/core for the experiment.');
+  if (result.error || result.status !== 0) {
+    throw new Error(`Failed to compile packages/core for the experiment: ${result.error?.message ?? `exit ${result.status}`}`);
+  }
 }
 
 async function loadCore() {
@@ -556,8 +560,8 @@ async function main() {
   const probe = Boolean(LIMIT && LIMIT < PER_SCENARIO);
   const payload = { summary, records: records.map(stripRecord) };
   if (probe) {
-    writeFileSync('/tmp/kar-semantics-summary.json', JSON.stringify(summary, null, 2));
-    writeFileSync('/tmp/kar-semantics-report.md', renderReport(summary));
+    writeFileSync(path.join(tmpdir(), 'kar-semantics-summary.json'), JSON.stringify(summary, null, 2));
+    writeFileSync(path.join(tmpdir(), 'kar-semantics-report.md'), renderReport(summary));
     process.stderr.write(`probe decision ${summary.decision.label}\n`);
     return;
   }
