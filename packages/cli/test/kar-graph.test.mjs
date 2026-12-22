@@ -133,6 +133,24 @@ test('kar graph and package commands round-trip the manual example', () => {
   rmSync(path.join(manual, 'dist-bundle'), { recursive: true, force: true });
 });
 
+test('kar graph build creates the --out folder', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'ceg-out-'));
+  try {
+    const out = path.join(dir, 'graphs/new/knowledge.kar.json');
+    const built = run([
+      'kar', 'graph', 'build',
+      '--image', 'knowledge.knolo',
+      '--source', 'knowledge.ceg.yaml',
+      '--out', out,
+    ], manual);
+    assert.equal(built.status, 0, built.stderr || built.stdout);
+    const checked = run(['kar', 'graph', 'check', '--image', 'knowledge.knolo', '--graph', out], manual);
+    assert.equal(checked.status, 0, checked.stderr || checked.stdout);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('kar graph rejects a missing evidence reference at build time', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'ceg-missing-'));
   const encoder = new TextEncoder();

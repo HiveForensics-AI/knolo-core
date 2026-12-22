@@ -5,7 +5,7 @@
  * take an API key. Verification recomputes roots. It does not mean the
  * answer is true.
  */
-import { lstatSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -78,6 +78,7 @@ async function writeTrace(result) {
     if (lstatSync(out, { throwIfNoEntry: false })?.isSymbolicLink()) {
       throw new Error(`Refusing to overwrite ${out}`);
     }
+    mkdirSync(path.dirname(out), { recursive: true });
     try {
       writeFileSync(out, json, { flag: 'wx', mode: 0o600 });
     } catch (error) {

@@ -6,7 +6,7 @@
  * SATISFIED is not a statement that a flight was safe or compliant.
  */
 import { createHash } from 'node:crypto';
-import { createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -99,6 +99,7 @@ export async function runFlightCli(argv) {
     throw new Error('FLIGHT_LOG_MISMATCH: log bytes do not match events.log.sha256 or events.log.byteLength.');
   }
   const image = await flightImageFromDocument(document);
+  mkdirSync(path.dirname(resolvedOut), { recursive: true });
   try {
     writeFileSync(resolvedOut, image.bytes, { flag: 'wx' });
   } catch (error) {

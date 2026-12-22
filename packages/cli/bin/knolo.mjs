@@ -1137,8 +1137,10 @@ async function cmdQuery(core, args) {
       ? core.queryWithReceipt(kb, question, { topK })
       : null;
   if (receiptResult && opts.receipt) {
+    const receiptPath = path.resolve(process.cwd(), opts.receipt);
+    mkdirSync(path.dirname(receiptPath), { recursive: true });
     writeFileSync(
-      path.resolve(process.cwd(), opts.receipt),
+      receiptPath,
       `${JSON.stringify(receiptResult.receipt, null, 2)}\n`
     );
   }
@@ -1194,10 +1196,9 @@ async function cmdQueryV5(core, bytes, imagePath, expression, opts) {
   const image = core.mountKnowledgeImageV5(bytes);
   const result = core.queryKnowledgeImageV5(image, expression);
   if (opts.receipt) {
-    writeFileSync(
-      path.resolve(process.cwd(), opts.receipt),
-      `${JSON.stringify(result, null, 2)}\n`
-    );
+    const receiptPath = path.resolve(process.cwd(), opts.receipt);
+    mkdirSync(path.dirname(receiptPath), { recursive: true });
+    writeFileSync(receiptPath, `${JSON.stringify(result, null, 2)}\n`);
   }
   const objects = new Map(image.objects.map((object) => [object.id, object]));
   const hits = result.hits.map((hit) => {
@@ -1716,6 +1717,7 @@ async function cmdSemanticIndex(core, args) {
       vector: Array.from(core.normalizeVector(vector)),
     })),
   };
+  mkdirSync(path.dirname(outPath), { recursive: true });
   writeFileSync(outPath, core.serializeSidecar(sidecar));
   console.log(`✔ wrote ${path.relative(process.cwd(), outPath)}`);
 }
@@ -2113,7 +2115,9 @@ async function runDirectMode(core, firstArg, restArgs) {
   }
 
   const bytes = await core.buildPack(docs, options);
-  writeFileSync(path.resolve(process.cwd(), outFile), Buffer.from(bytes));
+  const outPath = path.resolve(process.cwd(), outFile);
+  mkdirSync(path.dirname(outPath), { recursive: true });
+  writeFileSync(outPath, Buffer.from(bytes));
   console.log(`✔ wrote ${outFile}`);
 }
 

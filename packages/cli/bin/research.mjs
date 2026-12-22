@@ -6,7 +6,7 @@
  * A packed Cortex trace is an integrity check. It does not mean a claim is proven.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -445,6 +445,7 @@ function coded(error, fallback) {
 }
 
 function writeNewFile(resolved, display, bytes) {
+  mkdirSync(path.dirname(resolved), { recursive: true });
   try {
     writeFileSync(resolved, bytes, { flag: 'wx' });
   } catch (error) {
