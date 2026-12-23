@@ -153,3 +153,34 @@ test('coverageCasesFromDomainPack rejects exotic built-in objects and mutating t
   assert.equal(mRes.ok, false);
   assert.equal(mRes.diagnostics[0].code, 'CEG_DOMAIN_PLAN_INVALID');
 });
+
+test('coverageCasesFromDomainPack fails closed on revoked proxies and stripped weak built-ins', () => {
+  const base = {
+    pack: makeDomainPack(),
+    templates: ['support-only'],
+    proposition: 'May this agreement terminate?',
+  };
+  const revoked = (target) => {
+    const { proxy, revoke } = Proxy.revocable(target, {});
+    revoke();
+    return proxy;
+  };
+  const stripped = (value, extra) => {
+    Object.setPrototypeOf(value, Object.prototype);
+    return Object.assign(value, extra);
+  };
+  const inputs = [
+    revoked({ ...base }),
+    revoked([]),
+    { ...base, pack: revoked(makeDomainPack()) },
+    { ...base, templates: revoked(['support-only']) },
+    { ...base, queries: revoked({}) },
+    stripped(new WeakRef({}), base),
+    stripped(new FinalizationRegistry(() => {}), base),
+  ];
+  for (const input of inputs) {
+    const res = coverageCasesFromDomainPack(input);
+    assert.equal(res.ok, false);
+    assert.equal(res.diagnostics[0].code, 'CEG_DOMAIN_PLAN_INVALID');
+  }
+});

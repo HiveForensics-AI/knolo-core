@@ -59,6 +59,14 @@ const STRING_VALUE_OF = String.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 const BIGINT_VALUE_OF =
   typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_REF_DEREF = (
+  globalThis as unknown as { WeakRef?: { prototype: { deref: () => unknown } } }
+).WeakRef?.prototype.deref;
+const FINALIZATION_UNREGISTER = (
+  globalThis as unknown as {
+    FinalizationRegistry?: { prototype: { unregister: (token: object) => boolean } };
+  }
+).FinalizationRegistry?.prototype.unregister;
 const ERROR_IS_ERROR = (
   Error as unknown as { isError?: (value: unknown) => boolean }
 ).isError;
@@ -125,14 +133,34 @@ function hasExoticBrand(value: object): boolean {
   if (BIGINT_VALUE_OF) {
     try { BIGINT_VALUE_OF.call(value); return true; } catch { /* not BigInt */ }
   }
+  if (WEAK_REF_DEREF) {
+    try { WEAK_REF_DEREF.call(value); return true; } catch { /* not WeakRef */ }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try { FINALIZATION_UNREGISTER.call(value, {}); return true; } catch { /* not FinalizationRegistry */ }
+  }
   return false;
 }
 
+// Array.isArray throws on a revoked Proxy, so callers treat that as not an array.
+function isArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  return !hasExoticBrand(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function ownProp(record: Record<string, unknown>, key: string): unknown {
@@ -218,7 +246,7 @@ function selectTemplates(pack: DomainPackV1, templates: unknown, diagnostics: Ce
   if (templates === undefined) {
     names = [...known].sort(compareText);
   } else {
-    if (!Array.isArray(templates)) {
+    if (!isArray(templates)) {
       diagnostics.push(diagnostic('error', 'CEG_DOMAIN_PLAN_INVALID', 'templates', 'templates must be an array of plan template names.'));
       return null;
     }
