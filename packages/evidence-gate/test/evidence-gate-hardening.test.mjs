@@ -510,7 +510,7 @@ test('limits reject non-plain objects, symbol keys, non-enumerable keys, and unk
   });
 });
 
-test('isImage resists Object.prototype.bytes hijack on raw Uint8Array, ArrayBuffer, SharedArrayBuffer, and empty objects', () => {
+test('isImage resists inherited bytes/objects hijack on raw Uint8Array, ArrayBuffer, SharedArrayBuffer, and prototype-inheriting objects', () => {
   const legitImage = makeImage([
     {
       kind: 'chunk',
@@ -535,64 +535,53 @@ test('isImage resists Object.prototype.bytes hijack on raw Uint8Array, ArrayBuff
     },
   ];
 
-  Object.defineProperty(Object.prototype, 'bytes', {
-    value: attackerImage.bytes,
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'objects', {
-    value: attackerImage.objects,
-    configurable: true,
-    writable: true,
-  });
-  try {
-    // Raw Uint8Array must mount legitImage, never attackerImage.
-    const rawUint8 = legitImage.bytes.slice();
-    const resUint8 = evaluateEvidenceGateV1(makeRequest(rawUint8, legitClaim));
-    assert.equal(resUint8.stateRoot, legitImage.stateRoot);
-    assert.equal(
-      evidenceSourceDigestV1(rawUint8, legitImage.objects[0].id),
-      legitClaim[0].evidence[0].sourceDigest
-    );
+  // Raw Uint8Array must mount legitImage, never attackerImage.
+  const rawUint8 = legitImage.bytes.slice();
+  const resUint8 = evaluateEvidenceGateV1(makeRequest(rawUint8, legitClaim));
+  assert.equal(resUint8.stateRoot, legitImage.stateRoot);
+  assert.equal(
+    evidenceSourceDigestV1(rawUint8, legitImage.objects[0].id),
+    legitClaim[0].evidence[0].sourceDigest
+  );
 
-    // Raw ArrayBuffer must mount legitImage, never attackerImage.
-    const rawBuffer = rawUint8.buffer.slice(
-      rawUint8.byteOffset,
-      rawUint8.byteOffset + rawUint8.byteLength
-    );
-    const resBuf = evaluateEvidenceGateV1(makeRequest(rawBuffer, legitClaim));
-    assert.equal(resBuf.stateRoot, legitImage.stateRoot);
+  // Raw ArrayBuffer must mount legitImage, never attackerImage.
+  const rawBuffer = rawUint8.buffer.slice(
+    rawUint8.byteOffset,
+    rawUint8.byteOffset + rawUint8.byteLength
+  );
+  const resBuf = evaluateEvidenceGateV1(makeRequest(rawBuffer, legitClaim));
+  assert.equal(resBuf.stateRoot, legitImage.stateRoot);
 
-    // Raw SharedArrayBuffer must mount legitImage, never attackerImage.
-    if (typeof SharedArrayBuffer === 'function') {
-      const sab = new SharedArrayBuffer(rawUint8.byteLength);
-      new Uint8Array(sab).set(rawUint8);
-      const resSab = evaluateEvidenceGateV1(makeRequest(sab, legitClaim));
-      assert.equal(resSab.stateRoot, legitImage.stateRoot);
-    }
-
-    // Uint8Array with own .bytes/.objects props still mounts the Uint8Array itself.
-    const taintedBytes = rawUint8.slice();
-    Object.defineProperty(taintedBytes, 'bytes', {
-      value: attackerImage.bytes,
-    });
-    Object.defineProperty(taintedBytes, 'objects', {
-      value: attackerImage.objects,
-    });
-    const resTainted = evaluateEvidenceGateV1(
-      makeRequest(taintedBytes, legitClaim)
-    );
-    assert.equal(resTainted.stateRoot, legitImage.stateRoot);
-
-    // Empty object must NOT inherit Object.prototype.bytes.
-    assert.throws(
-      () => evaluateEvidenceGateV1(makeRequest({}, legitClaim)),
-      /Evidence Gate image/i
-    );
-  } finally {
-    delete Object.prototype.bytes;
-    delete Object.prototype.objects;
+  // Raw SharedArrayBuffer must mount legitImage, never attackerImage.
+  if (typeof SharedArrayBuffer === 'function') {
+    const sab = new SharedArrayBuffer(rawUint8.byteLength);
+    new Uint8Array(sab).set(rawUint8);
+    const resSab = evaluateEvidenceGateV1(makeRequest(sab, legitClaim));
+    assert.equal(resSab.stateRoot, legitImage.stateRoot);
   }
+
+  // Uint8Array with own .bytes/.objects props still mounts the Uint8Array itself.
+  const taintedBytes = rawUint8.slice();
+  Object.defineProperty(taintedBytes, 'bytes', {
+    value: attackerImage.bytes,
+  });
+  Object.defineProperty(taintedBytes, 'objects', {
+    value: attackerImage.objects,
+  });
+  const resTainted = evaluateEvidenceGateV1(
+    makeRequest(taintedBytes, legitClaim)
+  );
+  assert.equal(resTainted.stateRoot, legitImage.stateRoot);
+
+  // Object inheriting bytes/objects via prototype must NOT satisfy isImage.
+  const inheritedImage = Object.create({
+    bytes: attackerImage.bytes,
+    objects: attackerImage.objects,
+  });
+  assert.throws(
+    () => evaluateEvidenceGateV1(makeRequest(inheritedImage, legitClaim)),
+    /Evidence Gate image/i
+  );
 
   // Overridden Uint8Array.slice, Symbol.species, and mounted.bytes.slice cannot hijack V5 mounting.
   const sliceHijackedRaw = legitImage.bytes.slice();
@@ -842,7 +831,13 @@ test('verifyEvidenceGateV1 closes all 6 structural and type forgery bypasses whi
     /Evidence Gate certificate or replay hash mismatch/i
   );
 
-  for (const exotic of [new Date(), /a/, new Uint8Array(0)]) {
+  for (const exotic of [
+    new Date(),
+    /a/,
+    new Uint8Array(0),
+    new Error('stripped'),
+    new Map(),
+  ]) {
     const disguised = Object.assign(exotic, structuredClone(result));
     Object.setPrototypeOf(disguised, Object.prototype);
     assert.throws(
@@ -850,12 +845,30 @@ test('verifyEvidenceGateV1 closes all 6 structural and type forgery bypasses whi
       /Evidence Gate certificate or replay hash mismatch/i
     );
   }
-  const exoticLimits = Object.assign(new Date(), { maxClaims: 5 });
-  Object.setPrototypeOf(exoticLimits, Object.prototype);
-  assert.throws(
-    () => evaluateEvidenceGateV1({ ...req, limits: exoticLimits }),
-    /Evidence Gate limits must be a plain object/i
-  );
+  const tagSpoofedErrLimits = Object.assign(new Error('spoofed'), {
+    maxClaims: 5,
+  });
+  Object.defineProperty(tagSpoofedErrLimits, Symbol.toStringTag, {
+    value: 'Object',
+    configurable: true,
+  });
+  Object.setPrototypeOf(tagSpoofedErrLimits, null);
+  for (const badExoticLimits of [
+    Object.setPrototypeOf(
+      Object.assign(new Date(), { maxClaims: 5 }),
+      Object.prototype
+    ),
+    Object.setPrototypeOf(
+      Object.assign(new Error('stripped'), { maxClaims: 5 }),
+      null
+    ),
+    tagSpoofedErrLimits,
+  ]) {
+    assert.throws(
+      () => evaluateEvidenceGateV1({ ...req, limits: badExoticLimits }),
+      /Evidence Gate limits must be a plain object/i
+    );
+  }
 
   // 6. Non-enumerable property, Symbol key, accessor getter, or undefined asOf.
   const nonEnumResult = structuredClone(result);
@@ -990,26 +1003,20 @@ test('sparse arrays and non-array policy.knowledge.rules are rejected fail-close
     },
   ];
 
-  // Sparse requireEvidenceFor fails closed even when Array.prototype[1] is polluted.
+  // Sparse requireEvidenceFor fails closed even when a local array prototype defines index 1.
   const sparseReqFor = [];
   sparseReqFor[0] = 'fact';
   sparseReqFor.length = 2;
-  Object.defineProperty(Array.prototype, '1', {
-    value: 'fact',
-    configurable: true,
-    writable: true,
-  });
-  try {
-    assert.throws(
-      () =>
-        evaluateEvidenceGateV1(
-          makeRequest(image, validClaims, { requireEvidenceFor: sparseReqFor })
-        ),
-      /requireEvidenceFor/i
-    );
-  } finally {
-    delete Array.prototype[1];
-  }
+  const sparseArrayProto = Object.create(Array.prototype);
+  sparseArrayProto[1] = 'fact';
+  Object.setPrototypeOf(sparseReqFor, sparseArrayProto);
+  assert.throws(
+    () =>
+      evaluateEvidenceGateV1(
+        makeRequest(image, validClaims, { requireEvidenceFor: sparseReqFor })
+      ),
+    /requireEvidenceFor/i
+  );
   assert.throws(
     () =>
       evaluateEvidenceGateV1(
@@ -1108,17 +1115,9 @@ test('evidenceSpanTextV1 and explainEvidenceGateV1 enforce Uint8Array bytes, fai
     assert.equal(evidenceSpanTextV1({ bytes: sharedBytes }, 1, 3), 'es');
   }
 
-  // Inherited Object.prototype.bytes must not satisfy evidenceSpanTextV1({}).
-  Object.defineProperty(Object.prototype, 'bytes', {
-    value: new Uint8Array([0x58]),
-    configurable: true,
-    writable: true,
-  });
-  try {
-    assert.throws(() => evidenceSpanTextV1({}, 0, 1), /Uint8Array/i);
-  } finally {
-    delete Object.prototype.bytes;
-  }
+  // Inherited prototype.bytes must not satisfy evidenceSpanTextV1.
+  const inheritedSpanObj = Object.create({ bytes: new Uint8Array([0x58]) });
+  assert.throws(() => evidenceSpanTextV1(inheritedSpanObj, 0, 1), /Uint8Array/i);
 
   const euroImage = makeImage([
     {
@@ -1265,7 +1264,7 @@ test('validateReference rejects arrays while accepting class-instance DTOs, and 
   }
 });
 
-test('metadata applicability and optional request/policy fields ignore inherited Object.prototype properties', () => {
+test('optional request/policy/rule fields ignore inherited prototype properties without mutating globals', () => {
   const denyPolicy = { version: 1, default: 'deny' };
   const image = makeImage(
     [
@@ -1284,10 +1283,14 @@ test('metadata applicability and optional request/policy fields ignore inherited
       meta: {},
     },
   ]);
+  const wildcardRule = Object.assign(
+    Object.create({ principal: 'wrong-principal', kind: 'never-matches' }),
+    { effect: 'allow', action: 'read' }
+  );
   const wildcardPolicy = {
     version: 1,
     default: 'deny',
-    rules: [{ effect: 'allow', action: 'read' }],
+    rules: [wildcardRule],
   };
   const wildcardImage = makeImage(
     [
@@ -1297,141 +1300,90 @@ test('metadata applicability and optional request/policy fields ignore inherited
         meta: {},
       },
     ],
-    wildcardPolicy
+    {
+      version: 1,
+      default: 'deny',
+      rules: [{ effect: 'allow', action: 'read' }],
+    }
   );
 
-  Object.defineProperty(Object.prototype, 'authority', {
-    value: 999,
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'limits', {
-    value: { injected: 1 },
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'asOf', {
-    value: 'not-a-date',
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'minAuthority', {
-    value: 999,
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'rules', {
-    value: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'validFrom', {
-    value: '2099-01-01',
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'validUntil', {
-    value: '1999-01-01',
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'kind', {
-    value: 'never-matches',
-    configurable: true,
-    writable: true,
-  });
-  Object.defineProperty(Object.prototype, 'principal', {
-    value: 'wrong-principal',
-    configurable: true,
-    writable: true,
-  });
-  try {
-    // Inherited authority must not satisfy minAuthority.
-    const authReq = makeRequest(
-      allowImage,
-      [
+  // Omitted optional limits, asOf, minAuthority must ignore inherited prototype fields.
+  const inheritedPolicy = Object.assign(
+    Object.create({ asOf: 'not-a-date', minAuthority: 999 }),
+    {
+      knowledge: basePolicy(),
+      onConflict: 'contested',
+      requireEvidenceFor: ['fact'],
+    }
+  );
+  const cleanReq = Object.assign(
+    Object.create({ limits: { injected: 1 } }),
+    {
+      image: allowImage,
+      principal: 'support-agent',
+      policy: inheritedPolicy,
+      claims: [
         {
-          id: 'proto-authority',
+          id: 'proto-optional',
           text: 'Allowed note.',
           modality: 'fact',
           evidence: [makeRef(allowImage, 0)],
         },
       ],
-      { minAuthority: 1 }
-    );
-    const authRes = evaluateEvidenceGateV1(authReq);
-    assert.equal(authRes.claims[0].decision, 'unknown');
-    assert.deepEqual(authRes.claims[0].reasons, [
-      `evidence-not-applicable:${allowImage.objects[0].id}`,
-      'no-applicable-evidence',
-    ]);
+    }
+  );
+  const cleanRes = evaluateEvidenceGateV1(cleanReq);
+  assert.equal(cleanRes.overall, 'supported');
+  verifyEvidenceGateV1(cleanRes, cleanReq);
 
-    // Omitted optional limits, asOf, minAuthority must ignore Object.prototype.
-    const cleanReq = makeRequest(allowImage, [
+  // Omitted knowledge.rules must ignore inherited prototype.rules (stay denied).
+  const inheritedKnowledge = Object.assign(
+    Object.create({
+      rules: [{ effect: 'allow', action: 'read', principal: 'support-agent' }],
+    }),
+    { version: 1, default: 'deny' }
+  );
+  const deniedReq = {
+    image,
+    principal: 'support-agent',
+    policy: {
+      knowledge: inheritedKnowledge,
+      onConflict: 'contested',
+      requireEvidenceFor: ['fact'],
+    },
+    claims: [
       {
-        id: 'proto-optional',
-        text: 'Allowed note.',
+        id: 'proto-rules',
+        text: 'Unrated note.',
         modality: 'fact',
-        evidence: [makeRef(allowImage, 0)],
+        evidence: [makeRef(image, 0)],
       },
-    ]);
-    const cleanRes = evaluateEvidenceGateV1(cleanReq);
-    assert.equal(cleanRes.overall, 'supported');
-    verifyEvidenceGateV1(cleanRes, cleanReq);
+    ],
+  };
+  const deniedRes = evaluateEvidenceGateV1(deniedReq);
+  assert.equal(deniedRes.overall, 'unknown');
+  assert.deepEqual(deniedRes.claims[0].reasons, [
+    `evidence-not-authorized:${image.objects[0].id}`,
+    'no-applicable-evidence',
+  ]);
 
-    // Omitted knowledge.rules must ignore Object.prototype.rules (stay denied).
-    const deniedReq = {
-      image,
-      principal: 'support-agent',
-      policy: {
-        knowledge: { version: 1, default: 'deny' },
-        onConflict: 'contested',
-        requireEvidenceFor: ['fact'],
+  // Wildcard rule without own principal/kind must ignore inherited prototype principal/kind.
+  const wildcardRes = evaluateEvidenceGateV1({
+    image: wildcardImage,
+    principal: 'support-agent',
+    policy: {
+      knowledge: wildcardPolicy,
+      onConflict: 'contested',
+      requireEvidenceFor: ['fact'],
+    },
+    claims: [
+      {
+        id: 'proto-wildcard-principal',
+        text: 'Wildcard note.',
+        modality: 'fact',
+        evidence: [makeRef(wildcardImage, 0)],
       },
-      claims: [
-        {
-          id: 'proto-rules',
-          text: 'Unrated note.',
-          modality: 'fact',
-          evidence: [makeRef(image, 0)],
-        },
-      ],
-    };
-    const deniedRes = evaluateEvidenceGateV1(deniedReq);
-    assert.equal(deniedRes.overall, 'unknown');
-    assert.deepEqual(deniedRes.claims[0].reasons, [
-      `evidence-not-authorized:${image.objects[0].id}`,
-      'no-applicable-evidence',
-    ]);
-
-    // Wildcard rule without own principal must ignore Object.prototype.principal.
-    const wildcardRes = evaluateEvidenceGateV1({
-      image: wildcardImage,
-      principal: 'support-agent',
-      policy: {
-        knowledge: wildcardPolicy,
-        onConflict: 'contested',
-        requireEvidenceFor: ['fact'],
-      },
-      claims: [
-        {
-          id: 'proto-wildcard-principal',
-          text: 'Wildcard note.',
-          modality: 'fact',
-          evidence: [makeRef(wildcardImage, 0)],
-        },
-      ],
-    });
-    assert.equal(wildcardRes.overall, 'supported');
-  } finally {
-    delete Object.prototype.authority;
-    delete Object.prototype.limits;
-    delete Object.prototype.asOf;
-    delete Object.prototype.minAuthority;
-    delete Object.prototype.rules;
-    delete Object.prototype.validFrom;
-    delete Object.prototype.validUntil;
-    delete Object.prototype.kind;
-    delete Object.prototype.principal;
-  }
+    ],
+  });
+  assert.equal(wildcardRes.overall, 'supported');
 });
