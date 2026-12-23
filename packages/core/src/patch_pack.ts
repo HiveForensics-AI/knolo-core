@@ -33,36 +33,70 @@ export type PatchPack = PatchPackV1;
 
 const OBJ_TO_STRING = Object.prototype.toString;
 const HAS_OWN = Object.prototype.hasOwnProperty;
-const ERROR_IS_ERROR = (Error as ErrorConstructor & { isError?: (v: unknown) => boolean }).isError;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
-const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
-const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteOffset')?.get;
-const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteLength')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
-const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached')?.get;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
 const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
 const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
-const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
 const FINALIZATION_UNREGISTER =
-  typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
 const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
 const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 
-function hasIntrinsicSlot(fn: Function | undefined, value: unknown, ...args: unknown[]): boolean {
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
   if (!fn) return false;
   try {
     Reflect.apply(fn, value, args);
@@ -105,23 +139,17 @@ function hasBuiltinBrand(value: object): boolean {
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return false;
   let proto: object | null;
   try {
     proto = Object.getPrototypeOf(value);
   } catch {
     return false;
   }
-  if (proto !== Object.prototype && proto !== null) {
-    let parent: object | null;
-    try {
-      parent = Object.getPrototypeOf(proto);
-    } catch {
-      return false;
-    }
-    if (parent !== null) return false;
-  }
-  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) return false;
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value))
+    return false;
   if (value instanceof Error) return false;
   try {
     if (hasOwn(value, Symbol.toStringTag)) return false;
@@ -136,7 +164,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
   if (ARRAY_BUFFER_DETACHED) {
     try {
-      if (Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true) return true;
+      if (Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true)
+        return true;
     } catch {
       // SharedArrayBuffer
     }
@@ -166,7 +195,9 @@ function copyIntrinsicUint8Array(value: unknown): Uint8Array {
     ? (Reflect.apply(TYPED_ARRAY_BUFFER, value, []) as ArrayBufferLike)
     : (value as Uint8Array).buffer;
   if (isDetachedArrayBuffer(buffer)) {
-    throw new Error('Invalid patch pack payload: backing ArrayBuffer is detached.');
+    throw new Error(
+      'Invalid patch pack payload: backing ArrayBuffer is detached.'
+    );
   }
   const byteOffset = TYPED_ARRAY_BYTE_OFFSET
     ? Number(Reflect.apply(TYPED_ARRAY_BYTE_OFFSET, value, []))
@@ -178,7 +209,9 @@ function copyIntrinsicUint8Array(value: unknown): Uint8Array {
   try {
     view = new Uint8Array(buffer, byteOffset, byteLength);
   } catch {
-    throw new Error('Invalid patch pack payload: backing ArrayBuffer is detached.');
+    throw new Error(
+      'Invalid patch pack payload: backing ArrayBuffer is detached.'
+    );
   }
   const copy = new Uint8Array(byteLength);
   copy.set(view);
@@ -189,13 +222,20 @@ function hasOwnProtoKeyRecursive(value: unknown, depth = 0): boolean {
   if (depth > 64 || value === null || typeof value !== 'object') return false;
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
-      if (hasOwn(value, i) && hasOwnProtoKeyRecursive(value[i], depth + 1)) return true;
+      if (hasOwn(value, i) && hasOwnProtoKeyRecursive(value[i], depth + 1))
+        return true;
     }
     return false;
   }
   if (hasOwn(value, '__proto__')) return true;
   for (const key of Object.keys(value)) {
-    if (hasOwnProtoKeyRecursive((value as Record<string, unknown>)[key], depth + 1)) return true;
+    if (
+      hasOwnProtoKeyRecursive(
+        (value as Record<string, unknown>)[key],
+        depth + 1
+      )
+    )
+      return true;
   }
   return false;
 }
@@ -204,7 +244,11 @@ export function createPatchPack(
   base: Pick<Pack, 'blocks' | 'docIds' | 'meta'>,
   ops: PatchOpV1[] = []
 ): PatchPack {
-  const pack = { version: 1 as const, baseFingerprint: createPackFingerprint(base), ops };
+  const pack = {
+    version: 1 as const,
+    baseFingerprint: createPackFingerprint(base),
+    ops,
+  };
   return normalizePatchPack(pack);
 }
 
@@ -253,7 +297,10 @@ export function deserializePatchPack(data: Uint8Array): PatchPack {
 }
 
 /** Replay an append-only patch stream into a LivePack over the supplied base. */
-export async function applyPatchPack(base: Pack, patch: PatchPack): Promise<LivePack> {
+export async function applyPatchPack(
+  base: Pack,
+  patch: PatchPack
+): Promise<LivePack> {
   const normalized = normalizePatchPack(patch);
   const expected = createPackFingerprint(base);
   if (normalized.baseFingerprint !== expected) {
@@ -304,7 +351,9 @@ function normalizePatchPack(input: unknown): PatchPack {
     !baseFingerprint.trim() ||
     !Array.isArray(rawOps)
   ) {
-    throw new Error('Invalid patch pack: expected version 1, baseFingerprint, and ops.');
+    throw new Error(
+      'Invalid patch pack: expected version 1, baseFingerprint, and ops.'
+    );
   }
   const len = rawOps.length;
   const ops: PatchOpV1[] = [];
@@ -335,12 +384,18 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
     typeof actor !== 'string' ||
     !actor.trim()
   ) {
-    throw new Error('Invalid patch operation: ts must be finite and actor must be non-empty.');
+    throw new Error(
+      'Invalid patch operation: ts must be finite and actor must be non-empty.'
+    );
   }
   const ts = Object.is(rawTs, -0) ? 0 : rawTs;
   if (opKind === 'remove') return { op: 'remove', id, ts, actor };
   const rawDoc = readOwnField(input, 'doc');
-  if (opKind !== 'upsert' || !isPlainRecord(rawDoc) || hasOwn(rawDoc, '__proto__')) {
+  if (
+    opKind !== 'upsert' ||
+    !isPlainRecord(rawDoc) ||
+    hasOwn(rawDoc, '__proto__')
+  ) {
     throw new Error('Invalid patch operation: expected upsert or remove.');
   }
   const docId = readOwnField(rawDoc, 'id');
@@ -348,7 +403,9 @@ function normalizePatchOp(input: unknown): PatchOpV1 {
   const docHeading = readOwnField(rawDoc, 'heading');
   const docNamespace = readOwnField(rawDoc, 'namespace');
   if (docId !== id || typeof docText !== 'string' || !docText.trim()) {
-    throw new Error('Invalid patch upsert: doc.id must match id and doc.text must be non-empty.');
+    throw new Error(
+      'Invalid patch upsert: doc.id must match id and doc.text must be non-empty.'
+    );
   }
   if (docHeading !== undefined && typeof docHeading !== 'string') {
     throw new Error('Invalid patch upsert heading.');
@@ -374,7 +431,10 @@ function compareStrings(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function compareOptionalStrings(a: string | undefined, b: string | undefined): number {
+function compareOptionalStrings(
+  a: string | undefined,
+  b: string | undefined
+): number {
   if (a === undefined && b === undefined) return 0;
   if (a === undefined) return -1;
   if (b === undefined) return 1;
