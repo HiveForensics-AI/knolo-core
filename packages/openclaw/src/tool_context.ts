@@ -9,8 +9,49 @@ export type KnoloToolContext = {
   assertMemoryAudienceCurrent?: () => void;
 };
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    const errorIsError = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
+    if (typeof errorIsError === 'function') {
+      if (errorIsError(value)) return false;
+    } else if (
+      value instanceof Error ||
+      Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) ||
+      Object.prototype.toString.call(value) === '[object Error]'
+    ) {
+      return false;
+    }
+    if (WEAK_REF_DEREF) {
+      try {
+        WEAK_REF_DEREF.call(value);
+        return false;
+      } catch {
+        // not WeakRef
+      }
+    }
+    if (FINALIZATION_REGISTRY_UNREGISTER) {
+      try {
+        FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+        return false;
+      } catch {
+        // not FinalizationRegistry
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function ownProperty(record: Record<string, unknown>, key: string): unknown {
