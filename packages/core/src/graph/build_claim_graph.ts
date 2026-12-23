@@ -7,13 +7,27 @@ import {
   normalizeClaimLabel,
 } from './claim_graph.js';
 import type { ClaimEdge, ClaimGraph, ClaimNode } from './claim_graph.js';
-function cmpStr(a: string, b: string): number { return a < b ? -1 : a > b ? 1 : 0; }
+function cmpStr(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
 
 const DEF_RE = /^([A-Za-z0-9 _-]{2,80})\s+(is|are)\s+(.{2,120})[.?!]/;
 const MD_LINK_RE = /\[([^\]]{1,200})\]\(([^)\s]{1,200})\)/g;
 const WIKI_RE = /\[\[([^\]]{1,200})\]\]/g;
 const HEADING_RE = /^(#{1,3})\s+(.+)$/gm;
-const STOPWORDS = new Set(['a', 'an', 'and', 'or', 'the', 'it', 'they', 'this', 'that', 'these', 'those']);
+const STOPWORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'or',
+  'the',
+  'it',
+  'they',
+  'this',
+  'that',
+  'these',
+  'those',
+]);
 
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
@@ -44,10 +58,8 @@ const ARRAY_BUFFER_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
@@ -87,34 +99,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -123,7 +198,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -133,11 +213,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -174,7 +250,9 @@ export function buildClaimGraph(
       rawMaxEdges < 1 ||
       Object.is(rawMaxEdges, -0)
     ) {
-      throw new RangeError('buildClaimGraph maxEdgesPerDoc must be a positive safe integer.');
+      throw new RangeError(
+        'buildClaimGraph maxEdgesPerDoc must be a positive safe integer.'
+      );
     }
     maxEdgesPerDoc = rawMaxEdges;
   }
@@ -196,7 +274,9 @@ export function buildClaimGraph(
     }
     const rawDoc = docs[i];
     if (docs.length !== docLen) {
-      throw new TypeError('buildClaimGraph docs array mutated during snapshot.');
+      throw new TypeError(
+        'buildClaimGraph docs array mutated during snapshot.'
+      );
     }
     if (!isPlainRecord(rawDoc)) {
       throw new TypeError('Each buildClaimGraph doc must be a plain object.');
@@ -205,16 +285,24 @@ export function buildClaimGraph(
     const id = ownField(rawDoc, 'id');
     const heading = ownField(rawDoc, 'heading');
     if (docs.length !== docLen) {
-      throw new TypeError('buildClaimGraph docs array mutated during snapshot.');
+      throw new TypeError(
+        'buildClaimGraph docs array mutated during snapshot.'
+      );
     }
     if (typeof text !== 'string') {
-      throw new TypeError('Each buildClaimGraph doc must have an own string text.');
+      throw new TypeError(
+        'Each buildClaimGraph doc must have an own string text.'
+      );
     }
     if (id !== undefined && typeof id !== 'string') {
-      throw new TypeError('buildClaimGraph doc.id must be a string when provided.');
+      throw new TypeError(
+        'buildClaimGraph doc.id must be a string when provided.'
+      );
     }
     if (heading !== undefined && typeof heading !== 'string') {
-      throw new TypeError('buildClaimGraph doc.heading must be a string when provided.');
+      throw new TypeError(
+        'buildClaimGraph doc.heading must be a string when provided.'
+      );
     }
     snapDocs.push({ id, heading, text });
   }
@@ -228,7 +316,14 @@ export function buildClaimGraph(
     const local: ClaimEdge[] = [];
 
     for (const m of doc.text.matchAll(MD_LINK_RE)) {
-      addEdge(local, nodeById, normalizeLabel(m[1]), 'ref', normalizeLabel(m[2]), [i]);
+      addEdge(
+        local,
+        nodeById,
+        normalizeLabel(m[1]),
+        'ref',
+        normalizeLabel(m[2]),
+        [i]
+      );
     }
 
     for (const m of doc.text.matchAll(WIKI_RE)) {
@@ -241,7 +336,14 @@ export function buildClaimGraph(
       const headingStart = h.index ?? 0;
       const sentence = firstSentenceAfter(doc.text, headingStart + h[0].length);
       if (sentence) {
-        addEdge(local, nodeById, headingLabel, 'defined_as', normalizeLabel(sentence), [i]);
+        addEdge(
+          local,
+          nodeById,
+          headingLabel,
+          'defined_as',
+          normalizeLabel(sentence),
+          [i]
+        );
       }
     }
 
@@ -258,14 +360,21 @@ export function buildClaimGraph(
     for (const edge of local.slice(0, maxEdgesPerDoc)) {
       const existing = edgeById.get(edge.id);
       if (existing) {
-        existing.evidence = canonicalEvidence([...(existing.evidence ?? []), ...(edge.evidence ?? [])]);
+        existing.evidence = canonicalEvidence([
+          ...(existing.evidence ?? []),
+          ...(edge.evidence ?? []),
+        ]);
       } else {
         edgeById.set(edge.id, edge);
       }
     }
   }
 
-  return finalizeGraph({ version: 1, nodes: [...nodeById.values()], edges: [...edgeById.values()] });
+  return finalizeGraph({
+    version: 1,
+    nodes: [...nodeById.values()],
+    edges: [...edgeById.values()],
+  });
 }
 
 function addEdge(
