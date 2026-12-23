@@ -1,0 +1,168 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "602c308b4d085593120800be0b51482d3f9bff2799e1338161e2cf612fee4996",
+    "stateRoot": "sha256-0c6e48bfad4938ddc578dfb8bfae7281b928c66cc7ba94ba2b2c9ca781138d3d"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_1c70147298d74b659d4bcb00",
+    "createdAt": "2026-12-23T02:40:23.912Z",
+    "imageId": "skills",
+    "byteSha256": "602c308b4d085593120800be0b51482d3f9bff2799e1338161e2cf612fee4996",
+    "stateRoot": "sha256-0c6e48bfad4938ddc578dfb8bfae7281b928c66cc7ba94ba2b2c9ca781138d3d",
+    "query": "seccomp architecture AUDIT_ARCH Landlock ABI ruleset",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 49,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-0c6e48bfad4938ddc578dfb8bfae7281b928c66cc7ba94ba2b2c9ca781138d3d",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "seccomp",
+              "phrase": false
+            },
+            {
+              "text": "architecture",
+              "phrase": false
+            },
+            {
+              "text": "audit_arch",
+              "phrase": false
+            },
+            {
+              "text": "landlock",
+              "phrase": false
+            },
+            {
+              "text": "abi",
+              "phrase": false
+            },
+            {
+              "text": "ruleset",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-cb42ca9978e385805dfd3f29a97151c04ff05dca1100ac1fbf338a64400aa00e",
+      "hits": [
+        {
+          "objectId": "sha256-76e7677fa6a3e18dd48aeb319aed0e5b0b3bddf39c76d7117fff00efb61dc9d3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7cfa45c7d4f01186ed855fe11b0b2fd7c2b61b3a947eec20c65d8ffa4900e556",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4fc909d4d9b5d67e88e368d21df5e9f988c0aa74a2ffb7be8a3692f965a559fc",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-71664eaac02396c618af5bb28893fea505b79a56a4b832b35ee31fa33b87a1ec",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-05999d025da6650f5374cf8eba6fc9c07307bf8d204aa08f999dbe101905b234",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-7cd724d0dfd1743e7ee1caf29a3f356d61d01305639f9ad2670708af4b0e1a67"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-0c6e48bfad4938ddc578dfb8bfae7281b928c66cc7ba94ba2b2c9ca781138d3d",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-cb42ca9978e385805dfd3f29a97151c04ff05dca1100ac1fbf338a64400aa00e",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-76e7677fa6a3e18dd48aeb319aed0e5b0b3bddf39c76d7117fff00efb61dc9d3",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7cfa45c7d4f01186ed855fe11b0b2fd7c2b61b3a947eec20c65d8ffa4900e556",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4fc909d4d9b5d67e88e368d21df5e9f988c0aa74a2ffb7be8a3692f965a559fc",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-71664eaac02396c618af5bb28893fea505b79a56a4b832b35ee31fa33b87a1ec",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-05999d025da6650f5374cf8eba6fc9c07307bf8d204aa08f999dbe101905b234",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-ddf052b37576160976c255f5605915f91d4ba3a89317936b963d93ec7fa328f2"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-76e7677fa6a3e18dd48aeb319aed0e5b0b3bddf39c76d7117fff00efb61dc9d3",
+        "start": 0,
+        "end": 558
+      },
+      {
+        "objectId": "sha256-7cfa45c7d4f01186ed855fe11b0b2fd7c2b61b3a947eec20c65d8ffa4900e556",
+        "start": 0,
+        "end": 751
+      },
+      {
+        "objectId": "sha256-4fc909d4d9b5d67e88e368d21df5e9f988c0aa74a2ffb7be8a3692f965a559fc",
+        "start": 0,
+        "end": 598
+      },
+      {
+        "objectId": "sha256-71664eaac02396c618af5bb28893fea505b79a56a4b832b35ee31fa33b87a1ec",
+        "start": 0,
+        "end": 321
+      },
+      {
+        "objectId": "sha256-05999d025da6650f5374cf8eba6fc9c07307bf8d204aa08f999dbe101905b234",
+        "start": 0,
+        "end": 999
+      }
+    ]
+  }
+}
