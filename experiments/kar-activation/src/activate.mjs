@@ -74,36 +74,50 @@ function emptyResult() {
   return { terms: [], anchored: 0, edges: 0, predicates: {} };
 }
 
+function compareCodeUnit(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function finish(terms, anchored, edges, predicates, cap = TERM_CAP) {
-  const sorted = [...new Set(terms)].sort();
+  const sorted = [...new Set(terms)].sort(compareCodeUnit);
   const limited = cap == null ? sorted : sorted.slice(0, cap);
   return {
     terms: limited,
     anchored,
     edges,
-    predicates,
+    predicates: { ...predicates },
   };
 }
 
 function bump(map, key) {
+  if (typeof key !== 'string') return;
   map[key] = (map[key] ?? 0) + 1;
 }
 
 export function viewGraph(graph, tokenize, normalize) {
-  const nodes = (graph?.nodes ?? []).map((node) => {
-    const norm = claimLabel(node.label, normalize);
-    const tokens = tokenize(norm).map((token) => token.term);
-    return { id: node.id, label: node.label, norm, tokens, content: contentSet(tokens) };
-  });
+  if (typeof tokenize !== 'function' || typeof normalize !== 'function') {
+    throw new TypeError('viewGraph requires tokenize and normalize functions.');
+  }
+  const rawNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const nodes = rawNodes
+    .filter((node) => node && typeof node === 'object' && typeof node.id === 'string')
+    .map((node) => {
+      const norm = claimLabel(node.label, normalize);
+      const tokens = tokenize(norm).map((token) => token.term).filter((t) => typeof t === 'string');
+      return { id: node.id, label: node.label, norm, tokens, content: contentSet(tokens) };
+    });
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const edges = (graph?.edges ?? []).map((edge) => ({
-    id: edge.id,
-    from: edge.from,
-    to: edge.to,
-    p: normalize(edge.p ?? ''),
-    fromNode: byId.get(edge.from),
-    toNode: byId.get(edge.to),
-  }));
+  const rawEdges = Array.isArray(graph?.edges) ? graph.edges : [];
+  const edges = rawEdges
+    .filter((edge) => edge && typeof edge === 'object' && typeof edge.id === 'string')
+    .map((edge) => ({
+      id: edge.id,
+      from: edge.from,
+      to: edge.to,
+      p: normalize(String(edge.p ?? '')),
+      fromNode: byId.get(edge.from),
+      toNode: byId.get(edge.to),
+    }));
   const outgoing = new Map();
   const incoming = new Map();
   for (const edge of edges) {
@@ -114,19 +128,21 @@ export function viewGraph(graph, tokenize, normalize) {
     inn.push(edge);
     incoming.set(edge.to, inn);
   }
-  for (const list of outgoing.values()) list.sort((a, b) => a.id.localeCompare(b.id));
-  for (const list of incoming.values()) list.sort((a, b) => a.id.localeCompare(b.id));
+  for (const list of outgoing.values()) list.sort((a, b) => compareCodeUnit(a.id, b.id));
+  for (const list of incoming.values()) list.sort((a, b) => compareCodeUnit(a.id, b.id));
   return { nodes, byId, edges, outgoing, incoming };
 }
 
 function prefixAnchorIds(queryTokens, view) {
   const qSet = new Set(queryTokens);
   const ids = new Set();
-  const labelEntries = view.nodes.map((node) => [node.norm, node.id]).sort((a, b) => a[0].localeCompare(b[0]));
+  const labelEntries = view.nodes
+    .map((node) => [node.norm, node.id])
+    .sort((a, b) => compareCodeUnit(a[0], b[0]) || compareCodeUnit(a[1], b[1]));
   for (const [label, id] of labelEntries) {
     if (qSet.has(label)) ids.add(id);
   }
-  for (const token of [...queryTokens].sort()) {
+  for (const token of [...queryTokens].sort(compareCodeUnit)) {
     for (const [label, id] of labelEntries) {
       if (label.startsWith(token)) ids.add(id);
       if (ids.size >= TERM_CAP * 4) break;
@@ -141,6 +157,9 @@ function prefixAnchorIds(queryTokens, view) {
  * production function and throws if they diverge.
  */
 export function mirrorPrefixQuery(query, graph, tokenize, normalize) {
+  if (typeof query !== 'string') {
+    throw new TypeError('mirrorPrefixQuery requires a string query.');
+  }
   const view = viewGraph(graph, tokenize, normalize);
   if (view.nodes.length === 0 || view.edges.length === 0) return query;
   const queryTokens = termsOf(query, tokenize, normalize);
@@ -148,7 +167,7 @@ export function mirrorPrefixQuery(query, graph, tokenize, normalize) {
   const qSet = new Set(queryTokens);
   const anchors = prefixAnchorIds(queryTokens, view);
   const extra = new Set();
-  for (const nodeId of [...anchors].sort()) {
+  for (const nodeId of [...anchors].sort(compareCodeUnit)) {
     for (const edge of view.outgoing.get(nodeId) ?? []) {
       if (!allows(edge.p, PREFIX_PREDICATES, normalize)) continue;
       const target = edge.toNode;
@@ -162,12 +181,12 @@ export function mirrorPrefixQuery(query, graph, tokenize, normalize) {
     if (extra.size >= TERM_CAP) break;
   }
   if (extra.size === 0) return query;
-  return `${query} ${[...extra].sort().join(' ')}`.trim();
+  return `${query} ${[...extra].sort(compareCodeUnit).join(' ')}`.trim();
 }
 
 function endpointActivation(view, queryContent) {
   const ids = new Set();
-  const predicates = {};
+  const predicates = Object.create(null);
   let edges = 0;
   for (const edge of view.edges) {
     const fromHit = edge.fromNode ? intersects(edge.fromNode.content, queryContent) : false;
@@ -226,7 +245,7 @@ function termsFrom(ids, view) {
 
 function typedActivation(view, queryTokens, queryContent, normalize) {
   const ids = new Set();
-  const predicates = {};
+  const predicates = Object.create(null);
   let edges = 0;
   const prefix = prefixAnchorIds(queryTokens, view);
   for (const edge of view.edges) {
@@ -252,7 +271,7 @@ function typedActivation(view, queryTokens, queryContent, normalize) {
 function bridgeActivation(view, queryContent) {
   const anchors = new Set(view.nodes.filter((node) => intersects(node.content, queryContent)).map((node) => node.id));
   const ids = new Set();
-  const predicates = {};
+  const predicates = Object.create(null);
   let edges = 0;
   for (const edge of view.edges) {
     const subject = edge.fromNode;
@@ -279,9 +298,9 @@ function bridgeActivation(view, queryContent) {
 
 function twoHopIds(view, seeds, normalize) {
   const visited = new Set(seeds);
-  let frontier = [...seeds].sort();
+  let frontier = [...seeds].sort(compareCodeUnit);
   let edges = 0;
-  const predicates = {};
+  const predicates = Object.create(null);
   for (let hop = 0; hop < HOP_LIMIT; hop += 1) {
     const next = [];
     for (const id of frontier) {
@@ -300,6 +319,9 @@ function twoHopIds(view, seeds, normalize) {
 }
 
 export function activateAll(query, graph, tokenize, normalize) {
+  if (typeof query !== 'string') {
+    throw new TypeError('activateAll requires a string query.');
+  }
   const view = viewGraph(graph, tokenize, normalize);
   const queryTokens = termsOf(query, tokenize, normalize);
   const querySet = new Set(queryTokens);
@@ -310,7 +332,7 @@ export function activateAll(query, graph, tokenize, normalize) {
   const endpoint = endpointActivation(view, queryContent);
   const phraseIds = phraseAnchorIds(queryTokens, view);
   const reverseIds = new Set();
-  const reversePredicates = {};
+  const reversePredicates = Object.create(null);
   let reverseEdges = 0;
   for (const id of prefixIds) {
     for (const edge of view.incoming.get(id) ?? []) {
@@ -325,7 +347,7 @@ export function activateAll(query, graph, tokenize, normalize) {
   const bridge = bridgeActivation(view, queryContent);
   const typed = typedActivation(view, queryTokens, queryContent, normalize);
   const ceilingIds = new Set();
-  const ceilingPredicates = {};
+  const ceilingPredicates = Object.create(null);
   for (const edge of view.edges) {
     bump(ceilingPredicates, edge.p);
     ceilingIds.add(edge.from);
@@ -338,7 +360,7 @@ export function activateAll(query, graph, tokenize, normalize) {
       emit(termsFrom(phraseIds, view)),
       phraseIds.size,
       view.edges.filter((edge) => phraseIds.has(edge.from) || phraseIds.has(edge.to)).length,
-      {},
+      Object.create(null),
     ),
     reverse: finish(emit(termsFrom(reverseIds, view)), prefixIds.size, reverseEdges, reversePredicates),
     twohop: finish(emit(termsFrom(twoHop.ids, view)), twoHopSeeds.size, twoHop.edges, twoHop.predicates),
@@ -349,18 +371,25 @@ export function activateAll(query, graph, tokenize, normalize) {
 }
 
 export function graphInventory(graph) {
-  const predicates = {};
-  for (const edge of graph?.edges ?? []) bump(predicates, edge.p ?? '');
+  const predicates = Object.create(null);
+  const nodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const edges = Array.isArray(graph?.edges) ? graph.edges : [];
+  for (const edge of edges) {
+    if (edge && typeof edge === 'object') bump(predicates, String(edge.p ?? ''));
+  }
   return {
-    nodes: graph?.nodes?.length ?? 0,
-    edges: graph?.edges?.length ?? 0,
-    predicates,
+    nodes: nodes.length,
+    edges: edges.length,
+    predicates: { ...predicates },
   };
 }
 
 export function expandedQuery(query, terms) {
-  if (!terms?.length) return query;
-  return `${query} ${terms.join(' ')}`;
+  if (typeof query !== 'string') {
+    throw new TypeError('expandedQuery requires a string query.');
+  }
+  if (!Array.isArray(terms) || terms.length === 0) return query;
+  return `${query} ${terms.filter((t) => typeof t === 'string' && t.length > 0).join(' ')}`.trim();
 }
 
 export function selfTestActivation(tokenize, normalize) {
