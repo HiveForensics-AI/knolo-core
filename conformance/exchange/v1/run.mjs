@@ -28,12 +28,61 @@ import {
 } from '../../../packages/core/dist/index.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const done = new Set();
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+const OBJ_TO_STRING = Object.prototype.toString;
 const keyringRoot = `sha256-${'ab'.repeat(32)}`;
 const otherRoot = `sha256-${'cd'.repeat(32)}`;
 
-function finish(name) {
-  done.add(name);
+function isPlainRecord(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  let proto;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== null && proto !== Object.prototype) return false;
+  if (HAS_OWN(value, Symbol.toStringTag)) return false;
+  try {
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function cmpCodeUnit(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function validateExchangeExpected(expected) {
+  if (!isPlainRecord(expected)) {
+    throw new TypeError('exchange expected.json must be a plain object');
+  }
+  if (HAS_OWN(expected, '__proto__')) {
+    throw new Error('exchange expected.json must not contain own __proto__ key');
+  }
+  if (!HAS_OWN(expected, 'cases') || !Array.isArray(expected.cases) || expected.cases.length === 0) {
+    throw new Error('exchange expected.json must contain a non-empty cases array');
+  }
+  const seen = new Set();
+  const cases = [];
+  for (let i = 0; i < expected.cases.length; i += 1) {
+    if (!HAS_OWN(expected.cases, i)) {
+      throw new Error(`exchange expected.cases must not be sparse at index ${i}`);
+    }
+    const name = expected.cases[i];
+    if (typeof name !== 'string' || name.trim().length === 0) {
+      throw new Error(`exchange expected.cases[${i}] must be a non-empty string`);
+    }
+    if (seen.has(name)) {
+      throw new Error(`duplicate exchange conformance case in expected.json: ${name}`);
+    }
+    seen.add(name);
+    cases.push(name);
+  }
+  return cases;
 }
 
 async function makeKey() {
@@ -85,6 +134,11 @@ async function signedOffer(sender, bytes, recipient, overrides) {
 }
 
 export async function runExchangeConformance() {
+  const done = new Set();
+  const finish = (name) => {
+    if (done.has(name)) throw new Error(`duplicate executed conformance case: ${name}`);
+    done.add(name);
+  };
   const sender = await makeKey();
   const recipient = await makeKey();
   const bytes = imageBytes();
@@ -277,8 +331,11 @@ export async function runExchangeConformance() {
   assert.throws(() => decodeKnowledgeExchangeOfferV1(canonicalCbor(record)), /wire fields/);
   finish('extra-wire-field');
 
-  const expected = JSON.parse(readFileSync(path.join(here, 'expected.json'), 'utf8'));
-  assert.deepEqual([...done].sort(), [...expected.cases].sort());
+  const expectedCases = validateExchangeExpected(
+    JSON.parse(UTF8_FATAL.decode(readFileSync(path.join(here, 'expected.json')))),
+  );
+  assert.deepEqual([...done].sort(cmpCodeUnit), [...expectedCases].sort(cmpCodeUnit));
+  return [...done].sort(cmpCodeUnit);
 }
 
 const isDirect = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
