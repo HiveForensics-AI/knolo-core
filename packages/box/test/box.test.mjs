@@ -3520,3 +3520,35 @@ test('loadBoxConfig bounds size, enforces fatal UTF-8, rejects non-files/NULs, a
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('defaultBoxConfig and loadBoxConfig reject invalid home paths and bound descriptor reads', async () => {
+  for (const badHome of ['', '   ', '/tmp/bad\0home', 123, null]) {
+    assert.throws(
+      () => defaultBoxConfig({}, badHome),
+      /home must be a valid path/i
+    );
+    await assert.rejects(
+      () => loadBoxConfig(undefined, {}, badHome),
+      /home must be a valid path/i
+    );
+  }
+
+  const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-fd-bound-'));
+  try {
+    const multiChunkConfig = path.join(root, 'multi-chunk.json');
+    const paddedJson =
+      '{' + ' '.repeat(140 * 1024) + '"agentId":"multi_chunk_agent"}';
+    await writeFile(multiChunkConfig, paddedJson, 'utf8');
+    const loaded = await loadBoxConfig(multiChunkConfig, {}, root);
+    assert.equal(loaded.agentId, 'multi_chunk_agent');
+
+    const bigConfig = path.join(root, 'big.json');
+    await writeFile(bigConfig, Buffer.alloc(1024 * 1024 + 1, 0x20));
+    await assert.rejects(
+      () => loadBoxConfig(bigConfig, {}, root),
+      /maximum size limit/i
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
