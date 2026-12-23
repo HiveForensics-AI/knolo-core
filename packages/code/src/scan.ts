@@ -423,10 +423,49 @@ function isFunctionLike(node: ts.Node): node is ts.FunctionLikeDeclaration {
   );
 }
 
+// Return the first line after a decorator expression. Delimiters inside
+// strings and comments do not continue or end a call.
+function pythonDecoratorEnd(lines: string[], start: number): number {
+  let depth = 0;
+  let quote = '';
+  for (let i = start; i < lines.length; i += 1) {
+    const line = lines[i];
+    // Recover at a declaration if a decorator is still being edited.
+    if (!quote && i > start && /^\s*(?:class|(?:async\s+)?def)\s/u.test(line)) {
+      return -1;
+    }
+    let continued = false;
+    for (let j = 0; j < line.length; j += 1) {
+      const ch = line[j];
+      if (ch === '\\') {
+        continued = j === line.length - 1;
+        j += 1;
+      } else if (quote) {
+        if (line.startsWith(quote, j)) {
+          j += quote.length - 1;
+          quote = '';
+        }
+      } else if (ch === '#') {
+        break;
+      } else if (ch === '"' || ch === "'") {
+        quote = line.startsWith(ch.repeat(3), j) ? ch.repeat(3) : ch;
+        j += quote.length - 1;
+      } else if ('([{'.includes(ch)) {
+        depth += 1;
+      } else if (')]}'.includes(ch)) {
+        depth -= 1;
+      }
+    }
+    if (!continued && depth <= 0 && !quote) return i + 1;
+  }
+  return lines.length;
+}
+
 function scanPython(filePath: string, text: string): CodeChunk[] {
   const lines = text.split(/\r?\n/u);
   const chunks: CodeChunk[] = [];
   const classIndents: number[] = [];
+  let decorator: { start: number; indent: number } | undefined;
   let index = 0;
   while (index < lines.length) {
     const line = lines[index] ?? '';
@@ -441,24 +480,27 @@ function scanPython(filePath: string, text: string): CodeChunk[] {
     ) {
       classIndents.pop();
     }
+    if (line.trimStart().startsWith('@')) {
+      if (!decorator || decorator.indent !== indent) {
+        decorator = { start: index, indent };
+      }
+      const end = pythonDecoratorEnd(lines, index);
+      if (end < 0) {
+        decorator = undefined;
+        index += 1;
+      } else {
+        index = end;
+      }
+      continue;
+    }
+    const start = decorator?.indent === indent ? decorator.start : index;
+    decorator = undefined;
     const matched = /^([ \t]*)(?:async\s+)?def\s+([A-Za-z_]\w*)\b/u.exec(line);
     const classMatched = /^([ \t]*)class\s+([A-Za-z_]\w*)\b/u.exec(line);
     const found = classMatched ?? matched;
     if (!found) {
       index += 1;
       continue;
-    }
-    let start = index;
-    while (start > 0) {
-      const previous = lines[start - 1] ?? '';
-      if (
-        leadingSpaces(previous) === indent &&
-        previous.trim().startsWith('@')
-      ) {
-        start -= 1;
-        continue;
-      }
-      break;
     }
     const end = pythonBlockEnd(lines, index, indent);
     const name = sanitizeName(found[2] ?? 'anon');
