@@ -26,6 +26,15 @@ import {
   type KnowledgeSyncResponseV1,
 } from './knowledge_sync_protocol_v5.js';
 
+// String() throws for a null-prototype object; keep the intended error.
+function describeValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 export type KnowledgeSyncReplayCacheOptionsV1 = {
   maxEntries?: number;
   onChange?: (state: KnowledgeSyncReplayStateV1) => void;
@@ -92,7 +101,7 @@ export class KnowledgeSyncReplayCacheV1 {
     if (!isRecord(request)) throw new Error('Malformed V5 sync request.');
     const requestId = ownField(request, 'requestId');
     const expiresAt = ownField(request, 'expiresAt');
-    if (!isDigest(requestId)) throw new Error(`Invalid digest: ${String(requestId)}`);
+    if (!isDigest(requestId)) throw new Error(`Invalid digest: ${describeValue(requestId)}`);
     if (!isNonNegativeSafeInteger(expiresAt) || now >= expiresAt) throw new Error('V5 sync request is outside its validity window.');
     const next = this.entriesAt(now);
     if (next.has(requestId)) throw new Error('V5 sync request replay detected.');
