@@ -22,7 +22,12 @@ export function parseKiteContract(input: unknown): KiteContract {
   }
   const record = input as Record<string, unknown>;
   const keys = Object.keys(record).sort();
-  if (keys.join(',') !== 'format,obligations,question') {
+  if (
+    keys.length !== 3 ||
+    keys[0] !== 'format' ||
+    keys[1] !== 'obligations' ||
+    keys[2] !== 'question'
+  ) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
       'Contract fields must be format, question, and obligations.',
@@ -45,9 +50,17 @@ export function parseKiteContract(input: unknown): KiteContract {
     );
   }
   const seen = new Set<string>();
-  const obligations = record.obligations.map((item, index) =>
-    parseObligation(item, index, seen)
-  );
+  const obligations: KiteObligation[] = [];
+  for (let index = 0; index < record.obligations.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(record.obligations, index)) {
+      throw new KiteError(
+        'KITE_CONTRACT_INVALID',
+        'Obligation must be an object.',
+        `obligations.${index}`
+      );
+    }
+    obligations.push(parseObligation(record.obligations[index], index, seen));
+  }
   return { format: KITE_CONTRACT_FORMAT, question, obligations };
 }
 
@@ -107,7 +120,13 @@ function parseObligation(
     );
   }
   const record = input as Record<string, unknown>;
-  if (Object.keys(record).sort().join(',') !== 'id,kind,term') {
+  const keys = Object.keys(record).sort();
+  if (
+    keys.length !== 3 ||
+    keys[0] !== 'id' ||
+    keys[1] !== 'kind' ||
+    keys[2] !== 'term'
+  ) {
     throw new KiteError(
       'KITE_CONTRACT_INVALID',
       'Obligation fields must be id, kind, and term.',
