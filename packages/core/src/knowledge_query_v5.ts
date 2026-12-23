@@ -420,6 +420,15 @@ function compareUtf8Text(left: string, right: string): number {
   return a.length - b.length;
 }
 
+function isJoinArray(joins: unknown): boolean {
+  try {
+    return Array.isArray(joins);
+  } catch {
+    // Array.isArray throws for a revoked proxy.
+    return false;
+  }
+}
+
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   if (!plan || plan.version !== 1 || plan.source !== 'knowledge-image-v5')
     throw new Error('Malformed V5 query plan.');
@@ -438,6 +447,30 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
       (typeof plan.search !== 'string' || plan.search.length === 0))
   )
     throw new Error('Malformed V5 query plan.');
+  const joins = plan.joins;
+  if (joins !== undefined && !isJoinArray(joins))
+    throw new Error('Malformed V5 query plan joins.');
+  if (joins && joins.length > 4)
+    throw new Error('V5 EQL JOIN is limited to 4 clauses.');
+  for (const join of joins ?? []) {
+    if (
+      !join ||
+      (join.kind !== null &&
+        (typeof join.kind !== 'string' ||
+          !join.kind ||
+          normalizeQueryText(join.kind) !== join.kind))
+    )
+      throw new Error('Malformed V5 query plan join.');
+    if (
+      typeof join.leftField !== 'string' ||
+      !isSupportedField(join.leftField) ||
+      normalizeField(join.leftField) !== join.leftField ||
+      typeof join.rightField !== 'string' ||
+      !isSupportedField(join.rightField) ||
+      normalizeField(join.rightField) !== join.rightField
+    )
+      throw new Error('Unsupported V5 EQL join field.');
+  }
   if (
     plan.orderBy !== undefined &&
     (!plan.orderBy ||
