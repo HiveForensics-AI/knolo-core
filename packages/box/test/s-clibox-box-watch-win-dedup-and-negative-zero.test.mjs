@@ -41,9 +41,53 @@ test('watchRoots validates config, rejects sparse/NUL roots, and deduplicates ca
 
   if (process.platform === 'win32') {
     const base = path.resolve('KnoloWatchCaseDir');
-    const deduped = watchRoots(makeConfig([base, base.toLowerCase(), base.toUpperCase()]));
+    const deduped = watchRoots(
+      makeConfig([base, base.toLowerCase(), base.toUpperCase()])
+    );
     assert.equal(deduped.length, 1);
   }
+
+  // Revoked Proxy at config, scopes, scope, or roots fails closed with BOX_CONFIG.
+  const { proxy: revokedConfig, revoke: revokeConfig } = Proxy.revocable(
+    makeConfig([]),
+    {}
+  );
+  revokeConfig();
+  assert.throws(
+    () => watchRoots(revokedConfig),
+    (err) => err?.code === 'BOX_CONFIG'
+  );
+
+  const { proxy: revokedScopes, revoke: revokeScopes } = Proxy.revocable(
+    makeConfig([]).scopes,
+    {}
+  );
+  revokeScopes();
+  assert.throws(
+    () => watchRoots({ ...makeConfig([]), scopes: revokedScopes }),
+    (err) => err?.code === 'BOX_CONFIG'
+  );
+
+  const { proxy: revokedScope, revoke: revokeScope } = Proxy.revocable(
+    { roots: [] },
+    {}
+  );
+  revokeScope();
+  assert.throws(
+    () =>
+      watchRoots({
+        ...makeConfig([]),
+        scopes: { ...makeConfig([]).scopes, files: revokedScope },
+      }),
+    (err) => err?.code === 'BOX_CONFIG'
+  );
+
+  const { proxy: revokedRoots, revoke: revokeRoots } = Proxy.revocable([], {});
+  revokeRoots();
+  assert.throws(
+    () => watchRoots(makeConfig(revokedRoots)),
+    (err) => err?.code === 'BOX_CONFIG'
+  );
 });
 
 test('watchBox isolates throwing onLog callback during shutdown', async () => {

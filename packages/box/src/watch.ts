@@ -269,42 +269,98 @@ export async function watchBox(
   }
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function readOwnSafe(
+  target: object,
+  key: PropertyKey
+): { ok: true; present: boolean; value: unknown } | { ok: false } {
+  try {
+    const present = Reflect.apply(HAS_OWN, target, [key]) as boolean;
+    return {
+      ok: true,
+      present,
+      value: present
+        ? (target as Record<PropertyKey, unknown>)[key]
+        : undefined,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function isPlainNonArrayObject(
+  value: unknown
+): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    Object.getPrototypeOf(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function watchRoots(config: BoxConfig): string[] {
-  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+  if (!isPlainNonArrayObject(config)) {
     throw new BoxError('BOX_CONFIG', 'Box config must be an object.');
   }
-  const scopes = Object.prototype.hasOwnProperty.call(config, 'scopes')
-    ? config.scopes
-    : undefined;
-  if (!scopes || typeof scopes !== 'object' || Array.isArray(scopes)) {
+  const scopesRead = readOwnSafe(config, 'scopes');
+  if (!scopesRead.ok || !isPlainNonArrayObject(scopesRead.value)) {
     throw new BoxError('BOX_CONFIG', 'Box config scopes must be an object.');
   }
+  const scopes = scopesRead.value;
   const roots = new Map<string, string>();
   const caseInsensitive = process.platform === 'win32';
   for (const name of SCOPE_NAMES) {
-    const scope = Object.prototype.hasOwnProperty.call(scopes, name)
-      ? scopes[name]
-      : undefined;
-    const scopeRoots =
-      scope &&
-      typeof scope === 'object' &&
-      Object.prototype.hasOwnProperty.call(scope, 'roots')
-        ? scope.roots
-        : undefined;
-    if (!Array.isArray(scopeRoots)) {
+    const scopeRead = readOwnSafe(scopes, name);
+    if (!scopeRead.ok || !isPlainNonArrayObject(scopeRead.value)) {
       throw new BoxError(
         'BOX_CONFIG',
         `Box scope "${name}" roots must be an array of paths.`
       );
     }
-    for (let index = 0; index < scopeRoots.length; index += 1) {
-      if (!Object.prototype.hasOwnProperty.call(scopeRoots, index)) {
+    const scopeRootsRead = readOwnSafe(scopeRead.value, 'roots');
+    if (!scopeRootsRead.ok || !isArraySafe(scopeRootsRead.value)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    const scopeRoots = scopeRootsRead.value;
+    let len: number;
+    try {
+      len = scopeRoots.length;
+    } catch {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    for (let index = 0; index < len; index += 1) {
+      const entryRead = readOwnSafe(scopeRoots, index);
+      if (!entryRead.ok || !entryRead.present) {
         throw new BoxError(
           'BOX_CONFIG',
           `Box scope "${name}" roots must not be sparse.`
         );
       }
-      const root = scopeRoots[index];
+      const root = entryRead.value;
       if (
         typeof root !== 'string' ||
         root.trim().length === 0 ||
