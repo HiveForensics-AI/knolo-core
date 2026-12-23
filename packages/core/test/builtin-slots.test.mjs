@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import vm from 'node:vm';
-import {
-  createBuiltInSlotCheck,
-  hasBuiltInSlot,
-} from '../dist/utils/builtin_slots.js';
+
+// The module keeps the built-in methods it probes with from the moment it
+// loads, so this probe is wrapped before the import and restored right after.
+const probe = mock.method(Boolean.prototype, 'valueOf');
+const { createBuiltInSlotCheck, hasBuiltInSlot } =
+  await import('../dist/utils/builtin_slots.js');
+probe.mock.restore();
 
 function withoutHostChecks(run) {
   const own = Object.getOwnPropertyDescriptor(process, 'getBuiltinModule');
@@ -32,6 +35,7 @@ const builtIns = {
   Boolean: () => new Boolean(false),
   DataView: () => new DataView(new ArrayBuffer(2)),
   Date: () => new Date(0),
+  FinalizationRegistry: () => new FinalizationRegistry(() => {}),
   'invalid Date': () => new Date(Number.NaN),
   Map: () => new Map([['a', 1]]),
   'Map from another realm': () => vm.runInNewContext('new Map()'),
@@ -44,6 +48,7 @@ const builtIns = {
   Symbol: () => Object(Symbol('a')),
   Uint8Array: () => new Uint8Array(2),
   WeakMap: () => new WeakMap(),
+  WeakRef: () => new WeakRef({}),
   WeakSet: () => new WeakSet(),
   'Map subclass': () => new (class extends Map {})(),
 };
@@ -105,15 +110,31 @@ test('the host check does not pay for one error per built-in type', (t) => {
     t.skip('process.getBuiltinModule needs Node 20.16 or 22.3');
     return;
   }
-  const values = Array.from({ length: 2000 }, (_, id) => ({ id }));
-  const time = (check) => {
-    const start = performance.now();
-    for (const value of values) assert.equal(check(value), false);
-    return performance.now() - start;
+  const probesFor = (check) => {
+    const before = probe.mock.callCount();
+    assert.equal(check({ id: 1 }), false);
+    return probe.mock.callCount() - before;
   };
-  time(hasBuiltInSlot);
-  const host = time(hasBuiltInSlot);
-  const probes = time(probeCheck);
-  // Measured ratio: several hundred. The bound only has to catch a fallback.
-  assert.ok(host * 5 < probes, `host ${host} ms, probes ${probes} ms`);
+  assert.equal(probesFor(hasBuiltInSlot), 0);
+  assert.equal(probesFor(probeCheck), 1);
+});
+
+test('the check leaves Error.stackTraceLimit as it was', () => {
+  const own = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  try {
+    for (const writable of [true, false]) {
+      Object.defineProperty(Error, 'stackTraceLimit', {
+        ...own,
+        value: 7,
+        writable,
+      });
+      for (const [source, check] of checks) {
+        assert.equal(check({ id: 1 }), false, source);
+        assert.equal(check(new WeakRef({})), true, source);
+        assert.equal(Error.stackTraceLimit, 7, source);
+      }
+    }
+  } finally {
+    Object.defineProperty(Error, 'stackTraceLimit', own);
+  }
 });

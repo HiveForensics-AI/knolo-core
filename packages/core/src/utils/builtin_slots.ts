@@ -5,7 +5,8 @@
  * A slot probe such as `Map.prototype.size.call(value)` answers "no" by
  * throwing, so a plain object pays for one error per probe. Node, Bun, and Deno
  * give the same answers without errors in `util.types`, about 1000 times
- * faster. The probes stay as the fallback for other hosts.
+ * faster. The probes stay as the fallback for other hosts, and for WeakRef and
+ * FinalizationRegistry, which `util.types` does not know.
  */
 
 const HOST_CHECKS = [
@@ -46,7 +47,9 @@ function getter(prototype: object, key: string): (() => unknown) | undefined {
 const WEAK_KEY = {};
 const NOOP = (): void => {};
 
-const PROBES: Array<[Function | undefined, unknown[]]> = [
+type Probe = [Function | undefined, unknown[]];
+
+const PROBES: Probe[] = [
   [getter(ArrayBuffer.prototype, 'byteLength'), []],
   [
     typeof SharedArrayBuffer === 'function'
@@ -68,8 +71,18 @@ const PROBES: Array<[Function | undefined, unknown[]]> = [
   [WeakSet.prototype.has, [WEAK_KEY]],
 ];
 
-function probeSlots(value: object): boolean {
-  for (const [method, args] of PROBES) {
+const PROBES_FOR_EVERY_HOST: Probe[] = [
+  [typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined, []],
+  [
+    typeof FinalizationRegistry === 'function'
+      ? FinalizationRegistry.prototype.unregister
+      : undefined,
+    [WEAK_KEY],
+  ],
+];
+
+function hasProbedSlot(value: object, probes: Probe[]): boolean {
+  for (const [method, args] of probes) {
     if (!method) continue;
     try {
       Reflect.apply(method, value, args);
@@ -82,23 +95,43 @@ function probeSlots(value: object): boolean {
 }
 
 /**
+ * V8 spends most of a failed probe on a stack trace that nobody reads, so turn
+ * traces off for these synchronous calls. A read-only limit stays as it is.
+ */
+function probeSlots(value: object, probes: Probe[]): boolean {
+  const limit = Object.getOwnPropertyDescriptor(Error, 'stackTraceLimit');
+  if (!limit?.writable) return hasProbedSlot(value, probes);
+  const target = Error as { stackTraceLimit?: unknown };
+  target.stackTraceLimit = 0;
+  try {
+    return hasProbedSlot(value, probes);
+  } finally {
+    target.stackTraceLimit = limit.value;
+  }
+}
+
+/**
  * Builds the check once, from the host functions present at that moment.
  * Exported for tests. Use `hasBuiltInSlot`.
  */
 export function createBuiltInSlotCheck(): (value: object) => boolean {
   const checks = hostChecks();
-  if (!checks) return (value) => ArrayBuffer.isView(value) || probeSlots(value);
+  if (!checks) {
+    const probes = [...PROBES, ...PROBES_FOR_EVERY_HOST];
+    return (value) => ArrayBuffer.isView(value) || probeSlots(value, probes);
+  }
   return (value) => {
     // The `source` getter also accepts RegExp.prototype.
     if (ArrayBuffer.isView(value) || value === RegExp.prototype) return true;
     for (const check of checks) if (check(value)) return true;
-    return false;
+    return probeSlots(value, PROBES_FOR_EVERY_HOST);
   };
 }
 
 /**
- * True for a Map, Set, WeakMap, WeakSet, Date, RegExp, Promise, boxed
- * primitive, ArrayBuffer, SharedArrayBuffer, typed array, or DataView, also
- * after its prototype was replaced. Errors are not covered.
+ * True for a Map, Set, WeakMap, WeakSet, WeakRef, FinalizationRegistry, Date,
+ * RegExp, Promise, boxed primitive, ArrayBuffer, SharedArrayBuffer, typed
+ * array, or DataView, also after its prototype was replaced. Errors are not
+ * covered.
  */
 export const hasBuiltInSlot = createBuiltInSlotCheck();
