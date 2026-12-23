@@ -362,3 +362,68 @@ test('compose/attest reject empty flag values and malformed timestamps instead o
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('compose and attest reject unknown, cross-subcommand, duplicate, and stray arguments', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-compose-strict-'));
+  try {
+    const unknownCases = [
+      ['compose', 'create', '--members', 'm.json', '--out', 'out', '--unknown', '1'],
+      ['compose', 'create', '--members', 'm.json', '--out', 'out', '--__proto__', 'polluted'],
+      ['compose', 'verify', 'comp', '-q'],
+      ['attest', 'verify', 'att.json', '--bogus', '1'],
+      ['verify-attestation', 'att.json', '-x'],
+    ];
+    for (const args of unknownCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Unknown flag /, args.join(' '));
+    }
+
+    const crossCases = [
+      ['compose', 'create', '--members', 'm.json', '--out', 'out', '--require-material'],
+      ['compose', 'verify', 'comp', '--json'],
+      ['compose', 'verify', 'comp', '--out', 'ignored'],
+      ['compose', 'excerpt', '--image', 'a.knolo', '--object', 'o1', '--out', 'e.json', '--json'],
+      ['compose', 'query', '--composition', 'comp', '--out', 'ignored'],
+      ['attest', 'create', '--composition', 'comp', '--subject', 'composition', '--statement', 'mount', '--out', 'a.json', '--content-only'],
+      ['attest', 'verify', 'a.json', '--out', 'ignored'],
+      ['verify-attestation', 'a.json', '--statement', 'mount'],
+    ];
+    for (const args of crossCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Unknown flag --.+ for /, args.join(' '));
+    }
+
+    const dupCases = [
+      ['compose', 'create', '--members', 'm.json', '--out', 'a', '--out', 'b'],
+      ['compose', 'verify', 'comp', '--host', 'a.knolo', '--host', 'b.knolo'],
+      ['compose', 'excerpt', '--image', 'a.knolo', '--image', 'b.knolo', '--object', 'o1', '--out', 'e.json'],
+      ['compose', 'query', '--composition', 'c1', '--composition', 'c2'],
+      ['attest', 'create', '--composition', 'c', '--subject', 'composition', '--statement', 'mount', '--statement', 'used', '--out', 'a.json'],
+      ['verify-attestation', 'a.json', '--now', '100', '--now', '200'],
+    ];
+    for (const args of dupCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Duplicate flag --/, args.join(' '));
+    }
+
+    const strayPosCases = [
+      ['compose', 'create', 'extra', '--members', 'm.json', '--out', 'out'],
+      ['compose', 'verify', 'comp1', 'comp2'],
+      ['compose', 'excerpt', 'extra', '--image', 'a.knolo', '--object', 'o1', '--out', 'e.json'],
+      ['compose', 'query', 'extra', '--composition', 'comp'],
+      ['attest', 'create', 'extra', '--composition', 'comp', '--subject', 'composition', '--statement', 'mount', '--out', 'a.json'],
+      ['attest', 'verify', 'a1.json', 'a2.json'],
+      ['verify-attestation', 'a1.json', 'a2.json'],
+    ];
+    for (const args of strayPosCases) {
+      const res = run(args, dir);
+      assert.equal(res.status, 1, args.join(' '));
+      assert.match(res.stderr, /Unexpected argument/, args.join(' '));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -244,19 +244,24 @@ export function mergeProducerFragments(parts: readonly CegSourceFragment[]): { s
 }
 
 export function relationConflicts(relations: readonly CegRelationSource[]): CegDiagnostic[] {
-  const types = new Map<string, Set<string>>();
+  const byPair = new Map<string, { from: string; to: string; types: Set<string> }>();
   for (const relation of relations) {
-    const key = `${relation.from}\0${relation.to}`;
-    const set = types.get(key) ?? new Set<string>();
-    set.add(relation.type);
-    types.set(key, set);
+    const key = JSON.stringify([relation.from, relation.to]);
+    let entry = byPair.get(key);
+    if (!entry) {
+      entry = { from: relation.from, to: relation.to, types: new Set<string>() };
+      byPair.set(key, entry);
+    }
+    entry.types.add(relation.type);
   }
   const diagnostics: CegDiagnostic[] = [];
-  for (const [key, set] of [...types.entries()].sort((left, right) => compareText(left[0], right[0]))) {
-    const support = [...set].some((type) => SUPPORT.has(type));
-    const opposition = [...set].some((type) => OPPOSITION.has(type));
+  const entries = [...byPair.values()].sort(
+    (left, right) => compareText(left.from, right.from) || compareText(left.to, right.to),
+  );
+  for (const { from, to, types } of entries) {
+    const support = [...types].some((type) => SUPPORT.has(type));
+    const opposition = [...types].some((type) => OPPOSITION.has(type));
     if (support && opposition) {
-      const [from, to] = key.split('\0');
       diagnostics.push(diagnostic(
         'warning',
         'CEG_PRODUCER_RELATION_CONFLICT',
@@ -377,36 +382,126 @@ export function canonicalRun(run: CegProducerRun): CegProducerRun {
 }
 
 export function interpretRun(value: unknown): CegProducerRun | null {
-  if (!isRecord(value) || value.format !== CEG_PRODUCER_RUN_FORMAT) return null;
-  if (!isRecord(value.producer) || typeof value.producer.id !== 'string' || typeof value.producer.version !== 'string') return null;
-  if (!isRecord(value.fragment) || !Array.isArray(value.diagnostics) || !Array.isArray(value.observations) || !Array.isArray(value.proposals)) return null;
-  if (!isRecord(value.provenance)) return null;
-  for (const proposal of value.proposals) {
-    if (!proposalIdMatches(proposal)) return null;
+  if (!isRecord(value)) return null;
+  const format = ownProp(value, 'format');
+  const rawProducer = ownProp(value, 'producer');
+  const rawFragment = ownProp(value, 'fragment');
+  const rawDiagnostics = ownProp(value, 'diagnostics');
+  const rawObservations = ownProp(value, 'observations');
+  const rawProposals = ownProp(value, 'proposals');
+  const rawAliases = ownProp(value, 'aliases');
+  const rawProvenance = ownProp(value, 'provenance');
+  if (format !== CEG_PRODUCER_RUN_FORMAT) return null;
+  if (!isRecord(rawProducer)) return null;
+  const producerId = ownProp(rawProducer, 'id');
+  const producerVersion = ownProp(rawProducer, 'version');
+  if (typeof producerId !== 'string' || typeof producerVersion !== 'string') return null;
+  if (
+    !isRecord(rawFragment) ||
+    !Array.isArray(rawDiagnostics) ||
+    !Array.isArray(rawObservations) ||
+    !Array.isArray(rawProposals) ||
+    !isRecord(rawProvenance)
+  ) {
+    return null;
   }
-  return value as unknown as CegProducerRun;
+  const snappedProposals: CegProposal[] = [];
+  const proposalCount = rawProposals.length;
+  for (let i = 0; i < proposalCount; i++) {
+    if (!hasOwn(rawProposals, i)) return null;
+    const rawProposal = rawProposals[i];
+    if (rawProposals.length !== proposalCount) return null;
+    const snapped = snapshotVerifiedProposal(rawProposal);
+    if (!snapped) return null;
+    snappedProposals.push(snapped);
+  }
+  const snappedFragment = snapshotPlainValue(rawFragment);
+  const snappedDiagnostics = snapshotDenseArray(rawDiagnostics);
+  const snappedObservations = snapshotDenseArray(rawObservations);
+  const snappedProvenance = snapshotPlainValue(rawProvenance);
+  if (
+    snappedFragment === SNAPSHOT_INVALID ||
+    !isRecord(snappedFragment) ||
+    !snappedDiagnostics ||
+    !snappedObservations ||
+    snappedProvenance === SNAPSHOT_INVALID ||
+    !isRecord(snappedProvenance)
+  ) {
+    return null;
+  }
+  let snappedAliases: CegAliasProposal[] | undefined;
+  if (rawAliases !== undefined) {
+    if (!Array.isArray(rawAliases)) return null;
+    const aliases = snapshotDenseArray(rawAliases);
+    if (!aliases) return null;
+    snappedAliases = aliases as CegAliasProposal[];
+  }
+  return {
+    format: CEG_PRODUCER_RUN_FORMAT,
+    producer: { id: producerId, version: producerVersion },
+    fragment: snappedFragment as CegSourceV1,
+    diagnostics: snappedDiagnostics as CegDiagnostic[],
+    observations: snappedObservations as CegObservation[],
+    proposals: snappedProposals,
+    ...(snappedAliases === undefined ? {} : { aliases: snappedAliases }),
+    provenance: snappedProvenance as CegProducerProvenance,
+  };
 }
 
-function proposalIdMatches(value: unknown): boolean {
-  if (!isRecord(value) || typeof value.id !== 'string') return false;
-  if (typeof value.producerId !== 'string' || typeof value.producerVersion !== 'string' || !isRecord(value.fragment)) return false;
-  const ruleId = optionalText(value.ruleId);
-  const evidenceId = optionalText(value.evidenceId);
-  const observed = optionalText(value.observationId);
-  if (ruleId === false || evidenceId === false || observed === false) return false;
+function snapshotVerifiedProposal(value: unknown): CegProposal | null {
+  if (!isRecord(value)) return null;
+  const id = ownProp(value, 'id');
+  const state = ownProp(value, 'state');
+  const producerId = ownProp(value, 'producerId');
+  const producerVersion = ownProp(value, 'producerVersion');
+  const rawFragment = ownProp(value, 'fragment');
+  const ruleId = optionalText(ownProp(value, 'ruleId'));
+  const evidenceId = optionalText(ownProp(value, 'evidenceId'));
+  const observationId = optionalText(ownProp(value, 'observationId'));
+  const confidence = ownProp(value, 'confidence');
+  const policyClass = ownProp(value, 'policyClass');
+  const reason = ownProp(value, 'reason');
+  if (
+    typeof id !== 'string' ||
+    typeof producerId !== 'string' ||
+    typeof producerVersion !== 'string' ||
+    !isRecord(rawFragment) ||
+    ruleId === false ||
+    evidenceId === false ||
+    observationId === false
+  ) {
+    return null;
+  }
+  const snappedFrag = snapshotPlainValue(rawFragment);
+  if (snappedFrag === SNAPSHOT_INVALID || !isRecord(snappedFrag)) return null;
+  const fragment = snappedFrag as CegSourceFragment;
   try {
     const expected = proposalId({
-      producerId: value.producerId,
-      producerVersion: value.producerVersion,
+      producerId,
+      producerVersion,
       ruleId,
       evidenceId,
-      observationId: observed,
-      fragment: value.fragment as CegSourceFragment,
+      observationId,
+      fragment,
     });
-    return value.id === expected;
+    if (id !== expected) return null;
   } catch {
-    return false;
+    return null;
   }
+  const snapped: CegProposal = {
+    id,
+    state: state as ProposalState,
+    producerId,
+    producerVersion,
+    fragment,
+  };
+  if (ruleId !== undefined) snapped.ruleId = ruleId;
+  if (evidenceId !== undefined) snapped.evidenceId = evidenceId;
+  if (observationId !== undefined) snapped.observationId = observationId;
+  if (confidence !== undefined) snapped.confidence = confidence as number;
+  if (policyClass !== undefined) snapped.policyClass = policyClass as CegProposal['policyClass'];
+  if (reason !== undefined) snapped.reason = reason as string;
+  return snapped;
 }
 
 function optionalText(value: unknown): string | undefined | false {
@@ -420,23 +515,43 @@ export function packProvenance(pack: DomainPackV1 | undefined, root: string | un
 }
 
 function interpretDecisions(value: unknown): { ok: true; decisions: Array<{ id: string; state: ProposalState }> } | { ok: false; diagnostics: CegDiagnostic[] } {
-  if (!isRecord(value) || value.format !== CEG_DECISIONS_FORMAT || !Array.isArray(value.decisions)) {
+  if (!isRecord(value)) {
+    return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'decisions', 'Decisions must be ceg-decisions-1.')] };
+  }
+  const format = ownProp(value, 'format');
+  const rawDecisions = ownProp(value, 'decisions');
+  if (format !== CEG_DECISIONS_FORMAT || !Array.isArray(rawDecisions)) {
     return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'decisions', 'Decisions must be ceg-decisions-1.')] };
   }
   const decisions: Array<{ id: string; state: ProposalState }> = [];
   const seen = new Set<string>();
   const diagnostics: CegDiagnostic[] = [];
-  for (const [index, item] of value.decisions.entries()) {
-    if (!isRecord(item) || typeof item.id !== 'string' || typeof item.state !== 'string' || !(PROPOSAL_STATES as readonly string[]).includes(item.state)) {
+  const count = rawDecisions.length;
+  for (let index = 0; index < count; index++) {
+    if (!hasOwn(rawDecisions, index)) {
       diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, 'A decision needs a proposal id and a state.'));
       continue;
     }
-    if (seen.has(item.id)) {
-      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions.${item.id}`, 'Duplicate decision.'));
+    const item = rawDecisions[index];
+    if (rawDecisions.length !== count) {
+      return { ok: false, diagnostics: [diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', 'decisions', 'Decisions must be ceg-decisions-1.')] };
+    }
+    if (!isRecord(item)) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, 'A decision needs a proposal id and a state.'));
       continue;
     }
-    seen.add(item.id);
-    decisions.push({ id: item.id, state: item.state as ProposalState });
+    const itemId = ownProp(item, 'id');
+    const itemState = ownProp(item, 'state');
+    if (typeof itemId !== 'string' || typeof itemState !== 'string' || !(PROPOSAL_STATES as readonly string[]).includes(itemState)) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions[${index}]`, 'A decision needs a proposal id and a state.'));
+      continue;
+    }
+    if (seen.has(itemId)) {
+      diagnostics.push(diagnostic('error', 'CEG_PRODUCER_OUTPUT_INVALID', `decisions.${itemId}`, 'Duplicate decision.'));
+      continue;
+    }
+    seen.add(itemId);
+    decisions.push({ id: itemId, state: itemState as ProposalState });
   }
   if (diagnostics.length > 0) return { ok: false, diagnostics };
   return { ok: true, decisions };
@@ -464,6 +579,65 @@ function bindingKey(binding: CegBindingSource): string {
     binding.validUntil ?? '',
     binding.provenance ?? '',
   ].join('\u001f');
+}
+
+function hasOwn(value: object, key: PropertyKey): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return hasOwn(record, key) ? record[key] : undefined;
+}
+
+function snapshotDenseArray(items: readonly unknown[], seen = new WeakSet<object>()): unknown[] | undefined {
+  if (seen.has(items)) return undefined;
+  seen.add(items);
+  try {
+    const len = items.length;
+    const out: unknown[] = new Array(len);
+    for (let i = 0; i < len; i++) {
+      if (!hasOwn(items, i)) return undefined;
+      const entry = items[i];
+      if (items.length !== len) return undefined;
+      const snapped = snapshotPlainValue(entry, seen);
+      if (snapped === SNAPSHOT_INVALID) return undefined;
+      out[i] = snapped;
+    }
+    return out;
+  } finally {
+    seen.delete(items);
+  }
+}
+
+const SNAPSHOT_INVALID = Symbol('snapshot-invalid');
+
+function snapshotPlainValue(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (value === null || value === undefined) return value;
+  const kind = typeof value;
+  if (kind === 'string' || kind === 'boolean' || kind === 'number') return value;
+  if (kind !== 'object') return SNAPSHOT_INVALID;
+  if (Array.isArray(value)) {
+    const arr = snapshotDenseArray(value, seen);
+    return arr === undefined ? SNAPSHOT_INVALID : arr;
+  }
+  if (seen.has(value)) return SNAPSHOT_INVALID;
+  seen.add(value);
+  try {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>)) {
+      const child = snapshotPlainValue((value as Record<string, unknown>)[key], seen);
+      if (child === SNAPSHOT_INVALID) return SNAPSHOT_INVALID;
+      Object.defineProperty(out, key, {
+        value: child,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

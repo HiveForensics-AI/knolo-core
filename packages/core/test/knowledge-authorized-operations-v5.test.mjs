@@ -70,3 +70,34 @@ test('V5 denied host operations are audited and never invoke the mutation', () =
     [['merge', false]]
   );
 });
+
+test('V5 authorized operations require strict boolean true from authorize() and audit boolean false on non-true returns', () => {
+  for (const authorize of [
+    async () => false,
+    async () => true,
+    () => 'false',
+    () => 1,
+    () => ({}),
+  ]) {
+    const events = [];
+    let invoked = false;
+    assert.throws(
+      () =>
+        executeKnowledgeAuthorizedOperationV5(
+          {
+            authorize,
+            audit: (event) => events.push(event),
+          },
+          { operation: 'authority', actor: 'host-admin' },
+          () => {
+            invoked = true;
+            return 'mutated';
+          }
+        ),
+      /authorization denied/i
+    );
+    assert.equal(invoked, false);
+    assert.equal(events.length, 1);
+    assert.strictEqual(events[0].allowed, false);
+  }
+});

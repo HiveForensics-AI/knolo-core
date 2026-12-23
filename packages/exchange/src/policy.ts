@@ -15,8 +15,26 @@ function isNonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function isNonEmptyStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(isNonEmptyString);
+function snapshotNonEmptyStringArray(value: unknown): string[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const length = value.length;
+  const out = new Array<string>(length);
+  for (let index = 0; index < length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) {
+      return null;
+    }
+    const item: unknown = value[index];
+    if (!isNonEmptyString(item)) {
+      return null;
+    }
+    out[index] = item;
+  }
+  if (value.length !== length) {
+    return null;
+  }
+  return out;
 }
 
 export function evaluateReceivePolicy(
@@ -29,19 +47,18 @@ export function evaluateReceivePolicy(
   if (!isRecord(policy) || !isRecord(offer)) {
     return { ok: false, code: 'policy-denied' };
   }
-  const senders = ownProperty(policy, 'senders');
-  const kinds = ownProperty(policy, 'kinds');
+  const senders = snapshotNonEmptyStringArray(ownProperty(policy, 'senders'));
+  const kinds = snapshotNonEmptyStringArray(ownProperty(policy, 'kinds'));
   const maxBytes = ownProperty(policy, 'maxBytes');
-  const namespaces = ownProperty(policy, 'namespaces');
+  const namespaces = snapshotNonEmptyStringArray(
+    ownProperty(policy, 'namespaces')
+  );
   const sender = ownProperty(offer, 'sender');
   const artifactKind = ownProperty(offer, 'artifactKind');
   const sizeBytes = ownProperty(offer, 'sizeBytes');
   const namespace = ownProperty(offer, 'namespace');
 
-  if (!isNonEmptyStringArray(senders) || !isNonEmptyStringArray(kinds)) {
-    return { ok: false, code: 'policy-denied' };
-  }
-  if (!Array.isArray(namespaces) || !namespaces.every(isNonEmptyString)) {
+  if (!senders || !kinds || !namespaces) {
     return { ok: false, code: 'policy-denied' };
   }
   if (!isNonEmptyString(sender) || !senders.includes(sender)) {
@@ -53,6 +70,7 @@ export function evaluateReceivePolicy(
   if (
     typeof sizeBytes !== 'number' ||
     !Number.isSafeInteger(sizeBytes) ||
+    Object.is(sizeBytes, -0) ||
     sizeBytes < 0 ||
     typeof maxBytes !== 'number' ||
     !Number.isSafeInteger(maxBytes) ||
