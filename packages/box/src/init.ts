@@ -64,10 +64,10 @@ export type InitResult = BoxConfig & { reports: string[] };
 const SCOPE_NAMES = ['files', 'skills', 'memory', 'transcripts'] as const;
 
 export async function initBox(request: InitRequest): Promise<InitResult> {
-  if (!request || typeof request !== 'object' || Array.isArray(request)) {
+  if (!isRecordObject(request)) {
     throw new BoxError('BOX_CONFIG', 'Init request must be an object.');
   }
-  const reqRecord = request as unknown as Record<string, unknown>;
+  const reqRecord = request;
   const rawConfigPath = ownField(reqRecord, 'configPath');
   const rawHome = ownField(reqRecord, 'home');
   const rawRoots = ownField(reqRecord, 'roots');
@@ -197,6 +197,15 @@ export async function initBox(request: InitRequest): Promise<InitResult> {
   };
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function isValidPathString(value: unknown): value is string {
   return (
     typeof value === 'string' &&
@@ -206,11 +215,17 @@ function isValidPathString(value: unknown): value is string {
 }
 
 function isValidPathArray(value: unknown): value is string[] {
-  if (!Array.isArray(value)) return false;
-  for (let i = 0; i < value.length; i += 1) {
-    if (!Object.hasOwn(value, i) || !isValidPathString(value[i])) return false;
+  try {
+    if (!Array.isArray(value)) return false;
+    for (let i = 0; i < value.length; i += 1) {
+      if (!Object.hasOwn(value, i) || !isValidPathString(value[i])) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
   }
-  return true;
 }
 
 async function resolveCanonicalCandidate(target: string): Promise<string> {

@@ -155,10 +155,14 @@ test('initBox rejects non-string agentId, repairs invalid fields during --merge,
     );
   }
 
-  // Invalid configPath, home, or sparse/blank roots fail closed.
+  // Invalid configPath, home, revoked Proxy request/roots, or sparse/blank roots fail closed.
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
   const sparseRoots = new Array(1);
   for (const badReq of [
     null,
+    revoked,
+    { configPath, roots: revoked, home },
     { configPath: '   ', roots: [workspace], home },
     { configPath, roots: [workspace], home: '' },
     { configPath, roots: sparseRoots, home },
