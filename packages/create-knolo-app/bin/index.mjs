@@ -44,6 +44,16 @@ async function scaffold(projectName) {
   console.log('  npm run knolo:build\n');
 }
 
+// A Proxy or a getter on the thrown value can throw a second, raw error.
+function errorText(error) {
+  try {
+    const message = error?.message;
+    return typeof message === 'string' ? message : String(error);
+  } catch {
+    return 'the app could not be created.';
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args.length !== 1 || args[0] === '--help' || args[0] === '-h') {
@@ -60,7 +70,7 @@ async function main() {
   try {
     await scaffold(projectName);
   } catch (error) {
-    console.error(`Error: ${error.message}`);
+    console.error(`Error: ${errorText(error)}`);
     process.exit(1);
   }
 }

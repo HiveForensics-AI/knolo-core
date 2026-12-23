@@ -237,6 +237,57 @@ test('scaffolds every template file under non-ASCII paths', async (t) => {
   }
 });
 
+test('exits with code 1 and no raw error when the thrown value cannot be read', async (t) => {
+  const packageDir = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    '..'
+  );
+  const root = mkdtempSync(path.join(tmpdir(), 'create-knolo-throw-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const unreadable = 'the app could not be created.';
+  const cases = [
+    [
+      'message-getter',
+      "const thrown = Object.defineProperty(new Error(), 'message', { get() { throw new TypeError('raw detail'); } });",
+      unreadable,
+    ],
+    [
+      'revoked-proxy',
+      'const { proxy: thrown, revoke } = Proxy.revocable(new Error(), {}); revoke();',
+      unreadable,
+    ],
+    ['plain-error', "const thrown = new Error('disk full');", 'disk full'],
+    ['thrown-string', "const thrown = 'disk full';", 'disk full'],
+  ];
+  for (const [name, setup, text] of cases) {
+    await t.test(name, () => {
+      // Loaded before the CLI, so its cp() throws the prepared value.
+      const preload = path.join(root, `${name}.mjs`);
+      writeFileSync(
+        preload,
+        `import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+${setup}
+fs.cp = async () => { throw thrown; };
+syncBuiltinESMExports();
+`
+      );
+      const result = spawnSync(
+        process.execPath,
+        [
+          '--import',
+          pathToFileURL(preload).href,
+          path.join(packageDir, 'bin', 'index.mjs'),
+          name,
+        ],
+        { cwd: root, encoding: 'utf8' }
+      );
+      assert.equal(result.status, 1, result.stderr);
+      assert.equal(result.stderr.trim(), `Error: ${text}`);
+    });
+  }
+});
+
 test('scaffolded chat route answers from a pack on disk', async () => {
   const { buildPack } = await import('@knolo/core');
   const cwd = mkdtempSync(path.join(tmpdir(), 'create-knolo-route-'));
