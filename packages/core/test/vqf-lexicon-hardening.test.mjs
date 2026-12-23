@@ -16,6 +16,21 @@ test('lexicon encoders reject sparse term arrays and non-plain options', () => {
   assert.throws(() => encodeLexiconPages(['alpha'], null), /options/);
   const inherited = Object.create({ pageSize: 0 });
   assert.throws(() => encodeLexiconPages(['alpha'], inherited), /options/);
+
+  const strippedErr = Object.assign(new Error('x'), { pageSize: 2 });
+  Object.setPrototypeOf(strippedErr, null);
+  const tagSpoofedErr = Object.assign(new Error('x'), { pageSize: 2 });
+  Object.defineProperty(tagSpoofedErr, Symbol.toStringTag, {
+    value: 'Object',
+    configurable: true,
+  });
+  Object.setPrototypeOf(tagSpoofedErr, null);
+  const argsObj = (function () {
+    return arguments;
+  })();
+  for (const exotic of [strippedErr, tagSpoofedErr, argsObj]) {
+    assert.throws(() => encodeLexiconPages(['alpha'], exotic), /options/);
+  }
 });
 
 test('decodeFrontCodedPage validates plain options and non-detached Uint8Array bytes', () => {
@@ -29,9 +44,19 @@ test('decodeFrontCodedPage validates plain options and non-detached Uint8Array b
   assert.throws(() => decodeFrontCodedPage(bytes, inherited), /options/);
   const buf = bytes.slice().buffer;
   const view = new Uint8Array(buf);
-  if (typeof buf.transfer === 'function') {
-    buf.transfer();
-    assert.throws(() => decodeFrontCodedPage(view, { pageSize: 2 }), /bytes/);
+  structuredClone(buf, { transfer: [buf] });
+  assert.throws(() => decodeFrontCodedPage(view, { pageSize: 2 }), /bytes/);
+
+  const strippedErr = Object.assign(new Error('x'), { pageSize: 2 });
+  Object.setPrototypeOf(strippedErr, null);
+  const tagSpoofedErr = Object.assign(new Error('x'), { pageSize: 2 });
+  Object.defineProperty(tagSpoofedErr, Symbol.toStringTag, {
+    value: 'Object',
+    configurable: true,
+  });
+  Object.setPrototypeOf(tagSpoofedErr, null);
+  for (const exotic of [strippedErr, tagSpoofedErr]) {
+    assert.throws(() => decodeFrontCodedPage(bytes, exotic), /options/);
   }
 });
 
