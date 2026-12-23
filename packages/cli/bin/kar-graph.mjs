@@ -1,6 +1,12 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { KAR_CLI_MAX_IMAGE_BYTES, readBounded, readBoundedJson, readBoundedText } from './kar-limits.mjs';
+import {
+  KAR_CLI_MAX_IMAGE_BYTES,
+  readBounded,
+  readBoundedJson,
+  readBoundedText,
+  resolveUserPath,
+} from './kar-limits.mjs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -192,17 +198,62 @@ async function inspectCommand(authoring, positionals, flags) {
   const graph = readJson(file);
   const quality = authoring.inspectCegQuality(graph);
   if (!quality.ok) return fail(flags, quality.diagnostics);
-  const committed = graph.graph ?? graph;
-  const bindings = Array.isArray(committed.bindings) ? committed.bindings : [];
-  const relations = Array.isArray(committed.relations) ? committed.relations : [];
+  const committed =
+    graph && typeof graph === 'object' && Object.hasOwn(graph, 'graph')
+      ? graph.graph
+      : graph;
+  const bindings =
+    committed &&
+    typeof committed === 'object' &&
+    Object.hasOwn(committed, 'bindings') &&
+    Array.isArray(committed.bindings)
+      ? committed.bindings
+      : [];
+  const relations =
+    committed &&
+    typeof committed === 'object' &&
+    Object.hasOwn(committed, 'relations') &&
+    Array.isArray(committed.relations)
+      ? committed.relations
+      : [];
   const authorities = [];
   for (const binding of bindings) {
-    if (Number.isInteger(binding.authority)) authorities.push(binding.authority);
+    if (!binding || typeof binding !== 'object') continue;
+    const auth = Object.hasOwn(binding, 'authority') ? binding.authority : undefined;
+    if (typeof auth === 'number' && Number.isSafeInteger(auth) && !Object.is(auth, -0)) {
+      authorities.push(auth);
+    }
   }
-  const froms = bindings.map((binding) => binding.validFrom).filter((value) => typeof value === 'string').sort();
-  const untils = bindings.map((binding) => binding.validUntil).filter((value) => typeof value === 'string').sort();
-  const requirements = [...new Set(bindings.flatMap((binding) => binding.requirements ?? []))].sort();
-  const symbols = [...new Set(relations.map((relation) => relation.relation))].sort();
+  const froms = bindings
+    .map((binding) => (binding && typeof binding === 'object' && Object.hasOwn(binding, 'validFrom') ? binding.validFrom : undefined))
+    .filter((value) => typeof value === 'string')
+    .sort();
+  const untils = bindings
+    .map((binding) => (binding && typeof binding === 'object' && Object.hasOwn(binding, 'validUntil') ? binding.validUntil : undefined))
+    .filter((value) => typeof value === 'string')
+    .sort();
+  const requirements = [
+    ...new Set(
+      bindings.flatMap((binding) => {
+        const reqs =
+          binding && typeof binding === 'object' && Object.hasOwn(binding, 'requirements')
+            ? binding.requirements
+            : undefined;
+        return Array.isArray(reqs) ? reqs : [];
+      })
+    ),
+  ].sort();
+  const symbols = [
+    ...new Set(
+      relations
+        .map((relation) =>
+          relation && typeof relation === 'object' && Object.hasOwn(relation, 'relation')
+            ? relation.relation
+            : undefined
+        )
+        .filter((value) => typeof value === 'string')
+    ),
+  ].sort();
   let freshness = null;
   if (flags.image) {
     freshness = authoring.checkCegFreshness({ image: readBytes(flags.image), graph });
@@ -326,7 +377,23 @@ function packageCommand(authoring, flags) {
   const out = resolve(required(flags, 'out'));
   mkdirSync(out, { recursive: true });
   for (const [name, bytes] of Object.entries(packed.files)) {
-    writeFileSync(path.join(out, name), bytes);
+    if (
+      typeof name !== 'string' ||
+      name.length === 0 ||
+      name === '.' ||
+      name === '..' ||
+      name.includes('/') ||
+      name.includes('\\') ||
+      name.includes('\0') ||
+      path.isAbsolute(name)
+    ) {
+      throw new Error(`Invalid KAR package entry name "${name}".`);
+    }
+    const target = path.join(out, name);
+    if (lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error(`Refusing to write through symlink ${target}.`);
+    }
+    writeFileSync(target, bytes);
   }
   const report = { ok: true, output: out, manifest: packed.manifest };
   if (flags.json) console.log(JSON.stringify(report, null, 2));
@@ -438,17 +505,25 @@ function printDiagnostics(diagnostics) {
 }
 
 function buildPathFor(out) {
-  if (out.endsWith('.json')) return `${out.slice(0, -'.json'.length)}.build.json`;
+  if (/\.json$/i.test(out)) return `${out.slice(0, -'.json'.length)}.build.json`;
   return `${out}.build.json`;
 }
 
 function required(flags, name) {
-  if (!flags[name]) throw new Error(`Missing --${name}`);
+  if (
+    !flags ||
+    typeof flags !== 'object' ||
+    !Object.hasOwn(flags, name) ||
+    typeof flags[name] !== 'string' ||
+    flags[name].trim().length === 0
+  ) {
+    throw new Error(`Missing --${name}`);
+  }
   return flags[name];
 }
 
 function resolve(file) {
-  return path.resolve(process.cwd(), file);
+  return resolveUserPath(file);
 }
 
 function readBytes(file) {
