@@ -54,7 +54,14 @@ export async function watchBox(
   const signal = options.signal;
   if (signal?.aborted) return;
 
-  const log = options.onLog ?? (() => undefined);
+  const rawLog = options.onLog ?? (() => undefined);
+  const log = (line: string): void => {
+    try {
+      rawLog(line);
+    } catch {
+      // Never let a failing logger turn a background watch tick into an unhandled rejection.
+    }
+  };
   const now = options.now ?? (() => new Date());
   const output = path.resolve(config.output);
   const roots = watchRoots(config);
@@ -262,14 +269,283 @@ export async function watchBox(
   }
 }
 
-export function watchRoots(config: BoxConfig): string[] {
-  const roots = new Set<string>();
-  for (const name of SCOPE_NAMES) {
-    for (const root of config.scopes[name].roots) {
-      roots.add(path.resolve(root));
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const BOXED_VALUE_OF = [
+  String.prototype.valueOf,
+  Number.prototype.valueOf,
+  Boolean.prototype.valueOf,
+  Symbol.prototype.valueOf,
+  ...(typeof BigInt === 'function' ? [BigInt.prototype.valueOf] : []),
+];
+const PROBE_OBJ = {};
+const NOOP = (): void => {};
+
+function hasExoticBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
     }
   }
-  return [...roots].sort();
+  try {
+    if (value instanceof Error) return true;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [PROBE_OBJ]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [PROBE_OBJ]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
+  if (REGEXP_SOURCE) {
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
+  }
+  if (DATA_VIEW_BYTE_LENGTH) {
+    try {
+      REFLECT_APPLY(DATA_VIEW_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
+  }
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TAG, value, []) !== undefined) return true;
+    } catch {
+      /* not TypedArray */
+    }
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [PROBE_OBJ]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  for (const fn of BOXED_VALUE_OF) {
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
+  }
+  return false;
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function readOwnSafe(
+  target: object,
+  key: PropertyKey
+): { ok: true; present: boolean; value: unknown } | { ok: false } {
+  try {
+    const present = Reflect.apply(HAS_OWN, target, [key]) as boolean;
+    return {
+      ok: true,
+      present,
+      value: present
+        ? (target as Record<PropertyKey, unknown>)[key]
+        : undefined,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function isPlainNonArrayObject(
+  value: unknown
+): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = OBJ_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    return !hasExoticBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+export function watchRoots(config: BoxConfig): string[] {
+  if (!isPlainNonArrayObject(config)) {
+    throw new BoxError('BOX_CONFIG', 'Box config must be an object.');
+  }
+  const scopesRead = readOwnSafe(config, 'scopes');
+  if (!scopesRead.ok || !isPlainNonArrayObject(scopesRead.value)) {
+    throw new BoxError('BOX_CONFIG', 'Box config scopes must be an object.');
+  }
+  const scopes = scopesRead.value;
+  const roots = new Map<string, string>();
+  const caseInsensitive = process.platform === 'win32';
+  for (const name of SCOPE_NAMES) {
+    const scopeRead = readOwnSafe(scopes, name);
+    if (!scopeRead.ok || !isPlainNonArrayObject(scopeRead.value)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    const scopeRootsRead = readOwnSafe(scopeRead.value, 'roots');
+    if (!scopeRootsRead.ok || !isArraySafe(scopeRootsRead.value)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    const scopeRoots = scopeRootsRead.value;
+    let len: number;
+    try {
+      len = scopeRoots.length;
+    } catch {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+      throw new BoxError(
+        'BOX_CONFIG',
+        `Box scope "${name}" roots must be an array of paths.`
+      );
+    }
+    for (let index = 0; index < len; index += 1) {
+      const entryRead = readOwnSafe(scopeRoots, index);
+      if (!entryRead.ok || !entryRead.present) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box scope "${name}" roots must not be sparse.`
+        );
+      }
+      const root = entryRead.value;
+      if (
+        typeof root !== 'string' ||
+        root.trim().length === 0 ||
+        root.includes('\0')
+      ) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          `Box scope "${name}" root must be a non-empty NUL-free path.`
+        );
+      }
+      const resolved = path.resolve(root);
+      const dedupKey = caseInsensitive ? resolved.toLowerCase() : resolved;
+      if (!roots.has(dedupKey)) roots.set(dedupKey, resolved);
+    }
+  }
+  return [...roots.values()].sort();
 }
 
 function insideOutput(target: string, output: string): boolean {
@@ -283,7 +559,13 @@ function insideOutput(target: string, output: string): boolean {
 }
 
 function checkedMs(value: number, label: string): number {
-  if (!Number.isInteger(value) || value < 0 || value > MAX_WATCH_MS) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isInteger(value) ||
+    Object.is(value, -0) ||
+    value < 0 ||
+    value > MAX_WATCH_MS
+  ) {
     throw new BoxError(
       'BOX_CONFIG',
       `--${label} must be a whole number of milliseconds from 0 to ${MAX_WATCH_MS}.`
