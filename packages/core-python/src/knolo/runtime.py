@@ -14,6 +14,9 @@ from .tokenize import normalize, tokenize
 
 _UINT32 = struct.Struct("<I")
 _MISSING = object()
+_MAX_LEGACY_PACK_VERSION = 3
+_MAX_POSTINGS_COUNT = 128 * 1024 * 1024
+_MAX_BLOCKS_COUNT = 10_000_000
 
 
 def mount_pack(source: str | os.PathLike[str] | bytes | bytearray | memoryview) -> Pack:
@@ -40,11 +43,15 @@ def mount_pack_from_bytes(data: bytes | bytearray | memoryview) -> Pack:
     lexicon = _parse_lexicon(lexicon_payload)
 
     post_count, offset = _read_u32(view, offset)
+    if post_count > _MAX_POSTINGS_COUNT:
+        raise InvalidPackError("legacy postings declaration exceeds safety limit")
     postings = tuple(_read_u32_array(view, offset, post_count))
     offset += post_count * 4
 
     blocks_payload, offset = _read_json_section(view, offset, "blocks")
     blocks, headings, doc_ids, namespaces, block_token_lens = _parse_blocks(blocks_payload)
+    if len(blocks) > _MAX_BLOCKS_COUNT or meta.stats.blocks != len(blocks):
+        raise InvalidPackError("invalid legacy pack block count")
 
     return Pack(
         meta=meta,
@@ -280,7 +287,12 @@ def _parse_meta(payload: Any) -> PackMeta:
     if not isinstance(payload, dict):
         raise InvalidPackError("meta must be a JSON object")
 
-    version = _require_int(payload.get("version"), "meta.version", minimum=1)
+    version = _require_int(
+        payload.get("version"),
+        "meta.version",
+        minimum=1,
+        maximum=_MAX_LEGACY_PACK_VERSION,
+    )
     stats_payload = payload.get("stats")
     if not isinstance(stats_payload, dict):
         raise InvalidPackError("meta.stats must be a JSON object")
@@ -429,11 +441,19 @@ def _optional_int(value: Any, *, minimum: int | None = None) -> int | None:
     return value
 
 
-def _require_int(value: Any, field_name: str, *, minimum: int | None = None) -> int:
+def _require_int(
+    value: Any,
+    field_name: str,
+    *,
+    minimum: int | None = None,
+    maximum: int | None = None,
+) -> int:
     if not _is_int(value):
         raise InvalidPackError(f"{field_name} must be an integer")
     if minimum is not None and value < minimum:
         raise InvalidPackError(f"{field_name} must be >= {minimum}")
+    if maximum is not None and value > maximum:
+        raise InvalidPackError(f"{field_name} must be <= {maximum}")
     return value
 
 

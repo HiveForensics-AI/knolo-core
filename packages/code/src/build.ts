@@ -1,13 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
-import {
-  lstat,
-  mkdir,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
   buildPack,
@@ -25,7 +17,7 @@ import {
 
 export const PACK_NAME = 'workspace.knolo';
 export const PIN_NAME = 'workspace.pin.json';
-const SHA256_DIGEST = /^sha256-[0-9a-f]{64}$/u;
+const SHA256_DIGEST_PATTERN = /^sha256-[a-f0-9]{64}$/u;
 
 export type CodePin = {
   version: 1;
@@ -61,24 +53,11 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
     docs: chunks.length,
     chunkers: [PYTHON_CHUNKER, typescriptChunkerId()].sort(),
   };
-  const realRoot = await realpath(resolved);
-  const directory = path.join(realRoot, '.knolo');
-  const exists = await assertRealDirectory(directory, realRoot, true);
-  if (!exists) {
-    try {
-      await mkdir(directory);
-    } catch (error) {
-      if (!isAlreadyExists(error)) throw error;
-    }
-    await assertRealDirectory(directory, realRoot, false);
-  }
-  const packPath = path.join(directory, PACK_NAME);
-  const pinPath = path.join(directory, PIN_NAME);
-  await assertRealFile(packPath, realRoot, true);
-  await assertRealFile(pinPath, realRoot, true);
-  await writeAtomic(packPath, bytes);
+  const directory = path.join(resolved, '.knolo');
+  await mkdir(directory, { recursive: true });
+  await writeAtomic(path.join(directory, PACK_NAME), bytes);
   await writeAtomic(
-    pinPath,
+    path.join(directory, PIN_NAME),
     Buffer.from(`${JSON.stringify(pin, null, 2)}\n`, 'utf8')
   );
   return pin;
@@ -86,33 +65,13 @@ export async function buildCodeImage(root: string): Promise<CodePin> {
 
 export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
   const resolved = path.resolve(root);
-  let realRoot: string;
-  try {
-    realRoot = await realpath(resolved);
-  } catch (error) {
-    if (isNotFound(error)) {
-      throw new CodeImageError(
-        'CODE_NOT_BUILT',
-        'No code image pin exists for this workspace.'
-      );
-    }
-    throw new CodeImageError(
-      'CODE_IMAGE_FAILED',
-      'The code image request failed.'
-    );
-  }
-  const directory = path.join(realRoot, '.knolo');
-  await assertRealDirectory(directory, realRoot, false);
-  const packPath = path.join(directory, PACK_NAME);
-  const pinPath = path.join(directory, PIN_NAME);
-  await assertRealFile(packPath, realRoot, false);
-  await assertRealFile(pinPath, realRoot, false);
+  const directory = path.join(resolved, '.knolo');
   let packBytes: Buffer;
   let pinBytes: Buffer;
   try {
     [packBytes, pinBytes] = await Promise.all([
-      readFile(packPath),
-      readFile(pinPath),
+      readFile(path.join(directory, PACK_NAME)),
+      readFile(path.join(directory, PIN_NAME)),
     ]);
   } catch (error) {
     if (isNotFound(error)) {
@@ -126,7 +85,18 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
       'The code image request failed.'
     );
   }
-  const pin = parsePin(pinBytes.toString('utf8'));
+  let pinText: string;
+  try {
+    pinText = new TextDecoder('utf-8', { fatal: true })
+      .decode(pinBytes)
+      .replace(/^\uFEFF/, '');
+  } catch {
+    throw new CodeImageError(
+      'CODE_PIN_MISMATCH',
+      'The code image pin is not valid UTF-8.'
+    );
+  }
+  const pin = parsePin(pinText);
   const fileSha256 = sha256(packBytes);
   if (fileSha256 !== pin.fileSha256) {
     throw new CodeImageError(
@@ -147,12 +117,6 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
     throw new CodeImageError(
       'CODE_PIN_MISMATCH',
       'The code image digest does not match the pin.'
-    );
-  }
-  if (pack.blocks.length !== pin.docs) {
-    throw new CodeImageError(
-      'CODE_PIN_MISMATCH',
-      'The code image document count does not match the pin.'
     );
   }
   return { root: resolved, pack, pin, chunksByHeading: new Map() };
@@ -188,20 +152,35 @@ function parsePin(text: string): CodePin {
       'The code image pin is unreadable.'
     );
   }
-  const pin = value as Partial<CodePin>;
+  const record = value as Record<string, unknown>;
+  const version = Object.hasOwn(record, 'version') ? record.version : undefined;
+  const fileSha256 = Object.hasOwn(record, 'fileSha256')
+    ? record.fileSha256
+    : undefined;
+  const packDigest = Object.hasOwn(record, 'packDigest')
+    ? record.packDigest
+    : undefined;
+  const docs = Object.hasOwn(record, 'docs') ? record.docs : undefined;
+  const chunkers = Object.hasOwn(record, 'chunkers')
+    ? record.chunkers
+    : undefined;
   if (
-    pin.version !== 1 ||
-    typeof pin.fileSha256 !== 'string' ||
-    !SHA256_DIGEST.test(pin.fileSha256) ||
-    typeof pin.packDigest !== 'string' ||
-    !SHA256_DIGEST.test(pin.packDigest) ||
-    typeof pin.docs !== 'number' ||
-    !Number.isSafeInteger(pin.docs) ||
-    pin.docs < 1 ||
-    !Array.isArray(pin.chunkers) ||
-    pin.chunkers.length === 0 ||
-    !pin.chunkers.every(
-      (entry) => typeof entry === 'string' && entry.length > 0
+    version !== 1 ||
+    typeof fileSha256 !== 'string' ||
+    !SHA256_DIGEST_PATTERN.test(fileSha256) ||
+    typeof packDigest !== 'string' ||
+    !SHA256_DIGEST_PATTERN.test(packDigest) ||
+    typeof docs !== 'number' ||
+    !Number.isSafeInteger(docs) ||
+    Object.is(docs, -0) ||
+    docs < 0 ||
+    !Array.isArray(chunkers) ||
+    chunkers.length === 0 ||
+    !chunkers.every(
+      (item, index) =>
+        Object.hasOwn(chunkers, index) &&
+        typeof item === 'string' &&
+        item.trim().length > 0
     )
   ) {
     throw new CodeImageError(
@@ -211,101 +190,20 @@ function parsePin(text: string): CodePin {
   }
   return {
     version: 1,
-    fileSha256: pin.fileSha256,
-    packDigest: pin.packDigest,
-    docs: pin.docs,
-    chunkers: [...pin.chunkers],
+    fileSha256,
+    packDigest,
+    docs,
+    chunkers: [...chunkers],
   };
 }
 
-async function assertRealDirectory(
-  directory: string,
-  realRoot: string,
-  allowMissing: boolean
-): Promise<boolean> {
-  let stat;
-  try {
-    stat = await lstat(directory);
-  } catch (error) {
-    if (isNotFound(error)) {
-      if (allowMissing) return false;
-      throw new CodeImageError(
-        'CODE_NOT_BUILT',
-        'No code image pin exists for this workspace.'
-      );
-    }
-    throw new CodeImageError(
-      'CODE_IMAGE_FAILED',
-      'The code image request failed.'
-    );
-  }
-  if (stat.isSymbolicLink() || !stat.isDirectory()) {
-    throw new CodeImageError(
-      'CODE_PATH_ESCAPE',
-      '.knolo must be a directory inside the workspace root.'
-    );
-  }
-  const realDir = await realpath(directory);
-  if (escapesRoot(path.relative(realRoot, realDir))) {
-    throw new CodeImageError(
-      'CODE_PATH_ESCAPE',
-      '.knolo points outside the workspace root.'
-    );
-  }
-  return true;
-}
-
-async function assertRealFile(
-  filePath: string,
-  realRoot: string,
-  allowMissing: boolean
-): Promise<void> {
-  let stat;
-  try {
-    stat = await lstat(filePath);
-  } catch (error) {
-    if (isNotFound(error)) {
-      if (allowMissing) return;
-      throw new CodeImageError(
-        'CODE_NOT_BUILT',
-        'No code image pin exists for this workspace.'
-      );
-    }
-    throw new CodeImageError(
-      'CODE_IMAGE_FAILED',
-      'The code image request failed.'
-    );
-  }
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    throw new CodeImageError(
-      'CODE_PATH_ESCAPE',
-      'The code image artifact path must not use a symlink.'
-    );
-  }
-  const realFile = await realpath(filePath);
-  if (escapesRoot(path.relative(realRoot, realFile))) {
-    throw new CodeImageError(
-      'CODE_PATH_ESCAPE',
-      'The code image artifact points outside the workspace root.'
-    );
-  }
-}
-
-function escapesRoot(relative: string): boolean {
-  return (
-    relative === '..' ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  );
-}
-
 async function writeAtomic(filePath: string, bytes: Uint8Array): Promise<void> {
-  const temporary = `${filePath}.${process.pid}.${randomBytes(8).toString('hex')}.tmp`;
-  await writeFile(temporary, bytes, { flag: 'wx' });
+  const temporary = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
+    await writeFile(temporary, bytes, { flag: 'wx' });
     await rename(temporary, filePath);
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {});
+    await unlink(temporary).catch(() => {});
     throw error;
   }
 }
@@ -316,14 +214,5 @@ function isNotFound(error: unknown): boolean {
     error !== null &&
     'code' in error &&
     error.code === 'ENOENT'
-  );
-}
-
-function isAlreadyExists(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    'code' in error &&
-    error.code === 'EEXIST'
   );
 }

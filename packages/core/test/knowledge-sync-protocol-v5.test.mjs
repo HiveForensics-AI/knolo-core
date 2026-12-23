@@ -21,8 +21,10 @@ import {
   KnowledgeSyncReplayCacheV1,
   verifyKnowledgeSyncExchangeWithEd25519,
   verifyKnowledgeSyncRequestV5,
+  verifyKnowledgeSyncRequestV5Async,
   verifyKnowledgeSyncRequestWithEd25519,
   verifyKnowledgeSyncResponseV5,
+  verifyKnowledgeSyncResponseV5Async,
   verifyKnowledgeSyncResponseWithEd25519,
 } from '../dist/index.js';
 
@@ -394,4 +396,73 @@ test('V5 sync protocol fails closed on omitted keyringRoot when pinned, malforme
     wantObjectIds: pinnedRequest.wantObjectIds,
   };
   assert.throws(() => decodeKnowledgeSyncRequestV1(canonicalCbor(forgedWireRequest)), /request ID mismatch/i);
+});
+
+test('V5 sync request and response verification require strict boolean true from verifySignature', async () => {
+  const local = await makeKey();
+  const peer = await makeKey();
+  const image = createKnowledgeImageV5({ objects: [{ kind: 'metadata', bytes: new TextEncoder().encode('base'), meta: {} }] });
+  const summary = createKnowledgeSyncSummaryV1(image);
+  const request = await signKnowledgeSyncRequestWithEd25519(
+    createKnowledgeSyncRequestV1({
+      version: 1,
+      kind: 'sync-request',
+      sender: 'local',
+      summary,
+      wantObjectIds: [],
+      wantEventIds: [],
+      algorithm: 'Ed25519',
+      keyId: 'local-1',
+      nonce: Uint8Array.from([1, 2, 3, 4]),
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    local.pair.privateKey,
+    webcrypto
+  );
+  const response = await signKnowledgeSyncResponseWithEd25519(
+    createKnowledgeSyncResponseV1({
+      request,
+      version: 1,
+      kind: 'sync-response',
+      responder: 'peer',
+      summary,
+      relation: 'equal',
+      objectIds: [],
+      eventIds: [],
+      algorithm: 'Ed25519',
+      keyId: 'peer-1',
+      issuedAt: 100,
+      expiresAt: 300,
+    }),
+    peer.pair.privateKey,
+    webcrypto
+  );
+
+  for (const verifySignature of [async () => false, async () => true, () => 'false', () => 1, () => ({})]) {
+    assert.throws(
+      () => verifyKnowledgeSyncRequestV5(request, { now: 150, resolveKey: () => local.publicKey, verifySignature }),
+      /signature verification failed/i
+    );
+    assert.throws(
+      () => verifyKnowledgeSyncResponseV5(request, response, { now: 150, resolveKey: () => peer.publicKey, verifySignature }),
+      /signature verification failed/i
+    );
+  }
+
+  for (const verifySignature of [async () => 'false', async () => 1, async () => ({}), () => 'true']) {
+    await assert.rejects(
+      () => verifyKnowledgeSyncRequestV5Async(request, { now: 150, resolveKey: () => local.publicKey, verifySignature }),
+      /signature verification failed/i
+    );
+    await assert.rejects(
+      () => verifyKnowledgeSyncResponseV5Async(request, response, { now: 150, resolveKey: () => peer.publicKey, verifySignature }),
+      /signature verification failed/i
+    );
+  }
+
+  verifyKnowledgeSyncRequestV5(request, { now: 150, resolveKey: () => local.publicKey, verifySignature: () => true });
+  verifyKnowledgeSyncResponseV5(request, response, { now: 150, resolveKey: () => peer.publicKey, verifySignature: () => true });
+  await verifyKnowledgeSyncRequestV5Async(request, { now: 150, resolveKey: () => local.publicKey, verifySignature: async () => true });
+  await verifyKnowledgeSyncResponseV5Async(request, response, { now: 150, resolveKey: () => peer.publicKey, verifySignature: async () => true });
 });

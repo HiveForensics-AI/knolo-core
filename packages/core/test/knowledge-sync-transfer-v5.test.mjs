@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   KnowledgeSyncReplayCacheV1,
+  canonicalCbor,
   createKnowledgeImageV5,
   createKnowledgeSyncRequestV1,
   createKnowledgeSyncResponseV1,
@@ -166,4 +167,43 @@ test('V5 sync image transfer rejects forged response summary fields and omitted 
   );
   assert.equal(transportCalled, false);
   assert.equal(unpinnedCache.size, 0);
+});
+
+test('V5 sync replay cache rejects negative times, -0, duplicate or null initial entries, and non-canonical CBOR', () => {
+  const id = 'sha256-' + '4'.repeat(64);
+  const cache = new KnowledgeSyncReplayCacheV1({ maxEntries: 2 });
+
+  // Negative and -0 clocks are rejected; 0 remains valid.
+  assert.throws(() => cache.has(id, -1), /non-negative safe integer/i);
+  assert.throws(() => cache.has(id, -0), /non-negative safe integer/i);
+  assert.throws(() => cache.acceptVerifiedRequest({ requestId: id, expiresAt: 10 }, -1), /non-negative safe integer/i);
+  assert.equal(cache.has(id, 0), false);
+  cache.acceptVerifiedRequest({ requestId: id, expiresAt: 10 }, 0);
+  assert.equal(cache.has(id, 0), true);
+
+  // Duplicate, null, and -0 initial entries are rejected.
+  assert.throws(
+    () => new KnowledgeSyncReplayCacheV1({ maxEntries: 4 }, [{ requestId: id, expiresAt: 10 }, { requestId: id, expiresAt: 20 }]),
+    /malformed V5 sync replay state entries/i
+  );
+  assert.throws(
+    () => new KnowledgeSyncReplayCacheV1({ maxEntries: 4 }, [null]),
+    /malformed V5 sync replay state entries/i
+  );
+  assert.throws(
+    () => new KnowledgeSyncReplayCacheV1({ maxEntries: 4 }, [{ requestId: id, expiresAt: -0 }]),
+    /malformed V5 sync replay state entries/i
+  );
+
+  // Non-canonical CBOR with extra unknown fields is rejected on deserialize.
+  const snap = cache.snapshot();
+  const extraFieldBytes = canonicalCbor({ ...snap, unexpected: true });
+  assert.throws(
+    () => deserializeKnowledgeSyncReplayStateV1(extraFieldBytes),
+    /non-canonical/i
+  );
+  assert.deepEqual(
+    deserializeKnowledgeSyncReplayStateV1(serializeKnowledgeSyncReplayStateV1(snap)),
+    snap
+  );
 });

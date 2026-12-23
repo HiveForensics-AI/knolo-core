@@ -1,5 +1,4 @@
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { CodeImageError } from './errors.js';
 import { createCodeMcpServer } from './server.js';
 import {
   codeImageBuild,
@@ -7,7 +6,6 @@ import {
   codeImageQuery,
   codeImageStatus,
   codeImageStructure,
-  failure,
   type CodeToolFailure,
   type CodeToolResult,
 } from './tools.js';
@@ -25,42 +23,29 @@ Commands:
 
 The mcp command speaks JSON-RPC on stdout. Other commands print one JSON object.`;
 
-const COMMAND_FLAGS: Record<string, ReadonlySet<string>> = {
-  build: new Set(['--root']),
-  status: new Set(['--root']),
-  query: new Set(['--root', '--path', '--type', '--top-k']),
-  structure: new Set(['--root']),
-  expand: new Set(['--root', '--start', '--end']),
-};
-
 export async function main(argv: readonly string[]): Promise<number> {
-  if (argv.length === 0 || hasHelpFlag(argv)) {
+  if (argv.length === 0 || argv.includes('--help') || argv.includes('-h')) {
     console.error(USAGE);
     return argv.length === 0 ? 1 : 0;
   }
-  const [command = '', ...rest] = argv;
+  const [command, ...rest] = argv;
   if (command === 'mcp') {
-    if (rest.length > 0) {
-      console.log(
-        JSON.stringify({
-          ok: false,
-          error: 'CODE_QUERY',
-          message: 'mcp does not accept additional arguments.',
-        } satisfies CodeToolFailure)
-      );
-      return 1;
-    }
     serveStdio(() => createCodeMcpServer());
     console.error('knolo-code: serving stdio');
     return 0;
   }
+  const parsed = parseArgs(rest);
   try {
-    const parsed = parseArgs(command, rest);
-    const result = await run(command, parsed);
+    const result = await run(command ?? '', parsed);
     console.log(JSON.stringify(result));
     return result.ok ? 0 : 1;
-  } catch (error) {
-    console.log(JSON.stringify(failure(error)));
+  } catch {
+    const failed: CodeToolFailure = {
+      ok: false,
+      error: 'CODE_IMAGE_FAILED',
+      message: 'The code image request failed.',
+    };
+    console.log(JSON.stringify(failed));
     return 1;
   }
 }
@@ -69,26 +54,8 @@ async function run(
   command: string,
   parsed: ParsedArgs
 ): Promise<CodeToolResult | CodeToolFailure> {
-  if (command === 'build') {
-    if (parsed.positionals.length > 0) {
-      return {
-        ok: false,
-        error: 'CODE_QUERY',
-        message: 'build does not accept positional arguments.',
-      };
-    }
-    return codeImageBuild(parsed.root);
-  }
-  if (command === 'status') {
-    if (parsed.positionals.length > 0) {
-      return {
-        ok: false,
-        error: 'CODE_QUERY',
-        message: 'status does not accept positional arguments.',
-      };
-    }
-    return codeImageStatus(parsed.root);
-  }
+  if (command === 'build') return codeImageBuild(parsed.root);
+  if (command === 'status') return codeImageStatus(parsed.root);
   if (command === 'query') {
     const query = parsed.positionals.join(' ');
     if (!query) {
@@ -107,26 +74,28 @@ async function run(
     });
   }
   if (command === 'structure') {
-    if (parsed.positionals.length !== 1 || !parsed.positionals[0]) {
+    const target = parsed.positionals[0];
+    if (!target) {
       return {
         ok: false,
         error: 'CODE_QUERY',
-        message: 'structure requires one path or symbol.',
+        message: 'structure requires a path or symbol.',
       };
     }
-    return codeImageStructure(parsed.positionals[0], parsed.root);
+    return codeImageStructure(target, parsed.root);
   }
   if (command === 'expand') {
-    if (parsed.positionals.length !== 1 || !parsed.positionals[0]) {
+    const chunkId = parsed.positionals[0];
+    if (!chunkId) {
       return {
         ok: false,
         error: 'CODE_QUERY',
-        message: 'expand requires one chunk id.',
+        message: 'expand requires a chunk id.',
       };
     }
     return codeImageExpand({
       root: parsed.root,
-      chunkId: parsed.positionals[0],
+      chunkId,
       ...(parsed.start === undefined ? {} : { start: parsed.start }),
       ...(parsed.end === undefined ? {} : { end: parsed.end }),
     });
@@ -148,80 +117,32 @@ type ParsedArgs = {
   positionals: string[];
 };
 
-function hasHelpFlag(argv: readonly string[]): boolean {
-  for (const token of argv) {
-    if (token === '--') return false;
-    if (token === '--help' || token === '-h') return true;
-  }
-  return false;
-}
-
-function parseArgs(command: string, argv: readonly string[]): ParsedArgs {
-  const allowed = COMMAND_FLAGS[command];
-  if (!allowed) {
-    throw new CodeImageError('CODE_QUERY', `Unknown command ${command}.`);
-  }
+function parseArgs(argv: readonly string[]): ParsedArgs {
   const parsed: ParsedArgs = { positionals: [] };
-  let afterSeparator = false;
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] ?? '';
-    if (!afterSeparator && token === '--') {
-      afterSeparator = true;
-      continue;
+    const next = argv[index + 1];
+    if (token === '--root' && next) {
+      parsed.root = next;
+      index += 1;
+    } else if (token === '--path' && next) {
+      parsed.path = next;
+      index += 1;
+    } else if (token === '--type' && next) {
+      parsed.type = next as CodeKind;
+      index += 1;
+    } else if (token === '--top-k' && next) {
+      parsed.topK = Number(next);
+      index += 1;
+    } else if (token === '--start' && next) {
+      parsed.start = Number(next);
+      index += 1;
+    } else if (token === '--end' && next) {
+      parsed.end = Number(next);
+      index += 1;
+    } else {
+      parsed.positionals.push(token);
     }
-    if (!afterSeparator && token.startsWith('-')) {
-      if (!allowed.has(token)) {
-        throw new CodeImageError(
-          'CODE_QUERY',
-          `Unknown or unsupported option ${token}.`
-        );
-      }
-      const next = argv[index + 1];
-      if (token === '--root' || token === '--path' || token === '--type') {
-        if (next === undefined || next.length === 0 || next.startsWith('--')) {
-          throw new CodeImageError('CODE_QUERY', `${token} requires a value.`);
-        }
-        if (token === '--root') parsed.root = next;
-        else if (token === '--path') parsed.path = next;
-        else parsed.type = next as CodeKind;
-        index += 1;
-        continue;
-      }
-      if (token === '--top-k') {
-        if (next === undefined || next.startsWith('--')) {
-          throw new CodeImageError('CODE_QUERY', `${token} requires a value.`);
-        }
-        parsed.topK = parseIntegerOption(token, next, 'CODE_QUERY');
-        index += 1;
-        continue;
-      }
-      if (token === '--start' || token === '--end') {
-        if (next === undefined || next.startsWith('--')) {
-          throw new CodeImageError('CODE_QUERY', `${token} requires a value.`);
-        }
-        const value = parseIntegerOption(token, next, 'CODE_RANGE');
-        if (token === '--start') parsed.start = value;
-        else parsed.end = value;
-        index += 1;
-        continue;
-      }
-    }
-    parsed.positionals.push(token);
   }
   return parsed;
-}
-
-function parseIntegerOption(
-  flag: string,
-  raw: string,
-  code: 'CODE_QUERY' | 'CODE_RANGE'
-): number {
-  if (!/^-?\d+$/u.test(raw)) {
-    throw new CodeImageError(code, `${flag} must be an integer.`);
-  }
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value)) {
-    throw new CodeImageError(code, `${flag} must be a safe integer.`);
-  }
-  return value;
 }

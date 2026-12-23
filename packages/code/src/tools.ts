@@ -12,7 +12,6 @@ import type { CodeKind } from './scan.js';
 
 export const TOKEN_ESTIMATOR = 'code-image-tokens-v1';
 export const MAX_RESPONSE_BYTES = 16 * 1024;
-const MAX_CACHE_ENTRIES = 256;
 const KINDS = new Set<CodeKind>([
   'structure',
   'class',
@@ -78,22 +77,7 @@ type ExpandInput = {
   end?: number;
 };
 
-type IndexedChunk = {
-  blockId: number;
-  chunk: CodeToolChunk;
-};
-
 const cache = new Map<string, string>();
-
-function cacheSet(key: string, value: string): void {
-  if (cache.has(key)) {
-    cache.delete(key);
-  } else if (cache.size >= MAX_CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
-  }
-  cache.set(key, value);
-}
 
 export function estimateTokens(text: string): number {
   return Math.ceil(Buffer.byteLength(text, 'utf8') / 4);
@@ -134,27 +118,35 @@ export async function codeImageQuery(
   input: QueryInput
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
-    if (typeof input.query !== 'string' || input.query.trim().length === 0) {
-      throw new CodeImageError('CODE_QUERY', 'query must be non-empty text.');
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new CodeImageError('CODE_QUERY', 'input must be an object.');
     }
+    if (typeof input.query !== 'string') {
+      throw new CodeImageError('CODE_QUERY', 'query must be a string.');
+    }
+    if (input.path !== undefined && typeof input.path !== 'string') {
+      throw new CodeImageError('CODE_QUERY', 'path must be a string.');
+    }
+    const loaded = await loadCodeImage(resolveRoot(input.root));
     const topK = input.topK ?? 5;
-    if (!Number.isSafeInteger(topK) || topK < 1 || topK > 20) {
+    if (
+      typeof topK !== 'number' ||
+      !Number.isSafeInteger(topK) ||
+      Object.is(topK, -0) ||
+      topK < 1 ||
+      topK > 20
+    ) {
       throw new CodeImageError(
         'CODE_QUERY',
         'topK must be an integer from 1 to 20.'
       );
     }
     if (
-      input.path !== undefined &&
-      (typeof input.path !== 'string' || input.path.length === 0)
+      input.type !== undefined &&
+      (typeof input.type !== 'string' || !KINDS.has(input.type))
     ) {
-      throw new CodeImageError('CODE_QUERY', 'path must be a non-empty path.');
-    }
-    if (input.type !== undefined && !KINDS.has(input.type)) {
       throw new CodeImageError('CODE_QUERY', 'type is not a code chunk kind.');
     }
-    const loaded = await loadCodeImage(resolveRoot(input.root));
-    const indexed = indexPackChunks(loaded.pack);
     const key = cacheKey(loaded.pin.packDigest, 'code_image_query', {
       query: input.query,
       topK,
@@ -176,30 +168,14 @@ export async function codeImageQuery(
     } catch {
       throw new CodeImageError('CODE_RECEIPT', 'Receipt verification failed.');
     }
-    if (
-      queried.receipt.packDigest !== loaded.pin.packDigest ||
-      queried.hits.length !== queried.receipt.hits.length ||
-      queried.hits.some(
-        (hit, index) => hit.blockId !== queried.receipt.hits[index]?.blockId
-      )
-    ) {
-      throw new CodeImageError('CODE_RECEIPT', 'Receipt verification failed.');
-    }
-    const chunks = queried.hits.map((hit) => {
-      const entry = indexed[hit.blockId];
-      if (!entry) {
-        throw new CodeImageError(
-          'CODE_RECEIPT',
-          'Receipt verification failed.'
-        );
-      }
-      return entry.chunk;
-    });
+    const chunks = queried.hits.map((hit) =>
+      chunkFromBlock(loaded.pack, hit.blockId)
+    );
     const result = finish('code_image_query', chunks, {
       packDigest: loaded.pin.packDigest,
       receipt: queried.receipt,
     });
-    cacheSet(key, JSON.stringify(result));
+    cache.set(key, JSON.stringify(result));
     return result;
   } catch (error) {
     return failure(error);
@@ -211,43 +187,36 @@ export async function codeImageStructure(
   root?: string
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
-    if (typeof pathOrSymbol !== 'string' || pathOrSymbol.trim().length === 0) {
+    if (typeof pathOrSymbol !== 'string' || !pathOrSymbol) {
       throw new CodeImageError(
         'CODE_QUERY',
-        'pathOrSymbol must be non-empty text.'
+        'pathOrSymbol must be a non-empty string.'
       );
     }
     const loaded = await loadCodeImage(resolveRoot(root));
-    const indexed = indexPackChunks(loaded.pack);
     const key = cacheKey(loaded.pin.packDigest, 'code_image_structure', {
       pathOrSymbol,
     });
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
-    const structures = indexed.filter(
-      (entry) => entry.chunk.kind === 'structure'
-    );
-    const exact = structures.find((entry) => entry.chunk.path === pathOrSymbol);
+    const structures = blocksOfKind(loaded.pack, 'structure');
+    const exact = structures.find((chunk) => chunk.path === pathOrSymbol);
     const selected =
       exact ??
       structures
-        .filter((entry) => containsSymbol(entry.chunk.text, pathOrSymbol))
-        .sort((left, right) =>
-          compareText(left.chunk.path, right.chunk.path)
-        )[0];
+        .filter((chunk) => containsSymbol(chunk.text, pathOrSymbol))
+        .sort((left, right) => compareText(left.path, right.path))[0];
     if (!selected) {
       throw new CodeImageError(
         'CODE_NOT_FOUND',
         'No structure block matches that path or symbol.'
       );
     }
-    const receipt = blockReceipt(loaded.pack, selected.blockId, selected.chunk);
-    verifyBlockReceipt(loaded.pack, receipt, selected.chunk);
-    const result = finish('code_image_structure', [selected.chunk], {
+    const result = finish('code_image_structure', [selected], {
       packDigest: loaded.pin.packDigest,
-      receipt,
+      receipt: blockReceipt(loaded.pack, selected),
     });
-    cacheSet(key, JSON.stringify(result));
+    cache.set(key, JSON.stringify(result));
     return result;
   } catch (error) {
     return failure(error);
@@ -258,44 +227,51 @@ export async function codeImageExpand(
   input: ExpandInput
 ): Promise<CodeToolResult | CodeToolFailure> {
   try {
-    if (typeof input.chunkId !== 'string' || input.chunkId.length === 0) {
-      throw new CodeImageError('CODE_QUERY', 'chunkId must be non-empty.');
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new CodeImageError('CODE_QUERY', 'input must be an object.');
     }
-    validateExpandBounds(input.start, input.end);
+    if (typeof input.chunkId !== 'string' || !input.chunkId) {
+      throw new CodeImageError(
+        'CODE_QUERY',
+        'chunkId must be a non-empty string.'
+      );
+    }
+    // Validate before building a JSON cache key: -0 becomes 0 and
+    // non-finite numbers become null, just like omitted offsets.
+    const { start, end } = input;
+    validateOffset(start);
+    validateOffset(end);
     const loaded = await loadCodeImage(resolveRoot(input.root));
-    const indexed = indexPackChunks(loaded.pack);
     const key = cacheKey(loaded.pin.packDigest, 'code_image_expand', {
       chunkId: input.chunkId,
-      start: input.start ?? null,
-      end: input.end ?? null,
+      start: start ?? null,
+      end: end ?? null,
     });
     const cached = cache.get(key);
     if (cached) return JSON.parse(cached) as CodeToolResult;
-    const found = findChunk(indexed, input.chunkId);
-    const receipt = blockReceipt(loaded.pack, found.blockId, found.chunk);
-    verifyBlockReceipt(loaded.pack, receipt, found.chunk);
-    let text = found.chunk.text;
+    const found = findChunk(loaded.pack, input.chunkId);
+    const receipt = blockReceipt(loaded.pack, found);
+    verifyBlockReceipt(loaded.pack, receipt, found.text);
+    let text = found.text;
     let byteStart: number | undefined;
     let byteEnd: number | undefined;
-    if (input.start !== undefined || input.end !== undefined) {
-      const start = input.start ?? 0;
-      const end = input.end ?? Buffer.byteLength(found.chunk.text, 'utf8');
-      text = sliceUtf8(found.chunk.text, start, end);
-      byteStart = start;
-      byteEnd = end;
+    if (start !== undefined || end !== undefined) {
+      byteStart = start ?? 0;
+      byteEnd = end ?? Buffer.byteLength(found.text, 'utf8');
+      text = sliceUtf8(found.text, byteStart, byteEnd);
     }
     const result = finish(
       'code_image_expand',
       [
         {
-          ...found.chunk,
+          ...found,
           text,
           ...(byteStart === undefined ? {} : { byteStart, byteEnd }),
         },
       ],
       { packDigest: loaded.pin.packDigest, receipt }
     );
-    cacheSet(key, JSON.stringify(result));
+    cache.set(key, JSON.stringify(result));
     return result;
   } catch (error) {
     return failure(error);
@@ -362,53 +338,30 @@ function pinResult(tool: string, pin: CodePin): CodeToolResult {
   });
 }
 
-function indexPackChunks(pack: Pack): IndexedChunk[] {
-  const indexed: IndexedChunk[] = [];
-  const seenIds = new Set<string>();
+function blocksOfKind(pack: Pack, kind: CodeKind): CodeToolChunk[] {
+  const chunks: CodeToolChunk[] = [];
   for (let blockId = 0; blockId < pack.blocks.length; blockId += 1) {
     const chunk = chunkFromBlock(pack, blockId);
-    if (seenIds.has(chunk.id)) {
-      throw new CodeImageError(
-        'CODE_RECEIPT',
-        'Duplicate chunk id in code image.'
-      );
-    }
-    seenIds.add(chunk.id);
-    indexed.push({ blockId, chunk });
+    if (chunk.kind === kind) chunks.push(chunk);
   }
-  return indexed;
+  return chunks;
 }
 
-function findChunk(indexed: IndexedChunk[], id: string): IndexedChunk {
-  for (const entry of indexed) {
-    if (entry.chunk.id === id) return entry;
+function findChunk(pack: Pack, id: string): CodeToolChunk {
+  for (let blockId = 0; blockId < pack.blocks.length; blockId += 1) {
+    const chunk = chunkFromBlock(pack, blockId);
+    if (chunk.id === id) return chunk;
   }
   throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
 }
 
 function chunkFromBlock(pack: Pack, blockId: number): CodeToolChunk {
-  if (
-    !Number.isInteger(blockId) ||
-    blockId < 0 ||
-    blockId >= pack.blocks.length
-  ) {
-    throw new CodeImageError('CODE_RECEIPT', 'Invalid code image block id.');
-  }
   const heading = pack.headings?.[blockId] ?? '';
   const parsed = parseHeading(heading);
   if (!parsed) {
     throw new CodeImageError(
       'CODE_RECEIPT',
-      'A code image block is missing a valid heading.'
-    );
-  }
-  if (
-    pack.docIds?.[blockId] !== parsed.path ||
-    pack.namespaces?.[blockId] !== parsed.kind
-  ) {
-    throw new CodeImageError(
-      'CODE_RECEIPT',
-      'Code image block metadata does not match its heading.'
+      'A code image block is missing its heading.'
     );
   }
   return { ...parsed, text: pack.blocks[blockId] ?? '' };
@@ -424,58 +377,21 @@ function parseHeading(
   if (!match) return undefined;
   const id = match[1] ?? '';
   const kind = match[2] as CodeKind;
-  const start = Number(match[4]);
-  const end = Number(match[5]);
-  if (
-    !Number.isSafeInteger(start) ||
-    !Number.isSafeInteger(end) ||
-    start < 1 ||
-    end < start
-  ) {
-    return undefined;
-  }
-  let filePath: string;
-  if (kind === 'structure') {
-    if (!id.startsWith('structure/')) return undefined;
-    filePath = id.slice('structure/'.length);
-  } else {
-    if (!id.startsWith('chunk/')) return undefined;
-    const hashIndex = id.indexOf('#');
-    if (hashIndex <= 'chunk/'.length) return undefined;
-    filePath = id.slice('chunk/'.length, hashIndex);
-  }
-  if (!isSafeChunkPath(filePath)) return undefined;
+  const path = id.startsWith('structure/')
+    ? id.slice('structure/'.length)
+    : id.slice('chunk/'.length, id.indexOf('#'));
   return {
     id,
-    path: filePath,
+    path,
     kind,
     name: match[3] ?? 'anon',
-    start,
-    end,
+    start: Number(match[4]),
+    end: Number(match[5]),
   };
 }
 
-function isSafeChunkPath(filePath: string): boolean {
-  if (
-    filePath.length === 0 ||
-    filePath.startsWith('/') ||
-    filePath.endsWith('/') ||
-    /[\\#[\]\r\n\0]/u.test(filePath)
-  ) {
-    return false;
-  }
-  return filePath
-    .split('/')
-    .every(
-      (segment) => segment.length > 0 && segment !== '.' && segment !== '..'
-    );
-}
-
-function blockReceipt(
-  pack: Pack,
-  blockId: number,
-  chunk: CodeToolChunk
-): BlockReceipt {
+function blockReceipt(pack: Pack, chunk: CodeToolChunk): BlockReceipt {
+  const blockId = blockIdOf(pack, chunk.id);
   const docId = pack.docIds?.[blockId] ?? '';
   return {
     version: 'code-image-block-v1',
@@ -489,63 +405,43 @@ function blockReceipt(
 function verifyBlockReceipt(
   pack: Pack,
   receipt: BlockReceipt,
-  chunk: CodeToolChunk
+  text: string
 ): void {
-  if (
-    receipt.version !== 'code-image-block-v1' ||
-    receipt.packDigest !== packDigest(pack) ||
-    !Number.isInteger(receipt.blockId) ||
-    receipt.blockId < 0 ||
-    receipt.blockId >= pack.blocks.length
-  ) {
-    throw new CodeImageError('CODE_RECEIPT', 'Receipt verification failed.');
-  }
-  const verified = chunkFromBlock(pack, receipt.blockId);
-  if (verified.id !== receipt.id || verified.id !== chunk.id) {
+  if (receipt.packDigest !== packDigest(pack)) {
     throw new CodeImageError('CODE_RECEIPT', 'Receipt verification failed.');
   }
   const docId = pack.docIds?.[receipt.blockId] ?? '';
   const block = pack.blocks[receipt.blockId] ?? '';
-  if (
-    receipt.sourceDigest !== sourceDigest(docId, block) ||
-    block !== chunk.text
-  ) {
+  if (receipt.sourceDigest !== sourceDigest(docId, block) || block !== text) {
     throw new CodeImageError('CODE_RECEIPT', 'Receipt verification failed.');
   }
 }
 
-function validateExpandBounds(
-  start: number | undefined,
-  end: number | undefined
-): void {
-  if (start !== undefined && (!Number.isSafeInteger(start) || start < 0)) {
-    throw new CodeImageError(
-      'CODE_RANGE',
-      'The range must be non-negative integer byte offsets.'
-    );
+function blockIdOf(pack: Pack, id: string): number {
+  const headings = pack.headings ?? [];
+  for (let index = 0; index < headings.length; index += 1) {
+    if ((headings[index] ?? '').startsWith(`[${id}] `)) return index;
   }
-  if (end !== undefined && (!Number.isSafeInteger(end) || end < 0)) {
-    throw new CodeImageError(
-      'CODE_RANGE',
-      'The range must be non-negative integer byte offsets.'
-    );
-  }
-  if (start !== undefined && end !== undefined && end < start) {
-    throw new CodeImageError('CODE_RANGE', 'The range is outside the chunk.');
-  }
+  throw new CodeImageError('CODE_NOT_FOUND', 'No chunk matches that id.');
 }
 
 function sourceDigest(docId: string, text: string): string {
   return `sha256-${createHash('sha256').update(`${docId}\n${text}`, 'utf8').digest('hex')}`;
 }
 
-function sliceUtf8(text: string, start: number, end: number): string {
-  if (!Number.isInteger(start) || !Number.isInteger(end)) {
+function validateOffset(offset: number | undefined): void {
+  if (
+    offset !== undefined &&
+    (!Number.isSafeInteger(offset) || Object.is(offset, -0))
+  ) {
     throw new CodeImageError(
       'CODE_RANGE',
       'The range must be integer byte offsets.'
     );
   }
+}
+
+function sliceUtf8(text: string, start: number, end: number): string {
   const bytes = Buffer.from(text, 'utf8');
   if (start < 0 || end < start || end > bytes.length) {
     throw new CodeImageError('CODE_RANGE', 'The range is outside the chunk.');
@@ -574,12 +470,6 @@ function cacheKey(digest: string, tool: string, args: unknown): string {
 }
 
 function canonicalJson(value: unknown): string {
-  if (typeof value === 'number' && !Number.isFinite(value)) {
-    throw new CodeImageError(
-      'CODE_RANGE',
-      'Cache keys cannot contain non-finite numbers.'
-    );
-  }
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
   if (value && typeof value === 'object') {
     const entries = Object.entries(value as Record<string, unknown>).sort(
@@ -593,6 +483,9 @@ function canonicalJson(value: unknown): string {
 }
 
 function resolveRoot(root: string | undefined): string {
+  if (root !== undefined && typeof root !== 'string') {
+    throw new CodeImageError('CODE_QUERY', 'root must be a string.');
+  }
   return path.resolve(root ?? process.cwd());
 }
 
