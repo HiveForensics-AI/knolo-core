@@ -139,6 +139,33 @@ async function verifyFlightLog(flags) {
   console.log(`FLIGHT LOG VERIFIED\nstate root       ${stored.stateRoot}\nlog              ${stored.sha256}\nbytes            ${stored.byteLength}\n\nEvidence requirements are not a safety or compliance determination.`);
 }
 
+export function parseFlightLogBindingMeta(meta) {
+  const sha256 =
+    meta && typeof meta === 'object' && Object.hasOwn(meta, 'logSha256')
+      ? meta.logSha256
+      : undefined;
+  const rawLength =
+    meta && typeof meta === 'object' && Object.hasOwn(meta, 'byteLength')
+      ? meta.byteLength
+      : undefined;
+  const validRawLength =
+    (typeof rawLength === 'number' &&
+      Number.isSafeInteger(rawLength) &&
+      rawLength >= 0 &&
+      !Object.is(rawLength, -0)) ||
+    (typeof rawLength === 'string' && /^(?:0|[1-9]\d*)$/.test(rawLength));
+  const byteLength = validRawLength ? Number(rawLength) : Number.NaN;
+  if (
+    typeof sha256 !== 'string' ||
+    !DIGEST.test(sha256) ||
+    !Number.isSafeInteger(byteLength) ||
+    byteLength < 0
+  ) {
+    throw new Error('FLIGHT_EVENTS_INVALID: flight-log metadata is not a sha256 and byte length.');
+  }
+  return { sha256, byteLength };
+}
+
 async function readFlightLogBinding(imagePath) {
   const bytes = readBounded(imagePath, KAR_CLI_MAX_IMAGE_BYTES);
   const api = await loadImageApi();
@@ -150,23 +177,17 @@ async function readFlightLogBinding(imagePath) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`FLIGHT_EVENTS_INVALID: ${message}`);
   }
-  const logs = image.objects.filter((object) => object.meta && object.meta.role === 'flight-log');
+  const logs = image.objects.filter(
+    (object) =>
+      object.kind === 'metadata' &&
+      object.meta &&
+      Object.hasOwn(object.meta, 'role') &&
+      object.meta.role === 'flight-log'
+  );
   if (logs.length !== 1) {
     throw new Error('FLIGHT_EVENTS_INVALID: image must contain one flight-log object.');
   }
-  const sha256 = logs[0].meta.logSha256;
-  const rawLength = logs[0].meta.byteLength;
-  const byteLength = typeof rawLength === 'number' ? rawLength : Number(rawLength);
-  const lengthText = typeof rawLength === 'string' ? rawLength : String(rawLength);
-  if (
-    typeof sha256 !== 'string' ||
-    !DIGEST.test(sha256) ||
-    !Number.isSafeInteger(byteLength) ||
-    byteLength < 0 ||
-    lengthText !== String(byteLength)
-  ) {
-    throw new Error('FLIGHT_EVENTS_INVALID: flight-log metadata is not a sha256 and byte length.');
-  }
+  const { sha256, byteLength } = parseFlightLogBindingMeta(logs[0].meta);
   return { sha256, byteLength, stateRoot: image.stateRoot };
 }
 
