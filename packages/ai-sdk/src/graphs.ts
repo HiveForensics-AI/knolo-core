@@ -31,7 +31,9 @@ async function readBoundedHandle(
         `KAR graph for ${mountId} exceeds maxImageBytes (${maxBytes}).`
       );
     }
-    chunks.push(buf.subarray(0, bytesRead));
+    const copy = new Uint8Array(bytesRead);
+    copy.set(buf.subarray(0, bytesRead));
+    chunks.push(copy);
   }
   const out = new Uint8Array(total);
   let offset = 0;

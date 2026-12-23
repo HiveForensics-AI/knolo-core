@@ -103,3 +103,40 @@ test('pinConfiguredGraphs rejects POSIX FIFOs immediately without hanging', asyn
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('pinConfiguredGraphs copies small (<4096) bounded read chunks without pool corruption', async () => {
+  const { createHash } = await import('node:crypto');
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-aisdk-small-'));
+  try {
+    const payload = JSON.stringify({ marker: 'small-chunk-copy-check', v: 1 });
+    const graphPath = path.join(dir, 'small.json');
+    writeFileSync(graphPath, payload, 'utf8');
+    const exactSha = createHash('sha256').update(payload, 'utf8').digest('hex');
+    await assert.rejects(
+      () =>
+        pinConfiguredGraphs(
+          {
+            agentId: 'agent-a',
+            maxImageBytes: 512,
+            mounts: [
+              {
+                id: 'docs',
+                agents: ['agent-a'],
+                kar: {
+                  graphPath,
+                  graphSha256: exactSha,
+                },
+              },
+            ],
+          },
+          makeMockService()
+        ),
+      (error) =>
+        error instanceof KnoloPluginError &&
+        error.code === 'IMAGE_INVALID' &&
+        /not bound to the pinned image/i.test(error.message)
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
