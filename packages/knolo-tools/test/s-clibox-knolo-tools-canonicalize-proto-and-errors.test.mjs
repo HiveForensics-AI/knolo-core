@@ -14,7 +14,12 @@ test('writeEvidenceReceipt rejects own __proto__, circular refs, sparse arrays, 
       version: 1,
       default: 'deny',
       rules: [
-        { effect: 'allow', principal: 'reader', action: 'query', kind: 'chunk' },
+        {
+          effect: 'allow',
+          principal: 'reader',
+          action: 'query',
+          kind: 'chunk',
+        },
         { effect: 'allow', principal: 'reader', action: 'read', kind: 'chunk' },
       ],
     };
@@ -24,7 +29,13 @@ test('writeEvidenceReceipt rejects own __proto__, circular refs, sparse arrays, 
       actor: 'test',
       sequence: 1,
       policy,
-      objects: [{ kind: 'chunk', bytes: Buffer.from('hello world'), meta: { source: 'a.txt' } }],
+      objects: [
+        {
+          kind: 'chunk',
+          bytes: Buffer.from('hello world'),
+          meta: { source: 'a.txt' },
+        },
+      ],
     });
     const imgPath = path.join(dir, 'pack.v5');
     writeFileSync(imgPath, built.bytes);
@@ -54,9 +65,12 @@ test('writeEvidenceReceipt rejects own __proto__, circular refs, sparse arrays, 
       graphSha256: null,
     };
 
-    const protoOutcome = JSON.parse('{"status":"SATISFIED","__proto__":{"polluted":true}}');
+    const protoOutcome = JSON.parse(
+      '{"status":"SATISFIED","__proto__":{"polluted":true}}'
+    );
     await assert.rejects(
-      () => service.writeEvidenceReceipt({ ...baseReceipt, outcome: protoOutcome }),
+      () =>
+        service.writeEvidenceReceipt({ ...baseReceipt, outcome: protoOutcome }),
       /own __proto__ key/
     );
 
@@ -69,12 +83,20 @@ test('writeEvidenceReceipt rejects own __proto__, circular refs, sparse arrays, 
 
     const sparse = ['a', , 'b'];
     await assert.rejects(
-      () => service.writeEvidenceReceipt({ ...baseReceipt, outcome: { status: 'SATISFIED', items: sparse } }),
+      () =>
+        service.writeEvidenceReceipt({
+          ...baseReceipt,
+          outcome: { status: 'SATISFIED', items: sparse },
+        }),
       /sparse arrays/
     );
 
     await assert.rejects(
-      () => service.writeEvidenceReceipt({ ...baseReceipt, outcome: { status: 'SATISFIED', count: -0 } }),
+      () =>
+        service.writeEvidenceReceipt({
+          ...baseReceipt,
+          outcome: { status: 'SATISFIED', count: -0 },
+        }),
       /non-canonical number/
     );
 

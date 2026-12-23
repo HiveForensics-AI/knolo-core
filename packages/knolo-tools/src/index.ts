@@ -1927,13 +1927,18 @@ function invarianceOf(certificate: unknown): string | null {
 function kiteFailure(error: unknown): { code: string; message: string } | null {
   if (!error || typeof error !== 'object') return null;
   try {
-    const record = error as { name?: unknown; code?: unknown; message?: unknown };
+    const record = error as {
+      name?: unknown;
+      code?: unknown;
+      message?: unknown;
+    };
     if (record.name !== 'KiteError' || typeof record.code !== 'string') {
       return null;
     }
     return {
       code: record.code,
-      message: typeof record.message === 'string' ? record.message : record.code,
+      message:
+        typeof record.message === 'string' ? record.message : record.code,
     };
   } catch {
     return null;
