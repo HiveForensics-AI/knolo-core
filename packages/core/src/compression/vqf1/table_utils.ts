@@ -41,10 +41,8 @@ const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
 )?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(
-        SharedArrayBuffer.prototype,
-        'byteLength'
-      )?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
 const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   DataView.prototype,
@@ -60,6 +58,13 @@ const ERROR_IS_ERROR =
   typeof (Error as unknown as { isError?: unknown }).isError === 'function'
     ? (Error as unknown as { isError(v: unknown): boolean }).isError
     : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const NOOP = (): void => {};
 const BRAND_PROBE_KEY = {};
 
 function hasOwn(value: object, key: PropertyKey): boolean {
@@ -134,13 +139,26 @@ function hasBuiltinBrand(value: object): boolean {
     }
   }
   try {
-    const p = PROMISE_THEN.call(value);
-    if (p && typeof (p as Promise<unknown>).catch === 'function') {
-      (p as Promise<unknown>).catch(() => {});
-    }
+    PROMISE_THEN.call(value, NOOP, NOOP);
     return true;
   } catch {
     // not a Promise
+  }
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, BRAND_PROBE_KEY);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
   }
   try {
     BOOLEAN_VALUE_OF.call(value);
@@ -176,20 +194,22 @@ function hasBuiltinBrand(value: object): boolean {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    ArrayBuffer.isView(value)
-  ) {
+  if (!value || typeof value !== 'object') {
     return false;
   }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
-  if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
-  if (proto !== null && HAS_OWN.call(proto, Symbol.toStringTag)) return false;
-  if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
-  return !hasBuiltinBrand(value);
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) {
+      return false;
+    }
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
+    if (proto !== null && HAS_OWN.call(proto, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function readUint8ArrayView(bytes: unknown): Uint8Array {
@@ -199,9 +219,17 @@ function readUint8ArrayView(bytes: unknown): Uint8Array {
     !TYPED_ARRAY_TO_STRING_TAG ||
     !TYPED_ARRAY_BUFFER ||
     !TYPED_ARRAY_BYTE_OFFSET ||
-    !TYPED_ARRAY_BYTE_LENGTH ||
-    TYPED_ARRAY_TO_STRING_TAG.call(bytes) !== 'Uint8Array'
+    !TYPED_ARRAY_BYTE_LENGTH
   ) {
+    throw new TypeError('Expected a Uint8Array.');
+  }
+  let tag: unknown;
+  try {
+    tag = TYPED_ARRAY_TO_STRING_TAG.call(bytes);
+  } catch {
+    throw new TypeError('Expected a Uint8Array.');
+  }
+  if (tag !== 'Uint8Array') {
     throw new TypeError('Expected a Uint8Array.');
   }
   try {
