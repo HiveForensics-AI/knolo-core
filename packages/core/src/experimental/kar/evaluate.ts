@@ -187,21 +187,16 @@ export function evaluateBound(input: BoundInputs): KarResult {
 const UNSERIALIZABLE_PROJECTION_INPUT: unknown = { unserializable: 0n };
 function isErrorBrand(value: object): boolean {
   const errorIsError = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
-  if (typeof errorIsError === 'function' && errorIsError(value)) return true;
+  if (typeof errorIsError === 'function') return errorIsError(value);
   if (value instanceof Error) return true;
   try {
-    if (Object.prototype.toString.call(value) === '[object Error]') return true;
+    if (Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag)) {
+      return true;
+    }
+    return Object.prototype.toString.call(value) === '[object Error]';
   } catch {
     return true;
   }
-  if (typeof errorIsError !== 'function' && typeof structuredClone === 'function') {
-    try {
-      return structuredClone(value) instanceof Error;
-    } catch {
-      return false;
-    }
-  }
-  return false;
 }
 
 const MAX_PROJECTION_ARRAY_LENGTH = 1_000_000;
