@@ -302,10 +302,71 @@ export const SCENARIOS = [
 
 deepFreeze(SCENARIOS);
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const WEAKREF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = () => {};
+
+function safeIsArray(value) {
+  try {
+    return ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBuiltinBrand(value) {
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // Not a WeakRef.
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [FINALIZATION_SENTINEL]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry.
+    }
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise.
+  }
+  return false;
+}
+
 function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    if (hasExoticBuiltinBrand(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function buildPlan(spec, patch = {}) {
@@ -315,10 +376,11 @@ export function buildPlan(spec, patch = {}) {
   if (!isPlainRecord(patch)) {
     throw new TypeError('buildPlan patch must be a plain object.');
   }
+  const specReqs = isPlainRecord(spec.requirements) ? spec.requirements : null;
   const clonedRequirements = {};
   for (const frontier of FRONTIERS) {
-    const list = spec.requirements?.[frontier];
-    clonedRequirements[frontier] = Array.isArray(list) ? [...list] : [];
+    const list = specReqs && REFLECT_APPLY(HAS_OWN, specReqs, [frontier]) ? specReqs[frontier] : undefined;
+    clonedRequirements[frontier] = safeIsArray(list) ? [...list] : [];
   }
   return {
     version: 1,

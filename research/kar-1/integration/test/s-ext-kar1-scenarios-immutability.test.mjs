@@ -23,4 +23,36 @@ test('BOUNDS and SCENARIOS are frozen and buildPlan returns isolated clones', ()
   assert.throws(() => buildPlan(null), TypeError);
   assert.throws(() => buildPlan(SCENARIOS[0], null), TypeError);
   assert.throws(() => buildPlan(SCENARIOS[0], []), TypeError);
+
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const strippedExotics = [
+    Object.setPrototypeOf(new Error('x'), null),
+    Object.setPrototypeOf(new Date(), null),
+    Object.setPrototypeOf(new WeakRef({}), null),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    Object.setPrototypeOf(Promise.resolve(), null),
+    Object.setPrototypeOf(rejected, null),
+  ];
+  for (const exotic of strippedExotics) {
+    assert.throws(
+      () => buildPlan(exotic),
+      /buildPlan requires a plain scenario spec object/
+    );
+    assert.throws(
+      () => buildPlan(SCENARIOS[0], exotic),
+      /buildPlan patch must be a plain object/
+    );
+  }
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.throws(
+    () => buildPlan(revoked.proxy),
+    /buildPlan requires a plain scenario spec object/
+  );
+  assert.throws(
+    () => buildPlan(SCENARIOS[0], revoked.proxy),
+    /buildPlan patch must be a plain object/
+  );
 });
