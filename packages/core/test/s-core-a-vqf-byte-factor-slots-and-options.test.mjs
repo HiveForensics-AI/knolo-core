@@ -21,15 +21,27 @@ test('findLowestByteOffset uses intrinsic Uint8Array slots and rejects non-Uint8
   assert.equal(findLowestByteOffset(shadowed, new Uint8Array([3, 4])), 2);
 
   for (const bad of ['abcd', [1, 2], { length: 0 }, new Uint16Array([1, 2])]) {
-    assert.throws(() => findLowestByteOffset(bad, new Uint8Array()), /Uint8Array/);
-    assert.throws(() => findLowestByteOffset(new Uint8Array(), bad), /Uint8Array/);
+    assert.throws(
+      () => findLowestByteOffset(bad, new Uint8Array()),
+      /Uint8Array/
+    );
+    assert.throws(
+      () => findLowestByteOffset(new Uint8Array(), bad),
+      /Uint8Array/
+    );
   }
 
   const ab = new ArrayBuffer(4);
   const detached = new Uint8Array(ab);
   detachArrayBuffer(ab);
-  assert.throws(() => findLowestByteOffset(detached, new Uint8Array()), /detached/i);
-  assert.throws(() => findLowestByteOffset(new Uint8Array([1]), detached), /detached/i);
+  assert.throws(
+    () => findLowestByteOffset(detached, new Uint8Array()),
+    /detached/i
+  );
+  assert.throws(
+    () => findLowestByteOffset(new Uint8Array([1]), detached),
+    /detached/i
+  );
 });
 
 test('VqfByteStore.build rejects exotic options, inherited options, TOCTOU candidateHash reads, and -0 limits/ordinals', () => {
@@ -59,7 +71,11 @@ test('VqfByteStore.build rejects exotic options, inherited options, TOCTOU candi
 
   // Non-plain prototype chain must be rejected, and inherited keys on a null-rooted prototype must be ignored.
   assert.throws(
-    () => VqfByteStore.build([Uint8Array.of(7, 8)], Object.create({ maxEntries: 0 })),
+    () =>
+      VqfByteStore.build(
+        [Uint8Array.of(7, 8)],
+        Object.create({ maxEntries: 0 })
+      ),
     /plain object/i
   );
   const nullRootProto = Object.assign(Object.create(null), {
@@ -69,7 +85,11 @@ test('VqfByteStore.build rejects exotic options, inherited options, TOCTOU candi
     },
   });
   const inheritedOpts = Object.create(nullRootProto);
-  const built = VqfByteStore.build([Uint8Array.of(7, 8)], inheritedOpts);
+  assert.throws(
+    () => VqfByteStore.build([Uint8Array.of(7, 8)], inheritedOpts),
+    /plain object/i
+  );
+  const built = VqfByteStore.build([Uint8Array.of(7, 8)], Object.create(null));
   assert.equal(built.count, 1);
 
   // -0 limits and -0 ordinal must throw RangeError.
@@ -111,7 +131,10 @@ test('VqfByteStore.build rejects string/sparse/mutating inputs, detached blobs, 
   // Sparse array with local prototype hole leak (no Array.prototype mutation).
   const localProto = Object.create(Array.prototype);
   localProto[1] = Uint8Array.of(9);
-  const sparse = Object.setPrototypeOf([Uint8Array.of(1), , Uint8Array.of(2)], localProto);
+  const sparse = Object.setPrototypeOf(
+    [Uint8Array.of(1), , Uint8Array.of(2)],
+    localProto
+  );
   assert.throws(() => VqfByteStore.build(sparse), /dense/i);
 
   // Detached blob must be rejected.
