@@ -198,9 +198,24 @@ test('normalizes endpoint URLs and rejects invalid options, endpoints, or modelI
     restore();
   }
 
-  for (const o of [null, 'bad', []]) {
+  const revokedOpts = Proxy.revocable({}, {});
+  revokedOpts.revoke();
+  const strippedErr = Object.setPrototypeOf(new Error('x'), Object.prototype);
+  for (const o of [
+    null,
+    'bad',
+    [],
+    new Date(),
+    strippedErr,
+    Object.create({ endpoint: 'http://localhost:11434' }),
+    revokedOpts.proxy,
+  ]) {
     assert.throws(() => new OllamaEmbeddingProvider(o), /must be an object/);
   }
+  assert.equal(
+    new OllamaEmbeddingProvider(Object.create(null)).endpoint,
+    'http://localhost:11434'
+  );
   for (const endpoint of [
     ...['', '   ', '///', 'http://', 'https:///', 'not-a-url', 'ftp://ollama'],
     ...['http://ollama?q=1', 'http://ollama?', 'http://ollama#x'],
