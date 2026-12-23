@@ -88,6 +88,41 @@ test('watchRoots validates config, rejects sparse/NUL roots, and deduplicates ca
     () => watchRoots(makeConfig(revokedRoots)),
     (err) => err?.code === 'BOX_CONFIG'
   );
+
+  // Exotic built-ins, prototype-stripped Error/WeakRef/FinalizationRegistry, and custom prototypes fail closed.
+  const strippedErr = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    makeConfig([])
+  );
+  const spoofedErr = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    makeConfig([]),
+    { [Symbol.toStringTag]: 'Object' }
+  );
+  const strippedWeakRef = Object.assign(
+    Object.setPrototypeOf(new WeakRef({}), null),
+    makeConfig([])
+  );
+  const strippedFinReg = Object.assign(
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    makeConfig([])
+  );
+  const customProto = Object.assign(
+    Object.create(Object.create(null)),
+    makeConfig([])
+  );
+  for (const bad of [
+    strippedErr,
+    spoofedErr,
+    strippedWeakRef,
+    strippedFinReg,
+    customProto,
+  ]) {
+    assert.throws(
+      () => watchRoots(bad),
+      (err) => err?.code === 'BOX_CONFIG'
+    );
+  }
 });
 
 test('watchBox isolates throwing onLog callback during shutdown', async () => {
