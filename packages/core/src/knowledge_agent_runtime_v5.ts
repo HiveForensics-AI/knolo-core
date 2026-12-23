@@ -274,6 +274,12 @@ const SET_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const ARRAY_BUFFER_BYTE_LENGTH_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
   ArrayBuffer.prototype,
   'byteLength'
@@ -313,6 +319,10 @@ const BUILTIN_PROTOTYPES = new Set<object>([
     ? [SharedArrayBuffer.prototype]
     : []),
   ...(typeof BigInt === 'function' ? [BigInt.prototype] : []),
+  ...(typeof WeakRef === 'function' ? [WeakRef.prototype] : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? [FinalizationRegistry.prototype]
+    : []),
 ]);
 const INTERNAL_SLOT_PROBES: ReadonlyArray<
   ((...args: never[]) => unknown) | undefined
@@ -328,6 +338,7 @@ const INTERNAL_SLOT_PROBES: ReadonlyArray<
   STRING_VALUE_OF,
   BIGINT_VALUE_OF,
   SYMBOL_VALUE_OF,
+  WEAK_REF_DEREF,
 ];
 
 function hasOwn(value: object, key: PropertyKey): boolean {
@@ -363,6 +374,14 @@ function hasBuiltinBrand(value: object): boolean {
     return true;
   } catch {
     // not a Promise
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
   }
   return false;
 }

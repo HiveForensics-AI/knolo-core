@@ -380,6 +380,13 @@ function makeBrandedRejectCases() {
     ['null-proto WeakSet', strip(new WeakSet())],
     ['null-proto resolved Promise', strip(Promise.resolve('ok'))],
     ['null-proto rejected Promise', rejectedPromise],
+    ['null-proto WeakRef', strip(new WeakRef({}))],
+    [
+      'null-proto FinalizationRegistry',
+      strip(new FinalizationRegistry(() => {})),
+    ],
+    ['WeakRef.prototype', WeakRef.prototype],
+    ['FinalizationRegistry.prototype', FinalizationRegistry.prototype],
     ['null-proto RegExp', strip(/abc/)],
     ['null-proto ArrayBuffer', strip(new ArrayBuffer(4))],
     ['null-proto boxed Boolean', strip(new Boolean(true))],
