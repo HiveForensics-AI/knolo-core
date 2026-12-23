@@ -1,31 +1,170 @@
 export type QuantizedVector = { q: Int8Array; scale: number };
 
-const typedArrayTagGetter = Object.getOwnPropertyDescriptor(
-  Object.getPrototypeOf(Uint8Array.prototype),
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+
+const TYPED_ARRAY_PROTO = OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype);
+const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
   Symbol.toStringTag
 )?.get;
+const TYPED_ARRAY_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'length'
+)?.get;
+const ARRAY_BUFFER_DETACHED = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 
-function isNumericVector(value: unknown): value is ArrayLike<number> {
-  if (Array.isArray(value)) return true;
-  if (!ArrayBuffer.isView(value)) return false;
-  const tag = typedArrayTagGetter ? typedArrayTagGetter.call(value) : undefined;
-  return typeof tag === 'string' && tag !== 'BigInt64Array' && tag !== 'BigUint64Array';
+type NumericTypedArrayCtor = new (
+  buffer: ArrayBufferLike,
+  byteOffset: number,
+  length: number
+) => ArrayLike<number>;
+
+const NUMERIC_TYPED_ARRAY_CTORS = new Map<string, NumericTypedArrayCtor>([
+  ['Int8Array', Int8Array],
+  ['Uint8Array', Uint8Array],
+  ['Uint8ClampedArray', Uint8ClampedArray],
+  ['Int16Array', Int16Array],
+  ['Uint16Array', Uint16Array],
+  ['Int32Array', Int32Array],
+  ['Uint32Array', Uint32Array],
+  ['Float32Array', Float32Array],
+  ['Float64Array', Float64Array],
+]);
+if (typeof (globalThis as { Float16Array?: unknown }).Float16Array === 'function') {
+  NUMERIC_TYPED_ARRAY_CTORS.set(
+    'Float16Array',
+    (globalThis as unknown as { Float16Array: NumericTypedArrayCtor }).Float16Array
+  );
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      return Boolean(REFLECT_APPLY(ARRAY_BUFFER_DETACHED, buffer, []));
+    } catch {
+      // SharedArrayBuffer or non-ArrayBuffer
+    }
+  }
+  try {
+    new Uint8Array(buffer as ArrayBuffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function snapshotEmbeddingValues(
+  embedding: unknown
+): { values: Float64Array; valid: boolean } {
+  if (!embedding || typeof embedding !== 'object') {
+    throw new TypeError('Embedding input must be a numeric array or typed array.');
+  }
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(embedding);
+  } catch {
+    throw new TypeError('Embedding input must be a numeric array or typed array.');
+  }
+  if (isArr) {
+    const arr = embedding as unknown[];
+    const dims = arr.length;
+    if (
+      typeof dims !== 'number' ||
+      !Number.isSafeInteger(dims) ||
+      dims < 0 ||
+      Object.is(dims, -0)
+    ) {
+      throw new TypeError('Embedding input must be a numeric array or typed array.');
+    }
+    const values = new Float64Array(dims);
+    let valid = true;
+    for (let i = 0; i < dims; i++) {
+      if (!REFLECT_APPLY(HAS_OWN, arr, [i])) {
+        valid = false;
+        continue;
+      }
+      const v = arr[i];
+      if (arr.length !== dims) {
+        throw new TypeError('Embedding array mutated during snapshot.');
+      }
+      if (typeof v !== 'number' || !Number.isFinite(v)) {
+        valid = false;
+      } else {
+        values[i] = v;
+      }
+    }
+    return { values, valid };
+  }
+
+  if (
+    !TYPED_ARRAY_TO_STRING_TAG ||
+    !TYPED_ARRAY_BUFFER ||
+    !TYPED_ARRAY_BYTE_OFFSET ||
+    !TYPED_ARRAY_LENGTH
+  ) {
+    throw new TypeError('Embedding input must be a numeric array or typed array.');
+  }
+  let tag: unknown;
+  try {
+    tag = REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, embedding, []);
+  } catch {
+    throw new TypeError('Embedding input must be a numeric array or typed array.');
+  }
+  if (typeof tag !== 'string') {
+    throw new TypeError('Embedding input must be a numeric array or typed array.');
+  }
+  const Ctor = NUMERIC_TYPED_ARRAY_CTORS.get(tag);
+  if (!Ctor) {
+    throw new TypeError('Embedding input must be a numeric array or typed array.');
+  }
+  const buffer = REFLECT_APPLY(
+    TYPED_ARRAY_BUFFER,
+    embedding,
+    []
+  ) as ArrayBufferLike;
+  if (isDetachedArrayBuffer(buffer)) {
+    throw new TypeError('Embedding TypedArray buffer is detached.');
+  }
+  const byteOffset = REFLECT_APPLY(
+    TYPED_ARRAY_BYTE_OFFSET,
+    embedding,
+    []
+  ) as number;
+  const dims = REFLECT_APPLY(TYPED_ARRAY_LENGTH, embedding, []) as number;
+  const view = new Ctor(buffer, byteOffset, dims);
+  const values = new Float64Array(dims);
+  let valid = true;
+  for (let i = 0; i < dims; i++) {
+    const v = view[i];
+    if (!Number.isFinite(v)) {
+      valid = false;
+    } else {
+      values[i] = v;
+    }
+  }
+  return { values, valid };
 }
 
 export function quantizeEmbeddingInt8L2Norm(embedding: Float32Array): QuantizedVector {
-  if (!isNumericVector(embedding)) {
-    throw new TypeError('Embedding input must be a numeric array or typed array.');
-  }
-  const dims = embedding.length;
-  // Snapshot once: a getter-backed array can return a different value on each read.
-  // Float64 keeps doubles such as Number.MAX_VALUE finite; Float32 would overflow.
-  const values = new Float64Array(dims);
-  for (let i = 0; i < dims; i++) {
-    const v = embedding[i];
-    if (typeof v !== 'number' || !Number.isFinite(v)) {
-      return { q: new Int8Array(dims), scale: 0 };
-    }
-    values[i] = v;
+  const { values, valid } = snapshotEmbeddingValues(embedding);
+  const dims = values.length;
+  if (!valid || dims === 0) {
+    return { q: new Int8Array(dims), scale: 0 };
   }
   let maxInputAbs = 0;
   for (let i = 0; i < dims; i++) {
@@ -81,7 +220,7 @@ export function decodeScaleF16(encoded: number): number {
   if (typeof encoded !== 'number') {
     throw new TypeError('Encoded float16 value must be a number.');
   }
-  if (!Number.isInteger(encoded) || encoded < 0 || encoded > 0xffff) {
+  if (!Number.isInteger(encoded) || encoded < 0 || encoded > 0xffff || Object.is(encoded, -0)) {
     throw new RangeError('Encoded float16 value must be an integer between 0 and 65535.');
   }
   return float16ToFloat32(encoded);
@@ -120,12 +259,21 @@ function float32ToFloat16(value: number): number {
 
   if (halfExp <= 0) {
     if (halfExp < -10) return sign;
-    mantissa = (mantissa | 0x800000) >>> (1 - halfExp);
-    if (mantissa & 0x1000) mantissa += 0x2000;
-    return sign | (mantissa >>> 13);
+    const shift = 1 - halfExp;
+    const sig = mantissa | 0x800000;
+    const totalShift = shift + 13;
+    const halfBit = 1 << (totalShift - 1);
+    const remMask = (1 << totalShift) - 1;
+    const rem = sig & remMask;
+    let frac = sig >>> totalShift;
+    if (rem > halfBit || (rem === halfBit && (frac & 1) !== 0)) {
+      frac += 1;
+    }
+    return sign | frac;
   }
 
-  if (mantissa & 0x1000) {
+  const remainder = mantissa & 0x1fff;
+  if (remainder > 0x1000 || (remainder === 0x1000 && (mantissa & 0x2000) !== 0)) {
     mantissa += 0x2000;
     if (mantissa & 0x800000) {
       mantissa = 0;
