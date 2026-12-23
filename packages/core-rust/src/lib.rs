@@ -100,6 +100,9 @@ pub fn mount_pack_from_bytes(bytes: &[u8]) -> Result<Pack, KnoloError> {
     let blocks_json = read_slice(bytes, &mut cursor, blocks_len)?;
     let blocks_str = std::str::from_utf8(blocks_json).map_err(|_| KnoloError::InvalidPack("blocks utf8".into()))?;
     let parsed_blocks = parse_blocks(blocks_str)?;
+    if meta.stats.blocks != parsed_blocks.texts.len() {
+        return Err(KnoloError::InvalidPack("invalid legacy pack block count".into()));
+    }
 
     Ok(Pack {
         meta,
