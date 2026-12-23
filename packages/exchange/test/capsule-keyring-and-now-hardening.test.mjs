@@ -131,7 +131,8 @@ test('attachExchangeCapsule rejects prototype-inherited keyring, sparse keys, ne
 });
 
 test('attachExchangeCapsule clones offer nonce and signature buffers before async verification', async () => {
-  const { keyring, capsule, offer } = await makeSignedFixture(1_700_000_000_000);
+  const { keyring, capsule, offer } =
+    await makeSignedFixture(1_700_000_000_000);
   const mutableOffer = {
     ...offer,
     nonce: new Uint8Array(offer.nonce),
@@ -148,5 +149,156 @@ test('attachExchangeCapsule clones offer nonce and signature buffers before asyn
   mutableOffer.signature.fill(0);
   mutableOffer.nonce.fill(0);
   const verified = await pending;
+  assert.equal(verified.stateRoot, capsule.stateRoot);
+});
+
+test('attachExchangeCapsule rejects built-in objects (including prototype-stripped Error, WeakRef, FinalizationRegistry), own Symbol.toStringTag, and revoked Proxies', async () => {
+  const { keyring, keyEntry, capsule, offer } = await makeSignedFixture(0);
+
+  const makeBuiltins = () => [
+    new Error('err'),
+    new Map(),
+    new Set(),
+    new WeakMap(),
+    new WeakSet(),
+    Promise.resolve('ok'),
+    new WeakRef({}),
+    new FinalizationRegistry(() => {}),
+    new Date(0),
+    /abc/,
+    new ArrayBuffer(8),
+    Object(true),
+    Object(1),
+    Object('s'),
+    Object(1n),
+    Object(Symbol('s')),
+  ];
+
+  for (const stripProto of [false, true]) {
+    for (const target of makeBuiltins()) {
+      const candidate = stripProto
+        ? Object.setPrototypeOf(target, null)
+        : target;
+      await assert.rejects(
+        () =>
+          attachExchangeCapsule({
+            offer: candidate,
+            capsule,
+            keyring,
+            now: 0,
+            expectedRecipient: 'agent-b',
+          }),
+        /offer must be an object/i
+      );
+      await assert.rejects(
+        () =>
+          attachExchangeCapsule({
+            offer,
+            capsule,
+            keyring: candidate,
+            now: 0,
+            expectedRecipient: 'agent-b',
+          }),
+        /keyring must be an object/i
+      );
+      await assert.rejects(
+        () =>
+          attachExchangeCapsule({
+            offer,
+            capsule,
+            keyring: { keyringRoot: KEYRING_ROOT, keys: [candidate] },
+            now: 0,
+            expectedRecipient: 'agent-b',
+          }),
+        /key entries must be plain objects/i
+      );
+    }
+  }
+
+  let tagReads = 0;
+  const taggedKeyring = Object.assign(Object.create(null), keyring);
+  Object.defineProperty(taggedKeyring, Symbol.toStringTag, {
+    configurable: true,
+    get() {
+      tagReads += 1;
+      return 'Object';
+    },
+  });
+  await assert.rejects(
+    () =>
+      attachExchangeCapsule({
+        offer,
+        capsule,
+        keyring: taggedKeyring,
+        now: 0,
+        expectedRecipient: 'agent-b',
+      }),
+    /keyring must be an object/i
+  );
+  assert.equal(tagReads, 0);
+
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  await assert.rejects(
+    () => attachExchangeCapsule(revoked),
+    (err) =>
+      !(err instanceof TypeError) &&
+      /input must be an object/i.test(err.message)
+  );
+  await assert.rejects(
+    () =>
+      attachExchangeCapsule({
+        offer: revoked,
+        capsule,
+        keyring,
+        now: 0,
+        expectedRecipient: 'agent-b',
+      }),
+    (err) =>
+      !(err instanceof TypeError) &&
+      /offer must be an object/i.test(err.message)
+  );
+  await assert.rejects(
+    () =>
+      attachExchangeCapsule({
+        offer,
+        capsule,
+        keyring: revoked,
+        now: 0,
+        expectedRecipient: 'agent-b',
+      }),
+    (err) =>
+      !(err instanceof TypeError) &&
+      /keyring must be an object/i.test(err.message)
+  );
+  await assert.rejects(
+    () =>
+      attachExchangeCapsule({
+        offer,
+        capsule,
+        keyring: { keyringRoot: KEYRING_ROOT, keys: revoked },
+        now: 0,
+        expectedRecipient: 'agent-b',
+      }),
+    (err) =>
+      !(err instanceof TypeError) &&
+      /keys must be a dense array/i.test(err.message)
+  );
+
+  // Legitimate null-prototype plain records remain accepted.
+  const nullKeyEntry = Object.assign(Object.create(null), keyEntry);
+  const nullKeyring = Object.assign(Object.create(null), {
+    keyringRoot: KEYRING_ROOT,
+    keys: [nullKeyEntry],
+  });
+  const nullOffer = Object.assign(Object.create(null), offer);
+  const nullInput = Object.assign(Object.create(null), {
+    offer: nullOffer,
+    capsule,
+    keyring: nullKeyring,
+    now: 0,
+    expectedRecipient: 'agent-b',
+  });
+  const verified = await attachExchangeCapsule(nullInput);
   assert.equal(verified.stateRoot, capsule.stateRoot);
 });
