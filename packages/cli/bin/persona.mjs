@@ -1199,7 +1199,76 @@ async function listPackFiles(dir) {
   return files;
 }
 
-function canonical(value, seen = new Set(), depth = 0) {
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ = {};
+const NOOP = () => {};
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value) {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
+
+function isPlainCanonicalObject(value) {
+  try {
+    if (Array.isArray(value)) return false;
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (proto !== null && Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) {
+      return false;
+    }
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function canonical(value, seen = new Set(), depth = 0) {
   if (depth > MAX_CANONICAL_DEPTH) {
     throw new Error('PERSONA_PACK: value exceeds canonical nesting depth.');
   }
@@ -1218,7 +1287,13 @@ function canonical(value, seen = new Set(), depth = 0) {
     }
     seen.add(value);
     try {
-      if (Array.isArray(value)) {
+      let isArr;
+      try {
+        isArr = Array.isArray(value);
+      } catch {
+        throw new Error('PERSONA_PACK: value is not canonical.');
+      }
+      if (isArr) {
         const items = [];
         for (let i = 0; i < value.length; i += 1) {
           if (!Object.hasOwn(value, i)) {
@@ -1228,8 +1303,7 @@ function canonical(value, seen = new Set(), depth = 0) {
         }
         return `[${items.join(',')}]`;
       }
-      const proto = Object.getPrototypeOf(value);
-      if (proto !== Object.prototype && proto !== null) {
+      if (!isPlainCanonicalObject(value)) {
         throw new Error('PERSONA_PACK: value is not canonical.');
       }
       const keys = Object.keys(value)
@@ -1272,24 +1346,43 @@ async function readUserFile(file, maxBytes) {
 }
 
 function snapshotArgv(argv) {
-  if (!Array.isArray(argv)) {
+  if (!isArraySafe(argv)) {
     throw new Error('Persona arguments must be an array of strings.');
   }
-  const len = argv.length;
+  let len;
+  try {
+    len = argv.length;
+  } catch {
+    throw new Error('Persona arguments must be an array of strings.');
+  }
   if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
     throw new Error('Persona arguments must be an array of strings.');
   }
   const out = [];
   for (let i = 0; i < len; i += 1) {
-    if (!Object.hasOwn(argv, i) || typeof argv[i] !== 'string') {
+    let hasArg;
+    let arg;
+    try {
+      hasArg = Object.hasOwn(argv, i);
+      arg = hasArg ? argv[i] : undefined;
+    } catch {
       throw new Error('Persona arguments must be strings.');
     }
-    if (argv[i].includes('\0')) {
+    if (!hasArg || typeof arg !== 'string') {
+      throw new Error('Persona arguments must be strings.');
+    }
+    if (arg.includes('\0')) {
       throw new Error('Persona arguments must not contain NUL bytes.');
     }
-    out.push(argv[i]);
+    out.push(arg);
   }
-  if (argv.length !== len) {
+  let endLen;
+  try {
+    endLen = argv.length;
+  } catch {
+    throw new Error('Persona arguments must not mutate during parsing.');
+  }
+  if (endLen !== len) {
     throw new Error('Persona arguments must not mutate during parsing.');
   }
   return out;
