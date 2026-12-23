@@ -282,43 +282,86 @@ test('applyKnowledgeSyncMergeV5 rejects malformed options, inherited fields, and
   );
 });
 
-test('merge validation rejects prototype-stripped Error objects, including a spoofed toStringTag', () => {
+test('merge validation rejects prototype-stripped Error, Proxy-wrapped Error, and stripped DOMException objects', () => {
   const { base, local, remote, plan } = createDivergentBranches();
+  const validDecisions = plan.conflicts.map((conflict) => ({
+    kind: conflict.kind,
+    key: conflict.key,
+    choice: 'local',
+  }));
+  const validOptionsFields = {
+    plan,
+    resolution: { decisions: validDecisions },
+    authorize: () => true,
+  };
+  const validResolutionFields = { decisions: validDecisions };
 
-  const strippedError = new Error('stripped');
-  Object.setPrototypeOf(strippedError, null);
+  const makeCases = (fields) => {
+    const withFields = (target) => Object.assign(target, fields);
 
-  const spoofedTagError = new Error('spoof');
-  Object.defineProperty(spoofedTagError, Symbol.toStringTag, { value: 'Object' });
-  Object.setPrototypeOf(spoofedTagError, null);
+    const normalError = withFields(new Error('plain'));
 
-  const throwingTagError = new Error('throwing tag');
-  Object.defineProperty(throwingTagError, Symbol.toStringTag, {
-    get() {
-      throw new Error('tag boom');
-    },
-  });
-  Object.setPrototypeOf(throwingTagError, null);
+    const strippedError = withFields(new Error('stripped'));
+    Object.setPrototypeOf(strippedError, null);
 
-  for (const invalid of [new Error('plain'), strippedError, spoofedTagError, throwingTagError]) {
-    assert.throws(() => verifyKnowledgeMergePlanV5(invalid), /V5 merge plan root mismatch/);
+    const spoofedTagError = withFields(new Error('spoof'));
+    Object.defineProperty(spoofedTagError, Symbol.toStringTag, { value: 'Object' });
+    Object.setPrototypeOf(spoofedTagError, null);
+
+    const throwingTagError = withFields(new Error('throwing tag'));
+    Object.defineProperty(throwingTagError, Symbol.toStringTag, {
+      get() {
+        throw new Error('tag boom');
+      },
+    });
+    Object.setPrototypeOf(throwingTagError, null);
+
+    const proxyNormalError = new Proxy(withFields(new Error('proxy-normal')), {});
+
+    const strippedForProxy = withFields(new Error('proxy-stripped'));
+    Object.setPrototypeOf(strippedForProxy, null);
+    const proxyStrippedError = new Proxy(strippedForProxy, {});
+
+    const cases = [
+      normalError,
+      strippedError,
+      spoofedTagError,
+      throwingTagError,
+      proxyNormalError,
+      proxyStrippedError,
+    ];
+
+    if (typeof DOMException === 'function') {
+      const strippedDomException = withFields(new DOMException('stripped-dom'));
+      Object.setPrototypeOf(strippedDomException, null);
+      cases.push(strippedDomException);
+    }
+
+    return cases;
+  };
+
+  for (const invalidPlan of makeCases(plan)) {
+    assert.throws(() => verifyKnowledgeMergePlanV5(invalidPlan), /V5 merge plan root mismatch/);
+  }
+  for (const invalidOptions of makeCases(validOptionsFields)) {
     assert.throws(
-      () =>
-        applyKnowledgeSyncMergeV5(local, remote, base, invalid),
+      () => applyKnowledgeSyncMergeV5(local, remote, base, invalidOptions),
       /Malformed V5 merge options/,
     );
+  }
+  for (const invalidResolution of makeCases(validResolutionFields)) {
     assert.throws(
       () =>
         applyKnowledgeSyncMergeV5(local, remote, base, {
           plan,
-          resolution: invalid,
+          resolution: invalidResolution,
           authorize: () => true,
         }),
       /Malformed V5 merge resolution/,
     );
   }
 
-  // A null-prototype plain object is still a plain object.
+  // A null-prototype plain object is still accepted as a plain object.
   const nullProtoPlan = Object.assign(Object.create(null), plan);
   verifyKnowledgeMergePlanV5(nullProtoPlan);
 });

@@ -487,7 +487,27 @@ function ownProp(record: Record<string, unknown>, key: string): unknown {
   return hasOwn(record, key) ? record[key] : undefined;
 }
 
+type NodeUtilTypes = {
+  isNativeError?: (value: unknown) => boolean;
+  isProxy?: (value: unknown) => boolean;
+};
+
+const NODE_UTIL_TYPES: NodeUtilTypes | undefined = (() => {
+  try {
+    const proc = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process;
+    if (typeof proc?.getBuiltinModule !== 'function') return undefined;
+    const util = proc.getBuiltinModule('node:util') as { types?: NodeUtilTypes } | undefined;
+    return util?.types;
+  } catch {
+    return undefined;
+  }
+})();
+
 const ERROR_IS_ERROR = (Error as { isError?: (value: unknown) => boolean }).isError;
+const DOM_EXCEPTION_NAME_GETTER =
+  typeof DOMException === 'function'
+    ? Object.getOwnPropertyDescriptor(DOMException.prototype, 'name')?.get
+    : undefined;
 const STRUCTURED_CLONE = typeof structuredClone === 'function' ? structuredClone : undefined;
 
 type SavedAccessor = { target: object; key: PropertyKey; desc: PropertyDescriptor };
@@ -523,14 +543,28 @@ function restoreAccessors(saved: SavedAccessor[]): void {
   }
 }
 
+function isDomExceptionBrand(value: object): boolean {
+  if (typeof DOM_EXCEPTION_NAME_GETTER !== 'function') return false;
+  try {
+    DOM_EXCEPTION_NAME_GETTER.call(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function hasErrorBrand(value: object): boolean {
-  if (typeof ERROR_IS_ERROR === 'function') return ERROR_IS_ERROR(value);
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) return true;
   if (value instanceof Error) return true;
-  // Error.isError is missing on Node 20 and Node 22. A prototype-stripped Error
-  // can also spoof Symbol.toStringTag, so instanceof and Object.prototype.toString
-  // both miss it. structuredClone restores a real Error for that brand.
-  // Accessors are replaced from their descriptors, without reading them, so the
-  // clone cannot observe a getter twice. The original descriptors are restored.
+  if (typeof DOMException === 'function' && value instanceof DOMException) return true;
+  if (typeof NODE_UTIL_TYPES?.isNativeError === 'function' && NODE_UTIL_TYPES.isNativeError(value)) return true;
+  if (isDomExceptionBrand(value)) return true;
+  if (typeof ERROR_IS_ERROR === 'function' || typeof NODE_UTIL_TYPES?.isNativeError === 'function') return false;
+  // Fallback for runtimes without Error.isError or node:util types: a
+  // prototype-stripped Error can also spoof Symbol.toStringTag, so instanceof
+  // and Object.prototype.toString both miss it. structuredClone restores a real
+  // Error for that brand. Accessors are replaced from their descriptors without
+  // reading them, then restored, so a getter is not observed twice.
   if (!STRUCTURED_CLONE) {
     try {
       return Object.prototype.toString.call(value) === '[object Error]';
@@ -552,8 +586,10 @@ function hasErrorBrand(value: object): boolean {
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  if (typeof value !== 'object' || value === null) return false;
+  if (typeof NODE_UTIL_TYPES?.isProxy === 'function' && NODE_UTIL_TYPES.isProxy(value)) return false;
   try {
+    if (Array.isArray(value)) return false;
     return !hasErrorBrand(value);
   } catch {
     return false;
