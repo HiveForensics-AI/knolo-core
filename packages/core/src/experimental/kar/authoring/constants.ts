@@ -61,24 +61,65 @@ function isBuiltInNonRecord(value: object): boolean {
 
 export function resolveLimits(override?: Partial<CegLimits>): CegLimits {
   if (override === undefined) return { ...CEG_LIMITS };
-  if (
-    override === null ||
-    typeof override !== 'object' ||
-    Array.isArray(override) ||
-    isBuiltInNonRecord(override)
-  ) {
+  try {
+    if (
+      override === null ||
+      typeof override !== 'object' ||
+      Array.isArray(override) ||
+      isBuiltInNonRecord(override)
+    ) {
+      throw new Error('CEG limits override must be an object.');
+    }
+  } catch {
     throw new Error('CEG limits override must be an object.');
   }
   const record = override as Record<string, unknown>;
+  let ownKeys: Array<string | symbol>;
+  try {
+    const proto = Object.getPrototypeOf(record);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = Object.getPrototypeOf(proto);
+      if (
+        grandProto !== null ||
+        Object.prototype.hasOwnProperty.call(proto, Symbol.toStringTag)
+      ) {
+        throw new Error('CEG limits override must be an object.');
+      }
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(record, Symbol.toStringTag) ||
+      Object.prototype.toString.call(record) !== '[object Object]'
+    ) {
+      throw new Error('CEG limits override must be an object.');
+    }
+    ownKeys = Reflect.ownKeys(record);
+  } catch {
+    throw new Error('CEG limits override must be an object.');
+  }
   const resolved: CegLimits = { ...CEG_LIMITS };
-  for (const key of Object.keys(CEG_LIMITS) as Array<keyof CegLimits>) {
-    if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
-    const value = record[key];
+  for (const key of ownKeys) {
+    if (typeof key === 'symbol') {
+      throw new Error('CEG limits override must not contain symbol keys.');
+    }
+    if (!Object.prototype.hasOwnProperty.call(CEG_LIMITS, key)) {
+      throw new Error(`Unknown CEG limit "${key}".`);
+    }
+    let value: unknown;
+    try {
+      value = record[key];
+    } catch {
+      throw new Error(`CEG limit ${key} could not be read.`);
+    }
     if (value === undefined) continue;
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1) {
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      Object.is(value, -0) ||
+      value < 1
+    ) {
       throw new Error(`CEG limit ${key} must be a positive safe integer.`);
     }
-    resolved[key] = value;
+    resolved[key as keyof CegLimits] = value;
   }
   return resolved;
 }
