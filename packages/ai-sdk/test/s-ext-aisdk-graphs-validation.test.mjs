@@ -48,7 +48,10 @@ requirements:
   - cancel-allowed
 `);
   assert.equal(parsed.ok, true);
-  const compiled = compileCegSource({ source: parsed.source, image: image.bytes });
+  const compiled = compileCegSource({
+    source: parsed.source,
+    image: image.bytes,
+  });
   assert.equal(compiled.ok, true);
   const graphBytes = encoder.encode(JSON.stringify(compiled.sidecar));
   const graphSha256 = createHash('sha256').update(graphBytes).digest('hex');
@@ -129,7 +132,8 @@ test('pinConfiguredGraphs rejects exotic built-ins, prototype-stripped Errors, a
 });
 
 test('pinConfiguredGraphs rejects inherited kar, sparse arrays, duplicate mount ids, invalid maxImageBytes, and __proto__ graph JSON', async (t) => {
-  const { dir, graphPath, graphSha256, service } = await createBoundGraphFixture(t);
+  const { dir, graphPath, graphSha256, service } =
+    await createBoundGraphFixture(t);
 
   // Custom-prototype mount object fails closed (no Object.prototype mutation)
   const customProtoMount = Object.assign(
@@ -139,7 +143,11 @@ test('pinConfiguredGraphs rejects inherited kar, sparse arrays, duplicate mount 
   await assert.rejects(
     () =>
       pinConfiguredGraphs(
-        { agentId: 'agent-1', maxImageBytes: 1024 * 1024, mounts: [customProtoMount] },
+        {
+          agentId: 'agent-1',
+          maxImageBytes: 1024 * 1024,
+          mounts: [customProtoMount],
+        },
         service
       ),
     (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
@@ -154,7 +162,11 @@ test('pinConfiguredGraphs rejects inherited kar, sparse arrays, duplicate mount 
     agents: ['agent-1'],
   });
   const inheritedResult = await pinConfiguredGraphs(
-    { agentId: 'agent-1', maxImageBytes: 1024 * 1024, mounts: [inheritedMount] },
+    {
+      agentId: 'agent-1',
+      maxImageBytes: 1024 * 1024,
+      mounts: [inheritedMount],
+    },
     service
   );
   assert.equal(inheritedResult.size, 0);
@@ -169,7 +181,9 @@ test('pinConfiguredGraphs rejects inherited kar, sparse arrays, duplicate mount 
         {
           agentId: 'agent-1',
           maxImageBytes: 1024 * 1024,
-          mounts: [{ id: 'm1', agents: sparseAgents, kar: { graphPath, graphSha256 } }],
+          mounts: [
+            { id: 'm1', agents: sparseAgents, kar: { graphPath, graphSha256 } },
+          ],
         },
         service
       ),
@@ -197,14 +211,28 @@ test('pinConfiguredGraphs rejects inherited kar, sparse arrays, duplicate mount 
   );
 
   // Invalid maxImageBytes values
-  for (const badMax of [0, -1, -0, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1024']) {
+  for (const badMax of [
+    0,
+    -1,
+    -0,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    '1024',
+  ]) {
     await assert.rejects(
       () =>
         pinConfiguredGraphs(
           {
             agentId: 'agent-1',
             maxImageBytes: badMax,
-            mounts: [{ id: 'm1', agents: ['agent-1'], kar: { graphPath, graphSha256 } }],
+            mounts: [
+              {
+                id: 'm1',
+                agents: ['agent-1'],
+                kar: { graphPath, graphSha256 },
+              },
+            ],
           },
           service
         ),
@@ -299,4 +327,61 @@ test('pinConfiguredGraphs rejects inherited kar, sparse arrays, duplicate mount 
   );
   assert.equal(ok.size, 1);
   assert.equal(shaReads, 1);
+
+  // Revoked Proxy passed as mounts, agents, or config fails closed as IMAGE_INVALID
+  const { proxy: revokedMounts, revoke: revokeMounts } = Proxy.revocable(
+    [],
+    {}
+  );
+  revokeMounts();
+  await assert.rejects(
+    () =>
+      pinConfiguredGraphs(
+        {
+          agentId: 'agent-1',
+          maxImageBytes: 1024 * 1024,
+          mounts: revokedMounts,
+        },
+        service
+      ),
+    (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+  );
+
+  const { proxy: revokedAgents, revoke: revokeAgents } = Proxy.revocable(
+    ['agent-1'],
+    {}
+  );
+  revokeAgents();
+  await assert.rejects(
+    () =>
+      pinConfiguredGraphs(
+        {
+          agentId: 'agent-1',
+          maxImageBytes: 1024 * 1024,
+          mounts: [
+            {
+              id: 'm1',
+              agents: revokedAgents,
+              kar: { graphPath, graphSha256 },
+            },
+          ],
+        },
+        service
+      ),
+    (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+  );
+
+  // Prototype-stripped WeakRef, FinalizationRegistry, and Promise are rejected
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const strippedPromise = Object.setPrototypeOf(Promise.resolve(1), null);
+  for (const exotic of [strippedWeakRef, strippedRegistry, strippedPromise]) {
+    await assert.rejects(
+      () => pinConfiguredGraphs(exotic, service),
+      (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+    );
+  }
 });
