@@ -13,20 +13,68 @@ const coreDist = path.join(repoRoot, 'packages/core/dist/index.js');
 const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
 const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = () => {};
 
-function isPlainRecord(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
-    return false;
-  }
-  let proto;
+function safeIsArray(value) {
   try {
-    proto = Object.getPrototypeOf(value);
+    return ARRAY_IS_ARRAY(value);
   } catch {
     return false;
   }
-  if (proto !== null && proto !== Object.prototype) return false;
-  if (HAS_OWN(value, Symbol.toStringTag)) return false;
+}
+
+function hasExoticBuiltinBrand(value) {
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // Not a WeakRef.
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [
+        FINALIZATION_SENTINEL,
+      ]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry.
+    }
+  }
   try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise.
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    if (hasExoticBuiltinBrand(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== null && proto !== Object.prototype) return false;
+    if (HAS_OWN(value, Symbol.toStringTag)) return false;
     return OBJ_TO_STRING.call(value) === '[object Object]';
   } catch {
     return false;
@@ -37,15 +85,31 @@ function rejectOwnProto(value, seen = new Set()) {
   if (typeof value !== 'object' || value === null) return;
   if (seen.has(value)) throw new Error('circular JSON structure');
   seen.add(value);
-  if (Array.isArray(value)) {
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+  } catch {
+    seen.delete(value);
+    return;
+  }
+  if (isArr) {
     for (let i = 0; i < value.length; i += 1) {
       if (HAS_OWN(value, i)) rejectOwnProto(value[i], seen);
     }
   } else {
-    if (HAS_OWN(value, '__proto__')) {
+    let hasProto = false;
+    let keys;
+    try {
+      hasProto = HAS_OWN(value, '__proto__');
+      if (!hasProto) keys = Object.keys(value);
+    } catch {
+      seen.delete(value);
+      return;
+    }
+    if (hasProto) {
       throw new Error('JSON must not contain own __proto__ key');
     }
-    for (const key of Object.keys(value)) {
+    for (const key of keys) {
       rejectOwnProto(value[key], seen);
     }
   }
@@ -62,7 +126,11 @@ export function parsePreparedConfigPath(stdout, destination) {
   if (typeof stdout !== 'string' || !stdout.trim()) {
     throw new Error('prepare-fixture produced empty stdout');
   }
-  if (typeof destination !== 'string' || !destination.trim() || destination.includes('\0')) {
+  if (
+    typeof destination !== 'string' ||
+    !destination.trim() ||
+    destination.includes('\0')
+  ) {
     throw new Error('destination must be a non-empty path');
   }
   const lines = stdout
@@ -89,7 +157,7 @@ export function extractFixtureImagePath(config) {
   }
   rejectOwnProto(config);
   const mounts = HAS_OWN(config, 'mounts') ? config.mounts : undefined;
-  if (!Array.isArray(mounts) || mounts.length === 0 || !HAS_OWN(mounts, 0)) {
+  if (!safeIsArray(mounts) || mounts.length === 0 || !HAS_OWN(mounts, 0)) {
     throw new Error('fixture config must contain at least one mount');
   }
   const first = mounts[0];
@@ -141,7 +209,9 @@ export async function runQueryFixture() {
     );
     if (build.error) throw build.error;
     if (build.status !== 0) {
-      throw new Error(`@knolo/core build exited with status ${String(build.status)}`);
+      throw new Error(
+        `@knolo/core build exited with status ${String(build.status)}`
+      );
     }
   }
 
