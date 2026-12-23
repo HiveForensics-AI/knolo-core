@@ -7,6 +7,12 @@ export type TextSlice = {
 };
 
 export function sliceText(text: string, markdown: boolean): TextSlice[] {
+  if (typeof text !== 'string') {
+    throw new TypeError('sliceText text must be a string.');
+  }
+  if (typeof markdown !== 'boolean') {
+    throw new TypeError('sliceText markdown flag must be a boolean.');
+  }
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
@@ -47,6 +53,24 @@ export function sliceText(text: string, markdown: boolean): TextSlice[] {
   return slices;
 }
 
+function ownStringField(
+  record: Record<string, unknown>,
+  key: string,
+  required: boolean
+): string | undefined {
+  if (!Object.prototype.hasOwnProperty.call(record, key)) {
+    if (required)
+      throw new TypeError(`citationHeader ${key} must be an own string.`);
+    return undefined;
+  }
+  const val = record[key];
+  if (val === undefined && !required) return undefined;
+  if (typeof val !== 'string') {
+    throw new TypeError(`citationHeader ${key} must be a string.`);
+  }
+  return val;
+}
+
 export function citationHeader(input: {
   source: string;
   locator: string;
@@ -54,8 +78,21 @@ export function citationHeader(input: {
   agent?: string;
   body: string;
 }): string {
-  const lines = [`source: ${input.source}`, `locator: ${input.locator}`];
-  if (input.when) lines.push(`when: ${input.when}`);
-  if (input.agent) lines.push(`agent: ${input.agent}`);
-  return `${lines.join('\n')}\n\n${input.body}`;
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('citationHeader input must be a plain object.');
+  }
+  const proto = Object.getPrototypeOf(input);
+  if (proto !== Object.prototype && proto !== null) {
+    throw new TypeError('citationHeader input must be a plain object.');
+  }
+  const record = input as unknown as Record<string, unknown>;
+  const source = ownStringField(record, 'source', true)!;
+  const locator = ownStringField(record, 'locator', true)!;
+  const body = ownStringField(record, 'body', true)!;
+  const when = ownStringField(record, 'when', false);
+  const agent = ownStringField(record, 'agent', false);
+  const lines = [`source: ${source}`, `locator: ${locator}`];
+  if (when) lines.push(`when: ${when}`);
+  if (agent) lines.push(`agent: ${agent}`);
+  return `${lines.join('\n')}\n\n${body}`;
 }
