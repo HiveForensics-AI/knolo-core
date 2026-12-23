@@ -240,11 +240,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {

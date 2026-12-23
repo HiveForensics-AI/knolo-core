@@ -18,7 +18,13 @@ test('VQF_PHRASE_PROFILE_DEFAULTS is deep-frozen and immutable', () => {
 
 test('resolveVqfPhraseOptions rejects prototype profile keys, null/non-plain phraseFactoring, exotic options, and TOCTOU double-reads', () => {
   // Prototype keys on VQF_PHRASE_PROFILE_DEFAULTS must throw RangeError.
-  for (const badProfile of ['toString', 'constructor', '__proto__', 'valueOf', 123]) {
+  for (const badProfile of [
+    'toString',
+    'constructor',
+    '__proto__',
+    'valueOf',
+    123,
+  ]) {
     assert.throws(
       () => resolveVqfPhraseOptions({ profile: badProfile }),
       RangeError
@@ -55,7 +61,8 @@ test('resolveVqfPhraseOptions rejects prototype profile keys, null/non-plain phr
     );
   }
   assert.throws(
-    () => resolveVqfPhraseOptions({ profile: 'fast', phraseFactoring: 'false' }),
+    () =>
+      resolveVqfPhraseOptions({ profile: 'fast', phraseFactoring: 'false' }),
     TypeError
   );
   assert.throws(
@@ -78,14 +85,22 @@ test('resolveVqfPhraseOptions rejects prototype profile keys, null/non-plain phr
   assert.equal(resolved.enabled, true);
   assert.equal(resolved.parameters.minPhraseLength, 3);
 
-  // Inherited override keys on a null-rooted prototype must be ignored.
+  // Custom prototype whose parent is null must be rejected; true null-prototype override remains accepted.
   const nullProto = Object.assign(Object.create(null), { minPhraseLength: 99 });
   const inheritedOverride = Object.create(nullProto);
-  const resolvedInherited = resolveVqfPhraseOptions({
+  assert.throws(
+    () =>
+      resolveVqfPhraseOptions({
+        profile: 'fast',
+        phraseFactoring: inheritedOverride,
+      }),
+    /plain object/i
+  );
+  const resolvedNullProto = resolveVqfPhraseOptions({
     profile: 'fast',
-    phraseFactoring: inheritedOverride,
+    phraseFactoring: Object.create(null),
   });
-  assert.equal(resolvedInherited.parameters.minPhraseLength, 2);
+  assert.equal(resolvedNullProto.parameters.minPhraseLength, 2);
 });
 
 test('mergePhrasePositions rejects NaN, float, string, and -0 phrase indices and offsets', () => {
@@ -99,7 +114,10 @@ test('mergePhrasePositions rejects NaN, float, string, and -0 phrase indices and
 
   for (const badOffset of [NaN, Infinity, -Infinity, 0.5, -0, -1, 2, '0']) {
     assert.throws(
-      () => mergePhrasePositions([], phrases, [{ phraseIndex: 0, offsets: [badOffset] }]),
+      () =>
+        mergePhrasePositions([], phrases, [
+          { phraseIndex: 0, offsets: [badOffset] },
+        ]),
       /offset is out of range/i,
       `expected rejection for offset=${String(badOffset)}`
     );
@@ -107,7 +125,10 @@ test('mergePhrasePositions rejects NaN, float, string, and -0 phrase indices and
 
   for (const badIdx of [NaN, 0.5, -0, -1, 1, '0']) {
     assert.throws(
-      () => mergePhrasePositions([], phrases, [{ phraseIndex: badIdx, offsets: [0] }]),
+      () =>
+        mergePhrasePositions([], phrases, [
+          { phraseIndex: badIdx, offsets: [0] },
+        ]),
       /reference is out of range/i,
       `expected rejection for phraseIndex=${String(badIdx)}`
     );
