@@ -2,6 +2,7 @@
  * Follow a registry list until nextCursor is absent.
  * The same filters are sent on every page. limit stays 100.
  */
+import { types as utilTypes } from 'node:util';
 import { registryApiUrl } from './config.mjs';
 import { RegistryError } from './errors.mjs';
 import { getJson } from './http.mjs';
@@ -195,14 +196,182 @@ export async function collectRegistryList(options) {
   );
 }
 
+const OBJECT_PROTO = Object.prototype;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const OBJ_HAS_OWN = OBJECT_PROTO.hasOwnProperty;
+const OBJ_TO_STRING = OBJECT_PROTO.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
+const REFLECT_APPLY = Reflect.apply;
+const SYMBOL_TO_STRING_TAG = Symbol.toStringTag;
+const ERROR_CTOR = Error;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  Map.prototype,
+  'size'
+)?.get;
+const SET_SIZE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  Set.prototype,
+  'size'
+)?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const REGEXP_SOURCE_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH_GETTER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER =
+  typeof SharedArrayBuffer === 'function'
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const URL_HREF_GETTER =
+  typeof URL === 'function'
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(URL.prototype, 'href')?.get
+    : undefined;
+const URL_SEARCH_PARAMS_TO_STRING =
+  typeof URLSearchParams === 'function'
+    ? URLSearchParams.prototype.toString
+    : undefined;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const WEAK_PROBE = {};
+const NOOP = () => {};
+
+const BUILTIN_PROTOTYPES = new Set([
+  Error.prototype,
+  Map.prototype,
+  Set.prototype,
+  WeakMap.prototype,
+  WeakSet.prototype,
+  Promise.prototype,
+  ...(typeof WeakRef === 'function' ? [WeakRef.prototype] : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? [FinalizationRegistry.prototype]
+    : []),
+  Date.prototype,
+  RegExp.prototype,
+  ArrayBuffer.prototype,
+  ...(typeof SharedArrayBuffer === 'function'
+    ? [SharedArrayBuffer.prototype]
+    : []),
+  ...(typeof URL === 'function' ? [URL.prototype] : []),
+  ...(typeof URLSearchParams === 'function' ? [URLSearchParams.prototype] : []),
+  Boolean.prototype,
+  Number.prototype,
+  String.prototype,
+  ...(typeof BigInt === 'function' ? [BigInt.prototype] : []),
+  Symbol.prototype,
+]);
+
+const INTERNAL_SLOT_PROBES = [
+  DATE_GET_TIME,
+  MAP_SIZE_GETTER,
+  SET_SIZE_GETTER,
+  REGEXP_SOURCE_GETTER,
+  ARRAY_BUFFER_BYTE_LENGTH_GETTER,
+  SHARED_ARRAY_BUFFER_BYTE_LENGTH_GETTER,
+  URL_HREF_GETTER,
+  URL_SEARCH_PARAMS_TO_STRING,
+  WEAK_REF_DEREF,
+  BOOLEAN_VALUE_OF,
+  NUMBER_VALUE_OF,
+  STRING_VALUE_OF,
+  BIGINT_VALUE_OF,
+  SYMBOL_VALUE_OF,
+];
+
+function hasBuiltinBrand(value) {
+  for (const probe of INTERNAL_SLOT_PROBES) {
+    if (!probe) continue;
+    try {
+      REFLECT_APPLY(probe, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not a WeakMap
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    // not a WeakSet
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
+
 function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !ARRAY_IS_ARRAY(value);
+  } catch {
+    return false;
+  }
 }
 
 function isPlainRecord(value) {
-  if (!isRecord(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value) || ARRAY_BUFFER_IS_VIEW(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== null && BUILTIN_PROTOTYPES.has(proto)) return false;
+    if (proto !== OBJECT_PROTO && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [SYMBOL_TO_STRING_TAG])) {
+      return false;
+    }
+    if (
+      utilTypes.isNativeError(value) ||
+      (ERROR_IS_ERROR !== undefined &&
+        REFLECT_APPLY(ERROR_IS_ERROR, ERROR_CTOR, [value])) ||
+      value instanceof ERROR_CTOR
+    ) {
+      return false;
+    }
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
 }
 
 function isInvalidCursor(error) {

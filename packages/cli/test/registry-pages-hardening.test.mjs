@@ -138,3 +138,71 @@ test('collectRegistryList rejects segment length mutation, whitespace-only inval
 
   assert.equal(fetchCalls, 0);
 });
+
+test('collectRegistryList rejects prototype-stripped built-ins and revoked or throwing proxies in searchParams', async () => {
+  let fetchCalls = 0;
+  const fetchImpl = async () => {
+    fetchCalls += 1;
+    return okJson({ packs: [] });
+  };
+  const base = {
+    registry: 'https://hub.example.test',
+    segments: ['packs'],
+    itemKey: 'packs',
+    fetchImpl,
+  };
+
+  const strippedNullError = Object.setPrototypeOf(new Error('boom'), null);
+  const strippedObjProtoError = Object.setPrototypeOf(
+    new Error('boom'),
+    Object.prototype
+  );
+  const spoofedTagError = Object.setPrototypeOf(new Error('boom'), null);
+  Object.defineProperty(spoofedTagError, Symbol.toStringTag, {
+    value: 'Object',
+    configurable: true,
+  });
+  const strippedMap = Object.setPrototypeOf(new Map([['q', 'refund']]), null);
+  const strippedDate = Object.setPrototypeOf(new Date(), null);
+  const strippedPromise = Object.setPrototypeOf(Promise.resolve(), null);
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedFinalizationRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const { proxy: revokedProxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const throwingProtoProxy = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        throw new Error('proto trap');
+      },
+    }
+  );
+
+  for (const badSearchParams of [
+    strippedNullError,
+    strippedObjProtoError,
+    spoofedTagError,
+    strippedMap,
+    strippedDate,
+    strippedPromise,
+    strippedWeakRef,
+    strippedFinalizationRegistry,
+    revokedProxy,
+    throwingProtoProxy,
+  ]) {
+    await assert.rejects(
+      () => collectRegistryList({ ...base, searchParams: badSearchParams }),
+      /Registry list searchParams must be an object\./
+    );
+  }
+
+  await assert.rejects(
+    () => collectRegistryList(revokedProxy),
+    /Registry list options must be an object\./
+  );
+
+  assert.equal(fetchCalls, 0);
+});
