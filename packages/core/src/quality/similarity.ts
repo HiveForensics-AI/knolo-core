@@ -36,7 +36,7 @@ export function ngramSet(s: string, n = 5): Set<string> {
   ) {
     throw new RangeError('n-gram size must be a positive integer.');
   }
-  const t = normalize(s);
+  const t = normalize(s).trim();
   const out = new Set<string>();
   if (!t) return out;
   const chars = Array.from(t);
