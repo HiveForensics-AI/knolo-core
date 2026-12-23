@@ -52,6 +52,9 @@ export class KnoLoRetriever {
 
   async retrieve(queryText) {
     const topK = validateTopK(this.topK);
+    if (typeof queryText !== 'string') {
+      throw new TypeError('KnoLoRetriever query must be a string.');
+    }
     if (this.image || this.imagePath) return this._getV5Results(queryText);
     const pack = await this._getPack();
     const hits = query(pack, queryText, { topK });
@@ -71,12 +74,20 @@ export class KnoLoRetriever {
 
   async _getV5Results(queryText) {
     const topK = validateTopK(this.topK);
-    if (!queryText.trim()) return [];
+    if (typeof queryText !== 'string') {
+      throw new TypeError('KnoLoRetriever query must be a string.');
+    }
+    const normalizedQuery = queryText.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (!normalizedQuery) return [];
     const image = await this._getImage();
-    const result = queryKnowledgeImageV5(
-      image,
-      `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(topK, 1000)}`
-    );
+    const result = queryKnowledgeImageV5(image, {
+      version: 1,
+      source: 'knowledge-image-v5',
+      kind: null,
+      filters: [],
+      search: normalizedQuery,
+      limit: Math.min(topK, 1000),
+    });
     const objects = new Map(image.objects.map((object) => [object.id, object]));
     return result.hits.map((hit) => {
       const object = objects.get(hit.objectId);
@@ -109,8 +120,4 @@ function validateTopK(topK) {
     throw new RangeError('KnoLoRetriever topK must be a positive safe integer.');
   }
   return topK;
-}
-
-function escapeEqlString(value) {
-  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
 }
