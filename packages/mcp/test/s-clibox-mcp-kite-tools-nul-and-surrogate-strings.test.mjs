@@ -37,7 +37,12 @@ test('registerKiteTools rejects control chars and lone surrogates in agentId, se
     );
   }
 
-  registerKiteTools(server, { service, agentId: 'mcp', sessionId: 'sess-ok', prepare });
+  registerKiteTools(server, {
+    service,
+    agentId: 'mcp',
+    sessionId: 'sess-ok',
+    prepare,
+  });
   const evalSchema = schemas.get('knolo_kite_evaluate');
   for (const bad of ['m\0id', 'm\nid', 'm\udc00id']) {
     assert.equal(
@@ -45,11 +50,21 @@ test('registerKiteTools rejects control chars and lone surrogates in agentId, se
       false
     );
     assert.equal(
-      evalSchema.safeParse({ mountId: 'm1', contract: {}, rules: {}, asOf: bad }).success,
+      evalSchema.safeParse({
+        mountId: 'm1',
+        contract: {},
+        rules: {},
+        asOf: bad,
+      }).success,
       false
     );
     assert.equal(
-      evalSchema.safeParse({ mountId: 'm1', contract: {}, rules: {}, question: bad }).success,
+      evalSchema.safeParse({
+        mountId: 'm1',
+        contract: {},
+        rules: {},
+        question: bad,
+      }).success,
       false
     );
   }
