@@ -49,13 +49,59 @@ export function queryWithReceipt(
   query: string,
   options: ReceiptOptions = {}
 ): { hits: QueryWithPlanResult['hits']; receipt: QueryReceipt } {
-  const { policy, ...queryOptions } = options;
+  if (!isPlainObject(options)) {
+    throw new Error('Receipt options must be a plain object.');
+  }
+  const rawPolicy = own(options, 'policy') ? options.policy : undefined;
+  let threshold = 0.35;
+  let onEmpty: ReceiptDecision = 'abstain';
+  if (rawPolicy !== undefined) {
+    if (!isPlainObject(rawPolicy)) {
+      throw new Error('Receipt policy must be a plain object.');
+    }
+    const rawMin = own(rawPolicy, 'minAnswerability')
+      ? rawPolicy.minAnswerability
+      : undefined;
+    if (rawMin !== undefined) {
+      if (
+        typeof rawMin !== 'number' ||
+        !Number.isFinite(rawMin) ||
+        rawMin < 0 ||
+        rawMin > 1
+      ) {
+        throw new Error(
+          'Receipt policy minAnswerability must be a finite number between 0 and 1.'
+        );
+      }
+      threshold = rawMin;
+    }
+    const rawOnEmpty = own(rawPolicy, 'onEmpty')
+      ? rawPolicy.onEmpty
+      : undefined;
+    if (rawOnEmpty !== undefined) {
+      if (!isReceiptDecision(rawOnEmpty)) {
+        throw new Error(
+          'Receipt policy onEmpty must be answer, clarify, or abstain.'
+        );
+      }
+      onEmpty = rawOnEmpty;
+    }
+  }
+  const queryOptions: QueryOptions = {};
+  for (const key of Object.keys(options)) {
+    if (key === 'policy') continue;
+    Object.defineProperty(queryOptions, key, {
+      value: (options as Record<string, unknown>)[key],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
   const result = queryWithPlan(pack, query, queryOptions);
   const answerability = calculateAnswerability(result.hits);
-  const threshold = policy?.minAnswerability ?? 0.35;
   const decision: ReceiptDecision =
     result.hits.length === 0
-      ? (policy?.onEmpty ?? 'abstain')
+      ? onEmpty
       : answerability >= threshold
         ? 'answer'
         : 'clarify';
@@ -97,40 +143,71 @@ export function queryWithReceipt(
 }
 
 export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
-  if (
-    !receipt ||
-    typeof receipt !== 'object' ||
-    Array.isArray(receipt) ||
-    !own(receipt, 'version') ||
-    receipt.version !== 'receipt-v1'
-  ) {
+  if (!isPlainObject(receipt) || !own(receipt, 'version')) {
+    throw new Error('Unsupported receipt version.');
+  }
+  const snap = snapshotReceiptValue(receipt, new Set(), '') as Record<
+    string,
+    unknown
+  >;
+  if (snap.version !== 'receipt-v1') {
     throw new Error('Unsupported receipt version.');
   }
   const expectedPackDigest = packDigest(pack);
-  if (
-    !own(receipt, 'packDigest') ||
-    receipt.packDigest !== expectedPackDigest
-  ) {
+  if (!own(snap, 'packDigest') || snap.packDigest !== expectedPackDigest) {
     throw new Error(
-      `Receipt pack digest mismatch: expected ${expectedPackDigest}, got ${receipt.packDigest}.`
+      `Receipt pack digest mismatch: expected ${expectedPackDigest}, got ${String(snap.packDigest)}.`
     );
   }
-  if (
-    own(receipt, 'manifestDigest') &&
-    receipt.manifestDigest !== undefined &&
-    receipt.manifestDigest !== pack.meta.manifestDigest
-  ) {
+  const expectedManifestDigest = pack.meta.manifestDigest;
+  if (expectedManifestDigest !== undefined) {
+    if (
+      !own(snap, 'manifestDigest') ||
+      snap.manifestDigest !== expectedManifestDigest
+    ) {
+      throw new Error('Receipt manifest digest mismatch.');
+    }
+  } else if (own(snap, 'manifestDigest') && snap.manifestDigest !== undefined) {
     throw new Error('Receipt manifest digest mismatch.');
   }
-  if (!own(receipt, 'hits') || !Array.isArray(receipt.hits)) {
+  if (!own(snap, 'engine') || snap.engine !== 'knolo-core') {
+    throw new Error('Receipt engine mismatch.');
+  }
+  if (!own(snap, 'normalizedQuery') || typeof snap.normalizedQuery !== 'string') {
+    throw new Error('Receipt normalizedQuery must be a string.');
+  }
+  if (!own(snap, 'plan') || !isPlainObject(snap.plan)) {
+    throw new Error('Receipt plan must be a plain object.');
+  }
+  if (
+    !own(snap, 'answerability') ||
+    typeof snap.answerability !== 'number' ||
+    !Number.isFinite(snap.answerability) ||
+    Object.is(snap.answerability, -0) ||
+    snap.answerability < 0 ||
+    snap.answerability > 1
+  ) {
+    throw new Error('Receipt answerability must be a finite number between 0 and 1.');
+  }
+  if (!own(snap, 'decision') || !isReceiptDecision(snap.decision)) {
+    throw new Error('Receipt decision is invalid.');
+  }
+  if (
+    !own(snap, 'reasons') ||
+    !Array.isArray(snap.reasons) ||
+    snap.reasons.some((reason) => typeof reason !== 'string')
+  ) {
+    throw new Error('Receipt reasons must be a string array.');
+  }
+  if (!own(snap, 'hits') || !Array.isArray(snap.hits)) {
     throw new Error('Receipt hits must be an array.');
   }
-  for (let i = 0; i < receipt.hits.length; i += 1) {
-    if (!own(receipt.hits, i)) {
+  for (let i = 0; i < snap.hits.length; i += 1) {
+    if (!own(snap.hits, i)) {
       throw new Error('Receipt hits must not be sparse.');
     }
-    const hit = receipt.hits[i];
-    if (!hit || typeof hit !== 'object' || Array.isArray(hit)) {
+    const hit = snap.hits[i] as Record<string, unknown>;
+    if (!isPlainObject(hit)) {
       throw new Error('Receipt hit must be an object.');
     }
     if (
@@ -162,11 +239,11 @@ export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
           `Receipt evidence span mismatch for block ${hit.blockId}.`
         );
       }
-      const span = hit.spans[j];
+      const span = hit.spans[j] as Record<string, unknown>;
       if (
-        !span ||
-        typeof span !== 'object' ||
-        Array.isArray(span) ||
+        !isPlainObject(span) ||
+        !own(span, 'blockId') ||
+        span.blockId !== hit.blockId ||
         !own(span, 'start') ||
         !own(span, 'end') ||
         !own(span, 'text') ||
@@ -183,16 +260,161 @@ export function verifyReceipt(receipt: QueryReceipt, pack: Pack): void {
       }
     }
   }
-  const { replayHash, verified, ...partial } = receipt;
+  const partial: Record<string, unknown> = {};
+  for (const key of Object.keys(snap)) {
+    if (key === 'replayHash' || key === 'verified') continue;
+    Object.defineProperty(partial, key, {
+      value: snap[key],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
   const expected = `sha256-${sha256Hex(getTextEncoder().encode(JSON.stringify(partial)))}`;
-  if (!own(receipt, 'replayHash') || replayHash !== expected) {
+  if (!own(snap, 'replayHash') || snap.replayHash !== expected) {
     throw new Error('Receipt replay hash mismatch.');
   }
-  void verified;
 }
 
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const ARRAY_BUFFER_IS_VIEW = ArrayBuffer.isView;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const arrayBufferSlice = ArrayBuffer.prototype.slice;
+const sharedArrayBufferByteLength =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+const BUILTIN_PROTOTYPES = new Set<object>([
+  Error.prototype,
+  Map.prototype,
+  Set.prototype,
+  WeakMap.prototype,
+  WeakSet.prototype,
+  Promise.prototype,
+  Date.prototype,
+  RegExp.prototype,
+  ArrayBuffer.prototype,
+  Boolean.prototype,
+  Number.prototype,
+  String.prototype,
+  BigInt.prototype,
+  Symbol.prototype,
+  ...(typeof SharedArrayBuffer === 'function'
+    ? [SharedArrayBuffer.prototype]
+    : []),
+  ...(typeof WeakRef === 'function' ? [WeakRef.prototype] : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? [FinalizationRegistry.prototype]
+    : []),
+]);
+
+const BUILTIN_BRAND_CALLS: Array<[Function, unknown[]]> = [
+  [DATE_GET_TIME, []],
+  [MAP_HAS, [undefined]],
+  [SET_HAS, [undefined]],
+  [WEAK_MAP_HAS, [WEAK_PROBE]],
+  [WEAK_SET_HAS, [WEAK_PROBE]],
+  [PROMISE_THEN, [NOOP, NOOP]],
+  ...(WEAK_REF_DEREF ? [[WEAK_REF_DEREF, []] as [Function, unknown[]]] : []),
+  ...(FINALIZATION_REGISTRY_UNREGISTER
+    ? [
+        [FINALIZATION_REGISTRY_UNREGISTER, [WEAK_PROBE]] as [
+          Function,
+          unknown[],
+        ],
+      ]
+    : []),
+  [STRING_VALUE_OF, []],
+  [NUMBER_VALUE_OF, []],
+  [BOOLEAN_VALUE_OF, []],
+  [SYMBOL_VALUE_OF, []],
+  [BIGINT_VALUE_OF, []],
+];
+
 function own(value: object, key: string | number): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return REFLECT_APPLY(OBJ_HAS_OWN, value, [key]);
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  for (const [fn, args] of BUILTIN_BRAND_CALLS) {
+    try {
+      REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  for (const getter of [
+    REGEXP_SOURCE,
+    ARRAY_BUFFER_BYTE_LENGTH,
+    sharedArrayBufferByteLength,
+  ]) {
+    if (!getter) continue;
+    try {
+      REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // not this built-in slot
+    }
+  }
+  return false;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value) || ARRAY_BUFFER_IS_VIEW(value)) return false;
+    if (REFLECT_APPLY(SET_HAS, BUILTIN_PROTOTYPES, [value])) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (REFLECT_APPLY(OBJ_HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (ERROR_IS_ERROR?.(value) || value instanceof Error) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    return !hasBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function isReceiptDecision(value: unknown): value is ReceiptDecision {
+  return value === 'answer' || value === 'clarify' || value === 'abstain';
 }
 
 function isNonNegativeSafeInt(value: unknown): value is number {
@@ -204,7 +426,122 @@ function isNonNegativeSafeInt(value: unknown): value is number {
   );
 }
 
+function snapshotReceiptValue(
+  value: unknown,
+  seen: Set<object>,
+  path: string
+): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  if (
+    typeof value === 'function' ||
+    typeof value === 'symbol' ||
+    typeof value === 'bigint'
+  ) {
+    throw new Error('Receipt contains non-JSON value.');
+  }
+  if (typeof value !== 'object') {
+    throw new Error('Receipt contains non-JSON value.');
+  }
+  if (seen.has(value)) {
+    throw new Error('Receipt contains circular reference.');
+  }
+  seen.add(value);
+  try {
+    let isArr: boolean;
+    try {
+      isArr = ARRAY_IS_ARRAY(value);
+    } catch {
+      throw new Error('Receipt contains non-plain object.');
+    }
+    if (isArr) {
+      const arr = value as unknown[];
+      const out: unknown[] = new Array(arr.length);
+      for (let i = 0; i < arr.length; i += 1) {
+        if (!own(arr, i)) {
+          if (path === 'hits') {
+            throw new Error('Receipt hits must not be sparse.');
+          }
+          throw new Error('Receipt must not contain sparse arrays.');
+        }
+        out[i] = snapshotReceiptValue(arr[i], seen, `${path}[${i}]`);
+      }
+      return out;
+    }
+    if (!isPlainObject(value)) {
+      throw new Error('Receipt contains non-plain object.');
+    }
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      const childPath = path ? `${path}.${key}` : key;
+      const child = snapshotReceiptValue(value[key], seen, childPath);
+      Object.defineProperty(out, key, {
+        value: child,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function assertAttachedTypedArray(
+  value: unknown,
+  label: string
+): ArrayLike<number> {
+  if (!ArrayBuffer.isView(value)) {
+    throw new Error(`Invalid pack ${label}: expected typed array.`);
+  }
+  const buf = value.buffer;
+  let isShared = false;
+  if (sharedArrayBufferByteLength) {
+    try {
+      sharedArrayBufferByteLength.call(buf);
+      isShared = true;
+    } catch {
+      isShared = false;
+    }
+  }
+  if (!isShared) {
+    try {
+      arrayBufferSlice.call(buf, 0, 0);
+    } catch {
+      throw new Error(`Invalid pack ${label}: detached buffer.`);
+    }
+  }
+  return value as unknown as ArrayLike<number>;
+}
+
 export function packDigest(pack: Pack): string {
+  let validPack = false;
+  try {
+    validPack = Boolean(
+      pack &&
+        typeof pack === 'object' &&
+        !ARRAY_IS_ARRAY(pack) &&
+        pack.meta &&
+        typeof pack.meta === 'object' &&
+        !ARRAY_IS_ARRAY(pack.meta) &&
+        ARRAY_IS_ARRAY(pack.blocks) &&
+        pack.lexicon instanceof Map
+    );
+  } catch {
+    validPack = false;
+  }
+  if (!validPack) {
+    throw new Error('Invalid pack for receipt digest.');
+  }
+  const postings = assertAttachedTypedArray(pack.postings, 'postings');
   // Use the mounted retrieval state rather than trusting the container's
   // stored digest. Packs are mutable in memory, and receipts must not remain
   // valid after postings, chunks, metadata, or other retrieval inputs change.
@@ -217,13 +554,17 @@ export function packDigest(pack: Pack): string {
     blockTokenLens: pack.blockTokenLens ?? [],
     chunks: pack.chunks ?? [],
     lexicon: Array.from(pack.lexicon.entries()),
-    postings: Array.from(pack.postings),
+    postings: Array.from(postings),
     semantic: pack.semantic
       ? {
           ...pack.semantic,
-          vecs: Array.from(pack.semantic.vecs),
+          vecs: Array.from(
+            assertAttachedTypedArray(pack.semantic.vecs, 'semantic.vecs')
+          ),
           scales: pack.semantic.scales
-            ? Array.from(pack.semantic.scales)
+            ? Array.from(
+                assertAttachedTypedArray(pack.semantic.scales, 'semantic.scales')
+              )
             : undefined,
         }
       : null,
@@ -247,17 +588,20 @@ function makeEvidenceSpan(
 ): EvidenceSpan {
   const text = pack.blocks[blockId] ?? '';
   const terms = normalize(query).split(/\s+/).filter(Boolean);
-  const lower = text.toLocaleLowerCase();
   const needle = terms[0] ?? '';
-  const start = needle ? lower.indexOf(needle) : -1;
-  const safeStart = start >= 0 ? start : 0;
-  const end =
-    start >= 0 ? Math.min(text.length, safeStart + needle.length) : text.length;
+  // Match case-insensitively on the block itself so offsets index `text`. Lowercasing first
+  // shifts offsets when a character changes length (U+0130 becomes two code units) and
+  // toLocaleLowerCase() makes the span depend on the host locale.
+  const match = needle
+    ? new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu').exec(text)
+    : null;
+  const start = match ? match.index : 0;
+  const end = match ? start + match[0].length : text.length;
   return {
     blockId,
     source: pack.docIds?.[blockId] ?? undefined,
-    start: safeStart,
+    start,
     end,
-    text: text.slice(safeStart, end),
+    text: text.slice(start, end),
   };
 }
