@@ -28,7 +28,115 @@ import { loadDomainDirectory } from '../../../packages/cli/bin/kar-produce.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '../../..');
 const encoder = new TextEncoder();
+const UTF8_FATAL = new TextDecoder('utf-8', { fatal: true });
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+const OBJ_TO_STRING = Object.prototype.toString;
 const CONTRACTS_V4_ROOT = 'sha256-1ffea8ded1877f28ce61c9e98bb79644f8bbe237c22baae6984983d92ede39a5';
+const REQUIRED_COVERAGE_VECTOR_IDS = Object.freeze([
+  'balanced-met',
+  'support-only-met',
+  'operations-gap',
+  'anchor-rejected',
+  'search-bound',
+  'reorder',
+  'coverage-root-tamper',
+  'kar-root-tamper',
+  'rendering-tamper',
+  'graph-tamper',
+  'too-many-cases',
+  'contracts-v4-templates',
+]);
+
+function isPlainRecord(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  let proto;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== null && proto !== Object.prototype) return false;
+  if (HAS_OWN(value, Symbol.toStringTag)) return false;
+  try {
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function rejectOwnProtoKeys(value, seen = new Set()) {
+  if (typeof value !== 'object' || value === null) return;
+  if (seen.has(value)) throw new Error('circular reference in expected JSON');
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      if (!HAS_OWN(value, i)) throw new Error(`sparse array at index ${i}`);
+      rejectOwnProtoKeys(value[i], seen);
+    }
+  } else {
+    if (HAS_OWN(value, '__proto__')) throw new Error('expected JSON must not contain own __proto__ key');
+    for (const key of Object.keys(value)) {
+      rejectOwnProtoKeys(value[key], seen);
+    }
+  }
+  seen.delete(value);
+}
+
+export function validateCoverageExpected(expected) {
+  if (!isPlainRecord(expected)) {
+    throw new TypeError('coverage expected.json must be a plain object');
+  }
+  rejectOwnProtoKeys(expected);
+  if (expected.format !== 'kar-coverage-conformance-v1') {
+    throw new Error(`unexpected coverage conformance format: ${String(expected.format)}`);
+  }
+  if (!Array.isArray(expected.vectors) || expected.vectors.length === 0) {
+    throw new Error('coverage expected.json must contain a non-empty vectors array');
+  }
+  const seenIds = new Set();
+  for (let i = 0; i < expected.vectors.length; i += 1) {
+    if (!HAS_OWN(expected.vectors, i)) throw new Error(`expected.vectors is sparse at index ${i}`);
+    const entry = expected.vectors[i];
+    if (!isPlainRecord(entry) || typeof entry.id !== 'string' || entry.id.length === 0) {
+      throw new Error(`expected.vectors[${i}] must be a plain object with a non-empty string id`);
+    }
+    if (seenIds.has(entry.id)) throw new Error(`duplicate coverage vector id: ${entry.id}`);
+    seenIds.add(entry.id);
+  }
+  for (const requiredId of REQUIRED_COVERAGE_VECTOR_IDS) {
+    if (!seenIds.has(requiredId)) throw new Error(`missing required coverage vector id: ${requiredId}`);
+  }
+  return expected;
+}
+
+export function assertCoverageVectors(vectors) {
+  if (!Array.isArray(vectors) || vectors.length !== REQUIRED_COVERAGE_VECTOR_IDS.length) {
+    throw new Error(`expected ${REQUIRED_COVERAGE_VECTOR_IDS.length} coverage vectors`);
+  }
+  const byId = new Map();
+  for (const v of vectors) {
+    if (!isPlainRecord(v) || typeof v.id !== 'string') throw new Error('invalid coverage vector entry');
+    if (byId.has(v.id)) throw new Error(`duplicate coverage vector id: ${v.id}`);
+    byId.set(v.id, v);
+  }
+  for (const id of REQUIRED_COVERAGE_VECTOR_IDS) {
+    if (!byId.has(id)) throw new Error(`missing required coverage vector: ${id}`);
+  }
+  for (const tamperId of ['coverage-root-tamper', 'kar-root-tamper', 'rendering-tamper', 'graph-tamper']) {
+    const entry = byId.get(tamperId);
+    if (entry.verifyOk !== false || typeof entry.verifyCode !== 'string' || entry.verifyCode.length === 0) {
+      throw new Error(`${tamperId} did not fail closed with an error code`);
+    }
+  }
+  const tooMany = byId.get('too-many-cases');
+  if (typeof tooMany.code !== 'string' || tooMany.code.length === 0 || typeof tooMany.verifyCode !== 'string' || tooMany.verifyCode.length === 0) {
+    throw new Error('too-many-cases did not fail closed with error codes');
+  }
+  if (byId.get('reorder').same !== true) {
+    throw new Error('reorder vector did not preserve CoverageRoot');
+  }
+}
 const bounds = {
   maxAnchorNodes: 8,
   maxClosureNodes: 32,
@@ -112,6 +220,7 @@ function lockCase(row) {
   };
 }
 
+export function runKarCoverageConformance({ accept = process.env.KAR_COVERAGE_ACCEPT === '1' } = {}) {
 const procedureSource = `format: ceg-source-1
 concepts:
   procedure:
@@ -221,7 +330,7 @@ const rootVerdict = verifyKarCoverage({
   manifest: { ...metReport.manifest, coverageRoot: flipDigest(metReport.manifest.coverageRoot) },
   report: metReport,
 });
-const flipped = structuredClone(metReport);
+const flipped = JSON.parse(JSON.stringify(metReport));
 flipped.cases[0].certificate.roots.karRoot = flipDigest(flipped.cases[0].certificate.roots.karRoot);
 const karVerdict = verifyKarCoverage({
   image: procedure.image,
@@ -241,7 +350,7 @@ const renderingVerdict = verifyKarCoverage({
   rendering: rendering.replace('Evidence requirements satisfied', 'Claim proven'),
 });
 
-const tamperedGraph = structuredClone(procedure.graph);
+const tamperedGraph = JSON.parse(JSON.stringify(procedure.graph));
 tamperedGraph.graph.nodes[0].id = 'tampered-node';
 const graphVerdict = verifyKarCoverage({
   image: procedure.image,
@@ -380,27 +489,44 @@ const actual = [
   },
 ];
 
+assertCoverageVectors(actual);
+
 const expectedPath = path.join(here, 'expected.json');
 const payload = { format: 'kar-coverage-conformance-v1', vectors: actual };
-if (process.env.KAR_COVERAGE_ACCEPT === '1') {
+if (accept) {
   writeFileSync(expectedPath, `${JSON.stringify(payload, null, 2)}\n`);
-  console.log(`accepted ${actual.length} coverage vectors`);
-  process.exit(0);
+  return { accepted: true, payload };
 }
 
-const expected = JSON.parse(readFileSync(expectedPath, 'utf8'));
+const expected = validateCoverageExpected(JSON.parse(UTF8_FATAL.decode(readFileSync(expectedPath))));
 const failures = [];
-if (expected.format !== payload.format || expected.vectors.length !== payload.vectors.length) {
-  failures.push('expected envelope does not match the runner');
-}
-for (let index = 0; index < payload.vectors.length; index += 1) {
-  const left = JSON.stringify(expected.vectors[index]);
-  const right = JSON.stringify(payload.vectors[index]);
-  if (left !== right) failures.push(`${payload.vectors[index].id}\n expected ${left}\n actual   ${right}`);
+if (expected.vectors.length !== payload.vectors.length) {
+  failures.push(`expected ${expected.vectors.length} vectors, got ${payload.vectors.length}`);
+} else {
+  for (let index = 0; index < payload.vectors.length; index += 1) {
+    const left = canonicalize(expected.vectors[index]);
+    const right = canonicalize(payload.vectors[index]);
+    if (left !== right) failures.push(`${payload.vectors[index].id}\n expected ${left}\n actual   ${right}`);
+  }
 }
 if (failures.length > 0) {
-  console.error(failures.join('\n'));
-  process.exit(1);
+  throw new Error(failures.join('\n'));
 }
-console.log(`KAR coverage conformance: ${payload.vectors.length} vectors matched`);
-for (const vector of payload.vectors) console.log(vector.id);
+return { accepted: false, payload };
+}
+
+const isDirect = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirect) {
+  try {
+    const { accepted, payload } = runKarCoverageConformance();
+    if (accepted) {
+      console.log(`accepted ${payload.vectors.length} coverage vectors`);
+    } else {
+      console.log(`KAR coverage conformance: ${payload.vectors.length} vectors matched`);
+      for (const vector of payload.vectors) console.log(vector.id);
+    }
+  } catch (error) {
+    console.error(error?.message ?? error);
+    process.exit(1);
+  }
+}
