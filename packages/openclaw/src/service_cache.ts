@@ -4,10 +4,14 @@ const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
 const OBJ_TO_STRING = Object.prototype.toString;
 const DATE_VALUE_OF = Date.prototype.valueOf;
 const REGEXP_EXEC = RegExp.prototype.exec;
-const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!
-  .get!;
-const SET_SIZE_GET = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!
-  .get!;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)!.get!;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)!.get!;
 const WEAKMAP_HAS = WeakMap.prototype.has;
 const WEAKSET_HAS = WeakSet.prototype.has;
 const WEAKREF_DEREF =
@@ -32,10 +36,6 @@ const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
   Object.getPrototypeOf(Uint8Array.prototype),
   Symbol.toStringTag
 )!.get!;
-const ERROR_STACK_GET = Object.getOwnPropertyDescriptor(
-  Error.prototype,
-  'stack'
-)?.get;
 const IS_ERROR =
   typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError ===
   'function'
@@ -102,11 +102,6 @@ function hasBuiltinBrand(value: object): boolean {
     PROMISE_THEN.call(value, NOOP, NOOP);
     return true;
   } catch {}
-  if (ERROR_STACK_GET) {
-    try {
-      if (typeof ERROR_STACK_GET.call(value) === 'string') return true;
-    } catch {}
-  }
   try {
     if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
   } catch {
