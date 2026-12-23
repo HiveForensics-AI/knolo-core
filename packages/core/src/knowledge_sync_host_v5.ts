@@ -223,34 +223,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -259,7 +322,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -269,11 +337,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -335,12 +399,26 @@ export async function executeKnowledgeSyncHostDeploymentV5(
   if (typeof summaryRoot !== 'string' || summaryRoot.length === 0) {
     throw new Error('V5 host deployment request summaryRoot is malformed.');
   }
-  const discovery = readOwnField(options, 'discovery') as KnowledgeSyncPeerDiscoveryV1;
-  if (!discovery || typeof discovery !== 'object' || typeof discovery.discover !== 'function') {
+  const discovery = readOwnField(
+    options,
+    'discovery'
+  ) as KnowledgeSyncPeerDiscoveryV1;
+  if (
+    !discovery ||
+    typeof discovery !== 'object' ||
+    typeof discovery.discover !== 'function'
+  ) {
     throw new Error('V5 host deployment discovery adapter is invalid.');
   }
-  const transport = readOwnField(options, 'transport') as KnowledgeSyncHostImageTransportV1;
-  if (!transport || typeof transport !== 'object' || typeof transport.requestImage !== 'function') {
+  const transport = readOwnField(
+    options,
+    'transport'
+  ) as KnowledgeSyncHostImageTransportV1;
+  if (
+    !transport ||
+    typeof transport !== 'object' ||
+    typeof transport.requestImage !== 'function'
+  ) {
     throw new Error('V5 host deployment transport adapter is invalid.');
   }
   const verification = readOwnField(options, 'verification') as Omit<
@@ -348,17 +426,26 @@ export async function executeKnowledgeSyncHostDeploymentV5(
     'now'
   >;
   if (!isPlainRecord(verification)) {
-    throw new Error('V5 host deployment verification options must be a plain object.');
+    throw new Error(
+      'V5 host deployment verification options must be a plain object.'
+    );
   }
   const nowSource = readOwnField(options, 'now') as number | (() => number);
   if (
     typeof nowSource !== 'function' &&
-    (typeof nowSource !== 'number' || !Number.isSafeInteger(nowSource) || Object.is(nowSource, -0))
+    (typeof nowSource !== 'number' ||
+      !Number.isSafeInteger(nowSource) ||
+      Object.is(nowSource, -0))
   ) {
-    throw new Error('V5 host deployment clock must be a safe integer or function.');
+    throw new Error(
+      'V5 host deployment clock must be a safe integer or function.'
+    );
   }
   const rawPeerId = readOwnField(options, 'peerId');
-  if (rawPeerId !== undefined && (typeof rawPeerId !== 'string' || rawPeerId.trim().length === 0)) {
+  if (
+    rawPeerId !== undefined &&
+    (typeof rawPeerId !== 'string' || rawPeerId.trim().length === 0)
+  ) {
     throw new Error('V5 host deployment peerId must be a non-empty string.');
   }
   const explicitPeerId = rawPeerId as string | undefined;
@@ -367,12 +454,15 @@ export async function executeKnowledgeSyncHostDeploymentV5(
     rawCheckpointStore !== undefined &&
     (!rawCheckpointStore ||
       typeof rawCheckpointStore !== 'object' ||
-      typeof (rawCheckpointStore as KnowledgeSyncTransferCheckpointStoreV1).load !== 'function' ||
-      typeof (rawCheckpointStore as KnowledgeSyncTransferCheckpointStoreV1).save !== 'function')
+      typeof (rawCheckpointStore as KnowledgeSyncTransferCheckpointStoreV1)
+        .load !== 'function' ||
+      typeof (rawCheckpointStore as KnowledgeSyncTransferCheckpointStoreV1)
+        .save !== 'function')
   ) {
     throw new Error('V5 host deployment checkpointStore adapter is invalid.');
   }
-  const checkpointStore = rawCheckpointStore as KnowledgeSyncTransferCheckpointStoreV1 | undefined;
+  const checkpointStore = rawCheckpointStore as
+    KnowledgeSyncTransferCheckpointStoreV1 | undefined;
   const rawMonitor = readOwnField(options, 'monitor');
   if (rawMonitor !== undefined && typeof rawMonitor !== 'function') {
     throw new Error('V5 host deployment monitor must be a function.');
@@ -428,17 +518,14 @@ export async function executeKnowledgeSyncHostDeploymentV5(
 
     let exchanged: KnowledgeSyncImageTransportExchangeResultV1;
     try {
-      exchanged = await exchangeKnowledgeSyncImageOverTransportV5(
-        request,
-        {
-          ...verification,
-          now: typeof nowSource === 'function' ? nowSource() : nowSource,
-          transport: {
-            requestImage: (requestBytes) =>
-              transport.requestImage(peer, requestBytes, checkpoint),
-          },
-        }
-      );
+      exchanged = await exchangeKnowledgeSyncImageOverTransportV5(request, {
+        ...verification,
+        now: typeof nowSource === 'function' ? nowSource() : nowSource,
+        transport: {
+          requestImage: (requestBytes) =>
+            transport.requestImage(peer, requestBytes, checkpoint),
+        },
+      });
     } catch (error) {
       lastError = error;
       if (isExpiredError(error)) {
@@ -460,10 +547,7 @@ export async function executeKnowledgeSyncHostDeploymentV5(
         throw error;
       }
       if (error instanceof KnowledgeSyncTransferErrorV1 && error.checkpoint) {
-        checkpoint = validateCheckpoint(
-          error.checkpoint,
-          requestId
-        );
+        checkpoint = validateCheckpoint(error.checkpoint, requestId);
         await checkpointStore?.save(
           { requestId, peerId: peer.peerId },
           checkpoint
