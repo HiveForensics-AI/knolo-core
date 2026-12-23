@@ -1,4 +1,4 @@
-export const BOUNDS = {
+export const BOUNDS = Object.freeze({
   maxAnchorNodes: 8,
   maxClosureNodes: 32,
   maxClosureEdges: 64,
@@ -6,21 +6,34 @@ export const BOUNDS = {
   maxRequirementsPerFrontier: 8,
   maxEvidenceBindings: 32,
   maxCoverVisits: 10000,
-};
+});
 
-const EMPTY_REQUIREMENTS = { F_S: [], F_O: [], F_Q: [], F_T: [], F_A: [] };
-const ZERO_FLOORS = { F_S: '0', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' };
+const FRONTIERS = ['F_S', 'F_O', 'F_Q', 'F_T', 'F_A'];
+const ZERO_FLOORS = Object.freeze({ F_S: '0', F_O: '0', F_Q: '0', F_T: '0', F_A: '0' });
 
-function requirements(patch) {
-  return { ...EMPTY_REQUIREMENTS, ...patch };
+function requirements(patch = {}) {
+  const out = {};
+  for (const frontier of FRONTIERS) {
+    out[frontier] = Array.isArray(patch[frontier]) ? [...patch[frontier]] : [];
+  }
+  return out;
 }
 
-function floors(patch) {
+function floors(patch = {}) {
   return { ...ZERO_FLOORS, ...patch };
 }
 
 function supplied(nodeId, queryTerm) {
   return { mode: 'supplied', witness: [{ nodeId, queryTerm }] };
+}
+
+function deepFreeze(value) {
+  if (!value || typeof value !== 'object') return value;
+  Object.freeze(value);
+  for (const key of Object.keys(value)) {
+    deepFreeze(value[key]);
+  }
+  return value;
 }
 
 export const SCENARIOS = [
@@ -287,20 +300,39 @@ export const SCENARIOS = [
   },
 ];
 
+deepFreeze(SCENARIOS);
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
 export function buildPlan(spec, patch = {}) {
+  if (!isPlainRecord(spec)) {
+    throw new TypeError('buildPlan requires a plain scenario spec object.');
+  }
+  if (!isPlainRecord(patch)) {
+    throw new TypeError('buildPlan patch must be a plain object.');
+  }
+  const clonedRequirements = {};
+  for (const frontier of FRONTIERS) {
+    const list = spec.requirements?.[frontier];
+    clonedRequirements[frontier] = Array.isArray(list) ? [...list] : [];
+  }
   return {
     version: 1,
     anchor: supplied('lodging', 'room'),
-    frontierMap: spec.frontierMap,
+    frontierMap: isPlainRecord(spec.frontierMap) ? { ...spec.frontierMap } : {},
     depth: 1,
     cardinalityBound: 5,
     coverageMode: 'requirements',
-    requirements: spec.requirements,
-    floors: spec.floors,
+    requirements: clonedRequirements,
+    floors: isPlainRecord(spec.floors) ? { ...spec.floors } : { ...ZERO_FLOORS },
     profile: 'minimum-cover',
     asOf: '2026-10-10',
     minAuthority: null,
-    bounds: BOUNDS,
+    bounds: { ...BOUNDS },
     lexical: null,
     ...patch,
   };
