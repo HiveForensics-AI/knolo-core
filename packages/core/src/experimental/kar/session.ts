@@ -18,6 +18,33 @@ import {
 import { validateKarSidecar } from './validate.js';
 import { projectKnowledgeImage, openKarImage, type KarImageInput } from './v5.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 export type KarSession = {
   readonly experimental: true;
   readonly kind: 'v5' | 'projection';
@@ -168,7 +195,7 @@ function isPlainPlanObject(value: unknown): value is Record<string, unknown> {
   if (!isObjectRecord(value)) return false;
   try {
     const proto = Object.getPrototypeOf(value);
-    if (proto === Object.prototype || proto === null) return true;
+    if (proto === Object.prototype || proto === null) return !isWeakRefOrFinalizationRegistry(value);
     return Object.getPrototypeOf(proto) === null && Object.prototype.toString.call(value) === '[object Object]';
   } catch {
     return false;
