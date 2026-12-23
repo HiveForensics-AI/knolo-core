@@ -3,7 +3,11 @@ import { normalize } from '../tokenize.js';
 export function normalizeMemoryLabel(label: string): string {
   if (typeof label !== 'string') return '';
 
-  const lowered = label.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().trim();
+  const lowered = label
+    .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
+    .toLowerCase()
+    .trim();
   if (!lowered) return '';
 
   const dotted = lowered
@@ -32,15 +36,56 @@ export function validateMemoryLabels(
 ): string[] {
   if (labels === undefined || labels === null) return [];
 
-  const values = typeof labels === 'string' ? [labels] : labels;
+  let values: string[];
+  if (typeof labels === 'string') {
+    values = [labels];
+  } else {
+    let isArr = false;
+    try {
+      isArr = Array.isArray(labels);
+    } catch {
+      isArr = false;
+    }
+    if (!isArr) {
+      throw new Error('Memory labels must be a string or an array of strings.');
+    }
+    values = [];
+    let len: number;
+    try {
+      len = labels.length;
+    } catch {
+      throw new Error('Memory labels must be a string or an array of strings.');
+    }
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
+      throw new Error('Memory labels must be a string or an array of strings.');
+    }
+    for (let i = 0; i < len; i += 1) {
+      let hasItem = false;
+      let item: unknown;
+      let currentLen: number;
+      try {
+        currentLen = labels.length;
+        hasItem = Object.prototype.hasOwnProperty.call(labels, i);
+        item = hasItem ? labels[i] : undefined;
+      } catch {
+        throw new Error('Memory labels must be strings.');
+      }
+      if (currentLen !== len || !hasItem || typeof item !== 'string') {
+        throw new Error('Memory labels must be strings.');
+      }
+      values.push(item);
+    }
+  }
   const seen = new Set<string>();
   const out: string[] = [];
 
-  for (const label of values) {
-    if (typeof label !== 'string') {
-      throw new Error('Memory labels must be strings.');
-    }
-    const normalized = normalizeMemoryLabel(label);
+  for (let i = 0; i < values.length; i += 1) {
+    const normalized = normalizeMemoryLabel(values[i]);
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     out.push(normalized);
