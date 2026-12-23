@@ -165,10 +165,6 @@ const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   DataView.prototype,
   'byteLength'
 )!.get!;
-const ERROR_STACK_GET = Object.getOwnPropertyDescriptor(
-  Error.prototype,
-  'stack'
-)?.get;
 const IS_ERROR =
   typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError ===
   'function'
@@ -302,11 +298,6 @@ function hasBuiltinBrand(value: object): boolean {
     PROMISE_THEN.call(value, NOOP, NOOP);
     return true;
   } catch {}
-  if (ERROR_STACK_GET) {
-    try {
-      if (typeof ERROR_STACK_GET.call(value) === 'string') return true;
-    } catch {}
-  }
   try {
     if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
   } catch {
@@ -320,10 +311,7 @@ function isPlainLimitsRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (HAS_OWN(value, Symbol.toStringTag)) return false;
     let proto: unknown = Object.getPrototypeOf(value);
-    while (proto !== null && proto !== Object.prototype) {
-      if (HAS_OWN(proto, Symbol.toStringTag)) return false;
-      proto = Object.getPrototypeOf(proto);
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
   } catch {
     return false;
   }
