@@ -10,6 +10,7 @@ export type KnoloToolContext = {
 };
 
 const ARRAY_IS_ARRAY = Array.isArray;
+const OBJ_GET_PROTO = Object.getPrototypeOf;
 const OBJ_TO_STRING = Object.prototype.toString;
 const HAS_OWN = Object.prototype.hasOwnProperty;
 const DATE_VALUE_OF = Date.prototype.valueOf;
@@ -179,11 +180,14 @@ function hasExoticBrand(value: object): boolean {
  */
 function isRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
+  let proto: unknown;
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
+    proto = OBJ_GET_PROTO(value);
   } catch {
     return false;
   }
+  if (proto !== Object.prototype && proto !== null) return false;
   return !hasExoticBrand(value);
 }
 

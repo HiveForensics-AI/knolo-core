@@ -369,10 +369,22 @@ test('tool context helpers fail closed on missing, malformed, or async contexts'
 
   const revoked = Proxy.revocable({}, {});
   revoked.revoke();
+  const customProtoCtx = Object.assign(
+    Object.create({
+      memoryAudience: { agentId: 'support-agent' },
+      assertInvocationCurrent: ok,
+    }),
+    {
+      memoryAudience: { agentId: 'support-agent' },
+      assertInvocationCurrent: ok,
+    }
+  );
   const exoticCtxs = [
     revoked.proxy,
+    customProtoCtx,
     new Date(),
     new Error('x'),
+    Object.setPrototypeOf(new Error('stripped'), Object.prototype),
     new WeakRef({}),
     new FinalizationRegistry(() => {}),
   ];
@@ -383,4 +395,17 @@ test('tool context helpers fail closed on missing, malformed, or async contexts'
       (e) => e instanceof KnoloPluginError && e.code === 'ACCESS_DENIED'
     );
   }
+  const nullProtoCtx = Object.assign(Object.create(null), {
+    memoryAudience: Object.assign(Object.create(null), {
+      agentId: 'support-agent',
+    }),
+    assertInvocationCurrent: ok,
+  });
+  assert.deepEqual(callerFromToolContext(nullProtoCtx), {
+    agentId: 'support-agent',
+  });
+  assert.equal(
+    await executeWithCurrentToolContext(nullProtoCtx, async () => 'ok-null'),
+    'ok-null'
+  );
 });
