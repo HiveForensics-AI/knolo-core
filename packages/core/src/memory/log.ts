@@ -64,7 +64,19 @@ export function serializeMemoryLog(log: MemoryLogV1): Uint8Array {
 }
 
 export function deserializeMemoryLog(data: Uint8Array): MemoryLogV1 {
-  if (!(data instanceof Uint8Array)) {
+  const isUint8Array = (value: unknown): value is Uint8Array => {
+    const tagGetter = Object.getOwnPropertyDescriptor(
+      Object.getPrototypeOf(Uint8Array.prototype),
+      Symbol.toStringTag
+    )?.get;
+    if (typeof tagGetter !== 'function') return value instanceof Uint8Array;
+    try {
+      return tagGetter.call(value) === 'Uint8Array';
+    } catch {
+      return false;
+    }
+  };
+  if (!isUint8Array(data)) {
     throw new Error('Invalid MemoryLog payload');
   }
   let parsed: unknown;
