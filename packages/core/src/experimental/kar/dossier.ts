@@ -17,6 +17,33 @@ import { verifyKar } from './verify.js';
 import { canonicalize } from './canonicalize.js';
 import type { KarImageInput } from './v5.js';
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
+function isWeakRefOrFinalizationRegistry(value: object): boolean {
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return false;
+}
+
 /**
  * Packaging over a frozen kar-1-research-1 evaluation.
  * A dossier does not create a semantic root and does not change retrieval.
@@ -535,7 +562,7 @@ function isPlainDossierRecord(
     const proto = Object.getPrototypeOf(value);
     const hasPlainProto =
       proto === Object.prototype ||
-      proto === null ||
+      (proto === null && !isWeakRefOrFinalizationRegistry(value)) ||
       (typeof proto === 'object' && isCrossRealmObjectPrototype(proto));
     if (!hasPlainProto) return false;
     if (hasOwn(value, Symbol.toStringTag)) return false;
