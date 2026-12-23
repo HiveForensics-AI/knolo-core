@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import {
   mkdir,
   readdir,
@@ -26,10 +26,30 @@ const PACK_REF = /^([a-z0-9-]+)\/([a-z0-9-]+)@([^@\s]+)$/;
 const HEX_64 = /^[a-f0-9]{64}$/;
 
 export async function runReceiptCli(args, options = {}) {
-  const action = args[0];
-  if (action === 'export') return exportReceipt(args.slice(1), options);
-  if (action === 'verify') return verifyBundle(args.slice(1), options);
-  if (action === 'cite') return citeBundle(args.slice(1), options);
+  if (!Array.isArray(args)) {
+    throw new Error('Receipt arguments must be an array of strings.');
+  }
+  const len = args.length;
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new Error('Receipt arguments must be an array of strings.');
+  }
+  const snapshot = [];
+  for (let i = 0; i < len; i += 1) {
+    if (!Object.hasOwn(args, i) || typeof args[i] !== 'string') {
+      throw new Error('Receipt arguments must be strings.');
+    }
+    if (args[i].includes('\0')) {
+      throw new Error('Receipt arguments must not contain NUL bytes.');
+    }
+    snapshot.push(args[i]);
+  }
+  if (args.length !== len) {
+    throw new Error('Receipt arguments must not mutate during parsing.');
+  }
+  const action = snapshot[0];
+  if (action === 'export') return exportReceipt(snapshot.slice(1), options);
+  if (action === 'verify') return verifyBundle(snapshot.slice(1), options);
+  if (action === 'cite') return citeBundle(snapshot.slice(1), options);
   throw new Error(usage());
 }
 
@@ -607,6 +627,28 @@ async function readImage(filePath) {
   return bytes;
 }
 
+function hasOwnProtoKey(root) {
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let i = 0; i < current.length; i += 1) {
+        if (Object.hasOwn(current, i)) stack.push(current[i]);
+      }
+      continue;
+    }
+    if (Object.hasOwn(current, '__proto__')) return true;
+    for (const key of Object.keys(current)) {
+      stack.push(current[key]);
+    }
+  }
+  return false;
+}
+
 async function readJson(filePath, label) {
   let bytes;
   try {
@@ -624,12 +666,17 @@ async function readJson(filePath, label) {
     throw error;
   }
   const text = decodeUtf8OrThrow(bytes, label, filePath);
+  let parsed;
   try {
     // Windows editors often save JSON with a UTF-8 byte order mark.
-    return JSON.parse(text.replace(/^\uFEFF/, ''));
+    parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error(`${label} is invalid JSON: ${filePath}`);
   }
+  if (hasOwnProtoKey(parsed)) {
+    throw new Error(`${label} must not contain an own __proto__ key: ${filePath}`);
+  }
+  return parsed;
 }
 
 async function readLock(cwd) {
@@ -700,7 +747,9 @@ async function writeNewFile(filePath, text, { batch = false } = {}) {
 }
 
 function refuseOverwrite(filePath) {
-  if (existsSync(filePath)) throw overwriteError(filePath);
+  if (lstatSync(filePath, { throwIfNoEntry: false })) {
+    throw overwriteError(filePath);
+  }
 }
 
 function overwriteError(filePath) {
@@ -711,7 +760,7 @@ function overwriteError(filePath) {
 
 function parseFlags(args) {
   const positional = [];
-  const flags = { redact: false, all: false };
+  const flags = Object.assign(Object.create(null), { redact: false, all: false });
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--redact') {
@@ -733,16 +782,26 @@ function parseFlags(args) {
       arg === '--pack'
     ) {
       const value = args[index + 1];
-      if (!value || value.startsWith('--'))
+      if (!value || !value.trim() || value.startsWith('--'))
         throw new Error(`${arg} requires a value.`);
       index += 1;
-      if (arg === '--audit-dir') flags.auditDir = value;
-      else if (arg === '--out-dir') flags.outDir = value;
-      else if (arg === '--pack-ref') flags.packRef = value;
-      else flags[arg.slice(2)] = value;
+      const key =
+        arg === '--audit-dir'
+          ? 'auditDir'
+          : arg === '--out-dir'
+            ? 'outDir'
+            : arg === '--pack-ref'
+              ? 'packRef'
+              : arg.slice(2);
+      if (Object.hasOwn(flags, key)) {
+        throw new Error(`Duplicate option ${arg}.`);
+      }
+      flags[key] = value;
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown option ${arg}.`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
+      throw new Error(`Unknown option ${arg}.`);
+    }
     positional.push(arg);
   }
   return { positional, flags };
