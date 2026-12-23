@@ -465,6 +465,36 @@ test('skill list keeps category IDs in JSON when the catalog supplies them', asy
   assert.deepEqual(JSON.parse(printed[0]), [plain, tagged, empty]);
 });
 
+test('skill list and search omit revoked categories but keep valid IDs', async (t) => {
+  const plain = skill('alpha', 'Plain notes');
+  const tagged = { ...skill('beta', 'Release notes'), categories: ['writing'] };
+  const body = { skills: [plain, tagged] };
+  const { fetchImpl } = scriptedRegistry([{ body }, { body }]);
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  // A proxy cannot travel over JSON, so inject it when decoding this response.
+  const text = JSON.stringify(body);
+  const parse = JSON.parse;
+  t.mock.method(JSON, 'parse', (value, reviver) => {
+    const result = parse(value, reviver);
+    if (value === text) result.skills[0].categories = proxy;
+    return result;
+  });
+
+  const printed = [];
+  const flags = {
+    registry,
+    fetchImpl,
+    json: true,
+    print: (line) => printed.push(line),
+  };
+  await listSkills(flags);
+  assert.deepEqual(parse(printed[0]), [plain, tagged]);
+  const found = await searchSkills('writing', flags);
+  assert.deepEqual(found.skills, [tagged]);
+  assert.deepEqual(parse(printed[1]), { skills: [tagged] });
+});
+
 test('skill list does not print a partial catalog on invalid_cursor', async () => {
   const { fetchImpl } = scriptedRegistry([
     { body: { skills: [skill('alpha', 'plain alpha')], nextCursor: 'next' } },

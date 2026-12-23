@@ -1467,9 +1467,15 @@ function skillMatches(skill, terms) {
 }
 
 function catalogSkill(skill) {
-  const categories = Array.isArray(skill?.categories)
-    ? skill.categories.filter((id) => typeof id === 'string')
-    : undefined;
+  let categories;
+  try {
+    const ids = skill?.categories;
+    if (Array.isArray(ids)) {
+      categories = ids.filter((id) => typeof id === 'string');
+    }
+  } catch {
+    // Unreadable optional categories should not hide the skill.
+  }
   return {
     name: skill?.name,
     publisher: skill?.publisher,
