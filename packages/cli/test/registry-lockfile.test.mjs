@@ -1,17 +1,127 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isHubAddInvocation } from '../bin/registry/commands.mjs';
+import * as core from '@knolo/core';
+import { isHubAddInvocation, runHubAdd } from '../bin/registry/commands.mjs';
 import {
   LOCKFILE_NAME,
+  cachePath,
   readLockfile,
   validateLockfileUpdate,
 } from '../bin/registry/lockfile.mjs';
 import { runHubOutdated } from '../bin/registry/outdated.mjs';
+
+async function publicInstall(t) {
+  const homeDir = await mkdtemp(path.join(os.tmpdir(), 'knolo-add-paths-'));
+  t.after(() => rm(homeDir, { recursive: true, force: true }));
+  const cwd = path.join(homeDir, 'project');
+  await mkdir(cwd);
+  const { bytes, stateRoot } = core.createKnowledgeImageV5({
+    objects: [
+      { kind: 'chunk', bytes: new TextEncoder().encode('Guide'), meta: {} },
+    ],
+  });
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const manifest = {
+    name: 'acme/guide',
+    version: '1.0.0',
+    format: 'V5',
+    stateRoot,
+    sha256,
+    sizeBytes: bytes.length,
+    url: `https://blob.example.test/sha256/${sha256}.knolo`,
+    license: 'Apache-2.0',
+    yanked: false,
+  };
+  const install = (out) =>
+    runHubAdd(
+      [
+        'acme/guide@1.0.0',
+        '--registry',
+        'https://hub.example.test',
+        '--out',
+        out,
+      ],
+      {
+        core,
+        cwd,
+        homeDir,
+        env: {},
+        print: () => {},
+        fetchImpl: async (url) =>
+          String(url) === manifest.url
+            ? new Response(bytes, {
+                headers: { 'content-length': String(bytes.length) },
+              })
+            : Response.json(manifest),
+      }
+    );
+  return {
+    cwd,
+    install,
+    bytes: Buffer.from(bytes),
+    cache: cachePath(homeDir, sha256),
+  };
+}
+
+test('hub add refuses an output pointing through a directory alias to the lockfile or cache', async (t) => {
+  const { cwd, install, bytes, cache } = await publicInstall(t);
+  const alias = path.join(cwd, '..', 'alias');
+  const cacheAlias = path.join(cwd, '..', 'cache-alias');
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  await symlink(cwd, alias, type);
+  await assert.rejects(
+    install(path.join(alias, LOCKFILE_NAME)),
+    /Install paths must be unique/
+  );
+  assert.deepEqual(await readdir(cwd), []);
+  assert.deepEqual(await readdir(path.dirname(cache)), []);
+
+  await symlink(path.dirname(cache), cacheAlias, type);
+  await assert.rejects(
+    install(path.join(cacheAlias, path.basename(cache))),
+    /Install paths must be unique/
+  );
+  assert.deepEqual(await readdir(cwd), []);
+  assert.deepEqual(await readdir(path.dirname(cache)), []);
+  const result = await install(path.join(alias, 'guide.knolo'));
+  assert.deepEqual(await readFile(result.path), bytes);
+  assert.deepEqual(await readFile(cache), bytes);
+});
+
+test('hub add respects the destination filesystem case rules for --out', async (t) => {
+  const { cwd, install, bytes, cache } = await publicInstall(t);
+  const lock = path.join(cwd, LOCKFILE_NAME);
+  const original = '{"packs":{}}\n';
+  await writeFile(lock, original);
+  const out = LOCKFILE_NAME.toUpperCase();
+  if (existsSync(path.join(cwd, out))) {
+    await assert.rejects(install(out), /Install paths must be unique/);
+    assert.equal(await readFile(lock, 'utf8'), original);
+    assert.deepEqual(await readdir(path.dirname(cache)), []);
+  } else {
+    const result = await install(out);
+    assert.deepEqual(await readFile(result.path), bytes);
+    assert.equal(
+      (await readLockfile(lock)).packs['acme/guide'].sha256,
+      result.sha256
+    );
+  }
+});
 
 test('readLockfile rejects null packs field fail-closed', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'knolo-lockfile-'));
