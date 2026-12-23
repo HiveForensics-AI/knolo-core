@@ -31,6 +31,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (
     value === null ||
@@ -41,7 +48,24 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     return false;
   }
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (WEAK_REF_DEREF) {
+    try {
+      WEAK_REF_DEREF.call(value);
+      return false;
+    } catch {
+      /* not WeakRef */
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+      return false;
+    } catch {
+      /* not FinalizationRegistry */
+    }
+  }
+  return true;
 }
 
 function ownProp(record: Record<string, unknown>, key: string): unknown {
