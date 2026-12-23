@@ -35,6 +35,15 @@ test('knolo-box main rejects non-array, sparse, NUL-byte, and blank flag argv', 
   const blankRes = await runWithStderr(['init', '--config', '   ']);
   assert.equal(blankRes.code, 1);
   assert.match(blankRes.stderr, /--config needs a path/);
+
+  const { proxy: revokedArgv, revoke } = Proxy.revocable(['status'], {});
+  revoke();
+  const revokedRes = await runWithStderr(revokedArgv);
+  assert.equal(revokedRes.code, 1);
+  assert.match(
+    revokedRes.stderr,
+    /BOX_CONFIG: CLI arguments must be an array of strings/
+  );
 });
 
 test('knolo-box watch rejects unsafe integer --debounce and mcp rejects directory knolo-mcp.json', async () => {

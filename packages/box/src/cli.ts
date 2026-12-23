@@ -11,20 +11,52 @@ import { watchBox } from './watch.js';
 
 const MAX_MCP_CONFIG_BYTES = 1024 * 1024;
 
-function normalizeArgv(argv: readonly string[]): string[] {
-  if (!Array.isArray(argv)) {
-    throw new BoxError('BOX_CONFIG', 'CLI arguments must be an array of strings.');
+function isArraySafe(value: unknown): value is readonly unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
   }
-  const len = argv.length;
+}
+
+function normalizeArgv(argv: readonly string[]): string[] {
+  if (!isArraySafe(argv)) {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'CLI arguments must be an array of strings.'
+    );
+  }
+  let len: number;
+  try {
+    len = argv.length;
+  } catch {
+    throw new BoxError(
+      'BOX_CONFIG',
+      'CLI arguments must be an array of strings.'
+    );
+  }
   if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
-    throw new BoxError('BOX_CONFIG', 'CLI arguments must be an array of strings.');
+    throw new BoxError(
+      'BOX_CONFIG',
+      'CLI arguments must be an array of strings.'
+    );
   }
   const snapshot: string[] = [];
   for (let index = 0; index < len; index += 1) {
-    if (!Object.prototype.hasOwnProperty.call(argv, index)) {
+    let present: boolean;
+    let item: unknown;
+    try {
+      present = Object.prototype.hasOwnProperty.call(argv, index);
+      item = present ? argv[index] : undefined;
+    } catch {
+      throw new BoxError(
+        'BOX_CONFIG',
+        'CLI arguments must be NUL-free strings.'
+      );
+    }
+    if (!present) {
       throw new BoxError('BOX_CONFIG', 'CLI arguments must not be sparse.');
     }
-    const item = argv[index];
     if (typeof item !== 'string' || item.includes('\0')) {
       throw new BoxError(
         'BOX_CONFIG',
@@ -33,7 +65,13 @@ function normalizeArgv(argv: readonly string[]): string[] {
     }
     snapshot.push(item);
   }
-  if (argv.length !== len) {
+  let endLen: number;
+  try {
+    endLen = argv.length;
+  } catch {
+    throw new BoxError('BOX_CONFIG', 'CLI arguments must not mutate.');
+  }
+  if (endLen !== len) {
     throw new BoxError('BOX_CONFIG', 'CLI arguments must not mutate.');
   }
   return snapshot;
