@@ -319,10 +319,50 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+
 function isPlainObject(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    if (ERROR_IS_ERROR) {
+      if (ERROR_IS_ERROR(value)) return false;
+    } else if (
+      value instanceof Error ||
+      Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) ||
+      Object.prototype.toString.call(value) === '[object Error]'
+    ) {
+      return false;
+    }
+    if (WEAK_REF_DEREF) {
+      try {
+        WEAK_REF_DEREF.call(value);
+        return false;
+      } catch {
+        // not WeakRef
+      }
+    }
+    if (FINALIZATION_REGISTRY_UNREGISTER) {
+      try {
+        FINALIZATION_REGISTRY_UNREGISTER.call(value, {});
+        return false;
+      } catch {
+        // not FinalizationRegistry
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function snapshotFlags(flags) {
