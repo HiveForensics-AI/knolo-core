@@ -17,19 +17,141 @@ export type OllamaReflexAdapterOptions = {
   };
 };
 
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+const OBJ_TO_STRING = Object.prototype.toString;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!
+  .get!;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!
+  .get!;
+const WEAKMAP_HAS = WeakMap.prototype.has;
+const WEAKSET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)!.get!;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)!.get!;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)!.get!;
+const ERROR_STACK_GET = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+const IS_ERROR =
+  typeof (Error as unknown as { isError?: (v: unknown) => boolean }).isError ===
+  'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
+    : null;
+const ALLOWED_THINKING = new Set(['low', 'medium', 'high', 'max']);
+const MAX_ERROR_DETAIL_CHARS = 512;
+
+function hasBuiltinBrand(value: object): boolean {
+  if (Array.isArray(value)) return true;
+  if (IS_ERROR) {
+    try {
+      if (IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {}
+  try {
+    MAP_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    SET_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    WEAKMAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    WEAKSET_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    DATA_VIEW_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    if (TYPED_ARRAY_TO_STRING_TAG.call(value) !== undefined) return true;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value, undefined, () => {});
+    return true;
+  } catch {}
+  if (ERROR_STACK_GET) {
+    try {
+      if (typeof ERROR_STACK_GET.call(value) === 'string') return true;
+    } catch {}
+  }
+  try {
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (HAS_OWN(value, Symbol.toStringTag)) return false;
+    let proto: unknown = Object.getPrototypeOf(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (HAS_OWN(proto, Symbol.toStringTag)) return false;
+      proto = Object.getPrototypeOf(proto);
+    }
+  } catch {
+    return false;
+  }
+  return !hasBuiltinBrand(value);
 }
 
 function ownProp(record: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(record, key)
-    ? record[key]
-    : undefined;
+  return HAS_OWN(record, key) ? record[key] : undefined;
+}
+
+function safeErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    try {
+      return typeof error.message === 'string'
+        ? error.message
+        : String(error.message);
+    } catch {
+      return 'unknown error';
+    }
+  }
+  try {
+    return String(error);
+  } catch {
+    return 'unknown error';
+  }
 }
 
 function normalizeEndpoint(value: unknown): string {
   const raw = value === undefined ? 'http://localhost:11434' : value;
-  if (typeof raw !== 'string' || !raw.trim()) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.trim() !== raw) {
     throw new Error('Ollama endpoint must be a valid http(s) URL.');
   }
   let parsed: URL;
@@ -40,7 +162,11 @@ function normalizeEndpoint(value: unknown): string {
   }
   if (
     (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
-    !parsed.hostname
+    !parsed.hostname ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0 ||
+    parsed.search.length > 0 ||
+    parsed.hash.length > 0
   ) {
     throw new Error('Ollama endpoint must be a valid http(s) URL.');
   }
@@ -72,15 +198,49 @@ export function createOllamaReflexAdapterV1(
     throw new Error('Ollama fetchImpl must be a function.');
   }
   const revisionOpt = ownProp(options, 'revision');
-  const generationOptions = ownProp(options, 'generationOptions') as
-    Record<string, unknown> | undefined;
-  const thinking = ownProp(options, 'thinking') as
-    OllamaReflexAdapterOptions['thinking'] | undefined;
+  if (
+    revisionOpt !== undefined &&
+    (typeof revisionOpt !== 'string' || !revisionOpt.trim())
+  ) {
+    throw new Error('Ollama revision must be a non-empty string.');
+  }
+  const rawGenOpts = ownProp(options, 'generationOptions');
+  if (rawGenOpts !== undefined && !isPlainRecord(rawGenOpts)) {
+    throw new Error('Ollama generationOptions must be an object.');
+  }
+  const generationOptions =
+    rawGenOpts !== undefined ? { ...rawGenOpts } : undefined;
+  const thinking = ownProp(options, 'thinking');
+  if (
+    thinking !== undefined &&
+    typeof thinking !== 'boolean' &&
+    (typeof thinking !== 'string' || !ALLOWED_THINKING.has(thinking))
+  ) {
+    throw new Error(
+      'Ollama thinking option must be a boolean or low|medium|high|max.'
+    );
+  }
   const typedJudge = judge as OllamaReflexAdapterOptions['judge'];
   return {
     modelId,
-    revision: typeof revisionOpt === 'string' ? revisionOpt : modelId,
+    revision: revisionOpt !== undefined ? revisionOpt : modelId,
     async run(input) {
+      if (!isPlainRecord(input)) {
+        throw new Error('Ollama run input must be an object.');
+      }
+      const query = ownProp(input, 'query');
+      const context = ownProp(input, 'context');
+      const instruction = ownProp(input, 'instruction');
+      const taskId = ownProp(input, 'taskId');
+      if (typeof query !== 'string' || typeof context !== 'string') {
+        throw new Error('Ollama run input requires string query and context.');
+      }
+      if (instruction !== undefined && typeof instruction !== 'string') {
+        throw new Error('Ollama run instruction must be a string.');
+      }
+      if (taskId !== undefined && typeof taskId !== 'string') {
+        throw new Error('Ollama run taskId must be a string.');
+      }
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       const started = performance.now();
@@ -90,7 +250,7 @@ export function createOllamaReflexAdapterV1(
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             model: modelId,
-            prompt: `${input.context}\n\n${input.instruction ? `${input.instruction}\n\n` : ''}User request:\n${input.query}`,
+            prompt: `${context}\n\n${instruction ? `${instruction}\n\n` : ''}User request:\n${query}`,
             stream: false,
             ...(generationOptions ? { options: generationOptions } : {}),
             ...(thinking !== undefined ? { think: thinking } : {}),
@@ -100,7 +260,7 @@ export function createOllamaReflexAdapterV1(
         if (!response.ok) {
           let detail = '';
           try {
-            detail = await response.text();
+            detail = (await response.text()).slice(0, MAX_ERROR_DETAIL_CHARS);
           } catch {
             detail = '';
           }
@@ -117,7 +277,7 @@ export function createOllamaReflexAdapterV1(
         ) {
           throw new Error('Ollama response is missing generated text.');
         }
-        const responseText = payload.response as string;
+        const responseText = ownProp(payload, 'response') as string;
         const evalCount = ownProp(payload, 'eval_count');
         const outputTokens =
           typeof evalCount === 'number' &&
@@ -127,21 +287,35 @@ export function createOllamaReflexAdapterV1(
             ? evalCount
             : undefined;
         const judgment = typedJudge(responseText, {
-          taskId: input.taskId,
-          query: input.query,
-          context: input.context,
+          taskId,
+          query,
+          context,
         });
+        if (
+          !isPlainRecord(judgment) ||
+          typeof ownProp(judgment, 'failure') !== 'boolean'
+        ) {
+          throw new Error('Ollama output judge must return a boolean failure.');
+        }
+        const policyViolation = ownProp(judgment, 'policyViolation');
         return {
-          ...judgment,
+          failure: ownProp(judgment, 'failure') as boolean,
+          ...(typeof policyViolation === 'boolean' ? { policyViolation } : {}),
           output: responseText,
           outputTokens,
           latencyMs: performance.now() - started,
         };
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(
+        const message = safeErrorMessage(error);
+        const wrapped = new Error(
           `Failed to run Ollama model at ${endpoint}: ${message}`
         );
+        Object.defineProperty(wrapped, 'cause', {
+          value: error,
+          configurable: true,
+          writable: true,
+        });
+        throw wrapped;
       } finally {
         clearTimeout(timer);
       }
