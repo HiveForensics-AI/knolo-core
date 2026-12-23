@@ -1,0 +1,180 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "b9d6103c345c8f2e1f42c05a5dd319d889de7279eb80541db2b0ea7f91c17ec3",
+    "stateRoot": "sha256-4c35487ed99bd5b8ef82a1d2a8d68626460873b2fc7190b40cf652b66df79498"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_0c44d9ea05fc4be384329818",
+    "createdAt": "2026-12-23T03:02:37.227Z",
+    "imageId": "skills",
+    "byteSha256": "b9d6103c345c8f2e1f42c05a5dd319d889de7279eb80541db2b0ea7f91c17ec3",
+    "stateRoot": "sha256-4c35487ed99bd5b8ef82a1d2a8d68626460873b2fc7190b40cf652b66df79498",
+    "query": "FIPS 140-3 approved algorithms cryptographic boundary CMVP DRBG self-test",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 27,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-4c35487ed99bd5b8ef82a1d2a8d68626460873b2fc7190b40cf652b66df79498",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "fips",
+              "phrase": false
+            },
+            {
+              "text": "140-3",
+              "phrase": false
+            },
+            {
+              "text": "approved",
+              "phrase": false
+            },
+            {
+              "text": "algorithms",
+              "phrase": false
+            },
+            {
+              "text": "cryptographic",
+              "phrase": false
+            },
+            {
+              "text": "boundary",
+              "phrase": false
+            },
+            {
+              "text": "cmvp",
+              "phrase": false
+            },
+            {
+              "text": "drbg",
+              "phrase": false
+            },
+            {
+              "text": "self-test",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-bdb8d8e5044768ceee49ef38a70bc81dabd5d3f5da0c7d4672cc5e3e683095b9",
+      "hits": [
+        {
+          "objectId": "sha256-dab7fb7b829957ab0397bde8bd85a8e6a12ef2280a03e41a389652431e053c0a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-44db01c8d714edf9fbd53821e6986c6059e3ee0af0ef32dee93a8cf2ce72ed17",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1387d85f04d2f2487358925ab3c4f26364607f54dbd94c02c037b0c0893d7771",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-65dc147d723bc039b8df0f26e47906b10f3c55224500cf8e3147665031577bc7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-89bd385c9901755935b8f494a2101477611d3244d22cef57245e2d5981f74a04",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-3e170771f7740c45384e5ae2ed2252ef89a3eefc283e8c6e85089fb436f08916"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-4c35487ed99bd5b8ef82a1d2a8d68626460873b2fc7190b40cf652b66df79498",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-bdb8d8e5044768ceee49ef38a70bc81dabd5d3f5da0c7d4672cc5e3e683095b9",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-dab7fb7b829957ab0397bde8bd85a8e6a12ef2280a03e41a389652431e053c0a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-44db01c8d714edf9fbd53821e6986c6059e3ee0af0ef32dee93a8cf2ce72ed17",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-1387d85f04d2f2487358925ab3c4f26364607f54dbd94c02c037b0c0893d7771",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-65dc147d723bc039b8df0f26e47906b10f3c55224500cf8e3147665031577bc7",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-89bd385c9901755935b8f494a2101477611d3244d22cef57245e2d5981f74a04",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-708e6650a95b287b4d5de26fead347426d13a51df4ac5722f499637d7ed57b6c"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-dab7fb7b829957ab0397bde8bd85a8e6a12ef2280a03e41a389652431e053c0a",
+        "start": 0,
+        "end": 378
+      },
+      {
+        "objectId": "sha256-44db01c8d714edf9fbd53821e6986c6059e3ee0af0ef32dee93a8cf2ce72ed17",
+        "start": 0,
+        "end": 998
+      },
+      {
+        "objectId": "sha256-1387d85f04d2f2487358925ab3c4f26364607f54dbd94c02c037b0c0893d7771",
+        "start": 0,
+        "end": 315
+      },
+      {
+        "objectId": "sha256-65dc147d723bc039b8df0f26e47906b10f3c55224500cf8e3147665031577bc7",
+        "start": 0,
+        "end": 952
+      },
+      {
+        "objectId": "sha256-89bd385c9901755935b8f494a2101477611d3244d22cef57245e2d5981f74a04",
+        "start": 0,
+        "end": 275
+      }
+    ]
+  }
+}
