@@ -22,12 +22,42 @@ test('DurableKnowledgeSyncReplayStoreV5 validates path and options before creati
     })();
     argsObj.maxEntries = 16;
 
+    const { proxy: revokedProxy, revoke } = Proxy.revocable(
+      { maxEntries: 16 },
+      {}
+    );
+    revoke();
+    const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+    const strippedRegistry = Object.setPrototypeOf(
+      new FinalizationRegistry(() => {}),
+      null
+    );
+    const strippedPromise = Object.setPrototypeOf(Promise.resolve(1), null);
+    const rejected = Promise.reject(new Error('silent'));
+    Promise.prototype.then.call(
+      rejected,
+      () => {},
+      () => {}
+    );
+    const strippedRejectedPromise = Object.setPrototypeOf(rejected, null);
+
+    assert.throws(
+      () => DurableKnowledgeSyncReplayStoreV5.open(storePath, { maxEntries: 0 }),
+      /capacity must be a positive safe integer/
+    );
+    assert.equal(existsSync(`${storePath}.lock`), false);
+
     for (const badOpts of [
       null,
       [],
       'opts',
       strippedError,
       argsObj,
+      revokedProxy,
+      strippedWeakRef,
+      strippedRegistry,
+      strippedPromise,
+      strippedRejectedPromise,
       new Date(),
       new Map(),
       { maxEntries: 0 },

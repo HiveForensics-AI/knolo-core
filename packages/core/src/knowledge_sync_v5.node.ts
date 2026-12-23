@@ -75,8 +75,8 @@ function hasBuiltinBrand(value: object): boolean {
       return true;
     }
   }
-  if (value instanceof Error) return true;
   try {
+    if (value instanceof Error) return true;
     if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return true;
@@ -167,7 +167,7 @@ function parseMaxEntriesOption(options: unknown): number | undefined {
     Object.is(rawMaxEntries, -0) ||
     rawMaxEntries <= 0
   ) {
-    throw new Error('V5 durable sync replay store maxEntries must be a positive safe integer.');
+    throw new Error('V5 durable sync replay store maxEntries capacity must be a positive safe integer.');
   }
   return rawMaxEntries;
 }
