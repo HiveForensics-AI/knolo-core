@@ -29,6 +29,29 @@ fn push_section(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(bytes);
 }
 
+fn build_pack_with_postings(postings: &[u32], blocks: &[u8]) -> Vec<u8> {
+    let meta = b"{\"version\":3,\"stats\":{\"docs\":1,\"blocks\":1,\"terms\":1,\"avgBlockLen\":1}}";
+    let lexicon = b"[[\"alpha\",1]]";
+    let mut out = Vec::new();
+    push_section(&mut out, meta);
+    push_section(&mut out, lexicon);
+    out.extend_from_slice(&(postings.len() as u32).to_le_bytes());
+    for p in postings {
+        out.extend_from_slice(&p.to_le_bytes());
+    }
+    push_section(&mut out, blocks);
+    out
+}
+
+#[test]
+fn truncated_postings_stream_fails_to_mount() {
+    let blocks = b"[{\"text\":\"alpha\"}]";
+    // term 1, block 1, position 1, then no block or term terminator
+    assert!(mount_pack_from_bytes(&build_pack_with_postings(&[1, 1, 1], blocks)).is_err());
+    // term 1, block 1, position 1, block end, term end
+    assert!(mount_pack_from_bytes(&build_pack_with_postings(&[1, 1, 1, 0, 0], blocks)).is_ok());
+}
+
 #[test]
 fn mounts_pack_and_exposes_meta() {
     let bytes = build_test_pack_bytes();
