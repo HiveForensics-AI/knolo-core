@@ -159,16 +159,29 @@ function emptyArtifact(kind, compiler) {
   return { version: 1, kind, compiler, claims: [], edges: [], aliases: {} };
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function compareCodeUnit(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /**
  * Compile public documents into a query-independent semantic image.
  * Each document may carry id, heading, text, and ordinary source metadata.
  */
 export function compileDocuments(documents, tokenize) {
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('compileDocuments requires a tokenize function.');
+  }
+  if (documents !== undefined && documents !== null && !Array.isArray(documents)) {
+    throw new TypeError('compileDocuments documents must be an array.');
+  }
   const claims = [];
   const edges = [];
-  const aliases = {};
+  const aliases = Object.create(null);
   for (const document of documents ?? []) {
-    const metadata = document.source ?? {};
+    if (!document || typeof document !== 'object' || Array.isArray(document)) continue;
+    const metadata = document.source && typeof document.source === 'object' ? document.source : {};
     const sentences = sentenceSplit(document.text);
     sentences.forEach((sentence, sentenceIndex) => {
       const tokens = termsOf(`${document.heading ?? ''}. ${sentence}`, tokenize);
@@ -209,7 +222,7 @@ export function compileDocuments(documents, tokenize) {
       }
     });
   }
-  claims.sort((a, b) => a.id.localeCompare(b.id));
+  claims.sort((a, b) => compareCodeUnit(a.id, b.id));
   const seenEdges = new Set();
   const uniqueEdges = [];
   for (const edge of edges) {
@@ -218,9 +231,11 @@ export function compileDocuments(documents, tokenize) {
     seenEdges.add(key);
     uniqueEdges.push(edge);
   }
-  uniqueEdges.sort((a, b) => `${a.from}|${a.relation}|${a.to}`.localeCompare(`${b.from}|${b.relation}|${b.to}`));
+  uniqueEdges.sort((a, b) =>
+    compareCodeUnit(`${a.from}|${a.relation}|${a.to}`, `${b.from}|${b.relation}|${b.to}`)
+  );
   const aliasMap = {};
-  for (const key of Object.keys(aliases).sort()) aliasMap[key] = aliases[key];
+  for (const key of Object.keys(aliases).sort(compareCodeUnit)) aliasMap[key] = aliases[key];
   return { version: 1, kind: 's1', compiler: COMPILER_VERSION, claims, edges: uniqueEdges, aliases: aliasMap };
 }
 
@@ -229,17 +244,29 @@ export function compileDocuments(documents, tokenize) {
  * Aliases are the endpoint tokens only. No synonym lexicon is applied.
  */
 export function projectProductionGraph(graph, docIds) {
-  const labels = new Map((graph?.nodes ?? []).map((node) => [node.id, node.label ?? '']));
+  const safeDocIds = docIds && typeof docIds === 'object' ? docIds : [];
+  const rawNodes = Array.isArray(graph?.nodes) ? graph.nodes : [];
+  const labels = new Map(
+    rawNodes
+      .filter((node) => node && typeof node === 'object')
+      .map((node) => [node.id, typeof node.label === 'string' ? node.label : ''])
+  );
   const claims = [];
   const edges = [];
-  for (const edge of graph?.edges ?? []) {
-    const evidenceIds = (edge.evidence ?? [])
-      .map((blockId) => docIds[blockId])
+  const rawEdges = Array.isArray(graph?.edges) ? graph.edges : [];
+  for (const edge of rawEdges) {
+    if (!edge || typeof edge !== 'object') continue;
+    const rawEvidence = Array.isArray(edge.evidence) ? edge.evidence : [];
+    const evidenceIds = rawEvidence
+      .map((blockId) =>
+        HAS_OWN.call(safeDocIds, blockId) ? safeDocIds[blockId] : undefined
+      )
       .filter((id) => typeof id === 'string');
     if (evidenceIds.length === 0) continue;
     const subject = labels.get(edge.from) ?? '';
     const object = labels.get(edge.to) ?? '';
     const id = `s0:${edge.id}`;
+    const sortedEvidence = [...new Set(evidenceIds)].sort(compareCodeUnit);
     claims.push({
       id,
       subject,
@@ -249,22 +276,26 @@ export function projectProductionGraph(graph, docIds) {
       polarity: 'positive',
       modality: 'define',
       aliases: [],
-      evidenceIds: [...new Set(evidenceIds)].sort(),
+      evidenceIds: sortedEvidence,
     });
     edges.push({
       from: id,
       relation: 'equivalent',
       to: `node:${edge.to}`,
-      evidenceIds: [...new Set(evidenceIds)].sort(),
+      evidenceIds: [...sortedEvidence],
     });
   }
-  claims.sort((a, b) => a.id.localeCompare(b.id));
-  edges.sort((a, b) => a.from.localeCompare(b.from));
+  claims.sort((a, b) => compareCodeUnit(a.id, b.id));
+  edges.sort((a, b) => compareCodeUnit(a.from, b.from));
   return { ...emptyArtifact('s0', 'production-claim-graph'), claims, edges };
 }
 
 export function relationCounts(artifact) {
-  const counts = {};
-  for (const edge of artifact?.edges ?? []) counts[edge.relation] = (counts[edge.relation] ?? 0) + 1;
-  return counts;
+  const counts = Object.create(null);
+  const edges = Array.isArray(artifact?.edges) ? artifact.edges : [];
+  for (const edge of edges) {
+    if (!edge || typeof edge.relation !== 'string') continue;
+    counts[edge.relation] = (counts[edge.relation] ?? 0) + 1;
+  }
+  return { ...counts };
 }
