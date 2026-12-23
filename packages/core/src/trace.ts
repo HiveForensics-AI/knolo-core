@@ -51,17 +51,309 @@ const VALID_TRACE_EVENT_TYPES = new Set<TraceEventV1['type']>([
   'run.completed',
 ]);
 
+const MAX_TRACE_PAYLOAD_DEPTH = 32;
+
 const ISO_TIMESTAMP_RE =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|([+-])(\d{2}):(\d{2}))$/;
 
+const BRAND_HAS_OWN = Object.prototype.hasOwnProperty;
+const BRAND_REFLECT_APPLY = Reflect.apply;
+const BRAND_GET_PROTO = Object.getPrototypeOf;
+const BRAND_OBJ_TO_STRING = Object.prototype.toString;
+const BRAND_ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (v: unknown) => boolean }).isError
+    : undefined;
+const BRAND_WEAK_PROBE: object = {};
+const BRAND_NOOP = (): void => {};
+
+const BRAND_REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const BRAND_AB_LEN = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const BRAND_SAB_LEN =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const BRAND_TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  BRAND_GET_PROTO(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const BRAND_DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const BRAND_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const BRAND_FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const BRAND_URL_HREF =
+  typeof URL === 'function'
+    ? Object.getOwnPropertyDescriptor(URL.prototype, 'href')?.get
+    : undefined;
+
+const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
+  [Date.prototype.getTime, []],
+  [Map.prototype.has, [undefined]],
+  [Set.prototype.has, [undefined]],
+  [WeakMap.prototype.has, [BRAND_WEAK_PROBE]],
+  [WeakSet.prototype.has, [BRAND_WEAK_PROBE]],
+  [Promise.prototype.then, [BRAND_NOOP, BRAND_NOOP]],
+  ...(BRAND_WEAK_REF_DEREF
+    ? ([[BRAND_WEAK_REF_DEREF, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(BRAND_FINALIZATION_REGISTRY_UNREGISTER
+    ? ([[BRAND_FINALIZATION_REGISTRY_UNREGISTER, [BRAND_WEAK_PROBE]]] as Array<
+        [Function, unknown[]]
+      >)
+    : []),
+  [String.prototype.valueOf, []],
+  [Number.prototype.valueOf, []],
+  [Boolean.prototype.valueOf, []],
+  [Symbol.prototype.valueOf, []],
+  ...(typeof BigInt === 'function'
+    ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
+    : []),
+];
+
+function hasExoticOrBuiltinBrand(value: object): boolean {
+  if (
+    value === RegExp.prototype ||
+    value === Date.prototype ||
+    value === Map.prototype ||
+    value === Set.prototype ||
+    value === WeakMap.prototype ||
+    value === WeakSet.prototype ||
+    value === Promise.prototype ||
+    value === Error.prototype ||
+    value === ArrayBuffer.prototype
+  ) {
+    return true;
+  }
+  if (BRAND_ERROR_IS_ERROR) {
+    try {
+      if (BRAND_ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (BRAND_REFLECT_APPLY(BRAND_HAS_OWN, value, [Symbol.toStringTag])) {
+      return true;
+    }
+    if (
+      BRAND_REFLECT_APPLY(BRAND_OBJ_TO_STRING, value, []) !== '[object Object]'
+    ) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  for (const [fn, args] of BRAND_SLOT_METHODS) {
+    try {
+      BRAND_REFLECT_APPLY(fn, value, args);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  for (const getter of [
+    BRAND_REGEXP_SOURCE,
+    BRAND_AB_LEN,
+    BRAND_SAB_LEN,
+    BRAND_DATA_VIEW_BUFFER,
+    BRAND_URL_HREF,
+  ]) {
+    if (!getter) continue;
+    try {
+      BRAND_REFLECT_APPLY(getter, value, []);
+      return true;
+    } catch {
+      // Not this built-in slot
+    }
+  }
+  if (BRAND_TYPED_ARRAY_TAG) {
+    try {
+      if (BRAND_REFLECT_APPLY(BRAND_TYPED_ARRAY_TAG, value, []) !== undefined) {
+        return true;
+      }
+    } catch {
+      // Not TypedArray
+    }
+  }
+  return false;
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = BRAND_GET_PROTO(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    Reflect.ownKeys(value);
+    return !hasExoticOrBuiltinBrand(value);
+  } catch {
+    return false;
+  }
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 function ownField(obj: Record<string, unknown>, key: string): unknown {
-  return Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+  let desc: PropertyDescriptor | undefined;
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key);
+  } catch {
+    throw new TypeError(
+      `Trace event property "${key}" could not be inspected.`
+    );
+  }
+  if (!desc) return undefined;
+  if (Object.prototype.hasOwnProperty.call(desc, 'value')) {
+    return desc.value;
+  }
+  if (typeof desc.get === 'function') {
+    return Reflect.apply(desc.get, obj, []);
+  }
+  return undefined;
+}
+
+function snapshotTracePayload(
+  value: unknown,
+  label: string,
+  depth: number,
+  ancestors: Set<object>
+): unknown {
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw new Error(
+        `Trace event ${label} must not contain non-finite numbers.`
+      );
+    }
+    return Object.is(value, -0) ? 0 : value;
+  }
+  if (
+    typeof value === 'bigint' ||
+    typeof value === 'symbol' ||
+    typeof value === 'function'
+  ) {
+    throw new TypeError(
+      `Trace event ${label} must contain only JSON-compatible values.`
+    );
+  }
+  if (depth > MAX_TRACE_PAYLOAD_DEPTH) {
+    throw new RangeError(`Trace event ${label} exceeds maximum nesting depth.`);
+  }
+  if (isArraySafe(value)) {
+    if (ancestors.has(value)) {
+      throw new TypeError(
+        `Trace event ${label} must not contain circular references.`
+      );
+    }
+    const len = value.length;
+    ancestors.add(value);
+    try {
+      const out: unknown[] = [];
+      for (let i = 0; i < len; i += 1) {
+        if (
+          value.length !== len ||
+          !Object.prototype.hasOwnProperty.call(value, i)
+        ) {
+          throw new Error(
+            `Trace event ${label} must not contain sparse or mutating arrays.`
+          );
+        }
+        const elem = ownField(
+          value as unknown as Record<string, unknown>,
+          String(i)
+        );
+        if (value.length !== len) {
+          throw new Error(
+            `Trace event ${label} must not contain sparse or mutating arrays.`
+          );
+        }
+        out.push(snapshotTracePayload(elem, label, depth + 1, ancestors));
+      }
+      if (value.length !== len) {
+        throw new Error(
+          `Trace event ${label} must not contain sparse or mutating arrays.`
+        );
+      }
+      return out;
+    } finally {
+      ancestors.delete(value);
+    }
+  }
+  if (!isPlainObject(value)) {
+    throw new Error(`Trace event ${label} must contain only plain objects.`);
+  }
+  if (ancestors.has(value)) {
+    throw new TypeError(
+      `Trace event ${label} must not contain circular references.`
+    );
+  }
+  let keys: Array<string | symbol>;
+  try {
+    keys = Reflect.ownKeys(value);
+  } catch {
+    throw new TypeError(`Trace event ${label} keys could not be inspected.`);
+  }
+  ancestors.add(value);
+  try {
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (typeof key === 'symbol') {
+        throw new TypeError(
+          `Trace event ${label} must not contain symbol keys.`
+        );
+      }
+      let desc: PropertyDescriptor | undefined;
+      try {
+        desc = Object.getOwnPropertyDescriptor(value, key);
+      } catch {
+        throw new TypeError(
+          `Trace event ${label} property "${key}" could not be inspected.`
+        );
+      }
+      if (!desc || !desc.enumerable) continue;
+      const propVal = Object.prototype.hasOwnProperty.call(desc, 'value')
+        ? desc.value
+        : typeof desc.get === 'function'
+          ? Reflect.apply(desc.get, value, [])
+          : undefined;
+      Object.defineProperty(out, key, {
+        value: snapshotTracePayload(propVal, label, depth + 1, ancestors),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } finally {
+    ancestors.delete(value);
+  }
 }
 
 function formatValue(value: unknown): string {
@@ -88,8 +380,6 @@ function isValidIsoTimestamp(ts: string): boolean {
     const offMinute = Number(match[9]);
     if (offHour > 23 || offMinute > 59) return false;
   }
-  // Date.UTC maps years 0000-0099 to 1900-1999; set the full date on an
-  // existing epoch date so early ISO years keep their real calendar date.
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
   if (
@@ -164,11 +454,17 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
       if (!isPlainObject(decision)) {
         throw new Error('Trace event decision must be a plain object.');
       }
+      const snappedDecision = snapshotTracePayload(
+        decision,
+        'decision',
+        1,
+        new Set<object>()
+      ) as RouteDecisionV1;
       return {
         type: 'route.decided',
         ts,
         selectedAgentId,
-        decision: decision as unknown as RouteDecisionV1,
+        decision: snappedDecision,
       };
     }
     case 'agent.selected': {
@@ -184,19 +480,25 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
       const rawPatchKeys = ownField(e, 'patchKeys');
       let patchKeys: string[] | undefined;
       if (rawPatchKeys !== undefined) {
-        if (!Array.isArray(rawPatchKeys)) {
+        if (!isArraySafe(rawPatchKeys)) {
           throw new Error('Trace event patchKeys must be an array of strings.');
         }
         const len = rawPatchKeys.length;
         patchKeys = [];
         for (let i = 0; i < len; i += 1) {
-          if (!Object.prototype.hasOwnProperty.call(rawPatchKeys, i)) {
+          if (
+            rawPatchKeys.length !== len ||
+            !Object.prototype.hasOwnProperty.call(rawPatchKeys, i)
+          ) {
             throw new Error(
               'Trace event patchKeys must be an array of strings.'
             );
           }
-          const item = rawPatchKeys[i];
-          if (typeof item !== 'string') {
+          const item = ownField(
+            rawPatchKeys as unknown as Record<string, unknown>,
+            String(i)
+          );
+          if (rawPatchKeys.length !== len || typeof item !== 'string') {
             throw new Error(
               'Trace event patchKeys must be an array of strings.'
             );
@@ -221,11 +523,17 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
       if (!isPlainObject(call)) {
         throw new Error('Trace event call must be a plain object.');
       }
+      const snappedCall = snapshotTracePayload(
+        call,
+        'call',
+        1,
+        new Set<object>()
+      ) as ToolCallV1;
       return {
         type: 'tool.requested',
         ts,
         agentId,
-        call: call as unknown as ToolCallV1,
+        call: snappedCall,
       };
     }
     case 'tool.executed': {
@@ -234,6 +542,12 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
       if (!isPlainObject(result)) {
         throw new Error('Trace event result must be a plain object.');
       }
+      const snappedResult = snapshotTracePayload(
+        result,
+        'result',
+        1,
+        new Set<object>()
+      ) as ToolResultV1;
       const durationMs = ownField(e, 'durationMs');
       if (
         durationMs !== undefined &&
@@ -250,7 +564,7 @@ function validateAndSnapshotTraceEvent(e: unknown): TraceEventV1 {
         type: 'tool.executed',
         ts,
         agentId,
-        result: result as unknown as ToolResultV1,
+        result: snappedResult,
         ...(durationMs === undefined ? {} : { durationMs }),
       };
     }
