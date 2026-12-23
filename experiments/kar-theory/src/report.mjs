@@ -1,28 +1,169 @@
+const HAS_OWN = Function.prototype.call.bind(Object.prototype.hasOwnProperty);
+const OBJ_TO_STRING = Object.prototype.toString;
+const REGEXP_EXEC = RegExp.prototype.exec;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const SET_SIZE_GET = Object.getOwnPropertyDescriptor(Set.prototype, 'size').get;
+const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(Map.prototype, 'size').get;
+const WEAKMAP_HAS = WeakMap.prototype.has;
+const WEAKSET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+).get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+).get;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+).get;
+const IS_ERROR = typeof Error.isError === 'function' ? Error.isError : null;
+
+function hasBuiltinBrand(value) {
+  if (Array.isArray(value)) return true;
+  if (IS_ERROR) {
+    try {
+      if (IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {}
+  try {
+    MAP_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    SET_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    WEAKMAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    WEAKSET_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    DATA_VIEW_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    if (TYPED_ARRAY_TO_STRING_TAG.call(value) !== undefined) return true;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value, undefined, () => {});
+    return true;
+  } catch {}
+  try {
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (typeof value !== 'object' || value === null) return false;
+  let proto;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== null && proto !== Object.prototype) return false;
+  if (HAS_OWN(value, Symbol.toStringTag)) return false;
+  if (hasBuiltinBrand(value)) return false;
+  return true;
+}
+
+function ownProp(record, key) {
+  return isPlainRecord(record) && HAS_OWN(record, key)
+    ? record[key]
+    : undefined;
+}
+
+function isFiniteNum(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function fmtFixed(value, digits = 2) {
+  if (!isFiniteNum(value)) return 'n/a';
+  return value.toFixed(digits);
+}
+
+function escapeCell(value) {
+  return String(value ?? '')
+    .replace(/\|/g, '\\|')
+    .replace(/\r?\n/g, ' ');
+}
+
 function pct(value) {
-  if (value === null || value === undefined || Number.isNaN(value)) return 'n/a';
+  if (!isFiniteNum(value)) return 'n/a';
   return `${(value * 100).toFixed(1)}%`;
 }
 
 function statPct(stat) {
-  if (!stat || stat.mean === null || stat.mean === undefined) return 'n/a';
-  if (!stat.ci95 || stat.ci95[0] === null) return `${pct(stat.mean)} (n=${stat.n})`;
-  return `${pct(stat.mean)} [${pct(stat.ci95[0])}, ${pct(stat.ci95[1])}] (n=${stat.n})`;
+  if (!isPlainRecord(stat)) return 'n/a';
+  const mean = ownProp(stat, 'mean');
+  if (!isFiniteNum(mean)) return 'n/a';
+  const n = ownProp(stat, 'n');
+  const ci95 = ownProp(stat, 'ci95');
+  if (
+    !Array.isArray(ci95) ||
+    ci95.length < 2 ||
+    !isFiniteNum(ci95[0]) ||
+    !isFiniteNum(ci95[1])
+  ) {
+    return `${pct(mean)} (n=${escapeCell(n)})`;
+  }
+  return `${pct(mean)} [${pct(ci95[0])}, ${pct(ci95[1])}] (n=${escapeCell(n)})`;
 }
 
 function statNum(stat, digits = 2) {
-  if (!stat || stat.mean === null || stat.mean === undefined) return 'n/a';
-  if (!stat.ci95 || stat.ci95[0] === null) return `${stat.mean.toFixed(digits)} (n=${stat.n})`;
-  return `${stat.mean.toFixed(digits)} [${stat.ci95[0].toFixed(digits)}, ${stat.ci95[1].toFixed(digits)}] (n=${stat.n})`;
+  if (!isPlainRecord(stat)) return 'n/a';
+  const safeDigits =
+    Number.isInteger(digits) && digits >= 0 && digits <= 20 ? digits : 2;
+  const mean = ownProp(stat, 'mean');
+  if (!isFiniteNum(mean)) return 'n/a';
+  const n = ownProp(stat, 'n');
+  const ci95 = ownProp(stat, 'ci95');
+  if (
+    !Array.isArray(ci95) ||
+    ci95.length < 2 ||
+    !isFiniteNum(ci95[0]) ||
+    !isFiniteNum(ci95[1])
+  ) {
+    return `${mean.toFixed(safeDigits)} (n=${escapeCell(n)})`;
+  }
+  return `${mean.toFixed(safeDigits)} [${ci95[0].toFixed(safeDigits)}, ${ci95[1].toFixed(safeDigits)}] (n=${escapeCell(n)})`;
 }
 
 function ms(stat) {
-  if (!stat || stat.p50 === null || stat.p50 === undefined) return 'n/a';
-  const fmt = (value) => (value === null ? 'n/a' : value.toFixed(2));
-  return `p50 ${fmt(stat.p50)} ms, p95 ${fmt(stat.p95)} ms, max ${fmt(stat.max)} ms (n=${stat.n})`;
+  if (!isPlainRecord(stat)) return 'n/a';
+  const p50 = ownProp(stat, 'p50');
+  if (!isFiniteNum(p50)) return 'n/a';
+  const fmt = (value) => (isFiniteNum(value) ? value.toFixed(2) : 'n/a');
+  return `p50 ${fmt(p50)} ms, p95 ${fmt(ownProp(stat, 'p95'))} ms, max ${fmt(ownProp(stat, 'max'))} ms (n=${escapeCell(ownProp(stat, 'n'))})`;
 }
 
 function methodTable(block, methods) {
-  const header = ['Metric', ...methods];
+  const safeBlock = isPlainRecord(block) ? block : {};
+  const header = ['Metric', ...methods.map(escapeCell)];
   const lines = [header.join(' | '), header.map(() => '---').join(' | ')];
   const rows = [
     ['Support coverage', 'sc', statPct],
@@ -37,22 +178,36 @@ function methodTable(block, methods) {
     ['nDCG', 'ndcg', statNum],
   ];
   for (const [label, key, fmt] of rows) {
-    lines.push([label, ...methods.map((method) => fmt(block?.[method]?.[key]))].join(' | '));
+    lines.push(
+      [
+        label,
+        ...methods.map((method) =>
+          fmt(ownProp(ownProp(safeBlock, method), key))
+        ),
+      ].join(' | ')
+    );
   }
   return lines.join('\n');
 }
 
 function thresholdTable(rows) {
-  const lines = ['| K | tau | gamma | n | Ceiling oracle dual | B0 dual |', '| --- | --- | --- | --- | --- | --- |'];
-  for (const row of rows ?? []) {
-    lines.push(`| ${row.K ?? ''} | ${row.tau} | ${row.gamma} | ${row.n ?? ''} | ${statPct(row.oracleDual)} | ${statPct(row.b0Dual)} |`);
+  const lines = [
+    '| K | tau | gamma | n | Ceiling oracle dual | B0 dual |',
+    '| --- | --- | --- | --- | --- | --- |',
+  ];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!isPlainRecord(row)) continue;
+    lines.push(
+      `| ${escapeCell(ownProp(row, 'K') ?? '')} | ${escapeCell(ownProp(row, 'tau'))} | ${escapeCell(ownProp(row, 'gamma'))} | ${escapeCell(ownProp(row, 'n') ?? '')} | ${statPct(ownProp(row, 'oracleDual'))} | ${statPct(ownProp(row, 'b0Dual'))} |`
+    );
   }
   return lines.join('\n');
 }
 
 function curveTable(curve) {
-  const keys = Object.keys(curve);
-  const header = ['K', ...keys.map((key) => `K=${key}`)];
+  const safeCurve = isPlainRecord(curve) ? curve : {};
+  const keys = Object.keys(safeCurve);
+  const header = ['K', ...keys.map((key) => `K=${escapeCell(key)}`)];
   const metrics = [
     ['B0 dual success', 'b0Dual'],
     ['B1 production MMR dual success', 'b1Dual'],
@@ -68,11 +223,14 @@ function curveTable(curve) {
     ['Conditional ceiling dual delta vs B0', 'conditionalCeilingDelta'],
     ['Feasible adversarial n', 'feasibleN'],
   ];
-  const lines = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
+  const lines = [
+    `| ${header.join(' | ')} |`,
+    `| ${header.map(() => '---').join(' | ')} |`,
+  ];
   for (const [label, key] of metrics) {
     const cells = keys.map((budget) => {
-      const value = curve[budget][key];
-      if (key === 'feasibleN') return String(value);
+      const value = ownProp(ownProp(safeCurve, budget), key);
+      if (key === 'feasibleN') return escapeCell(value ?? 'n/a');
       return statPct(value);
     });
     lines.push(`| ${label} | ${cells.join(' | ')} |`);
@@ -81,57 +239,144 @@ function curveTable(curve) {
 }
 
 export function renderReport(summary) {
-  const g = summary.gates;
-  const d = summary.decision;
-  const plan = summary.planExample ?? {};
-  const recall = summary.candidateRecall ?? {};
-  const signal = summary.strongerSignal ?? {};
-  const scenarios = Object.keys(summary.byScenario ?? {});
-  const scenarioLines = ['| Scenario | B0 dual | B1 dual | Oracle dual | B2 oracle dual | B4 oracle dual | B0 opposition | Oracle opposition | Recall@50 opposition | Counter recall@50 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'];
+  if (!isPlainRecord(summary)) {
+    throw new TypeError('summary must be a plain object');
+  }
+  const g = ownProp(summary, 'gates');
+  const d = ownProp(summary, 'decision');
+  if (!isPlainRecord(g)) {
+    throw new TypeError('summary.gates must be a plain object');
+  }
+  if (!isPlainRecord(d)) {
+    throw new TypeError('summary.decision must be a plain object');
+  }
+  const plan = isPlainRecord(ownProp(summary, 'planExample'))
+    ? summary.planExample
+    : {};
+  const recall = isPlainRecord(ownProp(summary, 'candidateRecall'))
+    ? summary.candidateRecall
+    : {};
+  const signal = isPlainRecord(ownProp(summary, 'strongerSignal'))
+    ? summary.strongerSignal
+    : {};
+  const byScenario = isPlainRecord(ownProp(summary, 'byScenario'))
+    ? summary.byScenario
+    : {};
+  const scenarios = Object.keys(byScenario);
+  const scenarioLines = [
+    '| Scenario | B0 dual | B1 dual | Oracle dual | B2 oracle dual | B4 oracle dual | B0 opposition | Oracle opposition | Recall@50 opposition | Counter recall@50 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
   for (const scenario of scenarios) {
-    const row = summary.byScenario[scenario];
+    const row = ownProp(byScenario, scenario);
+    if (!isPlainRecord(row)) continue;
+    const ceiling = ownProp(row, 'ceiling');
+    const lexical = ownProp(row, 'lexical');
+    const dual = ownProp(row, 'dual');
+    const rowRecall = ownProp(row, 'recall');
+    const recall50 = ownProp(rowRecall, '50');
     scenarioLines.push(
-      `| ${scenario} | ${statPct(row.ceiling.B0?.dual)} | ${statPct(row.ceiling.B1?.dual)} | ${statPct(row.ceiling.ORACLE?.dual)} | ${statPct(row.lexical.ORACLE?.dual)} | ${statPct(row.dual.ORACLE?.dual)} | ${statPct(row.ceiling.B0?.oc)} | ${statPct(row.ceiling.ORACLE?.oc)} | ${statPct(row.recall[50]?.opposition)} | ${statPct(row.recall[50]?.counterOpposition)} |`,
+      `| ${escapeCell(scenario)} | ${statPct(ownProp(ownProp(ceiling, 'B0'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'B1'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(lexical, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(dual, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'B0'), 'oc'))} | ${statPct(ownProp(ownProp(ceiling, 'ORACLE'), 'oc'))} | ${statPct(ownProp(recall50, 'opposition'))} | ${statPct(ownProp(recall50, 'counterOpposition'))} |`
     );
   }
-  const recallLines = ['| Depth | Adversarial support | Adversarial opposition | Adversarial qualifier | Opposition after counter-query union |', '| --- | --- | --- | --- | --- |'];
+  const recallLines = [
+    '| Depth | Adversarial support | Adversarial opposition | Adversarial qualifier | Opposition after counter-query union |',
+    '| --- | --- | --- | --- | --- |',
+  ];
   for (const depth of [10, 20, 50, 100]) {
-    const row = recall[depth]?.adversarial;
-    if (!row) continue;
-    recallLines.push(`| ${depth} | ${statPct(row.support)} | ${statPct(row.opposition)} | ${statPct(row.qualifier)} | ${statPct(row.counterOpposition)} |`);
-  }
-  const thresholdLines = thresholdTable(summary.thresholdSensitivity);
-  const thresholdK2Lines = thresholdTable(summary.thresholdSensitivityK2);
-  const thresholdELines = thresholdTable(summary.thresholdSensitivityEEvenK2);
-  const corpusLines = ['| Scenario | Corpus size mean | Scored blocks mean |', '| --- | --- | --- |'];
-  for (const [scenario, row] of Object.entries(summary.corpus ?? {})) {
-    if (scenario === 'all') continue;
-    corpusLines.push(`| ${scenario} | ${statNum(row.corpusSize, 1)} | ${statNum(row.scoredCount, 1)} |`);
-  }
-  if (summary.corpus?.all) {
-    corpusLines.push(`| all | ${statNum(summary.corpus.all.corpusSize, 1)} | ${statNum(summary.corpus.all.scoredCount, 1)} |`);
-  }
-  const split = summary.variationSplit ?? {};
-  const splitLines = ['| Slice | Adversarial n | B0 dual | B1 dual | Oracle dual | B2 dual | B4 dual | B0 opposition | B2 opposition | B4 opposition | Recall@50 | Counter recall@50 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'];
-  for (const label of ['variation0', 'rest']) {
-    const row = split[label];
-    if (!row) continue;
-    splitLines.push(
-      `| ${label} | ${row.adversarialN} | ${statPct(row.b0Dual)} | ${statPct(row.b1Dual)} | ${statPct(row.oracleDual)} | ${statPct(row.b2Dual)} | ${statPct(row.b4Dual)} | ${statPct(row.b0Oc)} | ${statPct(row.b2Oc)} | ${statPct(row.b4Oc)} | ${statPct(row.recall50)} | ${statPct(row.counterRecall50)} |`,
+    const row = ownProp(ownProp(recall, String(depth)), 'adversarial');
+    if (!isPlainRecord(row)) continue;
+    recallLines.push(
+      `| ${depth} | ${statPct(ownProp(row, 'support'))} | ${statPct(ownProp(row, 'opposition'))} | ${statPct(ownProp(row, 'qualifier'))} | ${statPct(ownProp(row, 'counterOpposition'))} |`
     );
   }
-  const overlapLines = ['| Query-content overlap | n | B0 opposition | Oracle opposition | Recall@50 | Recall@100 | Counter recall@50 |', '| --- | --- | --- | --- | --- | --- | --- |'];
-  for (const [label, row] of Object.entries(summary.overlapBins ?? {})) {
-    overlapLines.push(`| ${label} | ${row.n} | ${statPct(row.b0Opposition)} | ${statPct(row.oracleOpposition)} | ${statPct(row.recall50)} | ${statPct(row.recall100)} | ${statPct(row.counterRecall50)} |`);
+  const thresholdLines = thresholdTable(
+    ownProp(summary, 'thresholdSensitivity')
+  );
+  const thresholdK2Lines = thresholdTable(
+    ownProp(summary, 'thresholdSensitivityK2')
+  );
+  const thresholdELines = thresholdTable(
+    ownProp(summary, 'thresholdSensitivityEEvenK2')
+  );
+  const corpus = isPlainRecord(ownProp(summary, 'corpus'))
+    ? summary.corpus
+    : {};
+  const corpusLines = [
+    '| Scenario | Corpus size mean | Scored blocks mean |',
+    '| --- | --- | --- |',
+  ];
+  for (const [scenario, row] of Object.entries(corpus)) {
+    if (scenario === 'all' || !isPlainRecord(row)) continue;
+    corpusLines.push(
+      `| ${escapeCell(scenario)} | ${statNum(ownProp(row, 'corpusSize'), 1)} | ${statNum(ownProp(row, 'scoredCount'), 1)} |`
+    );
   }
-  const dupLines = ['| Duplicate supports | n | B0 dual | B1 dual | Oracle dual |', '| --- | --- | --- | --- | --- |'];
-  for (const [label, row] of Object.entries(summary.duplicateBins ?? {})) {
-    dupLines.push(`| ${label} | ${row.n} | ${statPct(row.b0Dual)} | ${statPct(row.b1Dual)} | ${statPct(row.oracleDual)} |`);
+  if (isPlainRecord(ownProp(corpus, 'all'))) {
+    corpusLines.push(
+      `| all | ${statNum(ownProp(corpus.all, 'corpusSize'), 1)} | ${statNum(ownProp(corpus.all, 'scoredCount'), 1)} |`
+    );
   }
-  const det = summary.determinism ?? [];
-  const shuffleOracle = det.reduce((sum, row) => sum + row.shuffleOracleMismatches, 0);
-  const shuffleBase = det.reduce((sum, row) => sum + row.shuffleBaselineMismatches, 0);
-  const replayMiss = det.filter((row) => !row.replayMatch).length;
+  const split = isPlainRecord(ownProp(summary, 'variationSplit'))
+    ? summary.variationSplit
+    : {};
+  const splitLines = [
+    '| Slice | Adversarial n | B0 dual | B1 dual | Oracle dual | B2 dual | B4 dual | B0 opposition | B2 opposition | B4 opposition | Recall@50 | Counter recall@50 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
+  for (const label of ['variation0', 'rest']) {
+    const row = ownProp(split, label);
+    if (!isPlainRecord(row)) continue;
+    splitLines.push(
+      `| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'adversarialN'))} | ${statPct(ownProp(row, 'b0Dual'))} | ${statPct(ownProp(row, 'b1Dual'))} | ${statPct(ownProp(row, 'oracleDual'))} | ${statPct(ownProp(row, 'b2Dual'))} | ${statPct(ownProp(row, 'b4Dual'))} | ${statPct(ownProp(row, 'b0Oc'))} | ${statPct(ownProp(row, 'b2Oc'))} | ${statPct(ownProp(row, 'b4Oc'))} | ${statPct(ownProp(row, 'recall50'))} | ${statPct(ownProp(row, 'counterRecall50'))} |`
+    );
+  }
+  const overlapBins = isPlainRecord(ownProp(summary, 'overlapBins'))
+    ? summary.overlapBins
+    : {};
+  const overlapLines = [
+    '| Query-content overlap | n | B0 opposition | Oracle opposition | Recall@50 | Recall@100 | Counter recall@50 |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+  ];
+  for (const [label, row] of Object.entries(overlapBins)) {
+    if (!isPlainRecord(row)) continue;
+    overlapLines.push(
+      `| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'n'))} | ${statPct(ownProp(row, 'b0Opposition'))} | ${statPct(ownProp(row, 'oracleOpposition'))} | ${statPct(ownProp(row, 'recall50'))} | ${statPct(ownProp(row, 'recall100'))} | ${statPct(ownProp(row, 'counterRecall50'))} |`
+    );
+  }
+  const duplicateBins = isPlainRecord(ownProp(summary, 'duplicateBins'))
+    ? summary.duplicateBins
+    : {};
+  const dupLines = [
+    '| Duplicate supports | n | B0 dual | B1 dual | Oracle dual |',
+    '| --- | --- | --- | --- | --- |',
+  ];
+  for (const [label, row] of Object.entries(duplicateBins)) {
+    if (!isPlainRecord(row)) continue;
+    dupLines.push(
+      `| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'n'))} | ${statPct(ownProp(row, 'b0Dual'))} | ${statPct(ownProp(row, 'b1Dual'))} | ${statPct(ownProp(row, 'oracleDual'))} |`
+    );
+  }
+  const det = Array.isArray(ownProp(summary, 'determinism'))
+    ? summary.determinism.filter(isPlainRecord)
+    : [];
+  const shuffleOracle = det.reduce(
+    (sum, row) =>
+      sum +
+      (isFiniteNum(ownProp(row, 'shuffleOracleMismatches'))
+        ? row.shuffleOracleMismatches
+        : 0),
+    0
+  );
+  const shuffleBase = det.reduce(
+    (sum, row) =>
+      sum +
+      (isFiniteNum(ownProp(row, 'shuffleBaselineMismatches'))
+        ? row.shuffleBaselineMismatches
+        : 0),
+    0
+  );
+  const replayMiss = det.filter((row) => !ownProp(row, 'replayMatch')).length;
 
   return `# KAR theory validation
 
@@ -274,21 +519,21 @@ Gate values at K = ${g.primaryK}, depth ${g.primaryDepth}:
 | B4 top-k adversarial opposition delta | ${statPct(g.b4TopkOppositionDelta)} |
 | Oracle false sufficiency | ${statPct(g.oracleFalseSufficiency)} |
 | Gap abstention accuracy | ${statPct(g.abstentionAccuracy)} |
-| Greedy median minimum-set ratio | ${g.greedyMsr?.median == null ? 'n/a' : g.greedyMsr.median.toFixed(3)} (mean ${statNum(g.greedyMsr, 3)}) |
-| Greedy miss rate where oracle succeeded | ${g.greedyMissRate === null ? 'n/a' : pct(g.greedyMissRate)} on n=${g.greedyComparable} |
-| Repeated-run mismatches | ${summary.determinismMismatches} |
+| Greedy median minimum-set ratio | ${fmtFixed(ownProp(ownProp(g, 'greedyMsr'), 'median'), 3)} (mean ${statNum(ownProp(g, 'greedyMsr'), 3)}) |
+| Greedy miss rate where oracle succeeded | ${pct(ownProp(g, 'greedyMissRate'))} on n=${escapeCell(ownProp(g, 'greedyComparable'))} |
+| Repeated-run mismatches | ${escapeCell(ownProp(summary, 'determinismMismatches'))} |
 
 ### Stronger success signal
 
-Among adversarial instances where the ceiling oracle met the floors at K = ${summary.primaryK} and B0 did not (n=${signal.n} of ${signal.adversarialN}):
+Among adversarial instances where the ceiling oracle met the floors at K = ${escapeCell(ownProp(summary, 'primaryK'))} and B0 did not (n=${escapeCell(ownProp(signal, 'n'))} of ${escapeCell(ownProp(signal, 'adversarialN'))}):
 
 | | B0 | Ceiling oracle |
 | --- | --- | --- |
-| Support coverage | ${signal.b0Support === null ? 'n/a' : pct(signal.b0Support)} | ${signal.oracleSupport === null ? 'n/a' : pct(signal.oracleSupport)} |
-| Opposition coverage | ${signal.b0Opposition === null ? 'n/a' : pct(signal.b0Opposition)} | ${signal.oracleOpposition === null ? 'n/a' : pct(signal.oracleOpposition)} |
-| Qualifier coverage | ${signal.b0Qualifier === null ? 'n/a' : pct(signal.b0Qualifier)} | ${signal.oracleQualifier === null ? 'n/a' : pct(signal.oracleQualifier)} |
-| Mean emitted size | ${signal.b0Size === null ? 'n/a' : signal.b0Size.toFixed(2)} | ${signal.oracleSize === null ? 'n/a' : signal.oracleSize.toFixed(2)} |
-| Redundancy | ${signal.b0Redundancy === null ? 'n/a' : signal.b0Redundancy.toFixed(3)} | ${signal.oracleRedundancy === null ? 'n/a' : signal.oracleRedundancy.toFixed(3)} |
+| Support coverage | ${pct(ownProp(signal, 'b0Support'))} | ${pct(ownProp(signal, 'oracleSupport'))} |
+| Opposition coverage | ${pct(ownProp(signal, 'b0Opposition'))} | ${pct(ownProp(signal, 'oracleOpposition'))} |
+| Qualifier coverage | ${pct(ownProp(signal, 'b0Qualifier'))} | ${pct(ownProp(signal, 'oracleQualifier'))} |
+| Mean emitted size | ${fmtFixed(ownProp(signal, 'b0Size'), 2)} | ${fmtFixed(ownProp(signal, 'oracleSize'), 2)} |
+| Redundancy | ${fmtFixed(ownProp(signal, 'b0Redundancy'), 3)} | ${fmtFixed(ownProp(signal, 'oracleRedundancy'), 3)} |
 
 ## Scenario-by-scenario analysis
 
@@ -346,7 +591,7 @@ The lexical-pool conditional comparison answers the same question after discover
 
 False sufficiency for the ceiling oracle is ${statPct(g.oracleFalseSufficiency)}. False absence is in the ceiling table. Gap abstention accuracy is ${statPct(g.abstentionAccuracy)}.
 
-Greedy median set-size ratio against the oracle, counting only cases both solved, is ${g.greedyMsr?.median == null ? 'n/a' : g.greedyMsr.median.toFixed(3)}. The mean of those ratios is ${statNum(g.greedyMsr, 3)}. The fraction of oracle successes that greedy missed is ${g.greedyMissRate === null ? 'n/a' : pct(g.greedyMissRate)}. Gate 6 asks for a median at or below 1.25. The miss rate is reported beside it so a median of 1.0 cannot hide abstentions.
+Greedy median set-size ratio against the oracle, counting only cases both solved, is ${fmtFixed(ownProp(ownProp(g, 'greedyMsr'), 'median'), 3)}. The mean of those ratios is ${statNum(ownProp(g, 'greedyMsr'), 3)}. The fraction of oracle successes that greedy missed is ${pct(ownProp(g, 'greedyMissRate'))}. Gate 6 asks for a median at or below 1.25. The miss rate is reported beside it so a median of 1.0 cannot hide abstentions.
 
 ## Manual counter-query experiment
 
