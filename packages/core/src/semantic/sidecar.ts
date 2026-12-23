@@ -231,15 +231,82 @@ export function validateSidecarForPack(input: {
     );
   }
   const sidecar = validateSidecarObject(input.sidecar);
-  const expectedFingerprint = createPackFingerprint(input.pack);
+  assertSidecarCompatibility(
+    sidecar,
+    createPackFingerprint(input.pack),
+    input.modelId
+  );
+}
+
+function assertSidecarCompatibility(
+  sidecar: SemanticSidecar,
+  expectedFingerprint: string,
+  modelId: string
+): void {
   if (sidecar.packFingerprint !== expectedFingerprint) {
     throw new Error(
       `Semantic sidecar pack fingerprint mismatch: expected ${expectedFingerprint}, got ${sidecar.packFingerprint}. Regenerate the sidecar for this pack.`
     );
   }
-  if (sidecar.modelId !== input.modelId) {
+  if (sidecar.modelId !== modelId) {
     throw new Error(
-      `Semantic model mismatch: sidecar model is ${sidecar.modelId}, but query provider is ${input.modelId}. Use the same embedding model or regenerate the sidecar.`
+      `Semantic model mismatch: sidecar model is ${sidecar.modelId}, but query provider is ${modelId}. Use the same embedding model or regenerate the sidecar.`
+    );
+  }
+}
+
+// Mounted packs expose mutable arrays. Keep one shallow snapshot per live pack
+// so repeated queries compare entries without hashing all the text.
+const queryFingerprints = new WeakMap<
+  Pack,
+  {
+    version: number;
+    blocks: string[];
+    docIds: Pack['docIds'];
+    fingerprint: string;
+  }
+>();
+
+function queryPackFingerprint(pack: Pack): string {
+  const { blocks, docIds, meta } = pack;
+  const cached = queryFingerprints.get(pack);
+  if (
+    cached &&
+    cached.version === meta.version &&
+    cached.blocks.length === blocks.length &&
+    cached.docIds?.length === docIds?.length &&
+    cached.blocks.every((text, i) => text === blocks[i]) &&
+    (!cached.docIds || cached.docIds.every((id, i) => id === docIds?.[i]))
+  ) {
+    return cached.fingerprint;
+  }
+  const snapshot = { meta, blocks: blocks.slice(), docIds: docIds?.slice() };
+  const fingerprint = createPackFingerprint(snapshot);
+  queryFingerprints.set(pack, {
+    version: meta.version,
+    blocks: snapshot.blocks,
+    docIds: snapshot.docIds,
+    fingerprint,
+  });
+  return fingerprint;
+}
+
+// Share the CLI's compatibility rules without copying every vector on each
+// query. Serialized sidecars already pass through parseSidecar.
+export function validateQuerySidecar(
+  sidecar: SemanticSidecar,
+  pack: Pack,
+  modelId: string | undefined,
+  queryDimension: number
+): void {
+  assertSidecarCompatibility(
+    sidecar,
+    queryPackFingerprint(pack),
+    modelId ?? sidecar.modelId
+  );
+  if (sidecar.dimension !== queryDimension) {
+    throw new Error(
+      `Semantic sidecar dimension mismatch: expected ${sidecar.dimension}, got ${queryDimension}. Use a query embedding from the same model as the sidecar.`
     );
   }
 }

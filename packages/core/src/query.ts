@@ -18,7 +18,8 @@ import { decodeScaleF16, quantizeEmbeddingInt8L2Norm } from "./semantic.js";
 import { expandQueryWithGraph } from "./graph/query_expand.js";
 import type { RetrievalEvidence, SemanticSidecar } from "./semantic/types.js";
 import { rerankCandidates } from "./semantic/rerank.js";
-import { parseSidecar } from "./semantic/sidecar.js";
+import { parseSidecar, validateQuerySidecar } from "./semantic/sidecar.js";
+import { getTextDecoder } from "./utils/utf8.js";
 import { createRetrievalPlan, type RetrievalPlan } from './retrieval_plan.js';
 import {
   createLegacyLexicalPostingsReader,
@@ -622,7 +623,10 @@ function resolveSemanticSidecar(sidecar?: SemanticSidecar, sidecarPath?: string)
 function decodeBase64(input: string): string {
   const normalized = input.replace(/\s+/g, "");
   const atobFn = (globalThis as { atob?: (s: string) => string }).atob;
-  if (typeof atobFn === "function") return atobFn(normalized);
+  if (typeof atobFn === "function") {
+    const bytes = atobFn(normalized);
+    return getTextDecoder().decode(Uint8Array.from(bytes, (ch) => ch.charCodeAt(0)));
+  }
 
   const maybeBufferCtor = (globalThis as { Buffer?: { from: (s: string, enc: string) => { toString: (enc: string) => string } } }).Buffer;
   if (maybeBufferCtor?.from) return maybeBufferCtor.from(normalized, "base64").toString("utf8");
@@ -636,6 +640,7 @@ function rerankLexicalHitsWithSemantic(
   opts: ResolvedSemanticOpts
 ): { hits: Array<{ blockId: number; score: number }>; semanticScores?: Map<number, number>; blendedScores?: Map<number, number> } {
   if (opts.sidecar && opts.queryEmbedding) {
+    validateQuerySidecar(opts.sidecar, pack, opts.provider?.modelId, opts.queryEmbedding.length);
     const sidecarResult = rerankCandidates({
       lexical: prelim,
       sidecar: opts.sidecar,
