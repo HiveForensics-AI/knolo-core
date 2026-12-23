@@ -8,34 +8,232 @@ export type AnchorCommitment = {
   nodes: string[];
 };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const SENTINEL_OBJ: object = {};
+const NOOP = (): void => {};
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch {}
+  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch {}
+  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch {}
+  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [SENTINEL_OBJ]); return true; } catch {}
+  try { REFLECT_APPLY(WEAK_SET_HAS, value, [SENTINEL_OBJ]); return true; } catch {}
+  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch {}
+  if (REGEXP_SOURCE) {
+    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch {}
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch {}
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch {}
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
+    } catch {}
+  }
+  if (DATA_VIEW_BUFFER) {
+    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch {}
+  }
+  if (WEAK_REF_DEREF) {
+    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch {}
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [SENTINEL_OBJ]); return true; } catch {}
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    let proto = OBJ_GET_PROTOTYPE_OF(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+      proto = OBJ_GET_PROTOTYPE_OF(proto);
+    }
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    if (hasBuiltinBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ownProp(record: Record<string, unknown>, key: string): unknown {
+  return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
+}
+
 export function anchorRoot(commitment: AnchorCommitment): string {
   return digest(commitment);
 }
 
 export function memberIdAnchors(query: string, nodeIds: ReadonlySet<string>): string[] {
+  if (typeof query !== 'string' || !(nodeIds instanceof Set)) {
+    return [];
+  }
   const found = new Set<string>();
   for (const token of query.split(/[^A-Za-z0-9_:-]+/)) {
     if (token.length > 0 && nodeIds.has(token)) found.add(token);
   }
-  return [...found].sort();
+  return [...found].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 export function resolveAnchor(query: string, nodeIds: ReadonlySet<string>, anchor: AnchorSpec): {
   commitment: AnchorCommitment;
   rejected: boolean;
 } {
-  if (anchor.mode === 'recompute') {
-    const nodes = anchor.procedure === 'member-id-v1' ? memberIdAnchors(query, nodeIds) : [];
+  if (!isPlainRecord(anchor) || !(nodeIds instanceof Set)) {
     return {
-      commitment: { mode: 'recompute', procedure: anchor.procedure, witness: null, nodes },
+      commitment: { mode: null, procedure: null, witness: null, nodes: [] },
+      rejected: true,
+    };
+  }
+  const mode = ownProp(anchor, 'mode');
+  if (mode === 'recompute') {
+    const procedure = ownProp(anchor, 'procedure');
+    if (typeof procedure !== 'string') {
+      return {
+        commitment: { mode: 'recompute', procedure: null, witness: null, nodes: [] },
+        rejected: true,
+      };
+    }
+    const nodes =
+      procedure === 'member-id-v1' && typeof query === 'string'
+        ? memberIdAnchors(query, nodeIds)
+        : [];
+    return {
+      commitment: { mode: 'recompute', procedure, witness: null, nodes },
       rejected: false,
     };
   }
-  const witness = anchor.witness.map((record) => {
-    const copy: WitnessRecord = { nodeId: record.nodeId };
-    if (record.queryTerm !== undefined) copy.queryTerm = record.queryTerm;
-    return copy;
-  });
+  if (mode !== 'supplied') {
+    return {
+      commitment: { mode: null, procedure: null, witness: null, nodes: [] },
+      rejected: true,
+    };
+  }
+  const rawWitness = ownProp(anchor, 'witness');
+  let isWitnessArray = false;
+  try {
+    isWitnessArray = ARRAY_IS_ARRAY(rawWitness);
+  } catch {
+    isWitnessArray = false;
+  }
+  if (!isWitnessArray) {
+    return {
+      commitment: { mode: 'supplied', procedure: null, witness: [], nodes: [] },
+      rejected: true,
+    };
+  }
+  const witnessArr = rawWitness as unknown[];
+  const witness: WitnessRecord[] = [];
+  try {
+    const len = witnessArr.length;
+    if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+      return {
+        commitment: { mode: 'supplied', procedure: null, witness: [], nodes: [] },
+        rejected: true,
+      };
+    }
+    for (let i = 0; i < len; i += 1) {
+      if (!REFLECT_APPLY(HAS_OWN, witnessArr, [i])) {
+        return {
+          commitment: { mode: 'supplied', procedure: null, witness: [], nodes: [] },
+          rejected: true,
+        };
+      }
+      const record = witnessArr[i];
+      if (!isPlainRecord(record)) {
+        return {
+          commitment: { mode: 'supplied', procedure: null, witness: [], nodes: [] },
+          rejected: true,
+        };
+      }
+      const nodeId = ownProp(record, 'nodeId');
+      if (typeof nodeId !== 'string' || nodeId.length === 0) {
+        return {
+          commitment: { mode: 'supplied', procedure: null, witness: [], nodes: [] },
+          rejected: true,
+        };
+      }
+      const copy: WitnessRecord = { nodeId };
+      const queryTerm = ownProp(record, 'queryTerm');
+      if (queryTerm !== undefined) {
+        if (typeof queryTerm !== 'string') {
+          return {
+            commitment: { mode: 'supplied', procedure: null, witness: [], nodes: [] },
+            rejected: true,
+          };
+        }
+        copy.queryTerm = queryTerm;
+      }
+      witness.push(copy);
+    }
+    if (witnessArr.length !== len) {
+      return {
+        commitment: { mode: 'supplied', procedure: null, witness: [], nodes: [] },
+        rejected: true,
+      };
+    }
+  } catch {
+    return {
+      commitment: { mode: 'supplied', procedure: null, witness: [], nodes: [] },
+      rejected: true,
+    };
+  }
   witness.sort((a, b) => {
     if (a.nodeId !== b.nodeId) return a.nodeId < b.nodeId ? -1 : 1;
     const left = a.queryTerm ?? '';
