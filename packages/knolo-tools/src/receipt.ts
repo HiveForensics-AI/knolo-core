@@ -31,7 +31,24 @@ export type KnoloReceiptBundleCitation = {
 
 const HEX_64 = /^[a-f0-9]{64}$/;
 const STATE_ROOT = /^sha256-[a-f0-9]{64}$/;
-const PACK_REF = /^[a-z0-9-]+\/[a-z0-9-]+@[^@\s]+$/;
+const PACK_REF =
+  /^(?<publisher>[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)\/(?<slug>[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)@(?<version>[A-Za-z0-9][A-Za-z0-9._+-]{0,127})$/;
+const RESERVED_REF_PARTS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function isValidPackReference(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const match = PACK_REF.exec(value);
+  if (!match?.groups) return false;
+  const { publisher, slug, version } = match.groups;
+  if (
+    RESERVED_REF_PARTS.has(publisher) ||
+    RESERVED_REF_PARTS.has(slug) ||
+    RESERVED_REF_PARTS.has(version)
+  ) {
+    return false;
+  }
+  return !version.includes('..') && !version.endsWith('.');
+}
 const MAX_JSON_DEPTH = 64;
 const MAX_RAW_BUNDLE_BYTES = 16 * 1024 * 1024;
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -217,6 +234,9 @@ function snapshotJsonLike(
       throw new Error('Knolo receipt bundle contains a non-plain object.');
     }
     const source = value as Record<string, unknown>;
+    if (hasOwn(source, '__proto__')) {
+      throw new Error('Knolo receipt bundle must not contain an own __proto__ key.');
+    }
     const out: Record<string, unknown> = {};
     for (const key of Object.keys(source)) {
       const child = snapshotJsonLike(source[key], seen, depth + 1);
@@ -354,10 +374,7 @@ function buildVerifiedAnswerFromSnapshot(
   ) {
     throw new Error('Knolo receipt bundle pack pin is invalid.');
   }
-  if (
-    reference !== undefined &&
-    (typeof reference !== 'string' || !PACK_REF.test(reference))
-  ) {
+  if (reference !== undefined && !isValidPackReference(reference)) {
     throw new Error('Knolo receipt bundle pack reference is invalid.');
   }
   const rawBytes = copyBytesOf(
