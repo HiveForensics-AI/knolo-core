@@ -284,3 +284,45 @@ def _tamper_kar_root(evaluation_json: str) -> str:
     chars[-1] = "1" if chars[-1] == "0" else "0"
     root.value = "".join(chars)
     return stringify(value)
+
+
+def test_kar_closure_distinguishes_nul_delimited_node_ids() -> None:
+    from knolo.kar_closure import close_frontiers
+    from knolo.kar_model import (
+        AnchorSupplied,
+        Binding,
+        Bounds,
+        Graph,
+        Plan,
+        Relation,
+        WitnessRecord,
+    )
+
+    colliding_anchor = "a\0b"
+    graph = Graph(
+        knowledge_root="sha256-" + "0" * 64,
+        producer="test",
+        nodes=[colliding_anchor, "a"],
+        relations=[Relation("r1", colliding_anchor, "requires", "a")],
+        bindings=[Binding("b1", "a", "ev-1", ["req-1"])],
+    )
+    plan = Plan(
+        anchor=AnchorSupplied([WitnessRecord(colliding_anchor)]),
+        frontier_map=[("requires", "b\0")],
+        depth=1,
+        cardinality_bound=2,
+        coverage_mode="requirements",
+        requirements=[("F_S", ["req-1"])],
+        floors=[("F_S", "1")],
+        profile="minimum-cover",
+        as_of="2026-06-01",
+        min_authority=None,
+        bounds=Bounds(8, 8, 8, 8, 8, 8, 16),
+        lexical=None,
+    )
+    outcome = close_frontiers(graph, plan, [colliding_anchor])
+    assert outcome is not None
+    assert len(outcome.admissions) == 1
+    assert outcome.admissions[0].evidence_id == "ev-1"
+    assert len(outcome.witnesses) == 1
+    assert outcome.witnesses[0].evidence_id == "ev-1"
