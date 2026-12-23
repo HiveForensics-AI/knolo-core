@@ -63,10 +63,7 @@ test('core-load-hook matches Windows mixed-case drive/dist paths and rejects enc
 });
 
 test('core-load-hook guards non-function nextResolve, throwing getters, single-read url, and absent format', async () => {
-  await assert.rejects(
-    () => resolve('./x.js', {}, null),
-    TypeError
-  );
+  await assert.rejects(() => resolve('./x.js', {}, null), TypeError);
 
   // Throwing parentURL getter fails gracefully by returning next unchanged.
   const badCtx = {};
