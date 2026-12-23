@@ -19,12 +19,111 @@ export interface AgentRoutingProfileV1 {
   };
 }
 
+const OBJ_TO_STRING = Object.prototype.toString;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  'byteLength'
+)?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(TYPED_ARRAY_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_UNREGISTER, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value)
+  );
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
+    return false;
+  }
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) {
+    return false;
+  }
+  if (value instanceof Error) return false;
+  try {
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  if (hasBuiltinBrand(value)) return false;
+  return true;
 }
 
 function ownProp<T extends object, K extends string>(obj: T, key: K): unknown {
-  return Object.prototype.hasOwnProperty.call(obj, key)
+  return HAS_OWN.call(obj, key)
     ? (obj as Record<string, unknown>)[key]
     : undefined;
 }
@@ -51,6 +150,7 @@ export function getAgentRoutingProfileV1(
   const rawToolPolicy = ownProp(agent, 'toolPolicy');
   const heading = getStringMetadata(metadata, 'heading');
   const namespace = getPrimaryNamespace(agent);
+  const { toolPolicy, toolPolicySummary } = snapshotToolPolicy(rawToolPolicy);
 
   return {
     agentId: rawId,
@@ -60,10 +160,8 @@ export function getAgentRoutingProfileV1(
     tags: parseDiscoverabilityList(ownProp(metadata, 'tags')),
     examples: parseDiscoverabilityList(ownProp(metadata, 'examples')),
     capabilities: parseDiscoverabilityList(ownProp(metadata, 'capabilities')),
-    toolPolicy: rawToolPolicy,
-    toolPolicySummary: summarizeToolPolicy(
-      rawToolPolicy as AgentToolPolicy | undefined
-    ),
+    toolPolicy,
+    toolPolicySummary,
   };
 }
 
@@ -83,12 +181,19 @@ export function getPackRoutingProfilesV1(pack: Pack): AgentRoutingProfileV1[] {
   if (!Array.isArray(rawAgents)) {
     return [];
   }
+  const len = rawAgents.length;
   const profiles: AgentRoutingProfileV1[] = [];
-  for (let i = 0; i < rawAgents.length; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(rawAgents, i)) {
+  for (let i = 0; i < len; i += 1) {
+    if (rawAgents.length !== len) {
+      throw new TypeError('Pack agents array mutated during iteration.');
+    }
+    if (!HAS_OWN.call(rawAgents, i)) {
       throw new TypeError(`Pack agents[${i}] must not be a sparse hole.`);
     }
     profiles.push(getAgentRoutingProfileV1(rawAgents[i] as AgentDefinitionV1));
+  }
+  if (rawAgents.length !== len) {
+    throw new TypeError('Pack agents array mutated during iteration.');
   }
   return profiles;
 }
@@ -100,7 +205,7 @@ function getPrimaryNamespace(
   if (!isRecord(retrievalDefaults)) return undefined;
   const namespaces = ownProp(retrievalDefaults, 'namespace');
   if (!Array.isArray(namespaces) || namespaces.length === 0) return undefined;
-  if (!Object.prototype.hasOwnProperty.call(namespaces, 0)) return undefined;
+  if (!HAS_OWN.call(namespaces, 0)) return undefined;
   const first = namespaces[0];
   if (typeof first === 'string') {
     const normalized = first.trim();
@@ -136,8 +241,9 @@ function parseDiscoverabilityList(value: unknown): string[] {
 
   const deduped: string[] = [];
   const seen = new Set<string>();
-  for (const item of parsed) {
-    const normalized = item.trim();
+  for (let i = 0; i < parsed.length; i += 1) {
+    if (!HAS_OWN.call(parsed, i)) continue;
+    const normalized = parsed[i].trim();
     if (!normalized || seen.has(normalized)) continue;
     seen.add(normalized);
     deduped.push(normalized);
@@ -151,24 +257,37 @@ function parseJsonArrayString(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is string => typeof item === 'string');
+    const out: string[] = [];
+    for (let i = 0; i < parsed.length; i += 1) {
+      if (!HAS_OWN.call(parsed, i)) continue;
+      const item = parsed[i];
+      if (typeof item === 'string') out.push(item);
+    }
+    return out;
   } catch {
     return [];
   }
 }
 
-function summarizeToolPolicy(
-  policy?: AgentToolPolicy
-): AgentRoutingProfileV1['toolPolicySummary'] {
+function snapshotToolPolicy(policy: unknown): {
+  toolPolicy: unknown;
+  toolPolicySummary: AgentRoutingProfileV1['toolPolicySummary'];
+} {
   if (policy === undefined) {
     return {
-      mode: 'allow_all',
+      toolPolicy: undefined,
+      toolPolicySummary: {
+        mode: 'allow_all',
+      },
     };
   }
 
-  if (!policy || typeof policy !== 'object' || Array.isArray(policy)) {
+  if (!isRecord(policy)) {
     return {
-      mode: 'unknown',
+      toolPolicy: undefined,
+      toolPolicySummary: {
+        mode: 'unknown',
+      },
     };
   }
 
@@ -176,37 +295,73 @@ function summarizeToolPolicy(
   const tools = ownProp(policy, 'tools');
   if (!Array.isArray(tools)) {
     return {
-      mode: 'unknown',
+      toolPolicy: undefined,
+      toolPolicySummary: {
+        mode: 'unknown',
+      },
     };
   }
+  const len = tools.length;
   const copiedTools: string[] = [];
-  for (let i = 0; i < tools.length; i += 1) {
-    if (
-      !Object.prototype.hasOwnProperty.call(tools, i) ||
-      typeof tools[i] !== 'string'
-    ) {
+  for (let i = 0; i < len; i += 1) {
+    if (tools.length !== len || !HAS_OWN.call(tools, i)) {
       return {
-        mode: 'unknown',
+        toolPolicy: undefined,
+        toolPolicySummary: {
+          mode: 'unknown',
+        },
       };
     }
-    copiedTools.push(tools[i]);
+    const item = tools[i];
+    if (typeof item !== 'string') {
+      return {
+        toolPolicy: undefined,
+        toolPolicySummary: {
+          mode: 'unknown',
+        },
+      };
+    }
+    copiedTools.push(item);
+  }
+  if (tools.length !== len) {
+    return {
+      toolPolicy: undefined,
+      toolPolicySummary: {
+        mode: 'unknown',
+      },
+    };
   }
 
   if (mode === 'allow') {
     return {
-      mode: 'mixed',
-      allowed: copiedTools,
+      toolPolicy: {
+        mode: 'allow',
+        tools: [...copiedTools],
+      },
+      toolPolicySummary: {
+        mode: 'mixed',
+        allowed: copiedTools,
+      },
     };
   }
 
   if (mode === 'deny') {
     return {
-      mode: 'mixed',
-      denied: copiedTools,
+      toolPolicy: {
+        mode: 'deny',
+        tools: [...copiedTools],
+      },
+      toolPolicySummary: {
+        mode: 'mixed',
+        denied: copiedTools,
+      },
     };
   }
 
   return {
-    mode: 'unknown',
+    toolPolicy: undefined,
+    toolPolicySummary: {
+      mode: 'unknown',
+    },
   };
 }
