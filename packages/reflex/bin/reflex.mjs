@@ -9,6 +9,10 @@ const api = await import(
   pathToFileURL(path.join(packageRoot, 'dist/index.js')).href
 );
 const core = await import('@knolo/core');
+const STRICT_BASE64 =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
 const [command, ...args] = process.argv.slice(2);
 const USAGE =
   'Usage: reflex <build|inspect|verify|query|compare|evaluate|calibrate> ...';
@@ -24,11 +28,37 @@ try {
   else if (command === '--help' || command === '-h' || command === 'help') {
     if (args.length > 0) usage(1);
     console.log(USAGE);
-  }
-  else usage(1);
+  } else usage(1);
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
+}
+
+function hasOwnProtoKey(root) {
+  const stack = [root];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (Array.isArray(current)) {
+      for (let i = 0; i < current.length; i += 1) stack.push(current[i]);
+      continue;
+    }
+    if (HAS_OWN.call(current, '__proto__')) return true;
+    for (const key of Object.keys(current)) {
+      stack.push(current[key]);
+    }
+  }
+  return false;
+}
+
+async function readJsonFile(filePath, label) {
+  const raw = await fs.readFile(filePath);
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+  const parsed = JSON.parse(text);
+  if (hasOwnProtoKey(parsed)) {
+    throw new Error(`${label} JSON must not contain __proto__ keys.`);
+  }
+  return parsed;
 }
 
 async function build(args) {
@@ -38,9 +68,7 @@ async function build(args) {
     { min: 2, max: 2 }
   );
   const [inputPath, outputPath] = paths;
-  const input = normalizeInput(
-    JSON.parse(await fs.readFile(inputPath, 'utf8'))
-  );
+  const input = normalizeInput(await readJsonFile(inputPath, 'build input'));
   const result = api.buildReflexImageV1(input);
   await fs.writeFile(outputPath, result.image.bytes);
   print({
@@ -116,7 +144,7 @@ async function compare(args) {
     new Uint8Array(await fs.readFile(imagePath)),
     { namespace }
   );
-  const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
+  const tasks = await readJsonFile(tasksPath, 'compare tasks');
   const failure = hasFail;
   const model = {
     modelId: 'mock',
@@ -146,7 +174,7 @@ async function evaluate(args) {
     new Uint8Array(await fs.readFile(imagePath)),
     { namespace }
   );
-  const tasks = JSON.parse(await fs.readFile(tasksPath, 'utf8'));
+  const tasks = await readJsonFile(tasksPath, 'evaluate tasks');
   const report = await api.evaluateReflexPolicyV1(session, tasks, {
     modelId: 'mock',
     revision: 'mock-pass-v1',
@@ -161,23 +189,60 @@ async function calibrate(args) {
     'calibrate <observations.json> <config.json> [output.json]',
     { min: 2, max: 3 }
   );
-  const observations = JSON.parse(await fs.readFile(paths[0], 'utf8'));
-  const config = JSON.parse(await fs.readFile(paths[1], 'utf8'));
+  const observations = await readJsonFile(paths[0], 'calibrate observations');
+  const config = await readJsonFile(paths[1], 'calibrate config');
   const result = api.calibrateReflexCapabilityV1(observations, config);
   if (paths[2])
     await fs.writeFile(paths[2], JSON.stringify(result, null, 2) + '\n');
   print(result);
 }
 
+function decodeStrictBase64(value) {
+  if (typeof value !== 'string') {
+    throw new Error('Reflex build source bytes must be a base64 string.');
+  }
+  const compact = value.replace(/\s+/g, '');
+  if (!STRICT_BASE64.test(compact)) {
+    throw new Error('Reflex build source bytes must be valid base64.');
+  }
+  const decoded = Uint8Array.from(Buffer.from(compact, 'base64'));
+  if (Buffer.from(decoded).toString('base64') !== compact) {
+    throw new Error('Reflex build source bytes must be canonical base64.');
+  }
+  return decoded;
+}
+
 function normalizeInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Reflex build input JSON must be an object.');
+  }
+  const rawSources = HAS_OWN.call(input, 'sources') ? input.sources : [];
+  if (!Array.isArray(rawSources)) {
+    throw new Error('Reflex build input sources must be an array.');
+  }
   return {
     ...input,
-    sources: (input.sources ?? []).map((source) => ({
-      ...source,
-      bytes: source.bytes
-        ? Uint8Array.from(Buffer.from(source.bytes, 'base64'))
-        : new TextEncoder().encode(source.text ?? ''),
-    })),
+    sources: rawSources.map((source) => {
+      if (!source || typeof source !== 'object' || Array.isArray(source)) {
+        throw new Error('Reflex build source entry must be an object.');
+      }
+      const hasBytes =
+        HAS_OWN.call(source, 'bytes') && source.bytes !== undefined;
+      const hasText = HAS_OWN.call(source, 'text') && source.text !== undefined;
+      if (hasBytes && hasText) {
+        throw new Error(
+          'Reflex build source cannot specify both bytes and text.'
+        );
+      }
+      if (hasBytes) {
+        return { ...source, bytes: decodeStrictBase64(source.bytes) };
+      }
+      const text = hasText ? source.text : '';
+      if (typeof text !== 'string') {
+        throw new Error('Reflex build source text must be a string.');
+      }
+      return { ...source, bytes: new TextEncoder().encode(text) };
+    }),
   };
 }
 
@@ -191,6 +256,7 @@ function parseSubcommandArgs(
   for (const arg of args) {
     if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
       if (!allowedFlags.has(arg)) throw new Error(`Unknown option: ${arg}`);
+      if (flags.has(arg)) throw new Error(`Duplicate option: ${arg}`);
       flags.add(arg);
     } else {
       paths.push(arg);
