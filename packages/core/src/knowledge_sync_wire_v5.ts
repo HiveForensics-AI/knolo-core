@@ -130,34 +130,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -166,7 +229,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -176,11 +244,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -192,7 +256,10 @@ function readOwnField(record: Record<string, unknown>, key: string): unknown {
   return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
 }
 
-function copyUint8ArrayStrict(value: unknown, errorMessage: string): Uint8Array {
+function copyUint8ArrayStrict(
+  value: unknown,
+  errorMessage: string
+): Uint8Array {
   if (
     !value ||
     typeof value !== 'object' ||
@@ -211,10 +278,18 @@ function copyUint8ArrayStrict(value: unknown, errorMessage: string): Uint8Array 
   }
   if (tag !== 'Uint8Array') throw new Error(errorMessage);
   try {
-    const buffer = REFLECT_APPLY(TYPED_ARRAY_BUFFER, value, []) as ArrayBufferLike;
+    const buffer = REFLECT_APPLY(
+      TYPED_ARRAY_BUFFER,
+      value,
+      []
+    ) as ArrayBufferLike;
     if (isDetachedArrayBuffer(buffer)) throw new Error(errorMessage);
     const offset = REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET, value, []) as number;
-    const byteLength = REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH, value, []) as number;
+    const byteLength = REFLECT_APPLY(
+      TYPED_ARRAY_BYTE_LENGTH,
+      value,
+      []
+    ) as number;
     return new Uint8Array(buffer, offset, byteLength).slice();
   } catch {
     throw new Error(errorMessage);
@@ -242,12 +317,20 @@ function copyWireInputBounded(input: unknown): Uint8Array {
       let offset: number;
       let byteLength: number;
       try {
-        buffer = REFLECT_APPLY(TYPED_ARRAY_BUFFER, input, []) as ArrayBufferLike;
+        buffer = REFLECT_APPLY(
+          TYPED_ARRAY_BUFFER,
+          input,
+          []
+        ) as ArrayBufferLike;
         if (isDetachedArrayBuffer(buffer)) {
           throw new Error('Malformed V5 sync wire bytes.');
         }
         offset = REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET, input, []) as number;
-        byteLength = REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH, input, []) as number;
+        byteLength = REFLECT_APPLY(
+          TYPED_ARRAY_BYTE_LENGTH,
+          input,
+          []
+        ) as number;
       } catch {
         throw new Error('Malformed V5 sync wire bytes.');
       }
@@ -299,7 +382,8 @@ function copyWireInputBounded(input: unknown): Uint8Array {
 }
 
 function snapshotSummaryInput(raw: unknown): KnowledgeSyncSummaryV1 {
-  if (!isPlainRecord(raw)) throw new Error('Malformed V5 sync summary wire value.');
+  if (!isPlainRecord(raw))
+    throw new Error('Malformed V5 sync summary wire value.');
   const keyringRoot = readOwnField(raw, 'keyringRoot');
   const summary: KnowledgeSyncSummaryV1 = {
     version: asVersion(readOwnField(raw, 'version') as CborValue),
@@ -309,7 +393,9 @@ function snapshotSummaryInput(raw: unknown): KnowledgeSyncSummaryV1 {
     parents: asDigestArray(readOwnField(raw, 'parents') as CborValue),
     objectRoot: asDigest(readOwnField(raw, 'objectRoot') as CborValue),
     eventRoot: asDigest(readOwnField(raw, 'eventRoot') as CborValue),
-    ...(keyringRoot === undefined ? {} : { keyringRoot: asDigest(keyringRoot as CborValue) }),
+    ...(keyringRoot === undefined
+      ? {}
+      : { keyringRoot: asDigest(keyringRoot as CborValue) }),
     summaryRoot: asDigest(readOwnField(raw, 'summaryRoot') as CborValue),
   };
   if (syncSummaryRootV1(summary) !== summary.summaryRoot) {
@@ -328,12 +414,19 @@ function snapshotRequestInput(raw: unknown): KnowledgeSyncRequestV1 {
     requestId: asDigest(readOwnField(raw, 'requestId') as CborValue),
     sender: asText(readOwnField(raw, 'sender') as CborValue),
     summary: snapshotSummaryInput(readOwnField(raw, 'summary')),
-    wantObjectIds: asDigestArray(readOwnField(raw, 'wantObjectIds') as CborValue),
+    wantObjectIds: asDigestArray(
+      readOwnField(raw, 'wantObjectIds') as CborValue
+    ),
     wantEventIds: asDigestArray(readOwnField(raw, 'wantEventIds') as CborValue),
     algorithm: asText(readOwnField(raw, 'algorithm') as CborValue),
     ...(keyId === undefined ? {} : { keyId: asText(keyId as CborValue) }),
-    ...(keyringRoot === undefined ? {} : { keyringRoot: asDigest(keyringRoot as CborValue) }),
-    nonce: copyUint8ArrayStrict(readOwnField(raw, 'nonce'), 'Malformed V5 sync wire bytes.'),
+    ...(keyringRoot === undefined
+      ? {}
+      : { keyringRoot: asDigest(keyringRoot as CborValue) }),
+    nonce: copyUint8ArrayStrict(
+      readOwnField(raw, 'nonce'),
+      'Malformed V5 sync wire bytes.'
+    ),
     issuedAt: asSafeNumber(readOwnField(raw, 'issuedAt') as CborValue),
     expiresAt: asSafeNumber(readOwnField(raw, 'expiresAt') as CborValue),
     signature: copyUint8ArrayStrict(
@@ -360,7 +453,9 @@ function snapshotResponseInput(raw: unknown): KnowledgeSyncResponseV1 {
     eventIds: asDigestArray(readOwnField(raw, 'eventIds') as CborValue),
     algorithm: asText(readOwnField(raw, 'algorithm') as CborValue),
     ...(keyId === undefined ? {} : { keyId: asText(keyId as CborValue) }),
-    ...(keyringRoot === undefined ? {} : { keyringRoot: asDigest(keyringRoot as CborValue) }),
+    ...(keyringRoot === undefined
+      ? {}
+      : { keyringRoot: asDigest(keyringRoot as CborValue) }),
     issuedAt: asSafeNumber(readOwnField(raw, 'issuedAt') as CborValue),
     expiresAt: asSafeNumber(readOwnField(raw, 'expiresAt') as CborValue),
     signature: copyUint8ArrayStrict(
@@ -373,26 +468,56 @@ function snapshotResponseInput(raw: unknown): KnowledgeSyncResponseV1 {
 }
 
 /** Encode a signed request as a bounded, canonical CBOR wire message. */
-export function encodeKnowledgeSyncRequestV1(request: KnowledgeSyncRequestV1): Uint8Array {
+export function encodeKnowledgeSyncRequestV1(
+  request: KnowledgeSyncRequestV1
+): Uint8Array {
   const snapped = snapshotRequestInput(request);
   return boundedEncode(requestToCbor(snapped));
 }
 
 /** Decode and structurally validate a canonical signed request. */
-export function decodeKnowledgeSyncRequestV1(input: ArrayBufferLike | Uint8Array): KnowledgeSyncRequestV1 {
+export function decodeKnowledgeSyncRequestV1(
+  input: ArrayBufferLike | Uint8Array
+): KnowledgeSyncRequestV1 {
   const record = asRecord(decodeBounded(input));
-  assertKeys(record, ['algorithm', 'expiresAt', 'issuedAt', 'keyId', 'keyringRoot', 'kind', 'nonce', 'requestId', 'sender', 'signature', 'summary', 'version', 'wantEventIds', 'wantObjectIds'], []);
+  assertKeys(
+    record,
+    [
+      'algorithm',
+      'expiresAt',
+      'issuedAt',
+      'keyId',
+      'keyringRoot',
+      'kind',
+      'nonce',
+      'requestId',
+      'sender',
+      'signature',
+      'summary',
+      'version',
+      'wantEventIds',
+      'wantObjectIds',
+    ],
+    []
+  );
   const request: KnowledgeSyncRequestV1 = {
     version: asVersion(readOwnField(record, 'version') as CborValue),
     kind: asLiteral(readOwnField(record, 'kind') as CborValue, 'sync-request'),
     requestId: asDigest(readOwnField(record, 'requestId') as CborValue),
     sender: asText(readOwnField(record, 'sender') as CborValue),
     summary: asSummary(readOwnField(record, 'summary') as CborValue),
-    wantObjectIds: asDigestArray(readOwnField(record, 'wantObjectIds') as CborValue),
-    wantEventIds: asDigestArray(readOwnField(record, 'wantEventIds') as CborValue),
+    wantObjectIds: asDigestArray(
+      readOwnField(record, 'wantObjectIds') as CborValue
+    ),
+    wantEventIds: asDigestArray(
+      readOwnField(record, 'wantEventIds') as CborValue
+    ),
     algorithm: asText(readOwnField(record, 'algorithm') as CborValue),
     ...asOptionalText('keyId', readOwnField(record, 'keyId') as CborValue),
-    ...asOptionalDigest('keyringRoot', readOwnField(record, 'keyringRoot') as CborValue),
+    ...asOptionalDigest(
+      'keyringRoot',
+      readOwnField(record, 'keyringRoot') as CborValue
+    ),
     nonce: asBytes(readOwnField(record, 'nonce') as CborValue),
     issuedAt: asSafeNumber(readOwnField(record, 'issuedAt') as CborValue),
     expiresAt: asSafeNumber(readOwnField(record, 'expiresAt') as CborValue),
@@ -403,15 +528,38 @@ export function decodeKnowledgeSyncRequestV1(input: ArrayBufferLike | Uint8Array
 }
 
 /** Encode a signed response as a bounded, canonical CBOR wire message. */
-export function encodeKnowledgeSyncResponseV1(response: KnowledgeSyncResponseV1): Uint8Array {
+export function encodeKnowledgeSyncResponseV1(
+  response: KnowledgeSyncResponseV1
+): Uint8Array {
   const snapped = snapshotResponseInput(response);
   return boundedEncode(responseToCbor(snapped));
 }
 
 /** Decode and structurally validate a canonical signed response. */
-export function decodeKnowledgeSyncResponseV1(input: ArrayBufferLike | Uint8Array): KnowledgeSyncResponseV1 {
+export function decodeKnowledgeSyncResponseV1(
+  input: ArrayBufferLike | Uint8Array
+): KnowledgeSyncResponseV1 {
   const record = asRecord(decodeBounded(input));
-  assertKeys(record, ['algorithm', 'eventIds', 'expiresAt', 'issuedAt', 'keyId', 'keyringRoot', 'kind', 'objectIds', 'relation', 'requestRoot', 'responder', 'signature', 'summary', 'version'], []);
+  assertKeys(
+    record,
+    [
+      'algorithm',
+      'eventIds',
+      'expiresAt',
+      'issuedAt',
+      'keyId',
+      'keyringRoot',
+      'kind',
+      'objectIds',
+      'relation',
+      'requestRoot',
+      'responder',
+      'signature',
+      'summary',
+      'version',
+    ],
+    []
+  );
   const response: KnowledgeSyncResponseV1 = {
     version: asVersion(readOwnField(record, 'version') as CborValue),
     kind: asLiteral(readOwnField(record, 'kind') as CborValue, 'sync-response'),
@@ -423,7 +571,10 @@ export function decodeKnowledgeSyncResponseV1(input: ArrayBufferLike | Uint8Arra
     eventIds: asDigestArray(readOwnField(record, 'eventIds') as CborValue),
     algorithm: asText(readOwnField(record, 'algorithm') as CborValue),
     ...asOptionalText('keyId', readOwnField(record, 'keyId') as CborValue),
-    ...asOptionalDigest('keyringRoot', readOwnField(record, 'keyringRoot') as CborValue),
+    ...asOptionalDigest(
+      'keyringRoot',
+      readOwnField(record, 'keyringRoot') as CborValue
+    ),
     issuedAt: asSafeNumber(readOwnField(record, 'issuedAt') as CborValue),
     expiresAt: asSafeNumber(readOwnField(record, 'expiresAt') as CborValue),
     signature: asBytes(readOwnField(record, 'signature') as CborValue),
@@ -486,7 +637,21 @@ function summaryToCbor(summary: KnowledgeSyncSummaryV1): CborValue {
 
 function asSummary(value: CborValue | undefined): KnowledgeSyncSummaryV1 {
   const record = asRecord(value);
-  assertKeys(record, ['commitDigest', 'eventRoot', 'keyringRoot', 'objectRoot', 'parents', 'sequence', 'stateRoot', 'summaryRoot', 'version'], []);
+  assertKeys(
+    record,
+    [
+      'commitDigest',
+      'eventRoot',
+      'keyringRoot',
+      'objectRoot',
+      'parents',
+      'sequence',
+      'stateRoot',
+      'summaryRoot',
+      'version',
+    ],
+    []
+  );
   const summary: KnowledgeSyncSummaryV1 = {
     version: asVersion(readOwnField(record, 'version') as CborValue),
     stateRoot: asDigest(readOwnField(record, 'stateRoot') as CborValue),
@@ -495,27 +660,34 @@ function asSummary(value: CborValue | undefined): KnowledgeSyncSummaryV1 {
     parents: asDigestArray(readOwnField(record, 'parents') as CborValue),
     objectRoot: asDigest(readOwnField(record, 'objectRoot') as CborValue),
     eventRoot: asDigest(readOwnField(record, 'eventRoot') as CborValue),
-    ...asOptionalDigest('keyringRoot', readOwnField(record, 'keyringRoot') as CborValue),
+    ...asOptionalDigest(
+      'keyringRoot',
+      readOwnField(record, 'keyringRoot') as CborValue
+    ),
     summaryRoot: asDigest(readOwnField(record, 'summaryRoot') as CborValue),
   };
-  if (syncSummaryRootV1(summary) !== summary.summaryRoot) throw new Error('Malformed V5 sync summary wire value.');
+  if (syncSummaryRootV1(summary) !== summary.summaryRoot)
+    throw new Error('Malformed V5 sync summary wire value.');
   return summary;
 }
 
 function validateSignedRequest(request: KnowledgeSyncRequestV1): void {
   syncRequestPayloadV1(request);
   digestBytes(request.requestId);
-  if (request.signature.length === 0) throw new Error('V5 sync request wire message must be signed.');
+  if (request.signature.length === 0)
+    throw new Error('V5 sync request wire message must be signed.');
 }
 
 function validateSignedResponse(response: KnowledgeSyncResponseV1): void {
   syncResponsePayloadV1(response);
-  if (response.signature.length === 0) throw new Error('V5 sync response wire message must be signed.');
+  if (response.signature.length === 0)
+    throw new Error('V5 sync response wire message must be signed.');
 }
 
 function boundedEncode(value: CborValue): Uint8Array {
   const bytes = canonicalCbor(value);
-  if (bytes.length > KNOWLEDGE_SYNC_MAX_WIRE_BYTES_V1) throw new Error('V5 sync wire message exceeds the size limit.');
+  if (bytes.length > KNOWLEDGE_SYNC_MAX_WIRE_BYTES_V1)
+    throw new Error('V5 sync wire message exceeds the size limit.');
   return bytes;
 }
 
@@ -528,14 +700,43 @@ function asRecord(value: CborValue | undefined): Record<string, CborValue> {
   if (!isPlainRecord(value)) throw new Error('Malformed V5 sync wire map.');
   return value as Record<string, CborValue>;
 }
-function assertKeys(record: Record<string, CborValue>, required: string[], optional: string[]): void {
+function assertKeys(
+  record: Record<string, CborValue>,
+  required: string[],
+  optional: string[]
+): void {
   const allowed = new Set([...required, ...optional]);
   const keys = Object.keys(record);
-  if (keys.length !== required.length + keys.filter((key) => optional.includes(key)).length || required.some((key) => !REFLECT_APPLY(HAS_OWN, record, [key])) || keys.some((key) => !allowed.has(key))) throw new Error('Malformed V5 sync wire fields.');
+  if (
+    keys.length !==
+      required.length + keys.filter((key) => optional.includes(key)).length ||
+    required.some((key) => !REFLECT_APPLY(HAS_OWN, record, [key])) ||
+    keys.some((key) => !allowed.has(key))
+  )
+    throw new Error('Malformed V5 sync wire fields.');
 }
-function asText(value: CborValue | undefined): string { if (typeof value !== 'string' || !value) throw new Error('Malformed V5 sync wire text.'); return value; }
-function asLiteral<T extends string>(value: CborValue | undefined, expected: T): T { return asText(value) === expected ? expected : (() => { throw new Error('Malformed V5 sync wire kind.'); })(); }
-function asVersion(value: CborValue | undefined): 1 { return asSafeNumber(value) === 1 ? 1 : (() => { throw new Error('Unsupported V5 sync wire version.'); })(); }
+function asText(value: CborValue | undefined): string {
+  if (typeof value !== 'string' || !value)
+    throw new Error('Malformed V5 sync wire text.');
+  return value;
+}
+function asLiteral<T extends string>(
+  value: CborValue | undefined,
+  expected: T
+): T {
+  return asText(value) === expected
+    ? expected
+    : (() => {
+        throw new Error('Malformed V5 sync wire kind.');
+      })();
+}
+function asVersion(value: CborValue | undefined): 1 {
+  return asSafeNumber(value) === 1
+    ? 1
+    : (() => {
+        throw new Error('Unsupported V5 sync wire version.');
+      })();
+}
 function asSafeNumber(value: CborValue | undefined): number {
   if (typeof value === 'bigint') {
     if (value < MIN_SAFE_BIGINT || value > MAX_SAFE_BIGINT) {
@@ -557,14 +758,21 @@ function asBytes(value: CborValue | undefined): Uint8Array {
 }
 function asDigest(value: CborValue | undefined): Digest {
   const text = asText(value);
-  if (!CANONICAL_DIGEST_RE.test(text)) throw new Error('Malformed V5 sync wire digest.');
+  if (!CANONICAL_DIGEST_RE.test(text))
+    throw new Error('Malformed V5 sync wire digest.');
   digestBytes(text);
   return text;
 }
 function asDigestArray(value: CborValue | undefined): Digest[] {
-  if (!ARRAY_IS_ARRAY(value)) throw new Error('Malformed V5 sync wire digest list.');
+  if (!ARRAY_IS_ARRAY(value))
+    throw new Error('Malformed V5 sync wire digest list.');
   const len = value.length;
-  if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
     throw new Error('Malformed V5 sync wire digest list.');
   }
   if (Object.keys(value).length < len) {
@@ -582,6 +790,23 @@ function asDigestArray(value: CborValue | undefined): Digest[] {
   }
   return out;
 }
-function asRelation(value: CborValue | undefined): KnowledgeSyncRelationV1 { const relation = asText(value); if (!(RELATIONS as readonly string[]).includes(relation)) throw new Error('Malformed V5 sync wire relation.'); return relation as KnowledgeSyncRelationV1; }
-function asOptionalText(key: string, value: CborValue | undefined): { [key: string]: string | undefined } { if (value === null) return {}; return { [key]: asText(value) }; }
-function asOptionalDigest(key: string, value: CborValue | undefined): { [key: string]: Digest | undefined } { if (value === null) return {}; return { [key]: asDigest(value) }; }
+function asRelation(value: CborValue | undefined): KnowledgeSyncRelationV1 {
+  const relation = asText(value);
+  if (!(RELATIONS as readonly string[]).includes(relation))
+    throw new Error('Malformed V5 sync wire relation.');
+  return relation as KnowledgeSyncRelationV1;
+}
+function asOptionalText(
+  key: string,
+  value: CborValue | undefined
+): { [key: string]: string | undefined } {
+  if (value === null) return {};
+  return { [key]: asText(value) };
+}
+function asOptionalDigest(
+  key: string,
+  value: CborValue | undefined
+): { [key: string]: Digest | undefined } {
+  if (value === null) return {};
+  return { [key]: asDigest(value) };
+}
