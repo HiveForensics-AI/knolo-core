@@ -111,6 +111,11 @@ tx.addObject({
 const next = tx.commit();
 ```
 
+The synchronous persistence callbacks for `tx.commitWith`, `store.fastForward`
+and `store.merge` receive a detached snapshot. A callback can transfer its
+byte buffer to a worker without detaching the store or the returned snapshot.
+The store advances only after the callback returns successfully.
+
 Concurrent writers, stale-lock recovery, and model/tool execution remain
 intentionally deferred. Durable run journals, checkpointing, query indexes,
 query history, synchronization, and conflict merging are bounded V5 foundation

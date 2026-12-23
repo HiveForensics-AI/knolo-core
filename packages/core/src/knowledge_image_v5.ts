@@ -519,6 +519,16 @@ function cloneOwnedValue(value: unknown): unknown {
   return value;
 }
 
+export function copyVerifiedImageV5({
+  bytes,
+  ...parsed
+}: KnowledgeImageV5): KnowledgeImageV5 {
+  return {
+    bytes: new Uint8Array(bytes),
+    ...(cloneOwnedValue(parsed) as typeof parsed),
+  };
+}
+
 /**
  * Opt-in physical VQF transcode. The commit and all logical payloads remain
  * byte-identical; segments whose complete envelope would grow are retained in

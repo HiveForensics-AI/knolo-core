@@ -36,6 +36,57 @@ test('V5 store commits append-only objects and preserves snapshot readers', () =
   assert.throws(() => tx.addObject({ kind: 'source', bytes: new Uint8Array(), meta: {} }), /closed/i);
 });
 
+test('commitWith can transfer the persistence snapshot without detaching the store', () => {
+  const initial = genesis();
+  const store = new KnowledgeImageStoreV5(initial);
+  const tx = store.beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes: Uint8Array.of(1), meta: {} });
+  let written;
+  const committed = tx.commitWith(({ bytes }) => {
+    assert.equal(store.stateRoot, initial.stateRoot);
+    written = structuredClone(bytes, { transfer: [bytes.buffer] });
+  });
+  assert.deepEqual(written, committed.bytes);
+  assert.equal(inspectKnowledgeImageV5(written).stateRoot, store.stateRoot);
+  assert.deepEqual(store.snapshot(), committed);
+  assert.equal(tx.closed, true);
+});
+
+test('retained persistence objects cannot change the next V5 transaction', () => {
+  const store = new KnowledgeImageStoreV5(genesis());
+  let retained;
+  const tx = store.beginTransaction();
+  tx.addObject({
+    kind: 'chunk',
+    bytes: Uint8Array.of(1),
+    meta: { nested: { label: 'original' } },
+  });
+  const first = tx.commitWith((image) => {
+    retained = image.objects.find((object) => object.kind === 'chunk');
+  });
+  retained.bytes.fill(0);
+  retained.meta.nested.label = 'changed';
+  const second = store.beginTransaction().commit();
+  assert.deepEqual(second.objects, first.objects);
+});
+
+test('failed persistence leaves a V5 transaction open for retry', () => {
+  const original = genesis();
+  const store = new KnowledgeImageStoreV5(original);
+  const tx = store.beginTransaction();
+  tx.addObject({ kind: 'chunk', bytes: Uint8Array.of(1), meta: {} });
+  assert.throws(
+    () =>
+      tx.commitWith(() => {
+        throw new Error('write failed');
+      }),
+    /write failed/
+  );
+  assert.equal(tx.closed, false);
+  assert.deepEqual(store.snapshot(), original);
+  assert.equal(tx.commit().objects.length, 2);
+});
+
 test('V5 transaction rollback releases the single writer slot', () => {
   const store = new KnowledgeImageStoreV5(genesis());
   const tx = store.beginTransaction();
