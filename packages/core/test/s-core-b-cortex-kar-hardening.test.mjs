@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
 import { CortexError } from '../dist/cortex/errors.js';
 import { evaluateCortexKar, planDigestOf } from '../dist/cortex/kar.js';
 
@@ -9,7 +8,9 @@ test('planDigestOf rejects prototype-stripped exotic built-ins, spoofed toString
   strippedError.step = 1;
 
   const tagSpoofedError = Object.setPrototypeOf(new Error('x'), null);
-  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, { value: 'Object' });
+  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, {
+    value: 'Object',
+  });
   tagSpoofedError.step = 1;
 
   const protoTagSpoofedError = Object.setPrototypeOf(
@@ -55,9 +56,22 @@ test('planDigestOf rejects prototype-stripped exotic built-ins, spoofed toString
     );
   }
 
-  // Cross-realm plain objects remain valid and invoke zero getters.
-  const crossRealm = vm.runInNewContext('({ step: 1, nested: { ok: true } })');
-  assert.equal(planDigestOf(crossRealm), planDigestOf({ step: 1, nested: { ok: true } }));
+  // Custom prototypes whose parent prototype is null are rejected, while null-prototype records remain valid.
+  const customNullParent = Object.assign(Object.create(Object.create(null)), {
+    step: 1,
+  });
+  assert.throws(
+    () => planDigestOf(customNullParent),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_KAR_UNBOUND'
+  );
+  const nullProtoPlan = Object.assign(Object.create(null), {
+    step: 1,
+    nested: Object.assign(Object.create(null), { ok: true }),
+  });
+  assert.equal(
+    planDigestOf(nullProtoPlan),
+    planDigestOf({ step: 1, nested: { ok: true } })
+  );
 });
 
 test('planDigestOf bounds DAG expansion, rejects -0, huge sparse arrays, mutating arrays, and revoked proxies', () => {
