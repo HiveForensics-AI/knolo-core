@@ -7,14 +7,190 @@
 const SUPPORT = new Set(['supports', 'permits', 'requires', 'equivalent']);
 const OPPOSITION = new Set(['prohibits', 'contradicts']);
 const QUALIFIER = new Set(['qualifies', 'excepts']);
-const TEMPORAL = new Set(['valid_before', 'valid_after', 'applies_to', 'supersedes', 'overrides']);
+const TEMPORAL = new Set([
+  'valid_before',
+  'valid_after',
+  'applies_to',
+  'supersedes',
+  'overrides',
+]);
 const VALID_MODES = new Set(['dual', 'action-only', 'entity-only', 'siblings']);
 const HAS_OWN = Object.prototype.hasOwnProperty;
 
+const __KNOLO_ARRAY_IS_ARRAY = Array.isArray;
+const __KNOLO_OBJ_GET_PROTO = Object.getPrototypeOf;
+const __KNOLO_OBJ_TO_STRING = Object.prototype.toString;
+const __KNOLO_HAS_OWN = Object.prototype.hasOwnProperty;
+const __KNOLO_DATE_VALUE_OF = Date.prototype.valueOf;
+const __KNOLO_MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const __KNOLO_SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const __KNOLO_REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const __KNOLO_AB_LEN_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_DV_LEN_GET = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_TA_TAG_GET = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const __KNOLO_SAB_LEN_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const __KNOLO_PROMISE_THEN = Promise.prototype.then;
+const __KNOLO_WEAK_MAP_HAS = WeakMap.prototype.has;
+const __KNOLO_WEAK_SET_HAS = WeakSet.prototype.has;
+const __KNOLO_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const __KNOLO_FINAL_REG_UNREG =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const __KNOLO_BOOL_VAL = Boolean.prototype.valueOf;
+const __KNOLO_NUM_VAL = Number.prototype.valueOf;
+const __KNOLO_STR_VAL = String.prototype.valueOf;
+const __KNOLO_BIGINT_VAL = BigInt.prototype.valueOf;
+const __KNOLO_SYM_VAL = Symbol.prototype.valueOf;
+const __KNOLO_ERR_IS_ERR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const __KNOLO_NOOP = () => {};
+
+function __knoloHasExoticBrand(value) {
+  if (__KNOLO_ERR_IS_ERR !== undefined) {
+    try {
+      if (__KNOLO_ERR_IS_ERR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  try {
+    if (value instanceof Error) return true;
+  } catch {
+    return true;
+  }
+  try {
+    __KNOLO_DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  if (__KNOLO_REGEXP_SOURCE_GET !== undefined) {
+    try {
+      __KNOLO_REGEXP_SOURCE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_MAP_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_MAP_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SET_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_SET_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_AB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_AB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SAB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_SAB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_DV_LEN_GET !== undefined) {
+    try {
+      __KNOLO_DV_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_TA_TAG_GET !== undefined) {
+    try {
+      if (__KNOLO_TA_TAG_GET.call(value) !== undefined) return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_PROMISE_THEN.call(value, __KNOLO_NOOP, __KNOLO_NOOP);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {}
+  if (__KNOLO_WEAK_REF_DEREF !== undefined) {
+    try {
+      __KNOLO_WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_FINAL_REG_UNREG !== undefined) {
+    try {
+      __KNOLO_FINAL_REG_UNREG.call(value, value);
+      return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_BOOL_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_NUM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_STR_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_BIGINT_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_SYM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    if (__KNOLO_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (__KNOLO_OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
 function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  if (value === null || typeof value !== 'object') return false;
+  let proto;
+  try {
+    if (__KNOLO_ARRAY_IS_ARRAY(value)) return false;
+    proto = __KNOLO_OBJ_GET_PROTO(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !__knoloHasExoticBrand(value);
 }
 
 function ownProp(record, key) {
@@ -32,7 +208,12 @@ function tokensOf(text, tokenize) {
   }
   const out = [];
   for (const token of raw) {
-    if (token && typeof token === 'object' && typeof token.term === 'string' && token.term.length > 0) {
+    if (
+      token &&
+      typeof token === 'object' &&
+      typeof token.term === 'string' &&
+      token.term.length > 0
+    ) {
       out.push(token.term);
     }
   }
@@ -42,7 +223,11 @@ function tokensOf(text, tokenize) {
 function hasPhrase(tokens, phrase) {
   const parts = phrase.split(' ').filter(Boolean);
   if (parts.length === 0) return false;
-  outer: for (let index = 0; index <= tokens.length - parts.length; index += 1) {
+  outer: for (
+    let index = 0;
+    index <= tokens.length - parts.length;
+    index += 1
+  ) {
     for (let offset = 0; offset < parts.length; offset += 1) {
       if (tokens[index + offset] !== parts[offset]) continue outer;
     }
@@ -97,7 +282,9 @@ export function activate(query, artifact, tokenize, flags = {}) {
 
   const queryTokens = tokensOf(query, tokenize);
   const querySet = new Set(queryTokens);
-  const rawClaims = isPlainRecord(artifact) ? ownProp(artifact, 'claims') : undefined;
+  const rawClaims = isPlainRecord(artifact)
+    ? ownProp(artifact, 'claims')
+    : undefined;
   const claims = (Array.isArray(rawClaims) ? rawClaims : []).filter(
     (claim) =>
       isPlainRecord(claim) &&
@@ -107,8 +294,12 @@ export function activate(query, artifact, tokenize, flags = {}) {
   );
   const seeds = [];
   for (const claim of claims) {
-    const entityAliases = useParaphrases ? ownProp(claim, 'entityAliases') : ownProp(claim, 'surfaceEntity');
-    const actionAliases = useParaphrases ? ownProp(claim, 'actionAliases') : ownProp(claim, 'surfaceAction');
+    const entityAliases = useParaphrases
+      ? ownProp(claim, 'entityAliases')
+      : ownProp(claim, 'surfaceEntity');
+    const actionAliases = useParaphrases
+      ? ownProp(claim, 'actionAliases')
+      : ownProp(claim, 'surfaceAction');
     const entityHit = aliasHit(queryTokens, querySet, entityAliases);
     const actionHit = aliasHit(queryTokens, querySet, actionAliases);
     let seeded = false;
@@ -132,7 +323,12 @@ export function activate(query, artifact, tokenize, flags = {}) {
     const inherited = seeds.reduce((max, seed) => Math.max(max, seed.score), 0);
     for (const claim of claims) {
       const conceptId = ownProp(claim, 'conceptId');
-      if (typeof conceptId !== 'string' || !concepts.has(conceptId) || selected.has(claim.id)) continue;
+      if (
+        typeof conceptId !== 'string' ||
+        !concepts.has(conceptId) ||
+        selected.has(claim.id)
+      )
+        continue;
       selected.set(claim.id, { claim, score: inherited });
     }
   }
@@ -148,7 +344,11 @@ export function activate(query, artifact, tokenize, flags = {}) {
     const docId = item.claim.evidenceIds[0];
     if (!frontier || typeof docId !== 'string' || docId.length === 0) continue;
     const existing = buckets[frontier].get(docId);
-    if (!existing || item.score > existing.score || (item.score === existing.score && docId < existing.id)) {
+    if (
+      !existing ||
+      item.score > existing.score ||
+      (item.score === existing.score && docId < existing.id)
+    ) {
       buckets[frontier].set(docId, { id: docId, score: item.score });
     }
   }
