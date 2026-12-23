@@ -952,16 +952,18 @@ export async function readBoundedFile(
     }
     const byteCap = BigInt(Math.max(0, Math.floor(maxBytes)));
     if (info.size > byteCap) return { ok: false, reason: 'too-large' };
-    const chunks: Buffer[] = [];
+    const chunks: Uint8Array[] = [];
     let total = 0;
     const chunkSize = Math.min(Math.max(maxBytes + 1, 1024), 64 * 1024);
-    const buffer = Buffer.allocUnsafe(chunkSize);
+    const buffer = Buffer.alloc(chunkSize);
     while (true) {
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+      const remaining = Math.max(1, maxBytes - total + 1);
+      const toRead = Math.min(buffer.length, remaining);
+      const { bytesRead } = await handle.read(buffer, 0, toRead, null);
       if (bytesRead === 0) break;
       total += bytesRead;
       if (total > maxBytes) return { ok: false, reason: 'too-large' };
-      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+      chunks.push(Uint8Array.from(buffer.subarray(0, bytesRead)));
     }
     return { ok: true, bytes: Buffer.concat(chunks, total) };
   } catch (error) {

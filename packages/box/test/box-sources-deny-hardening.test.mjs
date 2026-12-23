@@ -1070,6 +1070,35 @@ test('readBoundedFile enforces (dev, ino) identity, rejects non-regular files, a
       assert.equal(dirRead.reason, 'error');
       assert.equal(isUnreadableSource(dirRead.error), true);
     }
+
+    // Small maxBytes (< 4095) and multi-chunk (> 64 KiB) reads stay off-pool and copy bytes before next await.
+    const smallPayload = 'SMALL_OFF_POOL_PAYLOAD_1234567890';
+    const smallPath = path.join(realNotes, 'small.md');
+    await writeFile(smallPath, smallPayload);
+    const [smallRead] = await Promise.all([
+      readBoundedFile(smallPath, 512),
+      Promise.resolve().then(() => {
+        for (let i = 0; i < 64; i += 1) {
+          Buffer.from('x'.repeat(512)).fill(0xff);
+        }
+      }),
+    ]);
+    assert.equal(smallRead.ok, true);
+    if (smallRead.ok) {
+      assert.equal(smallRead.bytes.toString('utf8'), smallPayload);
+    }
+
+    const largePayload = Buffer.alloc(140 * 1024);
+    for (let i = 0; i < largePayload.length; i += 1) {
+      largePayload[i] = (i * 31) & 0xff;
+    }
+    const largePath = path.join(realNotes, 'large.bin');
+    await writeFile(largePath, largePayload);
+    const largeRead = await readBoundedFile(largePath, 200 * 1024);
+    assert.equal(largeRead.ok, true);
+    if (largeRead.ok) {
+      assert.deepEqual(largeRead.bytes, largePayload);
+    }
   } finally {
     await rm(home, { recursive: true, force: true });
   }
