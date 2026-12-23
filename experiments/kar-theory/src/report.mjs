@@ -7,10 +7,18 @@ const MAP_SIZE_GET = Object.getOwnPropertyDescriptor(Map.prototype, 'size').get;
 const WEAKMAP_HAS = WeakMap.prototype.has;
 const WEAKSET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get;
-const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
-const ERROR_STACK_GET = Object.getOwnPropertyDescriptor(Error.prototype, 'stack')?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+).get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+).get;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+).get;
 const IS_ERROR = typeof Error.isError === 'function' ? Error.isError : null;
 
 function hasBuiltinBrand(value) {
@@ -22,19 +30,45 @@ function hasBuiltinBrand(value) {
       return true;
     }
   }
-  try { DATE_VALUE_OF.call(value); return true; } catch {}
-  try { REGEXP_EXEC.call(value, ''); return true; } catch {}
-  try { MAP_SIZE_GET.call(value); return true; } catch {}
-  try { SET_SIZE_GET.call(value); return true; } catch {}
-  try { WEAKMAP_HAS.call(value, value); return true; } catch {}
-  try { WEAKSET_HAS.call(value, value); return true; } catch {}
-  try { ARRAY_BUFFER_BYTE_LENGTH.call(value); return true; } catch {}
-  try { DATA_VIEW_BYTE_LENGTH.call(value); return true; } catch {}
-  try { if (TYPED_ARRAY_TO_STRING_TAG.call(value) !== undefined) return true; } catch {}
-  try { PROMISE_THEN.call(value, undefined, () => {}); return true; } catch {}
-  if (ERROR_STACK_GET) {
-    try { if (typeof ERROR_STACK_GET.call(value) === 'string') return true; } catch {}
-  }
+  try {
+    DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  try {
+    REGEXP_EXEC.call(value, '');
+    return true;
+  } catch {}
+  try {
+    MAP_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    SET_SIZE_GET.call(value);
+    return true;
+  } catch {}
+  try {
+    WEAKMAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    WEAKSET_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    ARRAY_BUFFER_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    DATA_VIEW_BYTE_LENGTH.call(value);
+    return true;
+  } catch {}
+  try {
+    if (TYPED_ARRAY_TO_STRING_TAG.call(value) !== undefined) return true;
+  } catch {}
+  try {
+    PROMISE_THEN.call(value, undefined, () => {});
+    return true;
+  } catch {}
   try {
     if (OBJ_TO_STRING.call(value) !== '[object Object]') return true;
   } catch {
@@ -58,7 +92,9 @@ function isPlainRecord(value) {
 }
 
 function ownProp(record, key) {
-  return isPlainRecord(record) && HAS_OWN(record, key) ? record[key] : undefined;
+  return isPlainRecord(record) && HAS_OWN(record, key)
+    ? record[key]
+    : undefined;
 }
 
 function isFiniteNum(value) {
@@ -87,7 +123,12 @@ function statPct(stat) {
   if (!isFiniteNum(mean)) return 'n/a';
   const n = ownProp(stat, 'n');
   const ci95 = ownProp(stat, 'ci95');
-  if (!Array.isArray(ci95) || ci95.length < 2 || !isFiniteNum(ci95[0]) || !isFiniteNum(ci95[1])) {
+  if (
+    !Array.isArray(ci95) ||
+    ci95.length < 2 ||
+    !isFiniteNum(ci95[0]) ||
+    !isFiniteNum(ci95[1])
+  ) {
     return `${pct(mean)} (n=${escapeCell(n)})`;
   }
   return `${pct(mean)} [${pct(ci95[0])}, ${pct(ci95[1])}] (n=${escapeCell(n)})`;
@@ -95,12 +136,18 @@ function statPct(stat) {
 
 function statNum(stat, digits = 2) {
   if (!isPlainRecord(stat)) return 'n/a';
-  const safeDigits = Number.isInteger(digits) && digits >= 0 && digits <= 20 ? digits : 2;
+  const safeDigits =
+    Number.isInteger(digits) && digits >= 0 && digits <= 20 ? digits : 2;
   const mean = ownProp(stat, 'mean');
   if (!isFiniteNum(mean)) return 'n/a';
   const n = ownProp(stat, 'n');
   const ci95 = ownProp(stat, 'ci95');
-  if (!Array.isArray(ci95) || ci95.length < 2 || !isFiniteNum(ci95[0]) || !isFiniteNum(ci95[1])) {
+  if (
+    !Array.isArray(ci95) ||
+    ci95.length < 2 ||
+    !isFiniteNum(ci95[0]) ||
+    !isFiniteNum(ci95[1])
+  ) {
     return `${mean.toFixed(safeDigits)} (n=${escapeCell(n)})`;
   }
   return `${mean.toFixed(safeDigits)} [${ci95[0].toFixed(safeDigits)}, ${ci95[1].toFixed(safeDigits)}] (n=${escapeCell(n)})`;
@@ -131,16 +178,28 @@ function methodTable(block, methods) {
     ['nDCG', 'ndcg', statNum],
   ];
   for (const [label, key, fmt] of rows) {
-    lines.push([label, ...methods.map((method) => fmt(ownProp(ownProp(safeBlock, method), key)))].join(' | '));
+    lines.push(
+      [
+        label,
+        ...methods.map((method) =>
+          fmt(ownProp(ownProp(safeBlock, method), key))
+        ),
+      ].join(' | ')
+    );
   }
   return lines.join('\n');
 }
 
 function thresholdTable(rows) {
-  const lines = ['| K | tau | gamma | n | Ceiling oracle dual | B0 dual |', '| --- | --- | --- | --- | --- | --- |'];
+  const lines = [
+    '| K | tau | gamma | n | Ceiling oracle dual | B0 dual |',
+    '| --- | --- | --- | --- | --- | --- |',
+  ];
   for (const row of Array.isArray(rows) ? rows : []) {
     if (!isPlainRecord(row)) continue;
-    lines.push(`| ${escapeCell(ownProp(row, 'K') ?? '')} | ${escapeCell(ownProp(row, 'tau'))} | ${escapeCell(ownProp(row, 'gamma'))} | ${escapeCell(ownProp(row, 'n') ?? '')} | ${statPct(ownProp(row, 'oracleDual'))} | ${statPct(ownProp(row, 'b0Dual'))} |`);
+    lines.push(
+      `| ${escapeCell(ownProp(row, 'K') ?? '')} | ${escapeCell(ownProp(row, 'tau'))} | ${escapeCell(ownProp(row, 'gamma'))} | ${escapeCell(ownProp(row, 'n') ?? '')} | ${statPct(ownProp(row, 'oracleDual'))} | ${statPct(ownProp(row, 'b0Dual'))} |`
+    );
   }
   return lines.join('\n');
 }
@@ -164,7 +223,10 @@ function curveTable(curve) {
     ['Conditional ceiling dual delta vs B0', 'conditionalCeilingDelta'],
     ['Feasible adversarial n', 'feasibleN'],
   ];
-  const lines = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
+  const lines = [
+    `| ${header.join(' | ')} |`,
+    `| ${header.map(() => '---').join(' | ')} |`,
+  ];
   for (const [label, key] of metrics) {
     const cells = keys.map((budget) => {
       const value = ownProp(ownProp(safeCurve, budget), key);
@@ -188,12 +250,23 @@ export function renderReport(summary) {
   if (!isPlainRecord(d)) {
     throw new TypeError('summary.decision must be a plain object');
   }
-  const plan = isPlainRecord(ownProp(summary, 'planExample')) ? summary.planExample : {};
-  const recall = isPlainRecord(ownProp(summary, 'candidateRecall')) ? summary.candidateRecall : {};
-  const signal = isPlainRecord(ownProp(summary, 'strongerSignal')) ? summary.strongerSignal : {};
-  const byScenario = isPlainRecord(ownProp(summary, 'byScenario')) ? summary.byScenario : {};
+  const plan = isPlainRecord(ownProp(summary, 'planExample'))
+    ? summary.planExample
+    : {};
+  const recall = isPlainRecord(ownProp(summary, 'candidateRecall'))
+    ? summary.candidateRecall
+    : {};
+  const signal = isPlainRecord(ownProp(summary, 'strongerSignal'))
+    ? summary.strongerSignal
+    : {};
+  const byScenario = isPlainRecord(ownProp(summary, 'byScenario'))
+    ? summary.byScenario
+    : {};
   const scenarios = Object.keys(byScenario);
-  const scenarioLines = ['| Scenario | B0 dual | B1 dual | Oracle dual | B2 oracle dual | B4 oracle dual | B0 opposition | Oracle opposition | Recall@50 opposition | Counter recall@50 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'];
+  const scenarioLines = [
+    '| Scenario | B0 dual | B1 dual | Oracle dual | B2 oracle dual | B4 oracle dual | B0 opposition | Oracle opposition | Recall@50 opposition | Counter recall@50 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
   for (const scenario of scenarios) {
     const row = ownProp(byScenario, scenario);
     if (!isPlainRecord(row)) continue;
@@ -203,51 +276,106 @@ export function renderReport(summary) {
     const rowRecall = ownProp(row, 'recall');
     const recall50 = ownProp(rowRecall, '50');
     scenarioLines.push(
-      `| ${escapeCell(scenario)} | ${statPct(ownProp(ownProp(ceiling, 'B0'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'B1'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(lexical, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(dual, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'B0'), 'oc'))} | ${statPct(ownProp(ownProp(ceiling, 'ORACLE'), 'oc'))} | ${statPct(ownProp(recall50, 'opposition'))} | ${statPct(ownProp(recall50, 'counterOpposition'))} |`,
+      `| ${escapeCell(scenario)} | ${statPct(ownProp(ownProp(ceiling, 'B0'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'B1'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(lexical, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(dual, 'ORACLE'), 'dual'))} | ${statPct(ownProp(ownProp(ceiling, 'B0'), 'oc'))} | ${statPct(ownProp(ownProp(ceiling, 'ORACLE'), 'oc'))} | ${statPct(ownProp(recall50, 'opposition'))} | ${statPct(ownProp(recall50, 'counterOpposition'))} |`
     );
   }
-  const recallLines = ['| Depth | Adversarial support | Adversarial opposition | Adversarial qualifier | Opposition after counter-query union |', '| --- | --- | --- | --- | --- |'];
+  const recallLines = [
+    '| Depth | Adversarial support | Adversarial opposition | Adversarial qualifier | Opposition after counter-query union |',
+    '| --- | --- | --- | --- | --- |',
+  ];
   for (const depth of [10, 20, 50, 100]) {
     const row = ownProp(ownProp(recall, String(depth)), 'adversarial');
     if (!isPlainRecord(row)) continue;
-    recallLines.push(`| ${depth} | ${statPct(ownProp(row, 'support'))} | ${statPct(ownProp(row, 'opposition'))} | ${statPct(ownProp(row, 'qualifier'))} | ${statPct(ownProp(row, 'counterOpposition'))} |`);
+    recallLines.push(
+      `| ${depth} | ${statPct(ownProp(row, 'support'))} | ${statPct(ownProp(row, 'opposition'))} | ${statPct(ownProp(row, 'qualifier'))} | ${statPct(ownProp(row, 'counterOpposition'))} |`
+    );
   }
-  const thresholdLines = thresholdTable(ownProp(summary, 'thresholdSensitivity'));
-  const thresholdK2Lines = thresholdTable(ownProp(summary, 'thresholdSensitivityK2'));
-  const thresholdELines = thresholdTable(ownProp(summary, 'thresholdSensitivityEEvenK2'));
-  const corpus = isPlainRecord(ownProp(summary, 'corpus')) ? summary.corpus : {};
-  const corpusLines = ['| Scenario | Corpus size mean | Scored blocks mean |', '| --- | --- | --- |'];
+  const thresholdLines = thresholdTable(
+    ownProp(summary, 'thresholdSensitivity')
+  );
+  const thresholdK2Lines = thresholdTable(
+    ownProp(summary, 'thresholdSensitivityK2')
+  );
+  const thresholdELines = thresholdTable(
+    ownProp(summary, 'thresholdSensitivityEEvenK2')
+  );
+  const corpus = isPlainRecord(ownProp(summary, 'corpus'))
+    ? summary.corpus
+    : {};
+  const corpusLines = [
+    '| Scenario | Corpus size mean | Scored blocks mean |',
+    '| --- | --- | --- |',
+  ];
   for (const [scenario, row] of Object.entries(corpus)) {
     if (scenario === 'all' || !isPlainRecord(row)) continue;
-    corpusLines.push(`| ${escapeCell(scenario)} | ${statNum(ownProp(row, 'corpusSize'), 1)} | ${statNum(ownProp(row, 'scoredCount'), 1)} |`);
+    corpusLines.push(
+      `| ${escapeCell(scenario)} | ${statNum(ownProp(row, 'corpusSize'), 1)} | ${statNum(ownProp(row, 'scoredCount'), 1)} |`
+    );
   }
   if (isPlainRecord(ownProp(corpus, 'all'))) {
-    corpusLines.push(`| all | ${statNum(ownProp(corpus.all, 'corpusSize'), 1)} | ${statNum(ownProp(corpus.all, 'scoredCount'), 1)} |`);
+    corpusLines.push(
+      `| all | ${statNum(ownProp(corpus.all, 'corpusSize'), 1)} | ${statNum(ownProp(corpus.all, 'scoredCount'), 1)} |`
+    );
   }
-  const split = isPlainRecord(ownProp(summary, 'variationSplit')) ? summary.variationSplit : {};
-  const splitLines = ['| Slice | Adversarial n | B0 dual | B1 dual | Oracle dual | B2 dual | B4 dual | B0 opposition | B2 opposition | B4 opposition | Recall@50 | Counter recall@50 |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |'];
+  const split = isPlainRecord(ownProp(summary, 'variationSplit'))
+    ? summary.variationSplit
+    : {};
+  const splitLines = [
+    '| Slice | Adversarial n | B0 dual | B1 dual | Oracle dual | B2 dual | B4 dual | B0 opposition | B2 opposition | B4 opposition | Recall@50 | Counter recall@50 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |',
+  ];
   for (const label of ['variation0', 'rest']) {
     const row = ownProp(split, label);
     if (!isPlainRecord(row)) continue;
     splitLines.push(
-      `| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'adversarialN'))} | ${statPct(ownProp(row, 'b0Dual'))} | ${statPct(ownProp(row, 'b1Dual'))} | ${statPct(ownProp(row, 'oracleDual'))} | ${statPct(ownProp(row, 'b2Dual'))} | ${statPct(ownProp(row, 'b4Dual'))} | ${statPct(ownProp(row, 'b0Oc'))} | ${statPct(ownProp(row, 'b2Oc'))} | ${statPct(ownProp(row, 'b4Oc'))} | ${statPct(ownProp(row, 'recall50'))} | ${statPct(ownProp(row, 'counterRecall50'))} |`,
+      `| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'adversarialN'))} | ${statPct(ownProp(row, 'b0Dual'))} | ${statPct(ownProp(row, 'b1Dual'))} | ${statPct(ownProp(row, 'oracleDual'))} | ${statPct(ownProp(row, 'b2Dual'))} | ${statPct(ownProp(row, 'b4Dual'))} | ${statPct(ownProp(row, 'b0Oc'))} | ${statPct(ownProp(row, 'b2Oc'))} | ${statPct(ownProp(row, 'b4Oc'))} | ${statPct(ownProp(row, 'recall50'))} | ${statPct(ownProp(row, 'counterRecall50'))} |`
     );
   }
-  const overlapBins = isPlainRecord(ownProp(summary, 'overlapBins')) ? summary.overlapBins : {};
-  const overlapLines = ['| Query-content overlap | n | B0 opposition | Oracle opposition | Recall@50 | Recall@100 | Counter recall@50 |', '| --- | --- | --- | --- | --- | --- | --- |'];
+  const overlapBins = isPlainRecord(ownProp(summary, 'overlapBins'))
+    ? summary.overlapBins
+    : {};
+  const overlapLines = [
+    '| Query-content overlap | n | B0 opposition | Oracle opposition | Recall@50 | Recall@100 | Counter recall@50 |',
+    '| --- | --- | --- | --- | --- | --- | --- |',
+  ];
   for (const [label, row] of Object.entries(overlapBins)) {
     if (!isPlainRecord(row)) continue;
-    overlapLines.push(`| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'n'))} | ${statPct(ownProp(row, 'b0Opposition'))} | ${statPct(ownProp(row, 'oracleOpposition'))} | ${statPct(ownProp(row, 'recall50'))} | ${statPct(ownProp(row, 'recall100'))} | ${statPct(ownProp(row, 'counterRecall50'))} |`);
+    overlapLines.push(
+      `| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'n'))} | ${statPct(ownProp(row, 'b0Opposition'))} | ${statPct(ownProp(row, 'oracleOpposition'))} | ${statPct(ownProp(row, 'recall50'))} | ${statPct(ownProp(row, 'recall100'))} | ${statPct(ownProp(row, 'counterRecall50'))} |`
+    );
   }
-  const duplicateBins = isPlainRecord(ownProp(summary, 'duplicateBins')) ? summary.duplicateBins : {};
-  const dupLines = ['| Duplicate supports | n | B0 dual | B1 dual | Oracle dual |', '| --- | --- | --- | --- | --- |'];
+  const duplicateBins = isPlainRecord(ownProp(summary, 'duplicateBins'))
+    ? summary.duplicateBins
+    : {};
+  const dupLines = [
+    '| Duplicate supports | n | B0 dual | B1 dual | Oracle dual |',
+    '| --- | --- | --- | --- | --- |',
+  ];
   for (const [label, row] of Object.entries(duplicateBins)) {
     if (!isPlainRecord(row)) continue;
-    dupLines.push(`| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'n'))} | ${statPct(ownProp(row, 'b0Dual'))} | ${statPct(ownProp(row, 'b1Dual'))} | ${statPct(ownProp(row, 'oracleDual'))} |`);
+    dupLines.push(
+      `| ${escapeCell(label)} | ${escapeCell(ownProp(row, 'n'))} | ${statPct(ownProp(row, 'b0Dual'))} | ${statPct(ownProp(row, 'b1Dual'))} | ${statPct(ownProp(row, 'oracleDual'))} |`
+    );
   }
-  const det = Array.isArray(ownProp(summary, 'determinism')) ? summary.determinism.filter(isPlainRecord) : [];
-  const shuffleOracle = det.reduce((sum, row) => sum + (isFiniteNum(ownProp(row, 'shuffleOracleMismatches')) ? row.shuffleOracleMismatches : 0), 0);
-  const shuffleBase = det.reduce((sum, row) => sum + (isFiniteNum(ownProp(row, 'shuffleBaselineMismatches')) ? row.shuffleBaselineMismatches : 0), 0);
+  const det = Array.isArray(ownProp(summary, 'determinism'))
+    ? summary.determinism.filter(isPlainRecord)
+    : [];
+  const shuffleOracle = det.reduce(
+    (sum, row) =>
+      sum +
+      (isFiniteNum(ownProp(row, 'shuffleOracleMismatches'))
+        ? row.shuffleOracleMismatches
+        : 0),
+    0
+  );
+  const shuffleBase = det.reduce(
+    (sum, row) =>
+      sum +
+      (isFiniteNum(ownProp(row, 'shuffleBaselineMismatches'))
+        ? row.shuffleBaselineMismatches
+        : 0),
+    0
+  );
   const replayMiss = det.filter((row) => !ownProp(row, 'replayMatch')).length;
 
   return `# KAR theory validation
