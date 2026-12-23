@@ -40,7 +40,7 @@ export async function pinConfiguredGraphs(
     }
     let graph: unknown;
     try {
-      graph = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+      graph = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
     } catch {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
