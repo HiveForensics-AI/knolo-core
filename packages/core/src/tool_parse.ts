@@ -49,14 +49,19 @@ function parseFromFencedBlock(text: string): ToolCallV1 | null {
 // text that is not valid JSON — fall back to balanced inner `{...}` groups
 // discovered in the same O(N) pass, while still refusing to extract nested
 // tool calls embedded inside a valid outer JSON object.
-function parseFromJsonObjects(text: string): ToolCallV1 | null {
+function parseFromJsonObjects(
+  text: string,
+  startOffset = 0,
+  maxResumes = 8
+): ToolCallV1 | null {
   const stack: number[] = [];
   const invalidOuterInnerCandidates: Array<{ start: number; end: number }> = [];
   const currentGroupInner: Array<{ start: number; end: number }> = [];
+  const invalidOuterStarts: number[] = [];
   let inString = false;
   let escaped = false;
 
-  for (let i = 0; i < text.length; i++) {
+  for (let i = startOffset; i < text.length; i++) {
     const char = text[i];
 
     if (inString) {
@@ -101,11 +106,14 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
           // Valid outer JSON object that merely wraps a nested object must not
           // leak inner tool calls.
           currentGroupInner.length = 0;
-        } else if (currentGroupInner.length > 0) {
-          for (const inner of currentGroupInner) {
-            invalidOuterInnerCandidates.push(inner);
+        } else {
+          invalidOuterStarts.push(start);
+          if (currentGroupInner.length > 0) {
+            for (const inner of currentGroupInner) {
+              invalidOuterInnerCandidates.push(inner);
+            }
+            currentGroupInner.length = 0;
           }
-          currentGroupInner.length = 0;
         }
       } else {
         currentGroupInner.push({ start, end });
@@ -113,9 +121,12 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
     }
   }
 
-  if (stack.length > 0 && currentGroupInner.length > 0) {
-    for (const inner of currentGroupInner) {
-      invalidOuterInnerCandidates.push(inner);
+  if (stack.length > 0) {
+    invalidOuterStarts.push(stack[0]);
+    if (currentGroupInner.length > 0) {
+      for (const inner of currentGroupInner) {
+        invalidOuterInnerCandidates.push(inner);
+      }
     }
   }
 
@@ -128,6 +139,17 @@ function parseFromJsonObjects(text: string): ToolCallV1 | null {
         text.slice(candidate.start, candidate.end)
       );
       if (parsed) return parsed;
+    }
+  }
+
+  if (maxResumes > 0 && invalidOuterStarts.length > 0) {
+    for (const badStart of invalidOuterStarts) {
+      const quotePos = text.indexOf('"', badStart + 1);
+      if (quotePos === -1) continue;
+      const nextBrace = text.indexOf('{', quotePos + 1);
+      if (nextBrace === -1) continue;
+      const recovered = parseFromJsonObjects(text, nextBrace, maxResumes - 1);
+      if (recovered) return recovered;
     }
   }
 
