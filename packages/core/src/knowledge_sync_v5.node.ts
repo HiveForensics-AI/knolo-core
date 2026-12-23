@@ -1,4 +1,12 @@
-import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { writeFileDurablySync } from './durable_write.node.js';
 import {
@@ -84,34 +92,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -120,7 +191,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -130,11 +206,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -148,7 +220,9 @@ function parseFilePath(filePath: unknown): string {
     filePath.trim().length === 0 ||
     filePath.includes('\0')
   ) {
-    throw new Error('V5 durable sync replay store path must be a non-empty string without NUL bytes.');
+    throw new Error(
+      'V5 durable sync replay store path must be a non-empty string without NUL bytes.'
+    );
   }
   return resolve(filePath);
 }
@@ -156,7 +230,9 @@ function parseFilePath(filePath: unknown): string {
 function parseMaxEntriesOption(options: unknown): number | undefined {
   if (options === undefined) return undefined;
   if (!isPlainRecord(options)) {
-    throw new Error('V5 durable sync replay store options must be a plain object.');
+    throw new Error(
+      'V5 durable sync replay store options must be a plain object.'
+    );
   }
   if (!REFLECT_APPLY(HAS_OWN, options, ['maxEntries'])) return undefined;
   const rawMaxEntries = options.maxEntries;
@@ -167,7 +243,9 @@ function parseMaxEntriesOption(options: unknown): number | undefined {
     Object.is(rawMaxEntries, -0) ||
     rawMaxEntries <= 0
   ) {
-    throw new Error('V5 durable sync replay store maxEntries capacity must be a positive safe integer.');
+    throw new Error(
+      'V5 durable sync replay store maxEntries capacity must be a positive safe integer.'
+    );
   }
   return rawMaxEntries;
 }
@@ -177,10 +255,14 @@ function readRegularFileBounded(filePath: string): Uint8Array {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) {
-      throw new Error(`V5 durable sync replay store path is not a regular file: ${filePath}.`);
+      throw new Error(
+        `V5 durable sync replay store path is not a regular file: ${filePath}.`
+      );
     }
     if (stat.size > MAX_REPLAY_STORE_BYTES) {
-      throw new Error(`V5 durable sync replay store exceeds ${MAX_REPLAY_STORE_BYTES} bytes.`);
+      throw new Error(
+        `V5 durable sync replay store exceeds ${MAX_REPLAY_STORE_BYTES} bytes.`
+      );
     }
     const chunks: Buffer[] = [];
     let total = 0;
@@ -191,7 +273,9 @@ function readRegularFileBounded(filePath: string): Uint8Array {
       if (bytesRead <= 0) break;
       total += bytesRead;
       if (total > MAX_REPLAY_STORE_BYTES) {
-        throw new Error(`V5 durable sync replay store exceeds ${MAX_REPLAY_STORE_BYTES} bytes.`);
+        throw new Error(
+          `V5 durable sync replay store exceeds ${MAX_REPLAY_STORE_BYTES} bytes.`
+        );
       }
       chunks.push(Buffer.from(scratch.subarray(0, bytesRead)));
     }
@@ -204,11 +288,18 @@ function readRegularFileBounded(filePath: string): Uint8Array {
 export class DurableKnowledgeSyncReplayStoreV5 {
   readonly replayCache: KnowledgeSyncReplayCacheV1;
 
-  private constructor(private readonly filePath: string, replayCache: KnowledgeSyncReplayCacheV1, private readonly guard: ReplayStoreGuard) {
+  private constructor(
+    private readonly filePath: string,
+    replayCache: KnowledgeSyncReplayCacheV1,
+    private readonly guard: ReplayStoreGuard
+  ) {
     this.replayCache = replayCache;
   }
 
-  static open(filePath: string, options: DurableKnowledgeSyncReplayStoreOptionsV1 = {}): DurableKnowledgeSyncReplayStoreV5 {
+  static open(
+    filePath: string,
+    options: DurableKnowledgeSyncReplayStoreOptionsV1 = {}
+  ): DurableKnowledgeSyncReplayStoreV5 {
     const resolvedPath = parseFilePath(filePath);
     const maxEntries = parseMaxEntriesOption(options);
     const lockPath = acquireLock(resolvedPath);
@@ -216,23 +307,39 @@ export class DurableKnowledgeSyncReplayStoreV5 {
     // own the file, so a closed store must refuse to persist replay state.
     const guard: ReplayStoreGuard = { closed: false };
     const persist = (next: KnowledgeSyncReplayStateV1): void => {
-      if (guard.closed) throw new Error('V5 durable sync replay store is closed.');
-      writeFileDurablySync(resolvedPath, serializeKnowledgeSyncReplayStateV1(next));
+      if (guard.closed)
+        throw new Error('V5 durable sync replay store is closed.');
+      writeFileDurablySync(
+        resolvedPath,
+        serializeKnowledgeSyncReplayStateV1(next)
+      );
     };
     try {
-      const state = deserializeKnowledgeSyncReplayStateV1(readRegularFileBounded(resolvedPath));
-      if (maxEntries !== undefined && maxEntries !== state.maxEntries) throw new Error('V5 durable sync replay capacity mismatch.');
-      const cache = KnowledgeSyncReplayCacheV1.fromState(state, { onChange: persist });
+      const state = deserializeKnowledgeSyncReplayStateV1(
+        readRegularFileBounded(resolvedPath)
+      );
+      if (maxEntries !== undefined && maxEntries !== state.maxEntries)
+        throw new Error('V5 durable sync replay capacity mismatch.');
+      const cache = KnowledgeSyncReplayCacheV1.fromState(state, {
+        onChange: persist,
+      });
       return new DurableKnowledgeSyncReplayStoreV5(resolvedPath, cache, guard);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { rmSync(lockPath, { force: true }); throw error; }
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        rmSync(lockPath, { force: true });
+        throw error;
+      }
       try {
         const cache = new KnowledgeSyncReplayCacheV1({
           maxEntries: maxEntries ?? 1024,
           onChange: persist,
         });
         persist(cache.snapshot());
-        return new DurableKnowledgeSyncReplayStoreV5(resolvedPath, cache, guard);
+        return new DurableKnowledgeSyncReplayStoreV5(
+          resolvedPath,
+          cache,
+          guard
+        );
       } catch (initialError) {
         rmSync(lockPath, { force: true });
         throw initialError;
@@ -240,10 +347,23 @@ export class DurableKnowledgeSyncReplayStoreV5 {
     }
   }
 
-  snapshot(): KnowledgeSyncReplayStateV1 { this.assertOpen(); return this.replayCache.snapshot(); }
-  get size(): number { this.assertOpen(); return this.replayCache.size; }
-  close(): void { if (this.guard.closed) return; this.guard.closed = true; rmSync(`${this.filePath}.lock`, { force: true }); }
-  private assertOpen(): void { if (this.guard.closed) throw new Error('V5 durable sync replay store is closed.'); }
+  snapshot(): KnowledgeSyncReplayStateV1 {
+    this.assertOpen();
+    return this.replayCache.snapshot();
+  }
+  get size(): number {
+    this.assertOpen();
+    return this.replayCache.size;
+  }
+  close(): void {
+    if (this.guard.closed) return;
+    this.guard.closed = true;
+    rmSync(`${this.filePath}.lock`, { force: true });
+  }
+  private assertOpen(): void {
+    if (this.guard.closed)
+      throw new Error('V5 durable sync replay store is closed.');
+  }
 }
 
 function acquireLock(filePath: string): string {
