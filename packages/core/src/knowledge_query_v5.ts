@@ -420,6 +420,15 @@ function compareUtf8Text(left: string, right: string): number {
   return a.length - b.length;
 }
 
+function isJoinArray(joins: unknown): boolean {
+  try {
+    return Array.isArray(joins);
+  } catch {
+    // Array.isArray throws for a revoked proxy.
+    return false;
+  }
+}
+
 function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   if (!plan || plan.version !== 1 || plan.source !== 'knowledge-image-v5')
     throw new Error('Malformed V5 query plan.');
@@ -439,7 +448,7 @@ function assertExecutablePlan(plan: KnowledgeQueryPlanV1): void {
   )
     throw new Error('Malformed V5 query plan.');
   const joins = plan.joins;
-  if (joins !== undefined && !Array.isArray(joins))
+  if (joins !== undefined && !isJoinArray(joins))
     throw new Error('Malformed V5 query plan joins.');
   if (joins && joins.length > 4)
     throw new Error('V5 EQL JOIN is limited to 4 clauses.');

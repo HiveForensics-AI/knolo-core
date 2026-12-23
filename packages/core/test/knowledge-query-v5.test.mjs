@@ -196,6 +196,12 @@ test('executable plans validate join count and supported fields', () => {
 
   assert.throws(() => run(Array(5).fill(join)), /JOIN is limited to 4 clauses/);
   assert.throws(() => run({}), /Malformed V5 query plan joins/);
+  const { proxy, revoke } = Proxy.revocable([join], {});
+  revoke();
+  assert.throws(() => run(proxy), {
+    name: 'Error',
+    message: 'Malformed V5 query plan joins.',
+  });
   assert.throws(() => run([null]), /Malformed V5 query plan join/);
   assert.throws(() => run([{ ...join, kind: 1 }]), /Malformed V5 query plan join/);
   for (const field of ['leftField', 'rightField']) {
