@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer } from 'node:http';
@@ -344,6 +344,79 @@ test('--evidence prints a skill before a knowledge hit', async () => {
   assert.ok(text.indexOf('hive/rust-borrow') < text.indexOf('hive/refunds@1.0.0'));
   assert.match(text, /Check the borrow before moving/);
   assert.match(text, /Ownership is a compile-time rule/);
+});
+
+test('empty explicit --hub, --registry, --base-url, and --model flags fail closed without network calls', async (t) => {
+  const { runHubAsk } = await loadAsk();
+  const { resolveRegistryUrl } = await import(
+    pathToFileURL(path.resolve(process.cwd(), 'bin/registry/config.mjs')).href
+  );
+  const { runHubPublish, runHubYank } = await import(
+    pathToFileURL(path.resolve(process.cwd(), 'bin/registry/commands.mjs')).href
+  );
+  const { saveCredentials } = await import(credentialsUrl);
+  assert.throws(
+    () => resolveRegistryUrl({ value: '', env: { KNOLO_HUB_URL: 'https://fixture.example' } }),
+    /Registry URL must be a non-empty HTTP\(S\) URL/
+  );
+  assert.throws(
+    () => resolveRegistryUrl({ value: undefined, env: { KNOLO_HUB_URL: '   ' } }),
+    /Registry URL must be a non-empty HTTP\(S\) URL/
+  );
+  assert.equal(resolveRegistryUrl({ value: undefined, env: { KNOLO_HUB_URL: '' } }), 'https://hub.knolo.dev');
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-empty-override-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const xdg = path.join(dir, '.config');
+  await saveCredentials({
+    registry: 'https://fixture.example',
+    token: 'kno_' + 'a'.repeat(32),
+    env: { XDG_CONFIG_HOME: xdg },
+    homeDir: dir,
+  });
+  const packFile = path.join(dir, 'demo.knolo');
+  writeFileSync(packFile, Buffer.from('not-v5'));
+
+  let calls = 0;
+  const fetchImpl = async () => {
+    calls += 1;
+    return jsonResponse({ hits: [hit('Thirty days.')] });
+  };
+  const env = {
+    KNOLO_HUB_URL: 'https://fixture.example',
+    KNOLO_MODEL_BASE_URL: 'https://model.example/v1',
+    KNOLO_MODEL: 'llama3.2',
+    XDG_CONFIG_HOME: xdg,
+  };
+  for (const [args, pattern] of [
+    [['refunds', '--all', '--evidence', '--hub', ''], /Registry URL must be a non-empty HTTP\(S\) URL/],
+    [['refunds', '--all', '--evidence', '--registry', ''], /Registry URL must be a non-empty HTTP\(S\) URL/],
+    [['refunds', '--all', '--evidence', '--base-url', ''], /Model base URL must be an HTTP\(S\) URL/],
+    [['refunds', '--all', '--model', 'llama3.2', '--base-url', ''], /Model base URL must be an HTTP\(S\) URL/],
+    [['refunds', '--all', '--model', ''], /Set --model or KNOLO_MODEL/],
+  ]) {
+    await assert.rejects(() => runHubAsk(args, { env, fetchImpl }), pattern);
+  }
+  await assert.rejects(
+    () => runHubPublish(
+      [packFile, '--slug', 'demo', '--version', '1.0.0', '--license', 'MIT', '--registry', ''],
+      { env, cwd: dir, homeDir: dir, fetchImpl, print: () => {}, warn: () => {} }
+    ),
+    /Registry URL must be a non-empty HTTP\(S\) URL/
+  );
+  await assert.rejects(
+    () => runHubYank(['acme/demo@1.0.0', '--registry', ''], { env, homeDir: dir, fetchImpl, print: () => {} }),
+    /Registry URL must be a non-empty HTTP\(S\) URL/
+  );
+  await assert.rejects(
+    () => execFileAsync(
+      process.execPath,
+      [cliPath, 'skill', 'publish', dir, '--category', 'coding', '--registry', ''],
+      { env: { ...process.env, HOME: dir, USERPROFILE: dir, XDG_CONFIG_HOME: xdg } }
+    ),
+    (err) => /Registry URL must be a non-empty HTTP\(S\) URL/.test(err.stderr || '')
+  );
+  assert.equal(calls, 0);
 });
 
 function listenJson(body) {
