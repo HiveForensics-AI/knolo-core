@@ -70,20 +70,47 @@ test('check-reflex-dataset rejects extra args, unknown flags, and non-object/non
   }
 });
 
-test('checkReflexDatasetInput ignores prototype-inherited kind on envelopes', async () => {
+test('checkReflexDatasetInput rejects custom-prototype, exotic-brand, and revoked-Proxy inputs while accepting plain arrays and null-prototype envelopes', async () => {
   const { checkReflexDatasetInput } =
     await import('../../../scripts/check-reflex-dataset.mjs');
-  const tasks = makeEnvelope(500, 'synthetic-test').tasks;
-  Object.defineProperty(Object.prototype, 'kind', {
-    value: 'production',
-    configurable: true,
-    writable: true,
-  });
-  try {
-    const res = checkReflexDatasetInput(tasks);
-    assert.equal(res.datasetKind, null);
-    assert.equal(res.status, 'unclassified-only');
-  } finally {
-    delete Object.prototype.kind;
-  }
+  const envelope = makeEnvelope(500, 'synthetic-test');
+  const arrayRes = checkReflexDatasetInput(envelope.tasks);
+  assert.equal(arrayRes.datasetKind, null);
+  assert.equal(arrayRes.status, 'unclassified-only');
+
+  const nullProtoEnvelope = Object.assign(Object.create(null), envelope);
+  const envRes = checkReflexDatasetInput(nullProtoEnvelope);
+  assert.equal(envRes.datasetKind, 'synthetic-test');
+  assert.equal(envRes.status, 'synthetic-test-only');
+
+  const customProtoEnvelope = Object.assign(
+    Object.create({ kind: 'production' }),
+    envelope
+  );
+  delete customProtoEnvelope.kind;
+  assert.throws(
+    () => checkReflexDatasetInput(customProtoEnvelope),
+    /Benchmark dataset file must contain a JSON array or dataset envelope object/
+  );
+
+  const strippedWeakRef = new WeakRef({});
+  Object.setPrototypeOf(strippedWeakRef, Object.prototype);
+  assert.throws(
+    () => checkReflexDatasetInput(strippedWeakRef),
+    /Benchmark dataset file must contain a JSON array or dataset envelope object/
+  );
+
+  const strippedRegistry = new FinalizationRegistry(() => {});
+  Object.setPrototypeOf(strippedRegistry, Object.prototype);
+  assert.throws(
+    () => checkReflexDatasetInput(strippedRegistry),
+    /Benchmark dataset file must contain a JSON array or dataset envelope object/
+  );
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.throws(
+    () => checkReflexDatasetInput(revoked.proxy),
+    /Benchmark dataset file must contain a JSON array or dataset envelope object/
+  );
 });
