@@ -39,23 +39,58 @@ export type BoxWatchOptions = {
  * Checks never overlap: a change seen during a rebuild schedules one more
  * check after it.
  */
+function isPlainWatchOptions(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null;
+  } catch {
+    return false;
+  }
+}
+
+function ownWatchField(record: Record<string, unknown>, key: string): unknown {
+  return Object.prototype.hasOwnProperty.call(record, key)
+    ? record[key]
+    : undefined;
+}
+
 export async function watchBox(
   config: BoxConfig,
   options: BoxWatchOptions = {}
 ): Promise<void> {
+  if (!isPlainWatchOptions(options)) {
+    throw new BoxError('BOX_CONFIG', 'watch options must be a plain object.');
+  }
+  const optRecord = options as Record<string, unknown>;
+  const rawDebounce = ownWatchField(optRecord, 'debounceMs');
+  const rawInterval = ownWatchField(optRecord, 'intervalMs');
   const debounceMs = checkedMs(
-    options.debounceMs ?? DEFAULT_WATCH_DEBOUNCE_MS,
+    (rawDebounce ?? DEFAULT_WATCH_DEBOUNCE_MS) as number,
     'debounce'
   );
   const intervalMs = checkedMs(
-    options.intervalMs ?? DEFAULT_WATCH_INTERVAL_MS,
+    (rawInterval ?? DEFAULT_WATCH_INTERVAL_MS) as number,
     'interval'
   );
-  const signal = options.signal;
+  const onRebuildOpt = ownWatchField(optRecord, 'onRebuild');
+  if (onRebuildOpt !== undefined && typeof onRebuildOpt !== 'function') {
+    throw new BoxError('BOX_CONFIG', 'onRebuild must be a function.');
+  }
+  const onLogOpt = ownWatchField(optRecord, 'onLog');
+  if (onLogOpt !== undefined && typeof onLogOpt !== 'function') {
+    throw new BoxError('BOX_CONFIG', 'onLog must be a function.');
+  }
+  const nowOpt = ownWatchField(optRecord, 'now');
+  if (nowOpt !== undefined && typeof nowOpt !== 'function') {
+    throw new BoxError('BOX_CONFIG', 'now must be a function.');
+  }
+  const signal = ownWatchField(optRecord, 'signal') as AbortSignal | undefined;
   if (signal?.aborted) return;
 
-  const log = options.onLog ?? (() => undefined);
-  const now = options.now ?? (() => new Date());
+  const log =
+    (onLogOpt as ((line: string) => void) | undefined) ?? (() => undefined);
+  const now = (nowOpt as (() => Date) | undefined) ?? (() => new Date());
   const output = path.resolve(config.output);
   const roots = watchRoots(config);
   type WatchedDirectory = { watcher: FSWatcher; dev: number; ino: number };
@@ -283,7 +318,13 @@ function insideOutput(target: string, output: string): boolean {
 }
 
 function checkedMs(value: number, label: string): number {
-  if (!Number.isInteger(value) || value < 0 || value > MAX_WATCH_MS) {
+  if (
+    typeof value !== 'number' ||
+    !Number.isSafeInteger(value) ||
+    Object.is(value, -0) ||
+    value < 0 ||
+    value > MAX_WATCH_MS
+  ) {
     throw new BoxError(
       'BOX_CONFIG',
       `--${label} must be a whole number of milliseconds from 0 to ${MAX_WATCH_MS}.`
