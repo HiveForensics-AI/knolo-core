@@ -1,0 +1,180 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "a4ed39d1f9dcd6f5fbd859e7bae8cf1730fefd54c41e14902e6e59c2b02ac9eb",
+    "stateRoot": "sha256-d1e5243880892d396be7de940eb70f9a8e1a19318e8eda2f07af145f01894015"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_4e1a8073624442b59c80542a",
+    "createdAt": "2026-12-23T08:11:22.203Z",
+    "imageId": "skills",
+    "byteSha256": "a4ed39d1f9dcd6f5fbd859e7bae8cf1730fefd54c41e14902e6e59c2b02ac9eb",
+    "stateRoot": "sha256-d1e5243880892d396be7de940eb70f9a8e1a19318e8eda2f07af145f01894015",
+    "query": "Kubernetes NetworkPolicy default deny egress DNS podSelector namespaceSelector CNI",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 72,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-d1e5243880892d396be7de940eb70f9a8e1a19318e8eda2f07af145f01894015",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "kubernetes",
+              "phrase": false
+            },
+            {
+              "text": "networkpolicy",
+              "phrase": false
+            },
+            {
+              "text": "default",
+              "phrase": false
+            },
+            {
+              "text": "deny",
+              "phrase": false
+            },
+            {
+              "text": "egress",
+              "phrase": false
+            },
+            {
+              "text": "dns",
+              "phrase": false
+            },
+            {
+              "text": "podselector",
+              "phrase": false
+            },
+            {
+              "text": "namespaceselector",
+              "phrase": false
+            },
+            {
+              "text": "cni",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-8dd997b1a26cdccb913bfe164210d12e40818fa19c0a00ba2a76240eefe0e6b7",
+      "hits": [
+        {
+          "objectId": "sha256-af8773f84ee09d73a3a52b919b9e356f5c1c7ada7189501befae3e6daa3509f1",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7e6f94a2bf9e4f7c054a687c95508ac100e31f670b712770f4fb4879eace7bb9",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-29d0cd3129e5bbdb8fd29c87771e303c776934935c3197acba98ac764ac245bd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-6f124e7e1b99cfdc0b00ab10415691b1dea413e4cc68310bd4d5cf450dac985f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-40572f05d8768947e65a720f7d66b2047bcfa35f496217d8625903898cf33052",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-9168b08891d01bdb3d4082fe58f41d09a492696fc3c0b38d9b51d5e0e1ad4eac"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-d1e5243880892d396be7de940eb70f9a8e1a19318e8eda2f07af145f01894015",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-8dd997b1a26cdccb913bfe164210d12e40818fa19c0a00ba2a76240eefe0e6b7",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-af8773f84ee09d73a3a52b919b9e356f5c1c7ada7189501befae3e6daa3509f1",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7e6f94a2bf9e4f7c054a687c95508ac100e31f670b712770f4fb4879eace7bb9",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-29d0cd3129e5bbdb8fd29c87771e303c776934935c3197acba98ac764ac245bd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-6f124e7e1b99cfdc0b00ab10415691b1dea413e4cc68310bd4d5cf450dac985f",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-40572f05d8768947e65a720f7d66b2047bcfa35f496217d8625903898cf33052",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-0f1c96eb6aabb9a67bd008e9cbd27813394213bfdff4b01ff70a1f8f55aede5f"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-af8773f84ee09d73a3a52b919b9e356f5c1c7ada7189501befae3e6daa3509f1",
+        "start": 0,
+        "end": 825
+      },
+      {
+        "objectId": "sha256-7e6f94a2bf9e4f7c054a687c95508ac100e31f670b712770f4fb4879eace7bb9",
+        "start": 0,
+        "end": 1024
+      },
+      {
+        "objectId": "sha256-29d0cd3129e5bbdb8fd29c87771e303c776934935c3197acba98ac764ac245bd",
+        "start": 0,
+        "end": 375
+      },
+      {
+        "objectId": "sha256-6f124e7e1b99cfdc0b00ab10415691b1dea413e4cc68310bd4d5cf450dac985f",
+        "start": 0,
+        "end": 303
+      },
+      {
+        "objectId": "sha256-40572f05d8768947e65a720f7d66b2047bcfa35f496217d8625903898cf33052",
+        "start": 0,
+        "end": 335
+      }
+    ]
+  }
+}
