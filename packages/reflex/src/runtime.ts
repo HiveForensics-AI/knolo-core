@@ -1273,10 +1273,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
   try {
     const proto = REFLEX_GET_PROTO(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = REFLEX_GET_PROTO(proto);
-      if (grandProto !== null) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     return true;
   } catch {
     return false;
