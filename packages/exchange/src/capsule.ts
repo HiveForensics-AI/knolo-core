@@ -39,16 +39,26 @@ const FINALIZATION_REGISTRY_UNREGISTER =
     : undefined;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (
-    value === null ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    ArrayBuffer.isView(value)
-  ) {
+  if (value === null || typeof value !== 'object') return false;
+  try {
+    if (Array.isArray(value) || ArrayBuffer.isView(value)) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) return false;
+    const errorIsError = (Error as unknown as { isError?: (v: unknown) => boolean }).isError;
+    if (typeof errorIsError === 'function' && errorIsError(value)) return false;
+    if (value instanceof Error) return false;
+    if (Object.prototype.toString.call(value) === '[object Error]') return false;
+    if (
+      typeof errorIsError !== 'function' &&
+      typeof structuredClone === 'function' &&
+      Object.prototype.hasOwnProperty.call(value, Symbol.toStringTag) &&
+      structuredClone(value) instanceof Error
+    ) {
+      return false;
+    }
+  } catch {
     return false;
   }
-  const proto = Object.getPrototypeOf(value);
-  if (proto !== Object.prototype && proto !== null) return false;
   if (WEAK_REF_DEREF) {
     try {
       WEAK_REF_DEREF.call(value);
