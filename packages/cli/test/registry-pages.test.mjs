@@ -516,3 +516,163 @@ test('RegistryError, RegistryNetworkError, and registryErrorMessage handle falsy
     'Registry resource not found.'
   );
 });
+
+test('multi-page cursor cycles abort immediately without partial output', async () => {
+  const { fetchImpl, requests } = scriptedRegistry([
+    { body: { packs: [pack('acme/one')], nextCursor: 'c1' } },
+    { body: { packs: [pack('acme/two')], nextCursor: 'c2' } },
+    { body: { packs: [pack('acme/three')], nextCursor: 'c1' } },
+  ]);
+  const printed = [];
+  await assert.rejects(
+    () =>
+      runHubSearch(['docs', '--registry', registry], {
+        fetchImpl,
+        print: (value) => printed.push(value),
+      }),
+    /Registry repeated a list cursor\. Refusing to return a partial list\./
+  );
+  assert.equal(requests.length, 3);
+  assert.deepEqual(printed, []);
+});
+
+test('malformed nextCursor values (non-string, whitespace-only, control chars) fail closed with zero partial output', async () => {
+  for (const badCursor of [{}, true, ['c1'], '   ', '\t', 'c1\r\n', 'c1\0']) {
+    const { fetchImpl, requests } = scriptedRegistry([
+      { body: { packs: [pack('acme/one')], nextCursor: badCursor } },
+    ]);
+    const printed = [];
+    await assert.rejects(
+      () =>
+        runHubSearch(['docs', '--registry', registry], {
+          fetchImpl,
+          print: (value) => printed.push(value),
+        }),
+      /Registry returned an invalid list cursor\. Refusing to return a partial list\./
+    );
+    assert.equal(requests.length, 1);
+    assert.deepEqual(printed, []);
+  }
+});
+
+test('collectRegistryList canonicalizes filter/sort query parameters byte-identically across all pages', async () => {
+  const { collectRegistryList } = await import('../bin/registry/pages.mjs');
+
+  async function captureUrls(searchParams) {
+    const urls = [];
+    let call = 0;
+    await collectRegistryList({
+      registry,
+      segments: ['packs'],
+      itemKey: 'packs',
+      searchParams,
+      fetchImpl: async (url) => {
+        urls.push(String(url));
+        call += 1;
+        return jsonResponse(
+          call === 1
+            ? { packs: [pack('acme/one')], nextCursor: 'page-2' }
+            : { packs: [pack('acme/two')] }
+        );
+      },
+    });
+    return urls;
+  }
+
+  const urlsA = await captureUrls({
+    sort: 'downloads',
+    q: 'docs',
+    format: 'v5',
+    license: 'Apache-2.0',
+    unused: undefined,
+    blank: '',
+  });
+  const urlsB = await captureUrls({
+    license: 'Apache-2.0',
+    format: 'v5',
+    q: 'docs',
+    sort: 'downloads',
+  });
+
+  assert.equal(urlsA[0], urlsB[0]);
+  assert.equal(urlsA[1], urlsB[1]);
+  assert.equal(
+    new URL(urlsA[0]).search,
+    '?format=v5&license=Apache-2.0&q=docs&sort=downloads&limit=100'
+  );
+  assert.equal(
+    new URL(urlsA[1]).search,
+    '?format=v5&license=Apache-2.0&q=docs&sort=downloads&limit=100&cursor=page-2'
+  );
+});
+
+test('collectRegistryList rejects non-plain searchParams and non-primitive filter values before issuing any request', async () => {
+  const { collectRegistryList } = await import('../bin/registry/pages.mjs');
+  let fetchCalls = 0;
+  const base = {
+    registry,
+    segments: ['packs'],
+    itemKey: 'packs',
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return jsonResponse({ packs: [] });
+    },
+  };
+
+  for (const badParams of [new Map([['q', 'docs']]), new Set(['q']), new Date()]) {
+    await assert.rejects(
+      () => collectRegistryList({ ...base, searchParams: badParams }),
+      /searchParams must be an object/
+    );
+  }
+  for (const badValue of [{ nested: true }, ['v5'], Number.NaN, Number.POSITIVE_INFINITY]) {
+    await assert.rejects(
+      () => collectRegistryList({ ...base, searchParams: { q: badValue } }),
+      /must be a primitive value/
+    );
+  }
+  assert.equal(fetchCalls, 0);
+});
+
+test('collectRegistryList rejects prototype-stripped WeakRef, FinalizationRegistry, built-ins, and revoked Proxy while accepting null-prototype records', async () => {
+  const { collectRegistryList } = await import('../bin/registry/pages.mjs');
+  let fetchCalls = 0;
+  const base = {
+    registry,
+    segments: ['packs'],
+    itemKey: 'packs',
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return jsonResponse({ packs: [pack('acme/one')] });
+    },
+  };
+
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedFinalizationRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const strippedMap = Object.setPrototypeOf(new Map([['q', 'docs']]), null);
+  const strippedDate = Object.setPrototypeOf(new Date(), null);
+  const revocable = Proxy.revocable({ q: 'docs' }, {});
+  revocable.revoke();
+
+  for (const badParams of [
+    strippedWeakRef,
+    strippedFinalizationRegistry,
+    strippedMap,
+    strippedDate,
+    revocable.proxy,
+  ]) {
+    await assert.rejects(
+      () => collectRegistryList({ ...base, searchParams: badParams }),
+      /searchParams must be an object/
+    );
+  }
+  assert.equal(fetchCalls, 0);
+
+  const nullProto = Object.assign(Object.create(null), { q: 'docs' });
+  const result = await collectRegistryList({ ...base, searchParams: nullProto });
+  assert.equal(result.items.length, 1);
+  assert.equal(fetchCalls, 1);
+});

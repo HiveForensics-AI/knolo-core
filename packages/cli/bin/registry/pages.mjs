@@ -4,6 +4,7 @@
  */
 import { registryApiUrl } from './config.mjs';
 import { RegistryError } from './errors.mjs';
+import { types as utilTypes } from 'node:util';
 import { getJson } from './http.mjs';
 
 export const REGISTRY_LIST_PAGE_SIZE = 100;
@@ -11,6 +12,7 @@ export const REGISTRY_LIST_MAX_PAGES = 100;
 
 const PARTIAL_REFUSAL = 'Refusing to return a partial list.';
 const INVALID_SEGMENT_CHARS = /[\\/?#\u0000-\u001f\u007f]/;
+const INVALID_CURSOR_CHARS = /[\u0000-\u001f\u007f]/;
 
 function ownProp(record, key) {
   return Object.prototype.hasOwnProperty.call(record, key)
@@ -86,17 +88,31 @@ export async function collectRegistryList(options) {
   ) {
     throw new Error('Registry list invalidMessage must be a non-empty string.');
   }
-  if (rawSearchParams !== undefined && !isRecord(rawSearchParams)) {
+  if (rawSearchParams !== undefined && !isPlainRecord(rawSearchParams)) {
     throw new Error('Registry list searchParams must be an object.');
   }
-  const baseParams = {};
+  const baseParams = Object.create(null);
+  const canonicalKeys = [];
   if (rawSearchParams !== undefined) {
     if (Object.prototype.hasOwnProperty.call(rawSearchParams, '__proto__')) {
       throw new Error('Registry list searchParams must not contain __proto__.');
     }
-    for (const [key, value] of Object.entries(rawSearchParams)) {
+    const sortedKeys = Object.keys(rawSearchParams).sort();
+    for (const key of sortedKeys) {
       if (key === 'cursor' || key === 'limit') continue;
+      const value = rawSearchParams[key];
+      if (value === undefined || value === null || value === '') continue;
+      if (
+        typeof value !== 'string' &&
+        typeof value !== 'boolean' &&
+        !(typeof value === 'number' && Number.isFinite(value))
+      ) {
+        throw new Error(
+          `Registry list search parameter "${key}" must be a primitive value.`
+        );
+      }
       baseParams[key] = value;
+      canonicalKeys.push(key);
     }
   }
   if (
@@ -124,7 +140,11 @@ export async function collectRegistryList(options) {
   const seenCursors = new Set();
 
   for (let page = 0; page < maxPages; page += 1) {
-    const params = { ...baseParams, limit: pageSize };
+    const params = Object.create(null);
+    for (const key of canonicalKeys) {
+      params[key] = baseParams[key];
+    }
+    params.limit = pageSize;
     if (cursor !== undefined) params.cursor = cursor;
     const pageUrl = registryApiUrl(registry, segments, params);
     let body;
@@ -162,7 +182,11 @@ export async function collectRegistryList(options) {
     if (next === undefined || next === null || next === '') {
       return { items, firstBody, url, pages: page + 1 };
     }
-    if (typeof next !== 'string') {
+    if (
+      typeof next !== 'string' ||
+      next.trim().length === 0 ||
+      INVALID_CURSOR_CHARS.test(next)
+    ) {
       throw new Error(
         `Registry returned an invalid list cursor. ${PARTIAL_REFUSAL}`
       );
@@ -180,7 +204,74 @@ export async function collectRegistryList(options) {
 }
 
 function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+const BRAND_TOKEN = {};
+
+function hasInternalBrand(check) {
+  try {
+    check();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isPlainRecord(value) {
+  if (!isRecord(value)) return false;
+  let proto;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) return false;
+  try {
+    if (Object.prototype.toString.call(value) !== '[object Object]') {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  if (
+    utilTypes.isDate(value) ||
+    utilTypes.isRegExp(value) ||
+    utilTypes.isMap(value) ||
+    utilTypes.isSet(value) ||
+    utilTypes.isWeakMap(value) ||
+    utilTypes.isWeakSet(value) ||
+    utilTypes.isPromise(value) ||
+    utilTypes.isAnyArrayBuffer(value) ||
+    utilTypes.isArrayBufferView(value) ||
+    utilTypes.isBoxedPrimitive(value) ||
+    utilTypes.isNativeError(value) ||
+    utilTypes.isArgumentsObject(value) ||
+    utilTypes.isModuleNamespaceObject(value) ||
+    utilTypes.isGeneratorObject(value)
+  ) {
+    return false;
+  }
+  if (
+    typeof WeakRef === 'function' &&
+    hasInternalBrand(() => WeakRef.prototype.deref.call(value))
+  ) {
+    return false;
+  }
+  if (
+    typeof FinalizationRegistry === 'function' &&
+    hasInternalBrand(() =>
+      FinalizationRegistry.prototype.unregister.call(value, BRAND_TOKEN)
+    )
+  ) {
+    return false;
+  }
+  return true;
 }
 
 function isInvalidCursor(error) {
