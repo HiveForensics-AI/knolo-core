@@ -20,15 +20,49 @@ const readOnly = {
 } as const;
 
 export const MAX_KAR_PLAN_BYTES = 65536;
+const MAX_PROTO_SCAN_NODES = 100_000;
 export const KAR_SATISFIED_STATEMENT =
   'SATISFIED means evidence requirements were met. It does not mean a claim is proven.';
 export const CORTEX_VERIFY_STATEMENT =
   'Verification checks that the trace matches the image. It does not mean the answer is true.';
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const nonBlankSafeString = z
+  .string()
+  .min(1)
+  .refine(
+    (value) =>
+      value.trim().length > 0 &&
+      !value.includes('\0') &&
+      !hasLoneSurrogate(value),
+    {
+      message:
+        'Value must be a non-blank string without NUL bytes or lone surrogates.',
+    }
+  );
+
 function hasOwnProtoKey(root: unknown): boolean {
   const stack: unknown[] = [root];
   const seen = new Set<object>();
+  let visited = 0;
   while (stack.length > 0) {
+    visited += 1;
+    if (visited > MAX_PROTO_SCAN_NODES) {
+      return true;
+    }
     const current = stack.pop();
     if (typeof current !== 'object' || current === null) {
       continue;
@@ -38,10 +72,15 @@ function hasOwnProtoKey(root: unknown): boolean {
     }
     seen.add(current);
     if (Array.isArray(current)) {
-      for (let index = 0; index < current.length; index += 1) {
-        if (Object.prototype.hasOwnProperty.call(current, index)) {
-          stack.push(current[index]);
+      const len = current.length;
+      if (!Number.isSafeInteger(len) || len < 0 || len > MAX_PROTO_SCAN_NODES) {
+        return true;
+      }
+      for (let index = 0; index < len; index += 1) {
+        if (!Object.prototype.hasOwnProperty.call(current, index)) {
+          return true;
         }
+        stack.push(current[index]);
       }
       continue;
     }
@@ -187,8 +226,8 @@ export function registerKarTools(
     {
       description: `Evaluate a proposition against a pinned KAR graph. ${KAR_SATISFIED_STATEMENT}`,
       inputSchema: z.object({
-        mountId: z.string().min(1),
-        proposition: z.string().min(1),
+        mountId: nonBlankSafeString,
+        proposition: nonBlankSafeString,
         plan: planSchema,
       }),
       annotations: readOnly,
@@ -235,8 +274,8 @@ export function registerKarTools(
         'Verify a KAR result or dossier against the pinned image and graph.',
       inputSchema: z
         .object({
-          mountId: z.string().min(1),
-          proposition: z.string().min(1),
+          mountId: nonBlankSafeString,
+          proposition: nonBlankSafeString,
           plan: planSchema,
           result: jsonObject('KAR result').nullish(),
           dossier: dossierSchema.nullish(),
@@ -320,8 +359,8 @@ export function registerKarTools(
     {
       description: `Verify a Cortex trace against a pinned Knowledge Image. ${CORTEX_VERIFY_STATEMENT}`,
       inputSchema: z.object({
-        mountId: z.string().min(1),
-        question: z.string().min(1).nullish(),
+        mountId: nonBlankSafeString,
+        question: nonBlankSafeString.nullish(),
         answer: jsonObject('Cortex answer'),
       }),
       annotations: readOnly,
