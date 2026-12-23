@@ -9,7 +9,13 @@ import { lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
-import { KAR_CLI_MAX_IMAGE_BYTES, KAR_CLI_MAX_TEXT_BYTES, readBounded, readBoundedJson } from './kar-limits.mjs';
+import {
+  KAR_CLI_MAX_IMAGE_BYTES,
+  KAR_CLI_MAX_TEXT_BYTES,
+  readBounded,
+  readBoundedJson,
+  resolveUserPath,
+} from './kar-limits.mjs';
 
 const USAGE = `Usage:
   knolo cortex find <image> --question "..." [--top-k 100] [--policy policy.json] --out candidates.json
@@ -72,7 +78,7 @@ async function runAsk(flags, forcedMode) {
 async function writeTrace(result) {
   const json = `${JSON.stringify(result.trace, null, 2)}\n`;
   if (result.flags.out) {
-    const out = path.resolve(process.cwd(), result.flags.out);
+    const out = resolveUserPath(result.flags.out);
     // Windows can follow a dangling file symlink even with 'wx'. Inspect the
     // directory entry itself, then keep exclusive creation for competing writers.
     if (lstatSync(out, { throwIfNoEntry: false })?.isSymbolicLink()) {
@@ -110,9 +116,19 @@ async function verify(flags) {
   const answer = required(flags, 'answer');
   const image = required(flags, 'image');
   const trace = assertJsonObject(readBoundedJson(answer, KAR_CLI_MAX_TEXT_BYTES), 'Cortex answer file');
+  const rawTraceQuestion = Object.hasOwn(trace, 'question')
+    ? trace.question
+    : undefined;
+  if (
+    flags.question === undefined &&
+    rawTraceQuestion !== undefined &&
+    typeof rawTraceQuestion !== 'string'
+  ) {
+    throw new Error('Cortex answer file question must be a string.');
+  }
   const verified = await api.verifyCortexAnswer({
     image: new Uint8Array(readBounded(image, KAR_CLI_MAX_IMAGE_BYTES)),
-    question: flags.question ?? (Object.hasOwn(trace, 'question') ? trace.question : undefined),
+    question: flags.question ?? rawTraceQuestion,
     result: trace,
     ...(flags.graph ? { graph: readBoundedJson(flags.graph) } : {}),
   });
@@ -120,9 +136,34 @@ async function verify(flags) {
   console.log(`ok ${verified.traceRoot}`);
 }
 
+function hasOwnProtoKey(root) {
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    if (Array.isArray(current)) {
+      for (let i = 0; i < current.length; i += 1) {
+        if (Object.hasOwn(current, i)) stack.push(current[i]);
+      }
+      continue;
+    }
+    if (Object.hasOwn(current, '__proto__')) return true;
+    for (const key of Object.keys(current)) {
+      stack.push(current[key]);
+    }
+  }
+  return false;
+}
+
 function assertJsonObject(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`${label} must contain a JSON object.`);
+  }
+  if (hasOwnProtoKey(value)) {
+    throw new Error(`${label} must not contain an own __proto__ key.`);
   }
   return value;
 }
