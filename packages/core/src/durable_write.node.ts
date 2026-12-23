@@ -13,6 +13,12 @@ import { dirname } from 'node:path';
 
 let tempCounter = 0;
 
+// Windows will not rename over a file that another handle still has open, such
+// as a reader in another process or a virus scanner. It reports EPERM, EACCES
+// or EBUSY until that handle closes, where POSIX replaces the name at once.
+const WINDOWS_RENAME_RETRY_MS = [10, 20, 40, 80, 160, 320];
+const WINDOWS_RENAME_BUSY_CODES = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
 const typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
 const typedArrayBufferGetter = Object.getOwnPropertyDescriptor(
   typedArrayPrototype,
@@ -34,6 +40,8 @@ const typedArrayByteLengthGetter = Object.getOwnPropertyDescriptor(
  * The temporary file is created and flushed through one writable `'wx'`
  * descriptor so concurrent calls cannot collide, pre-existing symlinks at the
  * temp path are never followed, and Windows accepts the flush without EPERM.
+ * On Windows the final rename waits up to 630 ms in total for another handle
+ * on the target to close before the error is reported.
  */
 export function writeFileDurablySync(
   filePath: string,
@@ -80,7 +88,7 @@ export function writeFileDurablySync(
     } finally {
       closeSync(fd);
     }
-    renameSync(tempPath, filePath);
+    renameOverSync(tempPath, filePath);
     renamed = true;
     // Windows cannot flush a directory handle opened by Node. Elsewhere the
     // flush makes the rename durable, so its failure is still reported.
@@ -143,6 +151,27 @@ function writeAllSync(fd: number, bytes: Uint8Array): void {
       throw new Error('writeFileDurablySync: short write returned 0 bytes.');
     }
     offset += written;
+  }
+}
+
+function renameOverSync(from: string, to: string): void {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (error) {
+      const delay = WINDOWS_RENAME_RETRY_MS[attempt];
+      if (
+        process.platform !== 'win32' ||
+        delay === undefined ||
+        !WINDOWS_RENAME_BUSY_CODES.has(
+          String((error as NodeJS.ErrnoException).code)
+        )
+      ) {
+        throw error;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+    }
   }
 }
 
