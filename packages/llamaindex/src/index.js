@@ -4,13 +4,73 @@ import {
   queryKnowledgeImageV5,
 } from '@knolo/core';
 
+const LONE_SURROGATE =
+  /(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?:[^\uDC00-\uDFFF]|$)/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const REFLECT_APPLY = Reflect.apply;
+const ERROR_IS_ERROR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+
+function isPlainRecord(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    let proto = OBJ_GET_PROTOTYPE_OF(value);
+    while (proto !== null && proto !== Object.prototype) {
+      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+      proto = OBJ_GET_PROTOTYPE_OF(proto);
+    }
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function ownProp(record, key) {
+  return REFLECT_APPLY(HAS_OWN, record, [key]) ? record[key] : undefined;
+}
+
+function validateOptionalPath(value, name) {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0') ||
+    LONE_SURROGATE.test(value)
+  ) {
+    throw new TypeError(`KnoLoRetriever ${name} must be a non-empty valid string.`);
+  }
+  return value;
+}
+
+function validateQueryText(queryText) {
+  if (typeof queryText !== 'string') {
+    throw new TypeError('KnoLoRetriever query must be a string.');
+  }
+  if (queryText.includes('\0') || LONE_SURROGATE.test(queryText)) {
+    throw new TypeError(
+      'KnoLoRetriever query must not contain NUL bytes or lone UTF-16 surrogates.'
+    );
+  }
+  return queryText;
+}
+
 export class KnoLoRetriever {
-  constructor({ packPath, pack, imagePath, image, topK = 5 } = {}) {
-    this.packPath = packPath;
-    this.pack = pack;
-    this.imagePath = imagePath;
-    this.image = image;
-    this.topK = validateTopK(topK);
+  constructor(options = {}) {
+    if (!isPlainRecord(options)) {
+      throw new TypeError('KnoLoRetriever options must be a plain object.');
+    }
+    this.packPath = validateOptionalPath(ownProp(options, 'packPath'), 'packPath');
+    this.pack = ownProp(options, 'pack');
+    this.imagePath = validateOptionalPath(ownProp(options, 'imagePath'), 'imagePath');
+    this.image = ownProp(options, 'image');
+    const rawTopK = ownProp(options, 'topK');
+    this.topK = validateTopK(rawTopK === undefined ? 5 : rawTopK);
     this._packPromise = null;
     this._imagePromise = null;
   }
@@ -51,10 +111,11 @@ export class KnoLoRetriever {
   }
 
   async retrieve(queryText) {
+    const safeQuery = validateQueryText(queryText);
     const topK = validateTopK(this.topK);
-    if (this.image || this.imagePath) return this._getV5Results(queryText);
+    if (this.image || this.imagePath) return this._getV5Results(safeQuery);
     const pack = await this._getPack();
-    const hits = query(pack, queryText, { topK });
+    const hits = query(pack, safeQuery, { topK });
     return hits.map((hit) => ({
       node: {
         text: hit.text,
@@ -70,19 +131,21 @@ export class KnoLoRetriever {
   }
 
   async _getV5Results(queryText) {
+    const safeQuery = validateQueryText(queryText);
     const topK = validateTopK(this.topK);
-    if (!queryText.trim()) return [];
+    if (!safeQuery.trim()) return [];
     const image = await this._getImage();
     const result = queryKnowledgeImageV5(
       image,
-      `FROM * SEARCH "${escapeEqlString(queryText)}" LIMIT ${Math.min(topK, 1000)}`
+      `FROM * SEARCH "${escapeEqlString(safeQuery)}" LIMIT ${Math.min(topK, 1000)}`
     );
+    const decoder = new TextDecoder('utf-8', { fatal: true });
     const objects = new Map(image.objects.map((object) => [object.id, object]));
     return result.hits.map((hit) => {
       const object = objects.get(hit.objectId);
       return {
         node: {
-          text: object ? new TextDecoder().decode(object.bytes) : '',
+          text: object ? decoder.decode(object.bytes) : '',
           metadata: {
             id: hit.objectId,
             kind: hit.kind,
@@ -105,12 +168,22 @@ export class KnoLoRetriever {
 }
 
 function validateTopK(topK) {
-  if (typeof topK !== 'number' || !Number.isSafeInteger(topK) || topK < 1) {
+  if (
+    typeof topK !== 'number' ||
+    !Number.isSafeInteger(topK) ||
+    Object.is(topK, -0) ||
+    topK < 1
+  ) {
     throw new RangeError('KnoLoRetriever topK must be a positive safe integer.');
   }
   return topK;
 }
 
 function escapeEqlString(value) {
-  return value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+  return value
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('\r', ' ')
+    .replaceAll('\n', ' ')
+    .replaceAll('\t', ' ');
 }
