@@ -112,9 +112,18 @@ export function digestDomain(domain: string, payload: Uint8Array): Digest {
   return `${SHA256_PREFIX}${sha256Hex(concat(getTextEncoder().encode(`knolo:${domain}:v1\0`), view))}`;
 }
 
+// String() throws for a null-prototype object; keep the intended error.
+function describeValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[unprintable]';
+  }
+}
+
 export function digestBytes(digest: Digest): Uint8Array {
   if (typeof digest !== 'string' || !DIGEST_PATTERN.test(digest)) {
-    throw new Error(`Invalid digest: ${String(digest)}`);
+    throw new Error(`Invalid digest: ${describeValue(digest)}`);
   }
   const hex = digest.slice(SHA256_PREFIX.length);
   const out = new Uint8Array(32);
