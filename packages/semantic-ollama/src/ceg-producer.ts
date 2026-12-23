@@ -85,34 +85,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -121,7 +184,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -131,11 +199,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -203,23 +267,26 @@ function validateEndpoint(raw: unknown): string {
     parsed.search ||
     parsed.hash
   ) {
-    throw new Error('Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.');
+    throw new Error(
+      'Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.'
+    );
   }
   const schemeSep = raw.indexOf('://');
   const afterScheme = raw.slice(schemeSep + 3);
   const slashIdx = afterScheme.indexOf('/');
   const rawPath = slashIdx === -1 ? '' : afterScheme.slice(slashIdx);
-  if (
-    hasDotSegment(rawPath) ||
-    /%2f|%5c/i.test(rawPath)
-  ) {
-    throw new Error('Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.');
+  if (hasDotSegment(rawPath) || /%2f|%5c/i.test(rawPath)) {
+    throw new Error(
+      'Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.'
+    );
   }
   let decodedPath: string;
   try {
     decodedPath = decodeURIComponent(rawPath);
   } catch {
-    throw new Error('Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.');
+    throw new Error(
+      'Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.'
+    );
   }
   if (
     /[\u0000-\u001F\u007F-\u009F]/.test(decodedPath) ||
@@ -227,7 +294,9 @@ function validateEndpoint(raw: unknown): string {
     decodedPath.includes('\\') ||
     hasDotSegment(decodedPath)
   ) {
-    throw new Error('Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.');
+    throw new Error(
+      'Ollama CEG endpoint must be a valid http(s) URL without credentials, query, or hash.'
+    );
   }
   return raw.replace(/\/+$/u, '');
 }
@@ -248,7 +317,9 @@ function serializeJsonField(value: unknown, label: string): string {
   return serialized;
 }
 
-function snapshotEvidence(rawEvidence: unknown): Array<{ id: string; text: string }> {
+function snapshotEvidence(
+  rawEvidence: unknown
+): Array<{ id: string; text: string }> {
   let isArr = false;
   try {
     isArr = ARRAY_IS_ARRAY(rawEvidence);
@@ -292,7 +363,9 @@ function snapshotEvidence(rawEvidence: unknown): Array<{ id: string; text: strin
         typeof text !== 'string' ||
         LONE_SURROGATE.test(text)
       ) {
-        throw new Error('Ollama CEG evidence entries must contain valid id and text strings.');
+        throw new Error(
+          'Ollama CEG evidence entries must contain valid id and text strings.'
+        );
       }
       out.push({ id, text });
     }
@@ -300,7 +373,10 @@ function snapshotEvidence(rawEvidence: unknown): Array<{ id: string; text: strin
       throw new Error('Ollama CEG evidence mutated during read.');
     }
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Ollama CEG evidence')) {
+    if (
+      error instanceof Error &&
+      error.message.startsWith('Ollama CEG evidence')
+    ) {
       throw error;
     }
     throw new Error('Ollama CEG evidence must be an array.');
@@ -308,7 +384,9 @@ function snapshotEvidence(rawEvidence: unknown): Array<{ id: string; text: strin
   return out;
 }
 
-export async function proposeCegWithOllama(input: OllamaCegProposalRequest): Promise<{ output: unknown; prompt: string }> {
+export async function proposeCegWithOllama(
+  input: OllamaCegProposalRequest
+): Promise<{ output: unknown; prompt: string }> {
   if (!isPlainRecord(input)) {
     throw new Error('Ollama CEG proposal request must be a plain object.');
   }
@@ -317,7 +395,11 @@ export async function proposeCegWithOllama(input: OllamaCegProposalRequest): Pro
   const endpoint = validateEndpoint(rawEndpoint ?? 'http://127.0.0.1:11434');
   const rawModel = ownProp(input, 'model');
   const model = rawModel ?? 'qwen3:4b';
-  if (typeof model !== 'string' || !model.trim() || LONE_SURROGATE.test(model)) {
+  if (
+    typeof model !== 'string' ||
+    !model.trim() ||
+    LONE_SURROGATE.test(model)
+  ) {
     throw new Error('Ollama CEG model must be a non-empty string.');
   }
   const schemaJson = serializeJsonField(ownProp(input, 'schema'), 'schema');
@@ -363,8 +445,11 @@ export async function proposeCegWithOllama(input: OllamaCegProposalRequest): Pro
     throw new Error('CEG_PRODUCER_OUTPUT_INVALID');
   }
   const message = isPlainRecord(body) ? ownProp(body, 'message') : undefined;
-  const content = isPlainRecord(message) ? ownProp(message, 'content') : undefined;
-  if (typeof content !== 'string') throw new Error('CEG_PRODUCER_OUTPUT_INVALID');
+  const content = isPlainRecord(message)
+    ? ownProp(message, 'content')
+    : undefined;
+  if (typeof content !== 'string')
+    throw new Error('CEG_PRODUCER_OUTPUT_INVALID');
   let output: unknown;
   try {
     output = JSON.parse(content);
