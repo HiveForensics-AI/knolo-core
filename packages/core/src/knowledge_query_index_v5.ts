@@ -129,6 +129,12 @@ const BRAND_SLOT_METHODS: Array<[Function, unknown[]]> = [
   ...(typeof BigInt === 'function'
     ? ([[BigInt.prototype.valueOf, []]] as Array<[Function, unknown[]]>)
     : []),
+  ...(typeof WeakRef === 'function'
+    ? ([[WeakRef.prototype.deref, []]] as Array<[Function, unknown[]]>)
+    : []),
+  ...(typeof FinalizationRegistry === 'function'
+    ? ([[FinalizationRegistry.prototype.unregister, [BRAND_WEAK_PROBE]]] as Array<[Function, unknown[]]>)
+    : []),
 ];
 
 const BRAND_IS_NATIVE_ERROR: ((v: unknown) => boolean) | undefined =
