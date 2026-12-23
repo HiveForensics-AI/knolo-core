@@ -197,13 +197,13 @@ structure have all been verified:
 knolo add acme/refund-policy@1.2.0
 ```
 
-Successful installs are cached by SHA-256 and recorded in
-`knolo.lock.json`. A yanked version or an existing conflicting pin requires
-`--force`; digest and artifact validation cannot be bypassed.
-
 `knolo add --out <path>` writes a separate copy of the image. Choose a path
 that differs from both the cache entry and `knolo.lock.json`, including when
 a directory link or a change in capitalization refers to the same file.
+
+Successful installs are cached by SHA-256 and recorded in
+`knolo.lock.json`. A yanked version or an existing conflicting pin requires
+`--force`; digest and artifact validation cannot be bypassed.
 
 `knolo outdated` compares those pins with the registry and reports a newer
 version. It uses the registry recorded in the lockfile. It does not download
