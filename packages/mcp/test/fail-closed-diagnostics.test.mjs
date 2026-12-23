@@ -354,3 +354,53 @@ test('--help and -h print usage only to stderr and keep stdout empty', async () 
     assert.match(res.stderr, /Stdout is MCP JSON-RPC only/);
   }
 });
+
+test('reportKnoloMcpFailure and formatKnoloMcpStdioError handle revoked Proxy and throwing error getters with zero stdout', async () => {
+  const { formatKnoloMcpStdioError } = await import(cliModuleUrl);
+  const rev = Proxy.revocable(new Error('revoked'), {});
+  rev.revoke();
+  assert.equal(formatKnoloMcpStdioError(rev.proxy), 'stdio transport error');
+
+  const throwingErr = new Error('ignored');
+  Object.defineProperty(throwingErr, 'message', {
+    get() {
+      throw new Error('boom');
+    },
+  });
+  assert.equal(formatKnoloMcpStdioError(throwingErr), 'stdio transport error');
+
+  for (const mode of ['revoked', 'getter']) {
+    const script = `
+      import { reportKnoloMcpFailure } from ${JSON.stringify(cliModuleUrl)};
+      if (${JSON.stringify(mode)} === 'revoked') {
+        const rev = Proxy.revocable(new Error('revoked'), {});
+        rev.revoke();
+        reportKnoloMcpFailure(rev.proxy);
+      } else {
+        const err = new Error('ignored');
+        Object.defineProperty(err, 'message', {
+          get() { throw new Error('getter-boom'); },
+        });
+        reportKnoloMcpFailure(err);
+      }
+    `;
+    const childRes = await new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        ['--input-type=module', '-e', script],
+        { stdio: ['ignore', 'pipe', 'pipe'] }
+      );
+      let stdout = '';
+      let stderr = '';
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
+      child.stdout.on('data', (c) => { stdout += c; });
+      child.stderr.on('data', (c) => { stderr += c; });
+      child.on('error', reject);
+      child.on('close', (code) => resolve({ code, stdout, stderr }));
+    });
+    assert.equal(childRes.code, 1);
+    assert.equal(childRes.stdout, '');
+    assert.equal(childRes.stderr.trim(), 'knolo-mcp: unknown error');
+  }
+});

@@ -17,6 +17,42 @@ function formatArg(value: unknown): string {
   }
 }
 
+export function formatKnoloMcpStdioError(error: unknown): string {
+  try {
+    if (error instanceof Error && typeof error.message === 'string') {
+      const trimmed = error.message.trim();
+      if (trimmed.length > 0) return error.message;
+    }
+  } catch {
+    return 'stdio transport error';
+  }
+  return 'stdio transport error';
+}
+
+function formatKnoloMcpFailureMessage(error: unknown): string {
+  try {
+    if (
+      error instanceof KnoloPluginError &&
+      typeof error.code === 'string' &&
+      error.code.trim().length > 0 &&
+      typeof error.message === 'string'
+    ) {
+      const detail = error.message.trim() || 'Knolo MCP startup failed.';
+      return `${error.code}: ${detail}`;
+    }
+    if (
+      error instanceof Error &&
+      typeof error.message === 'string' &&
+      error.message.trim().length > 0
+    ) {
+      return error.message;
+    }
+  } catch {
+    return 'unknown error';
+  }
+  return 'unknown error';
+}
+
 export async function startKnoloMcpCli(
   argv: readonly string[] = process.argv.slice(2),
   env: NodeJS.ProcessEnv = process.env
@@ -94,31 +130,13 @@ export async function startKnoloMcpCli(
   }
   serveStdio(() => opened.createServer(), {
     onerror: (error) => {
-      const detail =
-        error instanceof Error && error.message.trim().length > 0
-          ? error.message
-          : 'stdio transport error';
-      console.error(`knolo-mcp: ${detail}`);
+      console.error(`knolo-mcp: ${formatKnoloMcpStdioError(error)}`);
     },
   });
   console.error('knolo-mcp: serving stdio');
 }
 
 export function reportKnoloMcpFailure(error: unknown): never {
-  let message: string;
-  if (
-    error instanceof KnoloPluginError &&
-    typeof error.code === 'string' &&
-    error.code.trim().length > 0 &&
-    typeof error.message === 'string'
-  ) {
-    const detail = error.message.trim() || 'Knolo MCP startup failed.';
-    message = `${error.code}: ${detail}`;
-  } else if (error instanceof Error && error.message.trim().length > 0) {
-    message = error.message;
-  } else {
-    message = 'unknown error';
-  }
-  console.error(`knolo-mcp: ${message}`);
+  console.error(`knolo-mcp: ${formatKnoloMcpFailureMessage(error)}`);
   process.exit(1);
 }
