@@ -91,6 +91,40 @@ test('attachExchangeCapsule rejects reparented/prototype-stripped exotic built-i
       /now must be a non-negative safe integer/,
     );
   }
+
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const strippedExotics = [
+    Object.setPrototypeOf(new WeakRef({}), null),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    Object.setPrototypeOf(Promise.resolve(), null),
+    Object.setPrototypeOf(rejected, null),
+  ];
+  for (const exotic of strippedExotics) {
+    await assert.rejects(
+      () => attachExchangeCapsule(exotic),
+      /V5 exchange capsule input must be an object\./
+    );
+    await assert.rejects(
+      () => attachExchangeCapsule({ offer: exotic, capsule, keyring, now: NOW, expectedRecipient: 'agent-b' }),
+      /V5 exchange capsule offer must be an object\./
+    );
+    await assert.rejects(
+      () => attachExchangeCapsule({ offer, capsule, keyring: exotic, now: NOW, expectedRecipient: 'agent-b' }),
+      /V5 exchange capsule keyring must be an object\./
+    );
+  }
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  await assert.rejects(
+    () => attachExchangeCapsule(revoked.proxy),
+    /V5 exchange capsule input must be an object\./
+  );
+  await assert.rejects(
+    () => attachExchangeCapsule({ offer: revoked.proxy, capsule, keyring, now: NOW, expectedRecipient: 'agent-b' }),
+    /V5 exchange capsule offer must be an object\./
+  );
 });
 
 test('attachExchangeCapsule snapshots offer/keyring buffers against in-flight mutation and rejects detached buffers', async () => {
