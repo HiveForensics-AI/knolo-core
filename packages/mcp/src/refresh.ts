@@ -22,6 +22,76 @@ type LoadedFiles = {
   graphs: readonly FileStamp[];
 };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = Object.getPrototypeOf(proto);
+      if (grandProto !== null) return false;
+      if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+    }
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+  } catch {
+    return false;
+  }
+}
+
+function ownField(record: Record<string, unknown>, key: string): unknown {
+  return Reflect.apply(HAS_OWN, record, [key]) ? record[key] : undefined;
+}
+
+function assertNonEmptyPath(value: unknown, label: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.includes('\0')
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} must be a non-empty NUL-free path.`
+    );
+  }
+  return value;
+}
+
+function snapshotStringArray(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+  }
+  const len = value.length;
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+  }
+  const out: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    if (!Reflect.apply(HAS_OWN, value, [i])) {
+      throw new KnoloPluginError(
+        'IMAGE_INVALID',
+        `${label} must not be sparse.`
+      );
+    }
+    out.push(assertNonEmptyPath(value[i], label));
+  }
+  if (value.length !== len) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} must not mutate during validation.`
+    );
+  }
+  return out;
+}
+
 export async function createImageRefresh(options: {
   configPath: string;
   agentId: string;
@@ -31,15 +101,68 @@ export async function createImageRefresh(options: {
   pluginConfig: KnoloPluginConfig;
   graphPaths: readonly string[];
 }): Promise<ImageRefresh> {
+  if (!isPlainRecord(options)) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'Image refresh options must be a plain object.'
+    );
+  }
+  const configPath = assertNonEmptyPath(
+    ownField(options, 'configPath'),
+    'configPath'
+  );
+  const agentId = assertNonEmptyPath(ownField(options, 'agentId'), 'agentId');
+  const loadConfig = ownField(options, 'loadConfig');
+  if (typeof loadConfig !== 'function') {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'loadConfig must be a function.'
+    );
+  }
+  const service = ownField(options, 'service') as
+    | KnoloOpenClawService
+    | undefined;
+  if (
+    !service ||
+    typeof service !== 'object' ||
+    typeof service.mountedFiles !== 'function' ||
+    typeof service.reload !== 'function'
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'service must provide mountedFiles and reload.'
+    );
+  }
+  const graphs = ownField(options, 'graphs');
+  if (!(graphs instanceof Map)) {
+    throw new KnoloPluginError('IMAGE_INVALID', 'graphs must be a Map.');
+  }
+  const pluginConfig = ownField(options, 'pluginConfig') as
+    | KnoloPluginConfig
+    | undefined;
+  if (
+    !isPlainRecord(pluginConfig) ||
+    !Array.isArray(ownField(pluginConfig, 'mounts'))
+  ) {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      'pluginConfig must be a plain object with mounts.'
+    );
+  }
+  const initialGraphPaths = snapshotStringArray(
+    ownField(options, 'graphPaths'),
+    'graphPaths'
+  );
+
   // Stamps move only after the new files match the pins in the config.
   // A rejected reload leaves the previous image loaded and unserved.
   let loaded: LoadedFiles = {
-    config: await stampFile(options.configPath),
-    images: options.service.mountedFiles(),
+    config: await stampFile(configPath),
+    images: service.mountedFiles(),
     policies: await stampFiles(
-      uniquePaths(options.pluginConfig.mounts.map((mount) => mount.policyPath))
+      uniquePaths(pluginConfig.mounts.map((mount) => mount.policyPath))
     ),
-    graphs: await stampFiles(uniquePaths(options.graphPaths)),
+    graphs: await stampFiles(uniquePaths(initialGraphPaths)),
   };
   let tail: Promise<void> = Promise.resolve();
 
@@ -52,11 +175,11 @@ export async function createImageRefresh(options: {
     ) {
       return;
     }
-    const configBefore = await tryStampFile(options.configPath);
-    const config = await options.loadConfig();
+    const configBefore = await tryStampFile(configPath);
+    const config = await (loadConfig as () => Promise<KnoloMcpConfig>)();
     const next = knoloPluginConfig(config);
     const reloaded = {
-      ...options.pluginConfig,
+      ...pluginConfig,
       mounts: next.mounts,
     };
     if (next.grokHome === undefined) {
@@ -65,24 +188,26 @@ export async function createImageRefresh(options: {
       reloaded.grokHome = next.grokHome;
     }
     const policyFiles = policyPaths(config);
-    const graphFiles = karPaths(config, options.agentId);
+    const graphFiles = karPaths(config, agentId);
     const policiesBefore = await tryStampFiles(policyFiles);
     const graphsBefore = await tryStampFiles(graphFiles);
     let pinned: Map<string, PinnedKarGraph>;
     if (graphFiles.length > 0) {
       const candidate = await KnoloOpenClawService.create(reloaded);
-      pinned = await pinConfiguredGraphs(config, candidate, options.agentId);
+      pinned = await pinConfiguredGraphs(config, candidate, agentId);
     } else {
       pinned = new Map();
     }
-    await options.service.reload(reloaded);
-    const images = options.service.mountedFiles();
+    await service.reload(reloaded);
+    // Keep pinned graphs synchronized with the reloaded service even if a
+    // post-reload fallback stat throws.
+    graphs.clear();
+    for (const [id, graph] of pinned) graphs.set(id, graph);
+    const images = service.mountedFiles();
     const policies = policiesBefore ?? (await stampFiles(policyFiles));
-    const graphs = graphsBefore ?? (await stampFiles(graphFiles));
-    const configStamp = configBefore ?? (await stampFile(options.configPath));
-    options.graphs.clear();
-    for (const [id, graph] of pinned) options.graphs.set(id, graph);
-    loaded = { config: configStamp, images, policies, graphs };
+    const graphStamps = graphsBefore ?? (await stampFiles(graphFiles));
+    const configStamp = configBefore ?? (await stampFile(configPath));
+    loaded = { config: configStamp, images, policies, graphs: graphStamps };
   };
 
   return () => {
