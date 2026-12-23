@@ -12,8 +12,186 @@ import {
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROOT = /^sha256-[0-9a-f]{64}$/;
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const TYPED_ARRAY_TO_STRING_TAG = Object.getOwnPropertyDescriptor(
+  OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const DATA_VIEW_BUFFER = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
+  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
+  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
+  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
+  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
+  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  if (REGEXP_SOURCE) {
+    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
+    } catch { /* not TypedArray */ }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+  }
+  if (WEAK_REF_DEREF) {
+    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+  }
+  for (const fn of [
+    STRING_VALUE_OF,
+    NUMBER_VALUE_OF,
+    BOOLEAN_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
+  ]) {
+    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
+      if (grandProto !== null) return false;
+      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+    }
+    if (hasBuiltinBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function snapshotPlainWithAllowedKeys(
+  value: unknown,
+  allowed: readonly string[]
+): Record<string, unknown> | null {
+  if (!isPlainRecord(value)) return null;
+  try {
+    const keys = Object.keys(value);
+    const out: Record<string, unknown> = Object.create(null);
+    for (let i = 0; i < keys.length; i += 1) {
+      const key = keys[i];
+      if (!allowed.includes(key)) return null;
+      Object.defineProperty(out, key, {
+        value: value[key],
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function readDenseArray(value: unknown): unknown[] | null {
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+  } catch {
+    return null;
+  }
+  if (!isArr) return null;
+  try {
+    const arr = value as unknown[];
+    const len = arr.length;
+    if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
+      return null;
+    }
+    if (Object.keys(arr).length < len) return null;
+    const items: unknown[] = [];
+    for (let i = 0; i < len; i += 1) {
+      if (!REFLECT_APPLY(HAS_OWN, arr, [i])) return null;
+      items.push(arr[i]);
+      if (arr.length !== len) return null;
+    }
+    return items;
+  } catch {
+    return null;
+  }
+}
+
 export function isValidCalendarDate(value: string): boolean {
-  if (!DATE.test(value)) return false;
+  if (typeof value !== 'string' || !DATE.test(value)) return false;
   const year = Number(value.slice(0, 4));
   const month = Number(value.slice(5, 7));
   const day = Number(value.slice(8, 10));
@@ -27,10 +205,6 @@ export function isValidCalendarDate(value: string): boolean {
   );
 }
 
-function onlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
-  return Object.keys(value).every((key) => allowed.includes(key));
-}
-
 export type PreparedImage = {
   image: Image;
   knowledgeRoot: string;
@@ -38,20 +212,22 @@ export type PreparedImage = {
 };
 
 export function prepareImage(input: unknown): PreparedImage | null {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const raw = input as Record<string, unknown>;
-  if (!onlyKeys(raw, ['version', 'evidence'])) return null;
-  if (raw.version !== 1 || !Array.isArray(raw.evidence)) return null;
+  const raw = snapshotPlainWithAllowedKeys(input, ['version', 'evidence']);
+  if (!raw) return null;
+  if (raw.version !== 1) return null;
+  const rawEvidence = readDenseArray(raw.evidence);
+  if (!rawEvidence) return null;
   const evidence: { id: string; text: string }[] = [];
   const seen = new Set<string>();
-  for (const item of raw.evidence) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-    const row = item as Record<string, unknown>;
-    if (!onlyKeys(row, ['id', 'text'])) return null;
-    if (typeof row.id !== 'string' || row.id.length === 0 || seen.has(row.id)) return null;
-    if (typeof row.text !== 'string') return null;
-    seen.add(row.id);
-    evidence.push({ id: row.id, text: row.text });
+  for (let i = 0; i < rawEvidence.length; i += 1) {
+    const row = snapshotPlainWithAllowedKeys(rawEvidence[i], ['id', 'text']);
+    if (!row) return null;
+    const id = row.id;
+    const text = row.text;
+    if (typeof id !== 'string' || id.length === 0 || seen.has(id)) return null;
+    if (typeof text !== 'string') return null;
+    seen.add(id);
+    evidence.push({ id, text });
   }
   evidence.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const image: Image = { version: 1, evidence };
@@ -64,23 +240,34 @@ function sortId<T extends { id: string }>(rows: T[]): T[] {
 }
 
 export function prepareGraph(input: unknown): Graph | null {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const raw = input as Record<string, unknown>;
-  if (!onlyKeys(raw, ['version', 'knowledgeRoot', 'provenance', 'nodes', 'relations', 'bindings'])) return null;
-  if (raw.version !== 1 || typeof raw.knowledgeRoot !== 'string' || !ROOT.test(raw.knowledgeRoot)) return null;
-  if (!raw.provenance || typeof raw.provenance !== 'object' || Array.isArray(raw.provenance)) return null;
-  const provenanceRaw = raw.provenance as Record<string, unknown>;
-  if (!onlyKeys(provenanceRaw, ['producer', 'note'])) return null;
-  if (typeof provenanceRaw.producer !== 'string' || provenanceRaw.producer.length === 0) return null;
-  if (provenanceRaw.note !== undefined && typeof provenanceRaw.note !== 'string') return null;
-  if (!Array.isArray(raw.nodes) || !Array.isArray(raw.relations) || !Array.isArray(raw.bindings)) return null;
+  const raw = snapshotPlainWithAllowedKeys(input, [
+    'version',
+    'knowledgeRoot',
+    'provenance',
+    'nodes',
+    'relations',
+    'bindings',
+  ]);
+  if (!raw) return null;
+  const version = raw.version;
+  const knowledgeRoot = raw.knowledgeRoot;
+  if (version !== 1 || typeof knowledgeRoot !== 'string' || !ROOT.test(knowledgeRoot)) return null;
+  const provenanceRaw = snapshotPlainWithAllowedKeys(raw.provenance, ['producer', 'note']);
+  if (!provenanceRaw) return null;
+  const producer = provenanceRaw.producer;
+  const note = provenanceRaw.note;
+  if (typeof producer !== 'string' || producer.length === 0) return null;
+  if (note !== undefined && typeof note !== 'string') return null;
+  const rawNodes = readDenseArray(raw.nodes);
+  const rawRelations = readDenseArray(raw.relations);
+  const rawBindings = readDenseArray(raw.bindings);
+  if (!rawNodes || !rawRelations || !rawBindings) return null;
 
   const nodes: { id: string }[] = [];
   const nodeIds = new Set<string>();
-  for (const item of raw.nodes) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-    const row = item as Record<string, unknown>;
-    if (!onlyKeys(row, ['id'])) return null;
+  for (let i = 0; i < rawNodes.length; i += 1) {
+    const row = snapshotPlainWithAllowedKeys(rawNodes[i], ['id']);
+    if (!row) return null;
     const id = row.id;
     if (typeof id !== 'string' || id.length === 0 || nodeIds.has(id)) return null;
     nodeIds.add(id);
@@ -89,32 +276,35 @@ export function prepareGraph(input: unknown): Graph | null {
 
   const relations: Graph['relations'] = [];
   const relationIds = new Set<string>();
-  for (const item of raw.relations) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-    const row = item as Record<string, unknown>;
-    if (!onlyKeys(row, ['id', 'from', 'relation', 'to'])) return null;
-    if (typeof row.id !== 'string' || row.id.length === 0 || relationIds.has(row.id)) return null;
-    if (typeof row.from !== 'string' || !nodeIds.has(row.from)) return null;
-    if (typeof row.to !== 'string' || !nodeIds.has(row.to)) return null;
-    if (typeof row.relation !== 'string' || row.relation.length === 0) return null;
-    relationIds.add(row.id);
-    relations.push({ id: row.id, from: row.from, relation: row.relation, to: row.to });
+  for (let i = 0; i < rawRelations.length; i += 1) {
+    const row = snapshotPlainWithAllowedKeys(rawRelations[i], ['id', 'from', 'relation', 'to']);
+    if (!row) return null;
+    const id = row.id;
+    const from = row.from;
+    const to = row.to;
+    const relation = row.relation;
+    if (typeof id !== 'string' || id.length === 0 || relationIds.has(id)) return null;
+    if (typeof from !== 'string' || !nodeIds.has(from)) return null;
+    if (typeof to !== 'string' || !nodeIds.has(to)) return null;
+    if (typeof relation !== 'string' || relation.length === 0) return null;
+    relationIds.add(id);
+    relations.push({ id, from, relation, to });
   }
 
   const bindings: EvidenceBinding[] = [];
   const bindingIds = new Set<string>();
-  for (const item of raw.bindings) {
-    const binding = normalizeBinding(item, nodeIds, bindingIds);
+  for (let i = 0; i < rawBindings.length; i += 1) {
+    const binding = normalizeBinding(rawBindings[i], nodeIds, bindingIds);
     if (!binding) return null;
     bindingIds.add(binding.id);
     bindings.push(binding);
   }
 
-  const provenance: Graph['provenance'] = { producer: provenanceRaw.producer };
-  if (provenanceRaw.note !== undefined) provenance.note = provenanceRaw.note;
+  const provenance: Graph['provenance'] = { producer };
+  if (note !== undefined) provenance.note = note;
   return {
     version: 1,
-    knowledgeRoot: raw.knowledgeRoot,
+    knowledgeRoot,
     provenance,
     nodes: sortId(nodes),
     relations: sortId(relations),
@@ -123,46 +313,71 @@ export function prepareGraph(input: unknown): Graph | null {
 }
 
 function normalizeBinding(item: unknown, nodeIds: Set<string>, bindingIds: Set<string>): EvidenceBinding | null {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-  const row = item as Record<string, unknown>;
-  if (!onlyKeys(row, ['id', 'nodeId', 'evidenceId', 'requirements', 'authority', 'unauthorized', 'validFrom', 'validUntil', 'provenance'])) return null;
-  if (typeof row.id !== 'string' || row.id.length === 0 || bindingIds.has(row.id)) return null;
-  if (typeof row.nodeId !== 'string' || !nodeIds.has(row.nodeId)) return null;
-  if (typeof row.evidenceId !== 'string' || row.evidenceId.length === 0) return null;
-  if (!Array.isArray(row.requirements)) return null;
+  const row = snapshotPlainWithAllowedKeys(item, [
+    'id',
+    'nodeId',
+    'evidenceId',
+    'requirements',
+    'authority',
+    'unauthorized',
+    'validFrom',
+    'validUntil',
+    'provenance',
+  ]);
+  if (!row) return null;
+  const id = row.id;
+  const nodeId = row.nodeId;
+  const evidenceId = row.evidenceId;
+  if (typeof id !== 'string' || id.length === 0 || bindingIds.has(id)) return null;
+  if (typeof nodeId !== 'string' || !nodeIds.has(nodeId)) return null;
+  if (typeof evidenceId !== 'string' || evidenceId.length === 0) return null;
+  const rawReqs = readDenseArray(row.requirements);
+  if (!rawReqs) return null;
   const requirements: string[] = [];
   const seenReq = new Set<string>();
-  for (const requirement of row.requirements) {
+  for (let i = 0; i < rawReqs.length; i += 1) {
+    const requirement = rawReqs[i];
     if (typeof requirement !== 'string' || requirement.length === 0 || seenReq.has(requirement)) return null;
     seenReq.add(requirement);
     requirements.push(requirement);
   }
   requirements.sort();
   const binding: EvidenceBinding = {
-    id: row.id,
-    nodeId: row.nodeId,
-    evidenceId: row.evidenceId,
+    id,
+    nodeId,
+    evidenceId,
     requirements,
   };
-  if (row.authority !== undefined) {
-    if (typeof row.authority !== 'number' || !Number.isSafeInteger(row.authority)) return null;
-    binding.authority = row.authority;
+  const authority = row.authority;
+  if (authority !== undefined) {
+    if (
+      typeof authority !== 'number' ||
+      !Number.isSafeInteger(authority) ||
+      Object.is(authority, -0)
+    ) {
+      return null;
+    }
+    binding.authority = authority;
   }
-  if (row.unauthorized !== undefined) {
-    if (row.unauthorized !== true && row.unauthorized !== false) return null;
-    if (row.unauthorized === true) binding.unauthorized = true;
+  const unauthorized = row.unauthorized;
+  if (unauthorized !== undefined) {
+    if (unauthorized !== true && unauthorized !== false) return null;
+    if (unauthorized === true) binding.unauthorized = true;
   }
-  if (row.validFrom !== undefined) {
-    if (typeof row.validFrom !== 'string' || !isValidCalendarDate(row.validFrom)) return null;
-    binding.validFrom = row.validFrom;
+  const validFrom = row.validFrom;
+  if (validFrom !== undefined) {
+    if (typeof validFrom !== 'string' || !isValidCalendarDate(validFrom)) return null;
+    binding.validFrom = validFrom;
   }
-  if (row.validUntil !== undefined) {
-    if (typeof row.validUntil !== 'string' || !isValidCalendarDate(row.validUntil)) return null;
-    binding.validUntil = row.validUntil;
+  const validUntil = row.validUntil;
+  if (validUntil !== undefined) {
+    if (typeof validUntil !== 'string' || !isValidCalendarDate(validUntil)) return null;
+    binding.validUntil = validUntil;
   }
-  if (row.provenance !== undefined) {
-    if (typeof row.provenance !== 'string' || row.provenance.length === 0) return null;
-    binding.provenance = row.provenance;
+  const provenance = row.provenance;
+  if (provenance !== undefined) {
+    if (typeof provenance !== 'string' || provenance.length === 0) return null;
+    binding.provenance = provenance;
   }
   return binding;
 }
