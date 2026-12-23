@@ -43,4 +43,17 @@ test('validateMemoryLabels and matchesMemoryLabels reject non-array inputs and s
     () => validateMemoryLabels(revokedLabels),
     /Memory labels must be a string or an array of strings/
   );
+
+  // Real empty array (length +0) remains valid, while a Proxy reporting -0 length is rejected.
+  assert.deepEqual(validateMemoryLabels([]), []);
+  const negZeroLen = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === 'length') return -0;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () => validateMemoryLabels(negZeroLen),
+    /Memory labels must be a string or an array of strings/
+  );
 });

@@ -56,7 +56,12 @@ export function validateMemoryLabels(
     } catch {
       throw new Error('Memory labels must be a string or an array of strings.');
     }
-    if (typeof len !== 'number' || !Number.isSafeInteger(len) || len < 0) {
+    if (
+      typeof len !== 'number' ||
+      !Number.isSafeInteger(len) ||
+      len < 0 ||
+      Object.is(len, -0)
+    ) {
       throw new Error('Memory labels must be a string or an array of strings.');
     }
     for (let i = 0; i < len; i += 1) {
