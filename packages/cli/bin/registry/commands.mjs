@@ -597,20 +597,24 @@ export function parsePublishArgs(args) {
     }
     if (arg === '--category') {
       const value = args[++i];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error('Missing value for --category');
       }
       flags.categories = [...(flags.categories ?? []), value];
       continue;
     }
     if (valueFlags.has(arg)) {
+      const key = valueFlags.get(arg);
+      if (Object.hasOwn(flags, key)) {
+        throw new Error(`Duplicate flag for publish: ${arg}`);
+      }
       const value = args[++i];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
-      flags[valueFlags.get(arg)] = value;
+      flags[key] = value;
       continue;
     }
-    if (arg.startsWith('--'))
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
       throw new Error(`Unknown flag for publish: ${arg}`);
     positional.push(arg);
   }
@@ -655,13 +659,16 @@ export function parseYankArgs(args) {
       continue;
     }
     if (arg === '--registry') {
+      if (Object.hasOwn(flags, 'registry'))
+        throw new Error('Duplicate flag for yank: --registry');
       const value = args[++i];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error('Missing value for --registry');
       flags.registry = value;
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown flag for yank: ${arg}`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
+      throw new Error(`Unknown flag for yank: ${arg}`);
     positional.push(arg);
   }
   if (positional.length !== 1)
@@ -1197,13 +1204,17 @@ export function parseAddArgs(args) {
       continue;
     }
     if (['--out', '--registry'].includes(arg)) {
+      const key = arg.slice(2);
+      if (Object.hasOwn(flags, key))
+        throw new Error(`Duplicate flag for add: ${arg}`);
       const value = args[++i];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
-      flags[arg.slice(2)] = value;
+      flags[key] = value;
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown flag for add: ${arg}`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
+      throw new Error(`Unknown flag for add: ${arg}`);
     positional.push(arg);
   }
   if (positional.length !== 1)
@@ -1222,13 +1233,17 @@ export function parseLoginArgs(args) {
       continue;
     }
     if (arg === '--token' || arg === '--registry') {
+      const key = arg.slice(2);
+      if (Object.hasOwn(flags, key))
+        throw new Error(`Duplicate flag for login: ${arg}`);
       const value = args[++i];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
-      flags[arg.slice(2)] = value;
+      flags[key] = value;
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown flag for login: ${arg}`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
+      throw new Error(`Unknown flag for login: ${arg}`);
     throw new Error(
       'Usage: knolo login [--token kno_…] [--stdin] [--registry <url>]'
     );
@@ -1273,13 +1288,16 @@ export function parseSearchArgs(args) {
       continue;
     }
     if (['--format', '--license', '--registry'].includes(arg)) {
+      const key = arg.slice(2);
+      if (Object.hasOwn(flags, key))
+        throw new Error(`Duplicate flag for search: ${arg}`);
       const value = args[++i];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error(`Missing value for ${arg}`);
-      flags[arg.slice(2)] = value;
+      flags[key] = value;
       continue;
     }
-    if (arg.startsWith('--'))
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
       throw new Error(`Unknown flag for search: ${arg}`);
     positional.push(arg);
   }
@@ -1309,13 +1327,16 @@ export function parseInfoArgs(args) {
       continue;
     }
     if (arg === '--registry') {
+      if (Object.hasOwn(flags, 'registry'))
+        throw new Error('Duplicate flag for info: --registry');
       const value = args[++i];
-      if (value === undefined || value.startsWith('--'))
+      if (value === undefined || !value.trim() || value.startsWith('--'))
         throw new Error('Missing value for --registry');
       flags.registry = value;
       continue;
     }
-    if (arg.startsWith('--')) throw new Error(`Unknown flag for info: ${arg}`);
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1))
+      throw new Error(`Unknown flag for info: ${arg}`);
     positional.push(arg);
   }
   if (positional.length !== 1)
