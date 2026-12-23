@@ -186,7 +186,7 @@ export function applyKnowledgeSyncMergeV5(
   // Both default roots describe the same derivation over different object sets.
   if (usesDefaultLexicalView(localImage) && usesDefaultLexicalView(remoteImage)) {
     const objectIds = [...ancestorImage.objects.map((object) => object.id), ...seenObjectIds];
-    views.lexical = lexicalViewRootV5(objectIds.sort((a, b) => a.localeCompare(b)));
+    views.lexical = lexicalViewRootV5(objectIds.sort());
   }
   const commitOverrides = {
     views,

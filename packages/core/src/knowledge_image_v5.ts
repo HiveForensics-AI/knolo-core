@@ -294,7 +294,7 @@ export function createKnowledgeImageV5(
     if (!objectById.has(object.id)) objectById.set(object.id, object);
   }
   const objects = [...objectById.values()].sort((a, b) =>
-    a.id.localeCompare(b.id)
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   );
 
   const objectPayload = canonicalCbor(

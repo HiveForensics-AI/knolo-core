@@ -144,13 +144,19 @@ test('V5 divergent merge planning is deterministic and identifies target conflic
   assert.throws(() => applyKnowledgeSyncMergeV5(local, remote, base, { plan, resolution: { decisions: [] }, authorize: () => true }, keyringRoot, keyringRoot, keyringRoot), /unresolved/i);
 });
 
-test('V5 merges derive the default lexical view from all retained objects', () => {
+test('V5 merges derive the default lexical view in object ID code-unit order', (t) => {
   const chunk = (text) => ({ kind: 'chunk', bytes: new TextEncoder().encode(text), meta: {} });
   const base = createKnowledgeImageV5({ objects: [chunk('Guide')] });
-  // Digest prefixes aa and b make different sort orders visible under Danish collation.
   const local = createKnowledgeImageV5({ baseImage: base, objects: [chunk('Public schedule 148')] });
   const remote = createKnowledgeImageV5({ baseImage: base, objects: [chunk('Public schedule 4')] });
+  // Danish collation puts the aa digest after b, regardless of the test host's locale.
+  const danish = new Intl.Collator('da');
+  t.mock.method(String.prototype, 'localeCompare', function (other) {
+    return danish.compare(this, other);
+  });
   const expected = createKnowledgeImageV5({ objects: [...local.objects, ...remote.objects] });
+  const ids = expected.objects.map((object) => object.id);
+  assert.deepEqual(ids, [...ids].sort());
   const plan = planKnowledgeSyncMergeV5(local, remote, base);
   for (const choice of ['local', 'remote']) {
     const merged = applyKnowledgeSyncMergeV5(local, remote, base, {
