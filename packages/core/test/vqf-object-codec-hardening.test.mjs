@@ -107,3 +107,24 @@ test('VQF object codec rejects non-plain, exotic, inherited, non-boolean sourceS
     RangeError
   );
 });
+
+function strippedWeak(extra = {}) {
+  return [new WeakRef({}), new FinalizationRegistry(() => {})].map((value) =>
+    Object.assign(Object.setPrototypeOf(value, Object.prototype), extra)
+  );
+}
+
+function revokedProxy() {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+}
+
+test('rejects prototype-stripped weak built-ins and revoked proxies', () => {
+  for (const bad of [...strippedWeak(), revokedProxy()]) {
+    assert.throws(
+      () => decodeVqfObjectPayload(makeLogicalObjectPayload(), bad),
+      /options|limits/i
+    );
+  }
+});
