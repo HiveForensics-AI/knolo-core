@@ -311,3 +311,101 @@ test('manifest requires auditDir to match the runtime schema', async () => {
   );
   assert.equal(manifest.configSchema.required.includes('auditDir'), true);
 });
+
+test('tool context helpers fail closed on missing, malformed, or async contexts', async () => {
+  const ok = () => {};
+  const stale = async () => Promise.reject(new Error('stale'));
+  const arrayCtx = Object.assign([], {
+    memoryAudience: { agentId: 'support-agent' },
+    assertInvocationCurrent: ok,
+  });
+  for (const bad of [
+    ...[undefined, null, 'bad', arrayCtx, { memoryAudience: null }],
+    { memoryAudience: ['support-agent'] },
+    { memoryAudience: { agentId: '' } },
+    { memoryAudience: { agentId: '   ' } },
+  ]) {
+    assert.equal(callerFromToolContext(bad), undefined);
+  }
+  for (const sessionId of ['', '   ']) {
+    assert.deepEqual(
+      callerFromToolContext({ memoryAudience: { agentId: 'a', sessionId } }),
+      { agentId: 'a' }
+    );
+  }
+
+  let ran = false;
+  for (const bad of [
+    ...[undefined, null, 'bad', arrayCtx],
+    { assertInvocationCurrent: ok, assertMemoryAudienceCurrent: 'bad' },
+    { assertInvocationCurrent: ok, assertMemoryAudienceCurrent: null },
+    { assertInvocationCurrent: stale },
+    { assertInvocationCurrent: ok, assertMemoryAudienceCurrent: stale },
+  ]) {
+    await assert.rejects(
+      executeWithCurrentToolContext(bad, async () => ((ran = true), 'nope')),
+      (e) => e instanceof KnoloPluginError && e.code === 'ACCESS_DENIED'
+    );
+  }
+  assert.equal(ran, false);
+
+  let reads = 0;
+  let boundThis;
+  const getterCtx = {
+    get assertInvocationCurrent() {
+      return ++reads <= 2
+        ? function () {
+            boundThis = this;
+          }
+        : 'bad';
+    },
+  };
+  assert.equal(
+    await executeWithCurrentToolContext(getterCtx, async () => 'ok'),
+    'ok'
+  );
+  assert.equal(reads, 2);
+  assert.equal(boundThis, getterCtx);
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const customProtoCtx = Object.assign(
+    Object.create({
+      memoryAudience: { agentId: 'support-agent' },
+      assertInvocationCurrent: ok,
+    }),
+    {
+      memoryAudience: { agentId: 'support-agent' },
+      assertInvocationCurrent: ok,
+    }
+  );
+  const exoticCtxs = [
+    revoked.proxy,
+    customProtoCtx,
+    new Date(),
+    new Error('x'),
+    Object.setPrototypeOf(new Error('stripped'), Object.prototype),
+    new WeakRef({}),
+    new FinalizationRegistry(() => {}),
+  ];
+  for (const exotic of exoticCtxs) {
+    assert.equal(callerFromToolContext(exotic), undefined);
+    await assert.rejects(
+      executeWithCurrentToolContext(exotic, async () => 'nope'),
+      (e) => e instanceof KnoloPluginError && e.code === 'ACCESS_DENIED'
+    );
+  }
+  const nullProtoCtx = Object.assign(Object.create(null), {
+    memoryAudience: Object.assign(Object.create(null), {
+      agentId: 'support-agent',
+    }),
+    assertInvocationCurrent: ok,
+  });
+  assert.deepEqual(callerFromToolContext(nullProtoCtx), {
+    agentId: 'support-agent',
+  });
+  assert.equal(
+    await executeWithCurrentToolContext(nullProtoCtx, async () => 'ok-null'),
+    'ok-null'
+  );
+});
