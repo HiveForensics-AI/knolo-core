@@ -6,7 +6,7 @@
  * A packed Cortex trace is an integrity check. It does not mean a claim is proven.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadCoreModule } from './load-core.mjs';
@@ -112,7 +112,7 @@ async function packageResearch(flags) {
     );
   }
   const resolvedOut = path.resolve(process.cwd(), outPath);
-  if (existsSync(resolvedOut))
+  if (lstatSync(resolvedOut, { throwIfNoEntry: false }))
     throw new Error(`Refusing to overwrite ${outPath}`);
 
   const names = new Set();
@@ -263,7 +263,7 @@ async function verifyResearch(flags) {
   if (packs.length !== 1) {
     throw new Error('RESEARCH_PACK_INVALID: the image needs one research-pack object.');
   }
-  const agent = packs[0].meta.agent;
+  const agent = Object.hasOwn(packs[0].meta, 'agent') ? packs[0].meta.agent : undefined;
   if (typeof agent !== 'string' || !AGENT.test(agent)) {
     throw new Error('RESEARCH_PACK_INVALID: the research pack has no caller.');
   }
@@ -286,13 +286,16 @@ async function verifyResearch(flags) {
     } catch (error) {
       throw coded(error, 'COMPOSITION_INVALID');
     }
-    if (compositions[0].meta.compositionRoot !== parsed.compositionRoot) {
+    const storedCompositionRoot = Object.hasOwn(compositions[0].meta, 'compositionRoot')
+      ? compositions[0].meta.compositionRoot
+      : undefined;
+    if (storedCompositionRoot !== parsed.compositionRoot) {
       throw new Error('COMPOSITION_ROOT_MISMATCH: Stored compositionRoot does not match the record.');
     }
     if (flags.cited.length > parsed.members.length) {
       throw new Error('RESEARCH_PACK_INVALID: more --cited files than composition members.');
     }
-    const material = {};
+    const material = Object.create(null);
     for (let index = 0; index < flags.cited.length; index += 1) {
       const member = parsed.members[index];
       const citedBytes = new Uint8Array(readBounded(flags.cited[index], KAR_CLI_MAX_IMAGE_BYTES));
@@ -318,7 +321,10 @@ async function verifyResearch(flags) {
       };
     });
     const cite = members.find((member) => member.alias === 'cite');
-    if (cite && compositions[0].meta.citedStateRoot !== cite.stateRoot) {
+    const storedCitedRoot = Object.hasOwn(compositions[0].meta, 'citedStateRoot')
+      ? compositions[0].meta.citedStateRoot
+      : undefined;
+    if (cite && storedCitedRoot !== cite.stateRoot) {
       throw new Error('COMPOSITION_DIGEST_MISMATCH: Stored citedStateRoot does not match the record.');
     }
   } else if (flags.requireMaterial && flags.cited.length > 0) {
@@ -353,13 +359,19 @@ async function verifyResearch(flags) {
         ...(graph === undefined ? {} : { graph }),
       });
       if (!verified.ok) throw new Error(`${verified.code}: ${verified.message}`);
-      if (traces[0].meta.traceRoot !== verified.traceRoot) {
+      const storedTraceRoot = Object.hasOwn(traces[0].meta, 'traceRoot')
+        ? traces[0].meta.traceRoot
+        : undefined;
+      if (storedTraceRoot !== verified.traceRoot) {
         throw new Error('CORTEX_ROOT_MISMATCH: Stored traceRoot does not match the trace.');
       }
       traceRoot = verified.traceRoot;
       traceChecked = true;
     } else {
-      traceRoot = typeof traces[0].meta.traceRoot === 'string' ? traces[0].meta.traceRoot : null;
+      const storedTraceRoot = Object.hasOwn(traces[0].meta, 'traceRoot')
+        ? traces[0].meta.traceRoot
+        : undefined;
+      traceRoot = typeof storedTraceRoot === 'string' ? storedTraceRoot : null;
     }
   }
 
@@ -424,7 +436,13 @@ async function verifyResearch(flags) {
 }
 
 function byRole(image, role) {
-  return image.objects.filter((object) => object.meta && object.meta.role === role);
+  return image.objects.filter(
+    (object) =>
+      object.meta &&
+      typeof object.meta === 'object' &&
+      Object.hasOwn(object.meta, 'role') &&
+      object.meta.role === role
+  );
 }
 
 function parseJson(bytes, code) {
@@ -445,16 +463,14 @@ function coded(error, fallback) {
 }
 
 function writeNewFile(resolved, display, bytes) {
+  if (lstatSync(resolved, { throwIfNoEntry: false })) {
+    throw new Error(`Refusing to overwrite ${display}`);
+  }
   try {
     writeFileSync(resolved, bytes, { flag: 'wx' });
   } catch (error) {
     if (error && error.code === 'EEXIST') {
       throw new Error(`Refusing to overwrite ${display}`);
-    }
-    try {
-      unlinkSync(resolved);
-    } catch {
-      // The original write error is the one to surface.
     }
     throw error;
   }
@@ -554,14 +570,14 @@ function parseVerifyFlags(argv) {
     }
     if (arg === '--cited') {
       const value = argv[index + 1];
-      if (value === undefined || value.startsWith('--')) {
+      if (value === undefined || !value.trim() || value.startsWith('--')) {
         throw new Error('Missing value for --cited');
       }
       flags.cited.push(value);
       index += 1;
       continue;
     }
-    if (arg.startsWith('--')) {
+    if (arg.startsWith('--') || (arg.startsWith('-') && arg.length > 1)) {
       throw new Error(`Unknown option ${arg}.\n${VERIFY_USAGE}`);
     }
     if (flags.image) throw new Error(`Unexpected argument "${arg}".\n${VERIFY_USAGE}`);
@@ -608,17 +624,17 @@ function parseFlags(argv) {
       throw new Error(`Unknown option --${key}.\n${USAGE}`);
     }
     const value = argv[index + 1];
-    if (value === undefined || value.startsWith('--')) {
+    if (value === undefined || !value.trim() || value.startsWith('--')) {
       throw new Error(`Missing value for --${key}`);
     }
     index += 1;
     if (key === 'source') flags.sources.push(value);
-    else if (key === 'question') flags.question = value;
-    else if (key === 'agent') flags.agent = value;
-    else if (key === 'out') flags.out = value;
-    else if (key === 'cite') flags.cite = value;
-    else if (key === 'trace') flags.trace = value;
-    else if (key === 'graph') flags.graph = value;
+    else {
+      if (Object.hasOwn(flags, key)) {
+        throw new Error(`Duplicate option --${key}.\n${USAGE}`);
+      }
+      flags[key] = value;
+    }
   }
   return flags;
 }
