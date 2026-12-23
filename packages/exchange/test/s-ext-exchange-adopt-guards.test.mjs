@@ -25,22 +25,45 @@ test('adoptExchangeReceipt rejects exotic/prototype-stripped built-ins for confi
   Object.setPrototypeOf(strippedErr, null);
   const tagSpoofedErr = Object.assign(new Error('spoof'), {
     [Symbol.toStringTag]: 'Object',
-    policy: { adopt: 'allow', receive: { senders: ['agent-a'], maxBytes: 1024 } },
+    policy: {
+      adopt: 'allow',
+      receive: { senders: ['agent-a'], maxBytes: 1024 },
+    },
     identity: { principal: 'agent-b' },
   });
   const reparentedDate = new Date();
   Object.setPrototypeOf(reparentedDate, Object.prototype);
 
   const validInput = { receiptId: 'r1', storePath: 'store.v5' };
-  await assert.rejects(() => adoptExchangeReceipt(strippedErr, validInput), /config must be an object/);
-  await assert.rejects(() => adoptExchangeReceipt(tagSpoofedErr, validInput), /config must be an object/);
-  await assert.rejects(() => adoptExchangeReceipt(reparentedDate, validInput), /config must be an object/);
+  await assert.rejects(
+    () => adoptExchangeReceipt(strippedErr, validInput),
+    /config must be an object/
+  );
+  await assert.rejects(
+    () => adoptExchangeReceipt(tagSpoofedErr, validInput),
+    /config must be an object/
+  );
+  await assert.rejects(
+    () => adoptExchangeReceipt(reparentedDate, validInput),
+    /config must be an object/
+  );
 
   const validCfg = makeValidConfig();
-  await assert.rejects(() => adoptExchangeReceipt(validCfg, strippedErr), /input must be an object/);
-  await assert.rejects(() => adoptExchangeReceipt(validCfg, reparentedDate), /input must be an object/);
-  const fakeArgs = (function () { return arguments; })();
-  await assert.rejects(() => adoptExchangeReceipt(validCfg, fakeArgs), /input must be an object/);
+  await assert.rejects(
+    () => adoptExchangeReceipt(validCfg, strippedErr),
+    /input must be an object/
+  );
+  await assert.rejects(
+    () => adoptExchangeReceipt(validCfg, reparentedDate),
+    /input must be an object/
+  );
+  const fakeArgs = (function () {
+    return arguments;
+  })();
+  await assert.rejects(
+    () => adoptExchangeReceipt(validCfg, fakeArgs),
+    /input must be an object/
+  );
 
   const rejected = Promise.reject(new Error('probe'));
   rejected.catch(() => {});
@@ -80,21 +103,57 @@ test('adoptExchangeReceipt validates own receive policy senders, maxBytes, and i
     const rPath = receiptPath(dir, receiptId);
     await mkdir(path.dirname(rPath), { recursive: true });
     await writeFile(rPath, new Uint8Array([0xa0]));
-    const validInput = { receiptId, storePath: path.join(dir, 'store.v5'), homeDir: dir };
+    const validInput = {
+      receiptId,
+      storePath: path.join(dir, 'store.v5'),
+      homeDir: dir,
+    };
 
     const sparseSenders = new Array(2);
     sparseSenders[0] = 'agent-a';
     await assert.rejects(
-      () => adoptExchangeReceipt(makeValidConfig({ policy: { adopt: 'allow', receive: { senders: sparseSenders, maxBytes: 1024 } } }), validInput),
-      /senders must contain strings/,
+      () =>
+        adoptExchangeReceipt(
+          makeValidConfig({
+            policy: {
+              adopt: 'allow',
+              receive: { senders: sparseSenders, maxBytes: 1024 },
+            },
+          }),
+          validInput
+        ),
+      /senders must contain strings/
     );
     await assert.rejects(
-      () => adoptExchangeReceipt(makeValidConfig({ policy: { adopt: 'allow', receive: { senders: ['agent-a'], maxBytes: -0 } } }), validInput),
-      /maxBytes must be a positive safe integer/,
+      () =>
+        adoptExchangeReceipt(
+          makeValidConfig({
+            policy: {
+              adopt: 'allow',
+              receive: { senders: ['agent-a'], maxBytes: -0 },
+            },
+          }),
+          validInput
+        ),
+      /maxBytes must be a positive safe integer/
     );
     await assert.rejects(
-      () => adoptExchangeReceipt(makeValidConfig({ identity: Object.create({ principal: 'agent-b' }) }), validInput),
-      /principal must be a non-empty string/,
+      () =>
+        adoptExchangeReceipt(
+          makeValidConfig({
+            identity: Object.create({ principal: 'agent-b' }),
+          }),
+          validInput
+        ),
+      /identity config must be an object/
+    );
+    await assert.rejects(
+      () =>
+        adoptExchangeReceipt(
+          makeValidConfig({ identity: Object.create(null) }),
+          validInput
+        ),
+      /principal must be a non-empty string/
     );
   } finally {
     await rm(dir, { recursive: true, force: true });
