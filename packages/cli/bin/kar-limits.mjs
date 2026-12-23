@@ -103,24 +103,57 @@ export function readBoundedText(file, maxBytes = KAR_CLI_MAX_TEXT_BYTES) {
   }
 }
 
-function assertNoOwnProto(root, file) {
+export function assertNoOwnProto(root, file = '<input>') {
   const stack = [root];
+  const seen = new Set();
   while (stack.length > 0) {
     const current = stack.pop();
     if (typeof current !== 'object' || current === null) continue;
-    if (Array.isArray(current)) {
-      for (let i = 0; i < current.length; i += 1) {
-        stack.push(current[i]);
+    if (seen.has(current)) continue;
+    seen.add(current);
+
+    let hasOwnProto = false;
+    let children;
+    try {
+      hasOwnProto = Object.prototype.hasOwnProperty.call(current, '__proto__');
+      if (!hasOwnProto) {
+        if (Array.isArray(current)) {
+          const len = current.length;
+          children = [];
+          for (let i = 0; i < len; i += 1) {
+            children.push(current[i]);
+          }
+        } else {
+          children = [];
+          for (const key of Object.keys(current)) {
+            if (key === '__proto__') {
+              hasOwnProto = true;
+              break;
+            }
+            children.push(current[key]);
+          }
+        }
+        if (
+          !hasOwnProto &&
+          Object.prototype.hasOwnProperty.call(current, '__proto__')
+        ) {
+          hasOwnProto = true;
+        }
       }
-      continue;
+    } catch (error) {
+      throw new Error(
+        `KAR_INPUT_JSON_INVALID: ${file} contains an unreadable object.`,
+        { cause: error }
+      );
     }
-    if (Object.prototype.hasOwnProperty.call(current, '__proto__')) {
+
+    if (hasOwnProto) {
       throw new Error(
         `KAR_INPUT_JSON_INVALID: ${file} must not contain an own __proto__ property.`
       );
     }
-    for (const key of Object.keys(current)) {
-      stack.push(current[key]);
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      stack.push(children[i]);
     }
   }
 }

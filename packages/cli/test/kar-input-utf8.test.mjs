@@ -11,7 +11,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readBoundedJson, readBoundedText } from '../bin/kar-limits.mjs';
+import {
+  assertNoOwnProto,
+  readBoundedJson,
+  readBoundedText,
+} from '../bin/kar-limits.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cliPath = path.resolve(here, '../bin/knolo.mjs');
@@ -187,4 +191,66 @@ test('readBoundedJson rejects top-level, nested, and unicode-escaped own __proto
   let cursor = readBoundedJson(deepGoodFile);
   for (let i = 0; i < depth; i += 1) cursor = cursor[0];
   assert.deepEqual(cursor, { value: '__proto__' });
+});
+
+test('assertNoOwnProto guards Array.isArray and traversal inside try for revoked proxies while rejecting own __proto__', () => {
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+
+  for (const target of [revoked, { nested: [revoked] }]) {
+    assert.throws(
+      () => assertNoOwnProto(target, 'revoked.json'),
+      (error) =>
+        !(error instanceof TypeError) &&
+        error.message ===
+          'KAR_INPUT_JSON_INVALID: revoked.json contains an unreadable object.' &&
+        error.cause instanceof TypeError
+    );
+  }
+
+  // Proxy that passes hasOwnProperty('__proto__') and revokes right before Array.isArray.
+  let revokeDuringCheck;
+  const revokingMidCheck = Proxy.revocable(
+    {},
+    {
+      getOwnPropertyDescriptor(target, prop) {
+        if (prop === '__proto__') {
+          revokeDuringCheck();
+          return undefined;
+        }
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      },
+    }
+  );
+  revokeDuringCheck = revokingMidCheck.revoke;
+  assert.throws(
+    () => assertNoOwnProto(revokingMidCheck.proxy, 'mid-revoke.json'),
+    (error) =>
+      !(error instanceof TypeError) &&
+      error.message ===
+        'KAR_INPUT_JSON_INVALID: mid-revoke.json contains an unreadable object.' &&
+      error.cause instanceof TypeError
+  );
+
+  // Own __proto__ on both plain objects and arrays is still rejected.
+  const objWithProto = JSON.parse('{"__proto__":{"polluted":true}}');
+  assert.throws(
+    () => assertNoOwnProto(objWithProto, 'obj.json'),
+    (error) =>
+      error.message ===
+      'KAR_INPUT_JSON_INVALID: obj.json must not contain an own __proto__ property.'
+  );
+
+  const arrWithProto = [];
+  Object.defineProperty(arrWithProto, '__proto__', {
+    value: { polluted: true },
+    enumerable: true,
+    configurable: true,
+  });
+  assert.throws(
+    () => assertNoOwnProto(arrWithProto, 'arr.json'),
+    (error) =>
+      error.message ===
+      'KAR_INPUT_JSON_INVALID: arr.json must not contain an own __proto__ property.'
+  );
 });
