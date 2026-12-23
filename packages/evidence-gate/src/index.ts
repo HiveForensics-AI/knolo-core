@@ -260,7 +260,23 @@ function isImage(
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isDenseArray(value: unknown): value is unknown[] {
+  if (!Array.isArray(value)) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.prototype.hasOwnProperty.call(value, index)) return false;
+  }
+  return true;
 }
 
 function hasOwn(value: object, key: string): boolean {
@@ -271,7 +287,13 @@ function normalizeLimits(
   input: Partial<EvidenceGateLimitsV1> | undefined
 ): EvidenceGateLimitsV1 {
   if (input === undefined) return { ...DEFAULT_EVIDENCE_GATE_LIMITS_V1 };
-  if (!isPlainRecord(input))
+  if (
+    !isRecordObject(input) ||
+    input instanceof Date ||
+    input instanceof RegExp ||
+    input instanceof Map ||
+    input instanceof Set
+  )
     throw new Error('Evidence Gate limits must be an object.');
   const allowed = new Set<keyof EvidenceGateLimitsV1>([
     'maxClaims',
@@ -303,7 +325,7 @@ function validateRequest(
   if (typeof request.principal !== 'string' || !request.principal.trim())
     throw new Error('Evidence Gate principal must be non-empty.');
   if (
-    !Array.isArray(request.claims) ||
+    !isDenseArray(request.claims) ||
     request.claims.length === 0 ||
     request.claims.length > limits.maxClaims
   )
@@ -316,7 +338,7 @@ function validateRequest(
   )
     throw new Error('Evidence Gate onConflict must be contested or abstain.');
   if (
-    !Array.isArray(request.policy.requireEvidenceFor) ||
+    !isDenseArray(request.policy.requireEvidenceFor) ||
     new Set(request.policy.requireEvidenceFor).size !==
       request.policy.requireEvidenceFor.length ||
     request.policy.requireEvidenceFor.some(
@@ -367,7 +389,7 @@ function validateRequest(
         `Evidence Gate claim ${claim.id} has an unsupported modality.`
       );
     if (
-      !Array.isArray(claim.evidence) ||
+      !isDenseArray(claim.evidence) ||
       claim.evidence.length > limits.maxEvidencePerClaim
     )
       throw new Error(
@@ -382,7 +404,8 @@ function validateReference(
   image: KnowledgeImageV5
 ): void {
   if (
-    !reference ||
+    !isPlainRecord(reference) ||
+    !hasOwn(reference, 'objectId') ||
     typeof reference.objectId !== 'string' ||
     !reference.objectId
   )
