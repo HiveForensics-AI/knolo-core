@@ -13,7 +13,12 @@ function assertHasLookup(
   if (!value || typeof value !== 'object') {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  const hasFn = (value as { has?: unknown }).has;
+  let hasFn: unknown;
+  try {
+    hasFn = (value as { has?: unknown }).has;
+  } catch {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
   if (typeof hasFn !== 'function') {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
@@ -25,20 +30,46 @@ function assertDenseArray<T>(
   path: string,
   message: string
 ): T[] {
-  if (!Array.isArray(value)) {
+  let isArr = false;
+  let length = 0;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+    if (isArr) {
+      length = (value as unknown[]).length;
+    }
+  } catch {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  const length = value.length;
+  if (
+    !isArr ||
+    typeof length !== 'number' ||
+    !Number.isSafeInteger(length) ||
+    length < 0 ||
+    Object.is(length, -0)
+  ) {
+    throw new KiteError('KITE_RULES_INVALID', message, path);
+  }
+  const arr = value as unknown[];
   const snapshot = new Array<T>(length);
   for (let i = 0; i < length; i += 1) {
-    if (!hasOwn(value, i)) {
+    let present = false;
+    try {
+      present = hasOwn(arr, i);
+    } catch {
+      throw new KiteError('KITE_RULES_INVALID', message, path);
+    }
+    if (!present) {
       throw new KiteError(
         'KITE_RULES_INVALID',
         `Sparse array element at ${path}[${i}] is not allowed.`,
         `${path}[${i}]`
       );
     }
-    snapshot[i] = value[i] as T;
+    try {
+      snapshot[i] = arr[i] as T;
+    } catch {
+      throw new KiteError('KITE_RULES_INVALID', message, path);
+    }
   }
   return snapshot;
 }
@@ -323,7 +354,11 @@ function hasBuiltinBrand(value: object): boolean {
       return true;
     }
   }
-  if (value instanceof Error) return true;
+  try {
+    if (value instanceof Error) return true;
+  } catch {
+    return true;
+  }
   try {
     if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
     if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
@@ -459,16 +494,32 @@ function assertNotHugeSparse(
   path: string,
   message: string
 ): void {
-  if (!ARRAY_IS_ARRAY(value)) {
+  let isArr = false;
+  let len = 0;
+  let keyCount = 0;
+  try {
+    isArr = ARRAY_IS_ARRAY(value);
+    if (isArr) {
+      len = (value as unknown[]).length;
+      if (
+        typeof len === 'number' &&
+        Number.isSafeInteger(len) &&
+        len >= 0 &&
+        !Object.is(len, -0)
+      ) {
+        keyCount = Object.keys(value as object).length;
+      }
+    }
+  } catch {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }
-  const len = value.length;
   if (
+    !isArr ||
     typeof len !== 'number' ||
     !Number.isSafeInteger(len) ||
     len < 0 ||
     Object.is(len, -0) ||
-    Object.keys(value).length < len
+    keyCount < len
   ) {
     throw new KiteError('KITE_RULES_INVALID', message, path);
   }

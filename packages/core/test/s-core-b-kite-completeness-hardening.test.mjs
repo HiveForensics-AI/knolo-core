@@ -11,7 +11,10 @@ import {
 test('kite/completeness rejects prototype-stripped exotic built-ins across rules, completeness, and declarations', () => {
   const validRule = { id: 'c1', collection: 'approvals', obligationId: 'ob1' };
   const validDecl = { id: 'c1', collection: 'approvals', signed: true };
-  const validComp = { format: 'knolo-kite-completeness-1', declarations: [validDecl] };
+  const validComp = {
+    format: 'knolo-kite-completeness-1',
+    declarations: [validDecl],
+  };
 
   assert.deepEqual(
     coveredObligationIds([validRule], validComp, new Set(['ob1'])),
@@ -43,14 +46,20 @@ test('kite/completeness rejects prototype-stripped exotic built-ins across rules
       (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
     );
 
-    const exoticComp = Object.assign(Object.setPrototypeOf(new Error('c'), null), validComp);
+    const exoticComp = Object.assign(
+      Object.setPrototypeOf(new Error('c'), null),
+      validComp
+    );
     Object.defineProperty(exoticComp, Symbol.toStringTag, { value: 'Object' });
     assert.throws(
       () => completenessGapIds([validRule], exoticComp),
       (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
     );
 
-    const exoticDecl = Object.assign(Object.setPrototypeOf(new Error('d'), null), validDecl);
+    const exoticDecl = Object.assign(
+      Object.setPrototypeOf(new Error('d'), null),
+      validDecl
+    );
     Object.defineProperty(exoticDecl, Symbol.toStringTag, { value: 'Object' });
     assert.throws(
       () =>
@@ -80,6 +89,50 @@ test('kite/completeness rejects huge sparse arrays immediately without OOM or lo
   );
   assert.throws(
     () => negativeCollections(hugeSparse),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+});
+
+test('kite/completeness fails closed with KiteError on revoked Proxies', () => {
+  const validRule = { id: 'c1', collection: 'approvals', obligationId: 'ob1' };
+  const validComp = { format: 'knolo-kite-completeness-1', declarations: [] };
+  const revokedArr = Proxy.revocable([validRule], {});
+  revokedArr.revoke();
+  const revokedObj = Proxy.revocable(validComp, {});
+  revokedObj.revoke();
+  const revokedSet = Proxy.revocable(new Set(['ob1']), {});
+  revokedSet.revoke();
+
+  assert.throws(
+    () => coveredObligationIds(revokedArr.proxy, validComp, new Set(['ob1'])),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+  assert.throws(
+    () => openRequirementIds(revokedArr.proxy, new Set(), new Set()),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+  assert.throws(
+    () => completenessGapIds(revokedArr.proxy, validComp),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+  assert.throws(
+    () => negativeCollections(revokedArr.proxy),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+  assert.throws(
+    () =>
+      completenessGapIds([validRule], {
+        format: 'knolo-kite-completeness-1',
+        declarations: revokedArr.proxy,
+      }),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+  assert.throws(
+    () => coveredObligationIds([validRule], revokedObj.proxy, new Set(['ob1'])),
+    (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
+  );
+  assert.throws(
+    () => coveredObligationIds([validRule], validComp, revokedSet.proxy),
     (err) => err instanceof KiteError && err.code === 'KITE_RULES_INVALID'
   );
 });
