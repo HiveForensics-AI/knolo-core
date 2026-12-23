@@ -12,6 +12,40 @@ const ERROR_IS_ERROR =
   typeof (Error as { isError?: unknown }).isError === 'function'
     ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
     : undefined;
+const WEAKREF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const FINALIZATION_SENTINEL = {};
+const PROMISE_THEN = Promise.prototype.then;
+const NOOP = (): void => {};
+
+function hasExoticBuiltinBrand(value: object): boolean {
+  if (WEAKREF_DEREF) {
+    try {
+      REFLECT_APPLY(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // Not a WeakRef.
+    }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [FINALIZATION_SENTINEL]);
+      return true;
+    } catch {
+      // Not a FinalizationRegistry.
+    }
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // Not a Promise.
+  }
+  return false;
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (!value || typeof value !== 'object') return false;
@@ -19,6 +53,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
     if (ARRAY_IS_ARRAY(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
+    if (hasExoticBuiltinBrand(value)) return false;
     let proto = OBJ_GET_PROTOTYPE_OF(value);
     while (proto !== null && proto !== Object.prototype) {
       if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
@@ -37,15 +72,19 @@ function ownProp(record: Record<string, unknown>, key: string): unknown {
 }
 
 function snapshotDenseArray(value: unknown): unknown[] | null {
-  if (!ARRAY_IS_ARRAY(value)) return null;
-  const len = value.length;
-  const out = new Array<unknown>(len);
-  for (let i = 0; i < len; i += 1) {
-    if (!REFLECT_APPLY(HAS_OWN, value, [i])) return null;
-    out[i] = value[i];
+  try {
+    if (!ARRAY_IS_ARRAY(value)) return null;
+    const len = value.length;
+    const out = new Array<unknown>(len);
+    for (let i = 0; i < len; i += 1) {
+      if (!REFLECT_APPLY(HAS_OWN, value, [i])) return null;
+      out[i] = value[i];
+    }
+    if (value.length !== len) return null;
+    return out;
+  } catch {
+    return null;
   }
-  if (value.length !== len) return null;
-  return out;
 }
 
 function isValidIsoDate(value: unknown): value is string {

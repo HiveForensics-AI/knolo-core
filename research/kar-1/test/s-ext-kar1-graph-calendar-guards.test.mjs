@@ -54,4 +54,30 @@ test('prepareImage and prepareGraph reject exotic built-ins and sparse arrays', 
   sparseNodesProto[0] = { id: 'n1' };
   const sparseNodes = Object.setPrototypeOf([, ], sparseNodesProto);
   assert.equal(prepareGraph({ ...baseGraph(), nodes: sparseNodes }), null);
+
+  const imageFields = { version: 1, evidence: [] };
+  const graphFields = baseGraph();
+  const makeStrippedExotics = (fields) => {
+    const rejected = Promise.reject(new Error('probe'));
+    rejected.catch(() => {});
+    return [
+      Object.assign(Object.setPrototypeOf(new WeakRef({}), null), fields),
+      Object.assign(Object.setPrototypeOf(new FinalizationRegistry(() => {}), null), fields),
+      Object.assign(Object.setPrototypeOf(Promise.resolve(), null), fields),
+      Object.assign(Object.setPrototypeOf(rejected, null), fields),
+    ];
+  };
+  for (const exotic of makeStrippedExotics(imageFields)) {
+    assert.equal(prepareImage(exotic), null);
+  }
+  for (const exotic of makeStrippedExotics(graphFields)) {
+    assert.equal(prepareGraph(exotic), null);
+  }
+
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  assert.equal(prepareImage(revoked.proxy), null);
+  assert.equal(prepareImage({ version: 1, evidence: revoked.proxy }), null);
+  assert.equal(prepareGraph(revoked.proxy), null);
+  assert.equal(prepareGraph({ ...baseGraph(), nodes: revoked.proxy }), null);
 });
