@@ -113,7 +113,11 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
         memory.labels,
         pendingLabels.get(memory.id)
       );
-      const mergedLinks = mergeLinks(memory.id, memory.links, pendingLinks.get(memory.id));
+      const mergedLinks = mergeLinks(
+        memory.id,
+        memory.links,
+        pendingLinks.get(memory.id)
+      );
 
       memories.set(memory.id, {
         ...memory,
@@ -162,7 +166,8 @@ export function applyMemoryLog(log: MemoryLogV1): MemoryEngramV1[] {
         links: mergeLinks(memory.id, memory.links, new Map([[link.id, link]])),
       });
     } else {
-      const pending = pendingLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
+      const pending =
+        pendingLinks.get(op.from) ?? new Map<string, MemoryLinkV1>();
       pending.set(link.id, link);
       pendingLinks.set(op.from, pending);
     }
@@ -255,7 +260,11 @@ function copyNonDetachedBytes(raw: unknown): Uint8Array | null {
     if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, raw, []) !== 'Uint8Array') {
       return null;
     }
-    const buffer = REFLECT_APPLY(TYPED_ARRAY_BUFFER, raw, []) as ArrayBufferLike;
+    const buffer = REFLECT_APPLY(
+      TYPED_ARRAY_BUFFER,
+      raw,
+      []
+    ) as ArrayBufferLike;
     const byteOffset = REFLECT_APPLY(TYPED_ARRAY_BYTE_OFFSET, raw, []);
     const byteLength = REFLECT_APPLY(TYPED_ARRAY_BYTE_LENGTH, raw, []);
     if (
@@ -280,7 +289,11 @@ function copyNonDetachedBytes(raw: unknown): Uint8Array | null {
         if (byteOffset + byteLength > backingLen) return null;
       } catch {
         if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-          const sharedLen = REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, buffer, []);
+          const sharedLen = REFLECT_APPLY(
+            SHARED_ARRAY_BUFFER_BYTE_LENGTH,
+            buffer,
+            []
+          );
           if (byteOffset + byteLength > sharedLen) return null;
         } else {
           return null;
@@ -310,34 +323,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    REFLECT_APPLY(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    REFLECT_APPLY(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    REFLECT_APPLY(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      REFLECT_APPLY(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      REFLECT_APPLY(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      REFLECT_APPLY(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -346,7 +422,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      REFLECT_APPLY(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -400,11 +481,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   try {
     if (ARRAY_IS_ARRAY(value)) return false;
     const proto = OBJ_GET_PROTOTYPE_OF(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
-      if (grandProto !== null) return false;
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (hasBuiltinBrand(value)) return false;
     return true;
   } catch {
@@ -427,10 +504,13 @@ function normalizeMemoryOp(op: MemoryOpV1): MemoryOpV1 {
   const rawActor = ownField(record, 'actor') as string;
 
   if (opKind === 'remember') {
-    const memory = normalizeMemoryInput(ownField(record, 'memory') as MemoryEngramV1, {
-      actor: rawActor,
-      ts: rawTs,
-    });
+    const memory = normalizeMemoryInput(
+      ownField(record, 'memory') as MemoryEngramV1,
+      {
+        actor: rawActor,
+        ts: rawTs,
+      }
+    );
     return {
       op: 'remember',
       ts: normalizeMemoryTimestamp(rawTs),
@@ -577,19 +657,10 @@ function stableSerializeMemoryOp(op: MemoryOpV1): string {
     ].join('|');
   }
 
-  return [
-    'link',
-    op.from,
-    op.to,
-    op.relation,
-    op.confidence ?? '',
-  ].join('|');
+  return ['link', op.from, op.to, op.relation, op.confidence ?? ''].join('|');
 }
 
-function mergeLabels(
-  labels: string[],
-  pending?: Set<string>
-): string[] {
+function mergeLabels(labels: string[], pending?: Set<string>): string[] {
   if (!pending || pending.size === 0) return [...labels].sort(compareCodeUnits);
   return validateMemoryLabelsInCodeUnitOrder([...labels, ...pending]);
 }
@@ -599,7 +670,9 @@ function mergeLinks(
   links: MemoryLinkV1[],
   pending?: Map<string, MemoryLinkV1>
 ): MemoryLinkV1[] {
-  const map = new Map<string, MemoryLinkV1>(links.map((link) => [link.id, link]));
+  const map = new Map<string, MemoryLinkV1>(
+    links.map((link) => [link.id, link])
+  );
   if (pending) {
     for (const [id, link] of pending) {
       if (link.from === fromId) {
