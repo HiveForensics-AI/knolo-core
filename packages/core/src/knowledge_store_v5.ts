@@ -1,4 +1,5 @@
 import {
+  copyVerifiedImageV5,
   createKnowledgeImageV5,
   mountKnowledgeImageV5,
   type Digest,
@@ -45,7 +46,7 @@ export class KnowledgeImageStoreV5 {
   fastForward(remote: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, localKeyringRoot?: Digest, remoteKeyringRoot?: Digest, persist?: (image: KnowledgeSnapshotV5) => void): KnowledgeSnapshotV5 {
     if (this.active) throw new Error('Cannot fast-forward a V5 store with an active writer transaction.');
     const next = fastForwardKnowledgeImageV5(this.current, remote, localKeyringRoot, remoteKeyringRoot).image;
-    persist?.(next);
+    persist?.(copyVerifiedImageV5(next));
     this.current = next;
     return this.snapshot();
   }
@@ -61,7 +62,7 @@ export class KnowledgeImageStoreV5 {
   ): KnowledgeSnapshotV5 {
     if (this.active) throw new Error('Cannot merge a V5 store with an active writer transaction.');
     const result: KnowledgeMergeResultV1 = applyKnowledgeSyncMergeV5(this.current, remote, ancestor, options, localKeyringRoot, remoteKeyringRoot, ancestorKeyringRoot);
-    persist?.(result.image);
+    persist?.(copyVerifiedImageV5(result.image));
     this.current = result.image;
     return this.snapshot();
   }
@@ -85,7 +86,7 @@ export class KnowledgeImageStoreV5 {
       objects: transaction.objects,
       actor: transaction.actor,
     });
-    persist?.(next);
+    persist?.(copyVerifiedImageV5(next));
     this.current = next;
     this.active = undefined;
     transaction.closed = true;
