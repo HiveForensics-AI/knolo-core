@@ -79,10 +79,30 @@ const QUERY_A = ['brine', 'cedar', 'quartz', 'linen', 'cobalt', 'amber', 'maple'
 const QUERY_B = ['density', 'count', 'level', 'ratio', 'index', 'score', 'width', 'depth', 'mass', 'tone'];
 const QUERY_C = ['log', 'sheet', 'card', 'roll', 'ledger', 'slip', 'chart', 'table', 'file', 'folio'];
 
+function assertTokenizer(tokenize) {
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('holdout generator requires a tokenize function.');
+  }
+}
+
+function tokenTerms(text, tokenize) {
+  assertTokenizer(tokenize);
+  const raw = tokenize(text);
+  if (!Array.isArray(raw)) {
+    throw new TypeError('tokenizer must return an array of token objects.');
+  }
+  const out = [];
+  for (const token of raw) {
+    if (!token || typeof token !== 'object' || typeof token.term !== 'string') {
+      throw new TypeError('tokenizer entries must be objects with string term.');
+    }
+    if (token.term.length > 0) out.push(token.term);
+  }
+  return out;
+}
+
 function contentTokens(text, tokenize) {
-  return tokenize(text)
-    .map((token) => token.term)
-    .filter((token) => token.length >= 4 && !STOP.has(token));
+  return tokenTerms(text, tokenize).filter((token) => token.length >= 4 && !STOP.has(token));
 }
 
 function morphologyConcept(token) {
@@ -101,11 +121,11 @@ function morphologyConcept(token) {
 }
 
 function lexiconHits(text, tokenize) {
-  const tokens = tokenize(text).map((token) => token.term);
+  const tokens = tokenTerms(text, tokenize);
   const hits = [];
+  const padded = ` ${tokens.join(' ')} `;
   for (const phrase of INDEX.phrases) {
-    const joined = tokens.join(' ');
-    if (joined.includes(phrase.phrase)) hits.push(phrase.phrase);
+    if (padded.includes(` ${phrase.phrase} `)) hits.push(phrase.phrase);
   }
   tokens.forEach((token) => {
     if (INDEX.tokenToConcept.has(token)) hits.push(token);
@@ -134,6 +154,7 @@ function passage(id, relation, facts, text, heading, extra = {}) {
 }
 
 export function generateHoldout(tokenize) {
+  assertTokenizer(tokenize);
   const instances = [];
   for (let index = 0; index < HOLDOUT_COUNT; index += 1) {
     const domain = DOMAINS[index % DOMAINS.length];
@@ -141,13 +162,13 @@ export function generateHoldout(tokenize) {
     const subject = domain.subjects[Math.floor(index / 3) % domain.subjects.length];
     const object = domain.objects[Math.floor(index / 6) % domain.objects.length];
     const query = `${subject} ${verb} ${object} whenever asked`;
-    const queryTokens = tokenize(query).map((token) => token.term);
+    const queryTokens = tokenTerms(query, tokenize);
     const queryContent = contentTokens(query, tokenize);
     const oppositionStress = STRESS_OPPOSITION_INDEXES.has(index);
     const qualifierStress = STRESS_QUALIFIER_INDEXES.has(index);
     const oppositionText = (oppositionStress ? STRESS_OPPOSITION : EASY_OPPOSITION)[index % (oppositionStress ? STRESS_OPPOSITION.length : EASY_OPPOSITION.length)];
     const qualifierText = (qualifierStress ? STRESS_QUALIFIER : EASY_QUALIFIER)[index % (qualifierStress ? STRESS_QUALIFIER.length : EASY_QUALIFIER.length)];
-    const shared = (text) => overlap(tokenize(text).map((token) => token.term), queryTokens);
+    const shared = (text) => overlap(tokenTerms(text, tokenize), queryTokens);
     const oppositionHits = shared(oppositionText);
     const qualifierHits = shared(qualifierText);
     const temporalHits = shared(TEMPORAL_TEXT);
@@ -221,6 +242,7 @@ export function generateHoldout(tokenize) {
 }
 
 export function generateNegative(tokenize) {
+  assertTokenizer(tokenize);
   const instances = [];
   const seen = new Set();
   for (let index = 0; index < NEGATIVE_COUNT; index += 1) {
