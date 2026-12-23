@@ -69,23 +69,45 @@ function readSafeArrayLength(
   return { ok: true, value: len };
 }
 
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function assertString(value: unknown, label: string): string {
-  if (typeof value !== 'string') {
-    throw new TypeError(`${label} must be a string.`);
+  if (typeof value !== 'string' || value.includes('\u0000') || hasLoneSurrogate(value)) {
+    throw new TypeError(`${label} must be a valid UTF-16 string without NUL bytes.`);
   }
   return value;
 }
 
 function assertNonEmptyString(value: unknown, label: string): string {
-  if (typeof value !== 'string' || value.length === 0) {
-    throw new TypeError(`${label} must be a non-empty string.`);
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.includes('\u0000') ||
+    hasLoneSurrogate(value)
+  ) {
+    throw new TypeError(`${label} must be a non-empty valid UTF-16 string without NUL bytes.`);
   }
   return value;
 }
 
 function assertNullableString(value: unknown, label: string): string | null {
-  if (value !== null && typeof value !== 'string') {
-    throw new TypeError(`${label} must be a string or null.`);
+  if (
+    value !== null &&
+    (typeof value !== 'string' || value.includes('\u0000') || hasLoneSurrogate(value))
+  ) {
+    throw new TypeError(`${label} must be a valid UTF-16 string without NUL bytes or null.`);
   }
   return value;
 }
@@ -206,6 +228,17 @@ export function cegBindingId(parts: {
       'requirements length exceeds maximum supported limit.'
     );
   }
+  if (reqLen > 1_000) {
+    let ownKeyCount: number;
+    try {
+      ownKeyCount = Object.keys(rawReqs).length;
+    } catch {
+      throw new TypeError('requirements keys could not be inspected.');
+    }
+    if (ownKeyCount < reqLen) {
+      throw new TypeError('requirements must not contain sparse holes.');
+    }
+  }
   const requirements: string[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < reqLen; i += 1) {
@@ -235,9 +268,10 @@ export function cegBindingId(parts: {
     authority !== null &&
     (typeof authority !== 'number' ||
       !Number.isSafeInteger(authority) ||
+      authority < 0 ||
       Object.is(authority, -0))
   ) {
-    throw new TypeError('authority must be a safe integer (not -0) or null.');
+    throw new TypeError('authority must be a non-negative safe integer (not -0) or null.');
   }
   const unauthorized = requiredField('unauthorized');
   if (unauthorized !== null && unauthorized !== true) {
