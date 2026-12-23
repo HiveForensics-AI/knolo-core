@@ -3,6 +3,30 @@ import { type McpServer } from '@modelcontextprotocol/server';
 
 const MAX_CLIENT_SESSION_ID = 256;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f-\u009f]/;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  try {
+    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
+    if (value instanceof Error) return false;
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = Object.getPrototypeOf(proto);
+      if (grandProto !== null) return false;
+      if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+    }
+    if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
+    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+  } catch {
+    return false;
+  }
+}
 
 function hasLoneSurrogate(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -20,11 +44,11 @@ function hasLoneSurrogate(value: string): boolean {
 
 function normalizeSessionId(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return undefined;
-  if (CONTROL_CHAR_PATTERN.test(trimmed) || hasLoneSurrogate(trimmed)) {
+  if (CONTROL_CHAR_PATTERN.test(value) || hasLoneSurrogate(value)) {
     return undefined;
   }
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
   if (trimmed.length <= MAX_CLIENT_SESSION_ID) return trimmed;
   const limit =
     (trimmed.codePointAt(MAX_CLIENT_SESSION_ID - 1) ?? 0) > 0xffff
@@ -39,18 +63,32 @@ export function callerFrom(
   agentId: string,
   sessionId?: string
 ): KnoloCaller {
+  if (
+    typeof agentId !== 'string' ||
+    agentId.trim().length === 0 ||
+    CONTROL_CHAR_PATTERN.test(agentId) ||
+    hasLoneSurrogate(agentId)
+  ) {
+    throw new TypeError('MCP caller agentId must be a valid non-empty string.');
+  }
   // Explicit session IDs get the same trim/type/length normalization as
   // client-derived ones; blank or non-string values fall through.
   const pinned = normalizeSessionId(sessionId);
   if (pinned !== undefined) return { agentId, sessionId: pinned };
-  const inner =
-    server && typeof server === 'object'
-      ? (server as { server?: unknown }).server
-      : undefined;
-  const getClientVersion =
-    inner && typeof inner === 'object'
-      ? (inner as { getClientVersion?: unknown }).getClientVersion
-      : undefined;
+  let inner: unknown;
+  let getClientVersion: unknown;
+  try {
+    inner =
+      server && typeof server === 'object'
+        ? (server as { server?: unknown }).server
+        : undefined;
+    getClientVersion =
+      inner && typeof inner === 'object'
+        ? (inner as { getClientVersion?: unknown }).getClientVersion
+        : undefined;
+  } catch {
+    return { agentId };
+  }
   if (typeof getClientVersion !== 'function') return { agentId };
   let clientInfo: unknown;
   try {
@@ -58,13 +96,15 @@ export function callerFrom(
   } catch {
     return { agentId };
   }
-  const name =
-    clientInfo &&
-    typeof clientInfo === 'object' &&
-    !Array.isArray(clientInfo) &&
-    Object.prototype.hasOwnProperty.call(clientInfo, 'name')
-      ? (clientInfo as { name?: unknown }).name
+  if (!isPlainRecord(clientInfo)) return { agentId };
+  let name: unknown;
+  try {
+    name = Reflect.apply(HAS_OWN, clientInfo, ['name'])
+      ? clientInfo.name
       : undefined;
+  } catch {
+    return { agentId };
+  }
   const clientSession = normalizeSessionId(name);
   if (clientSession === undefined) return { agentId };
   return { agentId, sessionId: clientSession };
