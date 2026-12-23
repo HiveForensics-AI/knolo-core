@@ -6,8 +6,16 @@ import {
   type KnowledgeImageV5,
   type KnowledgeObjectInput,
 } from './knowledge_image_v5.js';
-import { compareKnowledgeSyncImagesV5, fastForwardKnowledgeImageV5, type KnowledgeSyncPlanV1 } from './knowledge_sync_v5.js';
-import { applyKnowledgeSyncMergeV5, type KnowledgeMergeApplyOptionsV1, type KnowledgeMergeResultV1 } from './knowledge_merge_v5.js';
+import {
+  compareKnowledgeSyncImagesV5,
+  fastForwardKnowledgeImageV5,
+  type KnowledgeSyncPlanV1,
+} from './knowledge_sync_v5.js';
+import {
+  applyKnowledgeSyncMergeV5,
+  type KnowledgeMergeApplyOptionsV1,
+  type KnowledgeMergeResultV1,
+} from './knowledge_merge_v5.js';
 
 export type KnowledgeTransactionOptionsV5 = {
   actor?: string;
@@ -18,29 +26,59 @@ export type KnowledgeSnapshotV5 = Readonly<KnowledgeImageV5>;
 
 const OBJ_TO_STRING = Object.prototype.toString;
 const HAS_OWN = Object.prototype.hasOwnProperty;
-const ERROR_IS_ERROR = (Error as ErrorConstructor & { isError?: (v: unknown) => boolean }).isError;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
-const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, Symbol.toStringTag)?.get;
-const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'buffer')?.get;
-const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteOffset')?.get;
-const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(TYPED_ARRAY_PROTO, 'byteLength')?.get;
-const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength')?.get;
-const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'detached')?.get;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
 const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
   typeof SharedArrayBuffer === 'function'
-    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')?.get
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
-const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength')?.get;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
 const DATE_VALUE_OF = Date.prototype.valueOf;
-const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(RegExp.prototype, 'source')?.get;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
 const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
 const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
 const WEAK_MAP_HAS = WeakMap.prototype.has;
 const WEAK_SET_HAS = WeakSet.prototype.has;
 const PROMISE_THEN = Promise.prototype.then;
-const WEAK_REF_DEREF = typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
 const FINALIZATION_UNREGISTER =
-  typeof FinalizationRegistry === 'function' ? FinalizationRegistry.prototype.unregister : undefined;
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
 const STRING_VALUE_OF = String.prototype.valueOf;
 const NUMBER_VALUE_OF = Number.prototype.valueOf;
 const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
@@ -49,7 +87,11 @@ const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
 
 const MAX_META_DEPTH = 64;
 
-function hasIntrinsicSlot(fn: Function | undefined, value: unknown, ...args: unknown[]): boolean {
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
   if (!fn) return false;
   try {
     Reflect.apply(fn, value, args);
@@ -63,7 +105,11 @@ function hasOwn(obj: object, key: PropertyKey): boolean {
   return HAS_OWN.call(obj, key);
 }
 
-function defineOwnDataProperty(target: Record<string, unknown>, key: string, value: unknown): void {
+function defineOwnDataProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown
+): void {
   Object.defineProperty(target, key, {
     value,
     enumerable: true,
@@ -97,23 +143,17 @@ function hasBuiltinBrand(value: object): boolean {
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return false;
   let proto: object | null;
   try {
     proto = Object.getPrototypeOf(value);
   } catch {
     return false;
   }
-  if (proto !== Object.prototype && proto !== null) {
-    let parent: object | null;
-    try {
-      parent = Object.getPrototypeOf(proto);
-    } catch {
-      return false;
-    }
-    if (parent !== null) return false;
-  }
-  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) return false;
+  if (proto !== Object.prototype && proto !== null) return false;
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value))
+    return false;
   if (value instanceof Error) return false;
   try {
     if (hasOwn(value, Symbol.toStringTag)) return false;
@@ -128,7 +168,8 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
   if (ARRAY_BUFFER_DETACHED) {
     try {
-      if (Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true) return true;
+      if (Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true)
+        return true;
     } catch {
       // Not an ArrayBuffer (e.g. SharedArrayBuffer)
     }
@@ -185,7 +226,9 @@ function copyIntrinsicBufferLike(value: unknown): Uint8Array | null {
     if (hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value)) {
       const ab = value as ArrayBuffer;
       if (isDetachedArrayBuffer(ab)) {
-        throw new Error('V5 store image bytes must not be backed by a detached ArrayBuffer.');
+        throw new Error(
+          'V5 store image bytes must not be backed by a detached ArrayBuffer.'
+        );
       }
       const len = Number(Reflect.apply(ARRAY_BUFFER_BYTE_LENGTH!, ab, []));
       const copy = new Uint8Array(len);
@@ -194,7 +237,9 @@ function copyIntrinsicBufferLike(value: unknown): Uint8Array | null {
     }
     if (hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value)) {
       const sab = value as SharedArrayBuffer;
-      const len = Number(Reflect.apply(SHARED_ARRAY_BUFFER_BYTE_LENGTH!, sab, []));
+      const len = Number(
+        Reflect.apply(SHARED_ARRAY_BUFFER_BYTE_LENGTH!, sab, [])
+      );
       const copy = new Uint8Array(len);
       copy.set(new Uint8Array(sab, 0, len));
       return copy;
@@ -206,10 +251,12 @@ function copyIntrinsicBufferLike(value: unknown): Uint8Array | null {
 function snapshotMetaValue(
   value: unknown,
   depth = 0,
-  seen = new WeakSet<object>(),
+  seen = new WeakSet<object>()
 ): CborValue {
   if (depth > MAX_META_DEPTH) {
-    throw new Error('V5 transaction object meta exceeds maximum nesting depth.');
+    throw new Error(
+      'V5 transaction object meta exceeds maximum nesting depth.'
+    );
   }
   if (
     value === null ||
@@ -228,10 +275,14 @@ function snapshotMetaValue(
     return copyIntrinsicUint8Array(value, 'V5 transaction meta bytes');
   }
   if (typeof value !== 'object') {
-    throw new Error('V5 transaction object meta contains an unsupported value.');
+    throw new Error(
+      'V5 transaction object meta contains an unsupported value.'
+    );
   }
   if (seen.has(value)) {
-    throw new Error('V5 transaction object meta must not contain circular references.');
+    throw new Error(
+      'V5 transaction object meta must not contain circular references.'
+    );
   }
   seen.add(value);
   try {
@@ -245,7 +296,9 @@ function snapshotMetaValue(
         out.push(snapshotMetaValue(value[i], depth + 1, seen));
       }
       if (value.length !== len) {
-        throw new Error('V5 transaction object meta arrays must not mutate during snapshotting.');
+        throw new Error(
+          'V5 transaction object meta arrays must not mutate during snapshotting.'
+        );
       }
       return out;
     }
@@ -257,7 +310,7 @@ function snapshotMetaValue(
       defineOwnDataProperty(
         out as Record<string, unknown>,
         key,
-        snapshotMetaValue(value[key], depth + 1, seen),
+        snapshotMetaValue(value[key], depth + 1, seen)
       );
     }
     return out;
@@ -277,7 +330,10 @@ function snapshotObjectInput(object: unknown): KnowledgeObjectInput {
   if (!hasOwn(out, 'bytes')) {
     throw new Error('V5 transaction object bytes must be a Uint8Array.');
   }
-  const copiedBytes = copyIntrinsicUint8Array(out.bytes, 'V5 transaction object bytes');
+  const copiedBytes = copyIntrinsicUint8Array(
+    out.bytes,
+    'V5 transaction object bytes'
+  );
   const rawMeta = hasOwn(out, 'meta') ? out.meta : undefined;
   if (!isPlainRecord(rawMeta) || hasOwn(rawMeta, 'toJSON')) {
     throw new Error('V5 transaction object meta must be a plain object.');
@@ -289,7 +345,7 @@ function snapshotObjectInput(object: unknown): KnowledgeObjectInput {
 }
 
 function assertOptionalPersist(
-  persist: unknown,
+  persist: unknown
 ): ((image: KnowledgeSnapshotV5) => void) | undefined {
   if (persist !== undefined && typeof persist !== 'function') {
     throw new Error('V5 store persist callback must be a function.');
@@ -320,14 +376,36 @@ export class KnowledgeImageStoreV5 {
     return this.current.stateRoot;
   }
 
-  syncPlan(remote: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, localKeyringRoot?: Digest, remoteKeyringRoot?: Digest): KnowledgeSyncPlanV1 {
-    return compareKnowledgeSyncImagesV5(this.current, remote, localKeyringRoot, remoteKeyringRoot);
+  syncPlan(
+    remote: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+    localKeyringRoot?: Digest,
+    remoteKeyringRoot?: Digest
+  ): KnowledgeSyncPlanV1 {
+    return compareKnowledgeSyncImagesV5(
+      this.current,
+      remote,
+      localKeyringRoot,
+      remoteKeyringRoot
+    );
   }
 
-  fastForward(remote: KnowledgeImageV5 | ArrayBufferLike | Uint8Array, localKeyringRoot?: Digest, remoteKeyringRoot?: Digest, persist?: (image: KnowledgeSnapshotV5) => void): KnowledgeSnapshotV5 {
-    if (this.active) throw new Error('Cannot fast-forward a V5 store with an active writer transaction.');
+  fastForward(
+    remote: KnowledgeImageV5 | ArrayBufferLike | Uint8Array,
+    localKeyringRoot?: Digest,
+    remoteKeyringRoot?: Digest,
+    persist?: (image: KnowledgeSnapshotV5) => void
+  ): KnowledgeSnapshotV5 {
+    if (this.active)
+      throw new Error(
+        'Cannot fast-forward a V5 store with an active writer transaction.'
+      );
     const persistFn = assertOptionalPersist(persist);
-    const next = fastForwardKnowledgeImageV5(this.current, remote, localKeyringRoot, remoteKeyringRoot).image;
+    const next = fastForwardKnowledgeImageV5(
+      this.current,
+      remote,
+      localKeyringRoot,
+      remoteKeyringRoot
+    ).image;
     if (persistFn) persistFn(cloneImage(next));
     this.current = next;
     return this.snapshot();
@@ -340,18 +418,32 @@ export class KnowledgeImageStoreV5 {
     localKeyringRoot?: Digest,
     remoteKeyringRoot?: Digest,
     ancestorKeyringRoot?: Digest,
-    persist?: (image: KnowledgeSnapshotV5) => void,
+    persist?: (image: KnowledgeSnapshotV5) => void
   ): KnowledgeSnapshotV5 {
-    if (this.active) throw new Error('Cannot merge a V5 store with an active writer transaction.');
+    if (this.active)
+      throw new Error(
+        'Cannot merge a V5 store with an active writer transaction.'
+      );
     const persistFn = assertOptionalPersist(persist);
-    const result: KnowledgeMergeResultV1 = applyKnowledgeSyncMergeV5(this.current, remote, ancestor, options, localKeyringRoot, remoteKeyringRoot, ancestorKeyringRoot);
+    const result: KnowledgeMergeResultV1 = applyKnowledgeSyncMergeV5(
+      this.current,
+      remote,
+      ancestor,
+      options,
+      localKeyringRoot,
+      remoteKeyringRoot,
+      ancestorKeyringRoot
+    );
     if (persistFn) persistFn(cloneImage(result.image));
     this.current = result.image;
     return this.snapshot();
   }
 
-  beginTransaction(options: KnowledgeTransactionOptionsV5 = {}): KnowledgeTransactionV5 {
-    if (this.active) throw new Error('A V5 writer transaction is already active.');
+  beginTransaction(
+    options: KnowledgeTransactionOptionsV5 = {}
+  ): KnowledgeTransactionV5 {
+    if (this.active)
+      throw new Error('A V5 writer transaction is already active.');
     if (!isPlainRecord(options)) {
       throw new Error('V5 transaction options must be a plain object.');
     }
@@ -368,17 +460,26 @@ export class KnowledgeImageStoreV5 {
     return tx;
   }
 
-  commit(transaction: KnowledgeTransactionV5, persist?: (image: KnowledgeSnapshotV5) => void): KnowledgeSnapshotV5 {
-    if (this.active !== transaction || transaction.closed) throw new Error('Transaction is not active on this store.');
+  commit(
+    transaction: KnowledgeTransactionV5,
+    persist?: (image: KnowledgeSnapshotV5) => void
+  ): KnowledgeSnapshotV5 {
+    if (this.active !== transaction || transaction.closed)
+      throw new Error('Transaction is not active on this store.');
     const persistFn = assertOptionalPersist(persist);
     if (this.current.commitDigest !== transaction.baseCommitDigest) {
       this.active = undefined;
       transaction.closed = true;
-      throw new Error('V5 transaction conflict: base commit is no longer current.');
+      throw new Error(
+        'V5 transaction conflict: base commit is no longer current.'
+      );
     }
     const next = createKnowledgeImageV5({
       baseImage: this.current,
-      views: transaction.objects.length === 0 ? this.current.commit.views : undefined,
+      views:
+        transaction.objects.length === 0
+          ? this.current.commit.views
+          : undefined,
       objects: transaction.objects,
       actor: transaction.actor,
     });
@@ -390,7 +491,8 @@ export class KnowledgeImageStoreV5 {
   }
 
   rollback(transaction: KnowledgeTransactionV5): void {
-    if (this.active !== transaction || transaction.closed) throw new Error('Transaction is not active on this store.');
+    if (this.active !== transaction || transaction.closed)
+      throw new Error('Transaction is not active on this store.');
     this.active = undefined;
     transaction.closed = true;
   }
@@ -403,7 +505,11 @@ export class KnowledgeTransactionV5 {
   closed = false;
   private readonly store: KnowledgeImageStoreV5;
 
-  constructor(store: KnowledgeImageStoreV5, base: KnowledgeImageV5, actor: string) {
+  constructor(
+    store: KnowledgeImageStoreV5,
+    base: KnowledgeImageV5,
+    actor: string
+  ) {
     this.store = store;
     this.baseCommitDigest = base.commitDigest;
     this.actor = actor;
@@ -424,12 +530,16 @@ export class KnowledgeTransactionV5 {
     const staged: KnowledgeObjectInput[] = [];
     for (let i = 0; i < len; i += 1) {
       if (objects.length !== len || !hasOwn(objects, i)) {
-        throw new Error('V5 transaction objects array must be dense and immutable during staging.');
+        throw new Error(
+          'V5 transaction objects array must be dense and immutable during staging.'
+        );
       }
       staged.push(snapshotObjectInput(objects[i]));
     }
     if (objects.length !== len) {
-      throw new Error('V5 transaction objects array must not mutate during staging.');
+      throw new Error(
+        'V5 transaction objects array must not mutate during staging.'
+      );
     }
     for (const item of staged) {
       this.objects.push(item);
@@ -442,7 +552,9 @@ export class KnowledgeTransactionV5 {
     return this.store.commit(this);
   }
 
-  commitWith(persist: (image: KnowledgeSnapshotV5) => void): KnowledgeSnapshotV5 {
+  commitWith(
+    persist: (image: KnowledgeSnapshotV5) => void
+  ): KnowledgeSnapshotV5 {
     this.assertOpen();
     return this.store.commit(this, persist);
   }
@@ -457,13 +569,19 @@ export class KnowledgeTransactionV5 {
   }
 }
 
-function cloneImage(image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array): KnowledgeImageV5 {
+function cloneImage(
+  image: KnowledgeImageV5 | ArrayBufferLike | Uint8Array
+): KnowledgeImageV5 {
   const directBytes = copyIntrinsicBufferLike(image);
   if (directBytes !== null) {
     return mountKnowledgeImageV5(directBytes);
   }
   if (isPlainRecord(image) && hasOwn(image, 'bytes')) {
-    return mountKnowledgeImageV5(copyIntrinsicUint8Array(image.bytes, 'V5 store image bytes'));
+    return mountKnowledgeImageV5(
+      copyIntrinsicUint8Array(image.bytes, 'V5 store image bytes')
+    );
   }
-  throw new Error('V5 store image must be a mounted image, Uint8Array, or ArrayBuffer.');
+  throw new Error(
+    'V5 store image must be a mounted image, Uint8Array, or ArrayBuffer.'
+  );
 }
