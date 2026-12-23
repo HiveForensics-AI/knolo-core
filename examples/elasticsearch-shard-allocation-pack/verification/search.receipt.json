@@ -1,0 +1,180 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "9d60ad1ad15eae4c11e744fad0ca99647a43b6a107653ea5a645b26e144c088b",
+    "stateRoot": "sha256-3393813ecd024c78fa65b0146d8aaa175d80ed81f136248cb027d677fea7fd7b"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_125b15bcdee9457e841c4374",
+    "createdAt": "2026-12-23T08:14:28.832Z",
+    "imageId": "skills",
+    "byteSha256": "9d60ad1ad15eae4c11e744fad0ca99647a43b6a107653ea5a645b26e144c088b",
+    "stateRoot": "sha256-3393813ecd024c78fa65b0146d8aaa175d80ed81f136248cb027d677fea7fd7b",
+    "query": "Elasticsearch shard sizing oversharding disk watermark read_only_allow_delete mapping explosion",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 64,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-3393813ecd024c78fa65b0146d8aaa175d80ed81f136248cb027d677fea7fd7b",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "elasticsearch",
+              "phrase": false
+            },
+            {
+              "text": "shard",
+              "phrase": false
+            },
+            {
+              "text": "sizing",
+              "phrase": false
+            },
+            {
+              "text": "oversharding",
+              "phrase": false
+            },
+            {
+              "text": "disk",
+              "phrase": false
+            },
+            {
+              "text": "watermark",
+              "phrase": false
+            },
+            {
+              "text": "read_only_allow_delete",
+              "phrase": false
+            },
+            {
+              "text": "mapping",
+              "phrase": false
+            },
+            {
+              "text": "explosion",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-4215d0c606a4b57f89b00188636bc0de974a5fde08200f37d1b88f76f09c3a51",
+      "hits": [
+        {
+          "objectId": "sha256-9e9102ea0861a254e384716ab0ab7927683d59ed9e2721f84f13e2fc78beacf5",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ae10a1af7f51590e7db24917861a6ad8be20f45a0d0e4b1aa9c89141b34a88a2",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3ced5033bb882457ed00389c9fa2f30f9b5f523c735e380848bd5773119a1fbb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-33cb8f79ed839a5b0611db78eeb7b8f380b481bbef414ec00656772e5efa3186",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-2ca08e946417a283d0070906fe13853279adabe84e05b80ffe38b065a951c0db",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-ebbdff103697165d83c11f67e6e8609e250943e104137bac5b68eface4f5da4e"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-3393813ecd024c78fa65b0146d8aaa175d80ed81f136248cb027d677fea7fd7b",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-4215d0c606a4b57f89b00188636bc0de974a5fde08200f37d1b88f76f09c3a51",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-9e9102ea0861a254e384716ab0ab7927683d59ed9e2721f84f13e2fc78beacf5",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-ae10a1af7f51590e7db24917861a6ad8be20f45a0d0e4b1aa9c89141b34a88a2",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-3ced5033bb882457ed00389c9fa2f30f9b5f523c735e380848bd5773119a1fbb",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-33cb8f79ed839a5b0611db78eeb7b8f380b481bbef414ec00656772e5efa3186",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-2ca08e946417a283d0070906fe13853279adabe84e05b80ffe38b065a951c0db",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-c1f5751935fed20061f9a4905d8190b3acd07400997152cede2587e816c458ef"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-9e9102ea0861a254e384716ab0ab7927683d59ed9e2721f84f13e2fc78beacf5",
+        "start": 0,
+        "end": 463
+      },
+      {
+        "objectId": "sha256-ae10a1af7f51590e7db24917861a6ad8be20f45a0d0e4b1aa9c89141b34a88a2",
+        "start": 0,
+        "end": 823
+      },
+      {
+        "objectId": "sha256-3ced5033bb882457ed00389c9fa2f30f9b5f523c735e380848bd5773119a1fbb",
+        "start": 0,
+        "end": 382
+      },
+      {
+        "objectId": "sha256-33cb8f79ed839a5b0611db78eeb7b8f380b481bbef414ec00656772e5efa3186",
+        "start": 0,
+        "end": 833
+      },
+      {
+        "objectId": "sha256-2ca08e946417a283d0070906fe13853279adabe84e05b80ffe38b065a951c0db",
+        "start": 0,
+        "end": 416
+      }
+    ]
+  }
+}
