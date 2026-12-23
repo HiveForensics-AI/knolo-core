@@ -98,7 +98,7 @@ export function selectAgentIdFromRouteDecisionV1(
   }
 
   const sortedCandidates = [...decision.candidates].sort(
-    (a, b) => b.score - a.score || a.agentId.localeCompare(b.agentId)
+    (a, b) => b.score - a.score || (a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0)
   );
   for (const candidate of sortedCandidates) {
     if (isRegisteredAgent(agentRegistry, candidate.agentId)) {
