@@ -11,7 +11,9 @@ import {
 test('snapshotCortexJson rejects prototype-stripped exotic built-ins, spoofed toStringTag, and arguments', () => {
   const strippedError = Object.setPrototypeOf(new Error('x'), null);
   const tagSpoofedError = Object.setPrototypeOf(new Error('x'), null);
-  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, { value: 'Object' });
+  Object.defineProperty(tagSpoofedError, Symbol.toStringTag, {
+    value: 'Object',
+  });
   const protoTagSpoofedError = Object.setPrototypeOf(
     new Error('x'),
     Object.create(null, { [Symbol.toStringTag]: { value: 'Object' } })
@@ -55,12 +57,25 @@ test('snapshotCortexJson rejects prototype-stripped exotic built-ins, spoofed to
 
 test('snapshotCortexJson validates maxNodes and cache integrity via intrinsic WeakMap slots', () => {
   const cache = createCortexSnapshotCache();
-  for (const badMax of [0, -0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '10']) {
+  for (const badMax of [
+    0,
+    -0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    '10',
+  ]) {
     assert.throws(
       () => snapshotCortexJson({ a: 1 }, 'root', cache, badMax),
       (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
     );
   }
+
+  const revokedCache = Proxy.revocable({ memo: new WeakMap() }, {});
+  revokedCache.revoke();
+  const revokedMemo = Proxy.revocable(new WeakMap(), {});
+  revokedMemo.revoke();
 
   for (const badCache of [
     null,
@@ -69,6 +84,8 @@ test('snapshotCortexJson validates maxNodes and cache integrity via intrinsic We
     { memo: new Map() },
     { memo: { get() {}, set() {} } },
     Object.create({ memo: new WeakMap() }),
+    revokedCache.proxy,
+    { memo: revokedMemo.proxy },
   ]) {
     assert.throws(
       () => snapshotCortexJson({ a: 1 }, 'root', badCache),
@@ -95,6 +112,13 @@ test('cloneSnapshotJson guards against cycles, excess depth, sparse arrays, and 
   const strippedError = Object.setPrototypeOf(new Error('x'), null);
   assert.throws(
     () => cloneSnapshotJson(strippedError),
+    (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
+  );
+
+  const revokedVal = Proxy.revocable({ a: 1 }, {});
+  revokedVal.revoke();
+  assert.throws(
+    () => cloneSnapshotJson(revokedVal.proxy),
     (err) => err instanceof CortexError && err.code === 'CORTEX_TRACE_INVALID'
   );
 

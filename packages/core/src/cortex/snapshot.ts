@@ -66,7 +66,11 @@ function hasBuiltinBrand(value: object): boolean {
       return true;
     }
   }
-  if (value instanceof Error) return true;
+  try {
+    if (value instanceof Error) return true;
+  } catch {
+    return true;
+  }
   try {
     if (reflectApply(hasOwnProperty, value, [Symbol.toStringTag])) return true;
     if (reflectApply(OBJ_TO_STRING, value, []) !== '[object Object]') {
@@ -75,34 +79,97 @@ function hasBuiltinBrand(value: object): boolean {
   } catch {
     return true;
   }
-  try { reflectApply(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
-  try { reflectApply(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
-  try { reflectApply(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
-  try { reflectApply(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
-  try { reflectApply(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
-  try { reflectApply(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  try {
+    reflectApply(DATE_GET_TIME, value, []);
+    return true;
+  } catch {
+    /* not Date */
+  }
+  try {
+    reflectApply(MAP_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Map */
+  }
+  try {
+    reflectApply(SET_HAS, value, [undefined]);
+    return true;
+  } catch {
+    /* not Set */
+  }
+  try {
+    reflectApply(WEAK_MAP_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakMap */
+  }
+  try {
+    reflectApply(WEAK_SET_HAS, value, [WEAK_PROBE]);
+    return true;
+  } catch {
+    /* not WeakSet */
+  }
+  try {
+    reflectApply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    /* not Promise */
+  }
   if (REGEXP_SOURCE) {
-    try { reflectApply(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+    try {
+      reflectApply(REGEXP_SOURCE, value, []);
+      return true;
+    } catch {
+      /* not RegExp */
+    }
   }
   if (ARRAY_BUFFER_BYTE_LENGTH) {
-    try { reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+    try {
+      reflectApply(ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not ArrayBuffer */
+    }
   }
   if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
-    try { reflectApply(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+    try {
+      reflectApply(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []);
+      return true;
+    } catch {
+      /* not SharedArrayBuffer */
+    }
   }
   if (TYPED_ARRAY_TO_STRING_TAG) {
     try {
-      if (reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
-    } catch { /* not TypedArray */ }
+      if (reflectApply(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined)
+        return true;
+    } catch {
+      /* not TypedArray */
+    }
   }
   if (DATA_VIEW_BUFFER) {
-    try { reflectApply(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+    try {
+      reflectApply(DATA_VIEW_BUFFER, value, []);
+      return true;
+    } catch {
+      /* not DataView */
+    }
   }
   if (WEAK_REF_DEREF) {
-    try { reflectApply(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+    try {
+      reflectApply(WEAK_REF_DEREF, value, []);
+      return true;
+    } catch {
+      /* not WeakRef */
+    }
   }
   if (FINALIZATION_REGISTRY_UNREGISTER) {
-    try { reflectApply(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+    try {
+      reflectApply(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]);
+      return true;
+    } catch {
+      /* not FinalizationRegistry */
+    }
   }
   for (const fn of [
     STRING_VALUE_OF,
@@ -111,7 +178,12 @@ function hasBuiltinBrand(value: object): boolean {
     SYMBOL_VALUE_OF,
     ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
   ]) {
-    try { reflectApply(fn, value, []); return true; } catch { /* not boxed primitive */ }
+    try {
+      reflectApply(fn, value, []);
+      return true;
+    } catch {
+      /* not boxed primitive */
+    }
   }
   return false;
 }
@@ -120,7 +192,16 @@ function validateSnapshotCache(
   cache: unknown,
   path: string
 ): WeakMap<object, CachedSnapshotEntry> {
-  if (!cache || typeof cache !== 'object' || Array.isArray(cache)) {
+  if (!cache || typeof cache !== 'object') {
+    throw invalid('Snapshot cache must be a valid CortexSnapshotCache.', path);
+  }
+  let isArray = false;
+  try {
+    isArray = Array.isArray(cache);
+  } catch {
+    throw invalid('Snapshot cache could not be read.', path);
+  }
+  if (isArray) {
     throw invalid('Snapshot cache must be a valid CortexSnapshotCache.', path);
   }
   let memo: unknown;
@@ -275,7 +356,10 @@ export function snapshotCortexJson(
     Object.is(maxNodes, -0) ||
     maxNodes <= 0
   ) {
-    throw invalid('Snapshot maxNodes must be a positive safe integer.', safePath);
+    throw invalid(
+      'Snapshot maxNodes must be a positive safe integer.',
+      safePath
+    );
   }
   const memo = validateSnapshotCache(cache, safePath);
   return snapshotValue(value, safePath, new Set<object>(), 0, {
@@ -323,8 +407,7 @@ function snapshotValue(
     throw invalid('Input nesting exceeds maximum depth.', path);
   }
   const cached = reflectApply(WEAK_MAP_GET, state.cache.memo, [object]) as
-    | CachedSnapshotEntry
-    | undefined;
+    CachedSnapshotEntry | undefined;
   if (cached !== undefined) {
     if (depth + cached.height > MAX_SNAPSHOT_DEPTH) {
       throw invalid('Input nesting exceeds maximum depth.', path);
@@ -633,8 +716,15 @@ function cloneSnapshotJsonInternal(
   if (seen.has(value)) {
     throw invalid('Circular structures are not JSON values.', 'snapshot');
   }
-  if (Array.isArray(value)) {
-    const len = value.length;
+  let isArray = false;
+  try {
+    isArray = Array.isArray(value);
+  } catch {
+    throw invalid('Snapshot value could not be inspected.', 'snapshot');
+  }
+  if (isArray) {
+    const arr = value as unknown[];
+    const len = arr.length;
     if (
       typeof len !== 'number' ||
       !Number.isSafeInteger(len) ||
@@ -643,25 +733,25 @@ function cloneSnapshotJsonInternal(
     ) {
       throw invalid('Array length is invalid.', 'snapshot');
     }
-    if (Object.keys(value).length < len) {
+    if (Object.keys(arr).length < len) {
       throw invalid('Sparse arrays are not accepted.', 'snapshot');
     }
-    seen.add(value);
+    seen.add(arr);
     try {
       const out: unknown[] = [];
       for (let i = 0; i < len; i += 1) {
-        if (!hasOwnSnapshotField(value, i)) {
+        if (!hasOwnSnapshotField(arr, i)) {
           throw invalid('Sparse arrays are not accepted.', 'snapshot');
         }
         defineSnapshotProperty(
           out,
           i,
-          cloneSnapshotJsonInternal(value[i], seen, depth + 1)
+          cloneSnapshotJsonInternal(arr[i], seen, depth + 1)
         );
       }
       return out;
     } finally {
-      seen.delete(value);
+      seen.delete(arr);
     }
   }
   if (hasBuiltinBrand(value)) {
