@@ -3535,6 +3535,13 @@ test('defaultBoxConfig and loadBoxConfig reject invalid home paths and bound des
 
   const root = await mkdtemp(path.join(os.tmpdir(), 'knolo-box-fd-bound-'));
   try {
+    const multiChunkConfig = path.join(root, 'multi-chunk.json');
+    const paddedJson =
+      '{' + ' '.repeat(140 * 1024) + '"agentId":"multi_chunk_agent"}';
+    await writeFile(multiChunkConfig, paddedJson, 'utf8');
+    const loaded = await loadBoxConfig(multiChunkConfig, {}, root);
+    assert.equal(loaded.agentId, 'multi_chunk_agent');
+
     const bigConfig = path.join(root, 'big.json');
     await writeFile(bigConfig, Buffer.alloc(1024 * 1024 + 1, 0x20));
     await assert.rejects(

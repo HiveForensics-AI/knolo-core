@@ -120,7 +120,7 @@ export async function loadBoxConfig(
       const chunks: Uint8Array[] = [];
       let total = 0;
       const chunkSize = 64 * 1024;
-      const buffer = Buffer.allocUnsafe(chunkSize);
+      const buffer = Buffer.alloc(chunkSize);
       while (true) {
         const remaining = MAX_BOX_CONFIG_BYTES - total + 1;
         const toRead = Math.min(chunkSize, remaining);
