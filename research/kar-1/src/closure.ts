@@ -61,30 +61,44 @@ function isNonNegSafeInt(value: unknown): value is number {
  * reached is the canonical witness, because each layer is expanded in order.
  */
 export function closeFrontiers(graph: Graph, plan: Plan, anchors: readonly string[]): ClosureOutcome {
-  if (!graph || !plan || !plan.bounds || !Array.isArray(anchors)) {
-    return { ok: false, edges: 0 };
-  }
-  const bounds = plan.bounds;
-  if (
-    !isNonNegSafeInt(plan.depth) ||
-    !isNonNegSafeInt(bounds.maxEvidenceBindings) ||
-    !isNonNegSafeInt(bounds.maxAnchorNodes) ||
-    !isNonNegSafeInt(bounds.maxClosureNodes) ||
-    !isNonNegSafeInt(bounds.maxClosureEdges) ||
-    !isNonNegSafeInt(bounds.maxFrontierEvidence)
-  ) {
-    return { ok: false, edges: 0 };
-  }
+  let bounds: Plan['bounds'];
+  let depth: number;
   const uniqueAnchors: string[] = [];
-  const anchorSeen = new Set<string>();
-  for (let i = 0; i < anchors.length; i += 1) {
-    if (!HAS_OWN.call(anchors, i) || typeof anchors[i] !== 'string') {
+  try {
+    if (!graph || !plan || !plan.bounds || !Array.isArray(anchors)) {
       return { ok: false, edges: 0 };
     }
-    if (!anchorSeen.has(anchors[i])) {
-      anchorSeen.add(anchors[i]);
-      uniqueAnchors.push(anchors[i]);
+    bounds = plan.bounds;
+    depth = plan.depth;
+    if (
+      !isNonNegSafeInt(depth) ||
+      !isNonNegSafeInt(bounds.maxEvidenceBindings) ||
+      !isNonNegSafeInt(bounds.maxAnchorNodes) ||
+      !isNonNegSafeInt(bounds.maxClosureNodes) ||
+      !isNonNegSafeInt(bounds.maxClosureEdges) ||
+      !isNonNegSafeInt(bounds.maxFrontierEvidence)
+    ) {
+      return { ok: false, edges: 0 };
     }
+    const anchorLen = anchors.length;
+    if (!isNonNegSafeInt(anchorLen)) {
+      return { ok: false, edges: 0 };
+    }
+    const anchorSeen = new Set<string>();
+    for (let i = 0; i < anchorLen; i += 1) {
+      if (!HAS_OWN.call(anchors, i) || typeof anchors[i] !== 'string') {
+        return { ok: false, edges: 0 };
+      }
+      if (!anchorSeen.has(anchors[i])) {
+        anchorSeen.add(anchors[i]);
+        uniqueAnchors.push(anchors[i]);
+      }
+    }
+    if (anchors.length !== anchorLen) {
+      return { ok: false, edges: 0 };
+    }
+  } catch {
+    return { ok: false, edges: 0 };
   }
   if (graph.bindings.length > bounds.maxEvidenceBindings) return { ok: false, edges: 0 };
   if (uniqueAnchors.length > bounds.maxAnchorNodes) return { ok: false, edges: 0 };

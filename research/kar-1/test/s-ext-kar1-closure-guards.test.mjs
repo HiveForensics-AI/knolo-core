@@ -83,6 +83,14 @@ test('closeFrontiers deduplicates anchors and fails closed on sparse anchors or 
   const sparseAnchors = Object.setPrototypeOf(['n0', ,], sparseProto);
   assert.equal(closeFrontiers(graph, makePlan(), sparseAnchors).ok, false);
 
+  const { proxy: revokedAnchors, revoke: revokeAnchors } = Proxy.revocable(['n0'], {});
+  revokeAnchors();
+  assert.deepEqual(closeFrontiers(graph, makePlan(), revokedAnchors), { ok: false, edges: 0 });
+
+  const { proxy: revokedPlan, revoke: revokePlan } = Proxy.revocable(makePlan(), {});
+  revokePlan();
+  assert.deepEqual(closeFrontiers(graph, revokedPlan, ['n0']), { ok: false, edges: 0 });
+
   assert.equal(
     closeFrontiers(graph, makePlan({ depth: Number.NaN }), ['n0']).ok,
     false
