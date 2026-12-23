@@ -77,9 +77,19 @@ function clip(value, max) {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+function compareCodeUnit(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function cleanAlias(value, tokenize) {
-  const tokens = tokenize(String(value ?? ''))
-    .map((token) => token.term)
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('cleanAlias requires a tokenize function.');
+  }
+  if (typeof value !== 'string') return null;
+  const rawTokens = tokenize(value);
+  if (!Array.isArray(rawTokens)) return null;
+  const tokens = rawTokens
+    .map((token) => (token && typeof token.term === 'string' ? token.term : ''))
     .filter((token) => token.length >= 3 && !STOP.has(token));
   if (tokens.length === 0 || tokens.length > 3) return null;
   return tokens.join(' ');
@@ -95,12 +105,16 @@ function aliasList(values, tokenize) {
     out.push(alias);
     if (out.length >= 8) break;
   }
-  return out.sort((a, b) => a.localeCompare(b));
+  return out.sort(compareCodeUnit);
 }
 
 export function claimsFromModel(text, tokenize) {
-  const start = String(text ?? '').indexOf('{');
-  const end = String(text ?? '').lastIndexOf('}');
+  if (typeof tokenize !== 'function') {
+    throw new TypeError('claimsFromModel requires a tokenize function.');
+  }
+  if (typeof text !== 'string') return null;
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
   let body;
   try {
@@ -108,15 +122,29 @@ export function claimsFromModel(text, tokenize) {
   } catch {
     return null;
   }
-  if (!body || !Array.isArray(body.claims)) return null;
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !Array.isArray(body.claims)) {
+    return null;
+  }
   return body.claims
-    .filter((item) => Number.isInteger(item?.index))
+    .filter(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        !Array.isArray(item) &&
+        typeof item.index === 'number' &&
+        Number.isSafeInteger(item.index) &&
+        item.index >= 0
+    )
     .map((item) => {
-      const relation = RELATION_SET.has(item?.relation) ? item.relation : 'equivalent';
-      const entity = clip(item?.entity, 80);
-      const action = clip(item?.action, 80);
-      const entityAliases = aliasList([entity, ...(item?.entityAliases ?? [])], tokenize);
-      const actionAliases = aliasList([action, ...(item?.actionAliases ?? [])], tokenize);
+      const relation = typeof item.relation === 'string' && RELATION_SET.has(item.relation)
+        ? item.relation
+        : 'equivalent';
+      const entity = typeof item.entity === 'string' ? clip(item.entity, 80) : '';
+      const action = typeof item.action === 'string' ? clip(item.action, 80) : '';
+      const rawEntityAliases = Array.isArray(item.entityAliases) ? item.entityAliases : [];
+      const rawActionAliases = Array.isArray(item.actionAliases) ? item.actionAliases : [];
+      const entityAliases = aliasList([entity, ...rawEntityAliases], tokenize);
+      const actionAliases = aliasList([action, ...rawActionAliases], tokenize);
       return {
         index: item.index,
         entity,
@@ -131,11 +159,14 @@ export function claimsFromModel(text, tokenize) {
 }
 
 function conceptIdOf(surfaceEntity) {
-  const key = (surfaceEntity ?? []).join('-') || 'unknown';
+  const key = (Array.isArray(surfaceEntity) ? surfaceEntity : []).join('-') || 'unknown';
   return `e:${key}`;
 }
 
 export function artifactFromClaims(rows) {
+  if (!Array.isArray(rows)) {
+    throw new TypeError('artifactFromClaims requires an array of rows.');
+  }
   const claims = [];
   const edges = [];
   for (const row of rows) {
@@ -160,8 +191,10 @@ export function artifactFromClaims(rows) {
       evidenceIds: [row.docId],
     });
   }
-  claims.sort((a, b) => a.id.localeCompare(b.id));
-  edges.sort((a, b) => `${a.from}|${a.relation}|${a.to}`.localeCompare(`${b.from}|${b.relation}|${b.to}`));
+  claims.sort((a, b) => compareCodeUnit(a.id, b.id));
+  edges.sort((a, b) =>
+    compareCodeUnit(`${a.from}|${a.relation}|${a.to}`, `${b.from}|${b.relation}|${b.to}`)
+  );
   return {
     version: 1,
     compiler: G1_VERSION,
@@ -171,9 +204,13 @@ export function artifactFromClaims(rows) {
 }
 
 export function relationCounts(artifact) {
-  const counts = {};
-  for (const edge of artifact?.edges ?? []) counts[edge.relation] = (counts[edge.relation] ?? 0) + 1;
-  return counts;
+  const counts = Object.create(null);
+  const edges = Array.isArray(artifact?.edges) ? artifact.edges : [];
+  for (const edge of edges) {
+    if (!edge || typeof edge.relation !== 'string') continue;
+    counts[edge.relation] = (counts[edge.relation] ?? 0) + 1;
+  }
+  return { ...counts };
 }
 
 async function ollamaChat(model, user) {
@@ -210,9 +247,16 @@ function loadCache(file) {
   const map = new Map();
   if (!file || !existsSync(file)) return map;
   for (const line of readFileSync(file, 'utf8').split('\n')) {
-    if (!line) continue;
-    const row = JSON.parse(line);
-    map.set(row.key, row.value);
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const row = JSON.parse(trimmed);
+      if (row && typeof row === 'object' && !Array.isArray(row) && typeof row.key === 'string') {
+        map.set(row.key, row.value);
+      }
+    } catch {
+      // Skip malformed or truncated JSONL cache lines
+    }
   }
   return map;
 }
