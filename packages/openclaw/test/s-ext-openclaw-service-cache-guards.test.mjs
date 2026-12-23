@@ -51,4 +51,21 @@ test('createServiceCache handles circular, exotic, and synchronously throwing fa
   const e1 = await cache(strippedErr);
   const e2 = await cache({});
   assert.notEqual(e1, e2);
+
+  const rejected = Promise.reject(new Error('probe'));
+  rejected.catch(() => {});
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  for (const exotic of [
+    Object.setPrototypeOf(new WeakRef({}), null),
+    Object.setPrototypeOf(new FinalizationRegistry(() => {}), null),
+    Object.setPrototypeOf(Promise.resolve(), null),
+    Object.setPrototypeOf(rejected, null),
+    revoked.proxy,
+  ]) {
+    const first = await cache(exotic);
+    const second = await cache(exotic);
+    assert.notEqual(first, e2);
+    assert.notEqual(first, second);
+  }
 });
