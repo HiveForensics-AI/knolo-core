@@ -66,3 +66,34 @@ test('validateQueryOptions rejects detached or non-finite Float32Array embedding
     semantic: { enabled: true, queryEmbedding: new Float32Array([0.5, 0.5]) },
   });
 });
+
+test('validateQueryOptions rejects prototype-stripped Errors including spoofed Symbol.toStringTag = Object', () => {
+  const strippedErr = Object.assign(
+    Object.setPrototypeOf(new Error('x'), null),
+    { topK: 5 }
+  );
+  assert.throws(() => validateQueryOptions(strippedErr), /plain object/i);
+
+  const spoofedErr = Object.assign(
+    Object.setPrototypeOf(new Error('spoofed'), null),
+    { [Symbol.toStringTag]: 'Object', topK: 5 }
+  );
+  assert.throws(() => validateQueryOptions(spoofedErr), /plain object/i);
+
+  const protoSpoofedErr = Object.assign(
+    Object.setPrototypeOf(
+      new Error('proto-spoofed'),
+      Object.create(null, { [Symbol.toStringTag]: { value: 'Object' } })
+    ),
+    { enabled: true }
+  );
+  assert.throws(
+    () => validateQueryOptions({ semantic: protoSpoofedErr }),
+    /plain object/i
+  );
+
+  const argsObj = (function () {
+    return arguments;
+  })();
+  assert.throws(() => validateQueryOptions(argsObj), /plain object/i);
+});
