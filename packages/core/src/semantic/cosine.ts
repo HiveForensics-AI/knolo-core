@@ -53,7 +53,7 @@ function snapshotNumericVector(value: unknown): VectorSnapshot | null {
   try {
     if (Array.isArray(value)) {
       const len = value.length;
-      if (!Number.isSafeInteger(len) || len < 0) return null;
+      if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) return null;
       const values = new Float64Array(len);
       let hasNonFinite = false;
       for (let i = 0; i < len; i += 1) {
