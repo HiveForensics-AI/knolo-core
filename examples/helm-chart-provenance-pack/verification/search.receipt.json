@@ -1,0 +1,180 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "51833f17b6b52c3a674ec136796a462f63fe45e7460c12d4fee0eeae6f07ef90",
+    "stateRoot": "sha256-4864236955f86502b0b43cab75e172efa7a1120bfda83680816a8b4b7c4bc335"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_225cd30bff1b4b8f9ece44c4",
+    "createdAt": "2026-12-23T03:02:28.444Z",
+    "imageId": "skills",
+    "byteSha256": "51833f17b6b52c3a674ec136796a462f63fe45e7460c12d4fee0eeae6f07ef90",
+    "stateRoot": "sha256-4864236955f86502b0b43cab75e172efa7a1120bfda83680816a8b4b7c4bc335",
+    "query": "Helm OCI digest pinning helm verify provenance cosign template audit",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 29,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-4864236955f86502b0b43cab75e172efa7a1120bfda83680816a8b4b7c4bc335",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "helm",
+              "phrase": false
+            },
+            {
+              "text": "oci",
+              "phrase": false
+            },
+            {
+              "text": "digest",
+              "phrase": false
+            },
+            {
+              "text": "pinning",
+              "phrase": false
+            },
+            {
+              "text": "verify",
+              "phrase": false
+            },
+            {
+              "text": "provenance",
+              "phrase": false
+            },
+            {
+              "text": "cosign",
+              "phrase": false
+            },
+            {
+              "text": "template",
+              "phrase": false
+            },
+            {
+              "text": "audit",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-8d3e30c513174c1d40f8fa7307475e0931db2c895f6210ad919b653310e747fa",
+      "hits": [
+        {
+          "objectId": "sha256-50b1956157b77d6ab534c83d8767644600a114b87375011bb02c17ca0130bf27",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0bb1002f87924b6bc2142aac1a49a36f5043110487a784bc80bf52741ad1ac59",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-074f9a79054ae65d896d85a5211baa9e0bd6c5531c75aa2e973321bb20be410a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-178c4ae9f990915a708d3403bb961afd70c591133eda470cf73b610aab3eecf2",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-65931c2ec9436d48f7796ec405f18df73e5f64f8415570ac41c01de83e182854",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-28124a35d9d9ef50479c978c26207d4bfc26b482e44597db9105bb8f3d5009a3"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-4864236955f86502b0b43cab75e172efa7a1120bfda83680816a8b4b7c4bc335",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-8d3e30c513174c1d40f8fa7307475e0931db2c895f6210ad919b653310e747fa",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-50b1956157b77d6ab534c83d8767644600a114b87375011bb02c17ca0130bf27",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-0bb1002f87924b6bc2142aac1a49a36f5043110487a784bc80bf52741ad1ac59",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-074f9a79054ae65d896d85a5211baa9e0bd6c5531c75aa2e973321bb20be410a",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-178c4ae9f990915a708d3403bb961afd70c591133eda470cf73b610aab3eecf2",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-65931c2ec9436d48f7796ec405f18df73e5f64f8415570ac41c01de83e182854",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-9be7632f50318fc5d35c187515f4cfb2a5f9740405762d93fe0d1ca6ee8fa884"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-50b1956157b77d6ab534c83d8767644600a114b87375011bb02c17ca0130bf27",
+        "start": 0,
+        "end": 883
+      },
+      {
+        "objectId": "sha256-0bb1002f87924b6bc2142aac1a49a36f5043110487a784bc80bf52741ad1ac59",
+        "start": 0,
+        "end": 723
+      },
+      {
+        "objectId": "sha256-074f9a79054ae65d896d85a5211baa9e0bd6c5531c75aa2e973321bb20be410a",
+        "start": 0,
+        "end": 306
+      },
+      {
+        "objectId": "sha256-178c4ae9f990915a708d3403bb961afd70c591133eda470cf73b610aab3eecf2",
+        "start": 0,
+        "end": 307
+      },
+      {
+        "objectId": "sha256-65931c2ec9436d48f7796ec405f18df73e5f64f8415570ac41c01de83e182854",
+        "start": 0,
+        "end": 964
+      }
+    ]
+  }
+}
