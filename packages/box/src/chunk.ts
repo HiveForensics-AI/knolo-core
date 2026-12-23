@@ -6,23 +6,49 @@ export type TextSlice = {
   text: string;
 };
 
-export function sliceText(text: string, markdown: boolean): TextSlice[] {
+export function sliceText(
+  text: string,
+  markdown: boolean,
+  onListFence?: () => void
+): TextSlice[] {
   const lines = text.split(/\r\n|[\r\n]/u);
   const breaks = [0];
   if (markdown) {
     // Shell comments and example headings inside a fence belong to the code.
     let fence: string | undefined;
+    let itemIndent = '';
     for (const [index, line] of lines.entries()) {
-      const match = /^ {0,3}(`{3,}|~{3,})/u.exec(line);
+      let content = line;
+      if (itemIndent) {
+        if (/^[ \t]*$/u.test(line)) continue;
+        // Leaving the list also ends an unclosed fence in that item.
+        content = line.replace(/^ {0,3}\t/u, '    ');
+        if (content.startsWith(itemIndent)) {
+          content = content.slice(itemIndent.length);
+        } else {
+          fence = undefined;
+          itemIndent = '';
+        }
+      }
+      const item =
+        !fence &&
+        /^ {0,3}(?:[-+*]|\d{1,9}[.)]) {1,4}(?=`{3,}|~{3,})/u.exec(content);
+      if (item) content = content.slice(item[0].length);
+      const match = /^ {0,3}(`{3,}|~{3,})/u.exec(content);
       if (match?.[1]) {
         const marker = match[1];
-        const tail = line.slice(match[0].length);
+        const tail = content.slice(match[0].length);
         if (fence) {
           if (marker.startsWith(fence) && /^[ \t]*$/u.test(tail)) {
             fence = undefined;
+            itemIndent = '';
           }
         } else if (marker[0] === '~' || !tail.includes('`')) {
           fence = marker;
+          if (item) {
+            itemIndent = ' '.repeat(item[0].length);
+            onListFence?.();
+          }
         }
         continue;
       }
