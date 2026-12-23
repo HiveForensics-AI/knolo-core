@@ -26,13 +26,18 @@ type Candidate = {
   tokens: string[];
 };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+
 export function floorMicros(floor: string): number | null {
+  if (typeof floor !== 'string') return null;
   const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(floor);
   if (!match) return null;
-  const whole = Number(match[1]);
-  if (!Number.isSafeInteger(whole)) return null;
-  const frac = (match[2] ?? '').padEnd(6, '0');
-  return whole * 1_000_000 + Number(frac);
+  const whole = BigInt(match[1]);
+  const frac = BigInt((match[2] ?? '').padEnd(6, '0'));
+  const scaled = whole * 1_000_000n + frac;
+  if (scaled > MAX_SAFE_BIGINT) return null;
+  return Number(scaled);
 }
 
 function passes(covered: number, required: number, micros: number): boolean {
@@ -41,6 +46,7 @@ function passes(covered: number, required: number, micros: number): boolean {
 }
 
 export function asciiTokens(text: string): string[] {
+  if (typeof text !== 'string') return [];
   const folded = text.replace(/[A-Z]/g, (char) => String.fromCharCode(char.charCodeAt(0) + 32));
   return folded.split(/[^0-9a-z]+/).filter((token) => token.length > 0);
 }
@@ -106,6 +112,14 @@ function compareRat(a: Rat, b: Rat): number {
 }
 
 function toRational(value: Rat): Rational {
+  if (
+    value.n > MAX_SAFE_BIGINT ||
+    value.n < -MAX_SAFE_BIGINT ||
+    value.d > MAX_SAFE_BIGINT ||
+    value.d <= 0n
+  ) {
+    throw new RangeError('KAR rational value exceeds safe integer bounds.');
+  }
   return { numerator: Number(value.n), denominator: Number(value.d) };
 }
 
@@ -217,7 +231,31 @@ function betterExp1(
 
 export function selectCover(plan: Plan, admissions: readonly Admission[], texts: ReadonlyMap<string, string>): CoverOutcome {
   const micros = {} as Record<Frontier, number>;
-  for (const frontier of FRONTIERS) micros[frontier] = floorMicros(plan.floors[frontier]) ?? 0;
+  let invalidFloor = false;
+  for (const frontier of FRONTIERS) {
+    const rawFloor =
+      plan.floors && HAS_OWN.call(plan.floors, frontier)
+        ? plan.floors[frontier]
+        : undefined;
+    const parsed = typeof rawFloor === 'string' ? floorMicros(rawFloor) : null;
+    if (parsed === null) {
+      invalidFloor = true;
+      micros[frontier] = 0;
+    } else {
+      micros[frontier] = parsed;
+    }
+  }
+  if (
+    invalidFloor ||
+    typeof plan.cardinalityBound !== 'number' ||
+    !Number.isSafeInteger(plan.cardinalityBound) ||
+    plan.cardinalityBound < 0 ||
+    typeof plan.bounds?.maxCoverVisits !== 'number' ||
+    !Number.isSafeInteger(plan.bounds.maxCoverVisits) ||
+    plan.bounds.maxCoverVisits < 0
+  ) {
+    return finish(plan, 'PLAN_INVALID', [], zeroPairs(plan), micros);
+  }
   const base = buildCandidates(plan, admissions, texts);
   let pool = base;
   if (plan.profile === 'minimum-cover') {
