@@ -1,4 +1,4 @@
-import { mkdir, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, rmdir } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BoxError } from './errors.js';
@@ -113,16 +113,24 @@ async function removeBuildLock(
   const deadline = performance.now() + windowsCleanupWaitMs;
   for (;;) {
     try {
+      const info = await lstat(lock);
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new BoxError(
+          'BOX_CONFIG',
+          'Refusing to remove .build.lock because it is not a directory.'
+        );
+      }
       await rmdir(lock);
       return;
     } catch (error) {
+      if (error instanceof BoxError) throw error;
       const code = errnoCode(error);
       if (platform !== 'win32' || (code !== 'EBUSY' && code !== 'EPERM')) {
         throw error;
       }
       const remaining = deadline - performance.now();
       if (remaining <= 0) throw error;
-      await delay(Math.min(retryMs, remaining));
+      await delay(Math.max(1, Math.min(retryMs, remaining)));
     }
   }
 }
@@ -150,9 +158,13 @@ function checkedDuration(
 }
 
 function errnoCode(error: unknown): string | undefined {
-  return error && typeof error === 'object'
-    ? (error as NodeJS.ErrnoException).code
-    : undefined;
+  if (!error || typeof error !== 'object') return undefined;
+  try {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function ownOption<K extends keyof BuildLockOptions>(
