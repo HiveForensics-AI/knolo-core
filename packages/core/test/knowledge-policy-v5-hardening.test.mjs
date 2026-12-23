@@ -136,4 +136,26 @@ test('verifyKnowledgeAuthorizationResultV5 uses canonical CBOR comparison, rejec
       evaluateKnowledgeQueryPolicyV5(image, queryResult, argsObj, 'alice', 'query'),
     /Malformed V5 knowledge policy/i
   );
+
+  // snapshotPlainTree must not prematurely reject finite -0 in queryResult.plan;
+  // delegation reaches verifyKnowledgeQueryResultV5 rather than failing as "Malformed V5 query result."
+  const negZeroQueryResult = {
+    ...queryResult,
+    plan: {
+      ...queryResult.plan,
+      filters: [{ field: 'meta.score', op: '=', value: -0 }],
+    },
+  };
+  assert.throws(
+    () =>
+      evaluateKnowledgeQueryPolicyV5(
+        image,
+        negZeroQueryResult,
+        policy,
+        'alice',
+        'query'
+      ),
+    (err) =>
+      err instanceof Error && !/Malformed V5 query result/i.test(err.message)
+  );
 });

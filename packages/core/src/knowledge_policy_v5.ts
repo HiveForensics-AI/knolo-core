@@ -264,7 +264,7 @@ function snapshotPlainTree(
     return value;
   }
   if (typeof value === 'number') {
-    if (!Number.isFinite(value) || Object.is(value, -0)) {
+    if (!Number.isFinite(value)) {
       throw new Error(errorMessage);
     }
     return value;
