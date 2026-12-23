@@ -169,9 +169,18 @@ function renderTable(rows) {
 }
 
 function parseOutdatedArgs(args) {
-  const flags = {};
+  if (!Array.isArray(args)) {
+    throw new Error('Outdated arguments must be an array of strings.');
+  }
+  const flags = Object.create(null);
   for (let index = 0; index < args.length; index += 1) {
+    if (!Object.hasOwn(args, index) || typeof args[index] !== 'string') {
+      throw new Error('Outdated arguments must be strings.');
+    }
     const arg = args[index];
+    if (arg.includes('\0')) {
+      throw new Error('Outdated arguments must not contain NUL bytes.');
+    }
     if (arg === '--json') {
       flags.json = true;
       continue;
@@ -179,8 +188,16 @@ function parseOutdatedArgs(args) {
     if (arg === '--registry') {
       if (flags.registry !== undefined)
         throw new Error(`Duplicate flag for outdated: ${arg}`);
-      const value = args[index + 1];
-      if (value === undefined || !value.trim() || value.startsWith('--'))
+      const hasValue = Object.hasOwn(args, index + 1);
+      const value = hasValue ? args[index + 1] : undefined;
+      if (
+        !hasValue ||
+        typeof value !== 'string' ||
+        !value.trim() ||
+        value.includes('\0') ||
+        value.startsWith('--') ||
+        (value.startsWith('-') && value.length > 1)
+      )
         throw new Error(`Missing value for ${arg}`);
       flags.registry = value;
       index += 1;
