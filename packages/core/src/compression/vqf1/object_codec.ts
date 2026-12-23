@@ -63,33 +63,292 @@ type ObjectLimits = Required<
   Omit<VqfObjectCodecLimits, 'maxEntries' | 'maxBytes'>
 > & { maxTableBytes: number };
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJ_GET_PROTOTYPE_OF = Object.getPrototypeOf;
+const OBJ_GET_OWN_PROPERTY_DESCRIPTOR = Object.getOwnPropertyDescriptor;
+const OBJ_TO_STRING = Object.prototype.toString;
+const ARRAY_IS_ARRAY = Array.isArray;
+const REFLECT_APPLY = Reflect.apply;
+
+const DATE_GET_TIME = Date.prototype.getTime;
+const MAP_HAS = Map.prototype.has;
+const SET_HAS = Set.prototype.has;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const REGEXP_SOURCE = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  RegExp.prototype,
+  'source'
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+        SharedArrayBuffer.prototype,
+        'byteLength'
+      )?.get
+    : undefined;
+const TYPED_ARRAY_PROTO = OBJ_GET_PROTOTYPE_OF(Uint8Array.prototype);
+const TYPED_ARRAY_TO_STRING_TAG = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  Symbol.toStringTag
+)?.get;
+const TYPED_ARRAY_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'buffer'
+)?.get;
+const TYPED_ARRAY_BYTE_OFFSET = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'byteOffset'
+)?.get;
+const TYPED_ARRAY_BYTE_LENGTH = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  TYPED_ARRAY_PROTO,
+  'byteLength'
+)?.get;
+const UINT8_SET = Uint8Array.prototype.set;
+const DATA_VIEW_BUFFER = OBJ_GET_OWN_PROPERTY_DESCRIPTOR(
+  DataView.prototype,
+  'buffer'
+)?.get;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_IS_ERROR =
+  typeof (Error as { isError?: unknown }).isError === 'function'
+    ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
+    : undefined;
+const WEAK_PROBE: object = {};
+const NOOP = (): void => {};
+
+function ownField(value: Record<string, unknown>, key: string): unknown {
+  return REFLECT_APPLY(HAS_OWN, value, [key]) ? value[key] : undefined;
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      return Boolean(REFLECT_APPLY(ARRAY_BUFFER_DETACHED, buffer, []));
+    } catch {
+      // SharedArrayBuffer or non-ArrayBuffer
+    }
+  }
+  try {
+    new Uint8Array(buffer as ArrayBuffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+function copyIntrinsicUint8Array(
+  value: unknown,
+  maxBytes: number,
+  typeMessage: string,
+  limitMessage: string
+): Uint8Array {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !TYPED_ARRAY_TO_STRING_TAG ||
+    !TYPED_ARRAY_BUFFER ||
+    !TYPED_ARRAY_BYTE_OFFSET ||
+    !TYPED_ARRAY_BYTE_LENGTH
+  ) {
+    throw new Error(typeMessage);
+  }
+  let tag: unknown;
+  try {
+    tag = REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []);
+  } catch {
+    throw new Error(typeMessage);
+  }
+  if (tag !== 'Uint8Array') {
+    throw new Error(typeMessage);
+  }
+  const buffer = REFLECT_APPLY(
+    TYPED_ARRAY_BUFFER,
+    value,
+    []
+  ) as ArrayBufferLike;
+  if (isDetachedArrayBuffer(buffer)) {
+    throw new TypeError('VQF object Uint8Array buffer is detached.');
+  }
+  const byteOffset = REFLECT_APPLY(
+    TYPED_ARRAY_BYTE_OFFSET,
+    value,
+    []
+  ) as number;
+  const byteLength = REFLECT_APPLY(
+    TYPED_ARRAY_BYTE_LENGTH,
+    value,
+    []
+  ) as number;
+  if (byteLength > maxBytes) {
+    throw new RangeError(limitMessage);
+  }
+  const view = new Uint8Array(buffer, byteOffset, byteLength);
+  const out = new Uint8Array(byteLength);
+  REFLECT_APPLY(UINT8_SET, out, [view]);
+  return out;
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  if (ERROR_IS_ERROR) {
+    try {
+      if (ERROR_IS_ERROR(value)) return true;
+    } catch {
+      return true;
+    }
+  }
+  if (value instanceof Error) return true;
+  try {
+    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return true;
+    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try { REFLECT_APPLY(DATE_GET_TIME, value, []); return true; } catch { /* not Date */ }
+  try { REFLECT_APPLY(MAP_HAS, value, [undefined]); return true; } catch { /* not Map */ }
+  try { REFLECT_APPLY(SET_HAS, value, [undefined]); return true; } catch { /* not Set */ }
+  try { REFLECT_APPLY(WEAK_MAP_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakMap */ }
+  try { REFLECT_APPLY(WEAK_SET_HAS, value, [WEAK_PROBE]); return true; } catch { /* not WeakSet */ }
+  try { REFLECT_APPLY(PROMISE_THEN, value, [NOOP, NOOP]); return true; } catch { /* not Promise */ }
+  if (REGEXP_SOURCE) {
+    try { REFLECT_APPLY(REGEXP_SOURCE, value, []); return true; } catch { /* not RegExp */ }
+  }
+  if (ARRAY_BUFFER_BYTE_LENGTH) {
+    try { REFLECT_APPLY(ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not ArrayBuffer */ }
+  }
+  if (SHARED_ARRAY_BUFFER_BYTE_LENGTH) {
+    try { REFLECT_APPLY(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value, []); return true; } catch { /* not SharedArrayBuffer */ }
+  }
+  if (TYPED_ARRAY_TO_STRING_TAG) {
+    try {
+      if (REFLECT_APPLY(TYPED_ARRAY_TO_STRING_TAG, value, []) !== undefined) return true;
+    } catch { /* not TypedArray */ }
+  }
+  if (DATA_VIEW_BUFFER) {
+    try { REFLECT_APPLY(DATA_VIEW_BUFFER, value, []); return true; } catch { /* not DataView */ }
+  }
+  if (WEAK_REF_DEREF) {
+    try { REFLECT_APPLY(WEAK_REF_DEREF, value, []); return true; } catch { /* not WeakRef */ }
+  }
+  if (FINALIZATION_REGISTRY_UNREGISTER) {
+    try { REFLECT_APPLY(FINALIZATION_REGISTRY_UNREGISTER, value, [WEAK_PROBE]); return true; } catch { /* not FinalizationRegistry */ }
+  }
+  for (const fn of [
+    STRING_VALUE_OF,
+    NUMBER_VALUE_OF,
+    BOOLEAN_VALUE_OF,
+    SYMBOL_VALUE_OF,
+    ...(BIGINT_VALUE_OF ? [BIGINT_VALUE_OF] : []),
+  ]) {
+    try { REFLECT_APPLY(fn, value, []); return true; } catch { /* not boxed primitive */ }
+  }
+  return false;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    if (ARRAY_IS_ARRAY(value)) return false;
+    const proto = OBJ_GET_PROTOTYPE_OF(value);
+    if (proto !== Object.prototype && proto !== null) {
+      const grandProto = OBJ_GET_PROTOTYPE_OF(proto);
+      if (grandProto !== null) return false;
+      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
+    }
+    if (hasBuiltinBrand(value)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function codecLimits(options: VqfObjectCodecLimits = {}): ObjectLimits {
-  const table = tableLimits(options);
-  const maxLogicalBytes = options.maxLogicalBytes ?? 512 * 1024 * 1024;
-  const maxPhysicalBytes = options.maxPhysicalBytes ?? 512 * 1024 * 1024;
-  const maxObjects = options.maxObjects ?? table.maxEntries;
-  const maxDigests = options.maxDigests ?? table.maxEntries;
-  const maxStrings = options.maxStrings ?? table.maxEntries;
-  const maxBlobs = options.maxBlobs ?? table.maxEntries;
-  checkBufferLimit(maxLogicalBytes);
-  checkBufferLimit(maxPhysicalBytes);
+  if (!isPlainRecord(options)) {
+    throw new TypeError('VQF object codec limits must be a plain object.');
+  }
+  const rawMaxEntries = ownField(options, 'maxEntries');
+  const rawMaxBytes = ownField(options, 'maxBytes');
+  if (Object.is(rawMaxEntries, -0)) {
+    throw new RangeError('Invalid VQF table entry limit.');
+  }
+  if (Object.is(rawMaxBytes, -0)) {
+    throw new RangeError('Invalid VQF buffer byte limit.');
+  }
+  const table = tableLimits({
+    maxEntries: rawMaxEntries as number | undefined,
+    maxBytes: rawMaxBytes as number | undefined,
+  });
+  const rawMaxLogicalBytes = ownField(options, 'maxLogicalBytes');
+  const rawMaxPhysicalBytes = ownField(options, 'maxPhysicalBytes');
+  const rawMaxObjects = ownField(options, 'maxObjects');
+  const rawMaxDigests = ownField(options, 'maxDigests');
+  const rawMaxStrings = ownField(options, 'maxStrings');
+  const rawMaxBlobs = ownField(options, 'maxBlobs');
+
+  const maxLogicalBytes =
+    rawMaxLogicalBytes === undefined ? 512 * 1024 * 1024 : rawMaxLogicalBytes;
+  const maxPhysicalBytes =
+    rawMaxPhysicalBytes === undefined ? 512 * 1024 * 1024 : rawMaxPhysicalBytes;
+  const maxObjects =
+    rawMaxObjects === undefined ? table.maxEntries : rawMaxObjects;
+  const maxDigests =
+    rawMaxDigests === undefined ? table.maxEntries : rawMaxDigests;
+  const maxStrings =
+    rawMaxStrings === undefined ? table.maxEntries : rawMaxStrings;
+  const maxBlobs = rawMaxBlobs === undefined ? table.maxEntries : rawMaxBlobs;
+
+  if (Object.is(maxLogicalBytes, -0)) {
+    throw new RangeError('Invalid VQF object codec maxLogicalBytes limit.');
+  }
+  if (Object.is(maxPhysicalBytes, -0)) {
+    throw new RangeError('Invalid VQF object codec maxPhysicalBytes limit.');
+  }
+  checkBufferLimit(maxLogicalBytes as number);
+  checkBufferLimit(maxPhysicalBytes as number);
   for (const [name, value] of Object.entries({
     maxObjects,
     maxDigests,
     maxStrings,
     maxBlobs,
   })) {
-    if (!Number.isSafeInteger(value) || value < 0 || value > 1_000_000) {
+    if (
+      typeof value !== 'number' ||
+      !Number.isSafeInteger(value) ||
+      value < 0 ||
+      Object.is(value, -0) ||
+      value > 1_000_000
+    ) {
       throw new RangeError(`Invalid VQF object codec ${name} limit.`);
     }
   }
   return {
-    maxLogicalBytes,
-    maxPhysicalBytes,
-    maxObjects,
-    maxDigests,
-    maxStrings,
-    maxBlobs,
+    maxLogicalBytes: maxLogicalBytes as number,
+    maxPhysicalBytes: maxPhysicalBytes as number,
+    maxObjects: maxObjects as number,
+    maxDigests: maxDigests as number,
+    maxStrings: maxStrings as number,
+    maxBlobs: maxBlobs as number,
     maxTableBytes: table.maxBytes,
   };
 }
@@ -98,12 +357,7 @@ function asRecord(
   value: CborValue | undefined,
   label: string
 ): Record<string, CborValue> {
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    value instanceof Uint8Array
-  ) {
+  if (!isPlainRecord(value)) {
     throw new Error(`Invalid VQF ${label}.`);
   }
   return value as Record<string, CborValue>;
@@ -321,11 +575,22 @@ export function encodeVqfObjectPayload(
   logicalPayload: Uint8Array,
   options: VqfObjectCodecOptions = {}
 ): VqfEncodedObjectPayload {
-  const limits = codecLimits(options.limits);
-  if (!(logicalPayload instanceof Uint8Array)) {
-    throw new Error('Expected VQF logical object bytes.');
+  if (!isPlainRecord(options)) {
+    throw new TypeError('VQF object codec options must be a plain object.');
   }
-  return encodeObjects(logicalPayload, options.sourceSpans === true, limits);
+  const rawLimits = ownField(options, 'limits');
+  const rawSourceSpans = ownField(options, 'sourceSpans');
+  if (rawSourceSpans !== undefined && typeof rawSourceSpans !== 'boolean') {
+    throw new TypeError('VQF object codec sourceSpans option must be a boolean.');
+  }
+  const limits = codecLimits(rawLimits as VqfObjectCodecLimits | undefined);
+  const snapshot = copyIntrinsicUint8Array(
+    logicalPayload,
+    limits.maxLogicalBytes,
+    'Expected VQF logical object bytes.',
+    'VQF logical object payload exceeds its limit.'
+  );
+  return encodeObjects(snapshot, rawSourceSpans === true, limits);
 }
 
 function cborHeadLength(value: number | bigint): number {
@@ -369,11 +634,18 @@ export function decodeVqfObjectPayload(
   physicalBody: Uint8Array,
   options: { limits?: VqfObjectCodecLimits } = {}
 ): { logicalPayload: Uint8Array; statistics: VqfObjectStatistics } {
-  if (!(physicalBody instanceof Uint8Array)) {
-    throw new Error('Expected VQF object body bytes.');
+  if (!isPlainRecord(options)) {
+    throw new TypeError('VQF object codec options must be a plain object.');
   }
-  const limits = codecLimits(options.limits);
-  const reader = new VqfByteReader(physicalBody, limits.maxPhysicalBytes);
+  const rawLimits = ownField(options, 'limits');
+  const limits = codecLimits(rawLimits as VqfObjectCodecLimits | undefined);
+  const snapshot = copyIntrinsicUint8Array(
+    physicalBody,
+    limits.maxPhysicalBytes,
+    'Expected VQF object body bytes.',
+    'VQF buffer exceeds its byte limit.'
+  );
+  const reader = new VqfByteReader(snapshot, limits.maxPhysicalBytes);
   if (reader.readByte() !== OBJECT_CODEC_VERSION)
     throw new Error('Unsupported VQF object codec version.');
   const flags = reader.readByte();
@@ -463,7 +735,7 @@ export function decodeVqfObjectPayload(
   if (logicalPayload.length !== logicalLength)
     throw new Error('VQF object payload length calculation mismatch.');
   const canonical = encodeObjects(logicalPayload, useSourceSpans, limits);
-  if (compareBytes(canonical.bytes, physicalBody) !== 0)
+  if (compareBytes(canonical.bytes, snapshot) !== 0)
     throw new Error('Non-canonical VQF object encoding.');
   return {
     logicalPayload,
