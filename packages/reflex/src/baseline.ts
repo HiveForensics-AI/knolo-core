@@ -57,19 +57,37 @@ export async function compareReflexVariantsV1(
   if (!Number.isFinite(riskCeiling) || riskCeiling <= 0 || riskCeiling >= 1)
     throw new Error('Comparison risk ceiling must be between 0 and 1.');
   if (!Array.isArray(tasks)) throw new Error('Tasks must be an array.');
+  const taskLen = tasks.length;
+  if (
+    typeof taskLen !== 'number' ||
+    !Number.isSafeInteger(taskLen) ||
+    taskLen < 0 ||
+    Object.is(taskLen, -0)
+  ) {
+    throw new Error('Tasks must be a valid array.');
+  }
   const snappedTasks: Array<{ id: string; family: string; query: string }> = [];
   const seenTaskIds = new Set<string>();
-  for (let index = 0; index < tasks.length; index += 1) {
+  for (let index = 0; index < taskLen; index += 1) {
+    if (tasks.length !== taskLen) {
+      throw new Error('Tasks array mutated during traversal.');
+    }
     if (!Object.prototype.hasOwnProperty.call(tasks, index)) {
       throw new Error('Evaluation tasks require IDs, families, and queries.');
     }
     const t = tasks[index];
+    if (tasks.length !== taskLen) {
+      throw new Error('Tasks array mutated during traversal.');
+    }
     if (!isObj(t)) {
       throw new Error('Evaluation tasks require IDs, families, and queries.');
     }
     const taskId = own(t, 'id');
     const family = own(t, 'family');
     const query = own(t, 'query');
+    if (tasks.length !== taskLen) {
+      throw new Error('Tasks array mutated during traversal.');
+    }
     if (!isText(taskId) || !isText(family) || !isText(query)) {
       throw new Error('Evaluation tasks require IDs, families, and queries.');
     }
@@ -79,8 +97,20 @@ export async function compareReflexVariantsV1(
     seenTaskIds.add(taskId);
     snappedTasks.push({ id: taskId, family, query });
   }
-  if (!Array.isArray(variants) || !variants.length)
+  if (tasks.length !== taskLen) {
+    throw new Error('Tasks array mutated during traversal.');
+  }
+  if (!Array.isArray(variants))
     throw new Error('At least one evaluation variant is required.');
+  const variantLen = variants.length;
+  if (
+    typeof variantLen !== 'number' ||
+    !Number.isSafeInteger(variantLen) ||
+    variantLen < 1 ||
+    Object.is(variantLen, -0)
+  ) {
+    throw new Error('At least one evaluation variant is required.');
+  }
   const snappedVariants: Array<{
     id: string;
     model: ReflexModelAdapterV1;
@@ -89,25 +119,40 @@ export async function compareReflexVariantsV1(
     session?: ReflexSessionV1;
   }> = [];
   const seen = new Set<string>();
-  for (let index = 0; index < variants.length; index += 1) {
+  for (let index = 0; index < variantLen; index += 1) {
+    if (variants.length !== variantLen) {
+      throw new Error('Variants array mutated during traversal.');
+    }
     if (!Object.prototype.hasOwnProperty.call(variants, index)) {
       throw new Error('Evaluation variants require IDs and model identities.');
     }
     const v = variants[index];
+    if (variants.length !== variantLen) {
+      throw new Error('Variants array mutated during traversal.');
+    }
     if (!isObj(v)) {
       throw new Error('Evaluation variants require IDs and model identities.');
     }
     const variantId = own(v, 'id');
     const model = own(v, 'model');
+    if (variants.length !== variantLen) {
+      throw new Error('Variants array mutated during traversal.');
+    }
     if (!isText(variantId) || !isObj(model)) {
       throw new Error('Evaluation variants require IDs and model identities.');
     }
     const modelId = model.modelId;
     const run = model.run;
+    if (variants.length !== variantLen) {
+      throw new Error('Variants array mutated during traversal.');
+    }
     if (!isText(modelId) || typeof run !== 'function') {
       throw new Error('Evaluation variants require IDs and model identities.');
     }
     const session = own(v, 'session');
+    if (variants.length !== variantLen) {
+      throw new Error('Variants array mutated during traversal.');
+    }
     if (session !== undefined && !isSession(session)) {
       throw new Error('Evaluation variant session must be a Reflex session.');
     }
@@ -122,6 +167,9 @@ export async function compareReflexVariantsV1(
       run: run as ReflexModelAdapterV1['run'],
       session,
     });
+  }
+  if (variants.length !== variantLen) {
+    throw new Error('Variants array mutated during traversal.');
   }
   const taskCount = snappedTasks.length;
   const reports: ReflexVariantReportV1[] = [];
@@ -240,12 +288,120 @@ export async function compareReflexVariantsV1(
   };
 }
 
-const own = (obj: object, key: string): unknown =>
-  Object.prototype.hasOwnProperty.call(obj, key)
-    ? (obj as Record<string, unknown>)[key]
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const OBJECT_TO_STRING = Object.prototype.toString;
+const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
     : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+const BIGINT_VALUE_OF =
+  typeof BigInt === 'function' ? BigInt.prototype.valueOf : undefined;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_REGISTRY_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const ERROR_STACK = Object.getOwnPropertyDescriptor(
+  Error.prototype,
+  'stack'
+)?.get;
+const ERROR_IS_ERROR = (
+  Error as unknown as { isError?: (value: unknown) => boolean }
+).isError;
+const SENTINEL_TARGET = {};
+const NOOP = (): void => {};
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isRealMap(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  return hasIntrinsicSlot(MAP_SIZE, value);
+}
+
+function isExoticBuiltIn(value: object): boolean {
+  if (ArrayBuffer.isView(value)) return true;
+  if (TYPED_ARRAY_TAG) {
+    try {
+      if (TYPED_ARRAY_TAG.call(value) !== undefined) return true;
+    } catch {
+      // not a TypedArray
+    }
+  }
+  if (
+    hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, SENTINEL_TARGET) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, SENTINEL_TARGET) ||
+    hasIntrinsicSlot(PROMISE_THEN, value, NOOP, NOOP) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_REGISTRY_UNREGISTER, value, SENTINEL_TARGET) ||
+    hasIntrinsicSlot(ERROR_STACK, value) ||
+    ERROR_IS_ERROR?.(value) === true
+  ) {
+    return true;
+  }
+  try {
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    return OBJECT_TO_STRING.call(value) !== '[object Object]';
+  } catch {
+    return true;
+  }
+}
+
+const own = (obj: object, key: string): unknown =>
+  HAS_OWN.call(obj, key) ? (obj as Record<string, unknown>)[key] : undefined;
 const isObj = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v);
+  v !== null && typeof v === 'object' && !Array.isArray(v) && !isExoticBuiltIn(v);
 const isSession = (v: unknown): v is ReflexSessionV1 => {
   if (!isObj(v)) return false;
   const reader = own(v, 'reader');
@@ -261,9 +417,9 @@ const isSession = (v: unknown): v is ReflexSessionV1 => {
     isObj(lexicalPack) &&
     isObj(config) &&
     isText(own(config, 'namespace')) &&
-    atoms instanceof Map &&
-    bundles instanceof Map &&
-    projections instanceof Map
+    isRealMap(atoms) &&
+    isRealMap(bundles) &&
+    isRealMap(projections)
   );
 };
 const isText = (s: unknown): s is string => typeof s === 'string' && !!s.trim();
