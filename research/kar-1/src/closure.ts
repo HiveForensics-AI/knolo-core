@@ -44,16 +44,65 @@ function stateOrder(a: State, b: State): number {
   return a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0;
 }
 
+const HAS_OWN = Object.prototype.hasOwnProperty;
+
+function isNonNegSafeInt(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    !Object.is(value, -0) &&
+    value >= 0
+  );
+}
+
 /**
  * Breadth-first closure over (node, frontier) states.
  * The arriving relation replaces the frontier. The first time a state is
  * reached is the canonical witness, because each layer is expanded in order.
  */
 export function closeFrontiers(graph: Graph, plan: Plan, anchors: readonly string[]): ClosureOutcome {
-  const bounds = plan.bounds;
+  let bounds: Plan['bounds'];
+  let depth: number;
+  const uniqueAnchors: string[] = [];
+  try {
+    if (!graph || !plan || !plan.bounds || !Array.isArray(anchors)) {
+      return { ok: false, edges: 0 };
+    }
+    bounds = plan.bounds;
+    depth = plan.depth;
+    if (
+      !isNonNegSafeInt(depth) ||
+      !isNonNegSafeInt(bounds.maxEvidenceBindings) ||
+      !isNonNegSafeInt(bounds.maxAnchorNodes) ||
+      !isNonNegSafeInt(bounds.maxClosureNodes) ||
+      !isNonNegSafeInt(bounds.maxClosureEdges) ||
+      !isNonNegSafeInt(bounds.maxFrontierEvidence)
+    ) {
+      return { ok: false, edges: 0 };
+    }
+    const anchorLen = anchors.length;
+    if (!isNonNegSafeInt(anchorLen)) {
+      return { ok: false, edges: 0 };
+    }
+    const anchorSeen = new Set<string>();
+    for (let i = 0; i < anchorLen; i += 1) {
+      if (!HAS_OWN.call(anchors, i) || typeof anchors[i] !== 'string') {
+        return { ok: false, edges: 0 };
+      }
+      if (!anchorSeen.has(anchors[i])) {
+        anchorSeen.add(anchors[i]);
+        uniqueAnchors.push(anchors[i]);
+      }
+    }
+    if (anchors.length !== anchorLen) {
+      return { ok: false, edges: 0 };
+    }
+  } catch {
+    return { ok: false, edges: 0 };
+  }
   if (graph.bindings.length > bounds.maxEvidenceBindings) return { ok: false, edges: 0 };
-  if (anchors.length > bounds.maxAnchorNodes) return { ok: false, edges: 0 };
-  if (anchors.length > bounds.maxClosureNodes) return { ok: false, edges: 0 };
+  if (uniqueAnchors.length > bounds.maxAnchorNodes) return { ok: false, edges: 0 };
+  if (uniqueAnchors.length > bounds.maxClosureNodes) return { ok: false, edges: 0 };
 
   const outgoing = new Map<string, Graph['relations']>();
   for (const relation of graph.relations) {
@@ -80,7 +129,7 @@ export function closeFrontiers(graph: Graph, plan: Plan, anchors: readonly strin
   const seenStates = new Set<string>();
   const seenNodes = new Set<string>();
   let edges = 0;
-  let current: State[] = anchors.map((nodeId) => ({
+  let current: State[] = uniqueAnchors.map((nodeId) => ({
     nodeId,
     frontier: '',
     depth: 0,
@@ -97,7 +146,8 @@ export function closeFrontiers(graph: Graph, plan: Plan, anchors: readonly strin
   const admit = (state: State): ClosureOutcome | null => {
     if (state.frontier === '') return null;
     const frontier = state.frontier as Frontier;
-    const bucket = members.get(frontier)!;
+    const bucket = members.get(frontier);
+    if (!bucket) return fail();
     for (const binding of byNode.get(state.nodeId) ?? []) {
       if (!bucket.has(binding.evidenceId)) {
         if (bucket.size + 1 > bounds.maxFrontierEvidence) return fail();
@@ -114,11 +164,12 @@ export function closeFrontiers(graph: Graph, plan: Plan, anchors: readonly strin
           path: state.path.map((step) => ({ ...step })),
         });
       }
+      const isApplicable = applicable(binding, plan);
       admissions.push({
         evidenceId: binding.evidenceId,
         frontier,
-        applicable: applicable(binding, plan),
-        requirements: applicable(binding, plan) ? [...binding.requirements] : [],
+        applicable: isApplicable,
+        requirements: isApplicable ? [...binding.requirements] : [],
       });
     }
     return null;
@@ -129,8 +180,10 @@ export function closeFrontiers(graph: Graph, plan: Plan, anchors: readonly strin
     for (const state of current) {
       if (state.depth >= plan.depth) continue;
       for (const relation of outgoing.get(state.nodeId) ?? []) {
-        const label = plan.frontierMap[relation.relation];
-        if (!label) continue;
+        const label = HAS_OWN.call(plan.frontierMap, relation.relation)
+          ? plan.frontierMap[relation.relation]
+          : undefined;
+        if (!label || !members.has(label)) continue;
         if (edges + 1 > bounds.maxClosureEdges) return fail();
         edges += 1;
         const key = `${relation.to}\0${label}`;
@@ -159,7 +212,8 @@ export function closeFrontiers(graph: Graph, plan: Plan, anchors: readonly strin
 
   if (plan.lexical) {
     const frontier = plan.lexical.frontier;
-    const bucket = members.get(frontier)!;
+    const bucket = members.get(frontier);
+    if (!bucket) return fail();
     const ids = [...new Set(plan.lexical.evidenceIds)].sort();
     for (const evidenceId of ids) {
       if (bucket.has(evidenceId)) continue;
