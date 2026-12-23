@@ -1,6 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { readBoundedJson } from './kar-limits.mjs';
+import { readBoundedJson, resolveUserPath } from './kar-limits.mjs';
 
 const USAGE = `Usage: knolo kar benchmark <annotate|adjudicate|agreement> [options]
 
@@ -192,42 +191,132 @@ export function comparePasses(left, right) {
   };
 }
 
+function normalizeKeyField(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  throw new Error('Each annotation item field must be a JSON primitive.');
+}
+
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function validateItems(pass) {
-  if (!Object.hasOwn(pass, 'items') || !Array.isArray(pass.items)) {
+  let rawItems;
+  try {
+    rawItems = Object.hasOwn(pass, 'items') ? pass.items : undefined;
+  } catch {
+    throw new Error('Annotation pass must include an items array.');
+  }
+  if (!isArraySafe(rawItems)) {
+    throw new Error('Annotation pass must include an items array.');
+  }
+  let len;
+  try {
+    len = rawItems.length;
+  } catch {
+    throw new Error('Annotation pass must include an items array.');
+  }
+  if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
     throw new Error('Annotation pass must include an items array.');
   }
   const items = [];
-  for (let index = 0; index < pass.items.length; index += 1) {
-    if (!Object.hasOwn(pass.items, index) || !isRecord(pass.items[index])) {
+  for (let index = 0; index < len; index += 1) {
+    let hasItem;
+    let item;
+    try {
+      hasItem = Object.hasOwn(rawItems, index);
+      item = hasItem ? rawItems[index] : undefined;
+    } catch {
       throw new Error('Each annotation item must be a JSON object with string requirements.');
     }
-    const item = pass.items[index];
-    if (Object.hasOwn(item, 'requirements') && item.requirements !== undefined) {
-      if (!Array.isArray(item.requirements)) {
+    if (!hasItem || !isRecord(item)) {
+      throw new Error('Each annotation item must be a JSON object with string requirements.');
+    }
+    let rawReqs;
+    try {
+      rawReqs = Object.hasOwn(item, 'requirements') ? item.requirements : undefined;
+    } catch {
+      throw new Error('Each annotation item must be a JSON object with string requirements.');
+    }
+    const requirements = [];
+    if (rawReqs !== undefined) {
+      if (!isArraySafe(rawReqs)) {
         throw new Error('Each annotation item must be a JSON object with string requirements.');
       }
-      for (let r = 0; r < item.requirements.length; r += 1) {
-        if (!Object.hasOwn(item.requirements, r) || typeof item.requirements[r] !== 'string') {
+      let reqLen;
+      try {
+        reqLen = rawReqs.length;
+      } catch {
+        throw new Error('Each annotation item must be a JSON object with string requirements.');
+      }
+      if (!Number.isSafeInteger(reqLen) || reqLen < 0 || Object.is(reqLen, -0)) {
+        throw new Error('Each annotation item must be a JSON object with string requirements.');
+      }
+      for (let r = 0; r < reqLen; r += 1) {
+        let hasReq;
+        let req;
+        try {
+          hasReq = Object.hasOwn(rawReqs, r);
+          req = hasReq ? rawReqs[r] : undefined;
+        } catch {
           throw new Error('Each annotation item must be a JSON object with string requirements.');
         }
+        if (!hasReq || typeof req !== 'string') {
+          throw new Error('Each annotation item must be a JSON object with string requirements.');
+        }
+        requirements.push(req);
+      }
+      let endReqLen;
+      try {
+        endReqLen = rawReqs.length;
+      } catch {
+        throw new Error('Each annotation item must be a JSON object with string requirements.');
+      }
+      if (endReqLen !== reqLen) {
+        throw new Error('Each annotation item must be a JSON object with string requirements.');
       }
     }
-    items.push(item);
+    const snapshot = Object.create(null);
+    snapshot.evidenceId = normalizeKeyField(Object.hasOwn(item, 'evidenceId') ? item.evidenceId : undefined);
+    snapshot.relation = normalizeKeyField(Object.hasOwn(item, 'relation') ? item.relation : undefined);
+    snapshot.from = normalizeKeyField(Object.hasOwn(item, 'from') ? item.from : undefined);
+    snapshot.to = normalizeKeyField(Object.hasOwn(item, 'to') ? item.to : undefined);
+    snapshot.fromKind = normalizeKeyField(Object.hasOwn(item, 'fromKind') ? item.fromKind : undefined);
+    snapshot.toKind = normalizeKeyField(Object.hasOwn(item, 'toKind') ? item.toKind : undefined);
+    snapshot.requirements = requirements.sort();
+    items.push(snapshot);
+  }
+  let endLen;
+  try {
+    endLen = rawItems.length;
+  } catch {
+    throw new Error('Annotation pass items must not mutate during comparison.');
+  }
+  if (endLen !== len) {
+    throw new Error('Annotation pass items must not mutate during comparison.');
   }
   return items;
 }
 
 function isVerifiedHuman(pass) {
+  const human = Object.hasOwn(pass, 'human') ? pass.human : undefined;
+  const role = Object.hasOwn(pass, 'role') ? pass.role : undefined;
+  const reviewerId = Object.hasOwn(pass, 'reviewerId') ? pass.reviewerId : undefined;
   return (
-    Object.hasOwn(pass, 'human')
-    && pass.human === true
-    && Object.hasOwn(pass, 'role')
-    && typeof pass.role === 'string'
-    && HUMAN_ROLES.has(pass.role)
-    && Object.hasOwn(pass, 'reviewerId')
-    && typeof pass.reviewerId === 'string'
-    && pass.reviewerId.trim().length > 0
-    && !MODEL_ID.test(pass.reviewerId)
+    human === true
+    && typeof role === 'string'
+    && HUMAN_ROLES.has(role)
+    && typeof reviewerId === 'string'
+    && reviewerId.trim().length > 0
+    && !MODEL_ID.test(reviewerId)
   );
 }
 
@@ -248,14 +337,7 @@ function metric(leftItems, rightItems, fields) {
 }
 
 function keyOf(item, fields) {
-  return JSON.stringify(fields.map((field) => {
-    if (field === 'requirements') {
-      const reqs = Object.hasOwn(item, 'requirements') && Array.isArray(item.requirements) ? item.requirements : [];
-      return [...reqs].sort();
-    }
-    const raw = Object.hasOwn(item, field) ? item[field] : undefined;
-    return raw === undefined || raw === null ? '' : String(raw);
-  }));
+  return JSON.stringify(fields.map((field) => item[field]));
 }
 
 function labelOf(domain, decision, block) {
@@ -329,7 +411,12 @@ function isToken(value) {
 }
 
 function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 function readDecisions(file) {
@@ -415,5 +502,5 @@ function readJson(file) {
 }
 
 function writeJson(file, value) {
-  writeFileSync(path.resolve(process.cwd(), file), `${JSON.stringify(value, null, 2)}\n`);
+  writeFileSync(resolveUserPath(file), `${JSON.stringify(value, null, 2)}\n`);
 }
