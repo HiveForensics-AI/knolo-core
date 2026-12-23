@@ -5,7 +5,7 @@
  * It does not call a model and it does not download an image.
  * A certificate is an integrity check. It does not mean a claim is true.
  */
-import { existsSync, unlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -56,15 +56,20 @@ export async function runKiteCli(argv) {
     if (command === 'evaluate') await evaluate(flags);
     else await verify(flags);
   } catch (error) {
-    if (
-      error &&
-      typeof error.code === 'string' &&
-      error.code.startsWith('KITE')
-    ) {
-      throw new Error(`${error.code}: ${error.message}`);
+    let code;
+    let message;
+    try {
+      code = error && typeof error === 'object' ? error.code : undefined;
+      message = error && typeof error === 'object' ? error.message : undefined;
+    } catch {
+      throw error;
     }
-    if (error && error.code === 'BOUND_EXCEEDED') {
-      throw new Error(`${error.code}: ${error.message}`);
+    if (
+      typeof code === 'string' &&
+      (code.startsWith('KITE') || code === 'BOUND_EXCEEDED') &&
+      typeof message === 'string'
+    ) {
+      throw new Error(`${code}: ${message}`);
     }
     throw error;
   }
@@ -145,17 +150,14 @@ function readJson(file) {
 
 function writeNew(file, body) {
   const resolved = path.resolve(process.cwd(), file);
-  if (existsSync(resolved)) throw new Error(`Refusing to overwrite ${file}`);
+  if (lstatSync(resolved, { throwIfNoEntry: false })) {
+    throw new Error(`Refusing to overwrite ${file}`);
+  }
   try {
     writeFileSync(resolved, body, { flag: 'wx' });
   } catch (error) {
     if (error && error.code === 'EEXIST') {
       throw new Error(`Refusing to overwrite ${file}`);
-    }
-    try {
-      unlinkSync(resolved);
-    } catch {
-      // The file was not created.
     }
     throw error;
   }
@@ -240,7 +242,7 @@ const SUBCOMMAND_FLAGS = {
 };
 
 function parseFlags(args) {
-  const flags = { seen: new Map() };
+  const flags = Object.assign(Object.create(null), { seen: new Map() });
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === '--help' || arg === '-h') flags.help = true;
@@ -250,7 +252,7 @@ function parseFlags(args) {
     } else if (VALUE_FLAGS.has(arg)) {
       // A missing value must not drop the flag or swallow the next one.
       const value = args[++index];
-      if (!value || value.startsWith('--')) {
+      if (!value || !value.trim() || value.startsWith('--')) {
         throw new Error(`Missing value for ${arg}.\n${USAGE}`);
       }
       const key = VALUE_FLAGS.get(arg);
