@@ -15,6 +15,11 @@ type CborPrimitive = null | boolean | number | bigint | string | Uint8Array;
 export type CborValue =
   CborPrimitive | CborValue[] | { [key: string]: CborValue };
 
+const OBJ_TO_STRING = Object.prototype.toString;
+const HAS_OWN = Object.prototype.hasOwnProperty;
+const ERROR_IS_ERROR = (
+  Error as ErrorConstructor & { isError?: (v: unknown) => boolean }
+).isError;
 const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype);
 const TYPED_ARRAY_TAG = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
@@ -32,12 +37,106 @@ const TYPED_ARRAY_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
   TYPED_ARRAY_PROTO,
   'byteLength'
 )?.get;
+const ARRAY_BUFFER_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const ARRAY_BUFFER_DETACHED = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'detached'
+)?.get;
+const SHARED_ARRAY_BUFFER_BYTE_LENGTH =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const DATA_VIEW_BYTE_LENGTH = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const DATE_VALUE_OF = Date.prototype.valueOf;
+const REGEXP_SOURCE = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const MAP_SIZE = Object.getOwnPropertyDescriptor(Map.prototype, 'size')?.get;
+const SET_SIZE = Object.getOwnPropertyDescriptor(Set.prototype, 'size')?.get;
+const WEAK_MAP_HAS = WeakMap.prototype.has;
+const WEAK_SET_HAS = WeakSet.prototype.has;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const STRING_VALUE_OF = String.prototype.valueOf;
+const NUMBER_VALUE_OF = Number.prototype.valueOf;
+const BOOLEAN_VALUE_OF = Boolean.prototype.valueOf;
+const BIGINT_VALUE_OF = BigInt.prototype.valueOf;
+const SYMBOL_VALUE_OF = Symbol.prototype.valueOf;
+
+function hasIntrinsicSlot(
+  fn: Function | undefined,
+  value: unknown,
+  ...args: unknown[]
+): boolean {
+  if (!fn) return false;
+  try {
+    Reflect.apply(fn, value, args);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function hasBuiltinBrand(value: object): boolean {
+  return (
+    ArrayBuffer.isView(value) ||
+    hasIntrinsicSlot(TYPED_ARRAY_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATA_VIEW_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(SHARED_ARRAY_BUFFER_BYTE_LENGTH, value) ||
+    hasIntrinsicSlot(DATE_VALUE_OF, value) ||
+    hasIntrinsicSlot(REGEXP_SOURCE, value) ||
+    hasIntrinsicSlot(MAP_SIZE, value) ||
+    hasIntrinsicSlot(SET_SIZE, value) ||
+    hasIntrinsicSlot(WEAK_MAP_HAS, value, {}) ||
+    hasIntrinsicSlot(WEAK_SET_HAS, value, {}) ||
+    hasIntrinsicSlot(PROMISE_THEN, value) ||
+    hasIntrinsicSlot(WEAK_REF_DEREF, value) ||
+    hasIntrinsicSlot(FINALIZATION_UNREGISTER, value, {}) ||
+    hasIntrinsicSlot(STRING_VALUE_OF, value) ||
+    hasIntrinsicSlot(NUMBER_VALUE_OF, value) ||
+    hasIntrinsicSlot(BOOLEAN_VALUE_OF, value) ||
+    hasIntrinsicSlot(BIGINT_VALUE_OF, value) ||
+    hasIntrinsicSlot(SYMBOL_VALUE_OF, value)
+  );
+}
+
+function isDetachedArrayBuffer(buffer: ArrayBufferLike): boolean {
+  if (ARRAY_BUFFER_DETACHED) {
+    try {
+      if (Reflect.apply(ARRAY_BUFFER_DETACHED, buffer, []) === true) {
+        return true;
+      }
+    } catch {
+      // SharedArrayBuffer
+    }
+  }
+  try {
+    new Uint8Array(buffer, 0, 0);
+    return false;
+  } catch {
+    return true;
+  }
+}
 
 function isUint8ArrayValue(value: unknown): boolean {
   if (!ArrayBuffer.isView(value)) return false;
   if (!TYPED_ARRAY_TAG) return value instanceof Uint8Array;
   try {
-    return TYPED_ARRAY_TAG.call(value) === 'Uint8Array';
+    return Reflect.apply(TYPED_ARRAY_TAG, value, []) === 'Uint8Array';
   } catch {
     return false;
   }
@@ -49,13 +148,16 @@ function toUint8ArrayView(value: unknown, label: string): Uint8Array {
   }
   try {
     const buffer = TYPED_ARRAY_BUFFER
-      ? (TYPED_ARRAY_BUFFER.call(value) as ArrayBufferLike)
+      ? (Reflect.apply(TYPED_ARRAY_BUFFER, value, []) as ArrayBufferLike)
       : (value as Uint8Array).buffer;
+    if (isDetachedArrayBuffer(buffer)) {
+      throw new TypeError(`${label} must be a non-detached Uint8Array.`);
+    }
     const byteOffset = TYPED_ARRAY_BYTE_OFFSET
-      ? (TYPED_ARRAY_BYTE_OFFSET.call(value) as number)
+      ? Number(Reflect.apply(TYPED_ARRAY_BYTE_OFFSET, value, []))
       : (value as Uint8Array).byteOffset;
     const byteLength = TYPED_ARRAY_BYTE_LENGTH
-      ? (TYPED_ARRAY_BYTE_LENGTH.call(value) as number)
+      ? Number(Reflect.apply(TYPED_ARRAY_BYTE_LENGTH, value, []))
       : (value as Uint8Array).byteLength;
     return new Uint8Array(buffer, byteOffset, byteLength);
   } catch {
@@ -79,21 +181,46 @@ function hasLoneSurrogate(value: string): boolean {
 }
 
 function isPlainCborObject(value: unknown): value is Record<string, CborValue> {
-  if (
-    value === null ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    isUint8ArrayValue(value)
-  ) {
+  if (value === null || typeof value !== 'object') {
     return false;
   }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  try {
+    if (Array.isArray(value)) return false;
+  } catch {
+    return false;
+  }
+  let proto: object | null;
+  try {
+    proto = Object.getPrototypeOf(value);
+  } catch {
+    return false;
+  }
+  if (proto !== Object.prototype && proto !== null) {
+    let parent: object | null;
+    try {
+      parent = Object.getPrototypeOf(proto);
+    } catch {
+      return false;
+    }
+    if (parent !== null) return false;
+  }
+  if (typeof ERROR_IS_ERROR === 'function' && ERROR_IS_ERROR(value)) {
+    return false;
+  }
+  if (value instanceof Error) return false;
+  try {
+    if (HAS_OWN.call(value, Symbol.toStringTag)) return false;
+    if (OBJ_TO_STRING.call(value) !== '[object Object]') return false;
+  } catch {
+    return false;
+  }
+  if (hasBuiltinBrand(value)) return false;
+  return true;
 }
 
 export function canonicalCbor(value: CborValue): Uint8Array {
   const out: number[] = [];
-  encodeCbor(value, out);
+  encodeCbor(value, out, 1, new WeakSet<object>());
   return Uint8Array.from(out);
 }
 
@@ -124,11 +251,24 @@ export function digestBytes(digest: Digest): Uint8Array {
   return out;
 }
 
-function isCborContainer(value: CborValue): boolean {
-  return Array.isArray(value) || isPlainCborObject(value);
+function safeIsArray(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
-function encodeCbor(value: CborValue, out: number[], depth = 1): void {
+function isCborContainer(value: CborValue): boolean {
+  return safeIsArray(value) || isPlainCborObject(value);
+}
+
+function encodeCbor(
+  value: CborValue,
+  out: number[],
+  depth = 1,
+  seen = new WeakSet<object>()
+): void {
   if (isCborContainer(value) && depth > V5_MAX_CBOR_DEPTH) {
     throw new Error('V5 CBOR nesting exceeds the limit.');
   }
@@ -156,31 +296,58 @@ function encodeCbor(value: CborValue, out: number[], depth = 1): void {
     return;
   }
   if (typeof value === 'number' || typeof value === 'bigint') {
-    if (typeof value === 'number' && !Number.isSafeInteger(value))
+    if (
+      typeof value === 'number' &&
+      (!Number.isSafeInteger(value) || Object.is(value, -0))
+    ) {
       throw new Error('V5 CBOR numbers must be safe integers.');
+    }
     const n = typeof value === 'number' ? BigInt(value) : value;
     if (n >= 0n) encodeLength(0, n, out);
     else encodeLength(1, -1n - n, out);
     return;
   }
-  if (Array.isArray(value)) {
-    encodeLength(4, value.length, out);
-    for (let i = 0; i < value.length; i++) {
-      if (!Object.prototype.hasOwnProperty.call(value, i)) {
-        throw new Error('Sparse arrays are not supported in V5 CBOR.');
-      }
-      encodeCbor(value[i], out, depth + 1);
+  if (safeIsArray(value)) {
+    if (seen.has(value)) {
+      throw new Error('Circular references are not supported in V5 CBOR.');
     }
-    return;
+    seen.add(value);
+    try {
+      const len = value.length;
+      encodeLength(4, len, out);
+      for (let i = 0; i < len; i++) {
+        if (value.length !== len) {
+          throw new Error('V5 CBOR array mutated during encoding.');
+        }
+        if (!HAS_OWN.call(value, i)) {
+          throw new Error('Sparse arrays are not supported in V5 CBOR.');
+        }
+        encodeCbor(value[i], out, depth + 1, seen);
+      }
+      if (value.length !== len) {
+        throw new Error('V5 CBOR array mutated during encoding.');
+      }
+      return;
+    } finally {
+      seen.delete(value);
+    }
   }
   if (!isPlainCborObject(value)) {
     throw new Error('Unsupported V5 CBOR value.');
   }
-  const entries = Object.entries(value).sort(([a], [b]) => compareUtf8(a, b));
-  encodeLength(5, entries.length, out);
-  for (const [key, item] of entries) {
-    encodeCbor(key, out, depth + 1);
-    encodeCbor(item, out, depth + 1);
+  if (seen.has(value)) {
+    throw new Error('Circular references are not supported in V5 CBOR.');
+  }
+  seen.add(value);
+  try {
+    const entries = Object.entries(value).sort(([a], [b]) => compareUtf8(a, b));
+    encodeLength(5, entries.length, out);
+    for (const [key, item] of entries) {
+      encodeCbor(key, out, depth + 1, seen);
+      encodeCbor(item, out, depth + 1, seen);
+    }
+  } finally {
+    seen.delete(value);
   }
 }
 
