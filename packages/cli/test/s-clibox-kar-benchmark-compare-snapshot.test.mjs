@@ -91,7 +91,17 @@ test('comparePasses rejects mid-traversal mutation of items array', () => {
     /must not mutate/
   );
 
-  // Revoked Proxy in pass.items, item, or item.requirements fails closed cleanly.
+  // Revoked Proxy in pass, pass.items, item, or item.requirements fails closed cleanly.
+  const { proxy: revokedPass, revoke: revokePass } = Proxy.revocable(
+    { documentId: 'doc-1', items: [] },
+    {}
+  );
+  revokePass();
+  assert.throws(
+    () => comparePasses(revokedPass, { documentId: 'doc-1', items: [] }),
+    (err) => err instanceof Error && !(err instanceof TypeError) && /Annotation passes must be objects/.test(err.message)
+  );
+
   const { proxy: revokedItems, revoke: revokeItems } = Proxy.revocable([], {});
   revokeItems();
   assert.throws(

@@ -412,7 +412,11 @@ function isToken(value) {
 
 function isRecord(value) {
   if (!value || typeof value !== 'object') return false;
-  return !isArraySafe(value);
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 function readDecisions(file) {
