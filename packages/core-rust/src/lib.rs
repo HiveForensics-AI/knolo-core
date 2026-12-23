@@ -400,12 +400,12 @@ fn parse_u32_field(json: &str, key: &str) -> Result<u32, KnoloError> {
 fn parse_u32_field_optional(json: &str, key: &str) -> Option<u32> {
     let needle = format!("\"{}\":", key);
     let idx = json.find(&needle)? + needle.len();
-    let tail = &json[idx..];
+    let tail = json[idx..].trim_start();
     let mut n = String::new();
     for ch in tail.chars() {
         if ch.is_ascii_digit() {
             n.push(ch);
-        } else if !n.is_empty() {
+        } else {
             break;
         }
     }
@@ -415,13 +415,31 @@ fn parse_u32_field_optional(json: &str, key: &str) -> Option<u32> {
 fn parse_f64_field(json: &str, key: &str) -> Option<f64> {
     let needle = format!("\"{}\":", key);
     let idx = json.find(&needle)? + needle.len();
-    let tail = &json[idx..];
+    let tail = json[idx..].trim_start();
+    // Consume one complete JSON number token so a sign or exponent is not dropped.
     let mut n = String::new();
-    for ch in tail.chars() {
-        if ch.is_ascii_digit() || ch == '.' {
-            n.push(ch);
-        } else if !n.is_empty() {
-            break;
+    let mut chars = tail.chars().peekable();
+    if let Some('-') = chars.peek() {
+        n.push('-');
+        chars.next();
+    }
+    while matches!(chars.peek(), Some(ch) if ch.is_ascii_digit()) {
+        n.push(chars.next().unwrap_or_default());
+    }
+    if let Some('.') = chars.peek() {
+        n.push('.');
+        chars.next();
+        while matches!(chars.peek(), Some(ch) if ch.is_ascii_digit()) {
+            n.push(chars.next().unwrap_or_default());
+        }
+    }
+    if matches!(chars.peek(), Some('e') | Some('E')) {
+        n.push(chars.next().unwrap_or_default());
+        if matches!(chars.peek(), Some('+') | Some('-')) {
+            n.push(chars.next().unwrap_or_default());
+        }
+        while matches!(chars.peek(), Some(ch) if ch.is_ascii_digit()) {
+            n.push(chars.next().unwrap_or_default());
         }
     }
     n.parse().ok()

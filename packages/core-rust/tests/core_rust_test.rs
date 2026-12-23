@@ -1,7 +1,11 @@
 use knolo_core_rust::{authority_envelope_root_v1, authority_keyring_root_v1, authority_session_root_v1, evaluate_knowledge_query_policy_v5, inspect_knowledge_image, inspect_knowledge_runtime_v5, inspect_knowledge_studio_management_v5, inspect_vqf_envelope, key_rotation_root_v1, mount_pack_from_bytes, migrate_v4_to_v5, mount_knowledge_image, query, query_knowledge_image_v5, sync_request_root_v1, sync_response_root_v1, sync_summary_root_v1, verify_knowledge_authority_envelope_v5, verify_knowledge_authority_envelope_with_keyring_root_v5, KnowledgeAuthorityEnvelopeV1, KnowledgeAuthorityKeyV1, KnowledgeAuthorityKeyringV1, KnowledgeKeyRotationRecordV1, KnowledgePolicyV1, QueryOptions};
 
 fn build_test_pack_bytes() -> Vec<u8> {
-    let meta = b"{\"version\":3,\"stats\":{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":2.5}}".to_vec();
+    build_test_pack_bytes_with_meta(b"{\"version\":3,\"stats\":{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":2.5}}")
+}
+
+fn build_test_pack_bytes_with_meta(meta: &[u8]) -> Vec<u8> {
+    let meta = meta.to_vec();
     let lexicon = b"[[\"alpha\",1],[\"beta\",2],[\"gamma\",3],[\"delta\",4]]".to_vec();
 
     let postings: Vec<u32> = vec![
@@ -27,6 +31,22 @@ fn build_test_pack_bytes() -> Vec<u8> {
 fn push_section(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
     out.extend_from_slice(bytes);
+}
+
+#[test]
+fn legacy_meta_numbers_reject_a_sign_and_honor_an_exponent() {
+    // `-1` used to be read as `1`, so a negative version mounted as version 1.
+    let negative = build_test_pack_bytes_with_meta(
+        b"{\"version\":-1,\"stats\":{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":2.5}}",
+    );
+    assert!(mount_pack_from_bytes(&negative).is_err());
+
+    // An exponent is part of the JSON number and must not be truncated to the mantissa.
+    let exponent = build_test_pack_bytes_with_meta(
+        b"{\"version\":3,\"stats\":{\"docs\":2,\"blocks\":2,\"terms\":4,\"avgBlockLen\":1e2}}",
+    );
+    let pack = mount_pack_from_bytes(&exponent).expect("pack should mount");
+    assert_eq!(pack.meta.stats.avg_block_len, Some(100.0));
 }
 
 #[test]
