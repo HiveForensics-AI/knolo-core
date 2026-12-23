@@ -67,11 +67,7 @@ function isPlainRecord(value) {
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     const proto = Object.getPrototypeOf(value);
-    if (proto !== Object.prototype && proto !== null) {
-      const grandProto = Object.getPrototypeOf(proto);
-      if (grandProto !== null) return false;
-      if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-    }
+    if (proto !== Object.prototype && proto !== null) return false;
     if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
     if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
       return false;
@@ -229,7 +225,9 @@ export function classifyPin(pinned, latest) {
     !SHA256_PATTERN.test(latestSha256) ||
     (latestYanked !== undefined && typeof latestYanked !== 'boolean')
   ) {
-    throw new Error('Pin classification entries need valid version and sha256.');
+    throw new Error(
+      'Pin classification entries need valid version and sha256.'
+    );
   }
   if (latestYanked === true) return 'yanked';
   if (pinnedVersion !== latestVersion) {
