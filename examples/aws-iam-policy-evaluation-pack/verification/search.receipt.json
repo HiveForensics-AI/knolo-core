@@ -1,0 +1,180 @@
+{
+  "version": "knolo-receipt-bundle-v1",
+  "type": "openclaw-knolo-query-v1",
+  "pack": {
+    "byteSha256": "bc10dd0df1c356e64e1e22fd78d5d8f937816bd12ba8aa597ce2f368a500a31f",
+    "stateRoot": "sha256-79c6cb7c39cbca4cdab6a4d56748b7e0f3b15c843aa3462b70acfd4eaaa1f64d"
+  },
+  "principal": "box:reader",
+  "policy": {
+    "version": 1,
+    "default": "deny",
+    "rules": [
+      {
+        "effect": "allow",
+        "action": "query",
+        "principal": "box:reader",
+        "kind": "chunk"
+      },
+      {
+        "effect": "allow",
+        "action": "read",
+        "principal": "box:reader",
+        "kind": "chunk"
+      }
+    ]
+  },
+  "redacted": {
+    "caller": true
+  },
+  "receipt": {
+    "version": "openclaw-knolo-query-v1",
+    "receiptId": "qr_1ecb564f68c14d0cb33ef3ff",
+    "createdAt": "2026-12-23T02:50:45.840Z",
+    "imageId": "skills",
+    "byteSha256": "bc10dd0df1c356e64e1e22fd78d5d8f937816bd12ba8aa597ce2f368a500a31f",
+    "stateRoot": "sha256-79c6cb7c39cbca4cdab6a4d56748b7e0f3b15c843aa3462b70acfd4eaaa1f64d",
+    "query": "AWS IAM explicit deny SCP permission boundary cross-account evaluation",
+    "match": "partial",
+    "hitCount": 5,
+    "durationMs": 82,
+    "queryResult": {
+      "version": 1,
+      "stateRoot": "sha256-79c6cb7c39cbca4cdab6a4d56748b7e0f3b15c843aa3462b70acfd4eaaa1f64d",
+      "plan": {
+        "version": 1,
+        "source": "knowledge-image-v5",
+        "kind": "chunk",
+        "filters": [],
+        "search": null,
+        "limit": 5,
+        "textQuery": {
+          "mode": "partial",
+          "terms": [
+            {
+              "text": "aws",
+              "phrase": false
+            },
+            {
+              "text": "iam",
+              "phrase": false
+            },
+            {
+              "text": "explicit",
+              "phrase": false
+            },
+            {
+              "text": "deny",
+              "phrase": false
+            },
+            {
+              "text": "scp",
+              "phrase": false
+            },
+            {
+              "text": "permission",
+              "phrase": false
+            },
+            {
+              "text": "boundary",
+              "phrase": false
+            },
+            {
+              "text": "cross-account",
+              "phrase": false
+            },
+            {
+              "text": "evaluation",
+              "phrase": false
+            }
+          ],
+          "rank": "relevance"
+        }
+      },
+      "planRoot": "sha256-6371964927bcdb26384c2bbd7071cb26d0f035dab982de14fdf77c39de216adb",
+      "hits": [
+        {
+          "objectId": "sha256-e87ef812661e55ac4f35a5d27ef99101de8caad72f5865515925d6e90a7294bd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-dd8ee2dd57d07dbb8e52a442c33aad226c6aaf17563ba53382c3bdb71578ae2b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8941cdbe297cfca6f0b792a80a1ed3de4a084558cd78a4f8fd85ce5ab6902b0c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7819a345046d5c17c45a2e3a2b7037976f21c125458db6ca5bfbc202841a78c9",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4b19085333273ab15c71418249e5fb613a29195174f98e5ed726dd3a61eeb0ea",
+          "kind": "chunk"
+        }
+      ],
+      "resultRoot": "sha256-75650f83de11767c3584370657bfdfcf923bd6fedc9e864a74affd392f8d66d7"
+    },
+    "authorization": {
+      "version": 1,
+      "stateRoot": "sha256-79c6cb7c39cbca4cdab6a4d56748b7e0f3b15c843aa3462b70acfd4eaaa1f64d",
+      "policyRoot": "sha256-f8a22a5f1cc3700af15056343ba8372c80927fe5c618bd69a9ffeb46608df336",
+      "planRoot": "sha256-6371964927bcdb26384c2bbd7071cb26d0f035dab982de14fdf77c39de216adb",
+      "principal": "box:reader",
+      "action": "query",
+      "decision": "allow",
+      "allowedHits": [
+        {
+          "objectId": "sha256-e87ef812661e55ac4f35a5d27ef99101de8caad72f5865515925d6e90a7294bd",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-dd8ee2dd57d07dbb8e52a442c33aad226c6aaf17563ba53382c3bdb71578ae2b",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-8941cdbe297cfca6f0b792a80a1ed3de4a084558cd78a4f8fd85ce5ab6902b0c",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-7819a345046d5c17c45a2e3a2b7037976f21c125458db6ca5bfbc202841a78c9",
+          "kind": "chunk"
+        },
+        {
+          "objectId": "sha256-4b19085333273ab15c71418249e5fb613a29195174f98e5ed726dd3a61eeb0ea",
+          "kind": "chunk"
+        }
+      ],
+      "deniedHits": [],
+      "authorizationRoot": "sha256-004aef8ecaf04249df8d53b252daa66aba02c8b63eaef577c811129a48ddad48"
+    },
+    "returned": [
+      {
+        "objectId": "sha256-e87ef812661e55ac4f35a5d27ef99101de8caad72f5865515925d6e90a7294bd",
+        "start": 0,
+        "end": 869
+      },
+      {
+        "objectId": "sha256-dd8ee2dd57d07dbb8e52a442c33aad226c6aaf17563ba53382c3bdb71578ae2b",
+        "start": 0,
+        "end": 367
+      },
+      {
+        "objectId": "sha256-8941cdbe297cfca6f0b792a80a1ed3de4a084558cd78a4f8fd85ce5ab6902b0c",
+        "start": 0,
+        "end": 324
+      },
+      {
+        "objectId": "sha256-7819a345046d5c17c45a2e3a2b7037976f21c125458db6ca5bfbc202841a78c9",
+        "start": 0,
+        "end": 1138
+      },
+      {
+        "objectId": "sha256-4b19085333273ab15c71418249e5fb613a29195174f98e5ed726dd3a61eeb0ea",
+        "start": 0,
+        "end": 285
+      }
+    ]
+  }
+}
