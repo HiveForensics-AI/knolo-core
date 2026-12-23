@@ -161,15 +161,19 @@ function hasOwnProtoKey(root: unknown): boolean {
   while (stack.length > 0) {
     const current = stack.pop();
     if (!current || typeof current !== 'object') continue;
-    if (ARRAY_IS_ARRAY(current)) {
-      for (let i = 0; i < current.length; i += 1) {
-        stack.push(current[i]);
+    try {
+      if (ARRAY_IS_ARRAY(current)) {
+        for (let i = 0; i < current.length; i += 1) {
+          stack.push(current[i]);
+        }
+        continue;
       }
-      continue;
-    }
-    if (REFLECT_APPLY(HAS_OWN, current, ['__proto__'])) return true;
-    for (const key of Object.keys(current as Record<string, unknown>)) {
-      stack.push((current as Record<string, unknown>)[key]);
+      if (REFLECT_APPLY(HAS_OWN, current, ['__proto__'])) return true;
+      for (const key of Object.keys(current as Record<string, unknown>)) {
+        stack.push((current as Record<string, unknown>)[key]);
+      }
+    } catch {
+      return true;
     }
   }
   return false;
@@ -245,34 +249,61 @@ function serializeJsonField(value: unknown, label: string): string {
 }
 
 function snapshotEvidence(rawEvidence: unknown): Array<{ id: string; text: string }> {
-  if (!ARRAY_IS_ARRAY(rawEvidence)) {
+  let isArr = false;
+  try {
+    isArr = ARRAY_IS_ARRAY(rawEvidence);
+  } catch {
     throw new Error('Ollama CEG evidence must be an array.');
   }
-  const len = rawEvidence.length;
-  const out: Array<{ id: string; text: string }> = [];
-  for (let i = 0; i < len; i += 1) {
-    if (!REFLECT_APPLY(HAS_OWN, rawEvidence, [i])) {
-      throw new Error('Ollama CEG evidence must not be sparse.');
-    }
-    const item = rawEvidence[i];
-    if (!isPlainRecord(item)) {
-      throw new Error('Ollama CEG evidence entries must be plain objects.');
-    }
-    const id = ownProp(item, 'id');
-    const text = ownProp(item, 'text');
-    if (
-      typeof id !== 'string' ||
-      !id.trim() ||
-      LONE_SURROGATE.test(id) ||
-      typeof text !== 'string' ||
-      LONE_SURROGATE.test(text)
-    ) {
-      throw new Error('Ollama CEG evidence entries must contain valid id and text strings.');
-    }
-    out.push({ id, text });
+  if (!isArr) {
+    throw new Error('Ollama CEG evidence must be an array.');
   }
-  if (rawEvidence.length !== len) {
-    throw new Error('Ollama CEG evidence mutated during read.');
+  const arr = rawEvidence as unknown[];
+  let len: number;
+  try {
+    len = arr.length;
+  } catch {
+    throw new Error('Ollama CEG evidence must be an array.');
+  }
+  if (
+    typeof len !== 'number' ||
+    !Number.isSafeInteger(len) ||
+    len < 0 ||
+    Object.is(len, -0)
+  ) {
+    throw new Error('Ollama CEG evidence must be an array.');
+  }
+  const out: Array<{ id: string; text: string }> = [];
+  try {
+    for (let i = 0; i < len; i += 1) {
+      if (!REFLECT_APPLY(HAS_OWN, arr, [i])) {
+        throw new Error('Ollama CEG evidence must not be sparse.');
+      }
+      const item = arr[i];
+      if (!isPlainRecord(item)) {
+        throw new Error('Ollama CEG evidence entries must be plain objects.');
+      }
+      const id = ownProp(item, 'id');
+      const text = ownProp(item, 'text');
+      if (
+        typeof id !== 'string' ||
+        !id.trim() ||
+        LONE_SURROGATE.test(id) ||
+        typeof text !== 'string' ||
+        LONE_SURROGATE.test(text)
+      ) {
+        throw new Error('Ollama CEG evidence entries must contain valid id and text strings.');
+      }
+      out.push({ id, text });
+    }
+    if (arr.length !== len) {
+      throw new Error('Ollama CEG evidence mutated during read.');
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Ollama CEG evidence')) {
+      throw error;
+    }
+    throw new Error('Ollama CEG evidence must be an array.');
   }
   return out;
 }

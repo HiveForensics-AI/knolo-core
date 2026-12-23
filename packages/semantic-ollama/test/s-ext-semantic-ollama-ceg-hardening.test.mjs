@@ -89,6 +89,30 @@ test('proposeCegWithOllama rejects non-JSON-serializable schema, sparse evidence
       /must be a plain object/
     );
   }
+
+  const { proxy: revokedEvidence, revoke: revokeEvidence } = Proxy.revocable([], {});
+  revokeEvidence();
+  await assert.rejects(
+    () =>
+      proposeCegWithOllama({
+        evidence: revokedEvidence,
+        schema: {},
+        fetchImpl: mockFetch,
+      }),
+    /Ollama CEG evidence must be an array/
+  );
+
+  const { proxy: revokedInput, revoke: revokeInput } = Proxy.revocable({ evidence: [], schema: {} }, {});
+  revokeInput();
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedRegistry = Object.setPrototypeOf(new FinalizationRegistry(() => {}), null);
+  const strippedPromise = Object.setPrototypeOf(Promise.resolve(1), null);
+  for (const bad of [revokedInput, strippedWeakRef, strippedRegistry, strippedPromise]) {
+    await assert.rejects(
+      () => proposeCegWithOllama(bad),
+      /must be a plain object/
+    );
+  }
 });
 
 test('proposeCegWithOllama rejects malformed responses, exotic body objects, and __proto__ output keys', async () => {
