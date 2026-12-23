@@ -57,6 +57,24 @@ class FileTooLargeError extends Error {
   }
 }
 
+// Array.isArray throws on a revoked Proxy; report it as an unusable value.
+function isArray(value: unknown): value is any[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isRevokedProxy(value: unknown): boolean {
+  try {
+    Array.isArray(value);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function hasOwn(value: object, key: PropertyKey): boolean {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
@@ -102,7 +120,12 @@ export async function digestScopeSources(input: {
   missingRoot: boolean;
   blocked?: boolean;
 }> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+  if (
+    !input ||
+    typeof input !== 'object' ||
+    isRevokedProxy(input) ||
+    isArray(input)
+  ) {
     throw new TypeError('digestScopeSources input must be an object.');
   }
   const scope = hasOwn(input, 'scope') ? input.scope : undefined;
@@ -110,7 +133,7 @@ export async function digestScopeSources(input: {
     throw new RangeError('digestScopeSources scope must be a valid box scope.');
   }
   const rawRoots = hasOwn(input, 'roots') ? input.roots : undefined;
-  if (!Array.isArray(rawRoots)) {
+  if (!isArray(rawRoots)) {
     throw new TypeError(
       'digestScopeSources roots must be an array of strings.'
     );
@@ -228,7 +251,7 @@ export async function collectCorpora(
 export function selectNewestSessions<
   T extends { updatedAt: string; path: string },
 >(sessions: readonly T[], limit = SESSION_COUNT_CAP): T[] {
-  if (!Array.isArray(sessions)) {
+  if (!isArray(sessions)) {
     throw new TypeError('sessions must be an array.');
   }
   if (
@@ -252,7 +275,12 @@ export function selectNewestSessions<
       throw new TypeError('sessions array must not be sparse.');
     }
     const session = sessions[index];
-    if (!session || typeof session !== 'object' || Array.isArray(session)) {
+    if (
+      !session ||
+      typeof session !== 'object' ||
+      isRevokedProxy(session) ||
+      isArray(session)
+    ) {
       throw new TypeError('Each session entry must be an object.');
     }
     const updatedAt = hasOwn(session, 'updatedAt')
@@ -579,7 +607,7 @@ async function collectTranscripts(config: BoxConfig): Promise<ScopeCorpus> {
             } catch {
               continue;
             }
-            if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+            if (!row || typeof row !== 'object' || isArray(row)) continue;
             const rowType = hasOwn(row, 'type') ? row.type : undefined;
             if (rowType !== 'user' && rowType !== 'assistant') continue;
             turn += 1;
@@ -672,7 +700,7 @@ async function readSummary(filePath: string): Promise<SessionSummary> {
   } catch {
     return Object.create(null) as SessionSummary;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  if (!parsed || typeof parsed !== 'object' || isArray(parsed)) {
     return Object.create(null) as SessionSummary;
   }
   // Keep only own string fields on a null-prototype object so Object.prototype
@@ -690,7 +718,7 @@ async function readSummary(filePath: string): Promise<SessionSummary> {
     if (typeof value === 'string') summary[key] = value;
   }
   const info = hasOwn(record, 'info') ? record.info : undefined;
-  if (info && typeof info === 'object' && !Array.isArray(info)) {
+  if (info && typeof info === 'object' && !isArray(info)) {
     const cwd = hasOwn(info, 'cwd')
       ? (info as Record<string, unknown>).cwd
       : undefined;
@@ -713,7 +741,7 @@ function textFromContent(content: unknown): string {
 function textFromJson(value: unknown, depth: number): string {
   if (depth > MAX_JSON_TEXT_DEPTH) return '';
   if (typeof value === 'string') return value;
-  if (Array.isArray(value)) {
+  if (isArray(value)) {
     return value
       .map((item) => textFromJson(item, depth + 1))
       .filter((item) => item.length > 0)

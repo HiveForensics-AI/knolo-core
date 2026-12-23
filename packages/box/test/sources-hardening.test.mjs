@@ -142,3 +142,20 @@ test('collectCorpora bounds JSON recursion depth, caps summary.json bytes, and a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+function revoked(target) {
+  const { proxy, revoke } = Proxy.revocable(target, {});
+  revoke();
+  return proxy;
+}
+
+test('source digest and session helpers reject revoked proxies without a raw TypeError', async () => {
+  const cleanError = (err) => !/revoked/i.test(err.message);
+  await assert.rejects(() => digestScopeSources(revoked({})), cleanError);
+  await assert.rejects(
+    () => digestScopeSources({ roots: revoked([]) }),
+    cleanError
+  );
+  assert.throws(() => selectNewestSessions(revoked([])), cleanError);
+  assert.throws(() => selectNewestSessions([revoked({})]), cleanError);
+});
