@@ -90,4 +90,26 @@ test('comparePasses rejects mid-traversal mutation of items array', () => {
     () => comparePasses({ documentId: 'doc-1', items: mutating }, { documentId: 'doc-1', items: [] }),
     /must not mutate/
   );
+
+  // Revoked Proxy in pass.items, item, or item.requirements fails closed cleanly.
+  const { proxy: revokedItems, revoke: revokeItems } = Proxy.revocable([], {});
+  revokeItems();
+  assert.throws(
+    () => comparePasses({ documentId: 'doc-1', items: revokedItems }, { documentId: 'doc-1', items: [] }),
+    (err) => err instanceof Error && !(err instanceof TypeError) && /items array/.test(err.message)
+  );
+
+  const { proxy: revokedReqs, revoke: revokeReqs } = Proxy.revocable(['stated-support'], {});
+  revokeReqs();
+  assert.throws(
+    () =>
+      comparePasses(
+        {
+          documentId: 'doc-1',
+          items: [{ evidenceId: 'ev-1', requirements: revokedReqs }],
+        },
+        { documentId: 'doc-1', items: [] }
+      ),
+    (err) => err instanceof Error && !(err instanceof TypeError) && /string requirements/.test(err.message)
+  );
 });

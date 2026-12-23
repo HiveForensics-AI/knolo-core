@@ -200,41 +200,87 @@ function normalizeKeyField(value) {
   throw new Error('Each annotation item field must be a JSON primitive.');
 }
 
+function isArraySafe(value) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function validateItems(pass) {
-  const rawItems = Object.hasOwn(pass, 'items') ? pass.items : undefined;
-  if (!Array.isArray(rawItems)) {
+  let rawItems;
+  try {
+    rawItems = Object.hasOwn(pass, 'items') ? pass.items : undefined;
+  } catch {
     throw new Error('Annotation pass must include an items array.');
   }
-  const len = rawItems.length;
+  if (!isArraySafe(rawItems)) {
+    throw new Error('Annotation pass must include an items array.');
+  }
+  let len;
+  try {
+    len = rawItems.length;
+  } catch {
+    throw new Error('Annotation pass must include an items array.');
+  }
   if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
     throw new Error('Annotation pass must include an items array.');
   }
   const items = [];
   for (let index = 0; index < len; index += 1) {
-    if (!Object.hasOwn(rawItems, index)) {
+    let hasItem;
+    let item;
+    try {
+      hasItem = Object.hasOwn(rawItems, index);
+      item = hasItem ? rawItems[index] : undefined;
+    } catch {
       throw new Error('Each annotation item must be a JSON object with string requirements.');
     }
-    const item = rawItems[index];
-    if (!isRecord(item)) {
+    if (!hasItem || !isRecord(item)) {
       throw new Error('Each annotation item must be a JSON object with string requirements.');
     }
-    const rawReqs = Object.hasOwn(item, 'requirements') ? item.requirements : undefined;
+    let rawReqs;
+    try {
+      rawReqs = Object.hasOwn(item, 'requirements') ? item.requirements : undefined;
+    } catch {
+      throw new Error('Each annotation item must be a JSON object with string requirements.');
+    }
     const requirements = [];
     if (rawReqs !== undefined) {
-      if (!Array.isArray(rawReqs)) {
+      if (!isArraySafe(rawReqs)) {
         throw new Error('Each annotation item must be a JSON object with string requirements.');
       }
-      const reqLen = rawReqs.length;
+      let reqLen;
+      try {
+        reqLen = rawReqs.length;
+      } catch {
+        throw new Error('Each annotation item must be a JSON object with string requirements.');
+      }
       if (!Number.isSafeInteger(reqLen) || reqLen < 0 || Object.is(reqLen, -0)) {
         throw new Error('Each annotation item must be a JSON object with string requirements.');
       }
       for (let r = 0; r < reqLen; r += 1) {
-        if (!Object.hasOwn(rawReqs, r) || typeof rawReqs[r] !== 'string') {
+        let hasReq;
+        let req;
+        try {
+          hasReq = Object.hasOwn(rawReqs, r);
+          req = hasReq ? rawReqs[r] : undefined;
+        } catch {
           throw new Error('Each annotation item must be a JSON object with string requirements.');
         }
-        requirements.push(rawReqs[r]);
+        if (!hasReq || typeof req !== 'string') {
+          throw new Error('Each annotation item must be a JSON object with string requirements.');
+        }
+        requirements.push(req);
       }
-      if (rawReqs.length !== reqLen) {
+      let endReqLen;
+      try {
+        endReqLen = rawReqs.length;
+      } catch {
+        throw new Error('Each annotation item must be a JSON object with string requirements.');
+      }
+      if (endReqLen !== reqLen) {
         throw new Error('Each annotation item must be a JSON object with string requirements.');
       }
     }
@@ -248,7 +294,13 @@ function validateItems(pass) {
     snapshot.requirements = requirements.sort();
     items.push(snapshot);
   }
-  if (rawItems.length !== len) {
+  let endLen;
+  try {
+    endLen = rawItems.length;
+  } catch {
+    throw new Error('Annotation pass items must not mutate during comparison.');
+  }
+  if (endLen !== len) {
     throw new Error('Annotation pass items must not mutate during comparison.');
   }
   return items;
@@ -359,7 +411,8 @@ function isToken(value) {
 }
 
 function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  return !isArraySafe(value);
 }
 
 function readDecisions(file) {
