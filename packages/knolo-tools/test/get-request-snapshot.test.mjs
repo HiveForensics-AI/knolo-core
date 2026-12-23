@@ -120,6 +120,20 @@ test('get rejects a non-object request and a non-string objectId', async () => {
       (error) =>
         error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
     );
+    await assert.rejects(
+      service.get([], { agentId: 'mcp' }),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+    );
+    // Array.isArray throws a raw TypeError on a revoked Proxy; the guard
+    // must still report QUERY_INVALID, not leak the TypeError.
+    const { proxy, revoke } = Proxy.revocable({}, {});
+    revoke();
+    await assert.rejects(
+      service.get(proxy, { agentId: 'mcp' }),
+      (error) =>
+        error instanceof KnoloPluginError && error.code === 'QUERY_INVALID'
+    );
     for (const badObjectId of [undefined, null, 123, '']) {
       await assert.rejects(
         service.get(
