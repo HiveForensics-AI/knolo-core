@@ -53,7 +53,9 @@ function bashPath() {
     process.env.ProgramFiles,
     process.env.ProgramW6432,
     process.env['ProgramFiles(x86)'],
-    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs') : '',
+    process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'Programs')
+      : '',
     'C:\\Program Files',
   ].filter(Boolean);
   for (const root of roots) {
@@ -114,12 +116,39 @@ function ensureBoxBuilt() {
   const dist = path.resolve(path.dirname(boxBin), '../dist/cli.js');
   if (existsSync(dist)) return;
   const repo = path.resolve(path.dirname(boxBin), '../../..');
-  const built = spawnSync(
+  const args = ['run', 'build', '--workspace', '@knolo/box'];
+  const npmExecPath = process.env.npm_execpath;
+  const winNpmCli = path.join(
+    path.dirname(process.execPath),
+    'node_modules',
     'npm',
-    ['run', 'build', '--workspace', '@knolo/box'],
-    { cwd: repo, encoding: 'utf8', env: process.env }
+    'bin',
+    'npm-cli.js'
   );
-  assert.equal(built.status, 0, built.stderr || built.stdout);
+  const built =
+    npmExecPath && existsSync(npmExecPath)
+      ? spawnSync(process.execPath, [npmExecPath, ...args], {
+          cwd: repo,
+          encoding: 'utf8',
+          env: process.env,
+        })
+      : process.platform === 'win32' && existsSync(winNpmCli)
+        ? spawnSync(process.execPath, [winNpmCli, ...args], {
+            cwd: repo,
+            encoding: 'utf8',
+            env: process.env,
+          })
+        : spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, {
+            cwd: repo,
+            encoding: 'utf8',
+            env: process.env,
+            shell: process.platform === 'win32',
+          });
+  assert.equal(
+    built.status,
+    0,
+    built.stderr || built.stdout || built.error?.message
+  );
 }
 
 function fakeBox(bin, log) {
@@ -163,7 +192,10 @@ exit 0
   assert.match(lines[1], /^build --config /);
   assert.doesNotMatch(result.stdout, /box-status/);
   const configPath = path.join(home, '.knolo', 'box', 'box.config.json');
-  assert.match(result.stdout, new RegExp(`Config: ${escapeRegExp(configPath)}`));
+  assert.match(
+    result.stdout,
+    new RegExp(`Config: ${escapeRegExp(configPath)}`)
+  );
   assert.match(
     result.stdout,
     /First install: knolo skill install <publisher>\/<name>/
@@ -340,7 +372,11 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(boxBin)} "$@"
   assert.equal(config.autoRebuild, true);
   const hubStats = statSync(path.join(home, '.knolo', 'skills'));
   assert.ok(hubStats.isDirectory(), 'The hub skills root must be a directory.');
-  assert.notEqual(hubStats.ino, 0, 'File identity must be available for the hub root.');
+  assert.notEqual(
+    hubStats.ino,
+    0,
+    'File identity must be available for the hub root.'
+  );
   assert.ok(
     config.scopes.skills.roots.some((rootPath) => {
       try {
@@ -423,11 +459,14 @@ printf '%s\\n' "$*" >> "$KNOLO_BOX_LOG"
 exit 0
 `
   );
-  const merged = runSetup(['--agent', 'grok-bot', '--root', path.join(root, 'agent-data')], {
-    PATH: bin,
-    HOME: home,
-    KNOLO_BOX_LOG: log,
-  });
+  const merged = runSetup(
+    ['--agent', 'grok-bot', '--root', path.join(root, 'agent-data')],
+    {
+      PATH: bin,
+      HOME: home,
+      KNOLO_BOX_LOG: log,
+    }
+  );
   assert.equal(merged.status, 0, merged.stderr);
   const calls = readFileSync(log, 'utf8');
   assert.match(calls, /init /);
@@ -477,10 +516,14 @@ test('setup errors stay on one line unless --debug is set', () => {
   assert.equal(plain.status, 1);
   assert.match(plain.stderr, /^knolo: Unknown argument for setup: --nope\n$/);
   assert.doesNotMatch(plain.stderr, /\bat /);
-  const debug = spawnSync(process.execPath, [cliPath, '--debug', 'setup', '--nope'], {
-    env: { PATH: '', HOME: home },
-    encoding: 'utf8',
-  });
+  const debug = spawnSync(
+    process.execPath,
+    [cliPath, '--debug', 'setup', '--nope'],
+    {
+      env: { PATH: '', HOME: home },
+      encoding: 'utf8',
+    }
+  );
   assert.equal(debug.status, 1);
   assert.match(debug.stderr, /\n {4}at /);
   rmSync(root, { recursive: true, force: true });
