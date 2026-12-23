@@ -109,11 +109,17 @@ export function cueFrontier() {
  * Document order does not affect the counts. Ties break on the term string.
  */
 export function harvestFrontier(query, texts, tokenize, limit = 8) {
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 0) {
+    throw new RangeError(
+      'harvestFrontier limit must be a non-negative integer'
+    );
+  }
   const queryTerms = new Set(tokenize(query).map((token) => token.term));
   const counts = new Map();
   let cueSentences = 0;
   for (const text of texts) {
-    const sentences = String(text).split(/(?<=[.?!])\s+/);
+    if (typeof text !== 'string') continue;
+    const sentences = text.split(/(?<=[.?!])\s+/);
     for (const sentence of sentences) {
       const tokens = tokenize(sentence).map((token) => token.term);
       if (!tokens.some((term) => CUES.includes(term))) continue;
@@ -128,7 +134,9 @@ export function harvestFrontier(query, texts, tokenize, limit = 8) {
       }
     }
   }
-  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const ranked = [...counts.entries()].sort(
+    (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+  );
   const selected = ranked.slice(0, limit);
   return {
     version: FRONTIER_VERSION,
