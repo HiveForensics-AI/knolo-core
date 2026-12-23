@@ -718,8 +718,11 @@ test('loadCodeImage enforces pin.docs count and regular-file bounds, and build h
     code.headingFor(validChunk),
     '[chunk/calc.ts#L1-L1/function/mul] function mul L1-L1'
   );
+  const { proxy: revokedChunk, revoke: revokeChunk } = Proxy.revocable({}, {});
+  revokeChunk();
   for (const badChunk of [
     {},
+    revokedChunk,
     Object.create(validChunk),
     { ...validChunk, id: 'bad]id' },
     { ...validChunk, kind: 'bogus' },

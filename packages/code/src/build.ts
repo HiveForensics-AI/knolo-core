@@ -262,11 +262,20 @@ export async function loadCodeImage(root: string): Promise<LoadedCodeImage> {
   return { root: resolved, pack, pin, chunksByHeading: new Map() };
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 export function headingFor(chunk: CodeChunk): string {
-  if (!chunk || typeof chunk !== 'object' || Array.isArray(chunk)) {
+  if (!isRecordObject(chunk)) {
     throw new CodeImageError('CODE_PACK_INVALID', 'chunk must be an object.');
   }
-  const record = chunk as unknown as Record<string, unknown>;
+  const record = chunk;
   const id = hasOwn(record, 'id') ? record.id : undefined;
   const kind = hasOwn(record, 'kind') ? record.kind : undefined;
   const name = hasOwn(record, 'name') ? record.name : undefined;
