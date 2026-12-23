@@ -263,7 +263,12 @@ one row. `check` reads a source directory that contains
 
 `knolo skill list` and `knolo skill search` read the skill list with this
 rule. Search filters the combined catalog on this machine and does not send
-the query. List prints every `publisher/name` from the pages that were read.
+the query. Each term must match a full category ID or part of the name,
+publisher, slug, or description. For example,
+`knolo skill search "coding release"` finds a skill tagged `coding` whose
+description contains `release`. List prints every `publisher/name` from
+the pages that were read.
+Both commands include `categories` in `--json` when the registry supplies them.
 
 Reads GET /api/v1/skills one page at a time. Each request sends limit=100
 and the same filters. When the response includes nextCursor, the next

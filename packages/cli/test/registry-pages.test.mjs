@@ -409,6 +409,92 @@ test('skill list and search follow pages and still filter on this machine', asyn
   assert.equal(legacyFound.skills[0].slug, 'alpha');
 });
 
+test('skill search combines exact category IDs with text across catalog pages locally', async () => {
+  const guide = {
+    ...skill('guide', 'Test a release'),
+    categories: ['coding', 'writing'],
+  };
+  const { fetchImpl, requests } = scriptedRegistry([
+    {
+      body: {
+        skills: [
+          skill('manual', 'Test a release'),
+          { ...skill('other', 'Draft notes'), categories: ['coding'] },
+        ],
+        nextCursor: 'more',
+      },
+    },
+    { body: { skills: [guide] } },
+    { body: { skills: [guide] } },
+  ]);
+  const printed = [];
+  const result = await searchSkills('CODING release', {
+    registry,
+    fetchImpl,
+    json: true,
+    print: (line) => printed.push(line),
+  });
+  assert.deepEqual(result.skills, [guide]);
+  assert.deepEqual(JSON.parse(printed[0]), { skills: [guide] });
+  assert.deepEqual(
+    requests.map(({ url }) => Object.fromEntries(url.searchParams)),
+    [{ limit: '100' }, { limit: '100', cursor: 'more' }]
+  );
+  const partial = await searchSkills('cod', {
+    registry,
+    fetchImpl,
+    print() {},
+  });
+  assert.deepEqual(partial.skills, []);
+});
+
+test('skill list keeps category IDs in JSON when the catalog supplies them', async () => {
+  const plain = skill('alpha', 'Plain notes');
+  const tagged = { ...skill('beta', 'Release notes'), categories: ['writing'] };
+  const empty = { ...skill('gamma', 'Notes'), categories: [] };
+  const { fetchImpl } = scriptedRegistry([
+    { body: { skills: [plain, tagged, empty] } },
+  ]);
+  const printed = [];
+  await listSkills({
+    registry,
+    fetchImpl,
+    json: true,
+    print: (line) => printed.push(line),
+  });
+  assert.deepEqual(JSON.parse(printed[0]), [plain, tagged, empty]);
+});
+
+test('skill list and search omit revoked categories but keep valid IDs', async (t) => {
+  const plain = skill('alpha', 'Plain notes');
+  const tagged = { ...skill('beta', 'Release notes'), categories: ['writing'] };
+  const body = { skills: [plain, tagged] };
+  const { fetchImpl } = scriptedRegistry([{ body }, { body }]);
+  const { proxy, revoke } = Proxy.revocable([], {});
+  revoke();
+  // A proxy cannot travel over JSON, so inject it when decoding this response.
+  const text = JSON.stringify(body);
+  const parse = JSON.parse;
+  t.mock.method(JSON, 'parse', (value, reviver) => {
+    const result = parse(value, reviver);
+    if (value === text) result.skills[0].categories = proxy;
+    return result;
+  });
+
+  const printed = [];
+  const flags = {
+    registry,
+    fetchImpl,
+    json: true,
+    print: (line) => printed.push(line),
+  };
+  await listSkills(flags);
+  assert.deepEqual(parse(printed[0]), [plain, tagged]);
+  const found = await searchSkills('writing', flags);
+  assert.deepEqual(found.skills, [tagged]);
+  assert.deepEqual(parse(printed[1]), { skills: [tagged] });
+});
+
 test('skill list does not print a partial catalog on invalid_cursor', async () => {
   const { fetchImpl } = scriptedRegistry([
     { body: { skills: [skill('alpha', 'plain alpha')], nextCursor: 'next' } },
@@ -458,6 +544,7 @@ test('command help and the docs describe registry list pagination', () => {
     compact(skillHelp.stdout).includes(describeRegistryListPages('skills'))
   );
   assert.match(skillHelp.stdout, /does not send the query/);
+  assert.match(skillHelp.stdout, /full category ID/);
 
   const skillUsage = run(['skill']);
   assert.equal(skillUsage.status, 0, skillUsage.stderr);
