@@ -16,7 +16,20 @@ const READ_CHUNK_BYTES = 64 * 1024;
 const OPEN_READ_FLAGS = fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
 }
 
 async function readBoundedFile(
@@ -39,7 +52,9 @@ async function readBoundedFile(
         `KAR graph for ${mountId} exceeds maxImageBytes (${maxBytes}).`
       );
     }
-    chunks.push(buffer.subarray(0, bytesRead));
+    const copy = new Uint8Array(bytesRead);
+    copy.set(buffer.subarray(0, bytesRead));
+    chunks.push(copy);
   }
   const combined = new Uint8Array(total);
   let offset = 0;
@@ -55,7 +70,7 @@ export async function pinConfiguredGraphs(
   service: KnoloOpenClawService,
   agentId?: string
 ): Promise<Map<string, PinnedKarGraph>> {
-  if (!isRecord(config) || !Array.isArray(config.mounts)) {
+  if (!isRecord(config) || !isArraySafe(config.mounts)) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       'Knolo Mastra config must provide a mounts array.'
@@ -94,7 +109,7 @@ export async function pinConfiguredGraphs(
       );
     }
     const mount = config.mounts[i];
-    if (!isRecord(mount) || !Array.isArray(mount.agents)) {
+    if (!isRecord(mount) || !isArraySafe(mount.agents)) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         'Knolo Mastra mount entry is invalid.'

@@ -15,9 +15,23 @@ function stubService() {
   };
 }
 
-test('pinConfiguredGraphs rejects invalid config, maxImageBytes, agentId, and graphPath fail-closed', async () => {
+test('pinConfiguredGraphs rejects invalid config, revoked Proxy, maxImageBytes, agentId, and graphPath fail-closed', async () => {
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
   await assert.rejects(
     () => pinConfiguredGraphs(null, stubService()),
+    (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+  );
+  await assert.rejects(
+    () => pinConfiguredGraphs(revoked, stubService()),
+    (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
+  );
+  await assert.rejects(
+    () =>
+      pinConfiguredGraphs(
+        { agentId: 'mcp', maxImageBytes: 1024, mounts: revoked },
+        stubService()
+      ),
     (err) => err instanceof KnoloPluginError && err.code === 'IMAGE_INVALID'
   );
   for (const badMax of [NaN, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, '1024']) {
