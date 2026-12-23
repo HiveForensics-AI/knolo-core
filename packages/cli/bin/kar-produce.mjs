@@ -55,7 +55,8 @@ async function runProduce(positionals, flags) {
   if (sub === 'model') return produceModel(authoring, flags);
   if (sub === 'review') return reviewProposals(authoring, positionals, flags);
   if (sub === 'apply') return applyProposals(authoring, flags);
-  throw new Error(`Unknown kar produce command "${sub}".\n${PRODUCE_USAGE}`);
+  const safeSub = typeof sub === 'string' ? sub : '[unprintable]';
+  throw new Error(`Unknown kar produce command "${safeSub}".\n${PRODUCE_USAGE}`);
 }
 
 async function runDomain(positionals, flags) {
@@ -72,7 +73,8 @@ async function runDomain(positionals, flags) {
   if (sub === 'validate') return validateDomain(authoring, loaded, flags);
   if (sub === 'inspect') return inspectDomain(authoring, loaded, flags);
   if (sub === 'test') return testDomain(authoring, loaded, flags);
-  throw new Error(`Unknown kar domain command "${sub}".\n${DOMAIN_USAGE}`);
+  const safeSub = typeof sub === 'string' ? sub : '[unprintable]';
+  throw new Error(`Unknown kar domain command "${safeSub}".\n${DOMAIN_USAGE}`);
 }
 
 async function produceRules(authoring, flags) {
@@ -310,8 +312,14 @@ function fail(flags, diagnostics) {
 }
 
 function required(flags, name) {
-  if (!flags[name]) throw new Error(`Missing --${name}`);
-  return flags[name];
+  const value =
+    flags && typeof flags === 'object' && Object.hasOwn(flags, name)
+      ? flags[name]
+      : undefined;
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new Error(`Missing --${name}`);
+  }
+  return value;
 }
 
 function resolve(file) {
