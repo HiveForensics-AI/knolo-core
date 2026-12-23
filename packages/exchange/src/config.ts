@@ -25,10 +25,12 @@ export type ExchangeConfig = {
 };
 
 const PRINCIPAL = /^[\x21-\x7e]{1,256}$/;
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/;
 const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 export function loadExchangeConfig(configPath: string): ExchangeConfig {
-  const absolute = path.resolve(configPath);
+  const validConfigPath = asString(configPath, 'configPath');
+  const absolute = path.resolve(validConfigPath);
   const raw = JSON.parse(
     UTF8.decode(readFileSync(absolute)).replace(/^\uFEFF/, '')
   ) as unknown;
@@ -46,6 +48,12 @@ export function loadExchangeConfig(configPath: string): ExchangeConfig {
     record.adminToken === undefined
       ? undefined
       : asString(record.adminToken, 'adminToken');
+  if (
+    adminToken !== undefined &&
+    (CONTROL_CHAR.test(adminToken) || adminToken.trim() !== adminToken)
+  ) {
+    throw new Error('V5 exchange adminToken is malformed.');
+  }
   if (listen.host !== '127.0.0.1' && listen.host !== '::1' && !adminToken) {
     throw new Error(
       'V5 exchange listen address requires adminToken when it is not loopback.'
@@ -70,7 +78,11 @@ export function loadExchangeConfig(configPath: string): ExchangeConfig {
     receive.namespaces,
     'policy.receive.namespaces'
   );
-  if (namespaces.some((namespace) => !namespace.trim())) {
+  if (
+    namespaces.some(
+      (namespace) => !namespace.trim() || CONTROL_CHAR.test(namespace)
+    )
+  ) {
     throw new Error('V5 exchange policy namespaces are malformed.');
   }
   const maxBytes = asPositive(receive.maxBytes, 'policy.receive.maxBytes');
@@ -111,10 +123,25 @@ export function peerByName(
   config: ExchangeConfig,
   name: string
 ): { principal: string; keyId: string; url: string } {
-  if (!Object.prototype.hasOwnProperty.call(config.peers, name)) {
+  let peers: Record<string, { principal: string; keyId: string; url: string }>;
+  try {
+    if (!isRecordObject(config) || !isRecordObject(config.peers)) {
+      throw new Error('V5 exchange config peers must be an object.');
+    }
+    peers = config.peers as Record<
+      string,
+      { principal: string; keyId: string; url: string }
+    >;
+  } catch {
+    throw new Error('V5 exchange config peers must be an object.');
+  }
+  if (typeof name !== 'string' || !name) {
+    throw new Error('V5 exchange peer name must be a non-empty string.');
+  }
+  if (!Object.prototype.hasOwnProperty.call(peers, name)) {
     throw new Error(`V5 exchange peer was not configured: ${name}.`);
   }
-  const peer = config.peers[name]!;
+  const peer = peers[name]!;
   return peer;
 }
 
@@ -134,14 +161,14 @@ function parsePeers(value: unknown): ExchangeConfig['peers'] {
     peers[name] = {
       principal,
       keyId: asPrincipal(peer.keyId, `peers.${name}.keyId`),
-      url: url.replace(/\/$/, ''),
+      url: url.replace(/\/+$/, ''),
     };
   }
   return peers;
 }
 
 function parseListen(value: string): { host: string; port: number } {
-  const match = /^(127\.0\.0\.1|::1|0\.0\.0\.0):(\d+)$/.exec(value);
+  const match = /^(127\.0\.0\.1|::1|0\.0\.0\.0):(0|[1-9]\d{0,4})$/.exec(value);
   if (!match)
     throw new Error(
       'V5 exchange listen must be 127.0.0.1, ::1, or 0.0.0.0 with a port.'
@@ -156,10 +183,19 @@ function resolveExisting(base: string, filePath: string): string {
   return path.resolve(base, filePath);
 }
 
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') return false;
+  try {
+    return !Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
 function asRecord(value: unknown, label: string): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value))
+  if (!isRecordObject(value))
     throw new Error(`V5 exchange ${label} must be an object.`);
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function asString(value: unknown, label: string): string {
@@ -176,10 +212,20 @@ function asPrincipal(value: unknown, label: string): string {
 }
 
 function asStringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
+  if (!Array.isArray(value)) {
     throw new Error(`V5 exchange ${label} must be an array of strings.`);
   }
-  return value as string[];
+  const out: string[] = [];
+  for (let i = 0; i < value.length; i += 1) {
+    if (
+      !Object.prototype.hasOwnProperty.call(value, i) ||
+      typeof value[i] !== 'string'
+    ) {
+      throw new Error(`V5 exchange ${label} must be an array of strings.`);
+    }
+    out.push(value[i]);
+  }
+  return out;
 }
 
 function asPositive(value: unknown, label: string): number {
@@ -190,17 +236,25 @@ function asPositive(value: unknown, label: string): number {
 }
 
 function isValidHttpsUrl(value: string): boolean {
+  if (CONTROL_CHAR.test(value) || /[\s?#]/.test(value)) {
+    return false;
+  }
   let parsed: URL;
   try {
     parsed = new URL(value);
   } catch {
     return false;
   }
+  const schemeEnd = value.indexOf('://');
+  const rest = schemeEnd >= 0 ? value.slice(schemeEnd + 3) : '';
+  const authorityEnd = rest.search(/[/?#]/);
+  const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
   return (
     parsed.protocol === 'https:' &&
     parsed.hostname.length > 0 &&
     parsed.username.length === 0 &&
     parsed.password.length === 0 &&
+    !authority.includes('@') &&
     parsed.search.length === 0 &&
     parsed.hash.length === 0
   );
