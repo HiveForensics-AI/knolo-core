@@ -5,22 +5,180 @@ const REFLECT_APPLY = Reflect.apply;
 const ERROR_IS_ERROR =
   typeof Error.isError === 'function' ? Error.isError : undefined;
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  try {
-    if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
-    if (value instanceof Error) return false;
-    let proto = OBJ_GET_PROTOTYPE_OF(value);
-    while (proto !== null && proto !== Object.prototype) {
-      if (REFLECT_APPLY(HAS_OWN, proto, [Symbol.toStringTag])) return false;
-      proto = OBJ_GET_PROTOTYPE_OF(proto);
+const __KNOLO_ARRAY_IS_ARRAY = Array.isArray;
+const __KNOLO_OBJ_GET_PROTO = Object.getPrototypeOf;
+const __KNOLO_OBJ_TO_STRING = Object.prototype.toString;
+const __KNOLO_HAS_OWN = Object.prototype.hasOwnProperty;
+const __KNOLO_DATE_VALUE_OF = Date.prototype.valueOf;
+const __KNOLO_MAP_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Map.prototype,
+  'size'
+)?.get;
+const __KNOLO_SET_SIZE_GET = Object.getOwnPropertyDescriptor(
+  Set.prototype,
+  'size'
+)?.get;
+const __KNOLO_REGEXP_SOURCE_GET = Object.getOwnPropertyDescriptor(
+  RegExp.prototype,
+  'source'
+)?.get;
+const __KNOLO_AB_LEN_GET = Object.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_DV_LEN_GET = Object.getOwnPropertyDescriptor(
+  DataView.prototype,
+  'byteLength'
+)?.get;
+const __KNOLO_TA_TAG_GET = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype),
+  Symbol.toStringTag
+)?.get;
+const __KNOLO_SAB_LEN_GET =
+  typeof SharedArrayBuffer === 'function'
+    ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength')
+        ?.get
+    : undefined;
+const __KNOLO_PROMISE_THEN = Promise.prototype.then;
+const __KNOLO_WEAK_MAP_HAS = WeakMap.prototype.has;
+const __KNOLO_WEAK_SET_HAS = WeakSet.prototype.has;
+const __KNOLO_WEAK_REF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const __KNOLO_FINAL_REG_UNREG =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const __KNOLO_BOOL_VAL = Boolean.prototype.valueOf;
+const __KNOLO_NUM_VAL = Number.prototype.valueOf;
+const __KNOLO_STR_VAL = String.prototype.valueOf;
+const __KNOLO_BIGINT_VAL = BigInt.prototype.valueOf;
+const __KNOLO_SYM_VAL = Symbol.prototype.valueOf;
+const __KNOLO_ERR_IS_ERR =
+  typeof Error.isError === 'function' ? Error.isError : undefined;
+const __KNOLO_NOOP = () => {};
+
+function __knoloHasExoticBrand(value) {
+  if (__KNOLO_ERR_IS_ERR !== undefined) {
+    try {
+      if (__KNOLO_ERR_IS_ERR(value)) return true;
+    } catch {
+      return true;
     }
-    if (REFLECT_APPLY(HAS_OWN, value, [Symbol.toStringTag])) return false;
-    if (REFLECT_APPLY(OBJ_TO_STRING, value, []) !== '[object Object]') return false;
+  }
+  try {
+    if (value instanceof Error) return true;
+  } catch {
     return true;
+  }
+  try {
+    __KNOLO_DATE_VALUE_OF.call(value);
+    return true;
+  } catch {}
+  if (__KNOLO_REGEXP_SOURCE_GET !== undefined) {
+    try {
+      __KNOLO_REGEXP_SOURCE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_MAP_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_MAP_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SET_SIZE_GET !== undefined) {
+    try {
+      __KNOLO_SET_SIZE_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_AB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_AB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_SAB_LEN_GET !== undefined) {
+    try {
+      __KNOLO_SAB_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_DV_LEN_GET !== undefined) {
+    try {
+      __KNOLO_DV_LEN_GET.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_TA_TAG_GET !== undefined) {
+    try {
+      if (__KNOLO_TA_TAG_GET.call(value) !== undefined) return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_PROMISE_THEN.call(value, __KNOLO_NOOP, __KNOLO_NOOP);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_MAP_HAS.call(value, value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_WEAK_SET_HAS.call(value, value);
+    return true;
+  } catch {}
+  if (__KNOLO_WEAK_REF_DEREF !== undefined) {
+    try {
+      __KNOLO_WEAK_REF_DEREF.call(value);
+      return true;
+    } catch {}
+  }
+  if (__KNOLO_FINAL_REG_UNREG !== undefined) {
+    try {
+      __KNOLO_FINAL_REG_UNREG.call(value, value);
+      return true;
+    } catch {}
+  }
+  try {
+    __KNOLO_BOOL_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_NUM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_STR_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_BIGINT_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    __KNOLO_SYM_VAL.call(value);
+    return true;
+  } catch {}
+  try {
+    if (__KNOLO_HAS_OWN.call(value, Symbol.toStringTag)) return true;
+    if (__KNOLO_OBJ_TO_STRING.call(value) !== '[object Object]') return true;
+  } catch {
+    return true;
+  }
+  return false;
+}
+
+function isPlainRecord(value) {
+  if (value === null || typeof value !== 'object') return false;
+  let proto;
+  try {
+    if (__KNOLO_ARRAY_IS_ARRAY(value)) return false;
+    proto = __KNOLO_OBJ_GET_PROTO(value);
   } catch {
     return false;
   }
+  if (proto !== Object.prototype && proto !== null) return false;
+  return !__knoloHasExoticBrand(value);
 }
 
 function ownProp(record, key) {
@@ -41,32 +199,73 @@ function fmtNum(value, digits = 1) {
 }
 
 function reading(summary) {
-  const byScenario = isPlainRecord(ownProp(summary, 'byScenario')) ? summary.byScenario : {};
-  const methods = isPlainRecord(ownProp(summary, 'methods')) ? summary.methods : {};
+  const byScenario = isPlainRecord(ownProp(summary, 'byScenario'))
+    ? summary.byScenario
+    : {};
+  const methods = isPlainRecord(ownProp(summary, 'methods'))
+    ? summary.methods
+    : {};
   const graph = isPlainRecord(ownProp(summary, 'graph')) ? summary.graph : {};
-  const rows = Object.entries(byScenario).filter(([scenario]) => scenario !== 'N');
-  const moved = rows.filter(([, row]) => ownProp(ownProp(row, 'baseline'), 'mean') !== ownProp(ownProp(row, 'union'), 'mean'));
+  const rows = Object.entries(byScenario).filter(
+    ([scenario]) => scenario !== 'N'
+  );
+  const moved = rows.filter(
+    ([, row]) =>
+      ownProp(ownProp(row, 'baseline'), 'mean') !==
+      ownProp(ownProp(row, 'union'), 'mean')
+  );
   const movedText = moved.length
-    ? moved.map(([scenario, row]) => `${escapeCell(scenario)} from ${pct(ownProp(ownProp(row, 'baseline'), 'mean'))} to ${pct(ownProp(ownProp(row, 'union'), 'mean'))}`).join('; ')
+    ? moved
+        .map(
+          ([scenario, row]) =>
+            `${escapeCell(scenario)} from ${pct(ownProp(ownProp(row, 'baseline'), 'mean'))} to ${pct(ownProp(ownProp(row, 'union'), 'mean'))}`
+        )
+        .join('; ')
     : 'no adversarial scenario';
   const unchanged = rows
-    .filter(([, row]) => ownProp(ownProp(row, 'baseline'), 'mean') === ownProp(ownProp(row, 'union'), 'mean'))
+    .filter(
+      ([, row]) =>
+        ownProp(ownProp(row, 'baseline'), 'mean') ===
+        ownProp(ownProp(row, 'union'), 'mean')
+    )
     .map(([scenario]) => escapeCell(scenario));
   const b = ownProp(byScenario, 'B');
   const d = ownProp(byScenario, 'D');
   const h = ownProp(byScenario, 'H');
   const bRaised = ['morphology', 'cues', 'cue-harvest', 'union'].every(
-    (name) => ownProp(ownProp(b, name), 'mean') === ownProp(ownProp(b, 'union'), 'mean')
+    (name) =>
+      ownProp(ownProp(b, name), 'mean') === ownProp(ownProp(b, 'union'), 'mean')
   );
-  const graphSame = rows.every(([, row]) => ownProp(ownProp(row, 'graph'), 'mean') === ownProp(ownProp(row, 'baseline'), 'mean'));
-  const baseQualMean = ownProp(ownProp(ownProp(methods, 'baseline'), 'qualifier'), 'mean');
-  const qualSame = Object.values(methods).every((row) => ownProp(ownProp(row, 'qualifier'), 'mean') === baseQualMean);
+  const graphSame = rows.every(
+    ([, row]) =>
+      ownProp(ownProp(row, 'graph'), 'mean') ===
+      ownProp(ownProp(row, 'baseline'), 'mean')
+  );
+  const baseQualMean = ownProp(
+    ownProp(ownProp(methods, 'baseline'), 'qualifier'),
+    'mean'
+  );
+  const qualSame = Object.values(methods).every(
+    (row) => ownProp(ownProp(row, 'qualifier'), 'mean') === baseQualMean
+  );
   const perScenario = ownProp(summary, 'perScenario');
-  const leaders = Array.isArray(ownProp(summary, 'harvestLeaders')) ? summary.harvestLeaders : [];
-  const rare = leaders.filter((row) => isPlainRecord(row) && ownProp(row, 'instances') === perScenario);
-  const rareText = rare.length ? rare.map((row) => `\`${escapeCell(ownProp(row, 'term'))}\``).join(', ') : 'none';
-  const unionOppMean = ownProp(ownProp(ownProp(methods, 'union'), 'opposition'), 'mean');
-  const baseOppMean = ownProp(ownProp(ownProp(methods, 'baseline'), 'opposition'), 'mean');
+  const leaders = Array.isArray(ownProp(summary, 'harvestLeaders'))
+    ? summary.harvestLeaders
+    : [];
+  const rare = leaders.filter(
+    (row) => isPlainRecord(row) && ownProp(row, 'instances') === perScenario
+  );
+  const rareText = rare.length
+    ? rare.map((row) => `\`${escapeCell(ownProp(row, 'term'))}\``).join(', ')
+    : 'none';
+  const unionOppMean = ownProp(
+    ownProp(ownProp(methods, 'union'), 'opposition'),
+    'mean'
+  );
+  const baseOppMean = ownProp(
+    ownProp(ownProp(methods, 'baseline'), 'opposition'),
+    'mean'
+  );
   const lift =
     typeof unionOppMean === 'number' &&
     typeof baseOppMean === 'number' &&
@@ -113,24 +312,49 @@ export function renderReport(summary) {
   if (!isPlainRecord(summary)) {
     throw new TypeError('renderReport requires a plain summary object.');
   }
-  const methods = isPlainRecord(ownProp(summary, 'methods')) ? summary.methods : {};
+  const methods = isPlainRecord(ownProp(summary, 'methods'))
+    ? summary.methods
+    : {};
   const names = Object.keys(methods);
-  const header = ['Frontier', 'Opposition recall@50', 'Qualifier recall@50', 'Support recall@50'];
-  const lines = [`| ${header.join(' | ')} |`, `| ${header.map(() => '---').join(' | ')} |`];
+  const header = [
+    'Frontier',
+    'Opposition recall@50',
+    'Qualifier recall@50',
+    'Support recall@50',
+  ];
+  const lines = [
+    `| ${header.join(' | ')} |`,
+    `| ${header.map(() => '---').join(' | ')} |`,
+  ];
   for (const name of names) {
     const row = ownProp(methods, name);
-    lines.push(`| ${escapeCell(name)} | ${statPct(ownProp(row, 'opposition'))} | ${statPct(ownProp(row, 'qualifier'))} | ${statPct(ownProp(row, 'support'))} |`);
+    lines.push(
+      `| ${escapeCell(name)} | ${statPct(ownProp(row, 'opposition'))} | ${statPct(ownProp(row, 'qualifier'))} | ${statPct(ownProp(row, 'support'))} |`
+    );
   }
   const scenarioHeader = ['Scenario', ...names.map(escapeCell)];
-  const scenarioLines = [`| ${scenarioHeader.join(' | ')} |`, `| ${scenarioHeader.map(() => '---').join(' | ')} |`];
-  const byScenario = isPlainRecord(ownProp(summary, 'byScenario')) ? summary.byScenario : {};
+  const scenarioLines = [
+    `| ${scenarioHeader.join(' | ')} |`,
+    `| ${scenarioHeader.map(() => '---').join(' | ')} |`,
+  ];
+  const byScenario = isPlainRecord(ownProp(summary, 'byScenario'))
+    ? summary.byScenario
+    : {};
   for (const [scenario, row] of Object.entries(byScenario)) {
-    scenarioLines.push(`| ${escapeCell(scenario)} | ${names.map((name) => statPct(ownProp(row, name))).join(' | ')} |`);
+    scenarioLines.push(
+      `| ${escapeCell(scenario)} | ${names.map((name) => statPct(ownProp(row, name))).join(' | ')} |`
+    );
   }
   const graph = isPlainRecord(ownProp(summary, 'graph')) ? summary.graph : {};
-  const negative = isPlainRecord(ownProp(summary, 'negative')) ? summary.negative : {};
-  const decision = isPlainRecord(ownProp(summary, 'decision')) ? summary.decision : {};
-  const harvestLeaders = Array.isArray(ownProp(summary, 'harvestLeaders')) ? summary.harvestLeaders : [];
+  const negative = isPlainRecord(ownProp(summary, 'negative'))
+    ? summary.negative
+    : {};
+  const decision = isPlainRecord(ownProp(summary, 'decision'))
+    ? summary.decision
+    : {};
+  const harvestLeaders = Array.isArray(ownProp(summary, 'harvestLeaders'))
+    ? summary.harvestLeaders
+    : [];
   return `# KAR Experiment 2 — blind frontier discovery
 
 Commit: \`${ownProp(summary, 'commit') ?? 'n/a'}\`
@@ -213,7 +437,15 @@ The union rate matches the baseline rate, and support recall does not fall. On N
 
 Most common cue-harvest terms across instances, with the number of instances that emitted each term:
 
-${harvestLeaders.filter((row) => isPlainRecord(row)).map((row) => `- \`${escapeCell(ownProp(row, 'term'))}\` in ${ownProp(row, 'instances') ?? 0} instances`).join('\n') || '- none'}
+${
+  harvestLeaders
+    .filter((row) => isPlainRecord(row))
+    .map(
+      (row) =>
+        `- \`${escapeCell(ownProp(row, 'term'))}\` in ${ownProp(row, 'instances') ?? 0} instances`
+    )
+    .join('\n') || '- none'
+}
 
 Mean cue sentences per instance: ${fmtNum(ownProp(summary, 'meanCueSentences'), 2)}.
 
