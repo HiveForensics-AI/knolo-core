@@ -24,16 +24,14 @@ test('VqfByteWriter.writeBytes rejects non-Uint8Array, spoofed TypedArrays, and 
 
 test('VqfByteWriter.writeBytes rejects detached ArrayBuffers and ignores subclass length spoofing', () => {
   const writer = new VqfByteWriter(16);
-  if (typeof ArrayBuffer.prototype.transfer === 'function') {
     const ab = new ArrayBuffer(4);
-    const view = new Uint8Array(ab);
-    ab.transfer();
-    assert.throws(
-      () => writer.writeBytes(view),
-      /Detached or invalid Uint8Array/
-    );
-    assert.equal(writer.length, 0);
-  }
+  const view = new Uint8Array(ab);
+  structuredClone(ab, { transfer: [ab] });
+  assert.throws(
+    () => writer.writeBytes(view),
+    /Detached or invalid Uint8Array/
+  );
+  assert.equal(writer.length, 0);
 
   class SpoofedUint8Array extends Uint8Array {
     #reads = 0;
