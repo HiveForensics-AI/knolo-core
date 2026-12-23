@@ -35,6 +35,45 @@ test('createImageRefresh rejects prototype-stripped errors, sparse graphPaths, N
     () => createImageRefresh({ ...base, service: {} }),
     /mountedFiles and reload/
   );
+
+  // Revoked Proxy and prototype-stripped WeakRef/FinalizationRegistry/Promise fail closed.
+  const { proxy: revokedOpts, revoke: revokeOpts } = Proxy.revocable(base, {});
+  revokeOpts();
+  const strippedWeakRef = Object.setPrototypeOf(new WeakRef({}), null);
+  const strippedRegistry = Object.setPrototypeOf(
+    new FinalizationRegistry(() => {}),
+    null
+  );
+  const strippedPromise = Object.setPrototypeOf(Promise.resolve(1), null);
+  const strippedRejected = Object.setPrototypeOf(
+    Promise.reject(new Error('silent')),
+    null
+  );
+  Promise.prototype.then.call(
+    strippedRejected,
+    () => {},
+    () => {}
+  );
+  for (const badOpts of [
+    revokedOpts,
+    strippedWeakRef,
+    strippedRegistry,
+    strippedPromise,
+    strippedRejected,
+  ]) {
+    await assert.rejects(
+      () => createImageRefresh(badOpts),
+      (err) => err?.code === 'IMAGE_INVALID' && /plain object/.test(err.message)
+    );
+  }
+
+  const { proxy: revokedPaths, revoke: revokePaths } = Proxy.revocable([], {});
+  revokePaths();
+  await assert.rejects(
+    () => createImageRefresh({ ...base, graphPaths: revokedPaths }),
+    (err) =>
+      err?.code === 'IMAGE_INVALID' && /must be an array/.test(err.message)
+  );
 });
 
 test('createImageRefresh updates graphs map immediately after service.reload even if post-reload stat fails', async () => {

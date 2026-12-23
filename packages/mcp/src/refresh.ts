@@ -28,10 +28,54 @@ const ERROR_IS_ERROR =
   typeof (Error as { isError?: unknown }).isError === 'function'
     ? (Error as unknown as { isError: (value: unknown) => boolean }).isError
     : undefined;
+const PROMISE_THEN = Promise.prototype.then;
+const WEAKREF_DEREF =
+  typeof WeakRef === 'function' ? WeakRef.prototype.deref : undefined;
+const FINALIZATION_UNREGISTER =
+  typeof FinalizationRegistry === 'function'
+    ? FinalizationRegistry.prototype.unregister
+    : undefined;
+const SENTINEL_OBJ: object = {};
+const NOOP = (): void => {};
+
+function isArraySafe(value: unknown): value is unknown[] {
+  try {
+    return Array.isArray(value);
+  } catch {
+    return false;
+  }
+}
+
+function hasExoticBrand(value: object): boolean {
+  try {
+    Reflect.apply(PROMISE_THEN, value, [NOOP, NOOP]);
+    return true;
+  } catch {
+    // not a Promise
+  }
+  if (WEAKREF_DEREF) {
+    try {
+      Reflect.apply(WEAKREF_DEREF, value, []);
+      return true;
+    } catch {
+      // not a WeakRef
+    }
+  }
+  if (FINALIZATION_UNREGISTER) {
+    try {
+      Reflect.apply(FINALIZATION_UNREGISTER, value, [SENTINEL_OBJ]);
+      return true;
+    } catch {
+      // not a FinalizationRegistry
+    }
+  }
+  return false;
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  if (!value || typeof value !== 'object') return false;
   try {
+    if (Array.isArray(value)) return false;
     if (ERROR_IS_ERROR && ERROR_IS_ERROR(value)) return false;
     if (value instanceof Error) return false;
     const proto = Object.getPrototypeOf(value);
@@ -41,7 +85,11 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
       if (Reflect.apply(HAS_OWN, proto, [Symbol.toStringTag])) return false;
     }
     if (Reflect.apply(HAS_OWN, value, [Symbol.toStringTag])) return false;
-    return Reflect.apply(OBJ_TO_STRING, value, []) === '[object Object]';
+    if (Reflect.apply(OBJ_TO_STRING, value, []) !== '[object Object]') {
+      return false;
+    }
+    if (hasExoticBrand(value)) return false;
+    return true;
   } catch {
     return false;
   }
@@ -66,24 +114,46 @@ function assertNonEmptyPath(value: unknown, label: string): string {
 }
 
 function snapshotStringArray(value: unknown, label: string): string[] {
-  if (!Array.isArray(value)) {
+  if (!isArraySafe(value)) {
     throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
   }
-  const len = value.length;
+  let len: number;
+  try {
+    len = value.length;
+  } catch {
+    throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+  }
   if (!Number.isSafeInteger(len) || len < 0 || Object.is(len, -0)) {
     throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
   }
   const out: string[] = [];
   for (let i = 0; i < len; i += 1) {
-    if (!Reflect.apply(HAS_OWN, value, [i])) {
+    let present: boolean;
+    let entry: unknown;
+    try {
+      present = Reflect.apply(HAS_OWN, value, [i]) as boolean;
+      entry = present ? value[i] : undefined;
+    } catch {
+      throw new KnoloPluginError('IMAGE_INVALID', `${label} must be an array.`);
+    }
+    if (!present) {
       throw new KnoloPluginError(
         'IMAGE_INVALID',
         `${label} must not be sparse.`
       );
     }
-    out.push(assertNonEmptyPath(value[i], label));
+    out.push(assertNonEmptyPath(entry, label));
   }
-  if (value.length !== len) {
+  let endLen: number;
+  try {
+    endLen = value.length;
+  } catch {
+    throw new KnoloPluginError(
+      'IMAGE_INVALID',
+      `${label} must not mutate during validation.`
+    );
+  }
+  if (endLen !== len) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
       `${label} must not mutate during validation.`
@@ -120,8 +190,7 @@ export async function createImageRefresh(options: {
     );
   }
   const service = ownField(options, 'service') as
-    | KnoloOpenClawService
-    | undefined;
+    KnoloOpenClawService | undefined;
   if (
     !service ||
     typeof service !== 'object' ||
@@ -138,11 +207,10 @@ export async function createImageRefresh(options: {
     throw new KnoloPluginError('IMAGE_INVALID', 'graphs must be a Map.');
   }
   const pluginConfig = ownField(options, 'pluginConfig') as
-    | KnoloPluginConfig
-    | undefined;
+    KnoloPluginConfig | undefined;
   if (
     !isPlainRecord(pluginConfig) ||
-    !Array.isArray(ownField(pluginConfig, 'mounts'))
+    !isArraySafe(ownField(pluginConfig, 'mounts'))
   ) {
     throw new KnoloPluginError(
       'IMAGE_INVALID',
