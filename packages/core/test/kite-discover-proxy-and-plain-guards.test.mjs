@@ -141,4 +141,23 @@ test('discoverObligation rejects prototype-stripped Errors including spoofed Sym
     () => discoverObligation({ v5: {} }, protoSpoofedObligation),
     (err) => err instanceof KiteError && err.code === 'KITE_OBLIGATION_UNBOUND'
   );
+
+  // Custom prototype whose parent prototype is null (without Symbol.toStringTag) must also fail closed.
+  const customNullProto = Object.create(null);
+  const customNullProtoMounted = Object.assign(Object.create(customNullProto), {
+    v5: {},
+  });
+  await assert.rejects(
+    () =>
+      discoverObligation(customNullProtoMounted, { id: 'ob-1', term: 'term' }),
+    (err) => err instanceof KiteError && err.code === 'KITE_IMAGE_INVALID'
+  );
+  const customNullProtoObligation = Object.assign(
+    Object.create(customNullProto),
+    { id: 'ob-1', term: 'term' }
+  );
+  await assert.rejects(
+    () => discoverObligation({ v5: {} }, customNullProtoObligation),
+    (err) => err instanceof KiteError && err.code === 'KITE_OBLIGATION_UNBOUND'
+  );
 });
