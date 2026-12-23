@@ -145,7 +145,9 @@ function decodeStrictBase64(raw: string, errorMessage: string): Buffer {
 }
 
 function readKeyring(filePath: string): Ed25519AuthorityKeyringV1 {
-  const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown;
+  const raw = JSON.parse(
+    new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(filePath))
+  ) as unknown;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw))
     throw new Error('V5 exchange keyring must be a JSON object.');
   const record = raw as Record<string, unknown>;
