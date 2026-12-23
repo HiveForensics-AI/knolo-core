@@ -948,3 +948,55 @@ function readOptional(file) {
     return null;
   }
 }
+
+test('overlapping pack selections run once per path in first-seen order', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-overlap-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = path.join(dir, 'verify.mjs');
+  writeFileSync(
+    fake,
+    `import { appendFileSync } from 'node:fs';
+import { basename } from 'node:path';
+const file = basename(process.argv[3]);
+appendFileSync('calls.txt', file + '\\n');
+console.log(JSON.stringify({ verified: file !== 'bad.knolo' }));
+`
+  );
+  for (const file of ['z.knolo', 'bad.knolo', 'a.knolo']) {
+    writeFileSync(path.join(dir, file), '');
+  }
+  const result = runRunner(
+    dir,
+    { packs: 'z.knolo\n*.knolo\n./bad.knolo\nz.knolo' },
+    fake
+  );
+  const expected = ['z.knolo', 'a.knolo', 'bad.knolo'];
+  assert.deepEqual(
+    readFileSync(path.join(dir, 'calls.txt'), 'utf8').trim().split('\n'),
+    expected
+  );
+  assert.deepEqual(result.results.map((row) => row.artifact), expected);
+  assert.deepEqual(result.results.map((row) => row.status), [
+    'pass',
+    'pass',
+    'fail',
+  ]);
+  assert.equal(result.status, 1);
+});
+
+test('identical paths in separate checks still run both checks', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'knolo-distinct-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fake = path.join(dir, 'verify.mjs');
+  writeFileSync(fake, "console.log('VERIFIED');\n");
+  const result = runRunner(
+    dir,
+    { compositions: 'item\n./item', 'kar-coverage': 'item' },
+    fake
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.results.map((row) => row.check), [
+    'kar coverage verify',
+    'compose verify',
+  ]);
+});
